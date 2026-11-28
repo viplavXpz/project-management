@@ -1,0 +1,64 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
+  APP_DATABASE_URL: postgres://xp_app:xp_app_dev@127.0.0.1:5544/xperienz
+  MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Run migrations as xp_migrator
+        run: |
+          if ls crates/db/migrations/*.sql >/dev/null 2>&1; then
+            cargo install sqlx-cli --no-default-features --features rustls,postgres --locked
+            sqlx migrate run --source crates/db/migrations --database-url "$MIGRATOR_DATABASE_URL"
+          else
+            echo "no migrations yet; skipping"
+          fi
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  web:
+    runs-on: ubuntu-latest
+    if: ${{ hashFiles('web/package.json') != '' }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm run test
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
