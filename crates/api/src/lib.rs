@@ -16,6 +16,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::auth::router())
         .merge(routes::me::router())
         .merge(routes::projects::router())
+        .merge(routes::invitations::router())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

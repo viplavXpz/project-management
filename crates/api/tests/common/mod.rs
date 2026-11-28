@@ -88,6 +88,8 @@ pub struct Harness {
     pub app: Router,
     pub clock: Arc<FixedClock>,
     pub google: Arc<FakeGoogle>,
+    pub email: providers::CaptureEmail,
+    pub wa: providers::FakeWhatsApp,
 }
 
 pub async fn harness(pool: PgPool) -> Harness {
@@ -109,12 +111,14 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
 
     let clock = Arc::new(FixedClock::new(t0()));
     let google = Arc::new(FakeGoogle::default());
+    let email = providers::CaptureEmail::new();
+    let wa = providers::FakeWhatsApp::new();
     let state = AppState {
         db: db.app.clone(),
         config: Arc::new(config),
         clock: clock.clone(),
-        email: Arc::new(providers::CaptureEmail::new()),
-        whatsapp: Arc::new(providers::FakeWhatsApp::new()),
+        email: Arc::new(email.clone()),
+        whatsapp: Arc::new(wa.clone()),
         google: google.clone(),
     };
     Harness {
@@ -124,6 +128,8 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         roles,
         clock,
         google,
+        email,
+        wa,
     }
 }
 

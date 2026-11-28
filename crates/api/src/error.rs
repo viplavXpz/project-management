@@ -21,6 +21,12 @@ pub enum ApiError {
     /// there is deliberately no `Forbidden`.
     #[error("not found")]
     NotFound,
+    /// A well-formed request that breaks a rule: `422 {"error": <code>}`.
+    #[error("unprocessable: {0}")]
+    Unprocessable(&'static str),
+    /// A duplicate the caller is allowed to know about: `409 {"error": <code>}`.
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     /// A malformed request body: `400 {"error":"invalid_request"}`.
     #[error("invalid request")]
     InvalidRequest,
@@ -33,6 +39,8 @@ pub enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
+            ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
+            ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),
             ApiError::Db(_) | ApiError::Internal(_) => {
                 tracing::error!(error = %self, "request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")

@@ -3,10 +3,13 @@
 //! - [`MIGRATOR`] / [`migrate`]: the embedded schema migrations (run as `xp_migrator`).
 //! - [`tx::with_user`]: the only way request code should touch the database; it opens a
 //!   transaction and sets the transaction-local RLS context `app.user_id`.
+//! - [`audit`], [`invitations`]: the audit trail and the invite flow (Task 8).
 //! - [`roles`], [`users`], [`otp`], [`sessions`], [`principal_loader`], [`pool`]: built-in role
 //!   seed, pre-login definer-function wrappers, the per-request principal and the runtime pool.
 //! - [`testing`] (cargo feature `testing`): test harness with a real `xp_app` pool and fixtures.
 
+pub mod audit;
+pub mod invitations;
 pub mod otp;
 pub mod pool;
 pub mod principal_loader;

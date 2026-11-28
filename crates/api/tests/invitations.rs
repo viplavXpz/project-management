@@ -1,0 +1,1457 @@
+//! Invitations (Task 8): studio staff/freelancer invitations, client project invitations,
+//! revoke/resend, delivery without any token, acceptance by normal sign-in and the audit trail.
+//! Runs under a real `xp_app` login (forced RLS) with fake providers and a `FixedClock`.
+
+mod common;
+
+use std::time::Duration;
+
+use axum::{
+    body::Body,
+    http::{Request, Response, StatusCode, header},
+};
+use chrono::{DateTime, Utc};
+use common::*;
+use db::testing::MemberStatus;
+use db::tx::with_user;
+use domain::capability::Cap;
+use domain::clock::Clock;
+use domain::ids::{ClientCompanyId, ProjectId, RoleId, UserId};
+use domain::principal::{ProjectScope, Side};
+use providers::EmailMessage;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const SIGN_IN_LINK: &str = "http://localhost:5173/sign-in";
+
+struct World {
+    h: Harness,
+    asha: UserId,
+    asha_s: String,
+    riya: UserId,
+    riya_s: String,
+    kestrel: ClientCompanyId,
+    p1: ProjectId,
+    p2: ProjectId,
+}
+
+/// Admin Asha; Riya (Client lead, active) on P1 of Kestrel; P2 belongs to Osprey (Riya has no
+/// access to it).
+async fn world(pool: PgPool) -> World {
+    let h = harness(pool).await;
+    let asha = h.admin_user().await;
+    let asha_s = h.session_for(asha).await;
+    let kestrel = h.studio.client_company("Kestrel").await.unwrap();
+    let osprey = h.studio.client_company("Osprey").await.unwrap();
+    let p1 = h
+        .studio
+        .project(kestrel, "P1", "Launch film")
+        .await
+        .unwrap();
+    let p2 = h.studio.project(osprey, "P2", "Brand reel").await.unwrap();
+    let riya = h
+        .studio
+        .client(kestrel, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(p1, riya, Some(h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    let riya_s = h.session_for(riya).await;
+    World {
+        h,
+        asha,
+        asha_s,
+        riya,
+        riya_s,
+        kestrel,
+        p1,
+        p2,
+    }
+}
+
+async fn post(h: &Harness, uri: &str, session: Option<&str>, body: Value) -> Response<Body> {
+    let mut req = Request::post(uri).header(header::CONTENT_TYPE, "application/json");
+    if let Some(s) = session {
+        req = req.header(header::COOKIE, format!("xp_session={s}"));
+    }
+    h.send(req.body(Body::from(body.to_string())).unwrap())
+        .await
+}
+
+async fn post_empty(h: &Harness, uri: &str, session: Option<&str>) -> Response<Body> {
+    let mut req = Request::post(uri);
+    if let Some(s) = session {
+        req = req.header(header::COOKIE, format!("xp_session={s}"));
+    }
+    h.send(req.body(Body::empty()).unwrap()).await
+}
+
+async fn delete(h: &Harness, uri: &str, session: Option<&str>) -> Response<Body> {
+    let mut req = Request::delete(uri);
+    if let Some(s) = session {
+        req = req.header(header::COOKIE, format!("xp_session={s}"));
+    }
+    h.send(req.body(Body::empty()).unwrap()).await
+}
+
+async fn emails(h: &Harness, expect: usize) -> Vec<EmailMessage> {
+    for _ in 0..200 {
+        if h.email.sent().len() >= expect {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.email.sent()
+}
+
+async fn whatsapps(h: &Harness, expect: usize) -> Vec<(String, String, Vec<String>)> {
+    for _ in 0..200 {
+        if h.wa.sent().len() >= expect {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.wa.sent()
+}
+
+fn first_code(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    for i in 0..chars.len() {
+        let run: String = chars[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if (i == 0 || !chars[i - 1].is_ascii_digit()) && run.len() == 6 {
+            return run;
+        }
+    }
+    panic!("no 6-digit code in {text:?}");
+}
+
+/// Complete a code sign-in by email; returns the session cookie value.
+async fn sign_in_code(h: &Harness, email: &str) -> String {
+    let before = h.email.sent().len();
+    let res = post(
+        h,
+        "/api/auth/code/request",
+        None,
+        json!({"identifier": email, "channel": "email"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let bind = cookie_value(&set_cookies(&res), "xp_otp_bind").expect("bind cookie");
+    let challenge = body_json(res).await["challenge_id"].clone();
+    let sent = emails(h, before + 1).await;
+    assert!(sent.len() > before, "no sign-in code was sent to {email}");
+    let code = first_code(&sent[before].text);
+    let res = h
+        .send(
+            Request::post("/api/auth/code/verify")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, format!("xp_otp_bind={bind}"))
+                .body(Body::from(
+                    json!({"challenge_id": challenge, "code": code}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    cookie_value(&set_cookies(&res), "xp_session").expect("session cookie")
+}
+
+fn project_invite(name: &str, email: &str, role: RoleId) -> Value {
+    json!({"display_name": name, "email": email, "role_id": role})
+}
+
+fn staff_invite(name: &str, email: &str, role: RoleId) -> Value {
+    json!({"display_name": name, "email": email, "role_id": role, "is_freelancer": false})
+}
+
+fn not_found_body() -> Value {
+    json!({"error": "not_found"})
+}
+
+async fn audit_actions(
+    h: &Harness,
+) -> Vec<(String, Option<uuid::Uuid>, String, Option<uuid::Uuid>)> {
+    sqlx::query_as(
+        "select action, actor_user_id, target_type, target_id from app.audit_events \
+         where action like 'invitation.%' order by id",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn count(h: &Harness, sql: &str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+fn id_of(v: &Value) -> String {
+    v["id"].as_str().expect("response id").to_string()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Brief tests
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_invite_then_code_sign_in_activates_membership(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "Dev@Kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    // The user and membership exist from invite time, not yet active (R5).
+    let (ustatus, mstatus): (String, String) = sqlx::query_as(
+        "select u.status, pm.status from app.users u \
+         join app.project_members pm on pm.user_id = u.id where u.email = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((ustatus.as_str(), mstatus.as_str()), ("invited", "invited"));
+    // The invitee's company is the project's company.
+    let company: uuid::Uuid = sqlx::query_scalar(
+        "select cu.client_company_id from app.client_users cu \
+         join app.users u on u.id = cu.user_id where u.email = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(company, w.kestrel.as_uuid());
+
+    let sent = emails(h, 1).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].to, "dev@kestrel.com");
+
+    let session = sign_in_code(h, "dev@kestrel.com").await;
+    let projects = h
+        .get("/api/projects", Some(&format!("xp_session={session}")))
+        .await;
+    assert_eq!(projects.status(), StatusCode::OK);
+    let list = body_json(projects).await;
+    let ids: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![w.p1.to_string()]);
+    let (ustatus, mstatus): (String, String) = sqlx::query_as(
+        "select u.status, pm.status from app.users u \
+         join app.project_members pm on pm.user_id = u.id where u.email = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((ustatus.as_str(), mstatus.as_str()), ("active", "active"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invitation_link_never_authenticates(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let sent = emails(h, 1).await;
+    let link = sent[0]
+        .text
+        .split_whitespace()
+        .find(|t| t.starts_with("http"))
+        .expect("a link in the invitation email")
+        .trim_end_matches('.');
+    assert_eq!(link, SIGN_IN_LINK);
+
+    // Requesting the link (path as the browser would) with no cookie authenticates nothing.
+    let path = link.strip_prefix("http://localhost:5173").unwrap();
+    let res = h.get(path, None).await;
+    assert!(
+        cookie_value(&set_cookies(&res), "xp_session").is_none(),
+        "the link must not start a session"
+    );
+    assert_eq!(
+        h.get("/api/me", None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(count(h, "select count(*) from app.sessions where user_id in (select id from app.users where email = 'dev@kestrel.com')").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invite_expires_after_7_days(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let expires: DateTime<Utc> = sqlx::query_scalar(
+        "select expires_at from app.invitations where identifier = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(expires, t0() + chrono::Duration::days(7));
+    assert_eq!(emails(h, 1).await.len(), 1);
+
+    h.clock
+        .set(t0() + chrono::Duration::days(7) + chrono::Duration::seconds(1));
+    let before = count(h, "select count(*) from app.otp_challenges").await;
+    let res = post(
+        h,
+        "/api/auth/code/request",
+        None,
+        json!({"identifier": "dev@kestrel.com", "channel": "email"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    assert_eq!(
+        emails(h, 2).await.len(),
+        1,
+        "nothing is sent for an expired invitation"
+    );
+    // Only a decoy challenge (no code is deliverable): exactly one new row.
+    assert_eq!(
+        count(h, "select count(*) from app.otp_challenges").await,
+        before + 1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_lead_can_invite_colleague_to_own_project_only(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let body = body_json(res).await;
+    // Per-audience: a client lead's response carries only id and expiry.
+    let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["expires_at", "id"]);
+
+    let other = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p2),
+        Some(&w.riya_s),
+        project_invite("Eve", "eve@osprey.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(other).await, not_found_body());
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'eve@osprey.com'"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cannot_invite_client_with_studio_role(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "role_side_mismatch"}));
+    // And the reverse on the studio route: a client role for staff.
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        staff_invite("Sam", "sam@xperie.nz", h.roles.client_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "role_side_mismatch"}));
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+    assert_eq!(count(h, "select count(*) from app.users").await, 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn staff_invite_requires_workspace_domain(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = "/api/admin/invitations/studio";
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        staff_invite("X", "x@gmail.com", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(res).await,
+        json!({"error": "workspace_email_required"})
+    );
+    // A subdomain or look-alike is not the workspace domain.
+    for e in ["x@sub.xperie.nz", "x@xperie.nz.evil.com", "x@notxperie.nz"] {
+        let res = post(h, uri, Some(&w.asha_s), staff_invite("X", e, h.roles.lead)).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    }
+    // Staff cannot be invited by phone.
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        json!({"display_name":"X","phone":"+919876543210","role_id":h.roles.lead,"is_freelancer":false}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // The domain match is case-insensitive.
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        staff_invite("Meera", "Meera@XPERIE.NZ", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let (status, side, freelancer): (String, String, bool) = sqlx::query_as(
+        "select u.status, u.side, m.is_freelancer from app.users u \
+         join app.studio_memberships m on m.user_id = u.id where u.email = 'meera@xperie.nz'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), side.as_str(), freelancer),
+        ("invited", "studio", false)
+    );
+    // Staff are invited to sign in with Google.
+    let sent = emails(h, 1).await;
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].text.contains("Google"), "{}", sent[0].text);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn audit_records_invite_and_accept(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let inv_id = id_of(&body_json(res).await);
+    emails(h, 1).await;
+    sign_in_code(h, "dev@kestrel.com").await;
+
+    let dev: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'dev@kestrel.com'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let rows = audit_actions(h).await;
+    let inv_uuid: uuid::Uuid = inv_id.parse().unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "invitation.created".to_string(),
+                Some(w.riya.as_uuid()),
+                "invitation".to_string(),
+                Some(inv_uuid)
+            ),
+            (
+                "invitation.accepted".to_string(),
+                Some(dev),
+                "invitation".to_string(),
+                Some(inv_uuid)
+            ),
+        ]
+    );
+    // The audit timestamps come from the injected clock.
+    let at: DateTime<Utc> =
+        sqlx::query_scalar("select at from app.audit_events where action = 'invitation.accepted'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(at, h.clock.now());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Extras
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn revoked_invitation_cannot_be_accepted(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    let inv = id_of(&body_json(res).await);
+    assert_eq!(emails(h, 1).await.len(), 1);
+
+    // A client lead revokes an invitation to their own project.
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.riya_s)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let revoked: bool = sqlx::query_scalar(
+        "select revoked_at is not null from app.invitations where id = $1::uuid",
+    )
+    .bind(&inv)
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(revoked);
+
+    // No code is sent and no session can be created for the invitee.
+    let res = post(
+        h,
+        "/api/auth/code/request",
+        None,
+        json!({"identifier": "dev@kestrel.com", "channel": "email"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    assert_eq!(emails(h, 2).await.len(), 1);
+    let (ustatus, mstatus): (String, String) = sqlx::query_as(
+        "select u.status, pm.status from app.users u \
+         join app.project_members pm on pm.user_id = u.id where u.email = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((ustatus.as_str(), mstatus.as_str()), ("invited", "invited"));
+
+    // Revoking twice (or resending a revoked one) is the uniform 404.
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.riya_s)).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let res = post_empty(
+        h,
+        &format!("/api/admin/invitations/{inv}/resend"),
+        Some(&w.riya_s),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let actions: Vec<String> = audit_actions(h).await.into_iter().map(|r| r.0).collect();
+    assert_eq!(actions, ["invitation.created", "invitation.revoked"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn resend_resets_expiry_and_resends_same_message(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    let inv = id_of(&body_json(res).await);
+    assert_eq!(emails(h, 1).await.len(), 1);
+
+    // Let it expire, then resend.
+    h.clock.set(t0() + chrono::Duration::days(8));
+    let res = post_empty(
+        h,
+        &format!("/api/admin/invitations/{inv}/resend"),
+        Some(&w.riya_s),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    let want = t0() + chrono::Duration::days(15);
+    let got: DateTime<Utc> = body["expires_at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(got, want);
+    let stored: DateTime<Utc> =
+        sqlx::query_scalar("select expires_at from app.invitations where id = $1::uuid")
+            .bind(&inv)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(stored, want);
+
+    let sent = emails(h, 2).await;
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1], "the same message is sent again");
+
+    // The resent invitation works again.
+    let session = sign_in_code(h, "dev@kestrel.com").await;
+    let me = h.me(&session).await;
+    assert_eq!(me.status(), StatusCode::OK);
+    let actions: Vec<String> = audit_actions(h).await.into_iter().map(|r| r.0).collect();
+    assert_eq!(
+        actions,
+        [
+            "invitation.created",
+            "invitation.resent",
+            "invitation.accepted"
+        ]
+    );
+    // An accepted invitation can no longer be resent or revoked.
+    let res = post_empty(
+        h,
+        &format!("/api/admin/invitations/{inv}/resend"),
+        Some(&w.riya_s),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_reviewer_without_client_invite_cap_gets_404_on_project_invite(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let reviewer = h
+        .studio
+        .client(w.kestrel, "Rev", "rev@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            w.p1,
+            reviewer,
+            Some(h.roles.client_reviewer),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
+    // A custom client role without client.invite, also an active member of P1.
+    let viewer_role = h
+        .studio
+        .role(
+            Side::Client,
+            "Viewer",
+            None,
+            &[Cap::ProjectView, Cap::CommentCreate],
+        )
+        .await
+        .unwrap();
+    let viewer = h
+        .studio
+        .client(w.kestrel, "Vi", "vi@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(w.p1, viewer, Some(viewer_role), MemberStatus::Active)
+        .await
+        .unwrap();
+
+    let unknown = post(
+        h,
+        &format!("/api/projects/{}/invitations", uuid::Uuid::now_v7()),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    let unknown_status = unknown.status();
+    let unknown_bytes = axum_bytes(unknown).await;
+
+    for user in [reviewer, viewer] {
+        // RLS alone would let this user see P1 (the second lock is can()).
+        let visible: i64 = with_user(&h.db.app, user, async |c| {
+            sqlx::query_scalar::<_, i64>("select count(*) from app.projects where id = $1")
+                .bind(w.p1.as_uuid())
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(visible, 1, "P1 is RLS-visible to the member");
+
+        let s = h.session_for(user).await;
+        let res = post(
+            h,
+            &format!("/api/projects/{}/invitations", w.p1),
+            Some(&s),
+            project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+        )
+        .await;
+        assert_eq!(res.status(), unknown_status);
+        assert_eq!(axum_bytes(res).await, unknown_bytes);
+    }
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'dev@kestrel.com'"
+        )
+        .await,
+        0
+    );
+}
+
+async fn axum_bytes(res: Response<Body>) -> Vec<u8> {
+    use http_body_util::BodyExt;
+    res.into_body().collect().await.unwrap().to_bytes().to_vec()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_roles_without_the_needed_cap_get_404(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // Lead: has client.invite on every project but not users.manage.
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    // A studio role with users.manage but not client.invite, scope all.
+    let hr_role = h
+        .studio
+        .role(
+            Side::Studio,
+            "HR",
+            Some(ProjectScope::All),
+            &[Cap::ProjectView, Cap::UsersManage],
+        )
+        .await
+        .unwrap();
+    let hr = h
+        .studio
+        .staff("Hana", "hana@xperie.nz", hr_role)
+        .await
+        .unwrap();
+    let hr_s = h.session_for(hr).await;
+
+    let studio_uri = "/api/admin/invitations/studio";
+    let res = post(
+        h,
+        studio_uri,
+        Some(&lena_s),
+        staff_invite("N", "n@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(res).await, not_found_body());
+    // A client lead cannot reach the studio route either.
+    let res = post(
+        h,
+        studio_uri,
+        Some(&w.riya_s),
+        staff_invite("N", "n@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    // Not signed in: 401, as everywhere.
+    let res = post(
+        h,
+        studio_uri,
+        None,
+        staff_invite("N", "n@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Lead may invite client members on any project; HR (users.manage only) may not.
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let body = project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer);
+    assert_eq!(
+        post(h, &uri, Some(&hr_s), body.clone()).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post(h, &uri, Some(&lena_s), body).await.status(),
+        StatusCode::CREATED
+    );
+    // HR cannot revoke a client invitation either.
+    let inv: uuid::Uuid = sqlx::query_scalar("select id from app.invitations")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&hr_s)).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&lena_s)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn lead_cannot_invite_studio_staff_without_users_manage(pool: PgPool) {
+    // Decision: the studio route answers the uniform 404 to anyone without users.manage
+    // (the route's existence is not for them), never a 403/422.
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let s = h.session_for(lena).await;
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&s),
+        staff_invite("N", "n@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invitation_message_has_no_token_or_query_params(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // Email invitee.
+    post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    // WhatsApp invitee (phone).
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        json!({"display_name":"Pia","phone":"98765 43210","role_id":h.roles.client_reviewer}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let mail = emails(h, 1).await;
+    let wa = whatsapps(h, 1).await;
+    assert_eq!(mail.len(), 1);
+    assert_eq!(wa.len(), 1);
+
+    assert_eq!(wa[0].0, "+919876543210");
+    assert_eq!(wa[0].1, "xp_invitation");
+    let mut texts = vec![mail[0].subject.clone(), mail[0].text.clone()];
+    texts.extend(mail[0].html.clone());
+    texts.extend(wa[0].2.clone());
+    for t in &texts {
+        assert!(!t.contains('?'), "query string in {t:?}");
+        assert!(!t.contains('#'), "fragment in {t:?}");
+        assert!(!t.contains("token"), "token in {t:?}");
+    }
+    for t in [&mail[0].text, &wa[0].2.join(" ")] {
+        let links: Vec<&str> = t
+            .split_whitespace()
+            .filter(|w| w.starts_with("http"))
+            .collect();
+        assert_eq!(links.len(), 1, "{t:?}");
+        assert_eq!(links[0].trim_end_matches('.'), SIGN_IN_LINK);
+        // No long random-looking token anywhere in the message.
+        assert!(
+            !t.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w.len() >= 20),
+            "{t:?}"
+        );
+    }
+    // The schema has no token column on invitations.
+    let cols: Vec<String> = sqlx::query_scalar(
+        "select column_name from information_schema.columns \
+         where table_schema = 'app' and table_name = 'invitations'",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(
+        !cols
+            .iter()
+            .any(|c| c.contains("token") || c.contains("secret"))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn freelancer_invite_requires_future_end_date(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = "/api/admin/invitations/studio";
+    let role = h.roles.freelancer;
+    let fl = |email: &str, end: Option<&str>| {
+        let mut b =
+            json!({"display_name":"Fran","email":email,"role_id":role,"is_freelancer":true});
+        if let Some(d) = end {
+            b["access_ends_on"] = json!(d);
+        }
+        b
+    };
+    // t0 = 2026-12-01 09:00 UTC = 14:30 IST on 2026-12-01.
+    for (end, why) in [
+        (None, "missing end date"),
+        (Some("2026-11-30"), "past end date"),
+        (Some("not-a-date"), "garbage"),
+    ] {
+        let res = post(h, uri, Some(&w.asha_s), fl("fran@example.com", end)).await;
+        assert!(
+            res.status() == StatusCode::UNPROCESSABLE_ENTITY
+                || res.status() == StatusCode::BAD_REQUEST,
+            "{why}: {}",
+            res.status()
+        );
+    }
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        fl("fran@example.com", Some("2026-11-30")),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "access_end_invalid"}));
+    let res = post(h, uri, Some(&w.asha_s), fl("fran@example.com", None)).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+
+    // A staff (non-freelancer) invite must not carry an end date.
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        json!({"display_name":"S","email":"s@xperie.nz","role_id":h.roles.lead,"is_freelancer":false,"access_ends_on":"2027-01-01"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Today (IST) is allowed; email outside the workspace domain is fine for a freelancer.
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        fl("fran@example.com", Some("2026-12-01")),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    // By phone as well.
+    let res = post(
+        h,
+        uri,
+        Some(&w.asha_s),
+        json!({"display_name":"Gus","phone":"+919812345678","role_id":role,"is_freelancer":true,"access_ends_on":"2027-01-15"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+
+    let (is_fl, ends): (bool, chrono::NaiveDate) = sqlx::query_as(
+        "select m.is_freelancer, m.access_ends_on from app.users u \
+         join app.studio_memberships m on m.user_id = u.id where u.email = 'fran@example.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert!(is_fl);
+    assert_eq!(ends.to_string(), "2026-12-01");
+
+    // Freelancers sign in with an email code, not Google.
+    let sent = emails(h, 1).await;
+    assert_eq!(sent[0].to, "fran@example.com");
+    assert!(!sent[0].text.contains("Google"), "{}", sent[0].text);
+    assert_eq!(whatsapps(h, 1).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // Existing: studio staff, a client of another company, and a colleague in Riya's company.
+    let _lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let osprey = h.studio.client_company("Osprey 2").await.unwrap();
+    let omar = h
+        .studio
+        .client(osprey, "Omar", "omar@osprey.com")
+        .await
+        .unwrap();
+    let sam = h
+        .studio
+        .client(w.kestrel, "Sam", "sam@kestrel.com")
+        .await
+        .unwrap();
+
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let mut shapes = Vec::new();
+    for email in [
+        "lena@xperie.nz",
+        "omar@osprey.com",
+        "sam@kestrel.com",
+        "neha@kestrel.com",
+    ] {
+        let res = post(
+            h,
+            &uri,
+            Some(&w.riya_s),
+            project_invite("Anyone", email, h.roles.client_reviewer),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED, "{email}");
+        let body = body_json(res).await;
+        let mut keys: Vec<String> = body.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        shapes.push(keys);
+        // Whatever the id, the caller can use it only where the invitation is theirs.
+        assert!(body["id"].as_str().unwrap().parse::<uuid::Uuid>().is_ok());
+    }
+    assert!(shapes.windows(2).all(|p| p[0] == p[1]), "{shapes:?}");
+
+    // Nothing changed for staff or for the other company's client.
+    assert_eq!(count(h, "select count(*) from app.project_members where user_id in (select id from app.users where email in ('lena@xperie.nz','omar@osprey.com'))").await, 0);
+    assert_eq!(count(h, "select count(*) from app.invitations where identifier in ('lena@xperie.nz','omar@osprey.com')").await, 0);
+    let _ = omar;
+    // The same-company colleague gets an invited membership and an invitation.
+    let (mstatus, ustatus): (String, String) = sqlx::query_as(
+        "select pm.status, u.status from app.project_members pm \
+         join app.users u on u.id = pm.user_id where pm.user_id = $1 and pm.project_id = $2",
+    )
+    .bind(sam.as_uuid())
+    .bind(w.p1.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((mstatus.as_str(), ustatus.as_str()), ("invited", "active"));
+    // Only the two real invitations were delivered.
+    let sent = emails(h, 2).await;
+    let mut to: Vec<&str> = sent.iter().map(|m| m.to.as_str()).collect();
+    to.sort();
+    assert_eq!(to, ["neha@kestrel.com", "sam@kestrel.com"]);
+
+    // A repeat for a pending invitation refreshes it: still one pending row, uniform response.
+    let res = post(
+        h,
+        &uri,
+        Some(&w.riya_s),
+        project_invite("Neha", "neha@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.invitations where identifier = 'neha@kestrel.com' and accepted_at is null and revoked_at is null"
+        )
+        .await,
+        1
+    );
+    // A concealed (no-op) invitation id cannot be used for anything.
+    let res = post(
+        h,
+        &uri,
+        Some(&w.riya_s),
+        project_invite("Lena", "lena@xperie.nz", h.roles.client_reviewer),
+    )
+    .await;
+    let fake = id_of(&body_json(res).await);
+    assert_eq!(
+        delete(
+            h,
+            &format!("/api/admin/invitations/{fake}"),
+            Some(&w.riya_s)
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // An Admin on the studio route is told plainly.
+    let studio = "/api/admin/invitations/studio";
+    let res = post(
+        h,
+        studio,
+        Some(&w.asha_s),
+        staff_invite("Lena", "lena@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_exists"}));
+    let res = post(
+        h,
+        studio,
+        Some(&w.asha_s),
+        staff_invite("Newbie", "newbie@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let res = post(
+        h,
+        studio,
+        Some(&w.asha_s),
+        staff_invite("Newbie", "newbie@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(body_json(res).await, json!({"error": "already_invited"}));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invite_to_other_studios_project_is_404(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let other = h.db.studio("Other studio").await.unwrap();
+    let company = other.client_company("Foreign").await.unwrap();
+    let foreign = other
+        .project(company, "F1", "Foreign project")
+        .await
+        .unwrap();
+    for s in [&w.asha_s, &w.riya_s] {
+        let res = post(
+            h,
+            &format!("/api/projects/{foreign}/invitations"),
+            Some(s),
+            project_invite("Dev", "dev@foreign.com", h.roles.client_reviewer),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(res).await, not_found_body());
+    }
+    // A malformed id is the same 404.
+    let res = post(
+        h,
+        "/api/projects/not-a-uuid/invitations",
+        Some(&w.asha_s),
+        project_invite("Dev", "dev@foreign.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+}
+
+fn enc(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn google_bind_writes_invitation_accepted_audit(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        staff_invite("Meera", "meera@xperie.nz", h.roles.lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let inv: uuid::Uuid = id_of(&body_json(res).await).parse().unwrap();
+
+    // Complete the Google flow with the fake verifier.
+    let res = h.get("/api/auth/google/start", None).await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    let loc = url::Url::parse(&location(&res)).unwrap();
+    let pairs: std::collections::HashMap<String, String> = loc
+        .query_pairs()
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let cookie = format!(
+        "xp_google_oauth={}",
+        cookie_value(&set_cookies(&res), "xp_google_oauth").unwrap()
+    );
+    h.google.queue(Ok(valid_claims(
+        &pairs["nonce"],
+        "sub-meera",
+        "meera@xperie.nz",
+        t0(),
+    )));
+    let res = h
+        .get(
+            &format!(
+                "/api/auth/google/callback?code=c&state={}",
+                enc(&pairs["state"])
+            ),
+            Some(&cookie),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    assert_eq!(location(&res), "/");
+
+    let rows = audit_actions(h).await;
+    let meera: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'meera@xperie.nz'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].0, "invitation.created");
+    assert_eq!(rows[0].1, Some(w.asha.as_uuid()));
+    assert_eq!(
+        rows[1],
+        (
+            "invitation.accepted".into(),
+            Some(meera),
+            "invitation".into(),
+            Some(inv)
+        )
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn code_signin_writes_invitation_accepted_audit(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        json!({"display_name":"Fran","email":"fran@example.com","role_id":h.roles.freelancer,
+               "is_freelancer":true,"access_ends_on":"2027-01-31"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let inv: uuid::Uuid = id_of(&body_json(res).await).parse().unwrap();
+    emails(h, 1).await;
+    let session = sign_in_code(h, "fran@example.com").await;
+    assert_eq!(h.me(&session).await.status(), StatusCode::OK);
+
+    let fran: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'fran@example.com'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let rows = audit_actions(h).await;
+    assert_eq!(
+        rows.last().unwrap(),
+        &(
+            "invitation.accepted".to_string(),
+            Some(fran),
+            "invitation".to_string(),
+            Some(inv)
+        )
+    );
+    // Accepting twice is not possible, so exactly one accepted entry exists.
+    assert_eq!(
+        rows.iter().filter(|r| r.0 == "invitation.accepted").count(),
+        1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reinviting_after_revoke_reuses_the_invited_user(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = "/api/admin/invitations/studio";
+    let body = staff_invite("Meera", "meera@xperie.nz", h.roles.lead);
+    let res = post(h, uri, Some(&w.asha_s), body.clone()).await;
+    let inv = id_of(&body_json(res).await);
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let res = post(h, uri, Some(&w.asha_s), body).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_ne!(id_of(&body_json(res).await), inv);
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'meera@xperie.nz'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.invitations where accepted_at is null and revoked_at is null"
+        )
+        .await,
+        1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invalid_input_is_rejected_without_writes(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let role = w.h.roles.client_reviewer;
+    for (body, want) in [
+        (
+            json!({"display_name":"","email":"a@kestrel.com","role_id":role}),
+            "invalid_display_name",
+        ),
+        (
+            json!({"display_name":"A","role_id":role}),
+            "invalid_identifier",
+        ),
+        (
+            json!({"display_name":"A","email":"a@kestrel.com","phone":"+919876543210","role_id":role}),
+            "invalid_identifier",
+        ),
+        (
+            json!({"display_name":"A","email":"not-an-email","role_id":role}),
+            "invalid_identifier",
+        ),
+        (
+            json!({"display_name":"A","email":"a@kestrel.com","role_id":uuid::Uuid::now_v7()}),
+            "unknown_role",
+        ),
+    ] {
+        let res = post(h, &uri, Some(&w.riya_s), body.clone()).await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body_json(res).await, json!({"error": want}), "{body}");
+    }
+    let res = h
+        .send(
+            Request::post(&uri)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, format!("xp_session={}", w.riya_s))
+                .body(Body::from("{not json"))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn freelancer_cannot_hold_a_role_that_reaches_every_project(pool: PgPool) {
+    // A freelancer signs in with a code, never Google, so they may only hold a role scoped to
+    // assigned projects (not Admin/Lead).
+    let w = world(pool).await;
+    let h = &w.h;
+    for role in [h.roles.admin, h.roles.lead] {
+        let res = post(
+            h,
+            "/api/admin/invitations/studio",
+            Some(&w.asha_s),
+            json!({"display_name":"Fran","email":"fran@example.com","role_id":role,
+                   "is_freelancer":true,"access_ends_on":"2027-01-31"}),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body_json(res).await,
+            json!({"error": "role_not_allowed_for_freelancer"})
+        );
+    }
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'fran@example.com'"
+        )
+        .await,
+        0
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn revoke_and_resend_follow_the_invitation_scope(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+
+    // A studio invitation by the Admin: only users.manage may revoke or resend it.
+    let res = post(
+        h,
+        "/api/admin/invitations/studio",
+        Some(&w.asha_s),
+        staff_invite("Meera", "meera@xperie.nz", h.roles.lead),
+    )
+    .await;
+    let studio_inv = id_of(&body_json(res).await);
+    // An invitation to P2 (Osprey), made by the Admin.
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p2),
+        Some(&w.asha_s),
+        project_invite("Eve", "eve@osprey.com", h.roles.client_reviewer),
+    )
+    .await;
+    let p2_inv = id_of(&body_json(res).await);
+
+    for who in [&lena_s, &w.riya_s] {
+        for inv in [&studio_inv] {
+            let r = delete(h, &format!("/api/admin/invitations/{inv}"), Some(who)).await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND);
+            let r = post_empty(
+                h,
+                &format!("/api/admin/invitations/{inv}/resend"),
+                Some(who),
+            )
+            .await;
+            assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        }
+    }
+    // Riya (lead of P1 only) cannot see or touch P2's invitation; same 404 as an unknown id.
+    let unknown = delete(
+        h,
+        &format!("/api/admin/invitations/{}", uuid::Uuid::now_v7()),
+        Some(&w.riya_s),
+    )
+    .await;
+    let (us, ub) = (unknown.status(), axum_bytes(unknown).await);
+    let r = delete(
+        h,
+        &format!("/api/admin/invitations/{p2_inv}"),
+        Some(&w.riya_s),
+    )
+    .await;
+    assert_eq!((r.status(), axum_bytes(r).await), (us, ub.clone()));
+    let r = post_empty(
+        h,
+        &format!("/api/admin/invitations/{p2_inv}/resend"),
+        Some(&w.riya_s),
+    )
+    .await;
+    assert_eq!((r.status(), axum_bytes(r).await), (us, ub));
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.invitations where revoked_at is not null"
+        )
+        .await,
+        0
+    );
+    // Lead has client.invite on all projects (scope all): may manage P2's invitation.
+    let r = delete(
+        h,
+        &format!("/api/admin/invitations/{p2_inv}"),
+        Some(&lena_s),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    // The Admin may revoke the studio invitation.
+    let r = delete(
+        h,
+        &format!("/api/admin/invitations/{studio_inv}"),
+        Some(&w.asha_s),
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    // Malformed id: the same 404.
+    let r = delete(h, "/api/admin/invitations/not-a-uuid", Some(&w.asha_s)).await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}

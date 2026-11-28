@@ -1,0 +1,642 @@
+//! Invitations (studio users and client project members).
+//!
+//! Inviting creates the invitee's `users` row (status `invited`) with their role rows
+//! (`studio_memberships`, or `client_users` + an `invited` `project_members` row) and an
+//! `invitations` row, all in the caller's transaction together with the audit entry
+//! (ruling R5). There is no token: the invitee accepts by completing a normal sign-in, which
+//! matches the pending invitation by (studio, normalised identifier) and flips everything to
+//! `active` through `app.auth_accept_invitation` (which also writes `invitation.accepted`).
+//!
+//! Every function expects a connection inside `db::tx::with_user` for the acting user, so RLS
+//! applies. Capability checks are the caller's. Time is supplied by the caller (ruling R8).
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use domain::identifier::Identifier;
+use domain::ids::{ClientCompanyId, InvitationId, ProjectId, RoleId, UserId};
+use domain::principal::{ProjectScope, Side};
+use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::audit::{AuditEntry, record};
+use crate::users::parse_side;
+
+/// An invitation is valid for 7 days from creation or the last resend.
+pub fn ttl() -> Duration {
+    Duration::days(7)
+}
+
+/// Who performs the change (for the audit entry).
+#[derive(Debug, Clone, Copy)]
+pub struct Actor {
+    pub user: UserId,
+    pub preview_of: Option<UserId>,
+}
+
+/// A role's side and, for studio roles, the projects it reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoleInfo {
+    pub side: Side,
+    pub scope: Option<ProjectScope>,
+}
+
+pub async fn role_info(
+    conn: &mut PgConnection,
+    role: RoleId,
+) -> Result<Option<RoleInfo>, sqlx::Error> {
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("select side, project_scope from app.roles where id = $1")
+            .bind(role.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.and_then(|(side, scope)| {
+        let scope = match scope.as_deref() {
+            None => None,
+            Some("all") => Some(ProjectScope::All),
+            Some("assigned") => Some(ProjectScope::Assigned),
+            Some(_) => return None,
+        };
+        Some(RoleInfo {
+            side: parse_side(&side)?,
+            scope,
+        })
+    }))
+}
+
+/// How the invitee is told to sign in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInKind {
+    /// Studio staff: Google Workspace.
+    Google,
+    /// Clients and freelancers: a one-time code by email or WhatsApp.
+    Code,
+}
+
+/// What the delivery step needs to (re)send an invitation: no secret, only who and how.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delivery {
+    /// Normalised email or E.164 phone.
+    pub identifier: String,
+    pub kind: SignInKind,
+    pub inviter_name: String,
+}
+
+impl Delivery {
+    pub fn is_email(&self) -> bool {
+        self.identifier.contains('@')
+    }
+}
+
+/// A created, refreshed or resent invitation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issued {
+    pub id: InvitationId,
+    pub expires_at: DateTime<Utc>,
+    pub delivery: Delivery,
+}
+
+fn identifier_text(i: &Identifier) -> &str {
+    match i {
+        Identifier::Email(s) | Identifier::Phone(s) => s,
+    }
+}
+
+fn contact(i: &Identifier) -> (Option<&str>, Option<&str>) {
+    match i {
+        Identifier::Email(s) => (Some(s), None),
+        Identifier::Phone(s) => (None, Some(s)),
+    }
+}
+
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some("23505"))
+}
+
+/// `(id, side, status)` of the studio user whose email or phone equals the identifier.
+async fn find_user(
+    conn: &mut PgConnection,
+    identifier: &str,
+) -> Result<Option<(Uuid, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "select id, side, status from app.users \
+         where studio_id = app.current_studio_id() \
+           and (email operator(public.=) $1::public.citext or phone = $1) \
+         limit 1",
+    )
+    .bind(identifier)
+    .fetch_optional(conn)
+    .await
+}
+
+async fn insert_user(
+    conn: &mut PgConnection,
+    side: &str,
+    display_name: &str,
+    identifier: &Identifier,
+) -> Result<Uuid, sqlx::Error> {
+    let (email, phone) = contact(identifier);
+    sqlx::query_scalar(
+        "insert into app.users (studio_id, side, display_name, email, phone, status) \
+         values (app.current_studio_id(), $1, $2, $3, $4, 'invited') returning id",
+    )
+    .bind(side)
+    .bind(display_name)
+    .bind(email)
+    .bind(phone)
+    .fetch_one(conn)
+    .await
+}
+
+/// The not accepted, not revoked invitation of `user` for the given scope, if any (expired
+/// ones included: they stay "pending" until superseded or revoked).
+async fn pending_for(
+    conn: &mut PgConnection,
+    user: Uuid,
+    project: Option<Uuid>,
+) -> Result<Option<(Uuid, DateTime<Utc>)>, sqlx::Error> {
+    sqlx::query_as(
+        "select id, expires_at from app.invitations \
+         where user_id = $1 and project_id is not distinct from $2 \
+           and accepted_at is null and revoked_at is null \
+         for update",
+    )
+    .bind(user)
+    .bind(project)
+    .fetch_optional(conn)
+    .await
+}
+
+async fn supersede(
+    conn: &mut PgConnection,
+    invitation: Uuid,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("update app.invitations set revoked_at = $2 where id = $1")
+        .bind(invitation)
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+struct NewInvitation<'a> {
+    side: &'a str,
+    identifier: &'a str,
+    user: Uuid,
+    role: RoleId,
+    project: Option<ProjectId>,
+    invited_by: UserId,
+}
+
+async fn insert_invitation(
+    conn: &mut PgConnection,
+    inv: &NewInvitation<'_>,
+    expires_at: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "insert into app.invitations \
+         (studio_id, side, identifier, user_id, role_id, project_id, invited_by, expires_at) \
+         values (app.current_studio_id(), $1, $2, $3, $4, $5, $6, $7) returning id",
+    )
+    .bind(inv.side)
+    .bind(inv.identifier)
+    .bind(inv.user)
+    .bind(inv.role.as_uuid())
+    .bind(inv.project.map(|p| p.as_uuid()))
+    .bind(inv.invited_by.as_uuid())
+    .bind(expires_at)
+    .fetch_one(conn)
+    .await
+}
+
+/// The delivery details of an invitation visible to the connection's user.
+pub async fn delivery(
+    conn: &mut PgConnection,
+    invitation: InvitationId,
+) -> Result<Option<Delivery>, sqlx::Error> {
+    let row: Option<(String, String, bool, String)> = sqlx::query_as(
+        "select i.identifier, i.side, coalesce(m.is_freelancer, false), inviter.display_name \
+         from app.invitations i \
+         left join app.studio_memberships m on m.user_id = i.user_id \
+         join app.users inviter on inviter.id = i.invited_by \
+         where i.id = $1",
+    )
+    .bind(invitation.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(
+        row.map(|(identifier, side, is_freelancer, inviter_name)| Delivery {
+            identifier,
+            kind: if side == "studio" && !is_freelancer {
+                SignInKind::Google
+            } else {
+                SignInKind::Code
+            },
+            inviter_name,
+        }),
+    )
+}
+
+async fn issued(
+    conn: &mut PgConnection,
+    id: Uuid,
+    expires_at: DateTime<Utc>,
+) -> Result<Option<Issued>, sqlx::Error> {
+    let id = InvitationId(id);
+    Ok(delivery(conn, id).await?.map(|delivery| Issued {
+        id,
+        expires_at,
+        delivery,
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Studio invitations
+// ---------------------------------------------------------------------------------------------
+
+pub struct StudioInvite<'a> {
+    pub display_name: &'a str,
+    pub identifier: &'a Identifier,
+    pub role_id: RoleId,
+    pub is_freelancer: bool,
+    pub access_ends_on: Option<NaiveDate>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StudioOutcome {
+    Created(Issued),
+    /// The identifier belongs to a user who is not just an invitee without a live invitation.
+    AlreadyExists,
+    /// A live (unexpired) studio invitation exists for the identifier.
+    AlreadyInvited,
+}
+
+/// Invite a staff member or freelancer. An invitee whose earlier invitation was revoked or has
+/// expired is re-invited on the same `users` row (the old invitation is superseded).
+pub async fn create_studio(
+    conn: &mut PgConnection,
+    actor: Actor,
+    inv: &StudioInvite<'_>,
+    now: DateTime<Utc>,
+) -> Result<StudioOutcome, sqlx::Error> {
+    let identifier = identifier_text(inv.identifier);
+    let user = match find_user(conn, identifier).await? {
+        Some((id, side, status)) => {
+            let reusable = side == "studio"
+                && status == "invited"
+                && sqlx::query_scalar::<_, bool>(
+                    "select exists (select 1 from app.studio_memberships where user_id = $1)",
+                )
+                .bind(id)
+                .fetch_one(&mut *conn)
+                .await?;
+            if !reusable {
+                return Ok(StudioOutcome::AlreadyExists);
+            }
+            if let Some((pending, expires_at)) = pending_for(conn, id, None).await? {
+                if expires_at > now {
+                    return Ok(StudioOutcome::AlreadyInvited);
+                }
+                supersede(conn, pending, now).await?;
+            }
+            sqlx::query("update app.users set display_name = $2 where id = $1")
+                .bind(id)
+                .bind(inv.display_name)
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query(
+                "update app.studio_memberships \
+                 set role_id = $2, is_freelancer = $3, access_ends_on = $4 where user_id = $1",
+            )
+            .bind(id)
+            .bind(inv.role_id.as_uuid())
+            .bind(inv.is_freelancer)
+            .bind(inv.access_ends_on)
+            .execute(&mut *conn)
+            .await?;
+            id
+        }
+        None => {
+            let id = match insert_user(conn, "studio", inv.display_name, inv.identifier).await {
+                Ok(id) => id,
+                // Lost a race with a concurrent invite of the same identifier.
+                Err(e) if is_unique_violation(&e) => return Ok(StudioOutcome::AlreadyExists),
+                Err(e) => return Err(e),
+            };
+            sqlx::query(
+                "insert into app.studio_memberships \
+                 (user_id, studio_id, role_id, is_freelancer, access_ends_on) \
+                 values ($1, app.current_studio_id(), $2, $3, $4)",
+            )
+            .bind(id)
+            .bind(inv.role_id.as_uuid())
+            .bind(inv.is_freelancer)
+            .bind(inv.access_ends_on)
+            .execute(&mut *conn)
+            .await?;
+            id
+        }
+    };
+
+    let expires_at = now + ttl();
+    let id = match insert_invitation(
+        conn,
+        &NewInvitation {
+            side: "studio",
+            identifier,
+            user,
+            role: inv.role_id,
+            project: None,
+            invited_by: actor.user,
+        },
+        expires_at,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) if is_unique_violation(&e) => return Ok(StudioOutcome::AlreadyInvited),
+        Err(e) => return Err(e),
+    };
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(actor.user),
+            preview_of: actor.preview_of,
+            action: "invitation.created",
+            target_type: "invitation",
+            target_id: Some(id),
+            data: json!({
+                "side": "studio",
+                "role_id": inv.role_id,
+                "is_freelancer": inv.is_freelancer,
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    match issued(conn, id, expires_at).await? {
+        Some(issued) => Ok(StudioOutcome::Created(issued)),
+        None => Err(sqlx::Error::RowNotFound),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Client project invitations
+// ---------------------------------------------------------------------------------------------
+
+pub struct ProjectInvite<'a> {
+    pub display_name: &'a str,
+    pub identifier: &'a Identifier,
+    pub role_id: RoleId,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectOutcome {
+    Created(Issued),
+    /// Nothing was written: the identifier already belongs to someone the inviter must not
+    /// learn about (a studio user, another company's client, a deactivated user, or an
+    /// existing active member of this project). The caller answers exactly as for `Created`.
+    Concealed,
+}
+
+/// The company that owns `project`, if the project is visible to the connection's user.
+pub async fn project_company(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<ClientCompanyId>, sqlx::Error> {
+    let id: Option<Uuid> =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(project.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(id.map(ClientCompanyId))
+}
+
+/// Invite a client user to `project` (of `company`) with a client-side role.
+///
+/// A new identifier gets a new client user of the project's company. An existing active or
+/// invited client user of the SAME company gets (or keeps) an `invited` membership of this
+/// project and a fresh invitation (any live one for this project is superseded). Anything else
+/// is [`ProjectOutcome::Concealed`] so the inviter learns nothing about other users.
+pub async fn create_project(
+    conn: &mut PgConnection,
+    actor: Actor,
+    project: ProjectId,
+    company: ClientCompanyId,
+    inv: &ProjectInvite<'_>,
+    now: DateTime<Utc>,
+) -> Result<ProjectOutcome, sqlx::Error> {
+    let identifier = identifier_text(inv.identifier);
+    let user = match find_user(conn, identifier).await? {
+        Some((id, side, status)) => {
+            if side != "client" || status == "deactivated" {
+                return Ok(ProjectOutcome::Concealed);
+            }
+            let same_company = sqlx::query_scalar::<_, bool>(
+                "select exists (select 1 from app.client_users \
+                 where user_id = $1 and client_company_id = $2)",
+            )
+            .bind(id)
+            .bind(company.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+            if !same_company {
+                return Ok(ProjectOutcome::Concealed);
+            }
+            let member: Option<String> = sqlx::query_scalar(
+                "select status from app.project_members \
+                 where project_id = $1 and user_id = $2 for update",
+            )
+            .bind(project.as_uuid())
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            match member.as_deref() {
+                Some("active") => return Ok(ProjectOutcome::Concealed),
+                Some(_) => {
+                    sqlx::query(
+                        "update app.project_members set status = 'invited', role_id = $3 \
+                         where project_id = $1 and user_id = $2",
+                    )
+                    .bind(project.as_uuid())
+                    .bind(id)
+                    .bind(inv.role_id.as_uuid())
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                None => insert_member(conn, project, id, inv.role_id).await?,
+            }
+            if let Some((pending, _)) = pending_for(conn, id, Some(project.as_uuid())).await? {
+                supersede(conn, pending, now).await?;
+            }
+            id
+        }
+        None => {
+            let id = match insert_user(conn, "client", inv.display_name, inv.identifier).await {
+                Ok(id) => id,
+                Err(e) if is_unique_violation(&e) => return Ok(ProjectOutcome::Concealed),
+                Err(e) => return Err(e),
+            };
+            sqlx::query(
+                "insert into app.client_users (user_id, studio_id, client_company_id) \
+                 values ($1, app.current_studio_id(), $2)",
+            )
+            .bind(id)
+            .bind(company.as_uuid())
+            .execute(&mut *conn)
+            .await?;
+            insert_member(conn, project, id, inv.role_id).await?;
+            id
+        }
+    };
+
+    let expires_at = now + ttl();
+    let id = match insert_invitation(
+        conn,
+        &NewInvitation {
+            side: "client",
+            identifier,
+            user,
+            role: inv.role_id,
+            project: Some(project),
+            invited_by: actor.user,
+        },
+        expires_at,
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(e) if is_unique_violation(&e) => return Ok(ProjectOutcome::Concealed),
+        Err(e) => return Err(e),
+    };
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(actor.user),
+            preview_of: actor.preview_of,
+            action: "invitation.created",
+            target_type: "invitation",
+            target_id: Some(id),
+            data: json!({
+                "side": "client",
+                "project_id": project,
+                "role_id": inv.role_id,
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    match issued(conn, id, expires_at).await? {
+        Some(issued) => Ok(ProjectOutcome::Created(issued)),
+        None => Err(sqlx::Error::RowNotFound),
+    }
+}
+
+async fn insert_member(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: Uuid,
+    role: RoleId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.project_members (project_id, user_id, studio_id, role_id, status) \
+         values ($1, $2, app.current_studio_id(), $3, 'invited')",
+    )
+    .bind(project.as_uuid())
+    .bind(user)
+    .bind(role.as_uuid())
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Revoke and resend
+// ---------------------------------------------------------------------------------------------
+
+/// A not accepted, not revoked invitation (expired ones included) the connection's user can see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Managed {
+    pub id: InvitationId,
+    pub side: Side,
+    pub project_id: Option<ProjectId>,
+}
+
+/// Lock the pending invitation `id`. Project invitations are returned only for projects the
+/// user can see (RLS membership backstop); the capability check is the caller's.
+pub async fn find_pending(
+    conn: &mut PgConnection,
+    id: InvitationId,
+) -> Result<Option<Managed>, sqlx::Error> {
+    let row: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "select i.id, i.side, i.project_id from app.invitations i \
+         where i.id = $1 and i.accepted_at is null and i.revoked_at is null \
+           and (i.project_id is null or i.project_id in (select app.visible_project_ids())) \
+         for update",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.and_then(|(id, side, project)| {
+        Some(Managed {
+            id: InvitationId(id),
+            side: parse_side(&side)?,
+            project_id: project.map(ProjectId),
+        })
+    }))
+}
+
+/// Revoke: the invitation is ignored at sign-in from now on.
+pub async fn revoke(
+    conn: &mut PgConnection,
+    actor: Actor,
+    inv: Managed,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    supersede(conn, inv.id.as_uuid(), now).await?;
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(actor.user),
+            preview_of: actor.preview_of,
+            action: "invitation.revoked",
+            target_type: "invitation",
+            target_id: Some(inv.id.as_uuid()),
+            data: json!({}),
+            at: now,
+        },
+    )
+    .await
+}
+
+/// Reset the expiry to `now + 7 days` and return what is needed to send the same message again.
+pub async fn resend(
+    conn: &mut PgConnection,
+    actor: Actor,
+    inv: Managed,
+    now: DateTime<Utc>,
+) -> Result<Issued, sqlx::Error> {
+    let expires_at = now + ttl();
+    sqlx::query("update app.invitations set expires_at = $2 where id = $1")
+        .bind(inv.id.as_uuid())
+        .bind(expires_at)
+        .execute(&mut *conn)
+        .await?;
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(actor.user),
+            preview_of: actor.preview_of,
+            action: "invitation.resent",
+            target_type: "invitation",
+            target_id: Some(inv.id.as_uuid()),
+            data: json!({}),
+            at: now,
+        },
+    )
+    .await?;
+    match issued(conn, inv.id.as_uuid(), expires_at).await? {
+        Some(issued) => Ok(issued),
+        None => Err(sqlx::Error::RowNotFound),
+    }
+}

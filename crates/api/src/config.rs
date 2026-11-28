@@ -42,6 +42,8 @@ pub struct Config {
     pub whatsapp_phone_number_id: String,
     pub whatsapp_token: String,
     pub whatsapp_otp_template: String,
+    /// Approved WhatsApp utility template for invitations (params: inviter name, sign-in link).
+    pub whatsapp_invite_template: String,
     /// Language code of the approved OTP template (e.g. `en`, `en_US`).
     pub whatsapp_otp_template_language: String,
     /// Graph API version for the WhatsApp Cloud API (e.g. `v23.0`).
@@ -72,6 +74,7 @@ impl std::fmt::Debug for Config {
             .field("whatsapp_phone_number_id", &self.whatsapp_phone_number_id)
             .field("whatsapp_token", &R)
             .field("whatsapp_otp_template", &self.whatsapp_otp_template)
+            .field("whatsapp_invite_template", &self.whatsapp_invite_template)
             .field(
                 "whatsapp_otp_template_language",
                 &self.whatsapp_otp_template_language,
@@ -132,6 +135,7 @@ impl Config {
             whatsapp_phone_number_id: opt("WHATSAPP_PHONE_NUMBER_ID", ""),
             whatsapp_token: opt("WHATSAPP_TOKEN", ""),
             whatsapp_otp_template: opt("WHATSAPP_OTP_TEMPLATE", ""),
+            whatsapp_invite_template: opt("WHATSAPP_INVITE_TEMPLATE", "xp_invitation"),
             whatsapp_otp_template_language: opt("WHATSAPP_OTP_TEMPLATE_LANGUAGE", "en"),
             whatsapp_api_version: opt("WHATSAPP_API_VERSION", "v23.0"),
             studio_timezone: opt("STUDIO_TIMEZONE", "Asia/Kolkata"),
@@ -295,5 +299,6 @@ mod tests {
         let c = Config::test_default();
         assert_eq!(c.session_cookie_name, "xp_session");
         assert_eq!(c.studio_timezone, "Asia/Kolkata");
+        assert_eq!(c.whatsapp_invite_template, "xp_invitation");
     }
 }
