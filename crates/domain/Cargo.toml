@@ -6,6 +6,9 @@ publish.workspace = true
 
 [dependencies]
 chrono.workspace = true
+chrono-tz.workspace = true
+phonenumber.workspace = true
+thiserror.workspace = true
 serde.workspace = true
 strum.workspace = true
 uuid.workspace = true
