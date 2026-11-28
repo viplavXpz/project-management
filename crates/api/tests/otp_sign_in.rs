@@ -955,3 +955,113 @@ async fn channel_must_match_identifier_kind(pool: PgPool) {
     assert!(h.emails(0).await.is_empty());
     assert!(h.wa.sent().is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fix round 1 (ruling R19): decoy challenges come from the database like real ones
+// ---------------------------------------------------------------------------------------------
+
+/// Share of `n` requests whose challenge id has a hex digit >= '8' at index 15 (the first digit
+/// after the version nibble). Postgres `uuidv7()` fills it with sub-millisecond time bits
+/// (about half are >= '8'); the `uuid` crate's generator never produces one.
+async fn high_share(h: &Harness, identifier: &str, n: usize) -> f64 {
+    let mut high = 0usize;
+    for _ in 0..n {
+        let r = h.request_code(identifier, "email").await;
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+        let id = uuid::Uuid::parse_str(r.body["challenge_id"].as_str().unwrap()).unwrap();
+        assert_eq!(id.get_version_num(), 7);
+        let c = id.to_string().chars().nth(15).unwrap();
+        if c >= '8' {
+            high += 1;
+        }
+        // Stay clear of the send limits and let Postgres' sub-millisecond bits vary.
+        h.advance(chrono::Duration::minutes(16));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    high as f64 / n as f64
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn challenge_ids_come_from_one_generator_for_eligible_and_unknown(pool: PgPool) {
+    let h = harness(pool).await;
+    h.client_riya().await;
+    let eligible = high_share(&h, "riya@kestrel.com", 300).await;
+    let unknown = high_share(&h, "nobody@example.com", 300).await;
+    assert!(eligible > 0.25, "eligible high share {eligible}");
+    assert!(unknown > 0.25, "unknown high share {unknown}");
+}
+
+async fn challenge_rows(h: &Harness, identifier: &str) -> i64 {
+    sqlx::query_scalar("select count(*) from app.otp_challenges where identifier = $1")
+        .bind(identifier)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_ineligible_request_stores_exactly_one_decoy_row_and_sends_nothing(pool: PgPool) {
+    let h = harness(pool).await;
+    let riya = h.client_riya().await;
+    h.studio
+        .staff("Asha", "asha@xperie.nz", h.roles.admin)
+        .await
+        .unwrap();
+
+    h.request_code("nobody@example.com", "email").await;
+    assert_eq!(challenge_rows(&h, "nobody@example.com").await, 1);
+    h.request_code("asha@xperie.nz", "email").await;
+    assert_eq!(challenge_rows(&h, "asha@xperie.nz").await, 1);
+
+    // Rate limited: three real sends, then decoys; one row per request regardless.
+    for _ in 0..3 {
+        h.request_code("riya@kestrel.com", "email").await;
+    }
+    assert_eq!(h.emails(3).await.len(), 3);
+    h.request_code("riya@kestrel.com", "email").await;
+    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 4);
+    assert_eq!(
+        h.emails(3).await.len(),
+        3,
+        "rate-limited request sends nothing"
+    );
+
+    h.advance(chrono::Duration::hours(1));
+    h.studio
+        .set_user_status(riya, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    h.request_code("riya@kestrel.com", "email").await;
+    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 5);
+    assert_eq!(h.emails(3).await.len(), 3);
+    assert!(h.wa.sent().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn decoy_challenge_counts_attempts_burns_and_never_signs_in(pool: PgPool) {
+    let h = harness(pool).await;
+    let r = h.request_code("nobody@example.com", "email").await;
+    let id = r.body["challenge_id"].clone();
+    let uid = uuid::Uuid::parse_str(id.as_str().unwrap()).unwrap();
+    let state = || async {
+        sqlx::query_as::<_, (i32, bool)>(
+            "select attempts, consumed_at is not null from app.otp_challenges where id = $1",
+        )
+        .bind(uid)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+    };
+    assert_eq!(state().await, (0, false));
+
+    let codes = ["000000", "123456", "999999", "424242", "000001", "654321"];
+    for (i, code) in codes.iter().enumerate() {
+        let res = h.verify(&id, code, r.bind.as_deref()).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert!(cookie_value(&set_cookies(&res), "xp_session").is_none());
+        let (attempts, consumed) = state().await;
+        let n = (i + 1).min(5) as i32;
+        assert_eq!(attempts, n, "attempt {i}");
+        assert_eq!(consumed, i + 1 >= 5, "attempt {i}");
+    }
+}

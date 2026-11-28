@@ -16,7 +16,7 @@
 
 use auth::otp::{
     BIND_COOKIE, BIND_COOKIE_MAX_AGE_SECS, BindToken, MAX_VERIFY_ATTEMPTS, OtpCode, code_hash,
-    code_ttl, generate_code, is_well_formed,
+    code_ttl, decoy_code_hash, generate_code, is_well_formed,
 };
 use auth::rate_limit;
 use auth::session::{SESSION_MAX_AGE_SECS, SessionToken, session_ttl};
@@ -136,40 +136,70 @@ fn bad_key<E>(_: E) -> ApiError {
     ApiError::Internal("otp hmac key unusable")
 }
 
-/// Create a challenge for `req` if the identifier may get a code and is within the send
-/// limits. `None` means "send nothing" (the response is the same).
+/// Longest identifier text stored for a request that is not a valid identifier.
+const RAW_IDENTIFIER_MAX_CHARS: usize = 320;
+
+/// Store exactly one challenge for `req` and say what to deliver, if anything. The row is
+/// created through the same definer function (and so the same Postgres id generator) whether
+/// the identifier is eligible, unknown, staff, deactivated, malformed or rate-limited; only an
+/// eligible one within the limits gets a real code hash and a delivery. The others get a random
+/// hash that no code can match, so a decoy id is indistinguishable from a real one.
 async fn plan_send(
     state: &AppState,
     req: &CodeRequest,
     ip: Option<&str>,
     now: DateTime<Utc>,
     bind: &BindToken,
-) -> Result<Option<(Uuid, Delivery)>, ApiError> {
-    // Normalise before any lookup (the pending-invitation match is exact text).
-    let Ok(identifier) = normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION) else {
-        return Ok(None);
-    };
-    let (identifier, channel) = match (identifier, req.channel) {
-        (Identifier::Email(e), ChannelIn::Email) => (e, Channel::Email),
-        (Identifier::Phone(p), ChannelIn::Whatsapp) => (p, Channel::WhatsApp),
-        _ => return Ok(None),
-    };
+) -> Result<(Uuid, Option<Delivery>), ApiError> {
     let studio = db::users::single_studio_id(&state.db).await?;
-    let within_limits =
-        db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits()).await?;
-    let found = eligible(&state.db, studio, &identifier, now).await?;
-    if !within_limits || found.is_none() {
-        return Ok(None);
-    }
-
-    let code = generate_code().map_err(bad_random)?;
     let binding = bind.binding_hash();
-    let hash = code_hash(
-        state.config.otp_hmac_secret.as_bytes(),
-        &binding,
-        code.expose(),
-    )
-    .map_err(bad_key)?;
+    let expires_at = now + code_ttl();
+
+    // Normalise before any lookup (the pending-invitation match is exact text).
+    let normalised = normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION)
+        .ok()
+        .and_then(|identifier| match (identifier, req.channel) {
+            (Identifier::Email(e), ChannelIn::Email) => Some((e, Channel::Email)),
+            (Identifier::Phone(p), ChannelIn::Whatsapp) => Some((p, Channel::WhatsApp)),
+            _ => None,
+        });
+    let channel = match req.channel {
+        ChannelIn::Email => Channel::Email,
+        ChannelIn::Whatsapp => Channel::WhatsApp,
+    };
+
+    let mut plan = None;
+    let identifier = match normalised {
+        Some((identifier, channel)) => {
+            let within_limits =
+                db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits())
+                    .await?;
+            let found = eligible(&state.db, studio, &identifier, now).await?;
+            if within_limits && found.is_some() {
+                plan = Some(channel);
+            }
+            identifier
+        }
+        None => req
+            .identifier
+            .trim()
+            .chars()
+            .take(RAW_IDENTIFIER_MAX_CHARS)
+            .collect(),
+    };
+
+    let (hash, delivery_code) = if plan.is_some() {
+        let code = generate_code().map_err(bad_random)?;
+        let hash = code_hash(
+            state.config.otp_hmac_secret.as_bytes(),
+            &binding,
+            code.expose(),
+        )
+        .map_err(bad_key)?;
+        (hash, Some(code))
+    } else {
+        (decoy_code_hash().map_err(bad_random)?, None)
+    };
     let id = db::otp::create_challenge(
         &state.db,
         studio,
@@ -177,17 +207,15 @@ async fn plan_send(
         channel,
         &hash,
         &binding,
-        now + code_ttl(),
+        expires_at,
     )
     .await?;
-    Ok(Some((
-        id,
-        Delivery {
-            channel,
-            to: identifier,
-            code,
-        },
-    )))
+    let delivery = delivery_code.map(|code| Delivery {
+        channel,
+        to: identifier,
+        code,
+    });
+    Ok((id, delivery))
 }
 
 fn otp_email(to: String, code: &OtpCode, configuration_set: &str) -> EmailMessage {
@@ -252,14 +280,11 @@ async fn request_code(
     let ip =
         rate_limit::client_ip(forwarded, peer, state.config.trust_proxy).map(|ip| ip.to_string());
 
-    // A decoy id for "send nothing": real ids are also UUIDv7, so the two are indistinguishable.
-    let challenge_id = match plan_send(&state, &req, ip.as_deref(), now, &bind).await? {
-        Some((id, delivery)) => {
-            deliver(&state, delivery);
-            id
-        }
-        None => Uuid::now_v7(),
-    };
+    // Every request gets a database-generated challenge id; only eligible ones are delivered.
+    let (challenge_id, delivery) = plan_send(&state, &req, ip.as_deref(), now, &bind).await?;
+    if let Some(delivery) = delivery {
+        deliver(&state, delivery);
+    }
 
     let cookie = cookies::set(
         BIND_COOKIE,

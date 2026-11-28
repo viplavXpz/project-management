@@ -109,6 +109,12 @@ pub fn code_hash(secret: &[u8], binding_hash: &[u8; 32], code: &str) -> Result<[
     Ok(mac.finalize().into_bytes().into())
 }
 
+/// A random 32-byte value stored as the `code_hash` of a decoy challenge. It is not the output
+/// of any code, so no submitted code can ever match it.
+pub fn decoy_code_hash() -> Result<[u8; 32], RandomError> {
+    random_bytes::<32>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
