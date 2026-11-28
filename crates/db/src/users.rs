@@ -143,3 +143,14 @@ pub async fn accept_invitation<'e>(
         .fetch_one(ex)
         .await
 }
+
+/// The display name of a user visible in the connection's RLS context.
+pub async fn display_name(
+    conn: &mut sqlx::PgConnection,
+    user: domain::ids::UserId,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("select display_name from app.users where id = $1")
+        .bind(user.as_uuid())
+        .fetch_optional(conn)
+        .await
+}

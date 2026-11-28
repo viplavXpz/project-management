@@ -10,6 +10,7 @@
 pub mod otp;
 pub mod pool;
 pub mod principal_loader;
+pub mod projects;
 pub mod roles;
 pub mod sessions;
 pub mod tx;

@@ -16,6 +16,11 @@ pub enum ApiError {
     /// ineligible user): `400 {"error":"invalid_code"}`.
     #[error("invalid code")]
     InvalidCode,
+    /// The resource does not exist OR the caller may not access it: the same response either
+    /// way, `404 {"error":"not_found"}`. The only public error for inaccessible resources;
+    /// there is deliberately no `Forbidden`.
+    #[error("not found")]
+    NotFound,
     /// A malformed request body: `400 {"error":"invalid_request"}`.
     #[error("invalid request")]
     InvalidRequest,
@@ -33,6 +38,7 @@ impl IntoResponse for ApiError {
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
             }
             ApiError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::InvalidCode => (StatusCode::BAD_REQUEST, "invalid_code"),
             ApiError::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid_request"),
         };

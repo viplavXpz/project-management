@@ -1,14 +1,77 @@
-//! `GET /api/me`: the smallest authenticated endpoint (Task 6 extends the response).
+//! `GET /api/me`: who the caller is and what they can do, as capability keys only (the UI
+//! never needs role names).
 
-use axum::{Json, Router, routing::get};
-use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-use crate::{AppState, extract::Authed};
+use axum::{Json, Router, extract::State, routing::get};
+use db::tx::with_user;
+use domain::capability::CapSet;
+use domain::ids::{ProjectId, UserId};
+use domain::principal::{Principal, Side};
+use serde::Serialize;
+
+use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/me", get(me))
 }
 
-async fn me(Authed(p): Authed) -> Json<Value> {
-    Json(json!({ "user_id": p.user_id }))
+#[derive(Debug, Serialize)]
+pub struct PreviewInfo {
+    /// The real Admin behind this preview session.
+    pub admin_user_id: UserId,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub side: &'static str,
+    /// Dotted capability keys of the studio role; always empty for client users.
+    pub studio_caps: Vec<String>,
+    /// Dotted capability keys held on each project the caller is an active member of.
+    pub project_caps: BTreeMap<ProjectId, Vec<String>>,
+    pub preview_of: Option<PreviewInfo>,
+}
+
+fn keys(caps: &CapSet) -> Vec<String> {
+    let mut keys: Vec<String> = caps.iter().map(|c| c.key().to_string()).collect();
+    keys.sort();
+    keys
+}
+
+pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
+    MeResponse {
+        user_id: p.user_id,
+        display_name,
+        side: match p.side {
+            Side::Studio => "studio",
+            Side::Client => "client",
+        },
+        studio_caps: p
+            .studio_role
+            .as_ref()
+            .map(|r| keys(&r.caps))
+            .unwrap_or_default(),
+        project_caps: p
+            .memberships
+            .iter()
+            .map(|(id, grant)| (*id, keys(&grant.caps)))
+            .collect(),
+        preview_of: p
+            .preview_of
+            .map(|admin_user_id| PreviewInfo { admin_user_id }),
+    }
+}
+
+async fn me(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<MeResponse>, ApiError> {
+    let name = with_user(&state.db, p.user_id, async |c| {
+        db::users::display_name(c, p.user_id).await
+    })
+    .await?
+    .ok_or(ApiError::SignedOut)?;
+    Ok(Json(build_me(&p, name)))
 }

@@ -3,6 +3,7 @@ pub mod cookies;
 pub mod error;
 pub mod extract;
 pub mod routes;
+pub mod scope;
 pub mod state;
 
 pub use config::{Config, ConfigError};
@@ -14,6 +15,7 @@ pub fn build_app(state: AppState) -> axum::Router {
     routes::health::router()
         .merge(routes::auth::router())
         .merge(routes::me::router())
+        .merge(routes::projects::router())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

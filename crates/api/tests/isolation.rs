@@ -1,0 +1,438 @@
+//! The isolation rule end to end (Task 6): anything a caller cannot access is a 404 whose
+//! response is byte-identical to a non-existent id. Runs under a real `xp_app` login
+//! (forced RLS) with sessions created directly through the definer functions.
+
+use std::sync::Arc;
+
+use api::{AppState, Config, build_app};
+use auth::session::{SessionToken, session_ttl};
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderMap, Request, StatusCode, header},
+};
+use chrono::{DateTime, TimeZone, Utc};
+use db::roles::{BuiltinRoles, seed_builtin_roles};
+use db::sessions::{NewSession, create as create_session};
+use db::testing::{MemberStatus, StudioFixture, TestDb, UserStatus};
+use domain::clock::FixedClock;
+use domain::ids::{ClientCompanyId, ProjectId, UserId};
+use http_body_util::BodyExt;
+use providers::{CaptureEmail, FakeWhatsApp};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
+}
+
+struct World {
+    db: TestDb,
+    studio: StudioFixture,
+    roles: BuiltinRoles,
+    app: Router,
+    company: ClientCompanyId,
+    p1: ProjectId,
+    p2: ProjectId,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    bytes: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.bytes).unwrap()
+    }
+}
+
+/// One studio, one client company with two projects (P1 "Alpha", P2 "Beta").
+async fn world(pool: PgPool) -> World {
+    let db = TestDb::new(pool).await.unwrap();
+    let studio = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, studio.id).await.unwrap();
+    drop(conn);
+    let company = studio.client_company("Kestrel Films").await.unwrap();
+    let p1 = studio.project(company, "KES-1", "Alpha").await.unwrap();
+    let p2 = studio.project(company, "KES-2", "Beta").await.unwrap();
+    let state = AppState {
+        db: db.app.clone(),
+        config: Arc::new(Config::test_default()),
+        clock: Arc::new(FixedClock::new(t0())),
+        email: Arc::new(CaptureEmail::new()),
+        whatsapp: Arc::new(FakeWhatsApp::new()),
+    };
+    World {
+        app: build_app(state),
+        db,
+        studio,
+        roles,
+        company,
+        p1,
+        p2,
+    }
+}
+
+impl World {
+    /// A signed-in session cookie value for `user` (created through the definer function).
+    async fn session(&self, user: UserId) -> String {
+        let token = SessionToken::generate().unwrap();
+        create_session(
+            &self.db.app,
+            NewSession {
+                studio_id: self.studio.id,
+                user_id: user,
+                token_hash: &token.hash(),
+                now: t0(),
+                expires_at: t0() + session_ttl(),
+                user_agent: None,
+                preview_target: None,
+            },
+        )
+        .await
+        .unwrap();
+        token.encode()
+    }
+
+    async fn get(&self, path: &str, session: Option<&str>) -> Reply {
+        let mut req = Request::get(path);
+        if let Some(s) = session {
+            req = req.header(header::COOKIE, format!("xp_session={s}"));
+        }
+        let res = self
+            .app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        Reply {
+            status,
+            headers,
+            bytes,
+        }
+    }
+
+    async fn client_of_p1(&self, email: &str) -> (UserId, String) {
+        let user = self
+            .studio
+            .client(self.company, "Riya", email)
+            .await
+            .unwrap();
+        self.studio
+            .member(
+                self.p1,
+                user,
+                Some(self.roles.client_lead),
+                MemberStatus::Active,
+            )
+            .await
+            .unwrap();
+        let s = self.session(user).await;
+        (user, s)
+    }
+
+    async fn artist_on_p1(&self) -> (UserId, String) {
+        let user = self
+            .studio
+            .staff("Arjun", "arjun@xperie.nz", self.roles.artist)
+            .await
+            .unwrap();
+        self.studio.assign(self.p1, user).await.unwrap();
+        let s = self.session(user).await;
+        (user, s)
+    }
+
+    async fn admin(&self) -> (UserId, String) {
+        let user = self
+            .studio
+            .staff("Maya", "maya@xperie.nz", self.roles.admin)
+            .await
+            .unwrap();
+        let s = self.session(user).await;
+        (user, s)
+    }
+}
+
+fn keys_of(v: &Value) -> Vec<String> {
+    let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+    k.sort();
+    k
+}
+
+fn ids_of(list: &Value) -> Vec<String> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_cannot_see_uninvited_project_same_company(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.client_of_p1("riya@kestrel.com").await;
+
+    let ok = w.get(&format!("/api/projects/{}", w.p1), Some(&s)).await;
+    assert_eq!(ok.status, StatusCode::OK);
+
+    let hidden = w.get(&format!("/api/projects/{}", w.p2), Some(&s)).await;
+    let random = w
+        .get(&format!("/api/projects/{}", uuid::Uuid::now_v7()), Some(&s))
+        .await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.bytes, random.bytes);
+    assert_eq!(hidden.json(), json!({"error": "not_found"}));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unknown_and_inaccessible_404_have_identical_headers_and_body(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, client) = w.client_of_p1("riya@kestrel.com").await;
+    let (_, artist) = w.artist_on_p1().await;
+
+    for s in [&client, &artist] {
+        let hidden = w.get(&format!("/api/projects/{}", w.p2), Some(s)).await;
+        let random = w
+            .get(&format!("/api/projects/{}", uuid::Uuid::now_v7()), Some(s))
+            .await;
+        let not_a_uuid = w.get("/api/projects/not-a-uuid", Some(s)).await;
+        for other in [&random, &not_a_uuid] {
+            assert_eq!(hidden.status, other.status);
+            assert_eq!(hidden.headers, other.headers);
+            assert_eq!(hidden.bytes, other.bytes);
+        }
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_list_only_member_projects(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.client_of_p1("riya@kestrel.com").await;
+
+    let list = w.get("/api/projects", Some(&s)).await;
+    assert_eq!(list.status, StatusCode::OK);
+    let v = list.json();
+    assert_eq!(ids_of(&v), vec![w.p1.to_string()]);
+    assert_eq!(keys_of(&v[0]), vec!["id", "name"]);
+    assert_eq!(v[0]["name"], "Alpha");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn artist_list_only_assigned(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.artist_on_p1().await;
+
+    let v = w.get("/api/projects", Some(&s)).await.json();
+    assert_eq!(ids_of(&v), vec![w.p1.to_string()]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn artist_cannot_open_unassigned_project_by_id(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.artist_on_p1().await;
+
+    let r = w.get(&format!("/api/projects/{}", w.p2), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.json(), json!({"error": "not_found"}));
+    let ok = w.get(&format!("/api/projects/{}", w.p1), Some(&s)).await;
+    assert_eq!(ok.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invited_but_not_accepted_client_sees_nothing(pool: PgPool) {
+    let w = world(pool).await;
+    let user = w
+        .studio
+        .client(w.company, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
+    // Membership is only invited; the user itself is active so they can hold a session.
+    w.studio
+        .member(w.p1, user, Some(w.roles.client_lead), MemberStatus::Invited)
+        .await
+        .unwrap();
+    let s = w.session(user).await;
+
+    let list = w.get("/api/projects", Some(&s)).await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.json(), json!([]));
+    let r = w.get(&format!("/api/projects/{}", w.p1), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn removed_member_loses_access_immediately(pool: PgPool) {
+    let w = world(pool).await;
+    let (user, s) = w.client_of_p1("riya@kestrel.com").await;
+    let path = format!("/api/projects/{}", w.p1);
+    assert_eq!(w.get(&path, Some(&s)).await.status, StatusCode::OK);
+
+    w.studio
+        .set_member_status(w.p1, user, MemberStatus::Removed)
+        .await
+        .unwrap();
+    // Same session, next request.
+    let r = w.get(&path, Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(w.get("/api/projects", Some(&s)).await.json(), json!([]));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn signed_out_gets_401_not_404(pool: PgPool) {
+    let w = world(pool).await;
+    for path in [
+        "/api/projects".to_string(),
+        format!("/api/projects/{}", w.p1),
+        format!("/api/projects/{}", uuid::Uuid::now_v7()),
+        "/api/me".to_string(),
+    ] {
+        let r = w.get(&path, None).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(r.json(), json!({"error": "signed_out"}));
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn deactivated_user_session_gets_401(pool: PgPool) {
+    let w = world(pool).await;
+    let (user, s) = w.client_of_p1("riya@kestrel.com").await;
+    assert_eq!(
+        w.get("/api/projects", Some(&s)).await.status,
+        StatusCode::OK
+    );
+
+    w.studio
+        .set_user_status(user, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    for path in [
+        "/api/projects".to_string(),
+        format!("/api/projects/{}", w.p1),
+        "/api/me".to_string(),
+    ] {
+        let r = w.get(&path, Some(&s)).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn me_lists_capability_keys_not_role_names(pool: PgPool) {
+    let w = world(pool).await;
+    let (admin, s) = w.admin().await;
+
+    let r = w.get("/api/me", Some(&s)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let v = r.json();
+    assert_eq!(
+        keys_of(&v),
+        vec![
+            "display_name",
+            "preview_of",
+            "project_caps",
+            "side",
+            "studio_caps",
+            "user_id"
+        ]
+    );
+    assert_eq!(v["user_id"], admin.to_string());
+    assert_eq!(v["display_name"], "Maya");
+    assert_eq!(v["side"], "studio");
+    assert!(v["preview_of"].is_null());
+    let caps: Vec<&str> = v["studio_caps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert!(!caps.is_empty());
+    assert!(caps.contains(&"project.view"));
+    assert!(caps.iter().all(|c| c.contains('.')));
+    assert!(v["project_caps"].is_object());
+    // No role name anywhere in the payload.
+    let text = String::from_utf8(r.bytes.clone()).unwrap();
+    for name in ["Admin", "Lead", "Artist", "role_name", "\"role\""] {
+        assert!(!text.contains(name), "{name} leaked into /api/me: {text}");
+    }
+
+    // An artist's project caps are listed per project, as keys.
+    let (_, artist) = w.artist_on_p1().await;
+    let v = w.get("/api/me", Some(&artist)).await.json();
+    let per_project = v["project_caps"][w.p1.to_string()].as_array().unwrap();
+    assert!(per_project.iter().any(|c| c == "project.view"));
+    assert!(v["project_caps"].get(w.p2.to_string()).is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_me_has_no_studio_caps(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.client_of_p1("riya@kestrel.com").await;
+
+    let v = w.get("/api/me", Some(&s)).await.json();
+    assert_eq!(v["side"], "client");
+    assert_eq!(v["studio_caps"], json!([]));
+    let caps = v["project_caps"][w.p1.to_string()].as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "project.view"));
+    assert!(v["project_caps"].get(w.p2.to_string()).is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_project_detail_includes_code_and_company_but_client_detail_does_not(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, client) = w.client_of_p1("riya@kestrel.com").await;
+    let (_, artist) = w.artist_on_p1().await;
+    let path = format!("/api/projects/{}", w.p1);
+
+    let studio = w.get(&path, Some(&artist)).await.json();
+    assert_eq!(
+        studio,
+        json!({
+            "id": w.p1.to_string(),
+            "code": "KES-1",
+            "name": "Alpha",
+            "client_company_name": "Kestrel Films",
+        })
+    );
+
+    let c = w.get(&path, Some(&client)).await;
+    assert_eq!(keys_of(&c.json()), vec!["id", "name"]);
+    let text = String::from_utf8(c.bytes).unwrap();
+    assert!(!text.contains("KES-1") && !text.contains("Kestrel"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, s) = w.admin().await;
+
+    // A second studio with its own project.
+    let other = w.db.studio("Other Studio").await.unwrap();
+    let company = other.client_company("Other Co").await.unwrap();
+    let foreign = other.project(company, "OTH-1", "Foreign").await.unwrap();
+
+    let v = w.get("/api/projects", Some(&s)).await.json();
+    let mut got = ids_of(&v);
+    got.sort();
+    let mut want = vec![w.p1.to_string(), w.p2.to_string()];
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(
+        keys_of(&v[0]),
+        vec!["client_company_name", "code", "id", "name"]
+    );
+
+    let r = w.get(&format!("/api/projects/{foreign}"), Some(&s)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let random = w
+        .get(&format!("/api/projects/{}", uuid::Uuid::now_v7()), Some(&s))
+        .await;
+    assert_eq!(r.bytes, random.bytes);
+    assert_eq!(r.headers, random.headers);
+}
