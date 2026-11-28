@@ -1,0 +1,252 @@
+//! Shared harness for the Google sign-in and access-lifecycle tests: a real `xp_app` pool
+//! (forced RLS), built-in roles, a `FixedClock` and a fake `IdTokenVerifier`.
+
+#![allow(dead_code)]
+
+use std::sync::{Arc, Mutex};
+
+use api::{AppState, Config, build_app};
+use async_trait::async_trait;
+use auth::google::{GoogleError, IdClaims, IdTokenVerifier};
+use auth::session::{SessionToken, session_ttl};
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, Response, header},
+};
+use chrono::{DateTime, TimeZone, Utc};
+use db::roles::{BuiltinRoles, seed_builtin_roles};
+use db::testing::{NewInvitation, NewUser, StudioFixture, TestDb, UserStatus};
+use domain::clock::{Clock, FixedClock};
+use domain::ids::{InvitationId, UserId};
+use domain::principal::Side;
+use http_body_util::BodyExt;
+use serde_json::Value;
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+pub const CLIENT_ID: &str = "test-client.apps.googleusercontent.com";
+pub const DOMAIN: &str = "xperie.nz";
+pub const ISSUER: &str = "https://accounts.google.com";
+
+pub fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
+}
+
+/// Scripted verifier: returns what the test queued and records what it was called with.
+#[derive(Default)]
+pub struct FakeGoogle {
+    next: Mutex<Option<Result<IdClaims, GoogleError>>>,
+    calls: Mutex<Vec<(String, String)>>,
+}
+
+impl FakeGoogle {
+    pub fn queue(&self, r: Result<IdClaims, GoogleError>) {
+        *self.next.lock().unwrap() = Some(r);
+    }
+
+    /// `(code, pkce_verifier)` of every call.
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl IdTokenVerifier for FakeGoogle {
+    async fn verify_code(&self, code: &str, pkce_verifier: &str) -> Result<IdClaims, GoogleError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((code.to_string(), pkce_verifier.to_string()));
+        self.next
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or(Err(GoogleError::Exchange))
+    }
+}
+
+/// Claims of a valid token for `sub`/`email` bound to `nonce`.
+pub fn valid_claims(nonce: &str, sub: &str, email: &str, now: DateTime<Utc>) -> IdClaims {
+    IdClaims {
+        iss: ISSUER.into(),
+        aud: vec![CLIENT_ID.into()],
+        azp: None,
+        exp: (now + chrono::Duration::hours(1)).timestamp(),
+        nonce: Some(nonce.into()),
+        sub: sub.into(),
+        email: Some(email.into()),
+        email_verified: true,
+        hd: Some(DOMAIN.into()),
+    }
+}
+
+pub struct Harness {
+    pub db: TestDb,
+    pub studio: StudioFixture,
+    pub roles: BuiltinRoles,
+    pub app: Router,
+    pub clock: Arc<FixedClock>,
+    pub google: Arc<FakeGoogle>,
+}
+
+pub async fn harness(pool: PgPool) -> Harness {
+    harness_with(pool, |_| {}).await
+}
+
+pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harness {
+    let db = TestDb::new(pool).await.unwrap();
+    let studio = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, studio.id).await.unwrap();
+    drop(conn);
+
+    let mut config = Config::test_default();
+    config.google_client_id = CLIENT_ID.into();
+    config.google_client_secret = "test-client-secret".into();
+    config.google_workspace_domain = DOMAIN.into();
+    tweak(&mut config);
+
+    let clock = Arc::new(FixedClock::new(t0()));
+    let google = Arc::new(FakeGoogle::default());
+    let state = AppState {
+        db: db.app.clone(),
+        config: Arc::new(config),
+        clock: clock.clone(),
+        email: Arc::new(providers::CaptureEmail::new()),
+        whatsapp: Arc::new(providers::FakeWhatsApp::new()),
+        google: google.clone(),
+    };
+    Harness {
+        app: build_app(state),
+        db,
+        studio,
+        roles,
+        clock,
+        google,
+    }
+}
+
+pub fn set_cookies(res: &Response<Body>) -> Vec<String> {
+    res.headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap().to_string())
+        .collect()
+}
+
+pub fn cookie_value(cookies: &[String], name: &str) -> Option<String> {
+    cookies.iter().find_map(|c| {
+        let (k, v) = c.split(';').next()?.split_once('=')?;
+        (k.trim() == name).then(|| v.trim().to_string())
+    })
+}
+
+pub fn cookie_line<'a>(cookies: &'a [String], name: &str) -> &'a str {
+    cookies
+        .iter()
+        .find(|c| c.starts_with(&format!("{name}=")))
+        .unwrap_or_else(|| panic!("no {name} cookie in {cookies:?}"))
+}
+
+pub fn location(res: &Response<Body>) -> String {
+    res.headers()
+        .get(header::LOCATION)
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default()
+}
+
+pub async fn body_json(res: Response<Body>) -> Value {
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    }
+}
+
+impl Harness {
+    pub async fn send(&self, req: Request<Body>) -> Response<Body> {
+        self.app.clone().oneshot(req).await.unwrap()
+    }
+
+    pub async fn get(&self, uri: &str, cookie: Option<&str>) -> Response<Body> {
+        let mut req = Request::get(uri);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        self.send(req.body(Body::empty()).unwrap()).await
+    }
+
+    pub async fn me(&self, session: &str) -> Response<Body> {
+        self.get("/api/me", Some(&format!("xp_session={session}")))
+            .await
+    }
+
+    /// Create a session for `user` directly (as the sign-in flows do); returns the cookie value.
+    pub async fn session_for(&self, user: UserId) -> String {
+        let token = SessionToken::generate().unwrap();
+        let now = self.clock.now();
+        db::sessions::create(
+            &self.db.app,
+            db::sessions::NewSession {
+                studio_id: self.studio.id,
+                user_id: user,
+                token_hash: &token.hash(),
+                now,
+                expires_at: now + session_ttl(),
+                user_agent: None,
+                preview_target: None,
+            },
+        )
+        .await
+        .unwrap();
+        token.encode()
+    }
+
+    pub async fn admin_user(&self) -> UserId {
+        self.studio
+            .staff("Asha", "asha@xperie.nz", self.roles.admin)
+            .await
+            .unwrap()
+    }
+
+    /// An invited staff user (no `google_sub`) with a pending studio invitation by `inviter`.
+    pub async fn invited_staff(
+        &self,
+        name: &str,
+        email: &str,
+        inviter: UserId,
+    ) -> (UserId, InvitationId) {
+        let user = self
+            .studio
+            .user(NewUser {
+                side: Side::Studio,
+                display_name: name,
+                email: Some(email),
+                phone: None,
+                google_sub: None,
+                status: UserStatus::Invited,
+            })
+            .await
+            .unwrap();
+        self.studio
+            .membership(user, self.roles.lead, false, None)
+            .await
+            .unwrap();
+        let inv = self
+            .studio
+            .invitation(NewInvitation {
+                side: Side::Studio,
+                identifier: email,
+                user_id: user,
+                role_id: self.roles.lead,
+                project_id: None,
+                invited_by: inviter,
+                expires_at: t0() + chrono::Duration::days(7),
+            })
+            .await
+            .unwrap();
+        (user, inv)
+    }
+}

@@ -1,10 +1,11 @@
-//! Authentication primitives: one-time codes ([`otp`]), session tokens ([`session`]) and send
+//! Authentication primitives: Google Workspace sign-in ([`google`]), one-time codes ([`otp`]), session tokens ([`session`]) and send
 //! limits / client IP resolution ([`rate_limit`]).
 //!
 //! Nothing in this crate logs. Secret-bearing types ([`otp::OtpCode`], [`otp::BindToken`],
 //! [`session::SessionToken`]) have redacting `Debug` impls and no `Display`, so they cannot leak
 //! into a tracing field by accident.
 
+pub mod google;
 pub mod otp;
 pub mod rate_limit;
 pub mod session;

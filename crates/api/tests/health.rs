@@ -22,6 +22,7 @@ async fn health_reports_db_ok(pool: PgPool) {
         )),
         email: Arc::new(CaptureEmail::new()),
         whatsapp: Arc::new(FakeWhatsApp::new()),
+        google: Arc::new(auth::google::UnconfiguredVerifier),
     };
     let app = build_app(state);
 

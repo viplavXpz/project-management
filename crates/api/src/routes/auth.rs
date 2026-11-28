@@ -1,4 +1,5 @@
-//! One-time code sign-in for clients and freelancers, and sign-out.
+//! One-time code sign-in for clients and freelancers, and sign-out. (Google sign-in for staff
+//! is in `google.rs`, merged into this router.)
 //!
 //! Pre-login rules:
 //! - Every pre-login database operation goes through the narrow SECURITY DEFINER functions
@@ -43,7 +44,7 @@ use uuid::Uuid;
 use crate::{AppState, cookies, error::ApiError, extract::PeerIp};
 
 /// Phone numbers without a country code are read as Indian numbers.
-const DEFAULT_PHONE_REGION: &str = "IN";
+pub(super) const DEFAULT_PHONE_REGION: &str = "IN";
 /// The bind cookie is only needed by the code endpoints.
 const BIND_COOKIE_PATH: &str = "/api/auth";
 const USER_AGENT_MAX_CHARS: usize = 512;
@@ -53,6 +54,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/code/request", post(request_code))
         .route("/api/auth/code/verify", post(verify_code))
         .route("/api/auth/sign-out", post(sign_out))
+        .merge(super::google::router())
 }
 
 fn send_limits() -> SendLimits {
@@ -128,11 +130,11 @@ struct Delivery {
     code: OtpCode,
 }
 
-fn bad_random<E>(_: E) -> ApiError {
+pub(super) fn bad_random<E>(_: E) -> ApiError {
     ApiError::Internal("random generator unavailable")
 }
 
-fn bad_key<E>(_: E) -> ApiError {
+pub(super) fn bad_key<E>(_: E) -> ApiError {
     ApiError::Internal("otp hmac key unusable")
 }
 
@@ -305,7 +307,7 @@ struct VerifyRequest {
     code: String,
 }
 
-fn user_agent(headers: &HeaderMap) -> Option<String> {
+pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
     headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())

@@ -162,6 +162,21 @@ impl Config {
         Ok(config)
     }
 
+    /// Google sign-in needs the client id and secret and the Workspace domain.
+    pub fn google_configured(&self) -> bool {
+        !self.google_client_id.is_empty()
+            && !self.google_client_secret.is_empty()
+            && !self.google_workspace_domain.trim().is_empty()
+    }
+
+    /// The OAuth redirect URI registered with Google: `<APP_ORIGIN>/api/auth/google/callback`.
+    pub fn google_redirect_uri(&self) -> String {
+        format!(
+            "{}/api/auth/google/callback",
+            self.app_origin.trim_end_matches('/')
+        )
+    }
+
     /// Cookies get `Secure` iff the app origin is https (ruling R10).
     pub fn cookie_secure(&self) -> bool {
         self.app_origin
@@ -252,6 +267,27 @@ mod tests {
         ));
         let r = Config::from_lookup(lookup(&[("TRUST_PROXY", "yes")]));
         assert!(matches!(r, Err(ConfigError::Invalid("TRUST_PROXY", _))));
+    }
+
+    #[test]
+    fn google_redirect_uri_and_configuration() {
+        let c = Config::from_lookup(lookup(&[])).unwrap();
+        assert!(!c.google_configured());
+        assert_eq!(
+            c.google_redirect_uri(),
+            "https://portal.xperie.nz/api/auth/google/callback"
+        );
+        let c = Config::from_lookup(lookup(&[
+            ("GOOGLE_CLIENT_ID", "id"),
+            ("GOOGLE_WORKSPACE_DOMAIN", "xperie.nz"),
+            ("APP_ORIGIN", "https://portal.xperie.nz/"),
+        ]))
+        .unwrap();
+        assert!(c.google_configured());
+        assert_eq!(
+            c.google_redirect_uri(),
+            "https://portal.xperie.nz/api/auth/google/callback"
+        );
     }
 
     #[test]

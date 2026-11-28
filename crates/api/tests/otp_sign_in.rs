@@ -73,6 +73,7 @@ async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harness 
         clock: clock.clone(),
         email: Arc::new(email.clone()),
         whatsapp: Arc::new(wa.clone()),
+        google: Arc::new(auth::google::UnconfiguredVerifier),
     };
     Harness {
         app: build_app(state),

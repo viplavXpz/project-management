@@ -154,3 +154,69 @@ pub async fn display_name(
         .fetch_optional(conn)
         .await
 }
+
+/// The studio user bound to Google account `sub` (any side, any status; the caller decides).
+pub async fn find_by_google_sub<'e>(
+    ex: impl PgExecutor<'e>,
+    studio: StudioId,
+    sub: &str,
+) -> Result<Option<UserLookup>, sqlx::Error> {
+    let row: Option<LookupRow> = sqlx::query_as(
+        "select user_id, side, status, is_freelancer, access_ends_on          from app.auth_find_user_by_google_sub($1, $2) limit 1",
+    )
+    .bind(studio.as_uuid())
+    .bind(sub)
+    .fetch_optional(ex)
+    .await?;
+    Ok(row.and_then(lookup_from_row))
+}
+
+/// Bind Google account `sub` to a studio-side, non-freelancer, non-deactivated user that has
+/// none yet. Never overwrites an existing binding. Returns whether it bound.
+pub async fn bind_google_sub<'e>(
+    ex: impl PgExecutor<'e>,
+    user: UserId,
+    sub: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.auth_bind_google_sub($1, $2)")
+        .bind(user.as_uuid())
+        .bind(sub)
+        .fetch_one(ex)
+        .await
+}
+
+/// Deactivate `user` at `now`: set `status = 'deactivated'` and `deactivated_at`, delete every
+/// session of the user (and every preview of them) and write a `user.deactivated` audit event
+/// by the context user.
+///
+/// `conn` must be inside `db::tx::with_user` for the acting user, so that RLS applies and the
+/// session revocation (a context-bound definer function) knows the studio. The capability
+/// check (`users.manage`) and the last-admin guard are the caller's (Task 9).
+///
+/// Returns whether the user was newly deactivated (`false` when already deactivated, not
+/// visible to the acting user, or no user context is set). Sessions are revoked either way.
+/// Time is the injected clock's (ruling R8), hence `now`.
+pub async fn deactivate(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let changed: Option<Uuid> = sqlx::query_scalar(
+        "update app.users set status = 'deactivated', deactivated_at = $2          where id = $1 and status <> 'deactivated' returning id",
+    )
+    .bind(user.as_uuid())
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    crate::sessions::revoke_for_user(&mut *conn, user).await?;
+    if changed.is_some() {
+        sqlx::query(
+            "insert into app.audit_events              (studio_id, actor_user_id, action, target_type, target_id, data, at)              select app.current_studio_id(), app.current_user_id(), 'user.deactivated', 'user', $1,                     '{}'::jsonb, $2",
+        )
+        .bind(user.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(changed.is_some())
+}

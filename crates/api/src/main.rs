@@ -1,6 +1,7 @@
 use std::{net::SocketAddr, process::ExitCode, sync::Arc};
 
 use api::{AppState, Config, build_app, config::EmailProvider, config::WhatsAppProvider};
+use auth::google::{GoogleVerifier, GoogleVerifierConfig, IdTokenVerifier, UnconfiguredVerifier};
 use domain::clock::SystemClock;
 use providers::{
     CaptureEmail, EmailSender, FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SesEmail,
@@ -50,6 +51,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         })?),
     };
 
+    let google: Arc<dyn IdTokenVerifier> = if config.google_configured() {
+        Arc::new(GoogleVerifier::new(GoogleVerifierConfig::google(
+            config.google_client_id.clone(),
+            config.google_client_secret.clone(),
+            config.google_redirect_uri(),
+        ))?)
+    } else {
+        tracing::warn!(
+            "GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET/GOOGLE_WORKSPACE_DOMAIN not set: staff sign-in is disabled"
+        );
+        Arc::new(UnconfiguredVerifier)
+    };
+
     // Runtime xp_app pool; every released connection runs `RESET app.user_id`.
     let db = db::pool::app_pool_options(10)
         .connect(&config.app_database_url)
@@ -60,6 +74,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         clock: Arc::new(SystemClock),
         email,
         whatsapp,
+        google,
     };
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;

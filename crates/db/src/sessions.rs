@@ -97,3 +97,15 @@ pub async fn delete<'e>(ex: impl PgExecutor<'e>, token_hash: &[u8]) -> Result<bo
         .fetch_one(ex)
         .await
 }
+
+/// Delete every session of `user` and every preview session targeting them, within the
+/// context user's studio (needs `app.user_id`; see `db::tx::with_user`). Returns how many.
+pub async fn revoke_for_user<'e>(
+    ex: impl PgExecutor<'e>,
+    user: UserId,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("select app.revoke_user_sessions($1)")
+        .bind(user.as_uuid())
+        .fetch_one(ex)
+        .await
+}
