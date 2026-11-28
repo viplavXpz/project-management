@@ -1,0 +1,394 @@
+//! Task 5 data layer: built-in role seed, principal loader, runtime pool hygiene.
+
+use std::collections::BTreeSet;
+
+use chrono::{NaiveDate, TimeZone, Utc};
+use db::principal_loader::load_principal;
+use db::roles::{BUILTIN_ROLES, seed_builtin_roles};
+use db::testing::{MemberStatus, TestDb, UserStatus};
+use db::tx::with_user;
+use domain::capability::{Cap, studio_offerable_caps};
+use domain::clock::FixedClock;
+use domain::ids::{RoleId, UserId};
+use domain::principal::{Principal, ProjectScope, Side};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+fn keys(caps: impl IntoIterator<Item = Cap>) -> BTreeSet<&'static str> {
+    caps.into_iter().map(Cap::key).collect()
+}
+
+async fn stored_caps(pool: &PgPool, role: RoleId) -> BTreeSet<String> {
+    sqlx::query_scalar::<_, String>("select cap_key from app.role_capabilities where role_id = $1")
+        .bind(role.as_uuid())
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect()
+}
+
+fn as_strings(set: &BTreeSet<&str>) -> BTreeSet<String> {
+    set.iter().map(|s| s.to_string()).collect()
+}
+
+const ARTIST: &[&str] = &[
+    "project.view",
+    "milestone.view_internal_work",
+    "version.view_internal",
+    "version.view_shared",
+    "version.upload",
+    "comment.create",
+    "comment.resolve_own",
+    "files.view_internal",
+    "brief.upload",
+    "final.download",
+    "people.view_artist_names",
+];
+const CLIENT_LEAD: &[&str] = &[
+    "project.view",
+    "version.view_shared",
+    "comment.create",
+    "feedback.send",
+    "version.approve",
+    "plan.confirm",
+    "date_change.decide",
+    "extra_round.request",
+    "client.invite",
+    "brief.upload",
+    "final.download",
+];
+const CLIENT_REVIEWER: &[&str] = &[
+    "project.view",
+    "version.view_shared",
+    "comment.create",
+    "brief.upload",
+    "final.download",
+];
+const LEAD_EXCLUDED: &[&str] = &[
+    "users.manage",
+    "roles.manage",
+    "settings.manage",
+    "audit.view",
+    "preview_as.use",
+];
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn builtin_role_capabilities_match_brief(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+
+    let all_studio = keys(studio_offerable_caps());
+    let lead: BTreeSet<&str> = all_studio
+        .iter()
+        .copied()
+        .filter(|k| !LEAD_EXCLUDED.contains(k))
+        .collect();
+    let artist: BTreeSet<&str> = ARTIST.iter().copied().collect();
+    let expect = [
+        (
+            "admin",
+            roles.admin,
+            "studio",
+            Some("all"),
+            "Admin",
+            all_studio.clone(),
+        ),
+        ("lead", roles.lead, "studio", Some("all"), "Lead", lead),
+        (
+            "artist",
+            roles.artist,
+            "studio",
+            Some("assigned"),
+            "Artist",
+            artist.clone(),
+        ),
+        (
+            "freelancer",
+            roles.freelancer,
+            "studio",
+            Some("assigned"),
+            "Freelancer",
+            artist,
+        ),
+        (
+            "client_lead",
+            roles.client_lead,
+            "client",
+            None,
+            "Client lead",
+            CLIENT_LEAD.iter().copied().collect(),
+        ),
+        (
+            "client_reviewer",
+            roles.client_reviewer,
+            "client",
+            None,
+            "Client reviewer",
+            CLIENT_REVIEWER.iter().copied().collect(),
+        ),
+    ];
+    for (key, id, side, scope, name, caps) in expect {
+        let row: (String, String, Option<String>, String, bool, Uuid) = sqlx::query_as(
+            "select builtin_key, side, project_scope, name, is_builtin, studio_id \
+             from app.roles where id = $1",
+        )
+        .bind(id.as_uuid())
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                key.to_string(),
+                side.to_string(),
+                scope.map(str::to_string),
+                name.to_string(),
+                true,
+                s.id.as_uuid()
+            )
+        );
+        assert_eq!(stored_caps(&db.admin, id).await, as_strings(&caps), "{key}");
+        let def = BUILTIN_ROLES.iter().find(|r| r.key == key).unwrap();
+        assert_eq!(keys(def.caps()), caps, "{key} definition");
+    }
+    let n: i64 = sqlx::query_scalar("select count(*) from app.roles")
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    assert_eq!(n, 6);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn seed_builtin_roles_is_idempotent(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let first = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    let caps_before: i64 = sqlx::query_scalar("select count(*) from app.role_capabilities")
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+
+    let second = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    assert_eq!(first, second, "same role ids");
+    let caps_after: i64 = sqlx::query_scalar("select count(*) from app.role_capabilities")
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    assert_eq!(caps_before, caps_after);
+
+    // Re-seeding keeps edits to editable built-ins but restores the fixed Admin set.
+    s.set_role_caps(first.lead, &[Cap::ProjectView])
+        .await
+        .unwrap();
+    s.set_role_caps(first.admin, &[Cap::ProjectView])
+        .await
+        .unwrap();
+    seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    assert_eq!(
+        stored_caps(&db.admin, first.lead).await,
+        as_strings(&keys([Cap::ProjectView]))
+    );
+    assert_eq!(
+        stored_caps(&db.admin, first.admin).await,
+        as_strings(&keys(studio_offerable_caps()))
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// load_principal
+// ---------------------------------------------------------------------------------------------
+
+async fn load(db: &TestDb, user: UserId, clock: &FixedClock) -> Option<Principal> {
+    with_user(&db.app, user, async |c| {
+        load_principal(c, user, clock).await
+    })
+    .await
+    .unwrap()
+}
+
+fn clock() -> FixedClock {
+    FixedClock::new(Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap())
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn load_principal_builds_studio_and_client_principals(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    let company = s.client_company("Kestrel").await.unwrap();
+    let p1 = s.project(company, "P1", "One").await.unwrap();
+    let p2 = s.project(company, "P2", "Two").await.unwrap();
+    let admin = s
+        .staff("Asha", "asha@xperie.nz", roles.admin)
+        .await
+        .unwrap();
+    let artist = s
+        .staff("Arun", "arun@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    s.assign(p1, artist).await.unwrap();
+    s.member(p2, artist, None, MemberStatus::Removed)
+        .await
+        .unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    s.member(p1, riya, Some(roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    s.member(p2, riya, Some(roles.client_reviewer), MemberStatus::Invited)
+        .await
+        .unwrap();
+    let c = clock();
+
+    let a = load(&db, admin, &c).await.unwrap();
+    assert_eq!(
+        (a.user_id, a.studio_id, a.side),
+        (admin, s.id, Side::Studio)
+    );
+    let role = a.studio_role.as_ref().unwrap();
+    assert_eq!(role.role_id, roles.admin);
+    assert_eq!(role.scope, ProjectScope::All);
+    assert_eq!(keys(role.caps.iter()), keys(studio_offerable_caps()));
+    assert!(a.preview_of.is_none());
+
+    let ar = load(&db, artist, &c).await.unwrap();
+    let role = ar.studio_role.as_ref().unwrap();
+    assert_eq!(role.scope, ProjectScope::Assigned);
+    assert_eq!(
+        ar.memberships.keys().copied().collect::<Vec<_>>(),
+        vec![p1],
+        "removed membership excluded"
+    );
+    assert!(domain::can::can(&ar, Cap::ProjectView, Some(p1)));
+    assert!(!domain::can::can(&ar, Cap::ProjectView, Some(p2)));
+
+    let r = load(&db, riya, &c).await.unwrap();
+    assert_eq!(r.side, Side::Client);
+    assert!(r.studio_role.is_none());
+    assert_eq!(r.memberships.len(), 1, "invited membership excluded");
+    let grant = &r.memberships[&p1];
+    assert_eq!(grant.role_id, roles.client_lead);
+    assert_eq!(
+        keys(grant.caps.iter()),
+        CLIENT_LEAD.iter().copied().collect()
+    );
+    assert!(domain::can::can(&r, Cap::VersionApprove, Some(p1)));
+    assert!(!domain::can::can(&r, Cap::ProjectView, Some(p2)));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn load_principal_returns_none_for_deactivated(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let arun = s
+        .staff("Arun", "arun@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let c = clock();
+    assert!(load(&db, riya, &c).await.is_some());
+    assert!(load(&db, arun, &c).await.is_some());
+
+    s.set_user_status(riya, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    s.set_user_status(arun, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    assert!(load(&db, riya, &c).await.is_none());
+    assert!(load(&db, arun, &c).await.is_none());
+
+    // Invited (not yet accepted) users have no principal either.
+    let inv = s.client(company, "Dev", "dev@kestrel.com").await.unwrap();
+    s.set_user_status(inv, UserStatus::Invited).await.unwrap();
+    assert!(load(&db, inv, &c).await.is_none());
+    // Unknown user.
+    assert!(load(&db, UserId::new(), &c).await.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn load_principal_ends_freelancer_access_at_ist_end_of_day(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    let kai = s
+        .freelancer(
+            "Kai",
+            "kai@freelance.example",
+            roles.freelancer,
+            NaiveDate::from_ymd_opt(2026, 12, 15).unwrap(),
+        )
+        .await
+        .unwrap();
+    let c = FixedClock::new(Utc.with_ymd_and_hms(2026, 12, 15, 18, 29, 59).unwrap());
+    assert!(load(&db, kai, &c).await.is_some());
+    c.set(Utc.with_ymd_and_hms(2026, 12, 15, 18, 30, 0).unwrap());
+    assert!(load(&db, kai, &c).await.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn load_principal_reads_capabilities_fresh(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    let arun = s
+        .staff("Arun", "arun@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let c = clock();
+    let before = load(&db, arun, &c).await.unwrap();
+    assert!(before.studio_role.unwrap().caps.contains(Cap::ProjectView));
+
+    s.set_role_caps(roles.artist, &[Cap::CommentCreate])
+        .await
+        .unwrap();
+    let after = load(&db, arun, &c).await.unwrap();
+    let caps = after.studio_role.unwrap().caps;
+    assert!(!caps.contains(Cap::ProjectView));
+    assert!(caps.contains(Cap::CommentCreate));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Runtime pool hygiene (Task 4 review M2)
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn runtime_pool_resets_session_guc_on_release(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let opts = (*db.app.connect_options()).clone();
+    let runtime = db::pool::app_pool_options(1)
+        .connect_with(opts)
+        .await
+        .unwrap();
+
+    let mut c = runtime.acquire().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("select pg_backend_pid()")
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+    // A session-level (not transaction-local) setting: exactly what with_user never does.
+    sqlx::query("select set_config('app.user_id', $1, false)")
+        .bind(Uuid::now_v7().to_string())
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    drop(c);
+
+    let mut c = runtime.acquire().await.unwrap();
+    let (pid2, setting): (i32, Option<String>) =
+        sqlx::query_as("select pg_backend_pid(), nullif(current_setting('app.user_id', true), '')")
+            .fetch_one(&mut *c)
+            .await
+            .unwrap();
+    assert_eq!(pid, pid2, "same pooled connection");
+    assert_eq!(setting, None, "session GUC reset on release");
+}
