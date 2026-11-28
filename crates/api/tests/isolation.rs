@@ -436,3 +436,83 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
     assert_eq!(r.bytes, random.bytes);
     assert_eq!(r.headers, random.headers);
 }
+
+/// Belt and braces: RLS lets a user see a project they are an active member of (the policy
+/// reads membership only, never capabilities). With a role that lacks `project.view`, only
+/// the in-code `can()` check denies, so these tests fail if that check is removed.
+async fn assert_404_and_empty_list(w: &World, session: &str) {
+    let r = w
+        .get(&format!("/api/projects/{}", w.p1), Some(session))
+        .await;
+    let random = w
+        .get(
+            &format!("/api/projects/{}", uuid::Uuid::now_v7()),
+            Some(session),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.headers, random.headers);
+    assert_eq!(r.bytes, random.bytes);
+    let list = w.get("/api/projects", Some(session)).await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.json(), json!([]));
+}
+
+async fn row_visible_under_rls(w: &World, user: UserId, project: ProjectId) -> bool {
+    db::tx::with_user(&w.db.app, user, async |c| {
+        db::projects::get_client(c, project).await
+    })
+    .await
+    .unwrap()
+    .is_some()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn artist_without_project_view_cap_gets_404_and_empty_list_even_when_assigned(pool: PgPool) {
+    let w = world(pool).await;
+    let role = w
+        .studio
+        .role(
+            domain::principal::Side::Studio,
+            "No view",
+            Some(domain::principal::ProjectScope::Assigned),
+            &[domain::capability::Cap::ProjectEdit],
+        )
+        .await
+        .unwrap();
+    let user = w.studio.staff("Nia", "nia@xperie.nz", role).await.unwrap();
+    w.studio.assign(w.p1, user).await.unwrap();
+    let s = w.session(user).await;
+
+    // RLS alone would allow the row; only can() denies.
+    assert!(row_visible_under_rls(&w, user, w.p1).await);
+    assert_404_and_empty_list(&w, &s).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_member_without_project_view_cap_gets_404_and_empty_list(pool: PgPool) {
+    let w = world(pool).await;
+    let role = w
+        .studio
+        .role(
+            domain::principal::Side::Client,
+            "No view client",
+            None,
+            &[domain::capability::Cap::FeedbackSend],
+        )
+        .await
+        .unwrap();
+    let user = w
+        .studio
+        .client(w.company, "Sam", "sam@kestrel.com")
+        .await
+        .unwrap();
+    w.studio
+        .member(w.p1, user, Some(role), MemberStatus::Active)
+        .await
+        .unwrap();
+    let s = w.session(user).await;
+
+    assert!(row_visible_under_rls(&w, user, w.p1).await);
+    assert_404_and_empty_list(&w, &s).await;
+}
