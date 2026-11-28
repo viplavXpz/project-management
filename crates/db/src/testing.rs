@@ -196,6 +196,31 @@ impl StudioFixture {
         Ok(RoleId(id))
     }
 
+    /// A built-in role (`is_builtin`, `builtin_key` e.g. `"admin"`, `"artist"`, `"client_lead"`)
+    /// with exactly `caps`. Production seeding is `db::roles::seed_builtin_roles` (Task 5).
+    pub async fn builtin_role(
+        &self,
+        builtin_key: &str,
+        side: Side,
+        name: &str,
+        scope: Option<ProjectScope>,
+        caps: &[Cap],
+    ) -> sqlx::Result<RoleId> {
+        let id: Uuid = sqlx::query_scalar(
+            "insert into app.roles (studio_id, side, name, project_scope, is_builtin, builtin_key) \
+             values ($1, $2, $3, $4, true, $5) returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(side_str(side))
+        .bind(name)
+        .bind(scope.map(scope_str))
+        .bind(builtin_key)
+        .fetch_one(&self.admin)
+        .await?;
+        self.set_role_caps(RoleId(id), caps).await?;
+        Ok(RoleId(id))
+    }
+
     /// Replace a role's capabilities with `caps`.
     pub async fn set_role_caps(&self, role: RoleId, caps: &[Cap]) -> sqlx::Result<()> {
         let keys: Vec<&str> = caps.iter().map(|c| c.key()).collect();

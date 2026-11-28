@@ -595,6 +595,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_verify_otp",
         "current_studio_id",
         "revoke_user_sessions",
+        "role_is_builtin_admin",
         "visible_project_ids",
     ];
     let mut definers = Vec::new();
@@ -668,8 +669,26 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
     for r in &rows {
         let table: String = r.get(0);
         let roles: Vec<String> = r.get(2);
+        let name: String = r.get(1);
         let permissive: String = r.get(3);
-        assert_eq!(permissive, "PERMISSIVE");
+        // The only restrictive policies are the built-in role guards (ruling R17).
+        let expected = if [
+            ("roles", "app_builtin_not_deletable"),
+            ("role_capabilities", "app_admin_caps_fixed_insert"),
+            ("role_capabilities", "app_admin_caps_fixed_delete"),
+        ]
+        .contains(&(table.as_str(), name.as_str()))
+        {
+            assert_eq!(
+                roles,
+                vec!["xp_app".to_string()],
+                "{table}.{name}: xp_app only"
+            );
+            "RESTRICTIVE"
+        } else {
+            "PERMISSIVE"
+        };
+        assert_eq!(permissive, expected, "{table}.{name}");
         assert!(
             roles == vec!["xp_migrator".to_string()] || roles == vec!["xp_app".to_string()],
             "{table}: policy for unexpected roles {roles:?}"
@@ -1478,4 +1497,254 @@ async fn session_definer_functions_respect_expiry(pool: PgPool) {
         .await
         .unwrap();
     assert!(!again);
+}
+
+// ---------------------------------------------------------------- built-in role guards (R17)
+
+/// A built-in Admin (scope all) and a built-in Artist (scope assigned).
+struct Builtins {
+    admin: RoleId,
+    artist: RoleId,
+}
+
+async fn builtins(w: &World) -> Builtins {
+    let admin =
+        w.s.builtin_role(
+            "admin",
+            Side::Studio,
+            "Built-in Admin",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
+        .await
+        .unwrap();
+    let artist =
+        w.s.builtin_role(
+            "artist",
+            Side::Studio,
+            "Built-in Artist",
+            Some(ProjectScope::Assigned),
+            ARTIST_CAPS,
+        )
+        .await
+        .unwrap();
+    Builtins { admin, artist }
+}
+
+async fn role_row(admin: &PgPool, role: RoleId) -> Option<(String, Option<String>)> {
+    sqlx::query_as("select name, project_scope from app.roles where id = $1")
+        .bind(role.as_uuid())
+        .fetch_optional(admin)
+        .await
+        .unwrap()
+}
+
+async fn role_caps(admin: &PgPool, role: RoleId) -> Vec<String> {
+    sqlx::query_scalar("select cap_key from app.role_capabilities where role_id = $1 order by 1")
+        .bind(role.as_uuid())
+        .fetch_all(admin)
+        .await
+        .unwrap()
+}
+
+/// Run one role statement ($1 role, $2 studio, $3 extra) on `pool`, as `user` when given
+/// (xp_app under RLS) or directly (owner pool). Returns rows affected.
+async fn exec_role(
+    pool: &PgPool,
+    user: Option<UserId>,
+    sql: &str,
+    role: RoleId,
+    studio: Uuid,
+    extra: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let run = async |c: &mut PgConnection| {
+        sqlx::query(sql)
+            .bind(role.as_uuid())
+            .bind(studio)
+            .bind(extra)
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    };
+    match user {
+        Some(u) => with_user(pool, u, run).await,
+        None => {
+            let mut c = pool.acquire().await?;
+            run(&mut c).await
+        }
+    }
+}
+
+const DELETE_ROLE: &str =
+    "delete from app.roles where id = $1 and studio_id = $2 and $3::text is null";
+const SET_SCOPE: &str = "update app.roles set project_scope = $3 where id = $1 and studio_id = $2";
+const SET_NAME: &str = "update app.roles set name = $3 where id = $1 and studio_id = $2";
+const ADD_CAP: &str =
+    "insert into app.role_capabilities (role_id, studio_id, cap_key) values ($1, $2, $3)";
+const DROP_CAP: &str =
+    "delete from app.role_capabilities where role_id = $1 and studio_id = $2 and cap_key = $3";
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn builtin_roles_cannot_be_deleted_or_rescoped_by_app(pool: PgPool) {
+    let w = world(pool).await;
+    let b = builtins(&w).await;
+    let app = &w.db.app;
+    let sid = w.s.id.as_uuid();
+    // A client context and an Admin context alike.
+    for user in [w.riya, w.admin] {
+        for role in [b.admin, b.artist] {
+            match exec_role(app, Some(user), DELETE_ROLE, role, sid, None).await {
+                Ok(n) => assert_eq!(n, 0, "built-in role deleted"),
+                Err(e) => assert!(e.as_database_error().is_some(), "{e}"),
+            }
+            assert!(
+                role_row(&w.db.admin, role).await.is_some(),
+                "built-in role gone"
+            );
+        }
+        let before = role_row(&w.db.admin, b.artist).await;
+        let res = exec_role(app, Some(user), SET_SCOPE, b.artist, sid, Some("all")).await;
+        assert_permission_denied(res, "rescope built-in Artist to all");
+        assert_eq!(role_row(&w.db.admin, b.artist).await, before);
+        let res = exec_role(app, Some(user), SET_SCOPE, b.admin, sid, Some("assigned")).await;
+        assert_permission_denied(res, "rescope built-in Admin to assigned");
+        assert_eq!(
+            role_row(&w.db.admin, b.admin).await.unwrap().1.as_deref(),
+            Some("all")
+        );
+    }
+    // The name of a built-in stays editable.
+    let n = exec_role(
+        app,
+        Some(w.admin),
+        SET_NAME,
+        b.artist,
+        sid,
+        Some("Animator"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(role_row(&w.db.admin, b.artist).await.unwrap().0, "Animator");
+    let n = exec_role(app, Some(w.admin), SET_NAME, b.admin, sid, Some("Owner"))
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn builtin_admin_capabilities_are_fixed_for_app(pool: PgPool) {
+    let w = world(pool).await;
+    let b = builtins(&w).await;
+    let app = &w.db.app;
+    let sid = w.s.id.as_uuid();
+    // Make room so the insert below would otherwise be a legal new row.
+    sqlx::query("delete from app.role_capabilities where role_id = $1 and cap_key = 'audit.view'")
+        .bind(b.admin.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let before = role_caps(&w.db.admin, b.admin).await;
+    for user in [w.admin, w.riya] {
+        let res = exec_role(app, Some(user), ADD_CAP, b.admin, sid, Some("audit.view")).await;
+        assert_permission_denied(res, "add cap to built-in Admin");
+        match exec_role(
+            app,
+            Some(user),
+            DROP_CAP,
+            b.admin,
+            sid,
+            Some("users.manage"),
+        )
+        .await
+        {
+            Ok(n) => assert_eq!(n, 0, "cap removed from built-in Admin"),
+            Err(e) => assert!(e.as_database_error().is_some(), "{e}"),
+        }
+        assert_eq!(role_caps(&w.db.admin, b.admin).await, before);
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn custom_roles_and_non_admin_builtins_stay_editable(pool: PgPool) {
+    let w = world(pool).await;
+    let b = builtins(&w).await;
+    let app = &w.db.app;
+    let sid = w.s.id.as_uuid();
+    let me = Some(w.admin);
+    // Built-in non-Admin: capabilities can be added and removed.
+    let n = exec_role(app, me, ADD_CAP, b.artist, sid, Some("final.download"));
+    assert_eq!(n.await.unwrap(), 1);
+    let n = exec_role(app, me, DROP_CAP, b.artist, sid, Some("comment.create"));
+    assert_eq!(n.await.unwrap(), 1);
+    let caps = role_caps(&w.db.admin, b.artist).await;
+    assert!(caps.contains(&"final.download".to_string()));
+    assert!(!caps.contains(&"comment.create".to_string()));
+
+    // Custom role: create, edit caps, rescope, rename, delete.
+    let custom: Uuid = with_user(app, w.admin, async |c| {
+        sqlx::query_scalar(
+            "insert into app.roles (studio_id, side, name, project_scope) \
+             values ($1, 'studio', 'Compositor', 'assigned') returning id",
+        )
+        .bind(sid)
+        .fetch_one(c)
+        .await
+    })
+    .await
+    .unwrap();
+    let custom = RoleId(custom);
+    for (sql, extra) in [
+        (ADD_CAP, Some("project.view")),
+        (ADD_CAP, Some("comment.create")),
+        (DROP_CAP, Some("comment.create")),
+        (SET_SCOPE, Some("all")),
+        (SET_NAME, Some("Lead compositor")),
+    ] {
+        let n = exec_role(app, me, sql, custom, sid, extra).await.unwrap();
+        assert_eq!(n, 1, "{sql}");
+    }
+    assert_eq!(
+        role_row(&w.db.admin, custom).await,
+        Some(("Lead compositor".to_string(), Some("all".to_string())))
+    );
+    assert_eq!(role_caps(&w.db.admin, custom).await, vec!["project.view"]);
+    let n = exec_role(app, me, DELETE_ROLE, custom, sid, None)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    assert!(role_row(&w.db.admin, custom).await.is_none());
+    assert!(
+        role_caps(&w.db.admin, custom).await.is_empty(),
+        "caps cascade with the role"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn owner_can_still_manage_builtin_roles(pool: PgPool) {
+    let w = world(pool).await;
+    let b = builtins(&w).await;
+    let a = &w.db.admin;
+    let sid = w.s.id.as_uuid();
+    for (sql, role, extra) in [
+        (SET_SCOPE, b.artist, Some("all")),
+        (SET_NAME, b.artist, Some("Senior artist")),
+        (DROP_CAP, b.admin, Some("audit.view")),
+        (ADD_CAP, b.admin, Some("audit.view")),
+        (DELETE_ROLE, b.artist, None),
+    ] {
+        let n = exec_role(a, None, sql, role, sid, extra).await.unwrap();
+        assert_eq!(n, 1, "owner: {sql}");
+    }
+    assert!(role_row(a, b.artist).await.is_none());
+    // Re-seeding a built-in (bootstrap path) works.
+    w.s.builtin_role(
+        "artist",
+        Side::Studio,
+        "Artist (re-seeded)",
+        Some(ProjectScope::Assigned),
+        ARTIST_CAPS,
+    )
+    .await
+    .unwrap();
 }
