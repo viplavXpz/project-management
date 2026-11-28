@@ -1,8 +1,8 @@
 pub mod email;
 pub mod whatsapp;
 
-pub use email::{CaptureEmail, EmailMessage, EmailSender};
-pub use whatsapp::{FakeWhatsApp, WhatsAppSender};
+pub use email::{CaptureEmail, EmailMessage, EmailSender, SesEmail};
+pub use whatsapp::{FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SentTemplate, WhatsAppSender};
 
 /// Identifier a provider returns for an accepted outbound message.
 #[derive(Debug, Clone, PartialEq, Eq)]

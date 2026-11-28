@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::{ProviderMessageId, Result};
+use crate::{ProviderError, ProviderMessageId, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmailMessage {
@@ -40,5 +40,99 @@ impl EmailSender for CaptureEmail {
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
         sent.push(msg);
         Ok(ProviderMessageId(format!("capture-{}", sent.len())))
+    }
+}
+
+/// Amazon SES (v2 API) sender. Credentials come from the standard AWS provider chain
+/// (environment, shared config, container or instance role).
+pub struct SesEmail {
+    client: aws_sdk_sesv2::Client,
+    from: String,
+}
+
+impl std::fmt::Debug for SesEmail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SesEmail")
+            .field("from", &self.from)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SesEmail {
+    /// Build a sender for `region`, sending from `from`.
+    pub async fn new(region: &str, from: &str) -> SesEmail {
+        let conf = aws_config::defaults(aws_config::BehaviorVersion::latest())
+            .region(aws_config::Region::new(region.to_string()))
+            .load()
+            .await;
+        SesEmail::with_client(aws_sdk_sesv2::Client::new(&conf), from)
+    }
+
+    /// A sender over an existing SES client.
+    pub fn with_client(client: aws_sdk_sesv2::Client, from: &str) -> SesEmail {
+        SesEmail {
+            client,
+            from: from.to_string(),
+        }
+    }
+
+    /// The `SendEmail` request for `msg`, ready to send (exposed so the request can be
+    /// inspected without calling AWS).
+    pub fn request(
+        &self,
+        msg: &EmailMessage,
+    ) -> Result<aws_sdk_sesv2::operation::send_email::builders::SendEmailFluentBuilder> {
+        use aws_sdk_sesv2::types::Destination;
+        Ok(self
+            .client
+            .send_email()
+            .from_email_address(&self.from)
+            .destination(Destination::builder().to_addresses(&msg.to).build())
+            .content(ses_email_content(msg)?)
+            .set_configuration_set_name(msg.configuration_set.clone()))
+    }
+}
+
+/// The SES `EmailContent` (a simple UTF-8 message) for `msg`.
+pub fn ses_email_content(msg: &EmailMessage) -> Result<aws_sdk_sesv2::types::EmailContent> {
+    use aws_sdk_sesv2::types::{Body, Content, EmailContent, Message};
+    let content = |data: &str| {
+        Content::builder()
+            .data(data)
+            .charset("UTF-8")
+            .build()
+            .map_err(|_| ProviderError::Rejected("invalid email content".into()))
+    };
+    let body = Body::builder()
+        .text(content(&msg.text)?)
+        .set_html(msg.html.as_deref().map(content).transpose()?)
+        .build();
+    let message = Message::builder()
+        .subject(content(&msg.subject)?)
+        .body(body)
+        .build();
+    Ok(EmailContent::builder().simple(message).build())
+}
+
+#[async_trait]
+impl EmailSender for SesEmail {
+    async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId> {
+        use aws_sdk_sesv2::error::ProvideErrorMetadata;
+        let out = self
+            .request(&msg)?
+            .send()
+            .await
+            // Keep only the error code: never the request, which contains the message body.
+            .map_err(|e| {
+                let code = e.code().unwrap_or("unknown").to_string();
+                if e.as_service_error().is_some() {
+                    ProviderError::Rejected(format!("ses error {code}"))
+                } else {
+                    ProviderError::Unavailable(format!("ses request failed ({code})"))
+                }
+            })?;
+        Ok(ProviderMessageId(
+            out.message_id().unwrap_or_default().to_string(),
+        ))
     }
 }
