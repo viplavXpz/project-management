@@ -46,19 +46,29 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('web/package.json') != '' }}
     defaults:
       run:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - id: detect
+        name: Detect web app
+        working-directory: .
+        run: |
+          if [ -f web/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "web/ not present yet; skipping"; fi
+      - if: steps.detect.outputs.present == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm run test
-      - run: npx playwright install --with-deps chromium
-      - run: npx playwright test
+      - if: steps.detect.outputs.present == 'true'
+        run: npm ci
+      - if: steps.detect.outputs.present == 'true'
+        run: npm run check
+      - if: steps.detect.outputs.present == 'true'
+        run: npm run test
+      - if: steps.detect.outputs.present == 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.detect.outputs.present == 'true'
+        run: npx playwright test
