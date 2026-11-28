@@ -1513,28 +1513,46 @@ async fn target_delivery_cap_suppresses_send_but_answers_identically(pool: PgPoo
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn concurrent_invites_same_identifier_one_row_both_201(pool: PgPool) {
+    // Bounded stress variant. It adds a guarantee the deterministic lost-race test does not:
+    // with many requests really in flight on separate connections (inviters Riya and Asha),
+    // every one answers 201, no request fails, and the end state is one user, one membership
+    // and exactly one live invitation, whatever the interleaving. (The deterministic ordering
+    // of the race itself is `lost_race_does_not_leave_aborted_transaction`.)
     let w = world(pool).await;
     let h = &w.h;
     let uri = format!("/api/projects/{}/invitations", w.p1);
     let role = h.roles.client_reviewer;
-    for i in 0..5 {
-        let email = format!("c{i}@kestrel.com");
-        let (a, b) = tokio::join!(
-            post(h, &uri, Some(&w.riya_s), project_invite("C", &email, role)),
-            post(h, &uri, Some(&w.asha_s), project_invite("C", &email, role)),
-        );
-        assert_eq!(a.status(), StatusCode::CREATED, "{email}");
-        assert_eq!(b.status(), StatusCode::CREATED, "{email}");
+    for round in 0..3 {
+        let email = format!("c{round}@kestrel.com");
+        let mut tasks = tokio::task::JoinSet::new();
+        for i in 0..8 {
+            let app = h.app.clone();
+            let session = if i % 2 == 0 {
+                w.riya_s.clone()
+            } else {
+                w.asha_s.clone()
+            };
+            let req = Request::post(&uri)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, format!("xp_session={session}"))
+                .body(Body::from(project_invite("C", &email, role).to_string()))
+                .unwrap();
+            tasks.spawn(async move {
+                use tower::ServiceExt;
+                app.oneshot(req).await.unwrap().status()
+            });
+        }
+        while let Some(status) = tasks.join_next().await {
+            assert_eq!(status.unwrap(), StatusCode::CREATED, "{email}");
+        }
         let users = format!("select count(*) from app.users where email = '{email}'");
         assert_eq!(count(h, &users).await, 1);
         let live = format!(
-            "select count(*) from app.invitations where identifier = '{email}' \
-             and accepted_at is null and revoked_at is null"
+            "select count(*) from app.invitations where identifier = '{email}'              and accepted_at is null and revoked_at is null"
         );
         assert_eq!(count(h, &live).await, 1, "{email}");
         let members = format!(
-            "select count(*) from app.project_members pm \
-             join app.users u on u.id = pm.user_id where u.email = '{email}'"
+            "select count(*) from app.project_members pm              join app.users u on u.id = pm.user_id where u.email = '{email}'"
         );
         assert_eq!(count(h, &members).await, 1);
     }
@@ -1611,10 +1629,11 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
         .await
         .unwrap()
         .expect("tx2 must commit cleanly, not abort");
-    assert!(matches!(
-        second,
-        ProjectOutcome::Created(_) | ProjectOutcome::Concealed
-    ));
+    // The loser is not concealed and not dropped: it carries on and creates its invitation.
+    assert!(
+        matches!(second, ProjectOutcome::Created(_)),
+        "loser must be Created, got {second:?}"
+    );
 
     assert_eq!(
         count(
@@ -1628,6 +1647,31 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
         count(h, "select count(*) from app.invitations where identifier = 'race@kestrel.com' and accepted_at is null and revoked_at is null").await,
         1
     );
+
+    // Both rows exist: the winner's is superseded (revoked), the loser's is the live one, and
+    // it was written by the loser and persisted by its commit (not rolled back).
+    let rows: Vec<(uuid::Uuid, bool)> = sqlx::query_as(
+        "select invited_by, revoked_at is not null from app.invitations          where identifier = 'race@kestrel.com' order by created_at, id",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(w.asha.as_uuid(), true), (w.riya.as_uuid(), false)]
+    );
+    // The audit trail has both creations (the loser's audit entry persisted too).
+    assert_eq!(
+        count(h, "select count(*) from app.audit_events where action = 'invitation.created' and actor_user_id in (select id from app.users where email in ('asha@xperie.nz','riya@kestrel.com'))").await,
+        2
+    );
+    let member: String = sqlx::query_scalar(
+        "select pm.status from app.project_members pm join app.users u on u.id = pm.user_id          where u.email = 'race@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(member, "invited");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
