@@ -1,5 +1,7 @@
 pub mod config;
+pub mod cookies;
 pub mod error;
+pub mod extract;
 pub mod routes;
 pub mod state;
 
@@ -10,6 +12,8 @@ use tower_http::trace::TraceLayer;
 
 pub fn build_app(state: AppState) -> axum::Router {
     routes::health::router()
+        .merge(routes::auth::router())
+        .merge(routes::me::router())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }

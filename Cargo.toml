@@ -26,6 +26,13 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 strum = { version = "0.27", features = ["derive"] }
 uuid = { version = "1", features = ["v7", "serde"] }
+aws-config = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client", "credentials-process", "sso"] }
+aws-sdk-sesv2 = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client"] }
+base64 = "0.22"
+getrandom = "0.3"
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+sha2 = "0.10"
 
 domain = { path = "crates/domain" }
 db = { path = "crates/db" }

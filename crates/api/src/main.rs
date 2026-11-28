@@ -1,9 +1,11 @@
-use std::{process::ExitCode, sync::Arc};
+use std::{net::SocketAddr, process::ExitCode, sync::Arc};
 
 use api::{AppState, Config, build_app, config::EmailProvider, config::WhatsAppProvider};
 use domain::clock::SystemClock;
-use providers::{CaptureEmail, FakeWhatsApp};
-use sqlx::postgres::PgPoolOptions;
+use providers::{
+    CaptureEmail, EmailSender, FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SesEmail,
+    WhatsAppSender,
+};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -23,30 +25,49 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // Config::from_env refuses EMAIL_PROVIDER=ses / WHATSAPP_PROVIDER=meta without their settings.
     let config = Config::from_env()?;
-    // Real SES / Meta senders arrive with the OTP task; until then only the
-    // capture/fake providers exist, so refuse to start with anything else.
-    if config.email_provider != EmailProvider::Capture
-        || config.whatsapp_provider != WhatsAppProvider::Fake
-    {
-        return Err(
-            "only EMAIL_PROVIDER=capture and WHATSAPP_PROVIDER=fake are supported yet".into(),
-        );
-    }
-    let db = PgPoolOptions::new()
-        .max_connections(10)
+
+    let email: Arc<dyn EmailSender> = match config.email_provider {
+        EmailProvider::Capture => {
+            tracing::warn!("EMAIL_PROVIDER=capture: emails are kept in memory, not delivered");
+            Arc::new(CaptureEmail::new())
+        }
+        EmailProvider::Ses => Arc::new(SesEmail::new(&config.ses_region, &config.ses_from).await),
+    };
+    let whatsapp: Arc<dyn WhatsAppSender> = match config.whatsapp_provider {
+        WhatsAppProvider::Fake => {
+            tracing::warn!("WHATSAPP_PROVIDER=fake: WhatsApp messages are recorded, not delivered");
+            Arc::new(FakeWhatsApp::new())
+        }
+        WhatsAppProvider::Meta => Arc::new(MetaCloudWhatsApp::new(MetaConfig {
+            base_url: "https://graph.facebook.com".into(),
+            api_version: config.whatsapp_api_version.clone(),
+            phone_number_id: config.whatsapp_phone_number_id.clone(),
+            token: config.whatsapp_token.clone(),
+            otp_template: config.whatsapp_otp_template.clone(),
+            language: config.whatsapp_otp_template_language.clone(),
+        })?),
+    };
+
+    // Runtime xp_app pool; every released connection runs `RESET app.user_id`.
+    let db = db::pool::app_pool_options(10)
         .connect(&config.app_database_url)
         .await?;
     let state = AppState {
         db,
         config: Arc::new(config),
         clock: Arc::new(SystemClock),
-        email: Arc::new(CaptureEmail::new()),
-        whatsapp: Arc::new(FakeWhatsApp::new()),
+        email,
+        whatsapp,
     };
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("listening on {addr}");
-    axum::serve(listener, build_app(state)).await?;
+    axum::serve(
+        listener,
+        build_app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

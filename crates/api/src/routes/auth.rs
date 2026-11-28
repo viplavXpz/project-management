@@ -1,0 +1,383 @@
+//! One-time code sign-in for clients and freelancers, and sign-out.
+//!
+//! Pre-login rules:
+//! - Every pre-login database operation goes through the narrow SECURITY DEFINER functions
+//!   (`db::users`, `db::otp`, `db::sessions`) with bound parameters; `app.user_id` is never set
+//!   here (only `db::tx::with_user` sets it, in the session extractor).
+//! - `POST /api/auth/code/request` answers every well-formed request identically
+//!   (`202 {"challenge_id"}` plus a fresh `xp_otp_bind` cookie) whether the identifier is
+//!   unknown, staff, deactivated, rate-limited or eligible. The send limits are reserved for
+//!   every well-formed identifier, so ineligible identifiers do the same database work and are
+//!   throttled alike, and delivery runs off the request path so provider latency does not
+//!   reveal eligibility.
+//! - `POST /api/auth/code/verify` gives one failure (`400 {"error":"invalid_code"}`) for every
+//!   reason.
+//! - Codes, bind tokens and session tokens are never logged.
+
+use auth::otp::{
+    BIND_COOKIE, BIND_COOKIE_MAX_AGE_SECS, BindToken, MAX_VERIFY_ATTEMPTS, OtpCode, code_hash,
+    code_ttl, generate_code, is_well_formed,
+};
+use auth::rate_limit;
+use auth::session::{SESSION_MAX_AGE_SECS, SessionToken, session_ttl};
+use axum::{
+    Json, Router,
+    extract::{State, rejection::JsonRejection},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use chrono::{DateTime, Utc};
+use db::otp::{Channel, SendLimits};
+use db::users::{AccountStatus, PendingInvitation, UserLookup};
+use domain::clock::end_of_day_ist;
+use domain::identifier::{Identifier, normalise_identifier};
+use domain::ids::StudioId;
+use domain::principal::Side;
+use providers::EmailMessage;
+use serde::Deserialize;
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::{AppState, cookies, error::ApiError, extract::PeerIp};
+
+/// Phone numbers without a country code are read as Indian numbers.
+const DEFAULT_PHONE_REGION: &str = "IN";
+/// The bind cookie is only needed by the code endpoints.
+const BIND_COOKIE_PATH: &str = "/api/auth";
+const USER_AGENT_MAX_CHARS: usize = 512;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/auth/code/request", post(request_code))
+        .route("/api/auth/code/verify", post(verify_code))
+        .route("/api/auth/sign-out", post(sign_out))
+}
+
+fn send_limits() -> SendLimits {
+    SendLimits {
+        identifier_window: rate_limit::identifier_window(),
+        identifier_max: rate_limit::PER_IDENTIFIER_MAX,
+        ip_window: rate_limit::ip_window(),
+        ip_max: rate_limit::PER_IP_MAX,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ChannelIn {
+    Email,
+    Whatsapp,
+}
+
+#[derive(Deserialize)]
+struct CodeRequest {
+    identifier: String,
+    channel: ChannelIn,
+}
+
+/// A user who may sign in with a code now, with the pending invitations a successful sign-in
+/// accepts.
+struct Eligible {
+    user: UserLookup,
+    invitations: Vec<PendingInvitation>,
+}
+
+/// Who may receive (and use) a code: an active client or freelancer (within their access
+/// period), or an invited client/freelancer with a pending invitation. Never staff (Google
+/// only), never deactivated users. Both lookups always run, so the work does not depend on
+/// which case applies.
+async fn eligible(
+    db: &PgPool,
+    studio: StudioId,
+    identifier: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<Eligible>, sqlx::Error> {
+    let user = db::users::find_by_identifier(db, studio, identifier).await?;
+    let invitations = db::users::find_pending_invitations(db, studio, identifier, now).await?;
+    let Some(user) = user else {
+        return Ok(None);
+    };
+    let code_user = user.side == Side::Client || user.is_freelancer;
+    if !code_user {
+        return Ok(None);
+    }
+    if user.is_freelancer {
+        match user.access_ends_on {
+            Some(day) if now <= end_of_day_ist(day) => {}
+            _ => return Ok(None),
+        }
+    }
+    let invitations: Vec<PendingInvitation> = invitations
+        .into_iter()
+        .filter(|i| i.user_id == user.user_id && i.side == user.side)
+        .collect();
+    let ok = match user.status {
+        AccountStatus::Active => true,
+        AccountStatus::Invited => !invitations.is_empty(),
+        AccountStatus::Deactivated => false,
+    };
+    Ok(ok.then_some(Eligible { user, invitations }))
+}
+
+/// A code to deliver after the response.
+struct Delivery {
+    channel: Channel,
+    to: String,
+    code: OtpCode,
+}
+
+fn bad_random<E>(_: E) -> ApiError {
+    ApiError::Internal("random generator unavailable")
+}
+
+fn bad_key<E>(_: E) -> ApiError {
+    ApiError::Internal("otp hmac key unusable")
+}
+
+/// Create a challenge for `req` if the identifier may get a code and is within the send
+/// limits. `None` means "send nothing" (the response is the same).
+async fn plan_send(
+    state: &AppState,
+    req: &CodeRequest,
+    ip: Option<&str>,
+    now: DateTime<Utc>,
+    bind: &BindToken,
+) -> Result<Option<(Uuid, Delivery)>, ApiError> {
+    // Normalise before any lookup (the pending-invitation match is exact text).
+    let Ok(identifier) = normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION) else {
+        return Ok(None);
+    };
+    let (identifier, channel) = match (identifier, req.channel) {
+        (Identifier::Email(e), ChannelIn::Email) => (e, Channel::Email),
+        (Identifier::Phone(p), ChannelIn::Whatsapp) => (p, Channel::WhatsApp),
+        _ => return Ok(None),
+    };
+    let studio = db::users::single_studio_id(&state.db).await?;
+    let within_limits =
+        db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits()).await?;
+    let found = eligible(&state.db, studio, &identifier, now).await?;
+    if !within_limits || found.is_none() {
+        return Ok(None);
+    }
+
+    let code = generate_code().map_err(bad_random)?;
+    let binding = bind.binding_hash();
+    let hash = code_hash(
+        state.config.otp_hmac_secret.as_bytes(),
+        &binding,
+        code.expose(),
+    )
+    .map_err(bad_key)?;
+    let id = db::otp::create_challenge(
+        &state.db,
+        studio,
+        &identifier,
+        channel,
+        &hash,
+        &binding,
+        now + code_ttl(),
+    )
+    .await?;
+    Ok(Some((
+        id,
+        Delivery {
+            channel,
+            to: identifier,
+            code,
+        },
+    )))
+}
+
+fn otp_email(to: String, code: &OtpCode, configuration_set: &str) -> EmailMessage {
+    let code = code.expose();
+    EmailMessage {
+        to,
+        subject: "Your Xperienz sign-in code".into(),
+        text: format!(
+            "Your Xperienz sign-in code is {code}.\n\n\
+             It expires in 10 minutes. If you did not ask for it, you can ignore this email."
+        ),
+        html: Some(format!(
+            "<p>Your Xperienz sign-in code is</p><p style=\"font-size:24px;letter-spacing:4px\">\
+             <strong>{code}</strong></p><p>It expires in 10 minutes. If you did not ask for \
+             it, you can ignore this email.</p>"
+        )),
+        configuration_set: (!configuration_set.is_empty()).then(|| configuration_set.to_string()),
+    }
+}
+
+/// Deliver the code off the request path. Failures are logged without the code or recipient.
+fn deliver(state: &AppState, d: Delivery) {
+    let email = state.email.clone();
+    let whatsapp = state.whatsapp.clone();
+    let config = state.config.clone();
+    tokio::spawn(async move {
+        let channel = d.channel;
+        let result = match channel {
+            Channel::Email => {
+                email
+                    .send(otp_email(d.to, &d.code, &config.ses_otp_configuration_set))
+                    .await
+            }
+            Channel::WhatsApp => {
+                whatsapp
+                    .send_template(
+                        &d.to,
+                        &config.whatsapp_otp_template,
+                        vec![d.code.expose().to_string()],
+                    )
+                    .await
+            }
+        };
+        if let Err(e) = result {
+            tracing::warn!(channel = channel.as_str(), error = %e, "sign-in code delivery failed");
+        }
+    });
+}
+
+async fn request_code(
+    State(state): State<AppState>,
+    PeerIp(peer): PeerIp,
+    headers: HeaderMap,
+    body: Result<Json<CodeRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Ok(Json(req)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let now = state.clock.now();
+    let bind = BindToken::generate().map_err(bad_random)?;
+    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let ip =
+        rate_limit::client_ip(forwarded, peer, state.config.trust_proxy).map(|ip| ip.to_string());
+
+    // A decoy id for "send nothing": real ids are also UUIDv7, so the two are indistinguishable.
+    let challenge_id = match plan_send(&state, &req, ip.as_deref(), now, &bind).await? {
+        Some((id, delivery)) => {
+            deliver(&state, delivery);
+            id
+        }
+        None => Uuid::now_v7(),
+    };
+
+    let cookie = cookies::set(
+        BIND_COOKIE,
+        &bind.encode(),
+        BIND_COOKIE_PATH,
+        BIND_COOKIE_MAX_AGE_SECS,
+        state.config.cookie_secure(),
+    )?;
+    Ok((
+        StatusCode::ACCEPTED,
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({ "challenge_id": challenge_id })),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct VerifyRequest {
+    challenge_id: Uuid,
+    code: String,
+}
+
+fn user_agent(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(|ua| ua.chars().take(USER_AGENT_MAX_CHARS).collect())
+}
+
+async fn verify_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Result<Json<VerifyRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let Ok(Json(req)) = body else {
+        return Err(ApiError::InvalidCode);
+    };
+    // Without this browser's bind cookie the code is useless: no attempt is recorded.
+    let bind = cookies::get(&headers, BIND_COOKIE)
+        .and_then(|v| BindToken::decode(&v))
+        .ok_or(ApiError::InvalidCode)?;
+    if !is_well_formed(&req.code) {
+        return Err(ApiError::InvalidCode);
+    }
+    let now = state.clock.now();
+    let binding = bind.binding_hash();
+    let hash =
+        code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &req.code).map_err(bad_key)?;
+
+    // Autocommit on the pool: the attempt count must persist even when verification fails.
+    let verified = db::otp::verify(
+        &state.db,
+        req.challenge_id,
+        &hash,
+        &binding,
+        now,
+        MAX_VERIFY_ATTEMPTS,
+    )
+    .await?
+    .ok_or(ApiError::InvalidCode)?;
+
+    // Re-check eligibility: the user may have been deactivated since the code was sent.
+    let Eligible { user, invitations } =
+        eligible(&state.db, verified.studio_id, &verified.identifier, now)
+            .await?
+            .ok_or(ApiError::InvalidCode)?;
+    let mut accepted = false;
+    for inv in &invitations {
+        accepted |= db::users::accept_invitation(&state.db, inv.invitation_id, now).await?;
+    }
+    if user.status == AccountStatus::Invited && !accepted {
+        return Err(ApiError::InvalidCode);
+    }
+
+    let token = SessionToken::generate().map_err(bad_random)?;
+    let ua = user_agent(&headers);
+    db::sessions::create(
+        &state.db,
+        db::sessions::NewSession {
+            studio_id: verified.studio_id,
+            user_id: user.user_id,
+            token_hash: &token.hash(),
+            now,
+            expires_at: now + session_ttl(),
+            user_agent: ua.as_deref(),
+            preview_target: None,
+        },
+    )
+    .await?;
+
+    let secure = state.config.cookie_secure();
+    let session_cookie = cookies::set(
+        &state.config.session_cookie_name,
+        &token.encode(),
+        "/",
+        SESSION_MAX_AGE_SECS,
+        secure,
+    )?;
+    let clear_bind = cookies::set(BIND_COOKIE, "", BIND_COOKIE_PATH, 0, secure)?;
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut().append(header::SET_COOKIE, session_cookie);
+    res.headers_mut().append(header::SET_COOKIE, clear_bind);
+    Ok(res)
+}
+
+/// Delete the session (if any) and clear the cookie. Always `204`.
+async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    if let Some(token) = cookies::get(&headers, &state.config.session_cookie_name)
+        .and_then(|v| SessionToken::decode(&v))
+    {
+        db::sessions::delete(&state.db, &token.hash()).await?;
+    }
+    let clear = cookies::set(
+        &state.config.session_cookie_name,
+        "",
+        "/",
+        0,
+        state.config.cookie_secure(),
+    )?;
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+}
