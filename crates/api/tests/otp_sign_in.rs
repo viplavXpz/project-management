@@ -1010,8 +1010,10 @@ async fn every_ineligible_request_stores_exactly_one_decoy_row_and_sends_nothing
 
     h.request_code("nobody@example.com", "email").await;
     assert_eq!(challenge_rows(&h, "nobody@example.com").await, 1);
+    assert!(h.emails(0).await.is_empty(), "nothing sent to unknown");
     h.request_code("asha@xperie.nz", "email").await;
     assert_eq!(challenge_rows(&h, "asha@xperie.nz").await, 1);
+    assert!(h.emails(0).await.is_empty(), "nothing sent to staff");
 
     // Rate limited: three real sends, then decoys; one row per request regardless.
     for _ in 0..3 {
@@ -1064,4 +1066,65 @@ async fn decoy_challenge_counts_attempts_burns_and_never_signs_in(pool: PgPool) 
         assert_eq!(attempts, n, "attempt {i}");
         assert_eq!(consumed, i + 1 >= 5, "attempt {i}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fix round 2: malformed identifiers store a fixed placeholder, never attacker text
+// ---------------------------------------------------------------------------------------------
+
+const MALFORMED_PLACEHOLDER: &str = "<malformed>";
+
+async fn assert_malformed_gets_normal_shape(h: &Harness, identifier: &str) {
+    let normal = h.request_code("nobody@example.com", "email").await;
+    let before = challenge_rows(h, MALFORMED_PLACEHOLDER).await;
+    let r = h.request_code(identifier, "email").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{identifier:?}");
+    assert_eq!(shape(&r), shape(&normal));
+    assert_eq!(
+        challenge_rows(h, MALFORMED_PLACEHOLDER).await,
+        before + 1,
+        "exactly one placeholder row"
+    );
+    let stored: i64 = sqlx::query_scalar("select count(*) from app.otp_challenges")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert!(stored >= 2);
+    assert!(h.emails(0).await.is_empty());
+    assert!(h.wa.sent().is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn malformed_identifier_with_nul_returns_same_202_shape(pool: PgPool) {
+    let h = harness(pool).await;
+    assert_malformed_gets_normal_shape(&h, "\u{0}").await;
+    assert_malformed_gets_normal_shape(&h, "a\u{0}b@x.com").await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn overlong_identifier_returns_same_202_shape(pool: PgPool) {
+    let h = harness(pool).await;
+    assert_malformed_gets_normal_shape(&h, &"a".repeat(10_000)).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unicode_emoji_and_rtl_identifiers_return_same_202_shape(pool: PgPool) {
+    let h = harness(pool).await;
+    assert_malformed_gets_normal_shape(&h, "\u{1F600}\u{1F4A5}").await;
+    assert_malformed_gets_normal_shape(&h, "\u{202E}\u{05D0}\u{05D1}\u{202C}").await;
+    // Whatever the normaliser accepts is stored normalised and answered alike.
+    let normal = h.request_code("nobody@example.com", "email").await;
+    let r = h
+        .request_code("\u{05D0}\u{05D1}@\u{05D2}.com", "email")
+        .await;
+    assert_eq!(shape(&r), shape(&normal));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn channel_mismatch_stores_placeholder_not_input(pool: PgPool) {
+    let h = harness(pool).await;
+    let r = h.request_code("riya@kestrel.com", "whatsapp").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(challenge_rows(&h, MALFORMED_PLACEHOLDER).await, 1);
+    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 0);
 }

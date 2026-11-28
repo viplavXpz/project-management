@@ -136,8 +136,9 @@ fn bad_key<E>(_: E) -> ApiError {
     ApiError::Internal("otp hmac key unusable")
 }
 
-/// Longest identifier text stored for a request that is not a valid identifier.
-const RAW_IDENTIFIER_MAX_CHARS: usize = 320;
+/// Stored as the `identifier` of a decoy challenge for input that is not a valid identifier of
+/// the requested channel, so no attacker-supplied text reaches the table.
+const MALFORMED_IDENTIFIER: &str = "<malformed>";
 
 /// Store exactly one challenge for `req` and say what to deliver, if anything. The row is
 /// created through the same definer function (and so the same Postgres id generator) whether
@@ -156,8 +157,10 @@ async fn plan_send(
     let expires_at = now + code_ttl();
 
     // Normalise before any lookup (the pending-invitation match is exact text).
-    let normalised = normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION)
-        .ok()
+    // NUL cannot be stored in Postgres text, so it makes the input malformed.
+    let normalised = (!req.identifier.contains('\0'))
+        .then(|| normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION))
+        .and_then(Result::ok)
         .and_then(|identifier| match (identifier, req.channel) {
             (Identifier::Email(e), ChannelIn::Email) => Some((e, Channel::Email)),
             (Identifier::Phone(p), ChannelIn::Whatsapp) => Some((p, Channel::WhatsApp)),
@@ -180,12 +183,7 @@ async fn plan_send(
             }
             identifier
         }
-        None => req
-            .identifier
-            .trim()
-            .chars()
-            .take(RAW_IDENTIFIER_MAX_CHARS)
-            .collect(),
+        None => MALFORMED_IDENTIFIER.to_string(),
     };
 
     let (hash, delivery_code) = if plan.is_some() {
