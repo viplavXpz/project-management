@@ -201,22 +201,175 @@ pub async fn deactivate(
     user: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let changed: Option<Uuid> = sqlx::query_scalar(
-        "update app.users set status = 'deactivated', deactivated_at = $2          where id = $1 and status <> 'deactivated' returning id",
-    )
-    .bind(user.as_uuid())
-    .bind(now)
-    .fetch_optional(&mut *conn)
-    .await?;
-    crate::sessions::revoke_for_user(&mut *conn, user).await?;
-    if changed.is_some() {
+    // Everything that depends on the acting user's studio runs BEFORE the status change: when
+    // the acting user deactivates themselves, `app.current_studio_id()` is null afterwards, so
+    // the audit entry and the session revocation would silently fail or write nothing.
+    let previous: Option<String> =
+        sqlx::query_scalar("select status from app.users where id = $1 for update")
+            .bind(user.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let newly = previous.as_deref().filter(|s| *s != "deactivated");
+    if let Some(previous) = newly {
         sqlx::query(
-            "insert into app.audit_events              (studio_id, actor_user_id, action, target_type, target_id, data, at)              select app.current_studio_id(), app.current_user_id(), 'user.deactivated', 'user', $1,                     '{}'::jsonb, $2",
+            "insert into app.audit_events              (studio_id, actor_user_id, action, target_type, target_id, data, at)              select app.current_studio_id(), app.current_user_id(), 'user.deactivated', 'user', $1,                     jsonb_build_object('before', jsonb_build_object('status', $3::text),                                        'after', jsonb_build_object('status', 'deactivated')), $2",
+        )
+        .bind(user.as_uuid())
+        .bind(now)
+        .bind(previous)
+        .execute(&mut *conn)
+        .await?;
+    }
+    crate::sessions::revoke_for_user(&mut *conn, user).await?;
+    if newly.is_some() {
+        sqlx::query(
+            "update app.users set status = 'deactivated', deactivated_at = $2              where id = $1 and status <> 'deactivated'",
         )
         .bind(user.as_uuid())
         .bind(now)
         .execute(&mut *conn)
         .await?;
     }
-    Ok(changed.is_some())
+    Ok(newly.is_some())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Administration (Task 9). Run inside `db::tx::with_user` for the acting Admin.
+// ---------------------------------------------------------------------------------------------
+
+/// One row of the Admin's user list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUserRow {
+    pub id: UserId,
+    pub display_name: String,
+    pub side: Side,
+    /// Studio users only (client roles live on project memberships).
+    pub role_id: Option<RoleId>,
+    pub role_name: Option<String>,
+    pub status: AccountStatus,
+    pub last_active_at: Option<DateTime<Utc>>,
+    pub is_freelancer: bool,
+    pub access_ends_on: Option<NaiveDate>,
+    /// The newest invitation that is neither accepted nor revoked.
+    pub pending_invitation_id: Option<InvitationId>,
+}
+
+type AdminUserTuple = (
+    Uuid,
+    String,
+    String,
+    Option<Uuid>,
+    Option<String>,
+    String,
+    Option<DateTime<Utc>>,
+    bool,
+    Option<NaiveDate>,
+    Option<Uuid>,
+);
+
+const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, m.role_id, r.name, u.status, \
+     u.last_active_at, coalesce(m.is_freelancer, false), m.access_ends_on, \
+     (select i.id from app.invitations i where i.user_id = u.id \
+        and i.accepted_at is null and i.revoked_at is null \
+      order by i.created_at desc, i.id desc limit 1) \
+     from app.users u \
+     left join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
+     left join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
+     where u.studio_id = app.current_studio_id()";
+
+fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
+    let (id, display_name, side, role_id, role_name, status, last, freelancer, ends, pending) = t;
+    Ok(AdminUserRow {
+        id: UserId(id),
+        display_name,
+        side: parse_side(&side).ok_or_else(|| sqlx::Error::Protocol("unknown user side".into()))?,
+        role_id: role_id.map(RoleId),
+        role_name,
+        status: AccountStatus::parse(&status)
+            .ok_or_else(|| sqlx::Error::Protocol("unknown user status".into()))?,
+        last_active_at: last,
+        is_freelancer: freelancer,
+        access_ends_on: ends,
+        pending_invitation_id: pending.map(InvitationId),
+    })
+}
+
+/// Every user of the studio, by name.
+pub async fn list_admin(conn: &mut sqlx::PgConnection) -> Result<Vec<AdminUserRow>, sqlx::Error> {
+    let sql = format!("{ADMIN_USER_SELECT} order by u.display_name, u.id");
+    let rows: Vec<AdminUserTuple> = sqlx::query_as(&sql).fetch_all(conn).await?;
+    rows.into_iter().map(admin_user_from_row).collect()
+}
+
+/// One user of the studio (`None` when unknown or in another studio).
+pub async fn get_admin(
+    conn: &mut sqlx::PgConnection,
+    id: UserId,
+) -> Result<Option<AdminUserRow>, sqlx::Error> {
+    let sql = format!("{ADMIN_USER_SELECT} and u.id = $1");
+    let row: Option<AdminUserTuple> = sqlx::query_as(&sql)
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await?;
+    row.map(admin_user_from_row).transpose()
+}
+
+/// Whether the user ever got in: they signed in at least once, or accepted an invitation.
+/// A user who was deactivated before accepting must not be activated by reactivation.
+pub async fn ever_active(conn: &mut sqlx::PgConnection, id: UserId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select u.last_active_at is not null \
+            or exists (select 1 from app.invitations i \
+                       where i.user_id = u.id and i.accepted_at is not null) \
+         from app.users u where u.id = $1",
+    )
+    .bind(id.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// Give a studio user another studio role. Returns whether a membership was updated.
+pub async fn set_studio_role(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    role: RoleId,
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "update app.studio_memberships set role_id = $2 \
+         where user_id = $1 and studio_id = app.current_studio_id()",
+    )
+    .bind(user.as_uuid())
+    .bind(role.as_uuid())
+    .execute(conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Deactivated -> active (the caller has checked the user was active before).
+pub async fn reactivate(conn: &mut sqlx::PgConnection, user: UserId) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "update app.users set status = 'active', deactivated_at = null \
+         where id = $1 and status = 'deactivated'",
+    )
+    .bind(user.as_uuid())
+    .execute(conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Move a freelancer's end date. Returns whether a freelancer membership was updated.
+pub async fn set_access_end(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    ends_on: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "update app.studio_memberships set access_ends_on = $2 \
+         where user_id = $1 and studio_id = app.current_studio_id() and is_freelancer",
+    )
+    .bind(user.as_uuid())
+    .bind(ends_on)
+    .execute(conn)
+    .await?;
+    Ok(res.rows_affected() > 0)
 }
