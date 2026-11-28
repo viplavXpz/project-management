@@ -10,12 +10,18 @@
 //! - There is no token: the message links to `{APP_ORIGIN}/sign-in` and nothing else. The
 //!   invitee proves the identifier by a normal sign-in, which accepts the invitation.
 //! - Delivery runs off the request path (like sign-in codes), after the transaction commits.
-//! - Per-audience responses: `{id, expires_at}` only.
+//! - Per-audience responses: the studio route returns `{id, expires_at}`; the project route
+//!   returns `{"status":"invited","expires_at"}` for EVERY outcome and never an id (ruling R21a).
+//! - Revoke and resend are staff operations (R21b); a client-side caller always gets the 404.
+//! - A client-side inviter may grant only roles whose capabilities are a subset of their own on
+//!   the project (R21c, `role_exceeds_inviter`).
+//! - Throttling (R21d): 30 requests per inviter per hour (429 `rate_limited`), at most 3
+//!   deliveries per target identifier per day (over it: same answer, send silently skipped).
 //! - Duplicates: the studio route tells an Admin plainly (`409 already_exists` /
 //!   `already_invited`). The project route never reveals other users: for an identifier that
 //!   already belongs to a studio user, another company's client, a deactivated user or an
-//!   active member of the project it writes nothing, sends nothing and answers `201` with a
-//!   fresh random `id` (which no endpoint will accept) exactly like a real invitation.
+//!   active member of the project it writes nothing, sends nothing and answers exactly like a
+//!   real invitation.
 
 use axum::{
     Json, Router,
@@ -26,15 +32,14 @@ use axum::{
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use db::invitations::{
-    self, Actor, Delivery, Issued, ProjectInvite, ProjectOutcome, SignInKind, StudioInvite,
-    StudioOutcome,
+    self, Actor, Delivery, ProjectInvite, ProjectOutcome, SignInKind, StudioInvite, StudioOutcome,
 };
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::clock::studio_tz;
 use domain::identifier::{Identifier, normalise_identifier};
-use domain::ids::{InvitationId, RoleId};
+use domain::ids::{InvitationId, ProjectId, RoleId};
 use domain::principal::{Principal, ProjectScope, Side};
 use providers::EmailMessage;
 use serde::{Deserialize, Serialize};
@@ -202,7 +207,8 @@ fn deliver(state: &AppState, d: Delivery) {
 
 enum StudioResult {
     Rejected(ApiError),
-    Done(StudioOutcome),
+    /// The outcome, and whether the per-target delivery cap allows sending.
+    Done(StudioOutcome, bool),
 }
 
 async fn invite_studio(
@@ -239,6 +245,9 @@ async fn invite_studio(
     }
 
     let result = with_user(&state.db, principal.user_id, async |conn| {
+        if !invitations::reserve_request(conn, now).await? {
+            return Ok(StudioResult::Rejected(ApiError::RateLimited));
+        }
         let role = match invitations::role_info(conn, body.role_id).await? {
             None => return Ok(StudioResult::Rejected(unprocessable("unknown_role"))),
             Some(r) => r,
@@ -266,26 +275,32 @@ async fn invite_studio(
             now,
         )
         .await?;
-        Ok::<_, ApiError>(StudioResult::Done(outcome))
+        let send = match &outcome {
+            StudioOutcome::Created(issued) => {
+                invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?
+            }
+            _ => false,
+        };
+        Ok::<_, ApiError>(StudioResult::Done(outcome, send))
     })
     .await?;
 
     match result {
         StudioResult::Rejected(e) => Err(e),
-        StudioResult::Done(StudioOutcome::AlreadyExists) => {
+        StudioResult::Done(StudioOutcome::AlreadyExists, _) => {
             Err(ApiError::Conflict("already_exists"))
         }
-        StudioResult::Done(StudioOutcome::AlreadyInvited) => {
+        StudioResult::Done(StudioOutcome::AlreadyInvited, _) => {
             Err(ApiError::Conflict("already_invited"))
         }
-        StudioResult::Done(StudioOutcome::Created(issued)) => Ok(created(&state, issued)),
+        StudioResult::Done(StudioOutcome::Created(issued), send) => {
+            let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
+            if send {
+                deliver(&state, issued.delivery);
+            }
+            Ok((StatusCode::CREATED, Json(body)).into_response())
+        }
     }
-}
-
-fn created(state: &AppState, issued: Issued) -> Response {
-    let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
-    deliver(state, issued.delivery);
-    (StatusCode::CREATED, Json(body)).into_response()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,7 +309,30 @@ fn created(state: &AppState, issued: Issued) -> Response {
 
 enum ProjectResult {
     Rejected(ApiError),
-    Done(ProjectOutcome),
+    /// The outcome, and whether the per-target delivery cap allows sending.
+    Done(ProjectOutcome, bool),
+}
+
+/// The same body for every outcome and every inviter: no id of any kind (R21a).
+#[derive(Serialize)]
+struct ProjectInvitedResponse {
+    status: &'static str,
+    expires_at: String,
+}
+
+/// A client-side inviter may grant only roles whose capabilities they hold themselves on the
+/// project; a studio-side inviter (who passed `client.invite`) may grant any client role. The
+/// answer depends only on the inviter and the role, never on the invitee.
+fn role_within_inviter(principal: &Principal, project: ProjectId, role_caps: &[String]) -> bool {
+    if principal.side == Side::Studio {
+        return true;
+    }
+    let Some(own) = principal.memberships.get(&project) else {
+        return false;
+    };
+    role_caps
+        .iter()
+        .all(|key| Cap::from_key(key).is_some_and(|cap| own.caps.contains(cap)))
 }
 
 async fn invite_to_project(
@@ -317,6 +355,9 @@ async fn invite_to_project(
             let Some(company) = invitations::project_company(conn, project).await? else {
                 return Ok(None);
             };
+            if !invitations::reserve_request(conn, now).await? {
+                return Ok(Some(ProjectResult::Rejected(ApiError::RateLimited)));
+            }
             let Ok(Json(body)) = &body else {
                 return Ok(Some(ProjectResult::Rejected(ApiError::InvalidRequest)));
             };
@@ -337,6 +378,12 @@ async fn invite_to_project(
                 }
                 Some(_) => {}
             }
+            let caps = invitations::role_caps(conn, body.role_id).await?;
+            if !role_within_inviter(&principal, project, &caps) {
+                return Ok(Some(ProjectResult::Rejected(unprocessable(
+                    "role_exceeds_inviter",
+                ))));
+            }
             let outcome = invitations::create_project(
                 conn,
                 actor_of(&principal),
@@ -350,21 +397,32 @@ async fn invite_to_project(
                 now,
             )
             .await?;
-            Ok(Some(ProjectResult::Done(outcome)))
+            let send = match &outcome {
+                ProjectOutcome::Created(issued) => {
+                    invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?
+                }
+                ProjectOutcome::Concealed => false,
+            };
+            Ok(Some(ProjectResult::Done(outcome, send)))
         },
     )
     .await?;
 
     match result {
-        ProjectResult::Rejected(e) => Err(e),
-        ProjectResult::Done(ProjectOutcome::Created(issued)) => Ok(created(&state, issued)),
-        ProjectResult::Done(ProjectOutcome::Concealed) => {
-            // Same status, same shape, same expiry rule as a real invitation; the id is
-            // unusable. Nothing was written and nothing is sent.
-            let body = InvitationResponse::new(Uuid::now_v7(), now + invitations::ttl());
-            Ok((StatusCode::CREATED, Json(body)).into_response())
+        ProjectResult::Rejected(e) => return Err(e),
+        ProjectResult::Done(ProjectOutcome::Created(issued), true) => {
+            deliver(&state, issued.delivery);
         }
+        // Over the per-target delivery cap, or nothing was created: no message.
+        ProjectResult::Done(..) => {}
     }
+    // Same status, shape and expiry rule whatever happened (created, attached to an existing
+    // colleague, concealed, over the delivery cap).
+    let body = ProjectInvitedResponse {
+        status: "invited",
+        expires_at: (now + invitations::ttl()).to_rfc3339_opts(SecondsFormat::Millis, true),
+    };
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -380,6 +438,10 @@ fn parse_invitation_id(raw: &str) -> Result<InvitationId, ApiError> {
 /// Studio invitations need `users.manage`; client invitations need `client.invite` on their
 /// project (so a client lead manages exactly the invitations of projects they belong to).
 fn may_manage(p: &Principal, inv: &invitations::Managed) -> bool {
+    // Staff operations: a client-side principal can never revoke or resend (R21b).
+    if p.side != Side::Studio {
+        return false;
+    }
     match inv.project_id {
         None => can(p, Cap::UsersManage, None),
         Some(project) => can(p, Cap::ClientInvite, Some(project)),
@@ -418,14 +480,22 @@ async fn resend(
             Some(inv) if may_manage(&principal, &inv) => inv,
             _ => return Ok::<_, ApiError>(None),
         };
-        Ok(Some(
-            invitations::resend(conn, actor_of(&principal), inv, now).await?,
-        ))
+        if !invitations::reserve_request(conn, now).await? {
+            return Err(ApiError::RateLimited);
+        }
+        let issued = invitations::resend(conn, actor_of(&principal), inv, now).await?;
+        // Resends count against the per-target delivery cap; over it the answer is the same
+        // and only the send is skipped.
+        let send = invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?;
+        Ok(Some((issued, send)))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
+    let (issued, send) = issued;
     let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
-    deliver(&state, issued.delivery);
+    if send {
+        deliver(&state, issued.delivery);
+    }
     Ok((StatusCode::OK, Json(body)).into_response())
 }
 

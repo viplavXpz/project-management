@@ -27,6 +27,9 @@ pub enum ApiError {
     /// A duplicate the caller is allowed to know about: `409 {"error": <code>}`.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// Too many invitation requests: `429 {"error":"rate_limited"}`.
+    #[error("rate limited")]
+    RateLimited,
     /// A malformed request body: `400 {"error":"invalid_request"}`.
     #[error("invalid request")]
     InvalidRequest,
@@ -40,6 +43,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
+            ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),
             ApiError::Db(_) | ApiError::Internal(_) => {
                 tracing::error!(error = %self, "request failed");

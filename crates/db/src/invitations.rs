@@ -108,10 +108,6 @@ fn contact(i: &Identifier) -> (Option<&str>, Option<&str>) {
     }
 }
 
-fn is_unique_violation(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some("23505"))
-}
-
 /// `(id, side, status)` of the studio user whose email or phone equals the identifier.
 async fn find_user(
     conn: &mut PgConnection,
@@ -133,18 +129,48 @@ async fn insert_user(
     side: &str,
     display_name: &str,
     identifier: &Identifier,
-) -> Result<Uuid, sqlx::Error> {
+) -> Result<Option<Uuid>, sqlx::Error> {
     let (email, phone) = contact(identifier);
+    // `on conflict do nothing`: a concurrent invite of the same identifier is not an error (and
+    // never aborts the transaction); the caller then finds the other request's user.
     sqlx::query_scalar(
         "insert into app.users (studio_id, side, display_name, email, phone, status) \
-         values (app.current_studio_id(), $1, $2, $3, $4, 'invited') returning id",
+         values (app.current_studio_id(), $1, $2, $3, $4, 'invited') \
+         on conflict do nothing returning id",
     )
     .bind(side)
     .bind(display_name)
     .bind(email)
     .bind(phone)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
+}
+
+enum Resolved {
+    /// Created by this request.
+    New(Uuid),
+    /// `(id, side, status)` of a user that already exists (possibly created a moment ago by a
+    /// concurrent request).
+    Existing(Uuid, String, String),
+}
+
+async fn resolve_user(
+    conn: &mut PgConnection,
+    side: &str,
+    display_name: &str,
+    identifier: &Identifier,
+) -> Result<Option<Resolved>, sqlx::Error> {
+    let text = identifier_text(identifier);
+    if let Some((id, side, status)) = find_user(conn, text).await? {
+        return Ok(Some(Resolved::Existing(id, side, status)));
+    }
+    if let Some(id) = insert_user(conn, side, display_name, identifier).await? {
+        return Ok(Some(Resolved::New(id)));
+    }
+    // Lost a race: the winner has committed by now (the conflicting insert waited for it).
+    Ok(find_user(conn, text)
+        .await?
+        .map(|(id, side, status)| Resolved::Existing(id, side, status)))
 }
 
 /// The not accepted, not revoked invitation of `user` for the given scope, if any (expired
@@ -192,11 +218,14 @@ async fn insert_invitation(
     conn: &mut PgConnection,
     inv: &NewInvitation<'_>,
     expires_at: DateTime<Utc>,
-) -> Result<Uuid, sqlx::Error> {
+) -> Result<Option<Uuid>, sqlx::Error> {
+    // The unique index admits one pending invitation per invitee and scope; losing a race for
+    // it is `None`, not an error.
     sqlx::query_scalar(
         "insert into app.invitations \
          (studio_id, side, identifier, user_id, role_id, project_id, invited_by, expires_at) \
-         values (app.current_studio_id(), $1, $2, $3, $4, $5, $6, $7) returning id",
+         values (app.current_studio_id(), $1, $2, $3, $4, $5, $6, $7) \
+         on conflict do nothing returning id",
     )
     .bind(inv.side)
     .bind(inv.identifier)
@@ -205,7 +234,7 @@ async fn insert_invitation(
     .bind(inv.project.map(|p| p.as_uuid()))
     .bind(inv.invited_by.as_uuid())
     .bind(expires_at)
-    .fetch_one(conn)
+    .fetch_optional(conn)
     .await
 }
 
@@ -280,8 +309,10 @@ pub async fn create_studio(
     now: DateTime<Utc>,
 ) -> Result<StudioOutcome, sqlx::Error> {
     let identifier = identifier_text(inv.identifier);
-    let user = match find_user(conn, identifier).await? {
-        Some((id, side, status)) => {
+    let resolved = resolve_user(conn, "studio", inv.display_name, inv.identifier).await?;
+    let user = match resolved {
+        None => return Ok(StudioOutcome::AlreadyExists),
+        Some(Resolved::Existing(id, side, status)) => {
             let reusable = side == "studio"
                 && status == "invited"
                 && sqlx::query_scalar::<_, bool>(
@@ -316,13 +347,7 @@ pub async fn create_studio(
             .await?;
             id
         }
-        None => {
-            let id = match insert_user(conn, "studio", inv.display_name, inv.identifier).await {
-                Ok(id) => id,
-                // Lost a race with a concurrent invite of the same identifier.
-                Err(e) if is_unique_violation(&e) => return Ok(StudioOutcome::AlreadyExists),
-                Err(e) => return Err(e),
-            };
+        Some(Resolved::New(id)) => {
             sqlx::query(
                 "insert into app.studio_memberships \
                  (user_id, studio_id, role_id, is_freelancer, access_ends_on) \
@@ -339,7 +364,7 @@ pub async fn create_studio(
     };
 
     let expires_at = now + ttl();
-    let id = match insert_invitation(
+    let Some(id) = insert_invitation(
         conn,
         &NewInvitation {
             side: "studio",
@@ -351,11 +376,9 @@ pub async fn create_studio(
         },
         expires_at,
     )
-    .await
-    {
-        Ok(id) => id,
-        Err(e) if is_unique_violation(&e) => return Ok(StudioOutcome::AlreadyInvited),
-        Err(e) => return Err(e),
+    .await?
+    else {
+        return Ok(StudioOutcome::AlreadyInvited);
     };
     record(
         conn,
@@ -427,8 +450,10 @@ pub async fn create_project(
     now: DateTime<Utc>,
 ) -> Result<ProjectOutcome, sqlx::Error> {
     let identifier = identifier_text(inv.identifier);
-    let user = match find_user(conn, identifier).await? {
-        Some((id, side, status)) => {
+    let resolved = resolve_user(conn, "client", inv.display_name, inv.identifier).await?;
+    let user = match resolved {
+        None => return Ok(ProjectOutcome::Concealed),
+        Some(Resolved::Existing(id, side, status)) => {
             if side != "client" || status == "deactivated" {
                 return Ok(ProjectOutcome::Concealed);
             }
@@ -443,40 +468,17 @@ pub async fn create_project(
             if !same_company {
                 return Ok(ProjectOutcome::Concealed);
             }
-            let member: Option<String> = sqlx::query_scalar(
-                "select status from app.project_members \
-                 where project_id = $1 and user_id = $2 for update",
-            )
-            .bind(project.as_uuid())
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
-            match member.as_deref() {
-                Some("active") => return Ok(ProjectOutcome::Concealed),
-                Some(_) => {
-                    sqlx::query(
-                        "update app.project_members set status = 'invited', role_id = $3 \
-                         where project_id = $1 and user_id = $2",
-                    )
-                    .bind(project.as_uuid())
-                    .bind(id)
-                    .bind(inv.role_id.as_uuid())
-                    .execute(&mut *conn)
-                    .await?;
-                }
-                None => insert_member(conn, project, id, inv.role_id).await?,
+            // Upsert: an `invited`/`removed` membership becomes `invited` with this role; an
+            // active member is left alone and the request is concealed.
+            if !insert_member(conn, project, id, inv.role_id).await? {
+                return Ok(ProjectOutcome::Concealed);
             }
             if let Some((pending, _)) = pending_for(conn, id, Some(project.as_uuid())).await? {
                 supersede(conn, pending, now).await?;
             }
             id
         }
-        None => {
-            let id = match insert_user(conn, "client", inv.display_name, inv.identifier).await {
-                Ok(id) => id,
-                Err(e) if is_unique_violation(&e) => return Ok(ProjectOutcome::Concealed),
-                Err(e) => return Err(e),
-            };
+        Some(Resolved::New(id)) => {
             sqlx::query(
                 "insert into app.client_users (user_id, studio_id, client_company_id) \
                  values ($1, app.current_studio_id(), $2)",
@@ -491,7 +493,7 @@ pub async fn create_project(
     };
 
     let expires_at = now + ttl();
-    let id = match insert_invitation(
+    let Some(id) = insert_invitation(
         conn,
         &NewInvitation {
             side: "client",
@@ -503,11 +505,10 @@ pub async fn create_project(
         },
         expires_at,
     )
-    .await
-    {
-        Ok(id) => id,
-        Err(e) if is_unique_violation(&e) => return Ok(ProjectOutcome::Concealed),
-        Err(e) => return Err(e),
+    .await?
+    else {
+        // A concurrent request created the pending invitation first; it sends the message.
+        return Ok(ProjectOutcome::Concealed);
     };
     record(
         conn,
@@ -532,22 +533,23 @@ pub async fn create_project(
     }
 }
 
+/// Make `user` an `invited` member of `project` with `role`, unless they are already an
+/// active member. Returns whether the membership is now `invited`.
 async fn insert_member(
     conn: &mut PgConnection,
     project: ProjectId,
     user: Uuid,
     role: RoleId,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "insert into app.project_members (project_id, user_id, studio_id, role_id, status) \
-         values ($1, $2, app.current_studio_id(), $3, 'invited')",
+) -> Result<bool, sqlx::Error> {
+    let written: Option<String> = sqlx::query_scalar(
+        "insert into app.project_members as pm (project_id, user_id, studio_id, role_id, status)          values ($1, $2, app.current_studio_id(), $3, 'invited')          on conflict (project_id, user_id)          do update set status = 'invited', role_id = excluded.role_id          where pm.status <> 'active'          returning pm.status",
     )
     .bind(project.as_uuid())
     .bind(user)
     .bind(role.as_uuid())
-    .execute(conn)
+    .fetch_optional(conn)
     .await?;
-    Ok(())
+    Ok(written.is_some())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -639,4 +641,52 @@ pub async fn resend(
         Some(issued) => Ok(issued),
         None => Err(sqlx::Error::RowNotFound),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Throttling and role bounds
+// ---------------------------------------------------------------------------------------------
+
+/// Invitation requests one inviter may make per hour, concealed attempts included.
+pub const MAX_REQUESTS_PER_HOUR: i32 = 30;
+/// Invitation deliveries (including resends) per target identifier per 24 hours, across inviters.
+pub const MAX_DELIVERIES_PER_DAY: i32 = 3;
+
+/// Count one invitation request by the context user. `false`: over the hourly cap (nothing is
+/// recorded then). Counts every attempt, whatever its target or outcome, so the answer depends
+/// only on the inviter.
+pub async fn reserve_request(
+    conn: &mut PgConnection,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.invite_reserve_request($1, $2, $3)")
+        .bind(now)
+        .bind(MAX_REQUESTS_PER_HOUR)
+        .bind(Duration::hours(1))
+        .fetch_one(conn)
+        .await
+}
+
+/// Reserve one message to `identifier`. `false`: the per-target daily cap is used up, so the
+/// caller silently skips the send (the response must not differ).
+pub async fn reserve_delivery(
+    conn: &mut PgConnection,
+    identifier: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.invite_reserve_delivery($1, $2, $3, $4)")
+        .bind(identifier)
+        .bind(now)
+        .bind(MAX_DELIVERIES_PER_DAY)
+        .bind(Duration::hours(24))
+        .fetch_one(conn)
+        .await
+}
+
+/// The capability keys of a role visible to the connection's user.
+pub async fn role_caps(conn: &mut PgConnection, role: RoleId) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("select cap_key from app.role_capabilities where role_id = $1")
+        .bind(role.as_uuid())
+        .fetch_all(conn)
+        .await
 }

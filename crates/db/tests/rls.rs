@@ -17,6 +17,7 @@ const ALL_TABLES: &[&str] = &[
     "client_companies",
     "client_users",
     "invitations",
+    "invite_throttle_log",
     "otp_challenges",
     "otp_send_log",
     "project_members",
@@ -30,7 +31,12 @@ const ALL_TABLES: &[&str] = &[
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions.
-const NO_DIRECT_ACCESS: &[&str] = &["otp_challenges", "otp_send_log", "sessions"];
+const NO_DIRECT_ACCESS: &[&str] = &[
+    "invite_throttle_log",
+    "otp_challenges",
+    "otp_send_log",
+    "sessions",
+];
 
 const ARTIST_CAPS: &[Cap] = &[Cap::ProjectView, Cap::VersionViewShared, Cap::CommentCreate];
 const CLIENT_LEAD_CAPS: &[Cap] = &[
@@ -216,6 +222,23 @@ async fn populate_everything(w: &World) {
     .await
     .unwrap();
     assert!(reserved);
+    with_user(&w.db.app, w.riya, async |c| {
+        let ok: bool = sqlx::query_scalar("select app.invite_reserve_request($1, 30, $2)")
+            .bind(t0())
+            .bind(Duration::hours(1))
+            .fetch_one(&mut *c)
+            .await?;
+        assert!(ok);
+        sqlx::query_scalar::<_, bool>(
+            "select app.invite_reserve_delivery('dev@kestrel.com', $1, 3, $2)",
+        )
+        .bind(t0())
+        .bind(Duration::hours(24))
+        .fetch_one(c)
+        .await
+    })
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -594,6 +617,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_touch_session",
         "auth_verify_otp",
         "current_studio_id",
+        "invite_reserve_delivery",
+        "invite_reserve_request",
         "revoke_user_sessions",
         "role_is_builtin_admin",
         "visible_project_ids",

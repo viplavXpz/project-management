@@ -194,6 +194,19 @@ async fn count(h: &Harness, sql: &str) -> i64 {
         .unwrap()
 }
 
+/// The live (not accepted, not revoked) invitation id for `identifier`, read from the database:
+/// the project route never returns one to a client-side inviter.
+async fn pending_id(h: &Harness, identifier: &str) -> String {
+    sqlx::query_scalar::<_, uuid::Uuid>(
+        "select id from app.invitations where identifier = $1          and accepted_at is null and revoked_at is null order by created_at desc, id desc limit 1",
+    )
+    .bind(identifier)
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+    .to_string()
+}
+
 fn id_of(v: &Value) -> String {
     v["id"].as_str().expect("response id").to_string()
 }
@@ -353,10 +366,12 @@ async fn client_lead_can_invite_colleague_to_own_project_only(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
     let body = body_json(res).await;
-    // Per-audience: a client lead's response carries only id and expiry.
+    // Per-audience (R21a): a client lead's response carries only a status and the expiry,
+    // never an invitation id.
     let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["expires_at", "id"]);
+    assert_eq!(keys, ["expires_at", "status"]);
+    assert_eq!(body["status"], "invited");
 
     let other = post(
         h,
@@ -473,7 +488,7 @@ async fn audit_records_invite_and_accept(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    let inv_id = id_of(&body_json(res).await);
+    let inv_id = pending_id(h, "dev@kestrel.com").await;
     emails(h, 1).await;
     sign_in_code(h, "dev@kestrel.com").await;
 
@@ -525,11 +540,12 @@ async fn revoked_invitation_cannot_be_accepted(pool: PgPool) {
         project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
     )
     .await;
-    let inv = id_of(&body_json(res).await);
+    let _ = res;
+    let inv = pending_id(h, "dev@kestrel.com").await;
     assert_eq!(emails(h, 1).await.len(), 1);
 
-    // A client lead revokes an invitation to their own project.
-    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.riya_s)).await;
+    // Staff (Admin) revoke an invitation to a client project.
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let revoked: bool = sqlx::query_scalar(
         "select revoked_at is not null from app.invitations where id = $1::uuid",
@@ -560,12 +576,12 @@ async fn revoked_invitation_cannot_be_accepted(pool: PgPool) {
     assert_eq!((ustatus.as_str(), mstatus.as_str()), ("invited", "invited"));
 
     // Revoking twice (or resending a revoked one) is the uniform 404.
-    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.riya_s)).await;
+    let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = post_empty(
         h,
         &format!("/api/admin/invitations/{inv}/resend"),
-        Some(&w.riya_s),
+        Some(&w.asha_s),
     )
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
@@ -585,7 +601,8 @@ async fn resend_resets_expiry_and_resends_same_message(pool: PgPool) {
         project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
     )
     .await;
-    let inv = id_of(&body_json(res).await);
+    let _ = res;
+    let inv = pending_id(h, "dev@kestrel.com").await;
     assert_eq!(emails(h, 1).await.len(), 1);
 
     // Let it expire, then resend.
@@ -593,7 +610,7 @@ async fn resend_resets_expiry_and_resends_same_message(pool: PgPool) {
     let res = post_empty(
         h,
         &format!("/api/admin/invitations/{inv}/resend"),
-        Some(&w.riya_s),
+        Some(&w.asha_s),
     )
     .await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -630,7 +647,7 @@ async fn resend_resets_expiry_and_resends_same_message(pool: PgPool) {
     let res = post_empty(
         h,
         &format!("/api/admin/invitations/{inv}/resend"),
-        Some(&w.riya_s),
+        Some(&w.asha_s),
     )
     .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
@@ -979,35 +996,66 @@ async fn freelancer_invite_requires_future_end_date(pool: PgPool) {
     assert_eq!(whatsapps(h, 1).await.len(), 1);
 }
 
+/// What a caller can observe of a response: status, headers and body bytes.
+async fn snapshot(res: Response<Body>) -> (StatusCode, Vec<(String, String)>, Vec<u8>) {
+    let status = res.status();
+    let mut headers: Vec<(String, String)> = res
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .collect();
+    headers.sort();
+    (status, headers, axum_bytes(res).await)
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    // Existing: studio staff, a client of another company, and a colleague in Riya's company.
-    let _lena = h
-        .studio
+    // Existing people: studio staff, another company's client, a colleague in Riya's company
+    // who belongs to another project (P3), and an active member of P1.
+    h.studio
         .staff("Lena", "lena@xperie.nz", h.roles.lead)
         .await
         .unwrap();
     let osprey = h.studio.client_company("Osprey 2").await.unwrap();
-    let omar = h
-        .studio
+    h.studio
         .client(osprey, "Omar", "omar@osprey.com")
         .await
         .unwrap();
+    let p3 = h.studio.project(w.kestrel, "P3", "Teaser").await.unwrap();
     let sam = h
         .studio
         .client(w.kestrel, "Sam", "sam@kestrel.com")
         .await
         .unwrap();
+    h.studio
+        .member(p3, sam, Some(h.roles.client_reviewer), MemberStatus::Active)
+        .await
+        .unwrap();
+    let mia = h
+        .studio
+        .client(w.kestrel, "Mia", "mia@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            w.p1,
+            mia,
+            Some(h.roles.client_reviewer),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
 
     let uri = format!("/api/projects/{}/invitations", w.p1);
-    let mut shapes = Vec::new();
+    let mut snaps = Vec::new();
     for email in [
+        "neha@kestrel.com",
+        "sam@kestrel.com",
         "lena@xperie.nz",
         "omar@osprey.com",
-        "sam@kestrel.com",
-        "neha@kestrel.com",
+        "mia@kestrel.com",
     ] {
         let res = post(
             h,
@@ -1016,21 +1064,22 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
             project_invite("Anyone", email, h.roles.client_reviewer),
         )
         .await;
-        assert_eq!(res.status(), StatusCode::CREATED, "{email}");
-        let body = body_json(res).await;
-        let mut keys: Vec<String> = body.as_object().unwrap().keys().cloned().collect();
-        keys.sort();
-        shapes.push(keys);
-        // Whatever the id, the caller can use it only where the invitation is theirs.
-        assert!(body["id"].as_str().unwrap().parse::<uuid::Uuid>().is_ok());
+        snaps.push((email, snapshot(res).await));
     }
-    assert!(shapes.windows(2).all(|p| p[0] == p[1]), "{shapes:?}");
+    let first = &snaps[0].1;
+    assert_eq!(first.0, StatusCode::CREATED);
+    for (email, snap) in &snaps {
+        assert_eq!(
+            snap, first,
+            "{email}: response differs from a brand new invite"
+        );
+    }
+    let body: Value = serde_json::from_slice(&first.2).unwrap();
+    let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["expires_at", "status"], "no id of any kind: {body}");
 
-    // Nothing changed for staff or for the other company's client.
-    assert_eq!(count(h, "select count(*) from app.project_members where user_id in (select id from app.users where email in ('lena@xperie.nz','omar@osprey.com'))").await, 0);
-    assert_eq!(count(h, "select count(*) from app.invitations where identifier in ('lena@xperie.nz','omar@osprey.com')").await, 0);
-    let _ = omar;
-    // The same-company colleague gets an invited membership and an invitation.
+    // The same-company colleague on another project gets P1 attached (invited, pending).
     let (mstatus, ustatus): (String, String) = sqlx::query_as(
         "select pm.status, u.status from app.project_members pm \
          join app.users u on u.id = pm.user_id where pm.user_id = $1 and pm.project_id = $2",
@@ -1041,47 +1090,54 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
     .await
     .unwrap();
     assert_eq!((mstatus.as_str(), ustatus.as_str()), ("invited", "active"));
+    let _ = pending_id(h, "sam@kestrel.com").await;
+    // Nothing changed for staff, the other company's client or the active member.
+    assert_eq!(
+        count(h, "select count(*) from app.project_members where user_id in (select id from app.users where email in ('lena@xperie.nz','omar@osprey.com'))").await,
+        0
+    );
+    assert_eq!(
+        count(h, "select count(*) from app.invitations where identifier in ('lena@xperie.nz','omar@osprey.com','mia@kestrel.com')").await,
+        0
+    );
+    let status: String = sqlx::query_scalar(
+        "select status from app.project_members where project_id = $1 and user_id = $2",
+    )
+    .bind(w.p1.as_uuid())
+    .bind(mia.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(status, "active");
     // Only the two real invitations were delivered.
     let sent = emails(h, 2).await;
     let mut to: Vec<&str> = sent.iter().map(|m| m.to.as_str()).collect();
     to.sort();
     assert_eq!(to, ["neha@kestrel.com", "sam@kestrel.com"]);
 
-    // A repeat for a pending invitation refreshes it: still one pending row, uniform response.
-    let res = post(
-        h,
-        &uri,
-        Some(&w.riya_s),
-        project_invite("Neha", "neha@kestrel.com", h.roles.client_reviewer),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::CREATED);
+    // A client lead can never revoke or resend, whatever the id: real or random, always the
+    // same uniform 404 (no oracle for what exists).
+    let mut ids = vec![
+        pending_id(h, "neha@kestrel.com").await,
+        pending_id(h, "sam@kestrel.com").await,
+    ];
+    ids.extend((0..3).map(|_| uuid::Uuid::now_v7().to_string()));
+    let mut observed = Vec::new();
+    for id in &ids {
+        let uri = format!("/api/admin/invitations/{id}");
+        observed.push(snapshot(delete(h, &uri, Some(&w.riya_s)).await).await);
+        let uri = format!("/api/admin/invitations/{id}/resend");
+        observed.push(snapshot(post_empty(h, &uri, Some(&w.riya_s)).await).await);
+    }
+    assert_eq!(observed[0].0, StatusCode::NOT_FOUND);
+    assert!(observed.iter().all(|o| o == &observed[0]));
     assert_eq!(
         count(
             h,
-            "select count(*) from app.invitations where identifier = 'neha@kestrel.com' and accepted_at is null and revoked_at is null"
+            "select count(*) from app.invitations where revoked_at is not null"
         )
         .await,
-        1
-    );
-    // A concealed (no-op) invitation id cannot be used for anything.
-    let res = post(
-        h,
-        &uri,
-        Some(&w.riya_s),
-        project_invite("Lena", "lena@xperie.nz", h.roles.client_reviewer),
-    )
-    .await;
-    let fake = id_of(&body_json(res).await);
-    assert_eq!(
-        delete(
-            h,
-            &format!("/api/admin/invitations/{fake}"),
-            Some(&w.riya_s)
-        )
-        .await
-        .status(),
-        StatusCode::NOT_FOUND
+        0
     );
 
     // An Admin on the studio route is told plainly.
@@ -1112,6 +1168,466 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
     .await;
     assert_eq!(res.status(), StatusCode::CONFLICT);
     assert_eq!(body_json(res).await, json!({"error": "already_invited"}));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_lead_cannot_grant_role_exceeding_own_caps(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    // A limited inviter: may invite, but cannot approve versions or confirm plans.
+    let limited_role = h
+        .studio
+        .role(
+            Side::Client,
+            "Limited lead",
+            None,
+            &[Cap::ProjectView, Cap::CommentCreate, Cap::ClientInvite],
+        )
+        .await
+        .unwrap();
+    let limited = h
+        .studio
+        .client(w.kestrel, "Lim", "lim@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(w.p1, limited, Some(limited_role), MemberStatus::Active)
+        .await
+        .unwrap();
+    let limited_s = h.session_for(limited).await;
+    // A custom role with a cap the built-in Client lead lacks (files.view_internal).
+    let wide = h
+        .studio
+        .role(
+            Side::Client,
+            "Wide",
+            None,
+            &[Cap::ProjectView, Cap::FilesViewInternal],
+        )
+        .await
+        .unwrap();
+
+    for (session, role, why) in [
+        (&limited_s, h.roles.client_lead, "version.approve and more"),
+        (&w.riya_s, wide, "a cap the built-in lead lacks"),
+    ] {
+        let res = post(
+            h,
+            &uri,
+            Some(session),
+            project_invite("X", "x@kestrel.com", role),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+        assert_eq!(
+            body_json(res).await,
+            json!({"error": "role_exceeds_inviter"})
+        );
+    }
+    // The answer depends only on inviter and role: the same for an existing user.
+    let res = post(
+        h,
+        &uri,
+        Some(&limited_s),
+        project_invite("Riya", "riya@kestrel.com", h.roles.client_lead),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'x@kestrel.com'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_lead_can_grant_subset_role(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let subset = h
+        .studio
+        .role(
+            Side::Client,
+            "Commenter",
+            None,
+            &[Cap::ProjectView, Cap::CommentCreate],
+        )
+        .await
+        .unwrap();
+    // The built-in reviewer, a custom subset, and the lead's own role (equal set) all pass.
+    for (i, role) in [h.roles.client_reviewer, subset, h.roles.client_lead]
+        .into_iter()
+        .enumerate()
+    {
+        let res = post(
+            h,
+            &uri,
+            Some(&w.riya_s),
+            project_invite("P", &format!("p{i}@kestrel.com"), role),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED, "role #{i}");
+    }
+    assert_eq!(count(h, "select count(*) from app.invitations").await, 3);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_lead_can_grant_any_client_role(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    let wide = h
+        .studio
+        .role(
+            Side::Client,
+            "Wide",
+            None,
+            &[
+                Cap::ProjectView,
+                Cap::FilesViewInternal,
+                Cap::VersionApprove,
+            ],
+        )
+        .await
+        .unwrap();
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    for (i, role) in [h.roles.client_lead, wide].into_iter().enumerate() {
+        let res = post(
+            h,
+            &uri,
+            Some(&lena_s),
+            project_invite("P", &format!("p{i}@kestrel.com"), role),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::CREATED, "role #{i}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_staff_with_client_invite_can_revoke_and_resend_project_invitation(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    let inv = pending_id(h, "dev@kestrel.com").await;
+    let uri = format!("/api/admin/invitations/{inv}/resend");
+    assert_eq!(
+        post_empty(h, &uri, Some(&lena_s)).await.status(),
+        StatusCode::OK
+    );
+    let uri = format!("/api/admin/invitations/{inv}");
+    assert_eq!(
+        delete(h, &uri, Some(&lena_s)).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let actions: Vec<(String, Option<uuid::Uuid>)> = audit_actions(h)
+        .await
+        .into_iter()
+        .map(|r| (r.0, r.1))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("invitation.created".to_string(), Some(w.riya.as_uuid())),
+            ("invitation.resent".to_string(), Some(lena.as_uuid())),
+            ("invitation.revoked".to_string(), Some(lena.as_uuid())),
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_role_cannot_revoke_or_resend(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    // Rob: a second client lead of P1 (holds client.invite on P1), the inviter's peer.
+    let rob = h
+        .studio
+        .client(w.kestrel, "Rob", "rob@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(w.p1, rob, Some(h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    let rob_s = h.session_for(rob).await;
+    post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    let inv = pending_id(h, "dev@kestrel.com").await;
+    for s in [&w.riya_s, &rob_s] {
+        let a = delete(h, &format!("/api/admin/invitations/{inv}"), Some(s)).await;
+        let b = post_empty(h, &format!("/api/admin/invitations/{inv}/resend"), Some(s)).await;
+        assert_eq!(a.status(), StatusCode::NOT_FOUND);
+        assert_eq!(b.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_json(a).await, not_found_body());
+    }
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.invitations where revoked_at is not null"
+        )
+        .await,
+        0
+    );
+    assert_eq!(emails(h, 1).await.len(), 1, "no resend happened");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invite_requests_throttled_per_inviter_counting_concealed_attempts(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let role = h.roles.client_reviewer;
+    // 30 requests, half of them concealed (an existing studio user): all answer 201.
+    for i in 0..30 {
+        let email = if i % 2 == 0 {
+            "lena@xperie.nz".to_string()
+        } else {
+            format!("u{i}@kestrel.com")
+        };
+        let res = post(h, &uri, Some(&w.riya_s), project_invite("U", &email, role)).await;
+        assert_eq!(res.status(), StatusCode::CREATED, "request {i}");
+    }
+    // The 31st is refused whatever the target: concealed or brand new.
+    let mut seen = Vec::new();
+    for email in ["lena@xperie.nz", "fresh@kestrel.com"] {
+        let res = post(h, &uri, Some(&w.riya_s), project_invite("U", email, role)).await;
+        seen.push(snapshot(res).await);
+    }
+    assert_eq!(seen[0].0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&seen[0].2).unwrap(),
+        json!({"error": "rate_limited"})
+    );
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'fresh@kestrel.com'"
+        )
+        .await,
+        0
+    );
+    // The limit is per inviter.
+    let res = post(
+        h,
+        &uri,
+        Some(&lena_s),
+        project_invite("U", "other@kestrel.com", role),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    // And per hour of the injected clock.
+    h.clock
+        .set(t0() + chrono::Duration::hours(1) + chrono::Duration::seconds(1));
+    let res = post(
+        h,
+        &uri,
+        Some(&w.riya_s),
+        project_invite("U", "fresh@kestrel.com", role),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn target_delivery_cap_suppresses_send_but_answers_identically(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let lena_s = h.session_for(lena).await;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    // Four invitations to one target from two inviters: all answer the same, three are sent.
+    let mut snaps = Vec::new();
+    for s in [&w.riya_s, &lena_s, &w.riya_s, &lena_s] {
+        let res = post(
+            h,
+            &uri,
+            Some(s),
+            project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+        )
+        .await;
+        snaps.push(snapshot(res).await);
+    }
+    assert_eq!(snaps[0].0, StatusCode::CREATED);
+    assert!(snaps.iter().all(|s| s == &snaps[0]));
+    assert_eq!(emails(h, 3).await.len(), 3);
+    // The rows were still created/refreshed: one live invitation.
+    assert_eq!(
+        count(h, "select count(*) from app.invitations where identifier = 'dev@kestrel.com' and accepted_at is null and revoked_at is null").await,
+        1
+    );
+    // A resend counts against the same cap: answered 200, nothing sent.
+    let inv = pending_id(h, "dev@kestrel.com").await;
+    let uri = format!("/api/admin/invitations/{inv}/resend");
+    assert_eq!(
+        post_empty(h, &uri, Some(&w.asha_s)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(emails(h, 4).await.len(), 3);
+    // 24 hours later the cap is free again.
+    h.clock
+        .set(t0() + chrono::Duration::hours(24) + chrono::Duration::seconds(1));
+    assert_eq!(
+        post_empty(h, &uri, Some(&w.asha_s)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(emails(h, 4).await.len(), 4);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn concurrent_invites_same_identifier_one_row_both_201(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let uri = format!("/api/projects/{}/invitations", w.p1);
+    let role = h.roles.client_reviewer;
+    for i in 0..5 {
+        let email = format!("c{i}@kestrel.com");
+        let (a, b) = tokio::join!(
+            post(h, &uri, Some(&w.riya_s), project_invite("C", &email, role)),
+            post(h, &uri, Some(&w.asha_s), project_invite("C", &email, role)),
+        );
+        assert_eq!(a.status(), StatusCode::CREATED, "{email}");
+        assert_eq!(b.status(), StatusCode::CREATED, "{email}");
+        let users = format!("select count(*) from app.users where email = '{email}'");
+        assert_eq!(count(h, &users).await, 1);
+        let live = format!(
+            "select count(*) from app.invitations where identifier = '{email}' \
+             and accepted_at is null and revoked_at is null"
+        );
+        assert_eq!(count(h, &live).await, 1, "{email}");
+        let members = format!(
+            "select count(*) from app.project_members pm \
+             join app.users u on u.id = pm.user_id where u.email = '{email}'"
+        );
+        assert_eq!(count(h, &members).await, 1);
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
+    use db::invitations::{Actor, ProjectInvite, ProjectOutcome, create_project};
+    use db::tx::set_local_user;
+    use domain::identifier::Identifier;
+
+    let w = world(pool).await;
+    let h = &w.h;
+    let now = h.clock.now();
+    let role = h.roles.client_reviewer;
+    let identifier = Identifier::Email("race@kestrel.com".into());
+
+    // Transaction 1 (Admin) invites and has not committed yet.
+    let mut tx1 = h.db.app.begin().await.unwrap();
+    set_local_user(&mut tx1, w.asha).await.unwrap();
+    let first = create_project(
+        &mut tx1,
+        Actor {
+            user: w.asha,
+            preview_of: None,
+        },
+        w.p1,
+        w.kestrel,
+        &ProjectInvite {
+            display_name: "R",
+            identifier: &identifier,
+            role_id: role,
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(first, ProjectOutcome::Created(_)));
+
+    // Transaction 2 (Riya) invites the same identifier concurrently: it must wait, then carry
+    // on with the committed user instead of failing or poisoning its transaction.
+    let pool2 = h.db.app.clone();
+    let (riya, p1, company) = (w.riya, w.p1, w.kestrel);
+    let t2 = tokio::spawn(async move {
+        let identifier = Identifier::Email("race@kestrel.com".into());
+        let mut tx = pool2.begin().await?;
+        set_local_user(&mut tx, riya).await?;
+        let out = create_project(
+            &mut tx,
+            Actor {
+                user: riya,
+                preview_of: None,
+            },
+            p1,
+            company,
+            &ProjectInvite {
+                display_name: "R",
+                identifier: &identifier,
+                role_id: role,
+            },
+            now,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(out)
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        !t2.is_finished(),
+        "tx2 should be waiting on tx1's unique key"
+    );
+    tx1.commit().await.unwrap();
+    let second = t2
+        .await
+        .unwrap()
+        .expect("tx2 must commit cleanly, not abort");
+    assert!(matches!(
+        second,
+        ProjectOutcome::Created(_) | ProjectOutcome::Concealed
+    ));
+
+    assert_eq!(
+        count(
+            h,
+            "select count(*) from app.users where email = 'race@kestrel.com'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(h, "select count(*) from app.invitations where identifier = 'race@kestrel.com' and accepted_at is null and revoked_at is null").await,
+        1
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1390,7 +1906,8 @@ async fn revoke_and_resend_follow_the_invitation_scope(pool: PgPool) {
         project_invite("Eve", "eve@osprey.com", h.roles.client_reviewer),
     )
     .await;
-    let p2_inv = id_of(&body_json(res).await);
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let p2_inv = pending_id(h, "eve@osprey.com").await;
 
     for who in [&lena_s, &w.riya_s] {
         for inv in [&studio_inv] {
