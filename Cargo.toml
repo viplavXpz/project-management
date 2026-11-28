@@ -21,6 +21,7 @@ tower = "0.5"
 tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+strum = { version = "0.27", features = ["derive"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 
 domain = { path = "crates/domain" }
