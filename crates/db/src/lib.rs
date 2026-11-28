@@ -1,1 +1,24 @@
-//! Placeholder; filled in by later tasks.
+//! Postgres access for the Xperienz portal.
+//!
+//! - [`MIGRATOR`] / [`migrate`]: the embedded schema migrations (run as `xp_migrator`).
+//! - [`tx::with_user`]: the only way request code should touch the database; it opens a
+//!   transaction and sets the transaction-local RLS context `app.user_id`.
+//! - [`testing`] (cargo feature `testing`): test harness with a real `xp_app` pool and fixtures.
+
+pub mod tx;
+
+#[cfg(feature = "testing")]
+pub mod testing;
+
+use sqlx::PgPool;
+use sqlx::migrate::{MigrateError, Migrator};
+
+/// Embedded migrations from `crates/db/migrations`.
+///
+/// Use with `#[sqlx::test(migrator = "db::MIGRATOR")]` from other crates.
+pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// Apply all pending migrations. The pool must be connected as the schema owner (`xp_migrator`).
+pub async fn migrate(pool: &PgPool) -> Result<(), MigrateError> {
+    MIGRATOR.run(pool).await
+}

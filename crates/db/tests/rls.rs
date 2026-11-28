@@ -1,0 +1,1481 @@
+//! Forced row-level security, least-privilege grants and the SECURITY DEFINER auth surface.
+//!
+//! Every query "as the app" runs over a real `xp_app` login (`TestDb::app`), never `SET ROLE`.
+
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use db::testing::{MemberStatus, NewInvitation, NewUser, StudioFixture, TestDb, UserStatus};
+use db::tx::with_user;
+use domain::capability::{Cap, studio_offerable_caps};
+use domain::ids::{ClientCompanyId, ProjectId, RoleId, UserId};
+use domain::principal::{ProjectScope, Side};
+use sqlx::{PgConnection, PgPool, Row};
+use uuid::Uuid;
+
+/// Every table the foundation migration creates.
+const ALL_TABLES: &[&str] = &[
+    "audit_events",
+    "client_companies",
+    "client_users",
+    "invitations",
+    "otp_challenges",
+    "otp_send_log",
+    "project_members",
+    "projects",
+    "role_capabilities",
+    "roles",
+    "sessions",
+    "studio_memberships",
+    "studios",
+    "users",
+];
+
+/// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions.
+const NO_DIRECT_ACCESS: &[&str] = &["otp_challenges", "otp_send_log", "sessions"];
+
+const ARTIST_CAPS: &[Cap] = &[Cap::ProjectView, Cap::VersionViewShared, Cap::CommentCreate];
+const CLIENT_LEAD_CAPS: &[Cap] = &[
+    Cap::ProjectView,
+    Cap::VersionViewShared,
+    Cap::CommentCreate,
+    Cap::ClientInvite,
+];
+
+fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).unwrap()
+}
+
+fn sqlstate(err: &sqlx::Error) -> Option<String> {
+    err.as_database_error()
+        .and_then(|d| d.code())
+        .map(|c| c.into_owned())
+}
+
+fn assert_permission_denied<T: std::fmt::Debug>(res: Result<T, sqlx::Error>, what: &str) {
+    match res {
+        Ok(v) => panic!("{what}: expected permission denied, got Ok({v:?})"),
+        Err(e) => assert_eq!(
+            sqlstate(&e).as_deref(),
+            Some("42501"),
+            "{what}: expected SQLSTATE 42501, got {e}"
+        ),
+    }
+}
+
+/// One studio: an Admin (scope all), an Artist assigned to P1, a client lead member of P1,
+/// and two projects P1, P2 of the same client company.
+struct World {
+    db: TestDb,
+    s: StudioFixture,
+    admin_role: RoleId,
+    client_lead_role: RoleId,
+    company: ClientCompanyId,
+    admin: UserId,
+    artist: UserId,
+    riya: UserId,
+    p1: ProjectId,
+    p2: ProjectId,
+}
+
+async fn world(pool: PgPool) -> World {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let admin_role = s
+        .role(
+            Side::Studio,
+            "Admin",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
+        .await
+        .unwrap();
+    let artist_role = s
+        .role(
+            Side::Studio,
+            "Artist",
+            Some(ProjectScope::Assigned),
+            ARTIST_CAPS,
+        )
+        .await
+        .unwrap();
+    let client_lead_role = s
+        .role(Side::Client, "Client lead", None, CLIENT_LEAD_CAPS)
+        .await
+        .unwrap();
+    let admin = s
+        .staff("Asha Admin", "asha@xperie.nz", admin_role)
+        .await
+        .unwrap();
+    let artist = s
+        .staff("Arjun Artist", "arjun@xperie.nz", artist_role)
+        .await
+        .unwrap();
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let p1 = s.project(company, "KES-001", "Launch film").await.unwrap();
+    let p2 = s
+        .project(company, "KES-002", "Secret sequel")
+        .await
+        .unwrap();
+    s.assign(p1, artist).await.unwrap();
+    s.member(p1, riya, Some(client_lead_role), MemberStatus::Active)
+        .await
+        .unwrap();
+    World {
+        db,
+        s,
+        admin_role,
+        client_lead_role,
+        company,
+        admin,
+        artist,
+        riya,
+        p1,
+        p2,
+    }
+}
+
+async fn visible_projects(conn: &mut PgConnection) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("select id from app.projects order by code")
+        .fetch_all(conn)
+        .await
+}
+
+async fn visible_member_projects(conn: &mut PgConnection) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("select distinct project_id from app.project_members order by 1")
+        .fetch_all(conn)
+        .await
+}
+
+/// Put at least one row in every table, the auth tables through their definer functions as xp_app.
+async fn populate_everything(w: &World) {
+    let dev =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: "Dev",
+            email: Some("dev@kestrel.com"),
+            phone: None,
+            google_sub: None,
+            status: UserStatus::Invited,
+        })
+        .await
+        .unwrap();
+    w.s.link_client(dev, w.company).await.unwrap();
+    w.s.member(w.p1, dev, Some(w.client_lead_role), MemberStatus::Invited)
+        .await
+        .unwrap();
+    w.s.invitation(NewInvitation {
+        side: Side::Client,
+        identifier: "dev@kestrel.com",
+        user_id: dev,
+        role_id: w.client_lead_role,
+        project_id: Some(w.p1),
+        invited_by: w.riya,
+        expires_at: t0() + Duration::days(7),
+    })
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.audit_events (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+         values ($1, $2, 'invitation.created', 'user', $3, '{}'::jsonb, $4)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.riya.as_uuid())
+    .bind(dev.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, 'test-agent', null)")
+        .bind(w.s.id.as_uuid())
+        .bind(w.admin.as_uuid())
+        .bind(vec![7u8; 32])
+        .bind(t0())
+        .bind(t0() + Duration::days(30))
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    sqlx::query(
+        "select app.auth_create_otp_challenge($1, 'riya@kestrel.com', 'email', $2, $3, $4)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(vec![1u8; 32])
+    .bind(vec![2u8; 32])
+    .bind(t0() + Duration::minutes(10))
+    .execute(&w.db.app)
+    .await
+    .unwrap();
+    let reserved: bool = sqlx::query_scalar(
+        "select app.auth_otp_reserve_send($1, 'riya@kestrel.com', $2::inet, $3, $4, 3, $5, 10)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind("203.0.113.9")
+    .bind(t0())
+    .bind(Duration::minutes(15))
+    .bind(Duration::hours(1))
+    .fetch_one(&w.db.app)
+    .await
+    .unwrap();
+    assert!(reserved);
+}
+
+async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
+    sqlx::query(
+        "select c.relname::text, c.relrowsecurity, c.relforcerowsecurity \
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+         where n.nspname = 'app' and c.relkind in ('r', 'p') order by 1",
+    )
+    .fetch_all(admin)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|r| (r.get(0), r.get(1), r.get(2)))
+    .collect()
+}
+
+// ---------------------------------------------------------------- brief tests
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn forced_rls_hides_projects_without_context(pool: PgPool) {
+    let w = world(pool).await;
+    let stored: i64 = sqlx::query_scalar("select count(*) from app.projects")
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(stored, 2);
+    let seen: i64 = sqlx::query_scalar("select count(*) from app.projects")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(seen, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn artist_sees_only_member_projects(pool: PgPool) {
+    let w = world(pool).await;
+    let (projects, members) = with_user(&w.db.app, w.artist, async |c| {
+        Ok::<_, sqlx::Error>((
+            visible_projects(c).await?,
+            visible_member_projects(c).await?,
+        ))
+    })
+    .await
+    .unwrap();
+    assert_eq!(projects, vec![w.p1.as_uuid()]);
+    assert_eq!(members, vec![w.p1.as_uuid()]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_cannot_see_sibling_project_same_company(pool: PgPool) {
+    let w = world(pool).await;
+    let projects = with_user(&w.db.app, w.riya, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert_eq!(projects, vec![w.p1.as_uuid()]);
+    let direct: Option<Uuid> = with_user(&w.db.app, w.riya, async |c| {
+        sqlx::query_scalar("select id from app.projects where id = $1")
+            .bind(w.p2.as_uuid())
+            .fetch_optional(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(direct, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invited_or_removed_membership_grants_nothing(pool: PgPool) {
+    let w = world(pool).await;
+    for status in [MemberStatus::Invited, MemberStatus::Removed] {
+        w.s.set_member_status(w.p1, w.riya, status).await.unwrap();
+        let (projects, members) = with_user(&w.db.app, w.riya, async |c| {
+            Ok::<_, sqlx::Error>((
+                visible_projects(c).await?,
+                visible_member_projects(c).await?,
+            ))
+        })
+        .await
+        .unwrap();
+        assert!(projects.is_empty(), "{status:?} member sees projects");
+        assert!(members.is_empty(), "{status:?} member sees memberships");
+    }
+    // A user who is not active (even with an active membership) sees nothing either.
+    w.s.set_member_status(w.p1, w.riya, MemberStatus::Active)
+        .await
+        .unwrap();
+    w.s.set_user_status(w.riya, UserStatus::Invited)
+        .await
+        .unwrap();
+    let projects = with_user(&w.db.app, w.riya, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert!(projects.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn admin_scope_all_sees_all(pool: PgPool) {
+    let w = world(pool).await;
+    let projects = with_user(&w.db.app, w.admin, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert_eq!(projects, vec![w.p1.as_uuid(), w.p2.as_uuid()]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn app_role_cannot_update_audit(pool: PgPool) {
+    let w = world(pool).await;
+    // INSERT and SELECT are allowed (in the user's own studio)...
+    let n: i64 = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query(
+            "insert into app.audit_events (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+             values ($1, $2, 'role.updated', 'role', $3, '{\"before\":[]}'::jsonb, $4)",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(w.admin.as_uuid())
+        .bind(w.admin_role.as_uuid())
+        .bind(t0())
+        .execute(&mut *c)
+        .await?;
+        sqlx::query_scalar("select count(*) from app.audit_events")
+            .fetch_one(&mut *c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    // ...UPDATE, DELETE and TRUNCATE are not.
+    for stmt in [
+        "update app.audit_events set action = 'tampered'",
+        "delete from app.audit_events",
+        "truncate app.audit_events",
+    ] {
+        let res = with_user(&w.db.app, w.admin, async |c| {
+            sqlx::query(stmt)
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+        .await;
+        assert_permission_denied(res, stmt);
+    }
+    let still: i64 =
+        sqlx::query_scalar("select count(*) from app.audit_events where action = 'role.updated'")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(still, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn app_role_is_not_owner(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let owner: String = sqlx::query_scalar(
+        "select relowner::regrole::text from pg_class where relname = 'projects' \
+         and relnamespace = 'app'::regnamespace",
+    )
+    .fetch_one(&db.app)
+    .await
+    .unwrap();
+    assert_ne!(owner, "xp_app");
+    assert_eq!(owner, "xp_migrator");
+    let owners: Vec<String> = sqlx::query_scalar(
+        "select distinct relowner::regrole::text from pg_class \
+         where relnamespace = 'app'::regnamespace and relkind in ('r', 'p', 'S', 'v', 'm')",
+    )
+    .fetch_all(&db.app)
+    .await
+    .unwrap();
+    assert_eq!(owners, vec!["xp_migrator".to_string()]);
+    let (superuser, bypass): (bool, bool) =
+        sqlx::query_as("select rolsuper, rolbypassrls from pg_roles where rolname = current_user")
+            .fetch_one(&db.app)
+            .await
+            .unwrap();
+    assert!(!superuser && !bypass);
+}
+
+// ---------------------------------------------------------------- additional hardening tests
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_user_context_is_zero_rows_on_every_table(pool: PgPool) {
+    let w = world(pool).await;
+    populate_everything(&w).await;
+    let ghost = UserId(Uuid::now_v7());
+    let gone =
+        w.s.staff("Gone", "gone@xperie.nz", w.admin_role)
+            .await
+            .unwrap();
+    w.s.set_user_status(gone, UserStatus::Deactivated)
+        .await
+        .unwrap();
+
+    let tables = app_tables(&w.db.admin).await;
+    let names: Vec<&str> = tables.iter().map(|(n, _, _)| n.as_str()).collect();
+    assert_eq!(
+        names, ALL_TABLES,
+        "table set changed: update this test and its seed"
+    );
+
+    for (table, rls, force) in &tables {
+        assert!(*rls && *force, "{table}: RLS must be ENABLEd and FORCEd");
+        let sql = format!("select count(*) from app.\"{table}\"");
+        let stored: i64 = sqlx::query_scalar(&sql)
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+        assert!(
+            stored > 0,
+            "{table}: seed at least one row so zero is meaningful"
+        );
+
+        let can_select: bool =
+            sqlx::query_scalar("select has_table_privilege(current_user, $1, 'SELECT')")
+                .bind(format!("app.{table}"))
+                .fetch_one(&w.db.app)
+                .await
+                .unwrap();
+        if !can_select {
+            assert!(
+                NO_DIRECT_ACCESS.contains(&table.as_str()),
+                "{table}: xp_app unexpectedly lacks SELECT"
+            );
+            let res: Result<i64, _> = sqlx::query_scalar(&sql).fetch_one(&w.db.app).await;
+            assert_permission_denied(res, table);
+            continue;
+        }
+        // No context at all.
+        let seen: i64 = sqlx::query_scalar(&sql).fetch_one(&w.db.app).await.unwrap();
+        assert_eq!(seen, 0, "{table}: visible without app.user_id");
+        // A context naming no real user, and a deactivated user.
+        for who in [ghost, gone] {
+            let seen: i64 = with_user(&w.db.app, who, async |c| {
+                sqlx::query_scalar(&sql).fetch_one(c).await
+            })
+            .await
+            .unwrap();
+            assert_eq!(seen, 0, "{table}: visible to {who}");
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn with_user_context_does_not_leak_between_users_on_pooled_connection(pool: PgPool) {
+    let w = world(pool).await;
+    let one = w.db.app_pool(1).await.unwrap();
+    let pid = async |c: &mut PgConnection| -> Result<i32, sqlx::Error> {
+        sqlx::query_scalar("select pg_backend_pid()")
+            .fetch_one(c)
+            .await
+    };
+
+    let (pid_a, seen_a) = with_user(&one, w.admin, async |c| {
+        Ok::<_, sqlx::Error>((pid(&mut *c).await?, visible_projects(c).await?))
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen_a, vec![w.p1.as_uuid(), w.p2.as_uuid()]);
+
+    let (pid_b, seen_b, ctx_b) = with_user(&one, w.riya, async |c| {
+        let ctx: String = sqlx::query_scalar("select current_setting('app.user_id')")
+            .fetch_one(&mut *c)
+            .await?;
+        Ok::<_, sqlx::Error>((pid(&mut *c).await?, visible_projects(c).await?, ctx))
+    })
+    .await
+    .unwrap();
+    assert_eq!(pid_a, pid_b, "test must reuse one pooled connection");
+    assert_eq!(seen_b, vec![w.p1.as_uuid()]);
+    assert_eq!(ctx_b, w.riya.to_string());
+
+    // A failing with_user rolls back and leaves nothing behind either.
+    let failed: Result<(), sqlx::Error> = with_user(&one, w.admin, async |c| {
+        visible_projects(c).await?;
+        Err(sqlx::Error::RowNotFound)
+    })
+    .await;
+    assert!(matches!(failed, Err(sqlx::Error::RowNotFound)));
+
+    // Plain use of the same connection after commit/rollback: no leftover context.
+    let mut conn = one.acquire().await.unwrap();
+    assert_eq!(pid(&mut conn).await.unwrap(), pid_a);
+    let leftover: Option<String> =
+        sqlx::query_scalar("select nullif(current_setting('app.user_id', true), '')")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(leftover, None);
+    let current: Option<Uuid> = sqlx::query_scalar("select app.current_user_id()")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(current, None);
+    let seen: i64 = sqlx::query_scalar("select count(*) from app.projects")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(seen, 0);
+    let users: i64 = sqlx::query_scalar("select count(*) from app.users")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(users, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn xp_app_has_no_direct_access_to_sessions_otp_tables(pool: PgPool) {
+    let w = world(pool).await;
+    populate_everything(&w).await;
+    let statements = [
+        "select count(*) from app.sessions",
+        "insert into app.sessions (studio_id, user_id, token_hash, expires_at, last_seen_at) \
+         select studio_id, id, '\\x00'::bytea, now(), now() from app.users limit 1",
+        "update app.sessions set expires_at = now()",
+        "delete from app.sessions",
+        "select count(*) from app.otp_challenges",
+        "insert into app.otp_challenges (studio_id, identifier, channel, code_hash, browser_binding, expires_at) \
+         values (gen_random_uuid(), 'x', 'email', '\\x00', '\\x00', now())",
+        "update app.otp_challenges set attempts = 0",
+        "delete from app.otp_challenges",
+        "select count(*) from app.otp_send_log",
+        "insert into app.otp_send_log (studio_id, identifier, sent_at) values (gen_random_uuid(), 'x', now())",
+        "delete from app.otp_send_log",
+    ];
+    for stmt in statements {
+        // Even with a fully privileged Admin context.
+        let res = with_user(&w.db.app, w.admin, async |c| {
+            sqlx::query(stmt)
+                .execute(c)
+                .await
+                .map(|r| r.rows_affected())
+        })
+        .await;
+        assert_permission_denied(res, stmt);
+    }
+    for table in NO_DIRECT_ACCESS {
+        let any: bool = sqlx::query_scalar(
+            "select has_table_privilege('xp_app', $1, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')",
+        )
+        .bind(format!("app.{table}"))
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+        assert!(!any, "{table}: xp_app holds a table privilege");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn definer_functions_pin_search_path(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let rows = sqlx::query(
+        "select p.proname::text, p.prosecdef, p.provolatile::text, \
+                pg_get_userbyid(p.proowner)::text, coalesce(p.proconfig, '{}')::text[], \
+                coalesce((select bool_or(a.grantee = 0) from aclexplode(p.proacl) a), true), \
+                has_function_privilege('xp_app', p.oid, 'EXECUTE') \
+         from pg_proc p \
+         where p.pronamespace = 'app'::regnamespace \
+           and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass \
+                           and d.objid = p.oid and d.deptype = 'e') \
+         order by 1",
+    )
+    .fetch_all(&db.admin)
+    .await
+    .unwrap();
+    let expected_definers = [
+        "auth_accept_invitation",
+        "auth_bind_google_sub",
+        "auth_create_otp_challenge",
+        "auth_create_session",
+        "auth_delete_session",
+        "auth_find_pending_invitation",
+        "auth_find_session",
+        "auth_find_user_by_google_sub",
+        "auth_find_user_by_identifier",
+        "auth_otp_reserve_send",
+        "auth_single_studio_id",
+        "auth_touch_session",
+        "auth_verify_otp",
+        "current_studio_id",
+        "revoke_user_sessions",
+        "visible_project_ids",
+    ];
+    let mut definers = Vec::new();
+    for r in &rows {
+        let name: String = r.get(0);
+        let secdef: bool = r.get(1);
+        let volatility: String = r.get(2);
+        let owner: String = r.get(3);
+        let config: Vec<String> = r.get(4);
+        let public_exec: bool = r.get(5);
+        let app_exec: bool = r.get(6);
+        assert_eq!(owner, "xp_migrator", "{name}: owner");
+        assert!(!public_exec, "{name}: EXECUTE must be revoked from PUBLIC");
+        assert!(app_exec, "{name}: xp_app needs EXECUTE");
+        if secdef {
+            assert_eq!(
+                config,
+                vec!["search_path=app, pg_temp".to_string()],
+                "{name}: SECURITY DEFINER must pin search_path"
+            );
+            definers.push(name.clone());
+        }
+        if [
+            "current_user_id",
+            "current_studio_id",
+            "visible_project_ids",
+        ]
+        .contains(&name.as_str())
+        {
+            assert_eq!(volatility, "s", "{name}: must be STABLE");
+        }
+    }
+    assert_eq!(definers, expected_definers);
+    assert!(
+        rows.iter()
+            .any(|r| r.get::<String, _>(0) == "current_user_id"),
+        "current_user_id missing"
+    );
+    // No token-bearing invitation lookups (ruling R4).
+    let token_cols: i64 = sqlx::query_scalar(
+        "select count(*) from information_schema.columns \
+         where table_schema = 'app' and table_name = 'invitations' and column_name = 'token_hash'",
+    )
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    assert_eq!(token_cols, 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let rows = sqlx::query(
+        "select tablename::text, policyname::text, roles::text[], permissive, \
+                coalesce(qual, ''), coalesce(with_check, '') \
+         from pg_policies where schemaname = 'app' order by 1, 2",
+    )
+    .fetch_all(&db.admin)
+    .await
+    .unwrap();
+    for table in ALL_TABLES {
+        let owner_policies: Vec<_> = rows
+            .iter()
+            .filter(|r| r.get::<String, _>(0) == *table)
+            .filter(|r| r.get::<Vec<String>, _>(2) == vec!["xp_migrator".to_string()])
+            .collect();
+        assert_eq!(owner_policies.len(), 1, "{table}: one owner policy");
+        assert_eq!(owner_policies[0].get::<String, _>(4), "true");
+        assert_eq!(owner_policies[0].get::<String, _>(5), "true");
+    }
+    for r in &rows {
+        let table: String = r.get(0);
+        let roles: Vec<String> = r.get(2);
+        let permissive: String = r.get(3);
+        assert_eq!(permissive, "PERMISSIVE");
+        assert!(
+            roles == vec!["xp_migrator".to_string()] || roles == vec!["xp_app".to_string()],
+            "{table}: policy for unexpected roles {roles:?}"
+        );
+        for expr in [r.get::<String, _>(4), r.get::<String, _>(5)] {
+            let calls = expr.matches("app.").count();
+            let wrapped = expr.matches("SELECT app.").count();
+            assert_eq!(
+                calls, wrapped,
+                "{table}: unwrapped function call in policy: {expr}"
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_isolation_two_studios(pool: PgPool) {
+    let w = world(pool).await;
+    populate_everything(&w).await;
+
+    // Studio B, fully populated.
+    let b = w.db.studio("Other studio").await.unwrap();
+    let b_admin_role = b
+        .role(
+            Side::Studio,
+            "Admin",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
+        .await
+        .unwrap();
+    let b_client_role = b
+        .role(Side::Client, "Client lead", None, CLIENT_LEAD_CAPS)
+        .await
+        .unwrap();
+    let b_admin = b
+        .staff("Bea Admin", "bea@other.studio", b_admin_role)
+        .await
+        .unwrap();
+    let b_company = b.client_company("Kestrel").await.unwrap();
+    // Same email as studio A's client: per-studio uniqueness, separate identities.
+    let b_client = b
+        .client(b_company, "Riya elsewhere", "riya@kestrel.com")
+        .await
+        .unwrap();
+    let b_project = b.project(b_company, "KES-001", "Other film").await.unwrap();
+    b.member(
+        b_project,
+        b_client,
+        Some(b_client_role),
+        MemberStatus::Active,
+    )
+    .await
+    .unwrap();
+    b.invitation(NewInvitation {
+        side: Side::Client,
+        identifier: "zed@kestrel.com",
+        user_id: b_client,
+        role_id: b_client_role,
+        project_id: Some(b_project),
+        invited_by: b_admin,
+        expires_at: t0() + Duration::days(7),
+    })
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.audit_events (studio_id, actor_user_id, action, target_type, at) \
+         values ($1, $2, 'role.created', 'role', $3)",
+    )
+    .bind(b.id.as_uuid())
+    .bind(b_admin.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+
+    let readable: Vec<&str> = ALL_TABLES
+        .iter()
+        .copied()
+        .filter(|t| !NO_DIRECT_ACCESS.contains(t))
+        .collect();
+    for user in [w.admin, w.artist, w.riya] {
+        for table in &readable {
+            let (key, sql) = if *table == "studios" {
+                ("id", "select count(*) from app.studios where id = $1")
+            } else {
+                ("studio_id", "")
+            };
+            let sql = if sql.is_empty() {
+                format!("select count(*) from app.\"{table}\" where {key} = $1")
+            } else {
+                sql.to_string()
+            };
+            let (foreign, own): (i64, i64) = with_user(&w.db.app, user, async |c| {
+                let foreign = sqlx::query_scalar(&sql)
+                    .bind(b.id.as_uuid())
+                    .fetch_one(&mut *c)
+                    .await?;
+                let own = sqlx::query_scalar(&sql)
+                    .bind(w.s.id.as_uuid())
+                    .fetch_one(&mut *c)
+                    .await?;
+                Ok::<_, sqlx::Error>((foreign, own))
+            })
+            .await
+            .unwrap();
+            assert_eq!(foreign, 0, "{table}: studio B row visible to {user}");
+            if user == w.admin && *table != "audit_events" {
+                assert!(
+                    own > 0,
+                    "{table}: studio A admin should see own studio rows"
+                );
+            }
+        }
+    }
+
+    // Studio B's admin (scope all) sees only studio B's project.
+    let b_projects = with_user(&w.db.app, b_admin, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert_eq!(b_projects, vec![b_project.as_uuid()]);
+
+    // Writes into another studio are rejected by WITH CHECK; updates simply match nothing.
+    let res = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query(
+            "insert into app.users (studio_id, side, display_name, email, status) \
+             values ($1, 'client', 'Mole', 'mole@kestrel.com', 'invited')",
+        )
+        .bind(b.id.as_uuid())
+        .execute(c)
+        .await
+        .map(|r| r.rows_affected())
+    })
+    .await;
+    assert_permission_denied(res, "insert user into studio B");
+    let touched = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("update app.users set display_name = 'pwned' where studio_id = $1")
+            .bind(b.id.as_uuid())
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await
+    .unwrap();
+    assert_eq!(touched, 0);
+    // The same insert into the admin's own studio is allowed (grants are sufficient).
+    let ok = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query(
+            "insert into app.users (studio_id, side, display_name, email, status) \
+             values ($1, 'client', 'Neha', 'neha@kestrel.com', 'invited')",
+        )
+        .bind(w.s.id.as_uuid())
+        .execute(c)
+        .await
+        .map(|r| r.rows_affected())
+    })
+    .await
+    .unwrap();
+    assert_eq!(ok, 1);
+    // An artist cannot add members to a project they cannot see.
+    let res = with_user(&w.db.app, w.artist, async |c| {
+        sqlx::query(
+            "insert into app.project_members (project_id, user_id, studio_id, status) \
+             values ($1, $2, $3, 'active')",
+        )
+        .bind(w.p2.as_uuid())
+        .bind(w.artist.as_uuid())
+        .bind(w.s.id.as_uuid())
+        .execute(c)
+        .await
+        .map(|r| r.rows_affected())
+    })
+    .await;
+    assert_permission_denied(res, "artist self-assigns to P2");
+
+    // Identifier lookups are per studio.
+    let find = "select user_id from app.auth_find_user_by_identifier($1, $2)";
+    let in_a: Vec<Uuid> = sqlx::query_scalar(find)
+        .bind(w.s.id.as_uuid())
+        .bind("riya@kestrel.com")
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(in_a, vec![w.riya.as_uuid()]);
+    let in_b: Vec<Uuid> = sqlx::query_scalar(find)
+        .bind(b.id.as_uuid())
+        .bind("riya@kestrel.com")
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(in_b, vec![b_client.as_uuid()]);
+    let cross: Vec<Uuid> = sqlx::query_scalar(find)
+        .bind(w.s.id.as_uuid())
+        .bind("bea@other.studio")
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert!(cross.is_empty());
+    // Session revocation from studio A cannot reach studio B's users.
+    sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, null, null)")
+        .bind(b.id.as_uuid())
+        .bind(b_admin.as_uuid())
+        .bind(vec![9u8; 32])
+        .bind(t0())
+        .bind(t0() + Duration::days(30))
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    let revoked: i32 = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query_scalar("select app.revoke_user_sessions($1)")
+            .bind(b_admin.as_uuid())
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(revoked, 0);
+}
+
+// ---------------------------------------------------------------- definer function behaviour
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn single_studio_id_requires_exactly_one(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let q = "select app.auth_single_studio_id()";
+    assert!(
+        sqlx::query_scalar::<_, Uuid>(q)
+            .fetch_one(&db.app)
+            .await
+            .is_err()
+    );
+    let s = db.studio("Xperienz").await.unwrap();
+    let id: Uuid = sqlx::query_scalar(q).fetch_one(&db.app).await.unwrap();
+    assert_eq!(id, s.id.as_uuid());
+    db.studio("Second").await.unwrap();
+    assert!(
+        sqlx::query_scalar::<_, Uuid>(q)
+            .fetch_one(&db.app)
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn find_user_by_identifier_matches_email_or_phone(pool: PgPool) {
+    let w = world(pool).await;
+    let freelancer_role =
+        w.s.role(
+            Side::Studio,
+            "Freelancer",
+            Some(ProjectScope::Assigned),
+            ARTIST_CAPS,
+        )
+        .await
+        .unwrap();
+    let ends = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let fl =
+        w.s.freelancer("Farah", "farah@freelance.example", freelancer_role, ends)
+            .await
+            .unwrap();
+    let phone_user =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: "Phone only",
+            email: None,
+            phone: Some("+919876543210"),
+            google_sub: None,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    let q = "select user_id, side, status, is_freelancer, access_ends_on \
+             from app.auth_find_user_by_identifier($1, $2)";
+    let row = sqlx::query(q)
+        .bind(w.s.id.as_uuid())
+        .bind("farah@freelance.example")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), fl.as_uuid());
+    assert_eq!(row.get::<String, _>(1), "studio");
+    assert_eq!(row.get::<String, _>(2), "active");
+    assert!(row.get::<bool, _>(3));
+    assert_eq!(row.get::<Option<NaiveDate>, _>(4), Some(ends));
+    let row = sqlx::query(q)
+        .bind(w.s.id.as_uuid())
+        .bind("+919876543210")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), phone_user.as_uuid());
+    assert_eq!(row.get::<String, _>(1), "client");
+    assert!(!row.get::<bool, _>(3));
+    // Staff are found too (the caller decides not to send them codes).
+    let row = sqlx::query(q)
+        .bind(w.s.id.as_uuid())
+        .bind("asha@xperie.nz")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), w.admin.as_uuid());
+    assert!(!row.get::<bool, _>(3));
+    // Email matching is case-insensitive inside the definer function (citext semantics),
+    // even though callers pass normalised identifiers.
+    let row = sqlx::query(q)
+        .bind(w.s.id.as_uuid())
+        .bind("Farah@Freelance.EXAMPLE")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), fl.as_uuid());
+    let none = sqlx::query(q)
+        .bind(w.s.id.as_uuid())
+        .bind("nobody@example.com")
+        .fetch_optional(&w.db.app)
+        .await
+        .unwrap();
+    assert!(none.is_none());
+    // Email is stored as citext (schema app) and decodes straight into String.
+    let email: Option<String> = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query_scalar("select email from app.users where id = $1")
+            .bind(w.riya.as_uuid())
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(email.as_deref(), Some("riya@kestrel.com"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn google_sub_lookup_and_bind(pool: PgPool) {
+    let w = world(pool).await;
+    let invited =
+        w.s.user(NewUser {
+            side: Side::Studio,
+            display_name: "New hire",
+            email: Some("new@xperie.nz"),
+            phone: None,
+            google_sub: None,
+            status: UserStatus::Invited,
+        })
+        .await
+        .unwrap();
+    w.s.membership(invited, w.admin_role, false, None)
+        .await
+        .unwrap();
+    let bind = "select app.auth_bind_google_sub($1, $2)";
+    let ok: bool = sqlx::query_scalar(bind)
+        .bind(invited.as_uuid())
+        .bind("sub-123")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(ok);
+    let again: bool = sqlx::query_scalar(bind)
+        .bind(invited.as_uuid())
+        .bind("sub-456")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(!again, "an existing google_sub is never overwritten");
+    let client: bool = sqlx::query_scalar(bind)
+        .bind(w.riya.as_uuid())
+        .bind("sub-789")
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(!client, "clients never get a google_sub");
+    let found: Vec<Uuid> =
+        sqlx::query_scalar("select user_id from app.auth_find_user_by_google_sub($1, $2)")
+            .bind(w.s.id.as_uuid())
+            .bind("sub-123")
+            .fetch_all(&w.db.app)
+            .await
+            .unwrap();
+    assert_eq!(found, vec![invited.as_uuid()]);
+    let other_studio: Vec<Uuid> =
+        sqlx::query_scalar("select user_id from app.auth_find_user_by_google_sub($1, $2)")
+            .bind(Uuid::now_v7())
+            .bind("sub-123")
+            .fetch_all(&w.db.app)
+            .await
+            .unwrap();
+    assert!(other_studio.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn pending_invitation_lookup_and_accept(pool: PgPool) {
+    let w = world(pool).await;
+    let dev =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: "Dev",
+            email: Some("dev@kestrel.com"),
+            phone: None,
+            google_sub: None,
+            status: UserStatus::Invited,
+        })
+        .await
+        .unwrap();
+    w.s.link_client(dev, w.company).await.unwrap();
+    w.s.member(w.p1, dev, Some(w.client_lead_role), MemberStatus::Invited)
+        .await
+        .unwrap();
+    let inv =
+        w.s.invitation(NewInvitation {
+            side: Side::Client,
+            identifier: "dev@kestrel.com",
+            user_id: dev,
+            role_id: w.client_lead_role,
+            project_id: Some(w.p1),
+            invited_by: w.riya,
+            expires_at: t0() + Duration::days(7),
+        })
+        .await
+        .unwrap();
+    let find = "select invitation_id, side, user_id, role_id, project_id, expires_at \
+                from app.auth_find_pending_invitation($1, $2, $3)";
+    let rows = sqlx::query(find)
+        .bind(w.s.id.as_uuid())
+        .bind("dev@kestrel.com")
+        .bind(t0())
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<Uuid, _>(0), inv.as_uuid());
+    assert_eq!(rows[0].get::<String, _>(1), "client");
+    assert_eq!(rows[0].get::<Uuid, _>(2), dev.as_uuid());
+    assert_eq!(rows[0].get::<Uuid, _>(3), w.client_lead_role.as_uuid());
+    assert_eq!(rows[0].get::<Option<Uuid>, _>(4), Some(w.p1.as_uuid()));
+    let late = t0() + Duration::days(7) + Duration::seconds(1);
+    let expired = sqlx::query(find)
+        .bind(w.s.id.as_uuid())
+        .bind("dev@kestrel.com")
+        .bind(late)
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert!(expired.is_empty(), "expired invitations are not pending");
+
+    // Before acceptance the invitee sees no project (membership still `invited`).
+    let before = with_user(&w.db.app, dev, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert!(before.is_empty());
+
+    let accept = "select app.auth_accept_invitation($1, $2)";
+    let too_late: bool = sqlx::query_scalar(accept)
+        .bind(inv.as_uuid())
+        .bind(late)
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(!too_late);
+    let accepted: bool = sqlx::query_scalar(accept)
+        .bind(inv.as_uuid())
+        .bind(t0() + Duration::days(1))
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(accepted);
+    let (user_status, member_status, accepted_at): (String, String, Option<DateTime<Utc>>) =
+        sqlx::query_as(
+            "select u.status, m.status, i.accepted_at from app.users u \
+             join app.project_members m on m.user_id = u.id and m.project_id = $2 \
+             join app.invitations i on i.id = $3 where u.id = $1",
+        )
+        .bind(dev.as_uuid())
+        .bind(w.p1.as_uuid())
+        .bind(inv.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(user_status, "active");
+    assert_eq!(member_status, "active");
+    assert_eq!(accepted_at, Some(t0() + Duration::days(1)));
+    let twice: bool = sqlx::query_scalar(accept)
+        .bind(inv.as_uuid())
+        .bind(t0() + Duration::days(1))
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(!twice);
+    let gone = sqlx::query(find)
+        .bind(w.s.id.as_uuid())
+        .bind("dev@kestrel.com")
+        .bind(t0())
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert!(gone.is_empty());
+    // The accepted member now sees P1 under RLS.
+    let seen = with_user(&w.db.app, dev, async |c| visible_projects(c).await)
+        .await
+        .unwrap();
+    assert_eq!(seen, vec![w.p1.as_uuid()]);
+
+    // Revoked invitations are never pending.
+    let other =
+        w.s.invitation(NewInvitation {
+            side: Side::Client,
+            identifier: "dev@kestrel.com",
+            user_id: dev,
+            role_id: w.client_lead_role,
+            project_id: Some(w.p2),
+            invited_by: w.admin,
+            expires_at: t0() + Duration::days(7),
+        })
+        .await
+        .unwrap();
+    sqlx::query("update app.invitations set revoked_at = $2 where id = $1")
+        .bind(other.as_uuid())
+        .bind(t0())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let revoked = sqlx::query(find)
+        .bind(w.s.id.as_uuid())
+        .bind("dev@kestrel.com")
+        .bind(t0())
+        .fetch_all(&w.db.app)
+        .await
+        .unwrap();
+    assert!(revoked.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn otp_verify_enforces_binding_expiry_and_attempts(pool: PgPool) {
+    let w = world(pool).await;
+    let code = vec![1u8; 32];
+    let wrong = vec![9u8; 32];
+    let bind = vec![2u8; 32];
+    let other_browser = vec![3u8; 32];
+    let create =
+        "select app.auth_create_otp_challenge($1, 'riya@kestrel.com', 'email', $2, $3, $4)";
+    let verify =
+        "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, 5)";
+    let new_challenge = async || -> Uuid {
+        sqlx::query_scalar(create)
+            .bind(w.s.id.as_uuid())
+            .bind(&code)
+            .bind(&bind)
+            .bind(t0() + Duration::minutes(10))
+            .fetch_one(&w.db.app)
+            .await
+            .unwrap()
+    };
+    let attempt = async |id: Uuid, code: &[u8], binding: &[u8], now: DateTime<Utc>| -> bool {
+        sqlx::query(verify)
+            .bind(id)
+            .bind(code)
+            .bind(binding)
+            .bind(now)
+            .fetch_optional(&w.db.app)
+            .await
+            .unwrap()
+            .is_some()
+    };
+
+    // Right code from another browser, then after expiry: refused. In time: accepted, once.
+    let c1 = new_challenge().await;
+    assert!(!attempt(c1, &code, &other_browser, t0()).await);
+    assert!(!attempt(c1, &code, &bind, t0() + Duration::minutes(10)).await);
+    assert!(
+        !attempt(
+            c1,
+            &code,
+            &bind,
+            t0() + Duration::minutes(10) + Duration::seconds(1)
+        )
+        .await
+    );
+    let row = sqlx::query(verify)
+        .bind(c1)
+        .bind(&code)
+        .bind(&bind)
+        .bind(t0() + Duration::minutes(5))
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), w.s.id.as_uuid());
+    assert_eq!(row.get::<String, _>(1), "riya@kestrel.com");
+    assert_eq!(row.get::<String, _>(2), "email");
+    assert!(
+        !attempt(c1, &code, &bind, t0() + Duration::minutes(5)).await,
+        "consumed"
+    );
+
+    // Five wrong codes burn the challenge; the right one is then refused.
+    let c2 = new_challenge().await;
+    for _ in 0..5 {
+        assert!(!attempt(c2, &wrong, &bind, t0()).await);
+    }
+    assert!(!attempt(c2, &code, &bind, t0()).await);
+    let (attempts, consumed): (i32, bool) = sqlx::query_as(
+        "select attempts, consumed_at is not null from app.otp_challenges where id = $1",
+    )
+    .bind(c2)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(attempts, 5);
+    assert!(consumed);
+
+    // Four wrong codes still leave the fifth attempt.
+    let c3 = new_challenge().await;
+    for _ in 0..4 {
+        assert!(!attempt(c3, &wrong, &bind, t0()).await);
+    }
+    assert!(attempt(c3, &code, &bind, t0()).await);
+
+    // Unknown challenge id.
+    assert!(!attempt(Uuid::now_v7(), &code, &bind, t0()).await);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn otp_send_reservation_limits(pool: PgPool) {
+    let w = world(pool).await;
+    let reserve = async |ident: &str, ip: Option<&str>, now: DateTime<Utc>| -> bool {
+        sqlx::query_scalar("select app.auth_otp_reserve_send($1, $2, $3::inet, $4, $5, 3, $6, 4)")
+            .bind(w.s.id.as_uuid())
+            .bind(ident)
+            .bind(ip)
+            .bind(now)
+            .bind(Duration::minutes(15))
+            .bind(Duration::hours(1))
+            .fetch_one(&w.db.app)
+            .await
+            .unwrap()
+    };
+    let ip = Some("203.0.113.9");
+    // Per identifier: 3 per 15 minutes.
+    assert!(reserve("riya@kestrel.com", ip, t0()).await);
+    assert!(reserve("riya@kestrel.com", ip, t0() + Duration::minutes(1)).await);
+    assert!(reserve("riya@kestrel.com", ip, t0() + Duration::minutes(2)).await);
+    assert!(!reserve("riya@kestrel.com", None, t0() + Duration::minutes(3)).await);
+    assert!(
+        reserve(
+            "riya@kestrel.com",
+            None,
+            t0() + Duration::minutes(15) + Duration::seconds(1)
+        )
+        .await
+    );
+    // Per IP: 4 per hour (3 used above with this IP).
+    assert!(reserve("a@kestrel.com", ip, t0() + Duration::minutes(5)).await);
+    assert!(!reserve("b@kestrel.com", ip, t0() + Duration::minutes(6)).await);
+    assert!(
+        reserve(
+            "b@kestrel.com",
+            Some("198.51.100.1"),
+            t0() + Duration::minutes(6)
+        )
+        .await
+    );
+    assert!(
+        reserve(
+            "c@kestrel.com",
+            ip,
+            t0() + Duration::hours(1) + Duration::seconds(1)
+        )
+        .await
+    );
+    // Refused reservations are not logged.
+    let logged: i64 = sqlx::query_scalar("select count(*) from app.otp_send_log")
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(logged, 7);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn session_definer_functions_respect_expiry(pool: PgPool) {
+    let w = world(pool).await;
+    let token = vec![5u8; 32];
+    let expires = t0() + Duration::days(30);
+    let sid: Uuid =
+        sqlx::query_scalar("select app.auth_create_session($1, $2, $3, $4, $5, 'ua', null)")
+            .bind(w.s.id.as_uuid())
+            .bind(w.riya.as_uuid())
+            .bind(&token)
+            .bind(t0())
+            .bind(expires)
+            .fetch_one(&w.db.app)
+            .await
+            .unwrap();
+    let find = "select session_id, studio_id, user_id, preview_target_id, expires_at, last_seen_at \
+                from app.auth_find_session($1, $2)";
+    let row = sqlx::query(find)
+        .bind(&token)
+        .bind(t0() + Duration::days(1))
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(0), sid);
+    assert_eq!(row.get::<Uuid, _>(1), w.s.id.as_uuid());
+    assert_eq!(row.get::<Uuid, _>(2), w.riya.as_uuid());
+    assert_eq!(row.get::<Option<Uuid>, _>(3), None);
+    assert_eq!(row.get::<DateTime<Utc>, _>(4), expires);
+    assert_eq!(row.get::<DateTime<Utc>, _>(5), t0());
+    assert!(
+        sqlx::query(find)
+            .bind(&token)
+            .bind(expires)
+            .fetch_optional(&w.db.app)
+            .await
+            .unwrap()
+            .is_none(),
+        "expired at expires_at"
+    );
+    assert!(
+        sqlx::query(find)
+            .bind(vec![6u8; 32])
+            .bind(t0())
+            .fetch_optional(&w.db.app)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // Touch moves last_seen_at (never backwards) and the user's last_active_at.
+    let later = t0() + Duration::hours(2);
+    sqlx::query("select app.auth_touch_session($1, $2)")
+        .bind(sid)
+        .bind(later)
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    sqlx::query("select app.auth_touch_session($1, $2)")
+        .bind(sid)
+        .bind(t0())
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    let (seen, active): (DateTime<Utc>, Option<DateTime<Utc>>) = sqlx::query_as(
+        "select s.last_seen_at, u.last_active_at from app.sessions s join app.users u on u.id = s.user_id \
+         where s.id = $1",
+    )
+    .bind(sid)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(seen, later);
+    assert_eq!(active, Some(later));
+
+    // Preview sessions belong to the Admin and name the target.
+    let preview_token = vec![8u8; 32];
+    sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, 'ua', $6)")
+        .bind(w.s.id.as_uuid())
+        .bind(w.admin.as_uuid())
+        .bind(&preview_token)
+        .bind(t0())
+        .bind(t0() + Duration::hours(1))
+        .bind(w.riya.as_uuid())
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    let row = sqlx::query(find)
+        .bind(&preview_token)
+        .bind(t0())
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<Uuid, _>(2), w.admin.as_uuid());
+    assert_eq!(row.get::<Option<Uuid>, _>(3), Some(w.riya.as_uuid()));
+
+    // Revoking needs a context in the same studio; it also ends previews of that user.
+    let no_ctx: i32 = sqlx::query_scalar("select app.revoke_user_sessions($1)")
+        .bind(w.riya.as_uuid())
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert_eq!(no_ctx, 0);
+    let revoked: i32 = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query_scalar("select app.revoke_user_sessions($1)")
+            .bind(w.riya.as_uuid())
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(revoked, 2);
+
+    // Sign-out deletes by token hash.
+    sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, null, null)")
+        .bind(w.s.id.as_uuid())
+        .bind(w.artist.as_uuid())
+        .bind(&token)
+        .bind(t0())
+        .bind(expires)
+        .execute(&w.db.app)
+        .await
+        .unwrap();
+    let del = "select app.auth_delete_session($1)";
+    let deleted: bool = sqlx::query_scalar(del)
+        .bind(&token)
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(deleted);
+    let again: bool = sqlx::query_scalar(del)
+        .bind(&token)
+        .fetch_one(&w.db.app)
+        .await
+        .unwrap();
+    assert!(!again);
+}

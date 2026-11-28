@@ -308,6 +308,15 @@ dependencies = [
 [[package]]
 name = "db"
 version = "0.1.0"
+dependencies = [
+ "chrono",
+ "db",
+ "domain",
+ "dotenvy",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "der"
