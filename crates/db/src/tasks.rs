@@ -8,7 +8,9 @@ use domain::planning::{WorkStatus, check_task_window};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::milestones::{all_active_studio_users, ensure_member, get as get_milestone, write_status};
+use crate::milestones::{
+    all_active_studio_users, delivers_unconfirmed, ensure_member, get as get_milestone, write_status,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRow {
@@ -103,8 +105,31 @@ pub enum TaskOutcome {
     Created(TaskId),
     Applied,
     NotFound,
-    /// `bad_dates`, `task_outside_milestone` or `invalid_assignee`.
+    /// `bad_dates`, `task_outside_milestone`, `invalid_assignee` or `plan_not_confirmed`.
     Refused(&'static str),
+}
+
+/// Whether the milestone would be done once `task` (when given) is done and every other task
+/// is as it is now, and that would deliver a project whose plan was never confirmed.
+async fn completes_unconfirmed_delivery(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    except: TaskId,
+) -> Result<bool, sqlx::Error> {
+    let Some(parent) = get_milestone(conn, milestone).await? else {
+        return Ok(false);
+    };
+    if !delivers_unconfirmed(conn, &parent).await? {
+        return Ok(false);
+    }
+    let open_others: i64 = sqlx::query_scalar(
+        "select count(*) from app.tasks where milestone_id = $1 and id <> $2 and status <> 'done'",
+    )
+    .bind(milestone.as_uuid())
+    .bind(except.as_uuid())
+    .fetch_one(conn)
+    .await?;
+    Ok(open_others == 0)
 }
 
 /// Re-derive the milestone's status from its tasks: all done is Done, any progress is
@@ -238,6 +263,18 @@ pub async fn delete(
     let Some(task) = get(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
+    // Removing the last open task finishes the milestone just as completing it would.
+    let others: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1 and id <> $2")
+        .bind(task.milestone_id.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if others > 0
+        && task.status != WorkStatus::Done
+        && completes_unconfirmed_delivery(conn, task.milestone_id, id).await?
+    {
+        return Ok(TaskOutcome::Refused("plan_not_confirmed"));
+    }
     sqlx::query("delete from app.tasks where id = $1")
         .bind(id.as_uuid())
         .execute(&mut *conn)
@@ -255,6 +292,9 @@ pub async fn set_status(
     let Some(task) = get(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
+    if status == WorkStatus::Done && completes_unconfirmed_delivery(conn, task.milestone_id, id).await? {
+        return Ok(TaskOutcome::Refused("plan_not_confirmed"));
+    }
     sqlx::query("update app.tasks set status = $2 where id = $1")
         .bind(id.as_uuid())
         .bind(status.as_str())

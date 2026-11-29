@@ -81,6 +81,9 @@ pub struct MilestoneStudioView {
     pub agreed_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    /// The dates came from a template and nobody has set them yet: the plan cannot be sent
+    /// (`dates_not_set`) while a client-facing milestone has them.
+    pub dates_placeholder: bool,
     /// Present only for callers who may see artist names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignees: Option<Vec<PersonRef>>,
@@ -237,6 +240,7 @@ async fn list(
                         planned_end: m.planned_end,
                         agreed_date: m.agreed_date,
                         completed_at: m.completed_at.map(instant),
+                        dates_placeholder: m.dates_placeholder,
                         assignees: see_names.then(|| {
                             assignees
                                 .iter()

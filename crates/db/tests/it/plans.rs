@@ -191,6 +191,14 @@ async fn send_refuses_without_a_client_lead(pool: PgPool) {
 async fn resending_supersedes_the_earlier_snapshot(pool: PgPool) {
     let w = world(pool).await;
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // Unchanged: the same version stays (review P-9).
+    assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // Changed (an internal name the client sees; it does not withdraw the plan): a new version.
+    sqlx::query("update app.milestones set name = 'Modelling and rigging' where id = $1")
+        .bind(w.internal.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 2, .. }));
     let statuses: Vec<(i32, String)> =
         sqlx::query_as("select version, status from app.plan_snapshots order by version")
