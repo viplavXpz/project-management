@@ -15,6 +15,7 @@ pub mod date_changes;
 pub mod delay_flags;
 pub mod deliveries;
 pub mod invitations;
+pub mod jobs;
 pub mod milestones;
 pub mod notes;
 pub mod otp;

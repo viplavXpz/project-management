@@ -21,6 +21,7 @@ const ALL_TABLES: &[&str] = &[
     "holidays",
     "invitations",
     "invite_throttle_log",
+    "jobs",
     "message_deliveries",
     "milestone_assignees",
     "milestone_templates",
@@ -285,6 +286,16 @@ async fn populate_everything(w: &World) {
     .await
     .unwrap();
     seed_planning(w).await;
+    // Job queue (migration 0016).
+    sqlx::query(
+        "insert into app.jobs (studio_id, kind, idempotency_key, run_after, max_attempts) \
+         values ($1, 'process_image', 'process:seed:1', $2, 4)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, 'test-agent', null)")
         .bind(w.s.id.as_uuid())
         .bind(w.admin.as_uuid())
@@ -725,6 +736,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_insert_user",
         "invite_reserve_delivery",
         "invite_reserve_request",
+        "job_enqueue",
         "my_company_ids",
         "revoke_user_sessions",
         "role_is_builtin_admin",
@@ -826,7 +838,10 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
         };
         assert_eq!(permissive, expected, "{table}.{name}");
         assert!(
-            roles == vec!["xp_migrator".to_string()] || roles == vec!["xp_app".to_string()],
+            roles == vec!["xp_migrator".to_string()]
+                || roles == vec!["xp_app".to_string()]
+                // The media worker (Plan 3, D12) has its own policies on its tables only.
+                || roles == vec!["xp_worker".to_string()],
             "{table}: policy for unexpected roles {roles:?}"
         );
         for expr in [r.get::<String, _>(4), r.get::<String, _>(5)] {
