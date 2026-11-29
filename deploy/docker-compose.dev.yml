@@ -15,5 +15,27 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  # Local S3-compatible object storage for dev and tests (Plan 3, D1); production uses B2.
+  # Start and initialise it with scripts/dev-storage.ps1 (Windows) or deploy/garage/init.sh.
+  # The container name is fixed so it never collides with the running xperienz-* stack.
+  garage:
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    container_name: xp-test-garage
+    ports:
+      - "127.0.0.1:3900:3900"
+    volumes:
+      - ./garage/garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    environment:
+      # The config file is bind-mounted from the host, where Windows cannot express 0600.
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 volumes:
   pgdata:
+  garage-meta:
+  garage-data:
