@@ -1,7 +1,34 @@
 # One origin for everything: /api/* goes to the Rust API, the rest to the web app.
 # Caddy obtains and renews the TLS certificate for $APP_HOST automatically.
+# HTTP/3 (QUIC) is served on UDP 443, which docker-compose.yml publishes alongside TCP 443.
+{
+	# Access logs go to stdout as JSON; Docker rotates them (json-file max-size/max-file).
+	log {
+		output stdout
+		format json
+	}
+}
+
 {$APP_HOST} {
 	encode zstd gzip
+
+	# One JSON line per request (method, uri, status, duration...). Cookies, the Authorization
+	# header and the OAuth callback's one-time code and state are not logged.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+				resp_headers>Set-Cookie delete
+				request>uri query {
+					delete code
+					delete state
+				}
+			}
+		}
+	}
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
