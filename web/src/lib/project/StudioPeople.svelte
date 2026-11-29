@@ -1,11 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { StudioProjectPerson } from './types';
 
 	/**
@@ -16,10 +14,12 @@
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
-	let busy = $state(false);
+	const mutator = useMutator();
+	const waiting = $derived(mutator.busy ? 'true' : undefined);
 	let message = $state('');
 
 	async function remove(person: StudioProjectPerson) {
+		if (mutator.busy) return;
 		const ok = await confirmAction({
 			title: `Remove ${person.name} from this project?`,
 			body: 'They lose access to this project straight away and are taken off its milestones and tasks. Assigning them work again gives access back.',
@@ -27,20 +27,13 @@
 			cancelLabel: 'Keep them',
 			danger: true
 		});
-		if (!ok || busy) return;
-		busy = true;
+		if (!ok) return;
 		message = '';
-		try {
-			const res = await sendJson(fetch, 'DELETE', `/api/projects/${projectId}/studio-people/${person.user_id}`);
-			if (res.ok) {
-				toast(`${person.name} was removed from the project.`);
-				await invalidateAll();
-			} else {
-				message = await errorText(res);
-			}
-		} finally {
-			busy = false;
-		}
+		const result = await mutator.run(
+			() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/studio-people/${person.user_id}`),
+			{ done: `${person.name} was removed from the project.` }
+		);
+		message = messageOf(result);
 	}
 </script>
 
@@ -58,7 +51,8 @@
 					<button
 						type="button"
 						class="btn secondary small"
-						disabled={!ready || busy}
+						disabled={!ready}
+						aria-disabled={waiting}
 						aria-label="Remove {person.name} from the project"
 						onclick={() => remove(person)}>Remove</button
 					>
