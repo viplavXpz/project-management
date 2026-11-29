@@ -47,6 +47,9 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::admin_roles::router())
         .merge(routes::admin_users::router())
         .merge(routes::preview::router())
+        .merge(routes::uploads::router())
+        .merge(routes::slots::router())
+        .merge(routes::versions::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app.merge(test_support::router());

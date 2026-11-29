@@ -89,7 +89,46 @@ const MESSAGES: Record<string, string> = {
 		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
-	invalid_request: "Some of what you entered isn't valid. Please check it and try again."
+	invalid_request: "Some of what you entered isn't valid. Please check it and try again.",
+
+	// Uploads, versions and slots (Plan 3).
+	storage_unavailable: "The file store can't be reached right now. Please try again in a moment.",
+	project_archived: 'This project is archived, so nothing can be uploaded, shared or changed.',
+	empty_file: 'That file is empty.',
+	file_too_large: 'Files can be at most 10 GB.',
+	unsupported_type:
+		'That kind of file isn’t supported here. Review files and masters can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
+	purpose_not_allowed: 'You can only upload brief files here.',
+	note_only_for_briefs: 'Only brief files can have a note.',
+	note_too_long: 'Keep the note short (300 characters for a brief, 500 for a version).',
+	bad_filename: 'The file name is too long or contains characters that can’t be used. Rename the file and try again.',
+	too_many_uploads:
+		'You have 50 unfinished uploads. Finish or cancel some of them before starting another.',
+	upload_not_active: 'This upload has already finished or been cancelled. Start it again.',
+	upload_expired: 'This upload was left unfinished for more than 7 days, so it has expired. Start it again.',
+	upload_completing: 'This upload is being finished right now, so it can’t be cancelled.',
+	bad_part_numbers: 'The upload asked for the wrong parts of the file. Reload the page and resume it.',
+	parts_missing: 'Some parts of the file never arrived, so the upload was cancelled. Please upload the file again.',
+	size_mismatch:
+		'The file that arrived is not the size that was announced, so the upload was cancelled. Please upload the file again.',
+	file_purpose_mismatch:
+		'That file was uploaded for a different use (review, final master or brief), so it can’t go here.',
+	version_frozen:
+		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
+	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',
+	bad_slot_name: 'Enter an item name of up to 80 characters, on one line.',
+	slot_name_taken: 'This milestone already has an item with that name.',
+	duplicate_slot: 'Each item can appear only once in a version.',
+	file_not_found: 'That file doesn’t exist on this project any more.',
+	file_not_uploaded: 'That file never finished uploading. Upload it again.',
+	carry_source_missing: 'The earlier version has no file for that item to carry over.',
+	not_delivery_milestone: 'Final masters can only go on the final delivery milestone.',
+	label_too_long: 'Keep the version label to 80 characters.',
+	invalid_label: 'Keep the version label on one line.',
+	version_shared: 'This version has been shown to the client, so it is kept for the record. You can unshare it instead.',
+	exr_view_not_applicable: 'Only EXR images have a colour view to choose.',
+	bad_exr_view: 'Choose the standard or the ACES colour view.',
+	not_processable: 'This kind of file isn’t processed, so there is nothing to redo.'
 };
 
 const FALLBACK = "That change isn't allowed.";
