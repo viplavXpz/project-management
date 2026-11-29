@@ -700,9 +700,20 @@ mod tests {
         let ok = check(&good_claims()).unwrap();
         assert_eq!(ok.email, "meera@xperie.nz");
 
+        // Google documents exactly two issuers; both are accepted, nothing similar is.
         let mut c = good_claims();
         c.iss = "accounts.google.com".into();
-        assert_eq!(check(&c), Err(ClaimError::Issuer));
+        assert!(check(&c).is_ok());
+        for bad in [
+            "https://accounts.google.com/",
+            "ACCOUNTS.GOOGLE.COM",
+            "evil.example",
+            "",
+        ] {
+            let mut c = good_claims();
+            c.iss = bad.into();
+            assert_eq!(check(&c), Err(ClaimError::Issuer), "{bad:?}");
+        }
         let mut c = good_claims();
         c.aud = vec!["x".into()];
         assert_eq!(check(&c), Err(ClaimError::Audience));
