@@ -1,33 +1,30 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { COMPANY_MESSAGES, errorText } from '$lib/admin/errors';
+	import { COMPANY_MESSAGES } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
 
 	let name = $state('');
-	let busy = $state(false);
+	const mutator = createMutator();
 	let message = $state('');
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
 	async function add(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
-		busy = true;
 		message = '';
-		const res = await postJson(fetch, '/api/companies', { name: name.trim() });
-		busy = false;
-		if (res.status === 201) {
-			toast(`${name.trim()} added.`);
-			name = '';
-			await invalidateAll();
-		} else {
-			message = await errorText(res, COMPANY_MESSAGES);
-		}
+		const added = name.trim();
+		const result = await mutator.run(() => postJson(fetch, '/api/companies', { name: added }), {
+			messages: COMPANY_MESSAGES,
+			done: `${added} added.`,
+			onOk: () => void (name = ''),
+			// The button is disabled once the field is empty: back to the field for the next one.
+			fallback: () => document.getElementById('company')
+		});
+		message = messageOf(result);
 	}
 </script>
 
@@ -52,7 +49,7 @@
 	<label for="company">Add a client company</label>
 	<input id="company" class="field" type="text" maxlength="120" bind:value={name} autocomplete="off" />
 	<FormMessage {message} />
-	<p><button class="btn" type="submit" disabled={!ready || busy || !name.trim()}>Add company</button></p>
+	<p><button class="btn" type="submit" disabled={!ready || !name.trim()} aria-disabled={mutator.busy ? 'true' : undefined}>Add company</button></p>
 </form>
 
 <style>

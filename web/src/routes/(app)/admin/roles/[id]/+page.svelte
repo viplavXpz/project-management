@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api/client';
-	import { ROLE_MESSAGES, errorText } from '$lib/admin/errors';
+	import { ROLE_MESSAGES } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
 
 	let { data } = $props();
@@ -17,7 +17,7 @@
 	let scope = $state(data.initial.scope);
 	// svelte-ignore state_referenced_locally
 	let caps = $state<string[]>([...data.initial.caps]);
-	let busy = $state(false);
+	const mutator = createMutator();
 	let message = $state('');
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
@@ -32,30 +32,26 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
-		busy = true;
 		message = '';
 		const body: Record<string, unknown> = { name: name.trim() };
 		if (!capsFixed) body.caps = caps;
 		if (data.side === 'studio' && !scopeFixed) body.project_scope = scope;
 		if (isNew) body.side = data.side;
-		const res = await api(
-			fetch,
-			isNew ? '/api/admin/roles' : `/api/admin/roles/${data.role?.id}`,
+		const result = await mutator.run(
+			() =>
+				api(fetch, isNew ? '/api/admin/roles' : `/api/admin/roles/${data.role?.id}`, {
+					method: isNew ? 'POST' : 'PATCH',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify(body)
+				}),
 			{
-				method: isNew ? 'POST' : 'PATCH',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body)
+				messages: ROLE_MESSAGES,
+				done: isNew ? `${name.trim()} was created.` : 'Role saved.',
+				invalidate: false,
+				onOk: () => goto(`/admin/roles?side=${data.side}`, { invalidateAll: true })
 			}
 		);
-		busy = false;
-		if (res.ok) {
-			toast(isNew ? `${name.trim()} was created.` : 'Role saved.');
-			await goto(`/admin/roles?side=${data.side}`);
-			await invalidateAll();
-		} else {
-			message = await errorText(res, ROLE_MESSAGES);
-		}
+		message = messageOf(result);
 	}
 </script>
 
@@ -99,7 +95,7 @@
 		<FormMessage {message} />
 	{/if}
 	<div class="buttons">
-		<button class="btn" type="submit" disabled={busy || !ready}>Save role</button>
+		<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save role</button>
 		<a class="btn secondary" href={`/admin/roles?side=${data.side}`}>Cancel</a>
 	</div>
 </form>

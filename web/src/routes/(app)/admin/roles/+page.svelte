@@ -1,21 +1,22 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
 	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();
 
 	let message = $state('');
+	const mutator = createMutator();
+	let heading: HTMLElement | undefined = $state();
 
 	const sideLabel = $derived(data.side === 'client' ? 'client' : 'studio');
 
 	async function askDelete(r: Role) {
+		if (mutator.busy) return;
 		const ok = await confirmAction({
 			title: `Delete ${r.name}?`,
 			body: "This can't be undone. Nobody is using this role.",
@@ -24,12 +25,12 @@
 		});
 		if (!ok) return;
 		message = '';
-		const res = await api(fetch, `/api/admin/roles/${r.id}`, { method: 'DELETE' });
-		if (res.ok) {
-			toast(`${r.name} was deleted.`);
-			await invalidateAll();
-			document.querySelector<HTMLElement>('main h1')?.focus();
-		} else message = await errorText(res);
+		const result = await mutator.run(() => api(fetch, `/api/admin/roles/${r.id}`, { method: 'DELETE' }), {
+			done: `${r.name} was deleted.`,
+			// The role's card is gone: focus goes to the page heading.
+			fallback: () => heading
+		});
+		message = messageOf(result);
 	}
 </script>
 
@@ -38,14 +39,15 @@
 </svelte:head>
 
 <div class="head">
-	<h1 tabindex="-1">Roles</h1>
+	<h1 tabindex="-1" bind:this={heading}>Roles</h1>
 	<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
 </div>
 
-<div class="seg" role="tablist" aria-label="Role type">
-	<a role="tab" href="/admin/roles?side=studio" aria-selected={data.side === 'studio'}>Studio</a>
-	<a role="tab" href="/admin/roles?side=client" aria-selected={data.side === 'client'}>Client</a>
-</div>
+<!-- Two links to two lists (not tabs): the current one is marked as the current page. -->
+<nav class="seg" aria-label="Role type">
+	<a href="/admin/roles?side=studio" aria-current={data.side === 'studio' ? 'page' : undefined}>Studio</a>
+	<a href="/admin/roles?side=client" aria-current={data.side === 'client' ? 'page' : undefined}>Client</a>
+</nav>
 
 <FormMessage {message} />
 
@@ -67,7 +69,7 @@
 				<a class="btn secondary slim" href={`/admin/roles/${r.id}`} aria-label="Edit {r.name}">Edit</a>
 				<a class="btn secondary slim" href={`/admin/roles/new?side=${r.side}&copy_from=${r.id}`} aria-label="Copy {r.name}">Copy</a>
 				{#if !r.is_builtin && r.deletable}
-					<button type="button" class="btn secondary slim" aria-label="Delete {r.name}" onclick={() => askDelete(r)}>Delete</button>
+					<button type="button" class="btn secondary slim" aria-disabled={mutator.busy ? 'true' : undefined} aria-label="Delete {r.name}" onclick={() => askDelete(r)}>Delete</button>
 				{/if}
 			</div>
 		</li>
@@ -101,7 +103,7 @@
 		color: var(--text-2);
 		text-decoration: none;
 	}
-	.seg a[aria-selected='true'] {
+	.seg a[aria-current='page'] {
 		background: var(--surface-3);
 		color: var(--text-strong);
 	}
