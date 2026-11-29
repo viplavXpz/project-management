@@ -78,6 +78,7 @@ async fn create(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_date(body.to_date)?;
     let reason = body.reason.trim();
     if reason.is_empty() || crate::scope::has_control(reason) || reason.chars().count() > REASON_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_reason"));

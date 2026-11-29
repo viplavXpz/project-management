@@ -47,6 +47,10 @@ const MESSAGES: Record<string, string> = {
 	task_outside_milestone: "A task's dates must sit inside its milestone's dates.",
 	invalid_assignee: 'Choose active studio team members only.',
 	has_tasks: "This milestone is split into tasks: it's done when its tasks are.",
+	tasks_outside_milestone:
+		"Some of this milestone's tasks fall outside those dates. Move or shorten the tasks first.",
+	milestone_done: "This milestone is already done. Reopen it before splitting it into tasks.",
+	invalid_date: 'Enter a date between the years 2000 and 2100.',
 	bad_order: 'The milestone list changed. Reload and try again.',
 	request_pending: 'A date-change request for this milestone is already waiting for the client.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",

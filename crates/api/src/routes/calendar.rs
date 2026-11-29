@@ -93,6 +93,9 @@ fn parse(body: CalendarView) -> Result<Calendar, ApiError> {
     if start >= end {
         return Err(ApiError::Unprocessable("invalid_hours"));
     }
+    for h in &body.holidays {
+        crate::scope::check_date(h.date)?;
+    }
     if body.holidays.len() > MAX_HOLIDAYS
         || body
             .holidays

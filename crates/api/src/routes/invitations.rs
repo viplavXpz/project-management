@@ -225,6 +225,7 @@ async fn invite_studio(
         return Err(ApiError::InvalidRequest);
     };
     let now = state.clock.now();
+    crate::scope::check_dates(&[body.access_ends_on])?;
     let name = display_name(&body.display_name)?;
     let identifier = identifier(body.email.as_deref(), body.phone.as_deref())?;
 

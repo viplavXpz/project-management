@@ -12,7 +12,8 @@
 //! An edit answers `{plan_status}` (the plan state after it: an edit can withdraw a sent plan or
 //! reopen a confirmed one). Refusals are `422 {"error": <code>}`: `date_locked`,
 //! `beyond_agreed_date`, `bad_dates`, `delivery_required`, `delivery_exists`, `bad_order`,
-//! `has_tasks`, `invalid_assignee`.
+//! `has_tasks`, `invalid_assignee`, `tasks_outside_milestone` (a date edit would leave a task
+//! outside the milestone), `invalid_date` (any date outside 2000..=2100).
 
 use axum::{
     Json, Router,
@@ -315,6 +316,7 @@ async fn create(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_dates(&[Some(body.planned_start), Some(body.planned_end)])?;
     let name = clean_name(&body.name)?;
     let now = state.clock.now();
     let id = MilestoneId::new();
@@ -389,6 +391,7 @@ async fn update(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_dates(&[body.planned_start, body.planned_end, body.agreed_date.flatten()])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {

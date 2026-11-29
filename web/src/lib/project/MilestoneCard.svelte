@@ -254,7 +254,8 @@
 					/>
 				{/each}
 			</ul>
-			{#if canTaskEdit}
+			<!-- A finished milestone is not split (the API refuses it: milestone_done). -->
+			{#if canTaskEdit && !(tasks.length === 0 && milestone.status === 'done')}
 				{#if showTaskForm}
 					<form onsubmit={addTask} novalidate>
 						<div class="fields">

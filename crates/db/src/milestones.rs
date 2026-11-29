@@ -185,12 +185,18 @@ pub enum EditOutcome {
 }
 
 /// Lock the project row and read its plan state; `None` when the caller cannot see the project.
+///
+/// Every planning write (milestones, tasks, assignees, statuses, templates, plans, date
+/// changes) takes this lock **first**, before it touches any milestone or task row, so writes
+/// on one project run one after another and can never lock rows in opposite orders.
+/// `for no key update` still lets rows that merely reference the project (notes, flags,
+/// audit) be inserted meanwhile.
 pub(crate) async fn lock_project(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<PlanStatus>, sqlx::Error> {
     let status: Option<String> =
-        sqlx::query_scalar("select plan_status from app.projects where id = $1 for update")
+        sqlx::query_scalar("select plan_status from app.projects where id = $1 for no key update")
             .bind(project.as_uuid())
             .fetch_optional(conn)
             .await?;
@@ -335,6 +341,24 @@ pub async fn update(
     if let EditEffect::Refused(code) = effect {
         return Ok(EditOutcome::Refused(code));
     }
+    // Tasks lie inside their milestone's planned dates: an edit that would leave one outside
+    // is refused (it would strand the task, which then could not be edited).
+    if (after.planned_start != before.planned_start || after.planned_end != before.planned_end)
+        && after.planned_start <= after.planned_end
+    {
+        let strands: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.tasks where milestone_id = $1 \
+                 and (planned_start < $2 or planned_end > $3))",
+        )
+        .bind(id.as_uuid())
+        .bind(after.planned_start)
+        .bind(after.planned_end)
+        .fetch_one(&mut *conn)
+        .await?;
+        if strands {
+            return Ok(EditOutcome::Refused("tasks_outside_milestone"));
+        }
+    }
     // A client-facing milestone's name is part of what a sent plan shows.
     if effect == EditEffect::Free
         && plan == PlanStatus::Sent
@@ -460,6 +484,9 @@ pub enum StatusOutcome {
 
 /// Write a status (and `completed_at`; finishing the Delivery milestone also stamps the project
 /// as delivered). Early finishing needs no approval, so no date rule applies here.
+///
+/// Writing the status a milestone already has changes nothing: `completed_at` keeps the time
+/// it was first finished (until it is reopened). Returns whether the status changed.
 pub(crate) async fn write_status(
     conn: &mut PgConnection,
     id: MilestoneId,
@@ -468,8 +495,9 @@ pub(crate) async fn write_status(
 ) -> Result<bool, sqlx::Error> {
     let done = status == WorkStatus::Done;
     let row: Option<(Uuid, String)> = sqlx::query_as(
-        "update app.milestones set status = $2, completed_at = case when $3 then $4 end \
-         where id = $1 returning project_id, kind",
+        "update app.milestones set status = $2, \
+                completed_at = case when $3 then coalesce(completed_at, $4) end \
+         where id = $1 and status <> $2 returning project_id, kind",
     )
     .bind(id.as_uuid())
     .bind(status.as_str())
@@ -503,6 +531,9 @@ pub async fn set_status(
     let Some(found) = get(conn, id).await? else {
         return Ok(StatusOutcome::NotFound);
     };
+    if lock_project(conn, found.project_id).await?.is_none() {
+        return Ok(StatusOutcome::NotFound);
+    }
     let tasks: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
         .bind(id.as_uuid())
         .fetch_one(&mut *conn)
@@ -510,7 +541,6 @@ pub async fn set_status(
     if tasks > 0 {
         return Ok(StatusOutcome::Refused("has_tasks"));
     }
-    let _ = found;
     write_status(conn, id, status, now).await?;
     Ok(StatusOutcome::Applied)
 }
@@ -564,6 +594,26 @@ pub(crate) async fn ensure_member(
     Ok(())
 }
 
+/// Remove the milestone's whole-milestone assignees, except those in `keep`, and return who was
+/// removed. Every removal of milestone assignees goes through here (replacing the list,
+/// splitting the milestone into tasks), so whatever must follow a removed assignment (such as
+/// ending project access with the person's last assignment) has one place to hook in.
+/// The caller holds the project lock.
+pub(crate) async fn remove_milestone_assignees(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    keep: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "delete from app.milestone_assignees where milestone_id = $1 and user_id <> all($2) \
+         returning user_id",
+    )
+    .bind(milestone.as_uuid())
+    .bind(keep)
+    .fetch_all(conn)
+    .await
+}
+
 /// Replace the milestone's assigned artists. Each becomes a project member.
 pub async fn set_assignees(
     conn: &mut PgConnection,
@@ -573,14 +623,15 @@ pub async fn set_assignees(
     let Some(found) = get(conn, id).await? else {
         return Ok(AssignOutcome::NotFound);
     };
+    // Two saves of the list at once must not merge: the later one replaces the earlier whole.
+    if lock_project(conn, found.project_id).await?.is_none() {
+        return Ok(AssignOutcome::NotFound);
+    }
     let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
     if !all_active_studio_users(conn, &ids).await? {
         return Ok(AssignOutcome::Refused("invalid_assignee"));
     }
-    sqlx::query("delete from app.milestone_assignees where milestone_id = $1")
-        .bind(id.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    remove_milestone_assignees(conn, id, &ids).await?;
     for user in &ids {
         sqlx::query(
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \

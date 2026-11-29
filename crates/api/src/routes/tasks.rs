@@ -4,7 +4,9 @@
 //!   `PUT .../tasks/{tid}/status` need `task.edit`; setting or changing the assignee also needs
 //!   `task.assign`.
 //! - Refusals are `422`: `bad_dates`, `task_outside_milestone`, `invalid_assignee`,
-//!   `invalid_name`. A task's dates lie inside its milestone's planned dates.
+//!   `invalid_name`, `invalid_date`, `milestone_done` (splitting a finished milestone).
+//!   A task's dates lie inside its milestone's planned dates (re-checked when they change).
+//!   The first task of a milestone takes its status, and a sole whole-milestone assignee.
 
 use std::collections::HashMap;
 
@@ -192,6 +194,7 @@ async fn create(
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
+    crate::scope::check_dates(&[Some(body.planned_start), Some(body.planned_end)])?;
     let name = clean_name(&body.name)?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
@@ -250,6 +253,7 @@ async fn update(
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
+    crate::scope::check_dates(&[body.planned_start, body.planned_end])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
