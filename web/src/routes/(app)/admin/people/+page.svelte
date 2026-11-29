@@ -6,9 +6,10 @@
 	import { formatDay, formatInstant, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { NETWORK_ERROR, createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
 
 	type User = components['schemas']['AdminUserView'];
+	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();
 
@@ -21,6 +22,27 @@
 	// Freelancer access can end today at the earliest (studio time).
 	const today = istToday();
 
+	// Nobody manages someone whose role holds more than their own, nor gives a role beyond their
+	// own (the API refuses both: role_exceeds_actor, preview_target_stronger). The same rule as
+	// the API's: every permission of the role is one the viewer holds, and a role that reaches
+	// all projects needs a viewer who does too. Without the roles list (no roles.manage) nothing
+	// can be judged here, so nothing is hidden and the API's refusal explains.
+	const myCaps = $derived(new Set(data.me.studio_caps));
+	const myRole = $derived.by((): Role | null => {
+		const me = data.users.find((u) => u.id === data.me.user_id);
+		return data.roles.find((r) => r.id === me?.role_id) ?? null;
+	});
+	function within(roleId: string | null | undefined): boolean {
+		const role = roleId ? data.roles.find((r) => r.id === roleId) : undefined;
+		if (!role || role.side !== 'studio') return true;
+		if (role.project_scope === 'all' && myRole && myRole.project_scope !== 'all') return false;
+		return role.caps.every((cap) => myCaps.has(cap));
+	}
+	/** Whether the viewer may manage this person at all (themself always: their own role is theirs). */
+	const manageable = (u: User) => u.id === data.me.user_id || u.side !== 'studio' || within(u.role_id);
+	/** The roles the viewer may give this person (their current role stays listed, to show it). */
+	const roleOptions = (u: User) => data.roles.filter((r) => r.id === u.role_id || within(r.id));
+
 	function status(u: User): string {
 		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation cancelled';
 		if (u.status === 'active' && u.access_ended) return 'Access ended';
@@ -28,10 +50,14 @@
 	}
 
 	/** Run an API call: its failure in plain language next to the table, or a toast and a reload. */
-	async function run(call: () => Promise<Response>, done = '') {
+	async function run(
+		call: () => Promise<Response>,
+		done = '',
+		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
+	) {
 		message = '';
-		const result = await mutator.run(call, { done });
-		message = messageOf(result);
+		const result = await mutator.run(call, { done, ...options });
+		message = messageOf(result, { confirmed });
 		return result;
 	}
 
@@ -51,7 +77,8 @@
 			confirmLabel: 'Deactivate',
 			danger: true
 		});
-		if (ok) await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`);
+		if (ok)
+			await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`, { confirmed: true });
 	}
 
 	async function previewAs(u: User) {
@@ -90,7 +117,8 @@
 		if (!ok) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}`, { method: 'DELETE' }),
-			`${u.display_name}'s invitation was cancelled.`
+			`${u.display_name}'s invitation was cancelled.`,
+			{ confirmed: true }
 		);
 	}
 
@@ -108,7 +136,10 @@
 			cancelLabel: 'Keep them',
 			danger: true
 		});
-		if (ok) await run(() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.display_name} was deleted.`);
+		if (ok)
+			await run(() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.display_name} was deleted.`, {
+				confirmed: true
+			});
 	}
 
 	/** The freelancer access end date being edited, by user id. */
@@ -117,9 +148,17 @@
 	async function saveAccessEnd(u: User) {
 		const access_ends_on = endDrafts[u.id];
 		if (!access_ends_on || access_ends_on === u.access_ends_on) return;
-		const result = await run(() => patch(u, { access_ends_on }), `${u.display_name}'s access end date was changed.`);
-		if (result.status === 'ok') delete endDrafts[u.id];
+		// Saved: its Save button goes, so focus goes to the date field.
+		await run(() => patch(u, { access_ends_on }), `${u.display_name}'s access end date was changed.`, {
+			fallback: () => endInputs[u.id],
+			onSettled: (r) => {
+				if (r.status === 'ok') delete endDrafts[u.id];
+			}
+		});
 	}
+	/** Each person's access end field and role select, by user id (where focus goes back to). */
+	const endInputs: Record<string, HTMLInputElement> = $state({});
+	const roleSelects: Record<string, HTMLSelectElement> = $state({});
 
 	/** The role being chosen for a person, by user id: applied with its own button, never on
 	 *  every arrow key (arrowing through the list would grant each role in turn). */
@@ -129,9 +168,12 @@
 		const role_id = roleDrafts[u.id];
 		if (!role_id || role_id === u.role_id) return;
 		const role = data.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
-		const result = await run(() => patch(u, { role_id }), `${u.display_name} is now ${role}.`);
-		// Applied or refused: show the role they really have. A skip keeps the choice to retry.
-		if (result.status !== 'skipped') delete roleDrafts[u.id];
+		// Applied or refused: show the role they really have (its Change role button goes, so focus
+		// goes to the role select). A skip keeps the choice to retry.
+		await run(() => patch(u, { role_id }), `${u.display_name} is now ${role}.`, {
+			fallback: () => roleSelects[u.id],
+			onSettled: () => delete roleDrafts[u.id]
+		});
 	}
 </script>
 
@@ -170,16 +212,17 @@
 					</th>
 					<td data-label="Side">{u.side === 'studio' ? 'Studio' : 'Client'}</td>
 					<td data-label="Role">
-						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
+						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated' && manageable(u)}
 							<span class="end">
 								<select
 									class="field slim"
 									aria-label={`Role for ${u.display_name}`}
+									bind:this={roleSelects[u.id]}
 									value={roleDrafts[u.id] ?? u.role_id ?? ''}
 									disabled={!ready}
 									onchange={(e) => (roleDrafts[u.id] = e.currentTarget.value)}
 								>
-									{#each data.roles as r (r.id)}
+									{#each roleOptions(u) as r (r.id)}
 										<option value={r.id}>{r.name}</option>
 									{/each}
 								</select>
@@ -200,17 +243,18 @@
 					<td data-label="Status">
 						{status(u)}
 						{#if u.pending_invitation_id && u.invitation_delivery_failed}
-							<span class="delivery-failed">Delivery failed — Resend</span>
+							<span class="delivery-failed">Delivery failed: use Resend</span>
 						{/if}
 					</td>
 					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
 					<td data-label="Access ends">
-						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated'}
+						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated' && manageable(u)}
 							<span class="end">
 								<input
 									class="field slim"
 									type="date"
 									aria-label={`Access end date for ${u.display_name}`}
+									bind:this={endInputs[u.id]}
 									min={today}
 									value={endDrafts[u.id] ?? u.access_ends_on}
 									oninput={(e) => (endDrafts[u.id] = e.currentTarget.value)}
@@ -230,6 +274,9 @@
 						{/if}
 					</td>
 					<td class="actions">
+						{#if !manageable(u)}
+							<span class="muted above" data-testid="above-you">Their role has more access than yours.</span>
+						{:else}
 						{#if canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id}
 							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
 						{/if}
@@ -252,6 +299,7 @@
 								>Reactivate</button
 							>
 						{/if}
+						{/if}
 					</td>
 				</tr>
 			{/each}
@@ -260,6 +308,10 @@
 </div>
 
 <style>
+	.above {
+		font-size: 0.875em;
+		white-space: normal;
+	}
 	.delivery-failed {
 		display: block;
 		color: var(--warning);
