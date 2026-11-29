@@ -257,6 +257,8 @@ async fn artist_sees_tasks_of_assigned_project_only(pool: PgPool) {
 async fn client_milestone_list_has_no_tasks_or_internal_dates(pool: PgPool) {
     let w = world(pool).await;
     w.h.studio.task(w.review, 0, "Blocking", d(12, 6), d(12, 8), Some(w.arun)).await.unwrap();
+    // Once the plan has been sent, the client sees the milestones (never before: see the next test).
+    set_plan(&w, w.p1, "sent").await;
     let (status, list) = call(&w, Method::GET, &format!("/api/projects/{}/milestones", w.p1), &w.riya_s, None).await;
     assert_eq!(status, StatusCode::OK);
     let text = list.to_string();
@@ -271,6 +273,44 @@ async fn client_milestone_list_has_no_tasks_or_internal_dates(pool: PgPool) {
     // Clients cannot edit anything or reach the other project.
     assert_eq!(call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.riya_s, Some(json!({ "name": "x" }))).await, not_found());
     assert_eq!(call(&w, Method::GET, &format!("/api/projects/{}/milestones", w.p2), &w.riya_s, None).await, not_found());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_draft_plan_is_invisible_to_the_client(pool: PgPool) {
+    // Found by the final review: planned dates of an unsent draft used to reach the client.
+    let w = world(pool).await;
+    let list = format!("/api/projects/{}/milestones", w.p1);
+    let project = format!("/api/projects/{}", w.p1);
+    let (status, milestones) = call(&w, Method::GET, &list, &w.riya_s, None).await;
+    assert_eq!((status, milestones), (StatusCode::OK, json!([])));
+    let (_, seen) = call(&w, Method::GET, &project, &w.riya_s, None).await;
+    assert!(seen.get("delivery_date").is_none(), "no delivery date from a draft: {seen}");
+    assert_eq!(seen["health"], "on_track");
+    // The studio still sees its own draft.
+    let (_, studio) = call(&w, Method::GET, &project, &w.lena_s, None).await;
+    assert_eq!(studio["delivery_date"], "2026-12-15");
+    // Sending the plan shows it.
+    assert_eq!(call(&w, Method::POST, &format!("{project}/plan/send"), &w.lena_s, None).await.0, StatusCode::OK);
+    let (_, milestones) = call(&w, Method::GET, &list, &w.riya_s, None).await;
+    assert_eq!(milestones.as_array().unwrap().len(), 3);
+    let (_, seen) = call(&w, Method::GET, &project, &w.riya_s, None).await;
+    assert_eq!(seen["delivery_date"], "2026-12-15");
+    // A later draft (edited after sending) keeps the milestones visible but hides unsent dates.
+    let (_, body) = call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "planned_end": "2026-12-09" }))).await;
+    assert_eq!(body["plan_status"], "draft");
+    let (_, milestones) = call(&w, Method::GET, &list, &w.riya_s, None).await;
+    let review = milestones.as_array().unwrap().iter().find(|m| m["name"] == "Layout review").unwrap();
+    assert!(review.get("due_date").is_none() && review.get("start_date").is_none(), "{review}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn agreed_date_patch_on_an_unagreed_milestone_is_refused_not_a_500(pool: PgPool) {
+    let w = world(pool).await;
+    let reply = call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "agreed_date": "2026-12-10" }))).await;
+    assert_eq!(reply, refused("date_locked"));
+    let reply = call(&w, Method::PATCH, &ms_uri(&w, w.internal), &w.lena_s, Some(json!({ "kind": "review", "agreed_date": "2026-12-05" }))).await;
+    assert_eq!(reply, refused("date_locked"));
+    assert_eq!(scalar_i64(&w, "select count(*) from app.milestones where agreed_date is not null").await, 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

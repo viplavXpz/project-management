@@ -14,7 +14,8 @@ const MESSAGES: Record<string, string> = {
 		'Freelancers can only have a role that works on assigned projects.',
 	role_not_allowed_for_freelancer:
 		'Freelancers can only have a role that works on assigned projects.',
-	invalid_name: 'Enter a name of up to 80 characters.',
+	invalid_name: 'Enter a name that is not empty and not too long.',
+	request_stale: 'The date this asked about is no longer the agreed one. Ask the studio to send a new request.',
 	invalid_display_name: "Enter the person's name.",
 	invalid_identifier: 'Enter a valid email address or WhatsApp number.',
 	invalid_project_scope: "Client roles don't have a project access setting.",

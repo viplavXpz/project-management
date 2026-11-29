@@ -714,6 +714,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_insert_user",
         "invite_reserve_delivery",
         "invite_reserve_request",
+        "my_company_ids",
         "revoke_user_sessions",
         "role_is_builtin_admin",
         "visible_project_ids",
@@ -744,6 +745,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "current_side",
             "can_create_projects",
             "client_mate_user_ids",
+            "my_company_ids",
             "visible_project_ids",
         ]
         .contains(&name.as_str())

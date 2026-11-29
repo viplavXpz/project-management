@@ -178,7 +178,22 @@ pub async fn send(
 
 /// Confirm the plan at `version`: every client-facing milestone without an agreed date gets its
 /// planned end as the agreed date; dates agreed earlier stay as they are.
+///
+/// This is one of the two things a client writes (the other is deciding a date change), so it runs
+/// inside the transaction-local change window that the update policies of the rows it touches
+/// require of a client context.
 pub async fn confirm(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    version: i32,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<ConfirmOutcome, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| confirm_in_window(c, project, version, by, now).await)
+        .await
+}
+
+async fn confirm_in_window(
     conn: &mut PgConnection,
     project: ProjectId,
     version: i32,

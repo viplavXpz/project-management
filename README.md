@@ -140,9 +140,15 @@ The final review judged these safe to merge but not safe to expose:
 - **No cap on failed guesses per person across codes.** Each fresh code allows 5 guesses, so about
   60 guesses an hour are possible against one email. Add a daily ceiling on failures per person
   (the trade-off: an attacker could also use it to lock someone out of signing in for a while).
-- ~~Row-level security covered projects only.~~ Closed by Plan 2 (migrations 0006 and 0007):
-  clients can no longer read staff users, studio members, other companies' people or
-  invitations, the audit log, or any planning table meant for the studio, even directly.
+- ~~Row-level security covered projects only.~~ Closed by Plan 2 (migrations 0006, 0007 and 0009):
+  a client context can no longer read staff users, studio members, other companies, other
+  companies' people, invitations, the audit log, or the studio-only planning tables (tasks,
+  assignees, delay flags), and can write nothing except confirming a plan and deciding a date
+  change. What remains: a client context can still read the *rows* of internal milestones
+  (names, statuses, dates) of its own projects directly in SQL, because the client's progress line
+  needs their names; the API never sends the dates. The write guard (a transaction-local
+  "change window") stops a mistaken query, not an attacker who can already run arbitrary SQL as
+  the app role.
 
 ### Good to know
 

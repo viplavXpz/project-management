@@ -35,7 +35,8 @@ pub enum DecideOutcome {
     AlreadyDecided,
     NotFound,
     /// The milestone's planned end moved past the requested date meanwhile
-    /// (`planned_end_after_new_date`); nothing was changed.
+    /// (`planned_end_after_new_date`), or the date asked about is no longer the agreed one
+    /// (`request_stale`); nothing was changed.
     Refused(&'static str),
 }
 
@@ -154,7 +155,21 @@ pub async fn project_of(
     Ok(project.map(ProjectId))
 }
 
+/// Approve or decline a request. Together with confirming a plan this is what a client writes, so
+/// it runs inside the transaction-local change window the update policies require.
 pub async fn decide(
+    conn: &mut PgConnection,
+    id: DateChangeId,
+    approve: bool,
+    note: Option<&str>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<DecideOutcome, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| decide_in_window(c, id, approve, note, by, now).await)
+        .await
+}
+
+async fn decide_in_window(
     conn: &mut PgConnection,
     id: DateChangeId,
     approve: bool,
@@ -169,24 +184,31 @@ pub async fn decide(
     if lock_project(conn, project).await?.is_none() {
         return Ok(DecideOutcome::NotFound);
     }
-    let row: Option<(String, Uuid, NaiveDate)> = sqlx::query_as(
-        "select status, milestone_id, to_date from app.date_change_requests where id = $1 for update",
+    let row: Option<(String, Uuid, NaiveDate, NaiveDate)> = sqlx::query_as(
+        "select status, milestone_id, from_date, to_date from app.date_change_requests \
+         where id = $1 for update",
     )
     .bind(id.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, milestone, to_date)) = row else {
+    let Some((status, milestone, from_date, to_date)) = row else {
         return Ok(DecideOutcome::NotFound);
     };
     if status != "pending" {
         return Ok(DecideOutcome::AlreadyDecided);
     }
     if approve {
-        let planned_end: NaiveDate =
-            sqlx::query_scalar("select planned_end from app.milestones where id = $1")
-                .bind(milestone)
-                .fetch_one(&mut *conn)
-                .await?;
+        let (kind, agreed, planned_end): (String, Option<NaiveDate>, NaiveDate) = sqlx::query_as(
+            "select kind, agreed_date, planned_end from app.milestones where id = $1",
+        )
+        .bind(milestone)
+        .fetch_one(&mut *conn)
+        .await?;
+        // The request was about a date that is still the agreed one on a client-facing
+        // milestone; if that stopped being true, it cannot be approved.
+        if kind == "internal" || agreed != Some(from_date) {
+            return Ok(DecideOutcome::Refused("request_stale"));
+        }
         if planned_end > to_date {
             return Ok(DecideOutcome::Refused("planned_end_after_new_date"));
         }

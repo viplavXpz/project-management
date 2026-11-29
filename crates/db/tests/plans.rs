@@ -462,6 +462,96 @@ async fn approval_is_refused_when_planned_end_moved_past_the_new_date(pool: PgPo
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_pending_request_is_withdrawn_when_its_milestone_stops_being_client_facing(pool: PgPool) {
+    // Found by the final review: the request used to survive and then fail with a 500 on approval.
+    let w = confirmed_world(pool).await;
+    let RequestOutcome::Created(id) = request(&w, w.review, d(12, 12)).await else { panic!("not created") };
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::update(
+            c,
+            w.review,
+            &db::milestones::MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+            t0(),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(out, db::milestones::EditOutcome::Applied { .. }), "{out:?}");
+    let status: String = sqlx::query_scalar("select status from app.date_change_requests where id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "withdrawn");
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::AlreadyDecided);
+    assert_eq!(agreed(&w, w.review).await, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_request_about_a_date_that_is_no_longer_agreed_cannot_be_approved(pool: PgPool) {
+    let w = confirmed_world(pool).await;
+    let RequestOutcome::Created(id) = request(&w, w.review, d(12, 12)).await else { panic!("not created") };
+    // Something outside the normal paths moved the agreed date while the request was open.
+    w.s.agree(w.review, d(12, 11)).await.unwrap();
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Refused("request_stale"));
+    assert_eq!(agreed(&w, w.review).await, Some(d(12, 11)));
+    // It is still pending: a decline is allowed and records the decision.
+    assert_eq!(decide(&w, w.riya, id, false).await, DecideOutcome::Declined);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_edit_cannot_give_an_unagreed_milestone_an_agreed_date(pool: PgPool) {
+    let w = world(pool).await;
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::update(
+            c,
+            w.review,
+            &db::milestones::MilestonePatch { agreed_date: Some(Some(d(12, 10))), ..Default::default() },
+            t0(),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    assert_eq!(agreed(&w, w.review).await, None);
+    // Not even together with a kind change, which skips the date rules.
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::update(
+            c,
+            w.internal,
+            &db::milestones::MilestonePatch {
+                kind: Some(MilestoneKind::Review),
+                agreed_date: Some(Some(d(12, 5))),
+                ..Default::default()
+            },
+            t0(),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    assert_eq!(agreed(&w, w.internal).await, None);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_agreed_date_cannot_be_inserted_outside_the_change_window(pool: PgPool) {
+    let w = world(pool).await;
+    let res = sqlx::query(
+        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end, agreed_date) \
+         values ($1, $2, 9, 'Sneaky', 'review', '2026-12-01', '2026-12-02', '2026-12-02')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.project.as_uuid())
+    .execute(&w.db.admin)
+    .await;
+    let err = res.unwrap_err();
+    assert!(err.to_string().contains("agreed_date_locked"), "{err}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn delay_flag_days_late_is_arrived_minus_expected(pool: PgPool) {
     let w = world(pool).await;
     let flag = |expected: NaiveDate, arrived: NaiveDate, milestone: Option<MilestoneId>| NewFlag {

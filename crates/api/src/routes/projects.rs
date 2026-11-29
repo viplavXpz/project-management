@@ -164,7 +164,17 @@ fn studio_view(row: StudioProject, facts: &PlanFacts, note: Option<&(String, Dat
 }
 
 fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, DateTime<Utc>)>, today: NaiveDate) -> ProjectSummaryClient {
-    let c = compute(facts, today);
+    let mut c = compute(facts, today);
+    // A draft plan the client was never shown is the studio's private working copy: no
+    // delivery date and no health judgement leak out of it.
+    let delivery_agreed = facts
+        .milestones
+        .iter()
+        .any(|m| m.kind == domain::planning::MilestoneKind::Delivery && m.agreed_date.is_some());
+    if facts.plan == PlanStatus::Draft && !delivery_agreed {
+        c.delivery_date = None;
+        c.health = Health::OnTrack;
+    }
     ProjectSummaryClient {
         id: row.id,
         name: row.name,

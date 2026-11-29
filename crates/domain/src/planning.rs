@@ -171,13 +171,14 @@ pub fn milestone_edit_effect(
         };
         return structure_edit_effect(plan, kind);
     }
-    if let Some(agreed) = before.agreed_date {
-        if after.agreed_date != before.agreed_date {
-            return EditEffect::Refused("date_locked");
-        }
-        if after.planned_end > agreed {
-            return EditEffect::Refused("beyond_agreed_date");
-        }
+    // An edit can never give a milestone an agreed date, nor change or clear one.
+    if after.agreed_date != before.agreed_date {
+        return EditEffect::Refused("date_locked");
+    }
+    if let Some(agreed) = before.agreed_date
+        && after.planned_end > agreed
+    {
+        return EditEffect::Refused("beyond_agreed_date");
     }
     let client_visible_change = after.kind.client_facing()
         && (before.position != after.position
@@ -430,6 +431,17 @@ mod tests {
         assert_eq!(structure_edit_effect(Sent, Review), WithdrawsSentPlan);
         assert_eq!(structure_edit_effect(Confirmed, Review), ReopensPlan);
         assert_eq!(structure_edit_effect(Confirmed, Delivery), ReopensPlan);
+    }
+
+    #[test]
+    fn an_edit_can_never_give_a_milestone_an_agreed_date() {
+        // Found by the final review: this used to fall through to the database trigger (a 500).
+        let review = base(Review, None);
+        let mut set = review;
+        set.agreed_date = Some(d(2026, 12, 12));
+        for plan in [PlanStatus::Draft, PlanStatus::Sent, PlanStatus::Confirmed] {
+            assert_eq!(milestone_edit_effect(plan, &review, &set), EditEffect::Refused("date_locked"));
+        }
     }
 
     #[test]

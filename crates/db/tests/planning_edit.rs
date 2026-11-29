@@ -519,6 +519,10 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn client_milestone_rows_carry_no_internal_dates(pool: PgPool) {
     let w = world(pool).await;
+    // A plan that was never sent is invisible to the client.
+    let hidden = with_user(&w.db.app, w.riya, async |c| list_client(c, w.project).await).await.unwrap();
+    assert!(hidden.is_empty());
+    set_plan(&w, "sent").await;
     w.s.agree(w.review, d(12, 12)).await.unwrap();
     let rows = with_user(&w.db.app, w.riya, async |c| list_client(c, w.project).await)
         .await

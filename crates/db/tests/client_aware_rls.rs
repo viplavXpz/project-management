@@ -194,6 +194,97 @@ async fn a_client_sees_people_they_invited_before_the_membership_exists(pool: Pg
     assert_eq!(omar_sees, vec!["Omar".to_string()]);
 }
 
+/// Count rows touched by a statement run as `user` through the real `xp_app` login.
+async fn touched(w: &World, user: UserId, sql: &str) -> Result<u64, sqlx::Error> {
+    with_user(&w.db.app, user, async |c| {
+        sqlx::query(sql).execute(c).await.map(|r| r.rows_affected())
+    })
+    .await
+}
+
+fn denied(res: Result<u64, sqlx::Error>) -> bool {
+    matches!(&res, Err(e) if e.as_database_error().and_then(|d| d.code()).as_deref() == Some("42501"))
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
+    use domain::planning::MilestoneKind;
+    let w = world(pool).await;
+    let d = |day| chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+    let review = w.s.milestone(w.p1, 0, "Review", MilestoneKind::Review, d(1), d(5)).await.unwrap();
+    sqlx::query(
+        "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
+         values ($1, $2, 1, 'sent', '[]'::jsonb, $3, now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+
+    // Updates and deletes are filtered away: nothing is touched.
+    for sql in [
+        "update app.projects set plan_status = 'confirmed', archived_at = now()",
+        "update app.milestones set name = 'pwned', status = 'done', completed_at = now()",
+        "delete from app.milestones",
+        "update app.plan_snapshots set status = 'confirmed'",
+    ] {
+        assert_eq!(touched(&w, w.riya, sql).await.unwrap(), 0, "{sql}");
+    }
+    // Inserts are refused outright.
+    for sql in [
+        "insert into app.client_companies (id, studio_id, name, created_at) \
+         values (gen_random_uuid(), app.current_studio_id(), 'Mole Ltd', now())",
+        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end) \
+         select app.current_studio_id(), id, 9, 'x', 'internal', '2026-12-01', '2026-12-02' from app.projects",
+    ] {
+        assert!(denied(touched(&w, w.riya, sql).await), "{sql}");
+    }
+    let stored: String = sqlx::query_scalar("select name from app.milestones where id = $1")
+        .bind(review.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(stored, "Review");
+
+    // The studio can do all of that; and a client can write while, and only while, the change
+    // window is open (confirming a plan and deciding a date change declare it).
+    assert_eq!(touched(&w, w.lead, "update app.milestones set name = 'Layout review'").await.unwrap(), 1);
+    let in_window = with_user(&w.db.app, w.riya, async |c| {
+        sqlx::query("select set_config('app.allow_agreed_change', 'on', true)").execute(&mut *c).await?;
+        sqlx::query("update app.milestones set name = 'Opened'").execute(c).await.map(|r| r.rows_affected())
+    })
+    .await
+    .unwrap();
+    assert_eq!(in_window, 1);
+    let after: u64 = touched(&w, w.riya, "update app.milestones set name = 'Closed again'").await.unwrap();
+    assert_eq!(after, 0, "the window is transaction-local");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_sees_only_their_own_company_and_no_memberships(pool: PgPool) {
+    let w = world(pool).await;
+    let companies = names(&w, w.riya, "select name from app.client_companies order by 1").await;
+    assert_eq!(companies, vec!["Kestrel".to_string()]);
+    let omar = names(&w, w.omar, "select name from app.client_companies order by 1").await;
+    assert_eq!(omar, vec!["Falcon".to_string()]);
+    let lead = names(&w, w.lead, "select name from app.client_companies order by 1").await;
+    assert_eq!(lead, vec!["Falcon".to_string(), "Kestrel".to_string()]);
+    let memberships: Vec<i64> = with_user(&w.db.app, w.riya, async |c| {
+        sqlx::query_scalar("select count(*) from app.studio_memberships").fetch_all(c).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(memberships, vec![0]);
+    let staff: Vec<i64> = with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query_scalar("select count(*) from app.studio_memberships").fetch_all(c).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(staff, vec![2]);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_cannot_create_a_studio_side_user(pool: PgPool) {
     let w = world(pool).await;

@@ -120,11 +120,20 @@ pub async fn list_client(
 ) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
     let rows: Vec<ClientRaw> =
         sqlx::query_as(
-            "select id, position, name, kind, status, \
-                    case when kind <> 'internal' then planned_start end, \
-                    case when kind <> 'internal' then coalesce(agreed_date, planned_end) end, \
-                    (kind <> 'internal' and agreed_date is not null) \
-             from app.milestones where project_id = $1 order by position",
+            // A plan that was never sent is the studio's private draft: the client sees no
+            // milestones at all. Once it has been sent, names and statuses show; dates show
+            // for client-facing milestones only when agreed or when the plan is not a draft.
+            "select m.id, m.position, m.name, m.kind, m.status, \
+                    case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft') \
+                         then m.planned_start end, \
+                    case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft') \
+                         then coalesce(m.agreed_date, m.planned_end) end, \
+                    (m.kind <> 'internal' and m.agreed_date is not null) \
+             from app.milestones m join app.projects p on p.id = m.project_id \
+             where m.project_id = $1 \
+               and (p.plan_status <> 'draft' \
+                    or exists (select 1 from app.plan_snapshots s where s.project_id = p.id)) \
+             order by m.position",
         )
         .bind(project.as_uuid())
         .fetch_all(conn)
@@ -224,11 +233,17 @@ pub(crate) async fn allowing_agreed_change<T>(
     conn: &mut PgConnection,
     f: impl AsyncFnOnce(&mut PgConnection) -> Result<T, sqlx::Error>,
 ) -> Result<T, sqlx::Error> {
+    // Re-entrant: put back whatever was set before, so a nested use does not close an outer one.
+    let before: String =
+        sqlx::query_scalar("select coalesce(current_setting('app.allow_agreed_change', true), '')")
+            .fetch_one(&mut *conn)
+            .await?;
     sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
         .execute(&mut *conn)
         .await?;
     let result = f(&mut *conn).await;
-    sqlx::query("select set_config('app.allow_agreed_change', '', true)")
+    sqlx::query("select set_config('app.allow_agreed_change', $1, true)")
+        .bind(before)
         .execute(&mut *conn)
         .await?;
     result
@@ -293,6 +308,13 @@ pub async fn update(
     let Some(before) = get(conn, id).await? else {
         return Ok(EditOutcome::NotFound);
     };
+    // Agreed dates never change through an edit, whatever else the edit does (a kind change
+    // returns before the date rules run, so refuse it here, before anything is written).
+    if let Some(agreed) = patch.agreed_date
+        && agreed != before.agreed_date
+    {
+        return Ok(EditOutcome::Refused("date_locked"));
+    }
     let mut after = before.clone();
     if let Some(name) = patch.name {
         after.name = name.to_string();
@@ -345,6 +367,16 @@ pub async fn update(
     };
     if drops_agreed {
         allowing_agreed_change(conn, write).await?;
+        // A request to move a date that no longer exists would be meaningless (and could not be
+        // approved): withdraw it with the date.
+        sqlx::query(
+            "update app.date_change_requests set status = 'withdrawn', decided_at = $2 \
+             where milestone_id = $1 and status = 'pending'",
+        )
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
     } else {
         write(conn).await?;
     }
