@@ -1,0 +1,581 @@
+//! Milestones: the per-project plan. Every write applies the planning rules of
+//! `domain::planning` (locked agreed dates, what an edit does to a sent or confirmed plan) and
+//! runs under a row lock on the project, so two edits cannot interleave around a plan state.
+//!
+//! The studio and client audiences have separate read types and queries: the client query never
+//! selects the dates of internal milestones.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use domain::ids::{MilestoneId, ProjectId, UserId};
+use domain::planning::{
+    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, milestone_edit_effect,
+    structure_edit_effect,
+};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+/// A milestone as studio users see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MilestoneRow {
+    pub id: MilestoneId,
+    pub project_id: ProjectId,
+    pub position: i32,
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub status: WorkStatus,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+    pub agreed_date: Option<NaiveDate>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+impl MilestoneRow {
+    pub fn facts(&self) -> MilestoneFacts {
+        MilestoneFacts {
+            position: self.position,
+            kind: self.kind,
+            status: self.status,
+            planned_start: self.planned_start,
+            planned_end: self.planned_end,
+            agreed_date: self.agreed_date,
+        }
+    }
+}
+
+/// A milestone as client users see it: name, kind and status for every milestone; dates only
+/// for the client-facing ones (an internal milestone carries none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MilestoneClientRow {
+    pub id: MilestoneId,
+    pub position: i32,
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub status: WorkStatus,
+    pub planned_start: Option<NaiveDate>,
+    /// The agreed date once there is one, otherwise the planned end.
+    pub due_date: Option<NaiveDate>,
+    pub agreed: bool,
+}
+
+type Raw = (
+    Uuid,
+    Uuid,
+    i32,
+    String,
+    String,
+    String,
+    NaiveDate,
+    NaiveDate,
+    Option<NaiveDate>,
+    Option<DateTime<Utc>>,
+);
+
+type ClientRaw = (Uuid, i32, String, String, String, Option<NaiveDate>, Option<NaiveDate>, bool);
+
+const SELECT: &str = "select id, project_id, position, name, kind, status, planned_start, \
+     planned_end, agreed_date, completed_at from app.milestones";
+
+fn convert(raw: Raw) -> Option<MilestoneRow> {
+    let (id, project, position, name, kind, status, planned_start, planned_end, agreed_date, completed_at) =
+        raw;
+    Some(MilestoneRow {
+        id: MilestoneId(id),
+        project_id: ProjectId(project),
+        position,
+        name,
+        kind: MilestoneKind::parse(&kind)?,
+        status: WorkStatus::parse(&status)?,
+        planned_start,
+        planned_end,
+        agreed_date,
+        completed_at,
+    })
+}
+
+pub async fn list_studio(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<MilestoneRow>, sqlx::Error> {
+    let rows: Vec<Raw> = sqlx::query_as(&format!("{SELECT} where project_id = $1 order by position"))
+        .bind(project.as_uuid())
+        .fetch_all(conn)
+        .await?;
+    Ok(rows.into_iter().filter_map(convert).collect())
+}
+
+pub async fn get(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+) -> Result<Option<MilestoneRow>, sqlx::Error> {
+    let row: Option<Raw> = sqlx::query_as(&format!("{SELECT} where id = $1"))
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.and_then(convert))
+}
+
+pub async fn list_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    let rows: Vec<ClientRaw> =
+        sqlx::query_as(
+            "select id, position, name, kind, status, \
+                    case when kind <> 'internal' then planned_start end, \
+                    case when kind <> 'internal' then coalesce(agreed_date, planned_end) end, \
+                    (kind <> 'internal' and agreed_date is not null) \
+             from app.milestones where project_id = $1 order by position",
+        )
+        .bind(project.as_uuid())
+        .fetch_all(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, position, name, kind, status, planned_start, due_date, agreed)| {
+            Some(MilestoneClientRow {
+                id: MilestoneId(id),
+                position,
+                name,
+                kind: MilestoneKind::parse(&kind)?,
+                status: WorkStatus::parse(&status)?,
+                planned_start,
+                due_date,
+                agreed,
+            })
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone)]
+pub struct MilestoneInput<'a> {
+    pub name: &'a str,
+    pub kind: MilestoneKind,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+}
+
+/// Fields to change. `agreed_date` is accepted only so the rules can refuse it (`date_locked`):
+/// agreed dates move through approved date-change requests, never through an edit.
+#[derive(Debug, Clone, Default)]
+pub struct MilestonePatch<'a> {
+    pub name: Option<&'a str>,
+    pub kind: Option<MilestoneKind>,
+    pub planned_start: Option<NaiveDate>,
+    pub planned_end: Option<NaiveDate>,
+    pub agreed_date: Option<Option<NaiveDate>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditOutcome {
+    /// Done; `plan_status` is the project's plan state after the edit (an edit can send a sent
+    /// or confirmed plan back to Draft).
+    Applied { plan_status: PlanStatus },
+    /// A rule refused it; the text is the API error code. Nothing was written.
+    Refused(&'static str),
+    NotFound,
+}
+
+/// Lock the project row and read its plan state; `None` when the caller cannot see the project.
+pub(crate) async fn lock_project(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<PlanStatus>, sqlx::Error> {
+    let status: Option<String> =
+        sqlx::query_scalar("select plan_status from app.projects where id = $1 for update")
+            .bind(project.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(status.map(|s| PlanStatus::parse(&s).unwrap_or(PlanStatus::Draft)))
+}
+
+/// Carry out what an edit does to the plan and return the plan state afterwards.
+pub(crate) async fn apply_effect(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    plan: PlanStatus,
+    effect: EditEffect,
+    now: DateTime<Utc>,
+) -> Result<PlanStatus, sqlx::Error> {
+    match effect {
+        EditEffect::WithdrawsSentPlan | EditEffect::ReopensPlan => {
+            if effect == EditEffect::WithdrawsSentPlan {
+                sqlx::query(
+                    "update app.plan_snapshots set status = 'withdrawn' \
+                     where project_id = $1 and status = 'sent'",
+                )
+                .bind(project.as_uuid())
+                .execute(&mut *conn)
+                .await?;
+            }
+            sqlx::query("update app.projects set plan_status = 'draft', updated_at = $2 where id = $1")
+                .bind(project.as_uuid())
+                .bind(now)
+                .execute(conn)
+                .await?;
+            Ok(PlanStatus::Draft)
+        }
+        EditEffect::Free | EditEffect::Refused(_) => Ok(plan),
+    }
+}
+
+/// Run `f` while the in-transaction permission to change agreed dates is declared, and revoke
+/// it again straight afterwards (see `app.guard_agreed_date`).
+pub(crate) async fn allowing_agreed_change<T>(
+    conn: &mut PgConnection,
+    f: impl AsyncFnOnce(&mut PgConnection) -> Result<T, sqlx::Error>,
+) -> Result<T, sqlx::Error> {
+    sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+        .execute(&mut *conn)
+        .await?;
+    let result = f(&mut *conn).await;
+    sqlx::query("select set_config('app.allow_agreed_change', '', true)")
+        .execute(&mut *conn)
+        .await?;
+    result
+}
+
+pub async fn create(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    input: &MilestoneInput<'_>,
+    now: DateTime<Utc>,
+) -> Result<EditOutcome, sqlx::Error> {
+    let Some(plan) = lock_project(conn, project).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    if input.planned_start > input.planned_end {
+        return Ok(EditOutcome::Refused("bad_dates"));
+    }
+    if input.kind == MilestoneKind::Delivery {
+        let has_delivery: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.milestones where project_id = $1 and kind = 'delivery')",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if has_delivery {
+            return Ok(EditOutcome::Refused("delivery_exists"));
+        }
+    }
+    let effect = structure_edit_effect(plan, input.kind);
+    sqlx::query(
+        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end) \
+         select app.current_studio_id(), $1, coalesce(max(position) + 1, 0), $2, $3, $4, $5 \
+         from app.milestones where project_id = $1",
+    )
+    .bind(project.as_uuid())
+    .bind(input.name)
+    .bind(input.kind.as_str())
+    .bind(input.planned_start)
+    .bind(input.planned_end)
+    .execute(&mut *conn)
+    .await?;
+    let plan_status = apply_effect(conn, project, plan, effect, now).await?;
+    Ok(EditOutcome::Applied { plan_status })
+}
+
+pub async fn update(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    patch: &MilestonePatch<'_>,
+    now: DateTime<Utc>,
+) -> Result<EditOutcome, sqlx::Error> {
+    let Some(before) = get(conn, id).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    let Some(plan) = lock_project(conn, before.project_id).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    // Re-read under the lock so the rule sees the row as it now is.
+    let Some(before) = get(conn, id).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    let mut after = before.clone();
+    if let Some(name) = patch.name {
+        after.name = name.to_string();
+    }
+    if let Some(kind) = patch.kind {
+        after.kind = kind;
+    }
+    if let Some(start) = patch.planned_start {
+        after.planned_start = start;
+    }
+    if let Some(end) = patch.planned_end {
+        after.planned_end = end;
+    }
+    if let Some(agreed) = patch.agreed_date {
+        after.agreed_date = agreed;
+    }
+    let mut effect = milestone_edit_effect(plan, &before.facts(), &after.facts());
+    if let EditEffect::Refused(code) = effect {
+        return Ok(EditOutcome::Refused(code));
+    }
+    // A client-facing milestone's name is part of what a sent plan shows.
+    if effect == EditEffect::Free
+        && plan == PlanStatus::Sent
+        && after.kind.client_facing()
+        && after.name != before.name
+    {
+        effect = EditEffect::WithdrawsSentPlan;
+    }
+    // A milestone that stops being client-facing loses its agreed date: that is the structural
+    // change the plan is reopened for.
+    let drops_agreed = before.kind.client_facing() && !after.kind.client_facing();
+    if drops_agreed {
+        after.agreed_date = None;
+    }
+    // Becoming client-facing starts without an agreed date; confirmation sets it.
+    let write = async |c: &mut PgConnection| {
+        sqlx::query(
+            "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5, \
+                    agreed_date = $6 where id = $1",
+        )
+        .bind(id.as_uuid())
+        .bind(&after.name)
+        .bind(after.kind.as_str())
+        .bind(after.planned_start)
+        .bind(after.planned_end)
+        .bind(after.agreed_date)
+        .execute(c)
+        .await
+        .map(|_| ())
+    };
+    if drops_agreed {
+        allowing_agreed_change(conn, write).await?;
+    } else {
+        write(conn).await?;
+    }
+    let plan_status = apply_effect(conn, before.project_id, plan, effect, now).await?;
+    Ok(EditOutcome::Applied { plan_status })
+}
+
+pub async fn delete(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    now: DateTime<Utc>,
+) -> Result<EditOutcome, sqlx::Error> {
+    let Some(found) = get(conn, id).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    let Some(plan) = lock_project(conn, found.project_id).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    if found.kind == MilestoneKind::Delivery {
+        return Ok(EditOutcome::Refused("delivery_required"));
+    }
+    let effect = structure_edit_effect(plan, found.kind);
+    sqlx::query("delete from app.milestones where id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    let plan_status = apply_effect(conn, found.project_id, plan, effect, now).await?;
+    Ok(EditOutcome::Applied { plan_status })
+}
+
+/// Put the milestones in the given order. `ordered` must name every milestone of the project
+/// exactly once (`bad_order` otherwise).
+pub async fn reorder(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    ordered: &[MilestoneId],
+    now: DateTime<Utc>,
+) -> Result<EditOutcome, sqlx::Error> {
+    let Some(plan) = lock_project(conn, project).await? else {
+        return Ok(EditOutcome::NotFound);
+    };
+    let current = list_studio(conn, project).await?;
+    let mut wanted: Vec<Uuid> = ordered.iter().map(|m| m.as_uuid()).collect();
+    let mut have: Vec<Uuid> = current.iter().map(|m| m.id.as_uuid()).collect();
+    wanted.sort_unstable();
+    have.sort_unstable();
+    if wanted != have {
+        return Ok(EditOutcome::Refused("bad_order"));
+    }
+    let mut effect = EditEffect::Free;
+    for (new_position, id) in (0_i32..).zip(ordered) {
+        let Some(row) = current.iter().find(|m| m.id == *id) else {
+            continue;
+        };
+        let mut after = row.facts();
+        after.position = new_position;
+        match milestone_edit_effect(plan, &row.facts(), &after) {
+            EditEffect::Refused(code) => return Ok(EditOutcome::Refused(code)),
+            EditEffect::Free => {}
+            other => effect = other,
+        }
+    }
+    for (new_position, id) in (0_i32..).zip(ordered) {
+        sqlx::query("update app.milestones set position = $2 where id = $1")
+            .bind(id.as_uuid())
+            .bind(new_position)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let plan_status = apply_effect(conn, project, plan, effect, now).await?;
+    Ok(EditOutcome::Applied { plan_status })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusOutcome {
+    Applied,
+    NotFound,
+    /// A milestone split into tasks is done when its tasks are (`has_tasks`).
+    Refused(&'static str),
+}
+
+/// Write a status (and `completed_at`; finishing the Delivery milestone also stamps the project
+/// as delivered). Early finishing needs no approval, so no date rule applies here.
+pub(crate) async fn write_status(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    status: WorkStatus,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let done = status == WorkStatus::Done;
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "update app.milestones set status = $2, completed_at = case when $3 then $4 end \
+         where id = $1 returning project_id, kind",
+    )
+    .bind(id.as_uuid())
+    .bind(status.as_str())
+    .bind(done)
+    .bind(now)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((project, kind)) = row else {
+        return Ok(false);
+    };
+    if kind == MilestoneKind::Delivery.as_str() {
+        sqlx::query(
+            "update app.projects set delivered_at = case when $2 then coalesce(delivered_at, $3) end, \
+                    updated_at = $3 where id = $1",
+        )
+        .bind(project)
+        .bind(done)
+        .bind(now)
+        .execute(conn)
+        .await?;
+    }
+    Ok(true)
+}
+
+pub async fn set_status(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    status: WorkStatus,
+    now: DateTime<Utc>,
+) -> Result<StatusOutcome, sqlx::Error> {
+    let Some(found) = get(conn, id).await? else {
+        return Ok(StatusOutcome::NotFound);
+    };
+    let tasks: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if tasks > 0 {
+        return Ok(StatusOutcome::Refused("has_tasks"));
+    }
+    let _ = found;
+    write_status(conn, id, status, now).await?;
+    Ok(StatusOutcome::Applied)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssignOutcome {
+    Applied,
+    NotFound,
+    /// Someone named is not an active studio user (`invalid_assignee`).
+    Refused(&'static str),
+}
+
+/// Whether every id is an active studio user.
+pub(crate) async fn all_active_studio_users(
+    conn: &mut PgConnection,
+    users: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    if users.is_empty() {
+        return Ok(true);
+    }
+    let found: i64 = sqlx::query_scalar(
+        "select count(distinct id) from app.users \
+         where id = any($1) and side = 'studio' and status <> 'deactivated'",
+    )
+    .bind(users)
+    .fetch_one(conn)
+    .await?;
+    let mut distinct = users.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    Ok(usize::try_from(found).unwrap_or(0) == distinct.len())
+}
+
+/// Make `user` an active studio member of the project (what gives an Assigned-scope person
+/// access). An existing client membership is never touched: only studio users get here.
+pub(crate) async fn ensure_member(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.project_members as pm (project_id, user_id, studio_id, role_id, status) \
+         values ($1, $2, app.current_studio_id(), null, 'active') \
+         on conflict (project_id, user_id) do update set status = 'active' \
+         where pm.status <> 'active' and pm.role_id is null",
+    )
+    .bind(project.as_uuid())
+    .bind(user)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Replace the milestone's assigned artists. Each becomes a project member.
+pub async fn set_assignees(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    users: &[UserId],
+) -> Result<AssignOutcome, sqlx::Error> {
+    let Some(found) = get(conn, id).await? else {
+        return Ok(AssignOutcome::NotFound);
+    };
+    let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
+    if !all_active_studio_users(conn, &ids).await? {
+        return Ok(AssignOutcome::Refused("invalid_assignee"));
+    }
+    sqlx::query("delete from app.milestone_assignees where milestone_id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    for user in &ids {
+        sqlx::query(
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             values ($1, $2, app.current_studio_id(), $3) on conflict do nothing",
+        )
+        .bind(id.as_uuid())
+        .bind(user)
+        .bind(found.project_id.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+        ensure_member(conn, found.project_id, *user).await?;
+    }
+    Ok(AssignOutcome::Applied)
+}
+
+/// `(milestone, user, display name)` for every assignee of the project's milestones.
+pub async fn list_assignees(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<(MilestoneId, UserId, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select a.milestone_id, a.user_id, u.display_name \
+         from app.milestone_assignees a join app.users u on u.id = a.user_id \
+         where a.project_id = $1 order by u.display_name, u.id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(m, u, n)| (MilestoneId(m), UserId(u), n))
+        .collect())
+}

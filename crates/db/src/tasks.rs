@@ -1,0 +1,240 @@
+//! Tasks: the optional split of a milestone. Studio-only (clients never receive them).
+//! A task's dates lie inside its milestone's planned dates; a split milestone is done when all
+//! its tasks are.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
+use domain::planning::{WorkStatus, check_task_window};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::milestones::{all_active_studio_users, ensure_member, get as get_milestone, write_status};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRow {
+    pub id: TaskId,
+    pub milestone_id: MilestoneId,
+    pub position: i32,
+    pub name: String,
+    pub status: WorkStatus,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+    pub assignee_user_id: Option<UserId>,
+}
+
+type Raw = (Uuid, Uuid, i32, String, String, NaiveDate, NaiveDate, Option<Uuid>);
+
+const SELECT: &str = "select id, milestone_id, position, name, status, planned_start, planned_end, \
+     assignee_user_id from app.tasks";
+
+fn convert(raw: Raw) -> Option<TaskRow> {
+    let (id, milestone, position, name, status, planned_start, planned_end, assignee) = raw;
+    Some(TaskRow {
+        id: TaskId(id),
+        milestone_id: MilestoneId(milestone),
+        position,
+        name,
+        status: WorkStatus::parse(&status)?,
+        planned_start,
+        planned_end,
+        assignee_user_id: assignee.map(UserId),
+    })
+}
+
+pub async fn list(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<Vec<TaskRow>, sqlx::Error> {
+    let rows: Vec<Raw> = sqlx::query_as(&format!("{SELECT} where milestone_id = $1 order by position"))
+        .bind(milestone.as_uuid())
+        .fetch_all(conn)
+        .await?;
+    Ok(rows.into_iter().filter_map(convert).collect())
+}
+
+pub async fn list_for_project(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<TaskRow>, sqlx::Error> {
+    let rows: Vec<Raw> = sqlx::query_as(&format!(
+        "{SELECT} where project_id = $1 order by milestone_id, position"
+    ))
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().filter_map(convert).collect())
+}
+
+pub async fn get(conn: &mut PgConnection, id: TaskId) -> Result<Option<TaskRow>, sqlx::Error> {
+    let row: Option<Raw> = sqlx::query_as(&format!("{SELECT} where id = $1"))
+        .bind(id.as_uuid())
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.and_then(convert))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskOutcome {
+    Created(TaskId),
+    Applied,
+    NotFound,
+    /// `bad_dates`, `task_outside_milestone` or `invalid_assignee`.
+    Refused(&'static str),
+}
+
+/// Re-derive the milestone's status from its tasks: all done is Done, any progress is
+/// InProgress, otherwise NotStarted. A milestone without tasks is left as it is.
+async fn recompute_milestone(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let (total, done, started): (i64, i64, i64) = sqlx::query_as(
+        "select count(*), count(*) filter (where status = 'done'), \
+                count(*) filter (where status <> 'not_started') \
+         from app.tasks where milestone_id = $1",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if total == 0 {
+        return Ok(());
+    }
+    let status = if done == total {
+        WorkStatus::Done
+    } else if started > 0 {
+        WorkStatus::InProgress
+    } else {
+        WorkStatus::NotStarted
+    };
+    write_status(conn, milestone, status, now).await?;
+    Ok(())
+}
+
+pub async fn create(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    name: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+    assignee: Option<UserId>,
+    now: DateTime<Utc>,
+) -> Result<TaskOutcome, sqlx::Error> {
+    let Some(parent) = get_milestone(conn, milestone).await? else {
+        return Ok(TaskOutcome::NotFound);
+    };
+    if let Err(code) = check_task_window(&parent.facts(), start, end) {
+        return Ok(TaskOutcome::Refused(code));
+    }
+    if let Some(user) = assignee
+        && !all_active_studio_users(conn, &[user.as_uuid()]).await?
+    {
+        return Ok(TaskOutcome::Refused("invalid_assignee"));
+    }
+    let id = TaskId::new();
+    sqlx::query(
+        "insert into app.tasks (id, studio_id, milestone_id, project_id, position, name, planned_start, \
+                                planned_end, assignee_user_id) \
+         select $1, app.current_studio_id(), $2, $3, coalesce(max(position) + 1, 0), $4, $5, $6, $7 \
+         from app.tasks where milestone_id = $2",
+    )
+    .bind(id.as_uuid())
+    .bind(milestone.as_uuid())
+    .bind(parent.project_id.as_uuid())
+    .bind(name)
+    .bind(start)
+    .bind(end)
+    .bind(assignee.map(|u| u.as_uuid()))
+    .execute(&mut *conn)
+    .await?;
+    if let Some(user) = assignee {
+        ensure_member(conn, parent.project_id, user.as_uuid()).await?;
+    }
+    recompute_milestone(conn, milestone, now).await?;
+    Ok(TaskOutcome::Created(id))
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TaskPatch<'a> {
+    pub name: Option<&'a str>,
+    pub planned_start: Option<NaiveDate>,
+    pub planned_end: Option<NaiveDate>,
+    /// `Some(None)` unassigns.
+    pub assignee: Option<Option<UserId>>,
+}
+
+pub async fn update(
+    conn: &mut PgConnection,
+    id: TaskId,
+    patch: &TaskPatch<'_>,
+) -> Result<TaskOutcome, sqlx::Error> {
+    let Some(task) = get(conn, id).await? else {
+        return Ok(TaskOutcome::NotFound);
+    };
+    let Some(parent) = get_milestone(conn, task.milestone_id).await? else {
+        return Ok(TaskOutcome::NotFound);
+    };
+    let start = patch.planned_start.unwrap_or(task.planned_start);
+    let end = patch.planned_end.unwrap_or(task.planned_end);
+    if let Err(code) = check_task_window(&parent.facts(), start, end) {
+        return Ok(TaskOutcome::Refused(code));
+    }
+    let assignee = match patch.assignee {
+        Some(value) => value,
+        None => task.assignee_user_id,
+    };
+    if let Some(user) = patch.assignee.flatten()
+        && !all_active_studio_users(conn, &[user.as_uuid()]).await?
+    {
+        return Ok(TaskOutcome::Refused("invalid_assignee"));
+    }
+    sqlx::query(
+        "update app.tasks set name = $2, planned_start = $3, planned_end = $4, assignee_user_id = $5 \
+         where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(patch.name.unwrap_or(&task.name))
+    .bind(start)
+    .bind(end)
+    .bind(assignee.map(|u| u.as_uuid()))
+    .execute(&mut *conn)
+    .await?;
+    if let Some(user) = patch.assignee.flatten() {
+        ensure_member(conn, parent.project_id, user.as_uuid()).await?;
+    }
+    Ok(TaskOutcome::Applied)
+}
+
+pub async fn delete(
+    conn: &mut PgConnection,
+    id: TaskId,
+    now: DateTime<Utc>,
+) -> Result<TaskOutcome, sqlx::Error> {
+    let Some(task) = get(conn, id).await? else {
+        return Ok(TaskOutcome::NotFound);
+    };
+    sqlx::query("delete from app.tasks where id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    recompute_milestone(conn, task.milestone_id, now).await?;
+    Ok(TaskOutcome::Applied)
+}
+
+pub async fn set_status(
+    conn: &mut PgConnection,
+    id: TaskId,
+    status: WorkStatus,
+    now: DateTime<Utc>,
+) -> Result<TaskOutcome, sqlx::Error> {
+    let Some(task) = get(conn, id).await? else {
+        return Ok(TaskOutcome::NotFound);
+    };
+    sqlx::query("update app.tasks set status = $2 where id = $1")
+        .bind(id.as_uuid())
+        .bind(status.as_str())
+        .execute(&mut *conn)
+        .await?;
+    recompute_milestone(conn, task.milestone_id, now).await?;
+    Ok(TaskOutcome::Applied)
+}
