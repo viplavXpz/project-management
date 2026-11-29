@@ -125,6 +125,22 @@ fn outcome(out: TaskOutcome) -> Result<Option<TaskId>, ApiError> {
     }
 }
 
+/// A newly named assignee must be someone work can go to today: not deactivated, and not a
+/// freelancer whose access ended (review P-3 v2). `invalid_assignee` otherwise.
+async fn check_new_assignee(
+    c: &mut PgConnection,
+    user: Option<Uuid>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), ApiError> {
+    let Some(user) = user else { return Ok(()) };
+    let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+    if db::project_people::all_assignable(c, &[user], today).await? {
+        Ok(())
+    } else {
+        Err(ApiError::Unprocessable("invalid_assignee"))
+    }
+}
+
 /// A task of the milestone in the path (which belongs to the project in the path).
 async fn owned_task(
     c: &mut PgConnection,
@@ -196,6 +212,7 @@ async fn create(
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, milestone).await?;
+        check_new_assignee(c, body.assignee_user_id, now).await?;
         let created = outcome(
             db::tasks::create(
                 c,
@@ -253,7 +270,11 @@ async fn update(
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        owned_task(c, project, milestone, task).await?;
+        let before = owned_task(c, project, milestone, task).await?.assignee_user_id;
+        let new_assignee = body.assignee_user_id.flatten();
+        if new_assignee.map(UserId) != before {
+            check_new_assignee(c, new_assignee, now).await?;
+        }
         let patch = TaskPatch {
             name: name.as_deref(),
             planned_start: body.planned_start,
@@ -261,6 +282,12 @@ async fn update(
             assignee: body.assignee_user_id.map(|a| a.map(UserId)),
         };
         outcome(db::tasks::update(c, task, &patch).await?)?;
+        if let Some(old) = before
+            && body.assignee_user_id.is_some()
+            && new_assignee != Some(old.as_uuid())
+        {
+            db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
+        }
         record(c, audit(&p, "task.updated", task.as_uuid(), project, now)).await?;
         Ok::<_, ApiError>(())
     })
@@ -285,8 +312,11 @@ async fn remove(
     let task: TaskId = parse_id(&raw_task)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        owned_task(c, project, milestone, task).await?;
+        let before = owned_task(c, project, milestone, task).await?.assignee_user_id;
         outcome(db::tasks::delete(c, task, now).await?)?;
+        if let Some(old) = before {
+            db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
+        }
         record(c, audit(&p, "task.deleted", task.as_uuid(), project, now)).await?;
         Ok::<_, ApiError>(())
     })

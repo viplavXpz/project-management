@@ -11,6 +11,7 @@ mod invitations;
 mod isolation;
 mod openapi;
 mod otp_sign_in;
+mod people_access;
 mod plan_confirm;
 mod plan_flow;
 mod planning_setup;

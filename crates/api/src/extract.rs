@@ -14,7 +14,8 @@ use domain::principal::Principal;
 
 use crate::{AppState, cookies, error::ApiError, preview_guard::SessionCtx};
 
-/// Delete a preview session whose Admin lost the right to preview (best effort).
+/// Delete the request's session (best effort): a preview whose Admin lost the right to
+/// preview, or a session whose person can no longer get in.
 async fn end_preview(
     state: &AppState,
     headers: &axum::http::HeaderMap,
@@ -76,9 +77,13 @@ impl FromRequestParts<AppState> for Authed {
         };
 
         let subject = session.preview_target.unwrap_or(session.user_id);
-        let mut principal = principal_of(state, subject)
-            .await?
-            .ok_or(ApiError::SignedOut)?;
+        let Some(mut principal) = principal_of(state, subject).await? else {
+            // The person can no longer get in (deactivated, or a freelancer whose access
+            // ended): the session ends here, so a later change (a new end date) does not bring
+            // the old session back (review S-12).
+            end_preview(state, &parts.headers, token_hash).await;
+            return Err(ApiError::SignedOut);
+        };
         if principal.studio_id != session.studio_id {
             return Err(ApiError::SignedOut);
         }

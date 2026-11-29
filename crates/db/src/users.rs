@@ -222,6 +222,9 @@ pub async fn deactivate(
     }
     crate::sessions::revoke_for_user(&mut *conn, user).await?;
     if newly.is_some() {
+        remove_assignments(conn, user, now).await?;
+    }
+    if newly.is_some() {
         sqlx::query(
             "update app.users set status = 'deactivated', deactivated_at = $2              where id = $1 and status <> 'deactivated'",
         )
@@ -231,6 +234,44 @@ pub async fn deactivate(
         .await?;
     }
     Ok(newly.is_some())
+}
+
+/// A deactivated person keeps no work (review F-11): their milestone and task assignments are
+/// removed, so no screen keeps a hidden id that every later save would refuse. Audited as
+/// `user.assignments_removed` (by the context user) when there was anything to remove.
+async fn remove_assignments(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let milestones: Vec<Uuid> = sqlx::query_scalar(
+        "delete from app.milestone_assignees where user_id = $1 returning milestone_id",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let tasks: Vec<Uuid> = sqlx::query_scalar(
+        "update app.tasks set assignee_user_id = null where assignee_user_id = $1 returning id",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    if milestones.is_empty() && tasks.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "insert into app.audit_events \
+         (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+         select app.current_studio_id(), app.current_user_id(), 'user.assignments_removed', 'user', $1, \
+                jsonb_build_object('milestones', $2::uuid[], 'tasks', $3::uuid[]), $4",
+    )
+    .bind(user.as_uuid())
+    .bind(&milestones)
+    .bind(&tasks)
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -347,6 +388,16 @@ pub async fn ever_active(conn: &mut sqlx::PgConnection, id: UserId) -> Result<bo
     .bind(id.as_uuid())
     .fetch_one(conn)
     .await
+}
+
+/// Delete an invitee who never got in (status `invited`, never signed in, no accepted
+/// invitation), with their invitations, memberships and assignments. Through
+/// `app.admin_delete_invitee` (studio contexts only). Returns whether it deleted.
+pub async fn delete_invitee(conn: &mut sqlx::PgConnection, user: UserId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.admin_delete_invitee($1)")
+        .bind(user.as_uuid())
+        .fetch_one(conn)
+        .await
 }
 
 /// Give a studio user another studio role. Returns whether a membership was updated.

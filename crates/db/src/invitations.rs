@@ -409,10 +409,35 @@ pub struct ProjectInvite<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectOutcome {
     Created(Issued),
-    /// Nothing was written: the identifier already belongs to someone the inviter must not
-    /// learn about (a studio user, another company's client, a deactivated user, or an
-    /// existing active member of this project). The caller answers exactly as for `Created`.
-    Concealed,
+    /// Nothing was written. A client-side inviter must not learn why, so the caller answers
+    /// them exactly as for `Created` (R21a); a studio inviter is told the reason (review S-8).
+    Concealed(Concealed),
+}
+
+/// Why a project invitation wrote nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Concealed {
+    /// The identifier belongs to a studio user.
+    IsStaff,
+    /// The identifier belongs to a client user of another company.
+    OtherCompany,
+    /// The identifier belongs to a deactivated user.
+    Deactivated,
+    /// The person is already an active member of this project.
+    AlreadyMember,
+    /// The studio took the person off this project; only the studio may bring them back
+    /// (review S-9).
+    Removed,
+    /// A concurrent request created the pending invitation first (it sends the message).
+    LostRace,
+}
+
+/// Who is inviting: the studio may bring back someone it took off the project, a client-side
+/// inviter may not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviterSide {
+    Studio,
+    Client,
 }
 
 /// The company that owns `project`, if the project is visible to the connection's user.
@@ -432,23 +457,29 @@ pub async fn project_company(
 ///
 /// A new identifier gets a new client user of the project's company. An existing active or
 /// invited client user of the SAME company gets (or keeps) an `invited` membership of this
-/// project and a fresh invitation (any live one for this project is superseded). Anything else
-/// is [`ProjectOutcome::Concealed`] so the inviter learns nothing about other users.
+/// project and a fresh invitation (any live one for this project is superseded); a person the
+/// studio took off the project comes back only when the studio invites them. Anything else is
+/// [`ProjectOutcome::Concealed`] with the reason, and writes nothing.
 pub async fn create_project(
     conn: &mut PgConnection,
     actor: Actor,
+    inviter: InviterSide,
     project: ProjectId,
     company: ClientCompanyId,
     inv: &ProjectInvite<'_>,
     now: DateTime<Utc>,
 ) -> Result<ProjectOutcome, sqlx::Error> {
+    use ProjectOutcome::Concealed as Hidden;
     let identifier = identifier_text(inv.identifier);
     let resolved = resolve_user(conn, "client", inv.display_name, inv.identifier).await?;
     let user = match resolved {
-        None => return Ok(ProjectOutcome::Concealed),
+        None => return Ok(Hidden(Concealed::LostRace)),
         Some(Resolved::Existing(id, side, status)) => {
-            if side != "client" || status == "deactivated" {
-                return Ok(ProjectOutcome::Concealed);
+            if side != "client" {
+                return Ok(Hidden(Concealed::IsStaff));
+            }
+            if status == "deactivated" {
+                return Ok(Hidden(Concealed::Deactivated));
             }
             let same_company = sqlx::query_scalar::<_, bool>(
                 "select exists (select 1 from app.client_users \
@@ -459,12 +490,27 @@ pub async fn create_project(
             .fetch_one(&mut *conn)
             .await?;
             if !same_company {
-                return Ok(ProjectOutcome::Concealed);
+                return Ok(Hidden(Concealed::OtherCompany));
             }
-            // Upsert: an `invited`/`removed` membership becomes `invited` with this role; an
-            // active member is left alone and the request is concealed.
+            let member: Option<String> = sqlx::query_scalar(
+                "select status from app.project_members where project_id = $1 and user_id = $2 \
+                 for update",
+            )
+            .bind(project.as_uuid())
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+            match member.as_deref() {
+                Some("active") => return Ok(Hidden(Concealed::AlreadyMember)),
+                Some("removed") if inviter == InviterSide::Client => {
+                    return Ok(Hidden(Concealed::Removed));
+                }
+                _ => {}
+            }
+            // Upsert: an `invited` (or, for the studio, `removed`) membership becomes `invited`
+            // with this role; an active member is left alone.
             if !insert_member(conn, project, id, inv.role_id).await? {
-                return Ok(ProjectOutcome::Concealed);
+                return Ok(Hidden(Concealed::AlreadyMember));
             }
             if let Some((pending, _)) = pending_for(conn, id, Some(project.as_uuid())).await? {
                 supersede(conn, pending, now).await?;
@@ -500,8 +546,7 @@ pub async fn create_project(
     )
     .await?
     else {
-        // A concurrent request created the pending invitation first; it sends the message.
-        return Ok(ProjectOutcome::Concealed);
+        return Ok(Hidden(Concealed::LostRace));
     };
     record(
         conn,

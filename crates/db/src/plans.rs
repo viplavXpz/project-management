@@ -86,18 +86,14 @@ fn audit(
     }
 }
 
-async fn has_client_lead(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "select exists ( \
-            select 1 from app.project_members pm \
-            join app.role_capabilities rc on rc.role_id = pm.role_id and rc.studio_id = pm.studio_id \
-            join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
-            where pm.project_id = $1 and pm.role_id is not null and pm.status in ('invited', 'active') \
-              and rc.cap_key = 'plan.confirm' and u.status <> 'deactivated')",
-    )
-    .bind(project.as_uuid())
-    .fetch_one(conn)
-    .await
+/// Someone at the client can confirm: one rule for the send check and the People screen
+/// (review P-4 v2: expired or withdrawn invitations do not count).
+async fn has_client_lead(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    crate::project_people::has_confirmer(conn, project, now).await
 }
 
 /// Send the plan to the client. An earlier sent (unconfirmed) snapshot is superseded.
@@ -118,7 +114,7 @@ pub async fn send(
     if let Err(code) = check_plan_ready(&facts) {
         return Ok(SendOutcome::Refused(code));
     }
-    if !has_client_lead(conn, project).await? {
+    if !has_client_lead(conn, project, now).await? {
         return Ok(SendOutcome::Refused("no_client_lead"));
     }
     let content: Vec<PlanContentMilestone> = rows

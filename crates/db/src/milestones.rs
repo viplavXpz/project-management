@@ -564,23 +564,42 @@ pub(crate) async fn ensure_member(
     Ok(())
 }
 
-/// Replace the milestone's assigned artists. Each becomes a project member.
+/// Replace the milestone's assigned artists. Each becomes a project member; someone taken off
+/// who has no other assignment on the project loses their membership
+/// ([`crate::project_people::release_if_unassigned`], review P-4).
+///
+/// Only people being added are checked (`today` is the studio-local date): someone already
+/// assigned stays valid in the list even if their freelancer access has since ended, so the
+/// rest of the milestone can still be edited (review F-11).
 pub async fn set_assignees(
     conn: &mut PgConnection,
     id: MilestoneId,
     users: &[UserId],
+    today: NaiveDate,
+    by: UserId,
+    now: DateTime<Utc>,
 ) -> Result<AssignOutcome, sqlx::Error> {
     let Some(found) = get(conn, id).await? else {
         return Ok(AssignOutcome::NotFound);
     };
     let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
-    if !all_active_studio_users(conn, &ids).await? {
+    let current: Vec<Uuid> =
+        sqlx::query_scalar("select user_id from app.milestone_assignees where milestone_id = $1")
+            .bind(id.as_uuid())
+            .fetch_all(&mut *conn)
+            .await?;
+    let added: Vec<Uuid> = ids.iter().copied().filter(|u| !current.contains(u)).collect();
+    if !crate::project_people::all_assignable(conn, &added, today).await? {
         return Ok(AssignOutcome::Refused("invalid_assignee"));
     }
     sqlx::query("delete from app.milestone_assignees where milestone_id = $1")
         .bind(id.as_uuid())
         .execute(&mut *conn)
         .await?;
+    for gone in current.iter().filter(|u| !ids.contains(u)) {
+        crate::project_people::release_if_unassigned(conn, found.project_id, UserId(*gone), by, now)
+            .await?;
+    }
     for user in &ids {
         sqlx::query(
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \

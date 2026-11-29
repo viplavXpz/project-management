@@ -480,7 +480,7 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
         .unwrap();
     assert!(seen.is_empty());
     let out = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.artist]).await
+        db::milestones::set_assignees(c, w.review, &[w.artist], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();
@@ -493,9 +493,10 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(names, vec![(w.review, w.artist, "Arjun".to_string())]);
-    // Replacing the list empties it; membership stays.
+    // Replacing the list empties it; with their last assignment gone, the artist's access to
+    // the project goes too (review P-4).
     with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[]).await
+        db::milestones::set_assignees(c, w.review, &[], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();
@@ -506,10 +507,10 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
     let still = with_user(&w.db.app, w.artist, async |c| db::projects::list_studio(c).await)
         .await
         .unwrap();
-    assert_eq!(still.len(), 1);
+    assert!(still.is_empty(), "membership released with the last assignment");
     // Clients and unknown people are not valid assignees.
     let bad = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.riya]).await
+        db::milestones::set_assignees(c, w.review, &[w.riya], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();
