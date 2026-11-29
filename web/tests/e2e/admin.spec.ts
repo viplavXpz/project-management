@@ -86,6 +86,8 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await expect(page.getByRole('link', { name: 'Beta' })).toHaveCount(0);
 	await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Admin')).toHaveCount(0);
 
+	// The preview start reloads the page: wait until it is interactive before clicking.
+	await page.locator('html[data-hydrated]').waitFor();
 	await banner.getByRole('button', { name: 'Exit preview' }).click();
 	await expect(page.getByTestId('preview-banner')).toHaveCount(0);
 	await open(page, '/admin/people');

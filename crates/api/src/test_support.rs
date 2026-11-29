@@ -19,7 +19,9 @@ use axum::{
 use db::roles::seed_builtin_roles;
 use db::sessions::NewSession;
 use db::testing::{MemberStatus, StudioFixture};
+use chrono::NaiveDate;
 use domain::ids::{StudioId, UserId};
+use domain::planning::MilestoneKind;
 use providers::CaptureEmail;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -105,6 +107,8 @@ async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     drop(conn);
 
     let asha = studio.staff("Asha", "asha@xperie.nz", roles.admin).await?;
+    let lena = studio.staff("Lena", "lena@xperie.nz", roles.lead).await?;
+    let arjun = studio.staff("Arjun", "arjun@xperie.nz", roles.artist).await?;
     let company = studio.client_company("Kestrel Films").await?;
     let riya = studio.client(company, "Riya", "riya@kestrel.com").await?;
     let p1 = studio.project(company, "KES-1", "Alpha").await?;
@@ -112,9 +116,49 @@ async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     studio
         .member(p1, riya, Some(roles.client_lead), MemberStatus::Active)
         .await?;
+    // Alpha has a plan to send (dates far in the future, so health never depends on today).
+    let date = |m: u32, d: u32| NaiveDate::from_ymd_opt(2030, m, d).unwrap_or_default();
+    studio
+        .milestone(p1, 0, "Modelling", MilestoneKind::Internal, date(3, 1), date(3, 8))
+        .await?;
+    studio
+        .milestone(p1, 1, "Layout review", MilestoneKind::Review, date(3, 9), date(3, 14))
+        .await?;
+    studio
+        .milestone(p1, 2, "Final delivery", MilestoneKind::Delivery, date(3, 15), date(3, 20))
+        .await?;
+    studio.assign(p1, arjun).await?;
+    // A template to start new projects from.
+    let template: Uuid = sqlx::query_scalar(
+        "insert into app.milestone_templates (studio_id, name) values ($1, '3D product video') returning id",
+    )
+    .bind(studio.id.as_uuid())
+    .fetch_one(&admin)
+    .await?;
+    for (position, name, kind) in [
+        (0_i32, "Layout review", "review"),
+        (1, "Lighting", "internal"),
+        (2, "Final delivery", "delivery"),
+    ] {
+        sqlx::query(
+            "insert into app.template_milestones (template_id, studio_id, position, name, kind) \
+             values ($1, $2, $3, $4, $5)",
+        )
+        .bind(template)
+        .bind(studio.id.as_uuid())
+        .bind(position)
+        .bind(name)
+        .bind(kind)
+        .execute(&admin)
+        .await?;
+    }
     Ok(Json(json!({
         "admin_user_id": asha,
         "admin_email": "asha@xperie.nz",
+        "lead_user_id": lena,
+        "lead_email": "lena@xperie.nz",
+        "artist_user_id": arjun,
+        "artist_email": "arjun@xperie.nz",
         "client_user_id": riya,
         "client_email": "riya@kestrel.com",
         "project_visible": p1,

@@ -1,16 +1,60 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
+import { istToday, istWeek } from '$lib/format';
 import type { components } from '$lib/api/schema';
 import type { PageServerLoad } from './$types';
 
 type Studio = components['schemas']['ProjectSummaryStudio'];
 type Client = components['schemas']['ProjectSummaryClient'];
+type Counters = components['schemas']['Counters'];
 
-/** Placeholder home: the projects this person may see (real homes come in later plans). */
-export const load: PageServerLoad = async ({ fetch, request }) => {
-	const res = await api(fetch, '/api/projects', { cookie: request.headers.get('cookie') });
+export type Filter = 'waiting' | 'at_risk' | 'late' | 'due_week';
+const FILTERS: Filter[] = ['waiting', 'at_risk', 'late', 'due_week'];
+
+/** The projects this person may see: the studio's projects home, or a client's project cards. */
+export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
+	const cookie = request.headers.get('cookie');
+	const res = await api(fetch, '/api/projects', { cookie });
 	if (res.status === 401) redirect(303, '/sign-in');
 	if (!res.ok) error(500, 'Could not load projects');
-	const projects = (await res.json()) as Studio[] | Client[];
-	return { projects: projects as Array<Client & Partial<Studio>> };
+	const projects = (await res.json()) as Array<Studio | Client>;
+
+	if (locals.me?.side !== 'studio') {
+		return { side: 'client' as const, clientProjects: projects as Client[] };
+	}
+
+	const countersRes = await api(fetch, '/api/projects/counters', { cookie });
+	if (!countersRes.ok) error(500, 'Could not load projects');
+	const counters = (await countersRes.json()) as Counters;
+
+	const view = url.searchParams.get('view') === 'board' ? ('board' as const) : ('list' as const);
+	const asked = url.searchParams.get('filter') as Filter | null;
+	const filter = asked && FILTERS.includes(asked) ? asked : null;
+
+	const today = istToday();
+	const { monday, sunday } = istWeek(today);
+	const all = projects as Studio[];
+	const visible = all.filter((p) => {
+		if (!filter) return true;
+		if (p.stage === 'delivered') return false;
+		switch (filter) {
+			case 'waiting':
+				return p.turn === 'client';
+			case 'at_risk':
+				return p.health === 'at_risk';
+			case 'late':
+				return p.health === 'late';
+			case 'due_week':
+				return !!p.delivery_date && p.delivery_date >= monday && p.delivery_date <= sunday;
+		}
+	});
+	return {
+		side: 'studio' as const,
+		projects: visible,
+		total: all.length,
+		counters,
+		view,
+		filter,
+		canCreate: locals.me.studio_caps.includes('project.create')
+	};
 };
