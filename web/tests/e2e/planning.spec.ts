@@ -127,6 +127,15 @@ async function clientConfirms(playwright: Playwright, projectId: string, email: 
 	await ctx.dispose();
 }
 
+/** Send the plan through its confirmation, which lists the dates the client will be asked to confirm. */
+async function sendPlan(page: Page) {
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Send the plan to the client?');
+	await dialog.getByRole('button', { name: 'Send plan' }).click();
+	await expect(dialog).toBeHidden();
+}
+
 test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
@@ -150,7 +159,15 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Arjun')).toBeChecked();
 	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Arjun')).not.toBeChecked();
 
+	// The confirmation lists the client-facing dates only, never internal work.
 	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Send the plan to the client?');
+	await expect(dialog).toContainText('Layout review:');
+	await expect(dialog).not.toContainText('Modelling');
+	await expect(dialog).not.toContainText('Rigging');
+	await dialog.getByRole('button', { name: 'Send plan' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Plan ready for the client to confirm' })).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await expect(page.getByTestId('plan-status')).toContainText('waiting for the client');
 });
@@ -158,7 +175,7 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 test('an agreed date is locked after the client confirms', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await clientConfirms(playwright, seed.project_visible, seed.client_email);
 
@@ -175,7 +192,7 @@ test('an agreed date is locked after the client confirms', async ({ page, playwr
 test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
 	const review = page.getByRole('article', { name: 'Layout review' });
@@ -188,7 +205,7 @@ test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 test('lead raises a date-change request', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await clientConfirms(playwright, seed.project_visible, seed.client_email);
 
@@ -416,7 +433,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(page.getByLabel('New milestone kind')).not.toContainText('Final delivery');
 
 	// Sending without a client lead explains what is missing, right by the button.
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByRole('region', { name: 'Plan' }).getByRole('alert')).toContainText('Invite a client lead');
 
 	// Invite one from the project page.
@@ -429,7 +446,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
 	await expect(people.getByTestId('project-person')).toContainText('Invited');
 
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 
