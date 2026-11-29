@@ -1,0 +1,1142 @@
+//! Versions: a set of files (one item per slot) on one milestone (D7). Review versions start
+//! internal and are shared with the client by a Lead; final versions hold the masters and are
+//! released (D8). History survives (D21): a version that was ever shared or released is never
+//! deleted, and deletes are soft.
+//!
+//! Every write takes the project lock first ([`lock_media_project`], `FOR NO KEY UPDATE`), then
+//! the version row (`FOR UPDATE`), and writes its audit entry with before/after values in the
+//! same transaction. Rules come from `domain::media` (`can_share`, `can_edit_items`, ...);
+//! capabilities are the caller's (`domain::can`).
+//!
+//! Numbering (Concurrency rule 3): `number` is per milestone over every version, soft-deleted
+//! ones included; `client_number` is assigned once, at the first share or the release, and is
+//! sequential among the milestone's client-visible versions. Clients read through
+//! [`list_client`] / [`get_client`], which never select `number`, the creator or file names.
+
+use chrono::{DateTime, Utc};
+use domain::ids::{
+    FileId, MilestoneId, ProjectId, SlotId, StudioId, UserId, VersionId, VersionItemId,
+};
+use domain::media::{
+    VersionFacts, VersionKind, WatermarkMode, can_delete, can_edit_items, can_release, can_share,
+    can_unshare,
+};
+use domain::planning::MilestoneKind;
+use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
+use sqlx::{Connection, PgConnection, Row};
+use uuid::Uuid;
+
+use crate::audit::{AuditEntry, record};
+use crate::files::{
+    FILE_CLIENT_COLS, FILE_COLS, FileClientSummary, FileSummary, client_summary_from, summary_from,
+};
+
+/// The result of a media write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome<T> {
+    Done(T),
+    /// A rule refused it; the text is the API error code. Nothing was written.
+    Refused(&'static str),
+    /// The caller cannot see the target (uniform 404).
+    NotFound,
+}
+
+/// The project row as a media write needs it, locked `FOR NO KEY UPDATE`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LockedProject {
+    pub studio: StudioId,
+    pub archived: bool,
+    pub watermark_enabled: bool,
+}
+
+/// Lock the project row (the first lock of every media write, Concurrency rules 1 and 2) and
+/// read what media writes need; `None` when the caller cannot see the project.
+///
+/// A row lock needs the row to pass the `projects` UPDATE policy too, which admits a client
+/// only inside the transaction-local change window. Client writes (brief uploads and deletes)
+/// open the window just for the locking select; nothing else is written meanwhile.
+pub(crate) async fn lock_media_project(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<LockedProject>, sqlx::Error> {
+    let side: Option<String> = sqlx::query_scalar("select app.current_side()")
+        .fetch_one(&mut *conn)
+        .await?;
+    if side.as_deref() == Some("client") {
+        crate::milestones::allowing_agreed_change(conn, async |c| lock_row(c, project).await).await
+    } else {
+        lock_row(conn, project).await
+    }
+}
+
+async fn lock_row(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<LockedProject>, sqlx::Error> {
+    let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
+        "select studio_id, archived_at is not null, watermark_enabled from app.projects \
+         where id = $1 for no key update",
+    )
+    .bind(project.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(
+        row.map(|(studio, archived, watermark_enabled)| LockedProject {
+            studio: StudioId(studio),
+            archived,
+            watermark_enabled,
+        }),
+    )
+}
+
+pub(crate) fn audit_entry(
+    by: UserId,
+    action: &'static str,
+    target_type: &'static str,
+    target: Uuid,
+    data: Value,
+    at: DateTime<Utc>,
+) -> AuditEntry {
+    AuditEntry {
+        actor: Some(by),
+        preview_of: None,
+        action,
+        target_type,
+        target_id: Some(target),
+        data,
+        at,
+    }
+}
+
+pub(crate) fn is_constraint(err: &sqlx::Error, name: &str) -> bool {
+    err.as_database_error().and_then(|e| e.constraint()) == Some(name)
+}
+
+pub(crate) fn sqlstate_is(err: &sqlx::Error, code: &str) -> bool {
+    err.as_database_error().and_then(|e| e.code()).as_deref() == Some(code)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reads
+// ---------------------------------------------------------------------------------------------
+
+/// A version as studio users see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRow {
+    pub id: VersionId,
+    pub milestone_id: MilestoneId,
+    pub kind: VersionKind,
+    pub number: i32,
+    pub client_number: Option<i32>,
+    pub label: Option<String>,
+    pub note: Option<String>,
+    /// `internal | shared`.
+    pub visibility: String,
+    pub ever_shared: bool,
+    pub watermark_mode: WatermarkMode,
+    pub shared_at: Option<DateTime<Utc>>,
+    pub released_at: Option<DateTime<Utc>>,
+    pub created_by: UserId,
+    pub created_at: DateTime<Utc>,
+    pub items: Vec<ItemRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRow {
+    pub id: VersionItemId,
+    pub slot_id: SlotId,
+    pub slot_name: String,
+    pub position: i32,
+    pub file: FileSummary,
+    /// The earlier version this item's file was carried over from.
+    pub carried_from: Option<VersionId>,
+}
+
+/// A version as client users see it: shared review versions and released finals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionClientRow {
+    pub id: VersionId,
+    pub milestone_id: MilestoneId,
+    pub kind: VersionKind,
+    pub client_number: i32,
+    pub label: Option<String>,
+    pub shared_at: Option<DateTime<Utc>>,
+    pub released_at: Option<DateTime<Utc>>,
+    pub items: Vec<ItemClientRow>,
+}
+
+/// An item as client users see it: the slot's name, never the file's original name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemClientRow {
+    pub id: VersionItemId,
+    pub slot_id: SlotId,
+    pub slot_name: String,
+    pub position: i32,
+    pub file: FileClientSummary,
+}
+
+/// A soft-deleted version, from the audit trail (studio only): deleted versions are hidden by
+/// row-level security, so their history is read from the `version.deleted` entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletedVersionRow {
+    pub id: VersionId,
+    pub milestone_id: Option<MilestoneId>,
+    pub number: i32,
+    pub label: Option<String>,
+    pub deleted_at: DateTime<Utc>,
+    pub deleted_by: UserId,
+}
+
+const STUDIO_SELECT: &str = "select id, milestone_id, kind, number, client_number, label, note, \
+     visibility, ever_shared, watermark_mode, shared_at, released_at, created_by, created_at \
+     from app.versions";
+
+fn decode<T>(what: &str, found: Option<T>) -> Result<T, sqlx::Error> {
+    found.ok_or_else(|| sqlx::Error::Decode(format!("unknown {what}").into()))
+}
+
+fn version_from(row: &PgRow) -> Result<VersionRow, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    let mode: String = row.try_get("watermark_mode")?;
+    Ok(VersionRow {
+        id: VersionId(row.try_get("id")?),
+        milestone_id: MilestoneId(row.try_get("milestone_id")?),
+        kind: decode("version kind", VersionKind::from_key(&kind))?,
+        number: row.try_get("number")?,
+        client_number: row.try_get("client_number")?,
+        label: row.try_get("label")?,
+        note: row.try_get("note")?,
+        visibility: row.try_get("visibility")?,
+        ever_shared: row.try_get("ever_shared")?,
+        watermark_mode: decode("watermark mode", WatermarkMode::from_key(&mode))?,
+        shared_at: row.try_get("shared_at")?,
+        released_at: row.try_get("released_at")?,
+        created_by: UserId(row.try_get("created_by")?),
+        created_at: row.try_get("created_at")?,
+        items: Vec::new(),
+    })
+}
+
+async fn studio_items(
+    conn: &mut PgConnection,
+    versions: &[Uuid],
+) -> Result<Vec<(Uuid, ItemRow)>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "select vi.id, vi.version_id, vi.slot_id, s.name as slot_name, vi.position, \
+                vi.carried_from_version_id, {FILE_COLS} \
+         from app.version_items vi \
+         join app.slots s on s.id = vi.slot_id \
+         join app.files f on f.id = vi.file_id \
+         where vi.version_id = any($1) order by vi.version_id, vi.position"
+    ))
+    .bind(versions)
+    .fetch_all(conn)
+    .await?;
+    rows.iter()
+        .map(|r| {
+            let carried: Option<Uuid> = r.try_get("carried_from_version_id")?;
+            Ok((
+                r.try_get("version_id")?,
+                ItemRow {
+                    id: VersionItemId(r.try_get("id")?),
+                    slot_id: SlotId(r.try_get("slot_id")?),
+                    slot_name: r.try_get("slot_name")?,
+                    position: r.try_get("position")?,
+                    file: summary_from(r)?,
+                    carried_from: carried.map(VersionId),
+                },
+            ))
+        })
+        .collect()
+}
+
+async fn with_items(
+    conn: &mut PgConnection,
+    mut rows: Vec<VersionRow>,
+) -> Result<Vec<VersionRow>, sqlx::Error> {
+    let ids: Vec<Uuid> = rows.iter().map(|v| v.id.as_uuid()).collect();
+    for (version, item) in studio_items(conn, &ids).await? {
+        if let Some(v) = rows.iter_mut().find(|v| v.id.as_uuid() == version) {
+            v.items.push(item);
+        }
+    }
+    Ok(rows)
+}
+
+/// The project's versions for studio users, by milestone and number. Without
+/// `include_internal` only client-visible ones (shared or released): for people who hold
+/// `version.view_shared` but not `version.view_internal`.
+pub async fn list_studio(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: Option<MilestoneId>,
+    include_internal: bool,
+) -> Result<Vec<VersionRow>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "{STUDIO_SELECT} where project_id = $1 and ($2::uuid is null or milestone_id = $2) \
+         and ($3 or visibility = 'shared' or released_at is not null) \
+         order by milestone_id, number"
+    ))
+    .bind(project.as_uuid())
+    .bind(milestone.map(|m| m.as_uuid()))
+    .bind(include_internal)
+    .fetch_all(&mut *conn)
+    .await?;
+    let rows = rows
+        .iter()
+        .map(version_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    with_items(conn, rows).await
+}
+
+pub async fn get_studio(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "{STUDIO_SELECT} where id = $1 and project_id = $2"
+    ))
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(with_items(conn, vec![version_from(&row)?]).await?.pop())
+}
+
+type AuditRaw = (Option<Uuid>, Value, DateTime<Utc>, Option<Uuid>);
+
+/// Deleted versions of the project, newest first, from the audit trail.
+pub async fn list_deleted_studio(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<DeletedVersionRow>, sqlx::Error> {
+    let rows: Vec<AuditRaw> = sqlx::query_as(
+        "select target_id, data, at, actor_user_id from app.audit_events \
+         where action = 'version.deleted' and data->>'project' = $1 order by at desc, id desc",
+    )
+    .bind(project.to_string())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(target, data, at, actor)| {
+            let before = &data["before"];
+            Some(DeletedVersionRow {
+                id: VersionId(target?),
+                milestone_id: data["milestone"]
+                    .as_str()
+                    .and_then(|m| m.parse().ok())
+                    .map(MilestoneId),
+                number: i32::try_from(before["number"].as_i64()?).ok()?,
+                label: before["label"].as_str().map(str::to_string),
+                deleted_at: at,
+                deleted_by: UserId(actor?),
+            })
+        })
+        .collect())
+}
+
+const CLIENT_SELECT: &str = "select id, milestone_id, kind, client_number, label, shared_at, \
+     released_at from app.versions";
+
+/// Client-visible versions only: shared now, or released.
+const CLIENT_FILTER: &str =
+    "(visibility = 'shared' or released_at is not null) and client_number is not null";
+
+fn client_version_from(row: &PgRow) -> Result<VersionClientRow, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    Ok(VersionClientRow {
+        id: VersionId(row.try_get("id")?),
+        milestone_id: MilestoneId(row.try_get("milestone_id")?),
+        kind: decode("version kind", VersionKind::from_key(&kind))?,
+        client_number: row.try_get("client_number")?,
+        label: row.try_get("label")?,
+        shared_at: row.try_get("shared_at")?,
+        released_at: row.try_get("released_at")?,
+        items: Vec::new(),
+    })
+}
+
+async fn with_client_items(
+    conn: &mut PgConnection,
+    mut rows: Vec<VersionClientRow>,
+) -> Result<Vec<VersionClientRow>, sqlx::Error> {
+    let ids: Vec<Uuid> = rows.iter().map(|v| v.id.as_uuid()).collect();
+    let items = sqlx::query(&format!(
+        "select vi.id, vi.version_id, vi.slot_id, s.name as slot_name, vi.position, \
+                {FILE_CLIENT_COLS} \
+         from app.version_items vi \
+         join app.slots s on s.id = vi.slot_id \
+         join app.files f on f.id = vi.file_id \
+         where vi.version_id = any($1) order by vi.version_id, vi.position"
+    ))
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    for r in &items {
+        let version: Uuid = r.try_get("version_id")?;
+        let item = ItemClientRow {
+            id: VersionItemId(r.try_get("id")?),
+            slot_id: SlotId(r.try_get("slot_id")?),
+            slot_name: r.try_get("slot_name")?,
+            position: r.try_get("position")?,
+            file: client_summary_from(r)?,
+        };
+        if let Some(v) = rows.iter_mut().find(|v| v.id.as_uuid() == version) {
+            v.items.push(item);
+        }
+    }
+    Ok(rows)
+}
+
+/// Client-visible versions of the project, by milestone and client number.
+pub async fn list_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<VersionClientRow>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "{CLIENT_SELECT} where project_id = $1 and {CLIENT_FILTER} \
+         order by milestone_id, client_number"
+    ))
+    .bind(project.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let rows = rows
+        .iter()
+        .map(client_version_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    with_client_items(conn, rows).await
+}
+
+pub async fn get_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+) -> Result<Option<VersionClientRow>, sqlx::Error> {
+    let row = sqlx::query(&format!(
+        "{CLIENT_SELECT} where id = $1 and project_id = $2 and {CLIENT_FILTER}"
+    ))
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    Ok(with_client_items(conn, vec![client_version_from(&row)?])
+        .await?
+        .pop())
+}
+
+type FactsRaw = (String, String, bool, bool, bool, bool, bool, i64, i64);
+
+/// The facts the version rules need, or `None` when the caller cannot see the version.
+pub async fn facts(
+    conn: &mut PgConnection,
+    id: VersionId,
+) -> Result<Option<VersionFacts>, sqlx::Error> {
+    let row: Option<FactsRaw> = sqlx::query_as(
+        "select v.kind, m.kind, v.ever_shared, v.visibility = 'shared', v.released_at is not null, \
+                v.deleted_at is not null, p.archived_at is not null, \
+                (select count(*) from app.version_items vi where vi.version_id = v.id), \
+                (select count(*) from app.version_items vi join app.files f on f.id = vi.file_id \
+                 where vi.version_id = v.id and f.status = 'ready') \
+         from app.versions v \
+         join app.milestones m on m.id = v.milestone_id \
+         join app.projects p on p.id = v.project_id \
+         where v.id = $1",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    let Some((kind, m_kind, ever_shared, shared_now, released, deleted, archived, total, ready)) =
+        row
+    else {
+        return Ok(None);
+    };
+    Ok(Some(VersionFacts {
+        kind: decode("version kind", VersionKind::from_key(&kind))?,
+        milestone_kind: decode("milestone kind", MilestoneKind::parse(&m_kind))?,
+        ever_shared,
+        shared_now,
+        released,
+        deleted,
+        items_total: usize::try_from(total).unwrap_or(0),
+        items_ready: usize::try_from(ready).unwrap_or(0),
+        project_archived: archived,
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Writes
+// ---------------------------------------------------------------------------------------------
+
+/// The version row of a write, locked `FOR UPDATE` (after the project lock).
+struct Locked {
+    milestone: MilestoneId,
+    kind: VersionKind,
+    number: i32,
+    client_number: Option<i32>,
+    label: Option<String>,
+    note: Option<String>,
+    visibility: String,
+    watermark_mode: WatermarkMode,
+    facts: VersionFacts,
+}
+
+type LockedRaw = (
+    Uuid,
+    String,
+    i32,
+    Option<i32>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+);
+
+/// Project lock, then version lock, then the facts; `None` for a version the caller cannot see
+/// on this project.
+async fn lock_version(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+) -> Result<Option<Locked>, sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(None);
+    }
+    let row: Option<LockedRaw> = sqlx::query_as(
+        "select milestone_id, kind, number, client_number, label, note, visibility, \
+                    watermark_mode \
+             from app.versions where id = $1 and project_id = $2 for update",
+    )
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((milestone, kind, number, client_number, label, note, visibility, mode)) = row else {
+        return Ok(None);
+    };
+    let Some(facts) = facts(conn, id).await? else {
+        return Ok(None);
+    };
+    Ok(Some(Locked {
+        milestone: MilestoneId(milestone),
+        kind: decode("version kind", VersionKind::from_key(&kind))?,
+        number,
+        client_number,
+        label,
+        note,
+        visibility,
+        watermark_mode: decode("watermark mode", WatermarkMode::from_key(&mode))?,
+        facts,
+    }))
+}
+
+/// Trimmed optional text: blank is `None`; longer than `max` characters is refused.
+fn clean(
+    text: Option<&str>,
+    max: usize,
+    code: &'static str,
+) -> Result<Option<String>, &'static str> {
+    match text.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(t) if t.chars().count() > max => Err(code),
+        Some(t) => Ok(Some(t.to_string())),
+    }
+}
+
+/// Create a version on `milestone`. A review version may be created on any milestone (one on
+/// an internal milestone is simply never shareable); a final only on the Delivery milestone.
+pub async fn create(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    kind: VersionKind,
+    label: Option<&str>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<VersionId>, sqlx::Error> {
+    let Some(locked) = lock_media_project(conn, project).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    let m_kind: Option<String> =
+        sqlx::query_scalar("select kind from app.milestones where id = $1 and project_id = $2")
+            .bind(milestone.as_uuid())
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(m_kind) = m_kind else {
+        return Ok(Outcome::NotFound);
+    };
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
+    if kind == VersionKind::Final && MilestoneKind::parse(&m_kind) != Some(MilestoneKind::Delivery)
+    {
+        return Ok(Outcome::Refused("not_delivery_milestone"));
+    }
+    let label = match clean(label, 80, "label_too_long") {
+        Ok(l) => l,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    // max + 1 under the project lock. Soft-deleted versions are invisible here but keep their
+    // numbers (history), so a collision with one moves on to the next number.
+    let mut number: i32 = sqlx::query_scalar(
+        "select coalesce(max(number), 0) + 1 from app.versions where milestone_id = $1",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    let id = VersionId::new();
+    loop {
+        let mut savepoint = conn.begin().await?;
+        let inserted = sqlx::query(
+            "insert into app.versions \
+             (id, studio_id, project_id, milestone_id, kind, number, label, created_by, created_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(id.as_uuid())
+        .bind(locked.studio.as_uuid())
+        .bind(project.as_uuid())
+        .bind(milestone.as_uuid())
+        .bind(kind.key())
+        .bind(number)
+        .bind(&label)
+        .bind(by.as_uuid())
+        .bind(now)
+        .execute(&mut *savepoint)
+        .await;
+        match inserted {
+            Ok(_) => {
+                savepoint.commit().await?;
+                break;
+            }
+            Err(err) if is_constraint(&err, "versions_number_key") && number < i32::MAX => {
+                savepoint.rollback().await?;
+                number += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.created",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": milestone,
+                "before": null,
+                "after": { "kind": kind, "number": number, "label": label },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(id))
+}
+
+/// Change the label and/or the note (`Some(None)` clears one).
+#[allow(clippy::too_many_arguments)]
+pub async fn update(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    label: Option<Option<&str>>,
+    note: Option<Option<&str>>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if v.facts.project_archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
+    let new_label = match label {
+        None => v.label.clone(),
+        Some(l) => match clean(l, 80, "label_too_long") {
+            Ok(l) => l,
+            Err(code) => return Ok(Outcome::Refused(code)),
+        },
+    };
+    let new_note = match note {
+        None => v.note.clone(),
+        Some(n) => match clean(n, 500, "note_too_long") {
+            Ok(n) => n,
+            Err(code) => return Ok(Outcome::Refused(code)),
+        },
+    };
+    sqlx::query("update app.versions set label = $2, note = $3, updated_at = $4 where id = $1")
+        .bind(id.as_uuid())
+        .bind(&new_label)
+        .bind(&new_note)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.updated",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "label": v.label, "note": v.note },
+                "after": { "label": new_label, "note": new_note },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Where an item's file comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileRef {
+    /// A file uploaded for this project (purpose matching the version's kind).
+    Uploaded(FileId),
+    /// The same slot's file in an earlier version of the milestone, without re-uploading.
+    CarryFrom(VersionId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemInput {
+    pub slot: SlotId,
+    pub file: FileRef,
+}
+
+async fn item_list(conn: &mut PgConnection, id: VersionId) -> Result<Value, sqlx::Error> {
+    let items: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select slot_id, file_id, carried_from_version_id from app.version_items \
+         where version_id = $1 order by position",
+    )
+    .bind(id.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(Value::Array(
+        items
+            .into_iter()
+            .map(|(slot, file, carried)| json!({ "slot": slot, "file": file, "carried_from": carried }))
+            .collect(),
+    ))
+}
+
+/// Replace the version's items, in the given order. Only until the version is first shared or
+/// released (`version_frozen`). Each slot must be one of the version's milestone
+/// (`slot_not_found`) and appear once (`duplicate_slot`); an uploaded file must be a live file
+/// of this project (`file_not_found`) whose purpose matches the version's kind
+/// (`file_purpose_mismatch`) and whose upload was not aborted (`file_not_uploaded`); a carried
+/// item needs the source version to hold that slot (`carry_source_missing`).
+pub async fn set_items(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    items: &[ItemInput],
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_edit_items(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let mut seen: Vec<SlotId> = Vec::with_capacity(items.len());
+    let mut resolved: Vec<(SlotId, Uuid, Option<Uuid>)> = Vec::with_capacity(items.len());
+    for item in items {
+        if seen.contains(&item.slot) {
+            return Ok(Outcome::Refused("duplicate_slot"));
+        }
+        seen.push(item.slot);
+        let slot_ok: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.slots where id = $1 and milestone_id = $2)",
+        )
+        .bind(item.slot.as_uuid())
+        .bind(v.milestone.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if !slot_ok {
+            return Ok(Outcome::Refused("slot_not_found"));
+        }
+        match item.file {
+            FileRef::Uploaded(file) => {
+                let found: Option<(String, String)> = sqlx::query_as(
+                    "select purpose, status from app.files where id = $1 and project_id = $2",
+                )
+                .bind(file.as_uuid())
+                .bind(project.as_uuid())
+                .fetch_optional(&mut *conn)
+                .await?;
+                let Some((purpose, status)) = found else {
+                    return Ok(Outcome::Refused("file_not_found"));
+                };
+                if purpose != v.kind.key() {
+                    return Ok(Outcome::Refused("file_purpose_mismatch"));
+                }
+                if status == "rejected" {
+                    return Ok(Outcome::Refused("file_not_uploaded"));
+                }
+                resolved.push((item.slot, file.as_uuid(), None));
+            }
+            FileRef::CarryFrom(source) => {
+                let file: Option<Uuid> = if source == id {
+                    None
+                } else {
+                    sqlx::query_scalar(
+                        "select vi.file_id from app.version_items vi \
+                         join app.versions v on v.id = vi.version_id \
+                         where vi.version_id = $1 and vi.slot_id = $2 \
+                           and v.project_id = $3 and v.milestone_id = $4",
+                    )
+                    .bind(source.as_uuid())
+                    .bind(item.slot.as_uuid())
+                    .bind(project.as_uuid())
+                    .bind(v.milestone.as_uuid())
+                    .fetch_optional(&mut *conn)
+                    .await?
+                };
+                let Some(file) = file else {
+                    return Ok(Outcome::Refused("carry_source_missing"));
+                };
+                resolved.push((item.slot, file, Some(source.as_uuid())));
+            }
+        }
+    }
+    let before = item_list(conn, id).await?;
+    sqlx::query("delete from app.version_items where version_id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    for (position, (slot, file, carried)) in (0_i32..).zip(&resolved) {
+        sqlx::query(
+            "insert into app.version_items \
+             (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id) \
+             values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(VersionItemId::new().as_uuid())
+        .bind(project.as_uuid())
+        .bind(id.as_uuid())
+        .bind(slot.as_uuid())
+        .bind(file)
+        .bind(position)
+        .bind(carried)
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query("update app.versions set updated_at = $2 where id = $1")
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    let after = item_list(conn, id).await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.updated",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "items": before },
+                "after": { "items": after },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Soft-delete a version that was never shared or released (`version_shared`).
+pub async fn delete(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_delete(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let items = item_list(conn, id).await?;
+    let deleted: bool = sqlx::query_scalar("select app.soft_delete_version($1, $2)")
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !deleted {
+        return Ok(Outcome::NotFound);
+    }
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.deleted",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": {
+                    "kind": v.kind, "number": v.number, "label": v.label, "items": items,
+                    "deleted": false,
+                },
+                "after": { "deleted": true },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// The milestone's next client number: max + 1 under the project lock. Versions that hold one
+/// are never deleted, so every one is visible here.
+async fn next_client_number(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar(
+        "select coalesce(max(client_number), 0) + 1 from app.versions where milestone_id = $1",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// Share a review version with the client; answers its client number (assigned at the first
+/// share and kept for good).
+pub async fn share(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<i32>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_share(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let client_number = match v.client_number {
+        Some(n) => n,
+        None => next_client_number(conn, v.milestone).await?,
+    };
+    sqlx::query(
+        "update app.versions set visibility = 'shared', ever_shared = true, client_number = $2, \
+                shared_at = $3, shared_by = $4, updated_at = $3 where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(client_number)
+    .bind(now)
+    .bind(by.as_uuid())
+    .execute(&mut *conn)
+    .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.shared",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "visibility": v.visibility, "client_number": v.client_number },
+                "after": { "visibility": "shared", "client_number": client_number },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(client_number))
+}
+
+/// Take a shared version back from the client. It stays frozen and keeps its client number.
+pub async fn unshare(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_unshare(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    sqlx::query(
+        "update app.versions set visibility = 'internal', unshared_at = $2, updated_at = $2 \
+         where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.unshared",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "visibility": v.visibility },
+                "after": { "visibility": "internal" },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Release a final version's masters to the client. It gets a client number like a share does
+/// (clients never see studio numbers) and is frozen from then on.
+pub async fn release(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_release(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let client_number = match v.client_number {
+        Some(n) => n,
+        None => next_client_number(conn, v.milestone).await?,
+    };
+    sqlx::query(
+        "update app.versions set released_at = $2, released_by = $3, client_number = $4, \
+                updated_at = $2 where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(now)
+    .bind(by.as_uuid())
+    .bind(client_number)
+    .execute(&mut *conn)
+    .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "version.released",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "released": false, "client_number": v.client_number },
+                "after": { "released": true, "client_number": client_number },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Follow the project's watermark setting (`inherit`) or switch it off for this version.
+pub async fn set_watermark(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    mode: WatermarkMode,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if v.watermark_mode == mode {
+        return Ok(Outcome::Done(()));
+    }
+    sqlx::query("update app.versions set watermark_mode = $2, updated_at = $3 where id = $1")
+        .bind(id.as_uuid())
+        .bind(mode.key())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "watermark.changed",
+            "version",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "milestone": v.milestone,
+                "before": { "watermark_mode": v.watermark_mode },
+                "after": { "watermark_mode": mode },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Switch the project's watermark on or off (it is on by default).
+pub async fn set_project_watermark(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    enabled: bool,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(locked) = lock_media_project(conn, project).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if locked.watermark_enabled == enabled {
+        return Ok(Outcome::Done(()));
+    }
+    sqlx::query("update app.projects set watermark_enabled = $2, updated_at = $3 where id = $1")
+        .bind(project.as_uuid())
+        .bind(enabled)
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    record(
+        conn,
+        audit_entry(
+            by,
+            "watermark.changed",
+            "project",
+            project.as_uuid(),
+            json!({
+                "project": project,
+                "before": { "watermark_enabled": locked.watermark_enabled },
+                "after": { "watermark_enabled": enabled },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}

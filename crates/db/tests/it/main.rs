@@ -14,3 +14,5 @@ mod rls;
 mod planning_integrity;
 mod jobs;
 mod worker_side;
+mod versions;
+mod uploads;
