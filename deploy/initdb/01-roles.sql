@@ -5,3 +5,6 @@ create role xp_migrator login password 'xp_migrator_dev' createdb;
 create role xp_app login password 'xp_app_dev' nosuperuser nobypassrls;
 grant xp_app to xp_migrator; -- lets tests run `SET ROLE xp_app`
 create database xperienz owner xp_migrator;
+-- xp_worker is the media worker: claims jobs and records results through definer functions only.
+create role xp_worker login password 'xp_worker_dev' nosuperuser nobypassrls;
+grant xp_worker to xp_migrator; -- lets migrations grant to it and tests run `SET ROLE xp_worker`
