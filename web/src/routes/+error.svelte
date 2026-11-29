@@ -11,6 +11,10 @@
 		{#if page.status === 404}
 			<h1>Not found</h1>
 			<p class="muted">This page doesn't exist, or you don't have access to it.</p>
+		{:else if page.status === 503}
+			<h1>Back in a moment</h1>
+			<p class="muted">{page.error?.message ?? 'The portal is restarting, try again in a moment.'}</p>
+			<p><a class="btn" href={page.url.pathname + page.url.search}>Try again</a></p>
 		{:else}
 			<h1>Something went wrong</h1>
 			<p class="muted">Please try again in a moment.</p>
