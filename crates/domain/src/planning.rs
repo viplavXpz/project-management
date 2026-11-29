@@ -1,0 +1,495 @@
+//! Planning rules: the pure decisions about milestones, plans, health and whose turn it is.
+//!
+//! Nothing here touches a database or the clock: callers pass facts and `today`, so every rule
+//! is unit-tested. "Today" is always the IST calendar day ([`today_ist`]); a milestone is on
+//! time through the last moment of its due day and late from the first moment of the next.
+
+use chrono::{DateTime, NaiveDate, Utc, Weekday};
+use serde::{Deserialize, Serialize};
+
+use crate::clock::studio_tz;
+
+macro_rules! text_enum {
+    ($(#[$m:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($variant),+ }
+
+        impl $name {
+            /// The text stored in the database and used in the API.
+            pub fn as_str(self) -> &'static str {
+                match self { $($name::$variant => $text),+ }
+            }
+
+            pub fn parse(text: &str) -> Option<Self> {
+                match text { $($text => Some($name::$variant),)+ _ => None }
+            }
+        }
+    };
+}
+
+text_enum!(
+    /// What a milestone is for. Review and Delivery are what the client sees dates for.
+    MilestoneKind { Review = "review", Internal = "internal", Delivery = "delivery" }
+);
+text_enum!(WorkStatus { NotStarted = "not_started", InProgress = "in_progress", Done = "done" });
+text_enum!(PlanStatus { Draft = "draft", Sent = "sent", Confirmed = "confirmed" });
+text_enum!(Health { OnTrack = "on_track", AtRisk = "at_risk", Late = "late" });
+text_enum!(Stage {
+    SettingUp = "setting_up",
+    InProduction = "in_production",
+    WithClient = "with_client",
+    Delivered = "delivered",
+});
+text_enum!(Turn { Studio = "studio", Client = "client" });
+
+impl MilestoneKind {
+    /// Whether the client sees (and agrees) dates for this kind.
+    pub fn client_facing(self) -> bool {
+        matches!(self, MilestoneKind::Review | MilestoneKind::Delivery)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MilestoneFacts {
+    pub position: i32,
+    pub kind: MilestoneKind,
+    pub status: WorkStatus,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+    pub agreed_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectFacts<'a> {
+    pub plan: PlanStatus,
+    pub milestones: &'a [MilestoneFacts],
+    /// A date-change request is waiting for the client.
+    pub pending_date_change: bool,
+    /// A review is with the client (Plan 4 supplies this; false until then).
+    pub awaiting_client_review: bool,
+}
+
+/// The studio's calendar day for an instant.
+pub fn today_ist(now: DateTime<Utc>) -> NaiveDate {
+    now.with_timezone(&studio_tz()).date_naive()
+}
+
+/// The day a milestone is due: the agreed date when there is one, otherwise its planned end.
+fn due(m: &MilestoneFacts) -> NaiveDate {
+    m.agreed_date.unwrap_or(m.planned_end)
+}
+
+pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
+    let not_done = || f.milestones.iter().filter(|m| m.status != WorkStatus::Done);
+    if not_done().any(|m| m.kind.client_facing() && today > due(m)) {
+        Health::Late
+    } else if f.pending_date_change || not_done().any(|m| today > m.planned_end) {
+        Health::AtRisk
+    } else {
+        Health::OnTrack
+    }
+}
+
+pub fn stage(f: &ProjectFacts) -> Stage {
+    let delivered = f
+        .milestones
+        .iter()
+        .any(|m| m.kind == MilestoneKind::Delivery && m.status == WorkStatus::Done);
+    if delivered {
+        Stage::Delivered
+    } else if f.plan != PlanStatus::Confirmed {
+        Stage::SettingUp
+    } else if f.pending_date_change || f.awaiting_client_review {
+        Stage::WithClient
+    } else {
+        Stage::InProduction
+    }
+}
+
+pub fn turn(f: &ProjectFacts) -> Turn {
+    if f.plan == PlanStatus::Sent || f.pending_date_change || f.awaiting_client_review {
+        Turn::Client
+    } else {
+        Turn::Studio
+    }
+}
+
+/// The date the client is promised: the Delivery milestone's agreed date, else its planned end.
+pub fn delivery_date(f: &ProjectFacts) -> Option<NaiveDate> {
+    f.milestones
+        .iter()
+        .find(|m| m.kind == MilestoneKind::Delivery)
+        .map(due)
+}
+
+/// What an edit does to the plan around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditEffect {
+    /// Nothing else changes.
+    Free,
+    /// The sent (unconfirmed) plan goes back to Draft; the client confirms only a fresh send.
+    WithdrawsSentPlan,
+    /// The confirmed plan goes back to Draft, keeping the dates already agreed.
+    ReopensPlan,
+    /// Not allowed; the text is the API error code.
+    Refused(&'static str),
+}
+
+/// The effect of adding or removing a milestone of `kind`.
+pub fn structure_edit_effect(plan: PlanStatus, kind: MilestoneKind) -> EditEffect {
+    if !kind.client_facing() {
+        return EditEffect::Free;
+    }
+    match plan {
+        PlanStatus::Draft => EditEffect::Free,
+        PlanStatus::Sent => EditEffect::WithdrawsSentPlan,
+        PlanStatus::Confirmed => EditEffect::ReopensPlan,
+    }
+}
+
+/// The effect of changing a milestone from `before` to `after`. Agreed dates are locked: they
+/// change only through a client-approved date-change request, never through an edit.
+pub fn milestone_edit_effect(
+    plan: PlanStatus,
+    before: &MilestoneFacts,
+    after: &MilestoneFacts,
+) -> EditEffect {
+    if (before.kind == MilestoneKind::Delivery) != (after.kind == MilestoneKind::Delivery) {
+        return EditEffect::Refused("delivery_required");
+    }
+    if after.planned_start > after.planned_end {
+        return EditEffect::Refused("bad_dates");
+    }
+    if before.kind.client_facing() != after.kind.client_facing() {
+        // Becoming or ceasing to be client-facing is a structural change, not a date edit.
+        let kind = if before.kind.client_facing() {
+            before.kind
+        } else {
+            after.kind
+        };
+        return structure_edit_effect(plan, kind);
+    }
+    if let Some(agreed) = before.agreed_date {
+        if after.agreed_date != before.agreed_date {
+            return EditEffect::Refused("date_locked");
+        }
+        if after.planned_end > agreed {
+            return EditEffect::Refused("beyond_agreed_date");
+        }
+    }
+    let client_visible_change = after.kind.client_facing()
+        && (before.position != after.position
+            || before.kind != after.kind
+            || before.planned_start != after.planned_start
+            || before.planned_end != after.planned_end);
+    if plan == PlanStatus::Sent && client_visible_change {
+        EditEffect::WithdrawsSentPlan
+    } else {
+        EditEffect::Free
+    }
+}
+
+/// A task must be dated sensibly and lie inside its milestone's planned dates.
+pub fn check_task_window(
+    milestone: &MilestoneFacts,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Result<(), &'static str> {
+    if start > end {
+        return Err("bad_dates");
+    }
+    if start < milestone.planned_start || end > milestone.planned_end {
+        return Err("task_outside_milestone");
+    }
+    Ok(())
+}
+
+/// Whether a plan may be sent: one Delivery milestone and client-facing dates in order.
+pub fn check_plan_ready(ms: &[MilestoneFacts]) -> Result<(), &'static str> {
+    if ms.is_empty() {
+        return Err("empty_plan");
+    }
+    if ms
+        .iter()
+        .filter(|m| m.kind == MilestoneKind::Delivery)
+        .count()
+        != 1
+    {
+        return Err("delivery_required");
+    }
+    let mut ordered: Vec<&MilestoneFacts> = ms.iter().filter(|m| m.kind.client_facing()).collect();
+    ordered.sort_by_key(|m| m.position);
+    if ordered.windows(2).any(|w| w[1].planned_end < w[0].planned_end) {
+        return Err("dates_out_of_order");
+    }
+    Ok(())
+}
+
+/// Whether `date` is a working day under the studio calendar.
+pub fn is_working_day(date: NaiveDate, working_weekdays: &[Weekday], holidays: &[NaiveDate]) -> bool {
+    use chrono::Datelike;
+    working_weekdays.contains(&date.weekday()) && !holidays.contains(&date)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{FixedOffset, TimeZone};
+
+    fn d(y: i32, m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, day).expect("valid date")
+    }
+
+    fn ms(
+        position: i32,
+        kind: MilestoneKind,
+        status: WorkStatus,
+        start: NaiveDate,
+        end: NaiveDate,
+        agreed: Option<NaiveDate>,
+    ) -> MilestoneFacts {
+        MilestoneFacts {
+            position,
+            kind,
+            status,
+            planned_start: start,
+            planned_end: end,
+            agreed_date: agreed,
+        }
+    }
+
+    fn facts(plan: PlanStatus, milestones: &[MilestoneFacts]) -> ProjectFacts<'_> {
+        ProjectFacts {
+            plan,
+            milestones,
+            pending_date_change: false,
+            awaiting_client_review: false,
+        }
+    }
+
+    use MilestoneKind::{Delivery, Internal, Review};
+    use WorkStatus::{Done, InProgress, NotStarted};
+
+    #[test]
+    fn late_flips_at_ist_midnight() {
+        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 15), Some(d(2026, 12, 15)))];
+        let f = facts(PlanStatus::Confirmed, &m);
+        // 23:59:59 IST on the 15th is 18:29:59 UTC.
+        let last_second = Utc.with_ymd_and_hms(2026, 12, 15, 18, 29, 59).single().expect("valid");
+        let first_second_next_day = Utc.with_ymd_and_hms(2026, 12, 15, 18, 30, 0).single().expect("valid");
+        assert_eq!(health(&f, today_ist(last_second)), Health::OnTrack);
+        assert_eq!(health(&f, today_ist(first_second_next_day)), Health::Late);
+        // The same instants seen from other zones' wall clocks give the same answer.
+        for hours in [-8, 0, 1, 9, 14] {
+            let zone = FixedOffset::east_opt(hours * 3600).expect("valid offset");
+            let a = last_second.with_timezone(&zone).with_timezone(&Utc);
+            let b = first_second_next_day.with_timezone(&zone).with_timezone(&Utc);
+            assert_eq!(health(&f, today_ist(a)), Health::OnTrack);
+            assert_eq!(health(&f, today_ist(b)), Health::Late);
+        }
+    }
+
+    #[test]
+    fn internal_overrun_is_at_risk_not_late() {
+        let m = [
+            ms(1, Internal, InProgress, d(2026, 12, 1), d(2026, 12, 5), None),
+            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 20), Some(d(2026, 12, 20))),
+        ];
+        assert_eq!(health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 8)), Health::AtRisk);
+    }
+
+    #[test]
+    fn pending_date_change_is_at_risk() {
+        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+        let mut f = facts(PlanStatus::Confirmed, &m);
+        assert_eq!(health(&f, d(2026, 12, 2)), Health::OnTrack);
+        f.pending_date_change = true;
+        assert_eq!(health(&f, d(2026, 12, 2)), Health::AtRisk);
+    }
+
+    #[test]
+    fn done_milestones_never_make_a_project_late() {
+        let m = [
+            ms(1, Review, Done, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5))),
+            ms(2, Internal, Done, d(2026, 12, 1), d(2026, 12, 3), None),
+            ms(3, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 30), Some(d(2026, 12, 30))),
+        ];
+        assert_eq!(health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 20)), Health::OnTrack);
+    }
+
+    #[test]
+    fn unconfirmed_client_facing_milestones_are_due_on_their_planned_end() {
+        let m = [ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None)];
+        assert_eq!(health(&facts(PlanStatus::Draft, &m), d(2026, 12, 6)), Health::Late);
+    }
+
+    #[test]
+    fn stage_and_turn_table() {
+        let open = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), None)];
+        let done = [ms(1, Delivery, Done, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+
+        let mut f = facts(PlanStatus::Draft, &open);
+        assert_eq!((stage(&f), turn(&f)), (Stage::SettingUp, Turn::Studio));
+        f.plan = PlanStatus::Sent;
+        assert_eq!((stage(&f), turn(&f)), (Stage::SettingUp, Turn::Client));
+        f.plan = PlanStatus::Confirmed;
+        assert_eq!((stage(&f), turn(&f)), (Stage::InProduction, Turn::Studio));
+        f.pending_date_change = true;
+        assert_eq!((stage(&f), turn(&f)), (Stage::WithClient, Turn::Client));
+        f.pending_date_change = false;
+        f.awaiting_client_review = true;
+        assert_eq!((stage(&f), turn(&f)), (Stage::WithClient, Turn::Client));
+
+        let mut g = facts(PlanStatus::Confirmed, &done);
+        g.awaiting_client_review = true;
+        assert_eq!(stage(&g), Stage::Delivered);
+        assert_eq!(delivery_date(&g), Some(d(2026, 12, 20)));
+        assert_eq!(delivery_date(&facts(PlanStatus::Draft, &open)), Some(d(2026, 12, 20)));
+    }
+
+    fn base(kind: MilestoneKind, agreed: Option<NaiveDate>) -> MilestoneFacts {
+        ms(2, kind, NotStarted, d(2026, 12, 1), d(2026, 12, 10), agreed)
+    }
+
+    #[test]
+    fn edit_effect_table() {
+        use EditEffect::*;
+        use PlanStatus::*;
+        let internal = base(Internal, None);
+        let review = base(Review, None);
+        let locked = base(Review, Some(d(2026, 12, 12)));
+
+        // Internal edits are always free.
+        for plan in [Draft, Sent, Confirmed] {
+            let mut after = internal;
+            after.planned_end = d(2026, 12, 30);
+            after.position = 5;
+            assert_eq!(milestone_edit_effect(plan, &internal, &after), Free);
+        }
+
+        // Client-facing changes withdraw a sent plan, and only a sent plan.
+        let mut moved = review;
+        moved.planned_end = d(2026, 12, 11);
+        assert_eq!(milestone_edit_effect(Draft, &review, &moved), Free);
+        assert_eq!(milestone_edit_effect(Sent, &review, &moved), WithdrawsSentPlan);
+        let mut earlier_start = review;
+        earlier_start.planned_start = d(2026, 11, 28);
+        assert_eq!(milestone_edit_effect(Sent, &review, &earlier_start), WithdrawsSentPlan);
+        let mut reordered = review;
+        reordered.position = 1;
+        assert_eq!(milestone_edit_effect(Sent, &review, &reordered), WithdrawsSentPlan);
+
+        // Agreed dates are locked in both directions.
+        for target in [d(2026, 12, 5), d(2026, 12, 20)] {
+            let mut after = locked;
+            after.agreed_date = Some(target);
+            assert_eq!(milestone_edit_effect(Confirmed, &locked, &after), Refused("date_locked"));
+        }
+        let mut cleared = locked;
+        cleared.agreed_date = None;
+        assert_eq!(milestone_edit_effect(Confirmed, &locked, &cleared), Refused("date_locked"));
+
+        // Finishing earlier is free; one day past the agreed date is not.
+        let mut earlier = locked;
+        earlier.planned_end = d(2026, 12, 8);
+        assert_eq!(milestone_edit_effect(Confirmed, &locked, &earlier), Free);
+        let mut to_agreed = locked;
+        to_agreed.planned_end = d(2026, 12, 12);
+        assert_eq!(milestone_edit_effect(Confirmed, &locked, &to_agreed), Free);
+        let mut beyond = locked;
+        beyond.planned_end = d(2026, 12, 13);
+        assert_eq!(milestone_edit_effect(Confirmed, &locked, &beyond), Refused("beyond_agreed_date"));
+
+        // Dates must be ordered.
+        let mut backwards = review;
+        backwards.planned_start = d(2026, 12, 11);
+        assert_eq!(milestone_edit_effect(Draft, &review, &backwards), Refused("bad_dates"));
+
+        // Kind changes are structural; Delivery cannot be added or taken away by an edit.
+        let mut to_internal = review;
+        to_internal.kind = Internal;
+        assert_eq!(milestone_edit_effect(Confirmed, &review, &to_internal), ReopensPlan);
+        assert_eq!(milestone_edit_effect(Sent, &review, &to_internal), WithdrawsSentPlan);
+        assert_eq!(milestone_edit_effect(Draft, &review, &to_internal), Free);
+        let mut to_review = internal;
+        to_review.kind = Review;
+        assert_eq!(milestone_edit_effect(Confirmed, &internal, &to_review), ReopensPlan);
+        let delivery = base(Delivery, None);
+        let mut not_delivery = delivery;
+        not_delivery.kind = Review;
+        assert_eq!(milestone_edit_effect(Draft, &delivery, &not_delivery), Refused("delivery_required"));
+        let mut new_delivery = review;
+        new_delivery.kind = Delivery;
+        assert_eq!(milestone_edit_effect(Draft, &review, &new_delivery), Refused("delivery_required"));
+
+        // Adding or removing milestones.
+        assert_eq!(structure_edit_effect(Confirmed, Internal), Free);
+        assert_eq!(structure_edit_effect(Draft, Review), Free);
+        assert_eq!(structure_edit_effect(Sent, Review), WithdrawsSentPlan);
+        assert_eq!(structure_edit_effect(Confirmed, Review), ReopensPlan);
+        assert_eq!(structure_edit_effect(Confirmed, Delivery), ReopensPlan);
+    }
+
+    #[test]
+    fn plan_ready_rules() {
+        let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None);
+        let r2 = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), None);
+        let del = ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), None);
+        assert_eq!(check_plan_ready(&[]), Err("empty_plan"));
+        assert_eq!(check_plan_ready(&[r1, r2]), Err("delivery_required"));
+        let mut del2 = del;
+        del2.position = 4;
+        assert_eq!(check_plan_ready(&[r1, del, del2]), Err("delivery_required"));
+        assert_eq!(check_plan_ready(&[r1, r2, del]), Ok(()));
+        // Client-facing dates must not go backwards; internal ones are free.
+        let mut late_r1 = r1;
+        late_r1.planned_end = d(2026, 12, 12);
+        assert_eq!(check_plan_ready(&[late_r1, r2, del]), Err("dates_out_of_order"));
+        let mut internal = ms(0, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
+        internal.position = 1;
+        let mut r1b = r1;
+        r1b.position = 2;
+        let mut r2b = r2;
+        r2b.position = 3;
+        let mut delb = del;
+        delb.position = 4;
+        assert_eq!(check_plan_ready(&[internal, r1b, r2b, delb]), Ok(()));
+    }
+
+    #[test]
+    fn task_window_rules() {
+        let m = ms(1, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 10), None);
+        assert_eq!(check_task_window(&m, d(2026, 12, 1), d(2026, 12, 10)), Ok(()));
+        assert_eq!(check_task_window(&m, d(2026, 12, 5), d(2026, 12, 4)), Err("bad_dates"));
+        assert_eq!(check_task_window(&m, d(2026, 11, 30), d(2026, 12, 4)), Err("task_outside_milestone"));
+        assert_eq!(check_task_window(&m, d(2026, 12, 5), d(2026, 12, 11)), Err("task_outside_milestone"));
+    }
+
+    #[test]
+    fn working_day_respects_weekdays_and_holidays() {
+        let mon_sat = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+            Weekday::Sat,
+        ];
+        let holiday = d(2026, 12, 25); // a Friday
+        assert!(is_working_day(d(2026, 12, 14), &mon_sat, &[holiday])); // Monday
+        assert!(is_working_day(d(2026, 12, 19), &mon_sat, &[holiday])); // Saturday
+        assert!(!is_working_day(d(2026, 12, 20), &mon_sat, &[holiday])); // Sunday
+        assert!(!is_working_day(holiday, &mon_sat, &[holiday]));
+    }
+
+    #[test]
+    fn text_round_trips() {
+        for k in [Review, Internal, Delivery] {
+            assert_eq!(MilestoneKind::parse(k.as_str()), Some(k));
+        }
+        assert_eq!(PlanStatus::parse("nonsense"), None);
+        assert_eq!(WorkStatus::parse("in_progress"), Some(InProgress));
+    }
+}

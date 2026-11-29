@@ -53,5 +53,11 @@ id_type!(
     RoleId,
     ProjectId,
     ClientCompanyId,
-    InvitationId
+    InvitationId,
+    MilestoneId,
+    TaskId,
+    PlanSnapshotId,
+    DateChangeId,
+    TemplateId,
+    DelayFlagId
 );
