@@ -7,6 +7,8 @@ pub mod google;
 pub mod health;
 pub mod invitations;
 pub mod me;
+pub mod milestones;
 pub mod preview;
 pub mod projects;
+pub mod tasks;
 pub mod templates;

@@ -235,6 +235,7 @@ async fn confirm_keeps_already_agreed_dates_after_reopening(pool: PgPool) {
         db::milestones::create(
             c,
             w.project,
+            MilestoneId::new(),
             &db::milestones::MilestoneInput {
                 name: "Extra review",
                 kind: MilestoneKind::Review,

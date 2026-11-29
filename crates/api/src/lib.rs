@@ -29,6 +29,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::companies::router())
         .merge(routes::templates::router())
         .merge(routes::calendar::router())
+        .merge(routes::milestones::router())
+        .merge(routes::tasks::router())
         .merge(routes::invitations::router())
         .merge(routes::admin_roles::router())
         .merge(routes::admin_users::router())

@@ -262,6 +262,7 @@ async fn adding_a_review_milestone_to_a_confirmed_plan_reopens_it_and_keeps_othe
         db::milestones::create(
             c,
             w.project,
+            MilestoneId::new(),
             &MilestoneInput {
                 name: "Extra review",
                 kind: MilestoneKind::Review,
@@ -284,6 +285,7 @@ async fn adding_a_review_milestone_to_a_confirmed_plan_reopens_it_and_keeps_othe
         db::milestones::create(
             c,
             w.project,
+            MilestoneId::new(),
             &MilestoneInput {
                 name: "Cleanup",
                 kind: MilestoneKind::Internal,
@@ -313,6 +315,7 @@ async fn removing_the_delivery_milestone_is_refused(pool: PgPool) {
         db::milestones::create(
             c,
             w.project,
+            MilestoneId::new(),
             &MilestoneInput {
                 name: "Another",
                 kind: MilestoneKind::Delivery,

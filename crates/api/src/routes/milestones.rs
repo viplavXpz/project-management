@@ -1,0 +1,546 @@
+//! Milestones of a project: the plan.
+//!
+//! - `GET /api/projects/{id}/milestones` (`project.view`): studio users get full rows with tasks
+//!   (`milestone.view_internal_work`) and artist names (`people.view_artist_names`); client users
+//!   get names, kinds and statuses, with dates only for client-facing milestones, and no tasks
+//!   or people at all.
+//! - `POST /api/projects/{id}/milestones`, `PATCH|DELETE .../milestones/{mid}`,
+//!   `POST .../milestones/reorder` (`milestone.edit`).
+//! - `PUT .../milestones/{mid}/assignees` (`task.assign`), `PUT .../milestones/{mid}/status`
+//!   (`task.edit`).
+//!
+//! An edit answers `{plan_status}` (the plan state after it: an edit can withdraw a sent plan or
+//! reopen a confirmed one). Refusals are `422 {"error": <code>}`: `date_locked`,
+//! `beyond_agreed_date`, `bad_dates`, `delivery_required`, `delivery_exists`, `bad_order`,
+//! `has_tasks`, `invalid_assignee`.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post, put},
+};
+use chrono::NaiveDate;
+use db::audit::{AuditEntry, record};
+use db::milestones::{
+    AssignOutcome, EditOutcome, MilestoneInput, MilestonePatch, MilestoneRow, StatusOutcome,
+};
+use db::tx::with_user;
+use domain::can::can;
+use domain::capability::Cap;
+use domain::ids::{MilestoneId, ProjectId, UserId};
+use domain::planning::{MilestoneKind, PlanStatus, WorkStatus};
+use domain::principal::{Principal, Side};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    error::ApiError,
+    extract::Authed,
+    routes::tasks::{TaskView, task_views},
+    scope::{instant, load_in_project, parse_id, parse_project_id, require_in},
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects/{id}/milestones", get(list).post(create))
+        .route("/api/projects/{id}/milestones/reorder", post(reorder))
+        .route(
+            "/api/projects/{id}/milestones/{mid}",
+            axum::routing::patch(update).delete(remove),
+        )
+        .route("/api/projects/{id}/milestones/{mid}/assignees", put(assign))
+        .route("/api/projects/{id}/milestones/{mid}/status", put(set_status))
+}
+
+const NAME_MAX_CHARS: usize = 120;
+const MAX_ASSIGNEES: usize = 20;
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct PersonRef {
+    pub user_id: Uuid,
+    pub name: String,
+}
+
+/// A milestone as studio users see it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MilestoneStudioView {
+    pub id: Uuid,
+    pub position: i32,
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub status: WorkStatus,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed_date: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<String>,
+    /// Present only for callers who may see artist names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<PersonRef>>,
+    /// Present only for callers who may see internal work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Vec<TaskView>>,
+}
+
+/// A milestone as client users see it: no tasks, no people, no dates of internal milestones.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MilestoneClientView {
+    pub id: Uuid,
+    pub position: i32,
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub status: WorkStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<NaiveDate>,
+    pub agreed: bool,
+}
+
+/// The plan state after an edit.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct EditResult {
+    pub plan_status: PlanStatus,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CreatedMilestone {
+    pub id: Uuid,
+    pub plan_status: PlanStatus,
+}
+
+/// Documentation-only union: the studio shape for studio users, the client shape for clients.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum MilestoneListDoc {
+    Studio(Vec<MilestoneStudioView>),
+    Client(Vec<MilestoneClientView>),
+}
+
+/// A milestone that belongs to the project in the path; anything else is the uniform not-found.
+pub(crate) async fn owned(
+    c: &mut PgConnection,
+    project: ProjectId,
+    id: MilestoneId,
+) -> Result<MilestoneRow, ApiError> {
+    db::milestones::get(c, id)
+        .await?
+        .filter(|m| m.project_id == project)
+        .ok_or(ApiError::NotFound)
+}
+
+fn edit_result(out: EditOutcome) -> Result<PlanStatus, ApiError> {
+    match out {
+        EditOutcome::Applied { plan_status } => Ok(plan_status),
+        EditOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+        EditOutcome::NotFound => Err(ApiError::NotFound),
+    }
+}
+
+fn audit(
+    p: &Principal,
+    action: &'static str,
+    milestone: Option<Uuid>,
+    project: ProjectId,
+    data: serde_json::Value,
+    at: chrono::DateTime<chrono::Utc>,
+) -> AuditEntry {
+    AuditEntry {
+        actor: Some(p.user_id),
+        preview_of: p.preview_of,
+        action,
+        target_type: "milestone",
+        target_id: milestone.or(Some(project.as_uuid())),
+        data,
+        at,
+    }
+}
+
+fn clean_name(text: &str) -> Result<String, ApiError> {
+    let t = text.trim();
+    if t.is_empty() || t.chars().count() > NAME_MAX_CHARS {
+        return Err(ApiError::Unprocessable("invalid_name"));
+    }
+    Ok(t.to_string())
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/milestones", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 200, body = MilestoneListDoc), (status = 404))
+)]
+async fn list(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw)?;
+    match p.side {
+        Side::Client => {
+            let rows = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                db::milestones::list_client(c, project).await.map(Some)
+            })
+            .await?;
+            let out: Vec<MilestoneClientView> = rows
+                .into_iter()
+                .map(|m| MilestoneClientView {
+                    id: m.id.as_uuid(),
+                    position: m.position,
+                    name: m.name,
+                    kind: m.kind,
+                    status: m.status,
+                    start_date: m.planned_start,
+                    due_date: m.due_date,
+                    agreed: m.agreed,
+                })
+                .collect();
+            Ok(Json(out).into_response())
+        }
+        Side::Studio => {
+            let see_tasks = can(&p, Cap::MilestoneViewInternalWork, Some(project));
+            let see_names = can(&p, Cap::PeopleViewArtistNames, Some(project));
+            let (rows, assignees, tasks) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                let rows = db::milestones::list_studio(c, project).await?;
+                let assignees = if see_names {
+                    db::milestones::list_assignees(c, project).await?
+                } else {
+                    Vec::new()
+                };
+                let tasks = if see_tasks {
+                    task_views(c, project, see_names).await?
+                } else {
+                    Vec::new()
+                };
+                Ok(Some((rows, assignees, tasks)))
+            })
+            .await?;
+            let out: Vec<MilestoneStudioView> = rows
+                .into_iter()
+                .map(|m| {
+                    let id = m.id;
+                    MilestoneStudioView {
+                        id: id.as_uuid(),
+                        position: m.position,
+                        name: m.name,
+                        kind: m.kind,
+                        status: m.status,
+                        planned_start: m.planned_start,
+                        planned_end: m.planned_end,
+                        agreed_date: m.agreed_date,
+                        completed_at: m.completed_at.map(instant),
+                        assignees: see_names.then(|| {
+                            assignees
+                                .iter()
+                                .filter(|(milestone, _, _)| *milestone == id)
+                                .map(|(_, user, name)| PersonRef {
+                                    user_id: user.as_uuid(),
+                                    name: name.clone(),
+                                })
+                                .collect()
+                        }),
+                        tasks: see_tasks.then(|| {
+                            tasks
+                                .iter()
+                                .filter(|(milestone, _)| *milestone == id)
+                                .map(|(_, t)| t.clone())
+                                .collect()
+                        }),
+                    }
+                })
+                .collect();
+            Ok(Json(out).into_response())
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateMilestone {
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/milestones", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = CreateMilestone,
+    responses((status = 201, body = CreatedMilestone), (status = 404), (status = 422))
+)]
+async fn create(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<CreateMilestone>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let name = clean_name(&body.name)?;
+    let now = state.clock.now();
+    let id = MilestoneId::new();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        let out = db::milestones::create(
+            c,
+            project,
+            id,
+            &MilestoneInput {
+                name: &name,
+                kind: body.kind,
+                planned_start: body.planned_start,
+                planned_end: body.planned_end,
+            },
+            now,
+        )
+        .await?;
+        let plan_status = edit_result(out)?;
+        record(
+            c,
+            audit(&p, "milestone.created", Some(id.as_uuid()), project, json!({ "kind": body.kind }), now),
+        )
+        .await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedMilestone { id: id.as_uuid(), plan_status }),
+    )
+        .into_response())
+}
+
+/// `Some(Some(x))` for a value, `Some(None)` for an explicit null, `None` when the key is absent.
+pub(crate) fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateMilestone {
+    pub name: Option<String>,
+    pub kind: Option<MilestoneKind>,
+    pub planned_start: Option<NaiveDate>,
+    pub planned_end: Option<NaiveDate>,
+    /// Accepted only so it can be refused: agreed dates move through date-change requests
+    /// (`422 date_locked`). Sending the date it already has is a no-op.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<NaiveDate>)]
+    pub agreed_date: Option<Option<NaiveDate>>,
+}
+
+#[utoipa::path(
+    patch, path = "/api/projects/{id}/milestones/{mid}", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
+    request_body = UpdateMilestone,
+    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+)]
+async fn update(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_milestone)): Path<(String, String)>,
+    body: Result<Json<UpdateMilestone>, JsonRejection>,
+) -> Result<Json<EditResult>, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let id: MilestoneId = parse_id(&raw_milestone)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let name = body.name.as_deref().map(clean_name).transpose()?;
+    let now = state.clock.now();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        owned(c, project, id).await?;
+        let patch = MilestonePatch {
+            name: name.as_deref(),
+            kind: body.kind,
+            planned_start: body.planned_start,
+            planned_end: body.planned_end,
+            agreed_date: body.agreed_date,
+        };
+        let out = db::milestones::update(c, id, &patch, now).await?;
+        let plan_status = edit_result(out)?;
+        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, json!({}), now)).await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok(Json(EditResult { plan_status }))
+}
+
+#[utoipa::path(
+    delete, path = "/api/projects/{id}/milestones/{mid}", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
+    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+)]
+async fn remove(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_milestone)): Path<(String, String)>,
+) -> Result<Json<EditResult>, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let id: MilestoneId = parse_id(&raw_milestone)?;
+    let now = state.clock.now();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        owned(c, project, id).await?;
+        let out = db::milestones::delete(c, id, now).await?;
+        let plan_status = edit_result(out)?;
+        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, json!({}), now)).await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok(Json(EditResult { plan_status }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ReorderBody {
+    /// Every milestone of the project, in the new order.
+    pub ids: Vec<Uuid>,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/milestones/reorder", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = ReorderBody,
+    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+)]
+async fn reorder(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<ReorderBody>, JsonRejection>,
+) -> Result<Json<EditResult>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::MilestoneEdit, project)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let ids: Vec<MilestoneId> = body.ids.into_iter().map(MilestoneId).collect();
+    let now = state.clock.now();
+    let plan_status = with_user(&state.db, p.user_id, async |c| {
+        let out = db::milestones::reorder(c, project, &ids, now).await?;
+        let plan_status = edit_result(out)?;
+        record(c, audit(&p, "milestone.reordered", None, project, json!({ "count": ids.len() }), now)).await?;
+        Ok::<_, ApiError>(plan_status)
+    })
+    .await?;
+    Ok(Json(EditResult { plan_status }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct AssigneesBody {
+    pub user_ids: Vec<Uuid>,
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/{id}/milestones/{mid}/assignees", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
+    request_body = AssigneesBody,
+    responses((status = 204), (status = 404), (status = 422))
+)]
+async fn assign(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_milestone)): Path<(String, String)>,
+    body: Result<Json<AssigneesBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require_in(&p, Cap::TaskAssign, project)?;
+    let id: MilestoneId = parse_id(&raw_milestone)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    if body.user_ids.len() > MAX_ASSIGNEES {
+        return Err(ApiError::Unprocessable("invalid_assignee"));
+    }
+    let users: Vec<UserId> = body.user_ids.into_iter().map(UserId).collect();
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        owned(c, project, id).await?;
+        match db::milestones::set_assignees(c, id, &users).await? {
+            AssignOutcome::Applied => {}
+            AssignOutcome::NotFound => return Err(ApiError::NotFound),
+            AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+        }
+        record(c, audit(&p, "milestone.assigned", Some(id.as_uuid()), project, json!({ "count": users.len() }), now)).await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct StatusBody {
+    pub status: WorkStatus,
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/{id}/milestones/{mid}/status", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
+    request_body = StatusBody,
+    responses((status = 204), (status = 404), (status = 422))
+)]
+async fn set_status(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_milestone)): Path<(String, String)>,
+    body: Result<Json<StatusBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require_in(&p, Cap::TaskEdit, project)?;
+    let id: MilestoneId = parse_id(&raw_milestone)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        owned(c, project, id).await?;
+        match db::milestones::set_status(c, id, body.status, now).await? {
+            StatusOutcome::Applied => {}
+            StatusOutcome::NotFound => return Err(ApiError::NotFound),
+            StatusOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+        }
+        record(c, audit(&p, "milestone.status", Some(id.as_uuid()), project, json!({ "status": body.status }), now)).await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(list, create, update, remove, reorder, assign, set_status),
+    components(schemas(
+        PersonRef,
+        MilestoneStudioView,
+        MilestoneClientView,
+        MilestoneListDoc,
+        EditResult,
+        CreatedMilestone,
+        CreateMilestone,
+        UpdateMilestone,
+        ReorderBody,
+        AssigneesBody,
+        StatusBody
+    ))
+)]
+pub struct Doc;

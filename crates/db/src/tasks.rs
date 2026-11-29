@@ -65,6 +65,19 @@ pub async fn list_for_project(
     Ok(rows.into_iter().filter_map(convert).collect())
 }
 
+/// Display names of the given studio users (for showing task assignees).
+pub async fn display_names(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, display_name from app.users where id = any($1)")
+            .bind(ids)
+            .fetch_all(conn)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
 pub async fn get(conn: &mut PgConnection, id: TaskId) -> Result<Option<TaskRow>, sqlx::Error> {
     let row: Option<Raw> = sqlx::query_as(&format!("{SELECT} where id = $1"))
         .bind(id.as_uuid())

@@ -22,6 +22,8 @@ pub fn build() -> utoipa::openapi::OpenApi {
         routes::companies::Doc::openapi(),
         routes::templates::Doc::openapi(),
         routes::calendar::Doc::openapi(),
+        routes::milestones::Doc::openapi(),
+        routes::tasks::Doc::openapi(),
         routes::invitations::Doc::openapi(),
         routes::admin_roles::Doc::openapi(),
         routes::admin_users::Doc::openapi(),

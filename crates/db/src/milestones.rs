@@ -234,9 +234,11 @@ pub(crate) async fn allowing_agreed_change<T>(
     result
 }
 
+/// Append a milestone to the project. The id is minted by the caller so it can answer with it.
 pub async fn create(
     conn: &mut PgConnection,
     project: ProjectId,
+    id: MilestoneId,
     input: &MilestoneInput<'_>,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
@@ -259,8 +261,8 @@ pub async fn create(
     }
     let effect = structure_edit_effect(plan, input.kind);
     sqlx::query(
-        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end) \
-         select app.current_studio_id(), $1, coalesce(max(position) + 1, 0), $2, $3, $4, $5 \
+        "insert into app.milestones (id, studio_id, project_id, position, name, kind, planned_start, planned_end) \
+         select $6, app.current_studio_id(), $1, coalesce(max(position) + 1, 0), $2, $3, $4, $5 \
          from app.milestones where project_id = $1",
     )
     .bind(project.as_uuid())
@@ -268,6 +270,7 @@ pub async fn create(
     .bind(input.kind.as_str())
     .bind(input.planned_start)
     .bind(input.planned_end)
+    .bind(id.as_uuid())
     .execute(&mut *conn)
     .await?;
     let plan_status = apply_effect(conn, project, plan, effect, now).await?;
