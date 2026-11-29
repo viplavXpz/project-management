@@ -481,7 +481,7 @@ pub async fn replay(
 
 /// `code: detail` for `last_error`: the code cut to 64 bytes, the detail scrubbed of signed-URL
 /// query strings and cut to [`MAX_ERROR_DETAIL`] bytes.
-fn error_text(code: &str, detail: &str) -> String {
+pub(crate) fn error_text(code: &str, detail: &str) -> String {
     let code = truncate(code.trim(), MAX_ERROR_CODE);
     let detail = scrub(detail);
     let detail = truncate(detail.trim(), MAX_ERROR_DETAIL);

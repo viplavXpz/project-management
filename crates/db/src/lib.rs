@@ -30,6 +30,7 @@ pub mod tasks;
 pub mod templates;
 pub mod tx;
 pub mod users;
+pub mod worker_side;
 
 #[cfg(feature = "testing")]
 pub mod testing;
