@@ -69,7 +69,8 @@
 <form onsubmit={save} novalidate>
 	<div class="card top">
 		<label for="role-name">Name</label>
-		<input id="role-name" class="field" type="text" bind:value={name} maxlength="80" required />
+		<input id="role-name" class="field" type="text" bind:value={name} maxlength="80" required aria-describedby="role-name-help" />
+		<p id="role-name-help" class="hint">Up to 80 characters.</p>
 
 		{#if data.side === 'studio'}
 			<label for="scope">Project access</label>

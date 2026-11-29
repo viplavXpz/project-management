@@ -680,3 +680,15 @@ async fn exit_still_restores_the_admin_after_the_preview_expired(pool: PgPool) {
         w.asha_token
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn exit_without_a_preview_leaves_an_ordinary_session_alone(pool: PgPool) {
+    // QA R-1: a tab still showing an old preview banner called "exit" after the preview had
+    // already ended elsewhere, and the Admin was signed out.
+    let w = world(pool).await;
+    let cookie = cookie_header(&w.asha_token, None);
+    let res = w.send(Method::POST, "/api/admin/preview/exit", Some(&cookie), None).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(set_cookies(&res).is_empty(), "no cookie is touched");
+    assert_eq!(w.me(&w.asha_token).await.status(), StatusCode::OK, "still signed in");
+}

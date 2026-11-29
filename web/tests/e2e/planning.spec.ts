@@ -493,3 +493,26 @@ test('the sign-in form checks the address before claiming a code was sent', asyn
 	await page.goto('/sign-in/code');
 	await expect(page).toHaveURL(/\/sign-in\?return_to=/);
 });
+
+test('a lead edits project details, archives the project and brings it back', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const details = page.getByRole('region', { name: 'Project details' });
+	await details.getByRole('button', { name: 'Edit details' }).click();
+	await details.getByLabel('Project name').fill('Alpha renamed');
+	await details.getByLabel('Review cycles included').fill('5');
+	await details.getByRole('button', { name: 'Save details' }).click();
+	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
+	await expect(page.getByText('Review rounds 0 of 5')).toBeVisible();
+
+	await details.getByRole('button', { name: 'Archive project' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Archive project' }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByRole('link', { name: 'Alpha renamed' })).toHaveCount(0);
+	await page.getByRole('link', { name: 'Show archived projects too' }).click();
+	await expect(page.getByRole('link', { name: 'Alpha renamed' })).toBeVisible();
+	await page.getByRole('link', { name: 'Alpha renamed' }).click();
+	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByRole('button', { name: 'Bring back from the archive' }).click();
+	await expect(page.getByText('This project is archived')).toHaveCount(0);
+});

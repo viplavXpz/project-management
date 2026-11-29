@@ -161,6 +161,16 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
     let now = state.clock.now();
     let admin_raw = cookies::get(&headers, ADMIN_COOKIE);
     let Some(admin_token) = admin_raw.as_deref().and_then(SessionToken::decode) else {
+        // No preview to leave (it ended in another tab): an ordinary, live session is left as it
+        // is, so a stale "Exit preview" button never signs anyone out.
+        let current = cookies::get(&headers, name).and_then(|v| SessionToken::decode(&v));
+        if let Some(t) = current
+            && db::sessions::find(&state.db, &t.hash(), now)
+                .await?
+                .is_some_and(|s| s.preview_target.is_none())
+        {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         return signed_out(&state);
     };
     // The saved cookie must be a live, non-preview session.

@@ -82,6 +82,7 @@
 			return;
 		}
 		notice = '';
+		message = '';
 		const res = await postJson(fetch, '/api/auth/code/request', saved);
 		if (res.status === 202) {
 			challengeId = (await res.json()).challenge_id;

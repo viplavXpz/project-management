@@ -60,8 +60,8 @@
 				{#if data.side === 'studio'}
 					{r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'} ·
 				{/if}
-				{r.caps.length} permissions · {r.member_count}
-				{r.member_count === 1 ? 'person' : 'people'}
+				<span class="nowrap">{r.caps.length} permissions</span> ·
+				<span class="nowrap">{r.member_count}&nbsp;{r.member_count === 1 ? 'person' : 'people'}</span>
 			</p>
 			<div class="buttons">
 				<a class="btn secondary slim" href={`/admin/roles/${r.id}`} aria-label="Edit {r.name}">Edit</a>
@@ -138,5 +138,8 @@
 	.slim {
 		min-height: 44px;
 		padding: 0 var(--space-4);
+	}
+	.nowrap {
+		white-space: nowrap;
 	}
 </style>

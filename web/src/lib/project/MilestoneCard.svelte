@@ -142,6 +142,8 @@
 				e.preventDefault();
 				void save();
 			}}
+			oninput={() => (message = '')}
+			onchange={() => (message = '')}
 			novalidate
 		>
 			<div class="fields">
@@ -156,10 +158,10 @@
 					</select>
 				</label>
 				<label>Starts
-					<input class="field" type="date" bind:value={start} />
+					<input class="field" type="date" bind:value={start} aria-invalid={message ? 'true' : undefined} />
 				</label>
 				<label>Ends
-					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} />
+					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} />
 				</label>
 				{#if locked}
 					<label>Agreed date
@@ -185,6 +187,7 @@
 			<FormMessage {message} />
 			<p class="actions">
 				<button type="submit" class="btn small" disabled={!ready || !dirty}>Save milestone</button>
+				{#if !dirty}<span class="hint inline-hint">No changes to save</span>{/if}
 				{#if !isDelivery}
 					<button type="button" class="btn secondary small" disabled={!ready} onclick={remove}>Remove</button>
 				{/if}
@@ -234,7 +237,7 @@
 		<p class="muted">Assigned to {milestone.assignees.map((a) => a.name).join(', ')}</p>
 	{/if}
 
-	{#if milestone.tasks}
+	{#if milestone.tasks && (tasks.length > 0 || canTaskEdit)}
 		<section class="tasks" aria-label="Tasks of {milestone.name}">
 			{#if tasks.length > 0}<h3>Tasks</h3>{/if}
 			<ul>
@@ -347,6 +350,10 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 		margin: var(--space-2) 0 0;
+	}
+	.inline-hint {
+		align-self: center;
+		margin: 0;
 	}
 	.note {
 		margin: var(--space-2) 0 0;

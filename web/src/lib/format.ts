@@ -18,6 +18,7 @@ export function formatInstant(instant: string | null | undefined): string {
 	return new Date(instant).toLocaleString(undefined, {
 		day: 'numeric',
 		month: 'short',
+		year: 'numeric',
 		hour: 'numeric',
 		minute: '2-digit'
 	});

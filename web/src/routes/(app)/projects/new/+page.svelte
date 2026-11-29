@@ -23,6 +23,9 @@
 	let busy = $state(false);
 	let message = $state('');
 	let tried = $state(false);
+	// A problem only the server can know (the code is taken): shown on the code field.
+	let codeTaken = $state('');
+	let codeInput: HTMLInputElement | undefined = $state();
 	let companyInput: HTMLInputElement | undefined = $state();
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
@@ -30,11 +33,12 @@
 
 	// Field problems found before anything is sent (shown once the person tries to submit).
 	const codeProblem = $derived(
-		!code.trim()
+		codeTaken ||
+		(!code.trim()
 			? 'Enter a project code.'
 			: /\s/.test(code.trim())
 				? 'A project code has no spaces (use - or _ instead).'
-				: ''
+				: '')
 	);
 	const nameProblem = $derived(!name.trim() ? 'Enter a project name.' : '');
 	const roundsProblem = $derived(
@@ -101,6 +105,10 @@
 			toast('Project created.');
 			await invalidateAll();
 			await goto(`/projects/${created.id}`);
+		} else if (res.status === 409) {
+			codeTaken = await errorText(res);
+			await tick();
+			codeInput?.focus();
 		} else {
 			message = await errorText(res, COMPANY_MESSAGES);
 		}
@@ -166,7 +174,9 @@
 		class="field"
 		type="text"
 		maxlength="40"
+		bind:this={codeInput}
 		bind:value={code}
+		oninput={() => (codeTaken = '')}
 		autocomplete="off"
 		placeholder="KES-2027-01"
 		aria-invalid={tried && codeProblem ? 'true' : undefined}
@@ -193,7 +203,7 @@
 
 	<label for="template">Start from a template</label>
 	<select id="template" class="field" bind:value={templateId}>
-		<option value="">No template (add milestones yourself)</option>
+		<option value="">No template</option>
 		{#each data.templates as t (t.id)}
 			<option value={t.id}>{t.name}</option>
 		{/each}

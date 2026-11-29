@@ -19,6 +19,13 @@
 
 	/** Leave a preview. The session changes, so reload everything. */
 	async function exitPreview() {
+		// The preview may already have ended in another tab: then just show the Admin's view again
+		// (an exit without a preview would end the session).
+		const now = await api(fetch, '/api/me');
+		if (now.ok && !(await now.json()).preview_of) {
+			window.location.assign('/');
+			return;
+		}
 		const res = await api(fetch, '/api/admin/preview/exit', { method: 'POST' });
 		window.location.assign(res.status === 204 ? '/admin/people' : '/sign-in');
 	}

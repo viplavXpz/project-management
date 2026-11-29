@@ -12,6 +12,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import MilestoneCard from './MilestoneCard.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
+	import ProjectSettings from './ProjectSettings.svelte';
 	import type {
 		DateChange,
 		DelayFlag,
@@ -102,6 +103,12 @@
 	);
 	// Day-off warnings are about the plan that was just sent: they go once it is back to Draft.
 	const showWarnings = $derived(warnings.length > 0 && plan.plan_status === 'sent');
+	// A refusal to send is about the plan as it was: any change to the plan clears it.
+	$effect(() => {
+		void milestones;
+		void projectPeople;
+		untrack(() => (planMessage = ''));
+	});
 
 	// ---- milestones
 	const hasDelivery = $derived(milestones.some((m) => m.kind === 'delivery'));
@@ -117,6 +124,9 @@
 	});
 	const addMissing = $derived(
 		[!newName.trim() && 'a name', !newStart && 'a start date', !newEnd && 'an end date'].filter(Boolean) as string[]
+	);
+	const missingText = $derived(
+		addMissing.length <= 1 ? addMissing.join('') : `${addMissing.slice(0, -1).join(', ')} and ${addMissing.at(-1)}`
 	);
 	async function addMilestone(event: SubmitEvent) {
 		event.preventDefault();
@@ -248,6 +258,8 @@
 </div>
 <StageSteps stage={project.stage} />
 
+<ProjectSettings {project} canEdit={has('project.edit')} canArchive={has('project.archive')} {ready} />
+
 <section class="card" aria-label="Plan">
 	<h2>Plan</h2>
 	{#if planBanner}
@@ -255,7 +267,9 @@
 	{/if}
 	<p data-testid="plan-status">
 		{#if plan.plan_status === 'draft'}
-			Draft: not shown to the client yet.
+			{plan.ever_sent
+				? `Draft: your latest changes are not shown to the client yet (they last saw version ${plan.snapshot?.version ?? 'an earlier version'}).`
+				: 'Draft: not shown to the client yet.'}
 		{:else if plan.plan_status === 'sent'}
 			Sent: waiting for the client to confirm (version {plan.snapshot?.version}).
 		{:else}
@@ -290,7 +304,7 @@
 <section class="card note" aria-label="Studio note">
 	<h2>Note to the client</h2>
 	{#if has('studio_note.post')}
-		<form onsubmit={saveNote} novalidate>
+		<form onsubmit={saveNote} oninput={() => (noteMessage = '')} novalidate>
 			<label for="note" class="muted">One line the client sees on their project page</label>
 			<div class="inline">
 				<input id="note" class="field" type="text" maxlength="200" bind:value={note} />
@@ -338,7 +352,7 @@
 	</div>
 
 	{#if has('milestone.edit')}
-		<form class="card add" onsubmit={addMilestone} novalidate>
+		<form class="card add" onsubmit={addMilestone} oninput={() => (addMessage = '')} onchange={() => (addMessage = '')} novalidate>
 			<h3>Add a milestone</h3>
 			<div class="fields">
 				<label>New milestone name <input class="field" type="text" maxlength="120" bind:value={newName} /></label>
@@ -358,7 +372,7 @@
 			<FormMessage message={addMessage} />
 			<p><button class="btn" type="submit" disabled={!ready || busy || addMissing.length > 0}>Add milestone</button></p>
 			{#if addMissing.length > 0}
-				<p class="hint">Fill in {addMissing.join(', ')} to add it.</p>
+				<p class="hint">Fill in {missingText} to add it.</p>
 			{/if}
 		</form>
 	{/if}
@@ -386,14 +400,14 @@
 					</div>
 					{#if c.decision_note}<div class="muted small">Client's note: “{c.decision_note}”</div>{/if}
 					{#if c.status === 'pending' && has('date_change.request')}
-						<button type="button" class="btn secondary small" disabled={!ready || busy} onclick={() => withdrawChange(c)}>Withdraw</button>
+						<p class="withdraw"><button type="button" class="btn secondary small" disabled={!ready || busy} aria-label="Withdraw the request for {c.milestone_name}" onclick={() => withdrawChange(c)}>Withdraw request</button></p>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 	{/if}
 	{#if has('date_change.request') && agreed.length > 0}
-		<form onsubmit={submitChange} novalidate>
+		<form onsubmit={submitChange} oninput={() => (changeMessage = '')} onchange={() => (changeMessage = '')} novalidate>
 			<h3>Ask the client to move a date</h3>
 			<div class="fields">
 				<label>Milestone
@@ -440,7 +454,7 @@
 			</ul>
 		{/if}
 		{#if has('date_change.request')}
-			<form onsubmit={addFlag} novalidate>
+			<form onsubmit={addFlag} oninput={() => (flagMessage = '')} onchange={() => (flagMessage = '')} novalidate>
 				<h3>Flag a client delay</h3>
 				<div class="fields">
 					<label>Related milestone
@@ -457,6 +471,7 @@
 				</div>
 				<FormMessage message={flagMessage} />
 				<p><button class="btn secondary" type="submit" disabled={!ready || busy || !flagExpected || !flagArrived}>Record delay</button></p>
+				{#if !flagExpected || !flagArrived}<p class="hint">Fill in when it was expected and when it arrived.</p>{/if}
 			</form>
 		{/if}
 	</section>
@@ -546,6 +561,9 @@
 	h3 {
 		font-size: 1rem;
 		margin-top: var(--space-4);
+	}
+	.withdraw {
+		margin: var(--space-2) 0 0;
 	}
 	.add {
 		margin-top: var(--space-4);

@@ -14,7 +14,8 @@ const FILTERS: Filter[] = ['waiting', 'at_risk', 'late', 'due_week'];
 /** The projects this person may see: the studio's projects home, or a client's project cards. */
 export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const cookie = request.headers.get('cookie');
-	const res = await api(fetch, '/api/projects', { cookie });
+	const archived = url.searchParams.get('archived') === '1' && locals.me?.side === 'studio';
+	const res = await api(fetch, archived ? '/api/projects?include_archived=true' : '/api/projects', { cookie });
 	if (res.status === 401) redirect(303, '/sign-in');
 	if (!res.ok) error(500, 'Could not load projects');
 	const projects = (await res.json()) as Array<Studio | Client>;
@@ -55,6 +56,7 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 		counters,
 		view,
 		filter,
+		archived,
 		canCreate: locals.me.studio_caps.includes('project.create')
 	};
 };

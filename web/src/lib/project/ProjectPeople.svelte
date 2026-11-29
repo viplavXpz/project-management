@@ -26,6 +26,8 @@
 	let name = $state('');
 	let contact = $state('');
 	let roleId = $state('');
+	let nameInput: HTMLInputElement | undefined = $state();
+	let contactInput: HTMLInputElement | undefined = $state();
 
 	$effect(() => {
 		if (!roleId && people.roles.length > 0) {
@@ -48,11 +50,13 @@
 		const value = contact.trim();
 		if (!name.trim()) {
 			message = "Enter the person's name.";
+			nameInput?.focus();
 			return;
 		}
 		const isEmail = value.includes('@');
 		if (isEmail ? !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value) : value.replace(/\D/g, '').length < 7) {
-			message = 'Enter an email address, or a WhatsApp number with the country code.';
+			message = 'Enter an email address, or a real WhatsApp number with the country code.';
+			contactInput?.focus();
 			return;
 		}
 		busy = true;
@@ -86,32 +90,20 @@
 		}
 	}
 
-	async function withdraw(person: PeopleStudio['people'][number]) {
-		const ok = await confirmAction({
-			title: `Withdraw ${person.name}'s invitation?`,
-			body: 'They will not be able to sign in with it. You can invite them again later.',
-			confirmLabel: 'Withdraw invitation',
-			danger: true
-		});
-		if (ok) {
-			await run(
-				() => sendJson(fetch, 'DELETE', `/api/admin/invitations/${person.invitation_id}`),
-				`${person.name}'s invitation was withdrawn.`
-			);
-		}
-	}
-
 	async function remove(person: PeopleStudio['people'][number]) {
+		const active = person.status === 'active';
 		const ok = await confirmAction({
-			title: `Remove ${person.name} from this project?`,
-			body: 'They lose access to this project straight away. You can invite them again later.',
-			confirmLabel: 'Remove from project',
+			title: active ? `Remove ${person.name} from this project?` : `Cancel ${person.name}'s invitation?`,
+			body: active
+				? 'They lose access to this project straight away. You can invite them again later.'
+				: 'Their invitation is withdrawn and they are taken off this project. You can invite them again later.',
+			confirmLabel: active ? 'Remove from project' : 'Cancel invitation',
 			danger: true
 		});
 		if (ok) {
 			await run(
 				() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/people/${person.user_id}`),
-				`${person.name} was removed from the project.`
+				active ? `${person.name} was removed from the project.` : `${person.name}'s invitation was cancelled.`
 			);
 		}
 	}
@@ -125,7 +117,7 @@
 	);
 </script>
 
-<section class="card" aria-labelledby="people-h">
+<section class="card" aria-label={studio ? 'Client people on this project' : 'People on this project'}>
 	<h2 id="people-h">{studio ? 'Client people on this project' : 'People on this project'}</h2>
 	{#if studio && !hasLead}
 		<p class="banner">Invite a client lead: they confirm the plan and decide date changes.</p>
@@ -162,20 +154,13 @@
 											`The invitation to ${person.name} was sent again.`
 										)}>Resend</button
 								>
-								<button
-									type="button"
-									class="btn secondary small"
-									disabled={!ready || busy}
-									aria-label="Withdraw invitation to {person.name}"
-									onclick={() => withdraw(person)}>Withdraw</button
-								>
 							{/if}
 							<button
 								type="button"
 								class="btn secondary small"
 								disabled={!ready || busy}
-								aria-label="Remove {person.name} from the project"
-								onclick={() => remove(person)}>Remove</button
+								aria-label={person.status === 'active' ? `Remove ${person.name} from the project` : `Cancel the invitation to ${person.name}`}
+								onclick={() => remove(person)}>{person.status === 'active' ? 'Remove' : 'Cancel invitation'}</button
 							>
 						</div>
 					</li>
@@ -197,15 +182,16 @@
 	{/if}
 
 	{#if people.roles.length > 0}
-		<form onsubmit={invite} novalidate>
+		<form onsubmit={invite} oninput={() => (message = '')} novalidate>
 			<h3>Invite someone</h3>
 			<div class="fields">
-				<label>Name <input class="field" type="text" maxlength="200" bind:value={name} autocomplete="off" /></label>
+				<label>Name <input class="field" type="text" maxlength="200" bind:this={nameInput} bind:value={name} autocomplete="off" /></label>
 				<label
 					>Email or WhatsApp number
 					<input
 						class="field"
 						type="text"
+						bind:this={contactInput}
 						bind:value={contact}
 						autocomplete="off"
 						autocapitalize="off"

@@ -7,12 +7,14 @@
 	let { data } = $props();
 
 	/** The URL for this view with one query change; keeps the other choice. */
-	function href(change: { view?: string; filter?: string | null }) {
+	function href(change: { view?: string; filter?: string | null; archived?: boolean }) {
 		const view = change.view ?? (data.side === 'studio' ? data.view : 'list');
 		const filter = change.filter === undefined ? (data.side === 'studio' ? data.filter : null) : change.filter;
 		const q = new URLSearchParams();
 		if (view === 'board') q.set('view', 'board');
 		if (filter) q.set('filter', filter);
+		const archived = change.archived ?? (data.side === 'studio' ? data.archived : false);
+		if (archived) q.set('archived', '1');
 		const s = q.toString();
 		return s ? `/?${s}` : '/';
 	}
@@ -86,6 +88,12 @@
 		{/each}
 	</ul>
 
+	<p class="archived-switch">
+		<a href={href({ archived: !data.archived })}>
+			{data.archived ? 'Hide archived projects' : 'Show archived projects too'}
+		</a>
+	</p>
+
 	{#if activeLabel}
 		<p class="showing" role="status">
 			Showing projects {activeLabel}.
@@ -103,7 +111,9 @@
 				<li class="card row-card">
 					<div class="main">
 						<h2><a href={`/projects/${project.id}`}>{project.name}</a></h2>
-						<p class="muted">{project.code} · {project.client_company_name}</p>
+						<p class="muted">
+							{project.code} · {project.client_company_name}{project.archived ? ' · Archived' : ''}
+						</p>
 						<StageSteps stage={project.stage} />
 					</div>
 					<dl class="facts">
@@ -132,7 +142,7 @@
 					{:else}
 						<ul>
 							{#each items as project (project.id)}
-								<li class="card">
+								<li class="card board-card">
 									<a class="title" href={`/projects/${project.id}`}>{project.name}</a>
 									<p class="muted">{project.code}</p>
 									<HealthBadge health={project.health} />
@@ -307,6 +317,24 @@
 		color: var(--text);
 		text-align: center;
 		letter-spacing: 0;
+	}
+	.archived-switch {
+		margin: 0 0 var(--space-3);
+	}
+	.archived-switch a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+	/* The whole board card opens the project, not only its title. */
+	.board-card {
+		position: relative;
+	}
+	.board-card .title::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-card);
 	}
 	.empty {
 		border: 1px dashed var(--border);

@@ -17,6 +17,11 @@ export const toasts = $state<Toast[]>([]);
 export function toast(text: string, tone: Toast['tone'] = 'ok', ms = 3500) {
 	const id = next++;
 	toasts.push({ id, text, tone });
+	// An action often removes the very button that was clicked (a row, a dialog): if focus fell
+	// back to the page body, put it on the main content so keyboard users keep their place.
+	setTimeout(() => {
+		if (document.activeElement === document.body) document.getElementById('main')?.focus();
+	}, 400);
 	setTimeout(() => {
 		const i = toasts.findIndex((t) => t.id === id);
 		if (i >= 0) toasts.splice(i, 1);
