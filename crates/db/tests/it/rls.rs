@@ -18,6 +18,8 @@ const ALL_TABLES: &[&str] = &[
     "client_delay_flags",
     "client_users",
     "date_change_requests",
+    "files",
+    "gc_queue",
     "holidays",
     "invitations",
     "invite_throttle_log",
@@ -31,20 +33,27 @@ const ALL_TABLES: &[&str] = &[
     "plan_snapshots",
     "project_members",
     "projects",
+    "renditions",
     "role_capabilities",
     "roles",
     "sessions",
+    "slots",
     "studio_memberships",
     "studio_notes",
     "studios",
     "tasks",
     "template_milestones",
+    "upload_sessions",
     "users",
+    "version_items",
+    "versions",
     "working_calendar",
 ];
 
-/// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions.
+/// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
+/// or (gc_queue) only the media worker.
 const NO_DIRECT_ACCESS: &[&str] = &[
+    "gc_queue",
     "invite_throttle_log",
     "otp_challenges",
     "otp_send_log",
@@ -235,6 +244,55 @@ async fn seed_planning(w: &World) {
     )
     .bind(template)
     .bind(studio)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    seed_media(w, review).await;
+}
+
+/// One row in every media table (migration 0017), on project P1, created by the Admin.
+async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
+    use db::testing::{NewFile, NewVersion};
+    let slot = w.s.slot(milestone, 1, "Hero 16:9", w.admin).await.unwrap();
+    let file = w
+        .s
+        .file(NewFile::ready(w.p1, "review", "hero.mov", w.admin))
+        .await
+        .unwrap();
+    w.s.version(NewVersion {
+        items: &[(slot, file)],
+        shared_as: Some(1),
+        ..NewVersion::internal(milestone, 1, w.admin)
+    })
+    .await
+    .unwrap();
+    w.s.rendition(file, "video_720").await.unwrap();
+    let uploading = w
+        .s
+        .file(NewFile {
+            status: "uploading",
+            ..NewFile::ready(w.p1, "review", "hero_v2.mov", w.admin)
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.upload_sessions (studio_id, project_id, file_id, s3_upload_id, part_bytes, \
+         parts, created_by, expires_at) values ($1, $2, $3, 'u-1', 16777216, 1, $4, $5)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(uploading)
+    .bind(w.admin.as_uuid())
+    .bind(t0() + Duration::days(7))
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.gc_queue (object_key, studio_id, reason, not_before) \
+         values ('s/x/orphan', $1, 'lease_lost', $2)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(t0())
     .execute(&w.db.admin)
     .await
     .unwrap();
@@ -732,6 +790,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_studio_id",
         "delivery_attempt",
         "delivery_start",
+        "guard_version_item",
+        "guard_version_update",
         "invite_find_user",
         "invite_insert_user",
         "invite_reserve_delivery",
@@ -740,6 +800,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "my_company_ids",
         "revoke_user_sessions",
         "role_is_builtin_admin",
+        "soft_delete_file",
+        "soft_delete_version",
         "visible_project_ids",
     ];
     let mut definers = Vec::new();
@@ -837,11 +899,13 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             "PERMISSIVE"
         };
         assert_eq!(permissive, expected, "{table}.{name}");
+        // xp_worker (migration 0017) has its own policies, named worker_*, on the media tables
+        // and the project's name only.
         assert!(
             roles == vec!["xp_migrator".to_string()]
                 || roles == vec!["xp_app".to_string()]
-                // The media worker (Plan 3, D12) has its own policies on its tables only.
-                || roles == vec!["xp_worker".to_string()],
+                // The media worker (Plan 3, D12) has its own policies, all named worker_*.
+                || (roles == vec!["xp_worker".to_string()] && name.starts_with("worker_")),
             "{table}: policy for unexpected roles {roles:?}"
         );
         for expr in [r.get::<String, _>(4), r.get::<String, _>(5)] {
