@@ -11,10 +11,13 @@
 pub mod audit;
 pub mod calendar;
 pub mod companies;
+pub mod date_changes;
+pub mod delay_flags;
 pub mod invitations;
 pub mod milestones;
 pub mod notes;
 pub mod otp;
+pub mod plans;
 pub mod pool;
 pub mod principal_loader;
 pub mod projects;

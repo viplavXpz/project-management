@@ -1,0 +1,155 @@
+//! Client delay flags: "feedback was due Tue and arrived Thu". Studio only. Nothing shifts
+//! automatically; the lead decides whether to raise a date-change request or absorb the delay.
+//! Plan 4 will create the same record automatically (`source = 'auto'`).
+
+use chrono::{DateTime, NaiveDate, Utc};
+use domain::ids::{DelayFlagId, MilestoneId, ProjectId, UserId};
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::audit::{AuditEntry, record};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DelayFlagRow {
+    pub id: DelayFlagId,
+    pub milestone_id: Option<MilestoneId>,
+    pub milestone_name: Option<String>,
+    pub expected_on: NaiveDate,
+    pub arrived_on: NaiveDate,
+    /// `arrived_on - expected_on`, in days.
+    pub days_late: i64,
+    pub note: String,
+    /// `manual` or `auto`.
+    pub source: String,
+    pub flagged_by: Option<UserId>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FlagOutcome {
+    Created(DelayFlagId),
+    NotFound,
+    /// The thing arrived on time (`not_late`).
+    Refused(&'static str),
+}
+
+#[derive(Debug, Clone)]
+pub struct NewFlag<'a> {
+    pub project: ProjectId,
+    pub milestone: Option<MilestoneId>,
+    pub expected_on: NaiveDate,
+    pub arrived_on: NaiveDate,
+    pub note: &'a str,
+    pub by: UserId,
+}
+
+pub async fn create(
+    conn: &mut PgConnection,
+    flag: &NewFlag<'_>,
+    now: DateTime<Utc>,
+) -> Result<FlagOutcome, sqlx::Error> {
+    let NewFlag {
+        project,
+        milestone,
+        expected_on,
+        arrived_on,
+        note,
+        by,
+    } = *flag;
+    let visible: bool = sqlx::query_scalar("select exists (select 1 from app.projects where id = $1)")
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if !visible {
+        return Ok(FlagOutcome::NotFound);
+    }
+    if let Some(m) = milestone {
+        let belongs: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.milestones where id = $1 and project_id = $2)",
+        )
+        .bind(m.as_uuid())
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if !belongs {
+            return Ok(FlagOutcome::NotFound);
+        }
+    }
+    if arrived_on <= expected_on {
+        return Ok(FlagOutcome::Refused("not_late"));
+    }
+    let id = DelayFlagId::new();
+    sqlx::query(
+        "insert into app.client_delay_flags \
+         (id, studio_id, project_id, milestone_id, expected_on, arrived_on, note, source, flagged_by, created_at) \
+         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, 'manual', $7, $8)",
+    )
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .bind(milestone.map(|m| m.as_uuid()))
+    .bind(expected_on)
+    .bind(arrived_on)
+    .bind(note)
+    .bind(by.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "delay_flag.created",
+            target_type: "project",
+            target_id: Some(project.as_uuid()),
+            data: serde_json::json!({ "expected_on": expected_on, "arrived_on": arrived_on }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(FlagOutcome::Created(id))
+}
+
+type Raw = (
+    Uuid,
+    Option<Uuid>,
+    Option<String>,
+    NaiveDate,
+    NaiveDate,
+    String,
+    String,
+    Option<Uuid>,
+    DateTime<Utc>,
+);
+
+pub async fn list(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<DelayFlagRow>, sqlx::Error> {
+    let rows: Vec<Raw> = sqlx::query_as(
+        "select f.id, f.milestone_id, m.name, f.expected_on, f.arrived_on, f.note, f.source, \
+                f.flagged_by, f.created_at \
+         from app.client_delay_flags f left join app.milestones m on m.id = f.milestone_id \
+         where f.project_id = $1 order by f.created_at desc, f.id desc",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, milestone, name, expected_on, arrived_on, note, source, by, created_at)| DelayFlagRow {
+                id: DelayFlagId(id),
+                milestone_id: milestone.map(MilestoneId),
+                milestone_name: name,
+                expected_on,
+                arrived_on,
+                days_late: (arrived_on - expected_on).num_days(),
+                note,
+                source,
+                flagged_by: by.map(UserId),
+                created_at,
+            },
+        )
+        .collect())
+}
