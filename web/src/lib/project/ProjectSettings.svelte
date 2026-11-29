@@ -27,6 +27,7 @@
 	const f = fields.draft;
 	let message = $state('');
 	let heading: HTMLElement | undefined = $state();
+	let editToggle: HTMLButtonElement | undefined = $state();
 
 	const roundsOk = $derived(f.rounds !== null && Number.isInteger(f.rounds) && f.rounds >= 0 && f.rounds <= 20);
 
@@ -55,12 +56,14 @@
 		}
 		const result = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/projects/${project.id}`, body), {
 			done: 'Project details saved.',
-			fallback: () => heading
+			// Saved: the form closes with its Save button, so focus goes to the button that opens it.
+			fallback: () => editToggle ?? heading,
+			onSettled: (r) => {
+				if (r.status !== 'ok') return;
+				fields.reset();
+				open = false;
+			}
 		});
-		if (result.status === 'ok') {
-			fields.reset();
-			open = false;
-		}
 		message = messageOf(result);
 	}
 
@@ -75,6 +78,7 @@
 			if (!ok) return;
 		}
 		message = '';
+		const confirmed = archived;
 		const result = await mutator.run(
 			() => sendJson(fetch, 'POST', `/api/projects/${project.id}/${archived ? 'archive' : 'unarchive'}`),
 			{
@@ -84,7 +88,7 @@
 				onOk: archived ? () => goto('/') : undefined
 			}
 		);
-		message = messageOf(result);
+		message = messageOf(result, { confirmed });
 	}
 </script>
 
@@ -97,6 +101,7 @@
 					<button
 						type="button"
 						class="btn secondary small"
+						bind:this={editToggle}
 						aria-expanded={open}
 						onclick={() => {
 							// Closing without saving drops the edits; opening shows what is saved now.

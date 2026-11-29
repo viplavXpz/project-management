@@ -54,7 +54,8 @@
 		message = '';
 		const result = await mutator.run(fn, { done, messages: DECIDE_MESSAGES });
 		working = '';
-		message = messageOf(result);
+		// Every decision here was confirmed in a dialog first.
+		message = messageOf(result, { confirmed: true });
 	}
 
 	async function confirmPlan() {
@@ -221,10 +222,20 @@
 				<label>Add a note (optional)
 					<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
 				</label>
+				{#if awaitingPlan}
+					<!-- Approving waits for the plan (the API refuses it: plan_sent); declining does not. -->
+					<p class="muted" data-testid="decide-wait">
+						{canConfirm
+							? 'Confirm the plan above first; then you can approve this request.'
+							: 'The plan above needs confirming first; then this request can be approved.'}
+					</p>
+				{/if}
 				<div class="buttons">
-					<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, true)}>
-						{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
-					</button>
+					{#if !awaitingPlan}
+						<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, true)}>
+							{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
+						</button>
+					{/if}
 					<button type="button" class="btn big secondary" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, false)}>Decline</button>
 				</div>
 			{:else}
