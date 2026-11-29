@@ -373,7 +373,7 @@ pub async fn update_returning(
         .fetch_one(&mut *conn)
         .await?;
         if strands {
-            return Ok(EditOutcome::Refused("tasks_outside_milestone"));
+            return Ok((EditOutcome::Refused("tasks_outside_milestone"), None));
         }
     }
     // A client-facing milestone's name is part of what a sent plan shows.
