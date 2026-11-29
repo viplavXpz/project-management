@@ -37,7 +37,9 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const all = projects as Studio[];
 	const visible = all.filter((p) => {
 		if (!filter) return true;
-		if (p.stage === 'delivered') return false;
+		// The counters count live projects only: a filter shows exactly what its counter counts,
+		// so archived and delivered projects never appear under one.
+		if (p.stage === 'delivered' || p.archived) return false;
 		switch (filter) {
 			case 'waiting':
 				return p.turn === 'client';
