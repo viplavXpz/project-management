@@ -941,6 +941,7 @@ dependencies = [
  "db",
  "domain",
  "dotenvy",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",

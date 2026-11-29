@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/admin/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put: operations["replace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/capabilities": {
         parameters: {
             query?: never;
@@ -257,6 +273,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/date-changes/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/date-changes/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -298,6 +362,22 @@ export interface paths {
         };
         get: operations["list"];
         put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/counters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["counters"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -318,6 +398,54 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/projects/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/date-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/delay-flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -332,6 +460,262 @@ export interface paths {
         put?: never;
         post: operations["invite_to_project"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reorder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/assignees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["assign"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/tasks/{tid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/tasks/{tid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["replace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/plan/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/plan/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/templates/{tid}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/unarchive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unarchive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
         options?: never;
         head?: never;
         patch?: never;
@@ -368,6 +752,25 @@ export interface components {
             side: string;
             status: string;
         };
+        ApplyBody: {
+            /**
+             * Format: date
+             * @description Every created milestone starts and ends on this day (default today, IST).
+             */
+            start_date?: string | null;
+        };
+        AssigneesBody: {
+            user_ids: string[];
+        };
+        CalendarView: {
+            /** @description `HH:MM` */
+            day_end: string;
+            /** @description `HH:MM` */
+            day_start: string;
+            holidays: components["schemas"]["HolidayView"][];
+            /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
+            weekdays: number[];
+        };
         CapEntry: {
             key: string;
             label: string;
@@ -391,6 +794,173 @@ export interface components {
             channel: components["schemas"]["ChannelIn"];
             identifier: string;
         };
+        CompanyView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        ConfirmBody: {
+            /** Format: int32 */
+            version: number;
+        };
+        ConfirmResult: {
+            /** @description How many milestones got an agreed date. */
+            locked: number;
+        };
+        /** @description The numbers above the projects list. */
+        Counters: {
+            /** Format: int32 */
+            at_risk: number;
+            /** Format: int32 */
+            due_this_week: number;
+            /** Format: int32 */
+            late: number;
+            /** Format: int32 */
+            waiting_on_client: number;
+        };
+        CreateCompany: {
+            name: string;
+        };
+        CreateFlag: {
+            /** Format: date */
+            arrived_on: string;
+            /** Format: date */
+            expected_on: string;
+            /** Format: uuid */
+            milestone_id?: string | null;
+            note?: string | null;
+        };
+        CreateMilestone: {
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            /** Format: date */
+            planned_end: string;
+            /** Format: date */
+            planned_start: string;
+        };
+        CreateProject: {
+            code: string;
+            /** Format: uuid */
+            company_id: string;
+            /** @description `any_member` (default) or `client_lead_only`. */
+            feedback_send_mode?: string | null;
+            job_type?: string | null;
+            name: string;
+            /**
+             * Format: int32
+             * @description Default 3.
+             */
+            round_limit?: number | null;
+            /**
+             * Format: uuid
+             * @description Start from a saved milestone list.
+             */
+            template_id?: string | null;
+        };
+        CreateRequest: {
+            /** Format: uuid */
+            milestone_id: string;
+            reason: string;
+            /** Format: date */
+            to_date: string;
+        };
+        CreateTask: {
+            /** Format: uuid */
+            assignee_user_id?: string | null;
+            name: string;
+            /** Format: date */
+            planned_end: string;
+            /** Format: date */
+            planned_start: string;
+        };
+        CreateTemplate: {
+            items: components["schemas"]["TemplateItemView"][];
+            name: string;
+        };
+        Created: {
+            /** Format: uuid */
+            id: string;
+        };
+        CreatedFlag: {
+            /** Format: uuid */
+            id: string;
+        };
+        CreatedMilestone: {
+            /** Format: uuid */
+            id: string;
+            plan_status: components["schemas"]["PlanStatus"];
+        };
+        CreatedProject: {
+            /** Format: uuid */
+            id: string;
+        };
+        CreatedRequest: {
+            /** Format: uuid */
+            id: string;
+        };
+        CreatedTask: {
+            /** Format: uuid */
+            id: string;
+        };
+        DateChangeView: {
+            decided_at?: string | null;
+            decision_note?: string | null;
+            /** Format: date */
+            from_date: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            reason: string;
+            requested_at: string;
+            requested_by?: null | components["schemas"]["PersonRef"];
+            /** @description `pending`, `approved`, `declined` or `withdrawn`. */
+            status: string;
+            /** Format: date */
+            to_date: string;
+        };
+        DateWarning: {
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            milestone_id: string;
+            name: string;
+            /** @description `non_working_day` or `holiday`. */
+            reason: string;
+        };
+        DecideBody: {
+            approve: boolean;
+            note?: string | null;
+        };
+        DelayFlagView: {
+            /** Format: date */
+            arrived_on: string;
+            created_at: string;
+            /** Format: int64 */
+            days_late: number;
+            /** Format: date */
+            expected_on: string;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            milestone_id?: string | null;
+            milestone_name?: string | null;
+            note: string;
+            /** @description `manual` now; `auto` once reviews create flags themselves (Plan 4). */
+            source: string;
+        };
+        /** @description The plan state after an edit. */
+        EditResult: {
+            plan_status: components["schemas"]["PlanStatus"];
+        };
+        /** @enum {string} */
+        Health: "on_track" | "at_risk" | "late";
+        HolidayView: {
+            /** Format: date */
+            date: string;
+            name: string;
+        };
         /** @description `{id, expires_at}`: the same for every audience. */
         InvitationResponse: {
             expires_at: string;
@@ -408,6 +978,106 @@ export interface components {
             /** @description Dotted capability keys of the studio role; always empty for client users. */
             studio_caps: string[];
             user_id: components["schemas"]["UserId"];
+        };
+        /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
+        MilestoneClientView: {
+            agreed: boolean;
+            /** Format: date */
+            due_date?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: date */
+            start_date?: string | null;
+            status: components["schemas"]["WorkStatus"];
+        };
+        /**
+         * @description What a milestone is for. Review and Delivery are what the client sees dates for.
+         * @enum {string}
+         */
+        MilestoneKind: "review" | "internal" | "delivery";
+        /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
+        MilestoneListDoc: components["schemas"]["MilestoneStudioView"][] | components["schemas"]["MilestoneClientView"][];
+        /** @description A milestone as studio users see it. */
+        MilestoneStudioView: {
+            /** Format: date */
+            agreed_date?: string | null;
+            /** @description Present only for callers who may see artist names. */
+            assignees?: components["schemas"]["PersonRef"][] | null;
+            completed_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            /** Format: date */
+            planned_end: string;
+            /** Format: date */
+            planned_start: string;
+            /** Format: int32 */
+            position: number;
+            status: components["schemas"]["WorkStatus"];
+            /** @description Present only for callers who may see internal work. */
+            tasks?: components["schemas"]["TaskView"][] | null;
+        };
+        NoteBody: {
+            body: string;
+        };
+        /** @description A studio note and when it was posted. */
+        NoteView: {
+            body: string;
+            posted_at: string;
+        };
+        PersonRef: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        PlanClientView: {
+            plan_status: components["schemas"]["PlanStatus"];
+            snapshot?: null | components["schemas"]["PlanSnapshotClient"];
+        };
+        /** @description Documentation-only: the studio or the client shape, by audience. */
+        PlanDoc: components["schemas"]["PlanStudioView"] | components["schemas"]["PlanClientView"];
+        /** @description One milestone of a sent plan. */
+        PlanMilestoneView: {
+            /** Format: date */
+            due_date?: string | null;
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: date */
+            start_date?: string | null;
+            status: components["schemas"]["WorkStatus"];
+        };
+        PlanSnapshotClient: {
+            confirmed_at?: string | null;
+            milestones: components["schemas"]["PlanMilestoneView"][];
+            sent_at: string;
+            status: string;
+            /** Format: int32 */
+            version: number;
+        };
+        PlanSnapshotStudio: {
+            confirmed_at?: string | null;
+            confirmed_by?: null | components["schemas"]["PersonRef"];
+            milestones: components["schemas"]["PlanMilestoneView"][];
+            sent_at: string;
+            /** @description `sent` or `confirmed`. */
+            status: string;
+            /** Format: int32 */
+            version: number;
+        };
+        /** @enum {string} */
+        PlanStatus: "draft" | "sent" | "confirmed";
+        PlanStudioView: {
+            /** @description A plan was sent before; with a Draft status this means "changed since it was sent". */
+            ever_sent: boolean;
+            plan_status: components["schemas"]["PlanStatus"];
+            snapshot?: null | components["schemas"]["PlanSnapshotStudio"];
         };
         PreviewInfo: {
             /** @description The real Admin behind this preview session. */
@@ -431,19 +1101,51 @@ export interface components {
          *     client users (per-audience projections; data is removed, never hidden).
          */
         ProjectListDoc: components["schemas"]["ProjectSummaryStudio"][] | components["schemas"]["ProjectSummaryClient"][];
-        /** @description What client users see of a project. No code, company or member names. */
+        /** @description What client users see of a project. No code, company, job type or members. */
         ProjectSummaryClient: {
+            /** Format: date */
+            delivery_date?: string | null;
+            health: components["schemas"]["Health"];
             /** Format: uuid */
             id: string;
             name: string;
+            plan_status: components["schemas"]["PlanStatus"];
+            /** Format: int32 */
+            round_limit: number;
+            /** Format: int32 */
+            rounds_used: number;
+            stage: components["schemas"]["Stage"];
+            studio_note?: null | components["schemas"]["NoteView"];
+            turn: components["schemas"]["Turn"];
         };
         /** @description What studio users see of a project. */
         ProjectSummaryStudio: {
+            archived: boolean;
             client_company_name: string;
             code: string;
+            /** Format: date */
+            delivery_date?: string | null;
+            feedback_send_mode: string;
+            health: components["schemas"]["Health"];
             /** Format: uuid */
             id: string;
+            job_type?: string | null;
             name: string;
+            plan_status: components["schemas"]["PlanStatus"];
+            /** Format: int32 */
+            round_limit: number;
+            /**
+             * Format: int32
+             * @description Always 0 until Plan 4 (review rounds).
+             */
+            rounds_used: number;
+            stage: components["schemas"]["Stage"];
+            studio_note?: null | components["schemas"]["NoteView"];
+            turn: components["schemas"]["Turn"];
+        };
+        ReorderBody: {
+            /** @description Every milestone of the project, in the new order. */
+            ids: string[];
         };
         RoleCreateBody: {
             /** @description Required unless `copy_from` is given (then the source's capabilities are the default). */
@@ -481,8 +1183,18 @@ export interface components {
         };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
+        SendResult: {
+            /** Format: int32 */
+            version: number;
+            warnings: components["schemas"]["DateWarning"][];
+        };
         /** @enum {string} */
         SideIn: "studio" | "client";
+        /** @enum {string} */
+        Stage: "setting_up" | "in_production" | "with_client" | "delivered";
+        StatusBody: {
+            status: components["schemas"]["WorkStatus"];
+        };
         /** @enum {string} */
         StatusIn: "active" | "deactivated";
         StudioBody: {
@@ -493,6 +1205,68 @@ export interface components {
             is_freelancer: boolean;
             phone?: string | null;
             role_id: components["schemas"]["RoleId"];
+        };
+        TaskStatusBody: {
+            status: components["schemas"]["WorkStatus"];
+        };
+        TaskView: {
+            assignee?: null | components["schemas"]["PersonRef"];
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date */
+            planned_end: string;
+            /** Format: date */
+            planned_start: string;
+            /** Format: int32 */
+            position: number;
+            status: components["schemas"]["WorkStatus"];
+        };
+        TemplateItemView: {
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+        };
+        TemplateView: {
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["TemplateItemView"][];
+            name: string;
+        };
+        /** @enum {string} */
+        Turn: "studio" | "client";
+        UpdateMilestone: {
+            /**
+             * Format: date
+             * @description Accepted only so it can be refused: agreed dates move through date-change requests
+             *     (`422 date_locked`). Sending the date it already has is a no-op.
+             */
+            agreed_date?: string | null;
+            kind?: null | components["schemas"]["MilestoneKind"];
+            name?: string | null;
+            /** Format: date */
+            planned_end?: string | null;
+            /** Format: date */
+            planned_start?: string | null;
+        };
+        UpdateProject: {
+            feedback_send_mode?: string | null;
+            /** @description An empty string clears the job type. */
+            job_type?: string | null;
+            name?: string | null;
+            /** Format: int32 */
+            round_limit?: number | null;
+        };
+        UpdateTask: {
+            /**
+             * Format: uuid
+             * @description A person, or `null` to unassign; absent leaves the assignee alone.
+             */
+            assignee_user_id?: string | null;
+            name?: string | null;
+            /** Format: date */
+            planned_end?: string | null;
+            /** Format: date */
+            planned_start?: string | null;
         };
         /** Format: uuid */
         UserId: string;
@@ -507,6 +1281,8 @@ export interface components {
             challenge_id: string;
             code: string;
         };
+        /** @enum {string} */
+        WorkStatus: "not_started" | "in_progress" | "done";
     };
     responses: never;
     parameters: never;
@@ -516,6 +1292,66 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarView"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     capabilities: {
         parameters: {
             query?: never;
@@ -1032,6 +1868,146 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCompany"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Date-change request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Date-change request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -1078,7 +2054,10 @@ export interface operations {
     };
     list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Studio users only: also list archived projects */
+                include_archived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1096,6 +2075,72 @@ export interface operations {
             };
             /** @description signed_out */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProject"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedProject"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    counters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Counters"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1132,6 +2177,206 @@ export interface operations {
             };
             /** @description not_found: unknown OR inaccessible, identical */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProject"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    archive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DateChangeView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedRequest"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelayFlagView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFlag"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedFlag"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1177,6 +2422,698 @@ export interface operations {
                 content?: never;
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MilestoneListDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMilestone"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedMilestone"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reorder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMilestone"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssigneesBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTask"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedTask"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Task id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Task id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTask"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Task id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskStatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Template id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unarchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTemplate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Template id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

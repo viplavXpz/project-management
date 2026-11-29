@@ -266,7 +266,16 @@ fn content_of(value: serde_json::Value) -> Vec<PlanContentMilestone> {
     serde_json::from_value(value).unwrap_or_default()
 }
 
-type ClientRaw = (i32, String, serde_json::Value, DateTime<Utc>, Option<DateTime<Utc>>);
+/// Whether a plan was ever sent for this project (a Draft plan that was sent before means "the
+/// plan changed since it was sent: send it again"). Studio only.
+pub async fn ever_sent(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select exists (select 1 from app.plan_snapshots where project_id = $1)")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await
+}
+
+type ClientRaw =(i32, String, serde_json::Value, DateTime<Utc>, Option<DateTime<Utc>>);
 
 type StudioRaw = (
     Uuid,
