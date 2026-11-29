@@ -1,0 +1,17 @@
+#!/bin/sh
+# Production database roles. Runs once, when the Postgres data directory is first created.
+#
+#   xp_migrator  owns the schema; used only by the one-shot `migrate`/`bootstrap` commands
+#   xp_app       the runtime role: not an owner, not a superuser, subject to forced row-level security
+#
+# The passwords come from the environment (see deploy/.env.example), never from this file.
+# The role names are fixed: the database guards recognise `xp_migrator` as the owner.
+set -eu
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
+	-v app_pw="$APP_DB_PASSWORD" -v mig_pw="$MIGRATOR_DB_PASSWORD" <<'SQL'
+create role xp_migrator login password :'mig_pw';
+create role xp_app login password :'app_pw' nosuperuser nobypassrls;
+grant xp_app to xp_migrator;
+create database xperienz owner xp_migrator;
+SQL

@@ -1,0 +1,14 @@
+target/
+.git/
+.local/
+.superpowers/
+.env
+.env.*
+!.env.example
+deploy/.env
+docs/
+web/node_modules/
+web/.svelte-kit/
+web/build/
+web/test-results/
+web/playwright-report/

@@ -1,0 +1,122 @@
+# Production stack: Caddy (TLS) -> web + api -> Postgres. Copy deploy/.env.example to
+# deploy/.env, fill it in, then:
+#
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm bootstrap \
+#       --studio-name "Xperienz" --admin-email you@your-domain.com
+name: xperienz
+
+x-api-build: &api-build
+  context: ..
+  dockerfile: deploy/api.Dockerfile
+
+x-api-env: &api-env
+  APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD}@postgres:5432/xperienz
+  MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
+  APP_ORIGIN: https://${APP_HOST}
+  OTP_HMAC_SECRET: ${OTP_HMAC_SECRET}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:-}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
+  SES_REGION: ${SES_REGION:-}
+  SES_FROM: ${SES_FROM:-}
+  SES_OTP_CONFIGURATION_SET: ${SES_OTP_CONFIGURATION_SET:-}
+  WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-meta}
+  WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+  WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+  WHATSAPP_OTP_TEMPLATE: ${WHATSAPP_OTP_TEMPLATE:-}
+  WHATSAPP_INVITE_TEMPLATE: ${WHATSAPP_INVITE_TEMPLATE:-xp_invitation}
+  WHATSAPP_OTP_TEMPLATE_LANGUAGE: ${WHATSAPP_OTP_TEMPLATE_LANGUAGE:-en}
+  STUDIO_TIMEZONE: Asia/Kolkata
+  # Caddy is the only proxy in front of the API: the rightmost X-Forwarded-For is the client.
+  TRUST_PROXY: "true"
+  RUST_LOG: ${RUST_LOG:-info,tower_http=info}
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in deploy/.env}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./initdb-prod:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d xperienz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: applies the schema migrations as the schema owner, then exits.
+  migrate:
+    build: *api-build
+    image: xperienz-api
+    command: ["migrate"]
+    environment:
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: *api-build
+    image: xperienz-api
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    image: xperienz-web
+    restart: unless-stopped
+    environment:
+      # adapter-node needs the public origin to accept form posts and build absolute URLs.
+      ORIGIN: https://${APP_HOST}
+      API_BASE_URL: http://api:8080
+      PORT: "3000"
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_HOST: ${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - api
+
+  # On demand: first-run setup (studio, built-in roles, first Admin invitation).
+  bootstrap:
+    build: *api-build
+    image: xperienz-api
+    entrypoint: ["bootstrap"]
+    profiles: ["tools"]
+    environment:
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
+      GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

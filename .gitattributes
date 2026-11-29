@@ -1,0 +1,4 @@
+# Shell scripts and server config must keep Linux line endings (they run in containers).
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+*.sql text eol=lf

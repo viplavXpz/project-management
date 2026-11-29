@@ -1,0 +1,26 @@
+# One origin for everything: /api/* goes to the Rust API, the rest to the web app.
+# Caddy obtains and renews the TLS certificate for $APP_HOST automatically.
+{$APP_HOST} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# The API only ever returns JSON or redirects: nothing in it may load anything.
+	handle /api/* {
+		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		reverse_proxy api:8080
+	}
+
+	# The web app sends its own Content-Security-Policy (default-src 'self', connect-src 'self',
+	# with script hashes for SvelteKit's inline bootstrap); a second policy here would only
+	# ever be stricter and break hydration.
+	handle {
+		reverse_proxy web:3000
+	}
+}

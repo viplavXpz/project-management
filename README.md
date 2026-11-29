@@ -1,0 +1,128 @@
+# Xperienz studio portal
+
+Where clients review CGI work, the studio plans who does what, and everyone sees how far a
+project is. This repository holds **Plan 1: the foundation** — sign-in, people, roles and
+permissions, the admin screens and the deployment — on which the review, planning and progress
+features are built.
+
+- Design: [`docs/superpowers/specs/2026-11-28-xperienz-studio-portal-design.md`](docs/superpowers/specs/2026-11-28-xperienz-studio-portal-design.md)
+- Plan 1: [`docs/superpowers/plans/2026-11-28-plan-01-foundation.md`](docs/superpowers/plans/2026-11-28-plan-01-foundation.md)
+- Stack research: [`docs/research/tech-stack.md`](docs/research/tech-stack.md)
+
+## What is in it
+
+| Part | Where | What |
+|---|---|---|
+| API | `crates/api` | Rust + Axum. Sign-in, sessions, invitations, roles, preview-as, OpenAPI contract |
+| Permissions | `crates/domain` | The capability catalogue and the single `can()` every request goes through |
+| Database | `crates/db` | PostgreSQL schema, forced row-level security, the only place that touches data |
+| Providers | `crates/providers` | Email (Amazon SES) and WhatsApp (Meta Cloud API), each behind a trait with a fake |
+| Web | `web` | SvelteKit (server-rendered): sign-in, signed-in shell, admin people and roles |
+| Deploy | `deploy` | Dockerfiles, Compose, Caddy (TLS), database role setup |
+
+How access works, in one paragraph: every request carries a server-side session; the API loads the
+person's capabilities **fresh on each request** and asks `can(person, capability, project)`;
+Postgres independently refuses rows outside the person's projects (forced row-level security with a
+non-owner login). Anything a person cannot access is answered `404`, never `403`. Clients and
+studio staff get different response shapes, so restricted data is absent, not hidden.
+
+## Run it locally
+
+You need Rust (see `rust-toolchain.toml`), Node 24 and PostgreSQL 18.
+
+```powershell
+# 1. A project-local Postgres on port 5544 (Windows). On first run it creates the roles and database.
+powershell -File scripts/dev-db.ps1
+
+# 2. Settings: copy and edit. `DATABASE_URL` must stay the migrator URL (tests create databases).
+copy .env.example .env
+
+# 3. Apply the schema, then start the API (http://127.0.0.1:8080)
+cargo run -p api --bin migrate
+cargo run -p api
+
+# 4. Start the web app (http://localhost:5173; /api is proxied to the API)
+cd web; npm install; npm run dev
+```
+
+With Docker instead of the Windows script: `docker compose -f deploy/docker-compose.dev.yml up`
+starts Postgres on port 5544 with the same roles.
+
+Locally, email and WhatsApp are **fakes** (`EMAIL_PROVIDER=capture`, `WHATSAPP_PROVIDER=fake`):
+nothing is ever sent. Signing in with a code is therefore tested through the test-only endpoints
+below, not by waiting for an email.
+
+### First run: create the studio and the first Admin
+
+```powershell
+$env:MIGRATOR_DATABASE_URL = "postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz"
+$env:GOOGLE_WORKSPACE_DOMAIN = "xperie.nz"   # the Admin's email must belong to it
+cargo run -p api --bin bootstrap -- --studio-name "Xperienz" --admin-email you@xperie.nz --admin-name "Your Name"
+```
+
+It applies the migrations, creates the studio and the six built-in roles, and invites you as the
+first Admin; you become active when you first **sign in with Google**. It is safe to run again: it
+changes nothing once an Admin exists, except that it issues a fresh invitation if yours expired
+before you signed in.
+
+## Settings
+
+`.env.example` (local) and `deploy/.env.example` (production) list every setting with comments.
+The important ones:
+
+| Setting | Meaning |
+|---|---|
+| `APP_DATABASE_URL` | Runtime login (`xp_app`, not an owner: row-level security applies) |
+| `MIGRATOR_DATABASE_URL` | Schema owner (`xp_migrator`): migrations and bootstrap only |
+| `DATABASE_URL` | Local only: used by the test harness, must be the migrator URL |
+| `APP_ORIGIN` | The public address (`https://…` in production). Cookies are `Secure` exactly when it is https |
+| `OTP_HMAC_SECRET` | ≥ 32 random bytes; keys sign-in code hashes and the OAuth state cookie |
+| `GOOGLE_*` | Staff sign in with Google Workspace; register `<APP_ORIGIN>/api/auth/google/callback` |
+| `EMAIL_PROVIDER`, `SES_*` | `capture` (local) or `ses` |
+| `WHATSAPP_PROVIDER`, `WHATSAPP_*` | `fake` (local) or `meta` |
+| `TRUST_PROXY` | `true` only behind Caddy, so rate limits use the real client address |
+
+## Tests
+
+```powershell
+cargo test --workspace                       # API, permissions, database isolation, bootstrap
+cargo clippy --all-targets -- -D warnings
+cd web
+npm run check                                # types
+npx playwright install chromium              # once
+npx playwright test                          # browser tests (starts the API and the web app)
+```
+
+The browser tests run the real API built with the `test-endpoints` feature, which adds
+`/api/test/seed`, `/api/test/sign-in-as` and `/api/test/last-email`. **That feature is never part
+of a normal or release build.** Running the tests wipes the `xperienz` development database.
+
+### The API contract
+
+The API documents itself at `GET /api/openapi.json`. `npm run gen:api` (in `web/`) regenerates
+`web/src/lib/api/schema.d.ts` from it; CI fails if the committed file is out of date.
+
+## Deploy
+
+```powershell
+copy deploy\.env.example deploy\.env        # fill it in
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm bootstrap `
+    --studio-name "Xperienz" --admin-email you@your-domain.com
+```
+
+Caddy serves `https://<APP_HOST>` (certificate obtained and renewed automatically): `/api/*` goes
+to the API, everything else to the web app. Both containers run as non-root users.
+
+## Known limits of this release
+
+These were **not verified** here, and need a real check before the first client is invited:
+
+- The Docker images were not built (no Docker engine was available): the Compose file is validated
+  (`docker compose config`) and the Rust and web builds are proven, but run
+  `docker compose … build` once on the target machine.
+- Google Workspace sign-in, Amazon SES and the Meta WhatsApp Cloud API were exercised only against
+  fakes and local mock servers, never the live services.
+- Real-device behaviour (WhatsApp's in-app browser, iPhone) is untested; see the design document,
+  §14.
+- Expired sign-in codes and rate-limit records are not yet purged by a background job.
