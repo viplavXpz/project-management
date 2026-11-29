@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ClientProject from '$lib/project/ClientProject.svelte';
 	import StudioProject from '$lib/project/StudioProject.svelte';
 
 	let { data } = $props();
@@ -20,6 +21,12 @@
 		can={data.can}
 	/>
 {:else}
-	<p><a href="/">← All projects</a></p>
-	<h1>{data.project.name}</h1>
+	<ClientProject
+		id={data.id}
+		project={data.project}
+		milestones={data.milestones}
+		plan={data.plan}
+		dateChanges={data.dateChanges}
+		can={data.can}
+	/>
 {/if}

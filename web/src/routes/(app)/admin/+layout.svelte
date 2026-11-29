@@ -11,6 +11,12 @@
 	{#if data.canManageRoles}
 		<a href="/admin/roles" aria-current={page.url.pathname.startsWith('/admin/roles') ? 'page' : undefined}>Roles</a>
 	{/if}
+	{#if data.canManageClients}
+		<a href="/admin/clients" aria-current={page.url.pathname.startsWith('/admin/clients') ? 'page' : undefined}>Clients</a>
+	{/if}
+	{#if data.canManageCalendar}
+		<a href="/admin/calendar" aria-current={page.url.pathname.startsWith('/admin/calendar') ? 'page' : undefined}>Calendar</a>
+	{/if}
 </nav>
 
 {@render children()}

@@ -5,8 +5,17 @@
 
 	let { data, children } = $props();
 
+	const caps = $derived(data.me.studio_caps);
 	const isAdmin = $derived(
-		data.me.studio_caps.includes('users.manage') || data.me.studio_caps.includes('roles.manage')
+		caps.includes('users.manage') || caps.includes('roles.manage') || caps.includes('settings.manage')
+	);
+	// Land on the first admin screen this person may open.
+	const adminHref = $derived(
+		caps.includes('users.manage')
+			? '/admin/people'
+			: caps.includes('roles.manage')
+				? '/admin/roles'
+				: '/admin/calendar'
 	);
 
 	async function signOut() {
@@ -32,7 +41,7 @@
 		<nav aria-label="Main">
 			<a href="/">Projects</a>
 			{#if isAdmin}
-				<a href="/admin/people">Admin</a>
+				<a href={adminHref}>Admin</a>
 			{/if}
 		</nav>
 		<div class="who">

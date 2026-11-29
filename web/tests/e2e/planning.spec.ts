@@ -238,3 +238,140 @@ test('an artist sees the project but cannot change the plan', async ({ page }) =
 	await expect(page.getByRole('button', { name: 'Add milestone' })).toHaveCount(0);
 	await expect(page.getByLabel('Expected on')).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------------------------------------
+// The client's project page and the admin screens
+// ---------------------------------------------------------------------------------------------
+
+/** A browser-less session for the lead, to set the scene through the API. */
+async function leadSession(playwright: Playwright) {
+	const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const res = await ctx.post('/api/test/sign-in-as', { data: { email: seed.lead_email } });
+	expect(res.status()).toBe(204);
+	return ctx;
+}
+
+async function leadSendsPlan(playwright: Playwright) {
+	const ctx = await leadSession(playwright);
+	const res = await ctx.post(`/api/projects/${seed.project_visible}/plan/send`);
+	expect(res.status()).toBe(200);
+	return ctx;
+}
+
+test.describe('on a 375px phone', () => {
+	test.use({ viewport: { width: 375, height: 812 } });
+
+	test('client confirms the plan on a phone', async ({ page, playwright }) => {
+		await (await leadSendsPlan(playwright)).dispose();
+		await signInAs(page, seed.client_email);
+		await open(page, `/projects/${seed.project_visible}`);
+
+		const action = page.getByRole('region', { name: 'Your action' });
+		await expect(action).toContainText('Please confirm the plan');
+		await expect(action).toContainText('Layout review');
+		await expect(action).not.toContainText('Modelling');
+		const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
+
+		await action.getByRole('button', { name: 'Confirm plan' }).click();
+		await expect(action).toContainText('Nothing is waiting for you');
+		await expect(page.getByRole('region', { name: 'Progress' })).toContainText('Agreed');
+	});
+});
+
+test('the confirm button works from the keyboard with a visible focus ring', async ({ page, playwright }) => {
+	await (await leadSendsPlan(playwright)).dispose();
+	await signInAs(page, seed.client_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const confirm = page.getByRole('button', { name: 'Confirm plan' });
+	await confirm.focus();
+	const outline = await confirm.evaluate((el) => getComputedStyle(el).outlineStyle);
+	expect(outline).not.toBe('none');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('region', { name: 'Your action' })).toContainText('Nothing is waiting for you');
+});
+
+test('a client declines a date change and the old date stands', async ({ page, playwright }) => {
+	const lead = await leadSendsPlan(playwright);
+	await clientConfirms(playwright, seed.project_visible, seed.client_email);
+	const list = await (await lead.get(`/api/projects/${seed.project_visible}/milestones`)).json();
+	const review = list.find((m: { name: string }) => m.name === 'Layout review');
+	const asked = await lead.post(`/api/projects/${seed.project_visible}/date-changes`, {
+		data: { milestone_id: review.id, to_date: '2030-03-18', reason: 'Assets arrived late' }
+	});
+	expect(asked.status()).toBe(201);
+	await lead.dispose();
+
+	await signInAs(page, seed.client_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const action = page.getByRole('region', { name: 'Your action' });
+	await expect(action).toContainText('The studio asks to move a date');
+	await expect(action).toContainText('Assets arrived late');
+	await action.getByRole('button', { name: 'Decline' }).click();
+	await expect(action).toContainText('Nothing is waiting for you');
+	const progress = page.getByRole('region', { name: 'Progress' });
+	await expect(progress).toContainText('Thu, 14 Mar 2030');
+	await expect(page.getByRole('region', { name: 'Date changes' })).toContainText('Kept the original date');
+});
+
+test('a client never sees artist names, tasks or the dates of internal work', async ({ page, playwright }) => {
+	const lead = await leadSession(playwright);
+	const list = await (await lead.get(`/api/projects/${seed.project_visible}/milestones`)).json();
+	const review = list.find((m: { name: string }) => m.name === 'Layout review');
+	const people = await (await lead.get(`/api/projects/${seed.project_visible}/assignable-people`)).json();
+	const arjun = people.find((p: { name: string }) => p.name === 'Arjun');
+	const made = await lead.post(`/api/projects/${seed.project_visible}/milestones/${review.id}/tasks`, {
+		data: { name: 'Blocking pass', planned_start: '2030-03-09', planned_end: '2030-03-11', assignee_user_id: arjun.user_id }
+	});
+	expect(made.status()).toBe(201);
+	await (await lead.post(`/api/projects/${seed.project_visible}/plan/send`)).ok();
+	await lead.dispose();
+
+	await signInAs(page, seed.client_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const body = page.locator('body');
+	await expect(body).toContainText('Layout review');
+	await expect(body).not.toContainText('Arjun');
+	await expect(body).not.toContainText('Blocking pass');
+	// The internal milestone shows by name and status only: no date next to it.
+	await expect(page.getByRole('region', { name: 'Progress' }).getByRole('listitem').filter({ hasText: 'Modelling' })).not.toContainText('2030');
+});
+
+test('a client cannot open the admin screens', async ({ page }) => {
+	await signInAs(page, seed.client_email);
+	for (const url of ['/admin/calendar', '/admin/clients']) {
+		await page.goto(url);
+		await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+	}
+});
+
+test('admin edits the working calendar and adds a holiday', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/calendar');
+	await expect(page.getByLabel('Saturday')).toBeChecked();
+	await expect(page.getByLabel('Sunday')).not.toBeChecked();
+	await page.getByLabel('Saturday').uncheck();
+	await page.getByLabel('Holiday date').fill('2030-12-25');
+	await page.getByLabel('Holiday name').fill('Christmas');
+	await page.getByRole('button', { name: 'Add holiday' }).click();
+	await page.getByRole('button', { name: 'Save calendar' }).click();
+	await expect(page.getByRole('status')).toContainText('Calendar saved');
+
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByLabel('Saturday')).not.toBeChecked();
+	await expect(page.getByText('Christmas')).toBeVisible();
+});
+
+test('admin adds a client company', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/clients');
+	await expect(page.getByText('Kestrel Films')).toBeVisible();
+	await page.getByLabel('Add a client company').fill('Falcon Films');
+	await page.getByRole('button', { name: 'Add company' }).click();
+	await expect(page.getByText('Falcon Films')).toBeVisible();
+	// A duplicate (any letter case) is explained in plain words.
+	await page.getByLabel('Add a client company').fill('falcon films');
+	await page.getByRole('button', { name: 'Add company' }).click();
+	await expect(page.getByRole('alert')).toContainText('already exists');
+});
