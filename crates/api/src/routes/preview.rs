@@ -42,13 +42,14 @@ enum Started {
     Yes,
     No,
     Stronger,
+    AccessEnded,
 }
 
 #[utoipa::path(
     post, path = "/api/admin/preview/{user_id}", tag = "admin",
     security(("session" = [])),
     params(("user_id" = uuid::Uuid, Path, description = "The person to view the app as")),
-    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_target_stronger"))
+    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_target_stronger, preview_access_ended"))
 )]
 async fn start(
     State(state): State<AppState>,
@@ -83,6 +84,18 @@ async fn start(
                 .await?;
         if active != Some(true) {
             return Ok::<Started, sqlx::Error>(Started::No);
+        }
+        // A freelancer whose access ended cannot sign in, so there is nothing to preview
+        // (review P-3 v2): the preview would only sign the previewer out.
+        let ends: Option<chrono::NaiveDate> = sqlx::query_scalar(
+            "select access_ends_on from app.studio_memberships where user_id = $1 and is_freelancer",
+        )
+        .bind(target.as_uuid())
+        .fetch_optional(&mut *c)
+        .await?
+        .flatten();
+        if ends.is_some_and(|day| now > domain::clock::end_of_day_ist(day)) {
+            return Ok(Started::AccessEnded);
         }
         // Never preview someone whose studio role holds more than the previewer's (C-3).
         let target_role: Option<uuid::Uuid> = sqlx::query_scalar(
@@ -131,6 +144,9 @@ async fn start(
         Started::No => return Err(ApiError::NotFound),
         Started::Stronger => {
             return Err(ApiError::Unprocessable("preview_target_stronger"));
+        }
+        Started::AccessEnded => {
+            return Err(ApiError::Unprocessable("preview_access_ended"));
         }
     }
 

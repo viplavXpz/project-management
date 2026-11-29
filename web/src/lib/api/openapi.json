@@ -272,7 +272,7 @@
             "description": ""
           },
           "422": {
-            "description": "preview_target_stronger"
+            "description": "preview_target_stronger, preview_access_ended"
           }
         },
         "security": [
@@ -477,6 +477,41 @@
       }
     },
     "/api/admin/users/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete someone who was invited but never got in (review S-8): for example an address a\nclient lead invited by mistake, which would otherwise block inviting that person properly.\nAnyone who ever signed in or accepted an invitation is `422 has_signed_in` (deactivate them\ninstead). Audited as `user.deleted`.",
+        "operationId": "delete_invitee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "has_signed_in, role_exceeds_actor"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "admin"
@@ -1360,7 +1395,7 @@
         },
         "responses": {
           "201": {
-            "description": "Identical for every outcome",
+            "description": "Identical for every outcome for a client-side inviter",
             "content": {
               "application/json": {
                 "schema": {
@@ -1371,6 +1406,9 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "Studio inviters only: is_staff, belongs_to_other_company, user_deactivated, already_member"
           },
           "422": {
             "description": ""
@@ -2119,6 +2157,63 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "last_confirmer"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "change_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Client person",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "unknown_role, role_side_mismatch, last_confirmer"
           }
         },
         "security": [
@@ -2254,6 +2349,92 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/studio-people": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "list_studio_people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudioProjectPerson"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/studio-people/{user_id}": {
+      "delete": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "remove_studio_person",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Studio person",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
             "description": ""
           }
         },
@@ -2471,9 +2652,14 @@
           "side",
           "status",
           "is_freelancer",
-          "invitation_delivery_failed"
+          "invitation_delivery_failed",
+          "access_ended"
         ],
         "properties": {
+          "access_ended": {
+            "type": "boolean",
+            "description": "A freelancer whose access end date has passed (studio-local date): they cannot sign\nin, be assigned work or be previewed."
+          },
           "access_ends_on": {
             "type": [
               "string",
@@ -2682,6 +2868,19 @@
           "remove",
           "make_internal"
         ]
+      },
+      "ChangeRoleBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "ChannelIn": {
         "type": "string",
@@ -3853,9 +4052,14 @@
         "type": "object",
         "required": [
           "people",
-          "roles"
+          "roles",
+          "has_confirmer"
         ],
         "properties": {
+          "has_confirmer": {
+            "type": "boolean",
+            "description": "Someone at the client can confirm the plan: an active member, or an invited one with an\nunexpired invitation, whose role holds `plan.confirm`."
+          },
           "people": {
             "type": "array",
             "items": {
@@ -3875,9 +4079,13 @@
         "required": [
           "name",
           "role_name",
-          "status"
+          "status",
+          "can_confirm"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -3898,14 +4106,20 @@
           "role_id",
           "role_name",
           "status",
+          "can_confirm",
           "invitation_delivery_failed"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "Their role holds `plan.confirm`."
+          },
           "email": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Only for callers with `people.view_client_contacts`."
           },
           "invitation_delivery_failed": {
             "type": "boolean",
@@ -3931,7 +4145,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Only for callers with `people.view_client_contacts`."
           },
           "role_id": {
             "type": "string",
@@ -4136,9 +4351,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "can_confirm"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "The role holds `plan.confirm`."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -4391,6 +4611,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "StudioProjectPerson": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "is_freelancer"
+        ],
+        "properties": {
+          "is_freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "TaskStatusBody": {
         "type": "object",

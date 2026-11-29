@@ -174,7 +174,13 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete someone who was invited but never got in (review S-8): for example an address a
+         *     client lead invited by mistake, which would otherwise block inviting that person properly.
+         *     Anyone who ever signed in or accepted an invitation is `422 has_signed_in` (deactivate them
+         *     instead). Audited as `user.deleted`.
+         */
+        delete: operations["delete_invitee"];
         options?: never;
         head?: never;
         patch: operations["update"];
@@ -654,7 +660,7 @@ export interface paths {
         delete: operations["remove"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["change_role"];
         trace?: never;
     };
     "/api/projects/{id}/plan": {
@@ -700,6 +706,38 @@ export interface paths {
         put?: never;
         post: operations["send"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/studio-people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_studio_people"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/studio-people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_studio_person"];
         options?: never;
         head?: never;
         patch?: never;
@@ -775,6 +813,11 @@ export interface components {
     schemas: {
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
         AdminUserView: {
+            /**
+             * @description A freelancer whose access end date has passed (studio-local date): they cannot sign
+             *     in, be assigned work or be previewed.
+             */
+            access_ended: boolean;
             /** Format: date */
             access_ends_on?: string | null;
             display_name: string;
@@ -844,6 +887,10 @@ export interface components {
          * @enum {string}
          */
         ChangeKind: "move" | "remove" | "make_internal";
+        ChangeRoleBody: {
+            /** Format: uuid */
+            role_id: string;
+        };
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
         CodeRequest: {
@@ -1193,16 +1240,25 @@ export interface components {
         /** @description Documentation-only: the studio or the client shape, by audience. */
         ProjectPeopleDoc: components["schemas"]["ProjectPeopleStudio"] | components["schemas"]["ProjectPeopleClient"];
         ProjectPeopleStudio: {
+            /**
+             * @description Someone at the client can confirm the plan: an active member, or an invited one with an
+             *     unexpired invitation, whose role holds `plan.confirm`.
+             */
+            has_confirmer: boolean;
             people: components["schemas"]["ProjectPersonStudio"][];
             roles: components["schemas"]["RoleChoice"][];
         };
         ProjectPersonClient: {
+            can_confirm: boolean;
             name: string;
             role_name: string;
             /** @description `active`, `invited` or `expired`. */
             status: string;
         };
         ProjectPersonStudio: {
+            /** @description Their role holds `plan.confirm`. */
+            can_confirm: boolean;
+            /** @description Only for callers with `people.view_client_contacts`. */
             email?: string | null;
             /** @description The last delivery of the live invitation failed (offer "Resend"). */
             invitation_delivery_failed: boolean;
@@ -1210,6 +1266,7 @@ export interface components {
             /** Format: uuid */
             invitation_id?: string | null;
             name: string;
+            /** @description Only for callers with `people.view_client_contacts`. */
             phone?: string | null;
             /** Format: uuid */
             role_id: string;
@@ -1269,6 +1326,8 @@ export interface components {
             ids: string[];
         };
         RoleChoice: {
+            /** @description The role holds `plan.confirm`. */
+            can_confirm: boolean;
             /** Format: uuid */
             id: string;
             name: string;
@@ -1331,6 +1390,12 @@ export interface components {
             is_freelancer: boolean;
             phone?: string | null;
             role_id: components["schemas"]["RoleId"];
+        };
+        StudioProjectPerson: {
+            is_freelancer: boolean;
+            name: string;
+            /** Format: uuid */
+            user_id: string;
         };
         TaskStatusBody: {
             status: components["schemas"]["WorkStatus"];
@@ -1667,7 +1732,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description preview_target_stronger */
+            /** @description preview_target_stronger, preview_access_ended */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1836,6 +1901,39 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_invitee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resource id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description has_signed_in, role_exceeds_actor */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2561,7 +2659,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Identical for every outcome */
+            /** @description Identical for every outcome for a client-side inviter */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -2571,6 +2669,13 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Studio inviters only: is_staff, belongs_to_other_company, user_deactivated, already_member */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3080,6 +3185,52 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description last_confirmer */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Client person */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeRoleBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown_role, role_side_mismatch, last_confirmer */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     read: {
@@ -3175,6 +3326,62 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list_studio_people: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudioProjectPerson"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_studio_person: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Studio person */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

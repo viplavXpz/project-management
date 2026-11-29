@@ -11,7 +11,8 @@ import type {
 	Person,
 	StudioMilestone,
 	StudioPlan,
-	StudioProject
+	StudioProject,
+	StudioProjectPerson
 } from '$lib/project/types';
 import type { PageServerLoad } from './$types';
 
@@ -49,7 +50,12 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		const projectPeople = caps.has('client.invite')
 			? await get<PeopleStudio>('/people', true)
 			: null;
+		const studioPeople =
+			caps.has('task.assign') && caps.has('people.view_artist_names')
+				? await get<StudioProjectPerson[]>('/studio-people', true)
+				: null;
 		return {
+			studioPeople,
 			side: 'studio' as const,
 			id: params.id,
 			project,

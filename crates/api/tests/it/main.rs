@@ -13,6 +13,7 @@ mod isolation;
 mod openapi;
 mod ops;
 mod otp_sign_in;
+mod people_access;
 mod plan_confirm;
 mod plan_flow;
 mod plan_update;

@@ -20,3 +20,4 @@ export type MilestoneKind = 'review' | 'internal' | 'delivery';
 export type ChangeKind = 'move' | 'remove' | 'make_internal';
 export type PeopleStudio = S['ProjectPeopleStudio'];
 export type PeopleClient = S['ProjectPeopleClient'];
+export type StudioProjectPerson = S['StudioProjectPerson'];

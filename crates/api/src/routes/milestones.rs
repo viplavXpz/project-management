@@ -293,11 +293,12 @@ async fn assignable(
 ) -> Result<Json<Vec<PersonRef>>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::TaskAssign, project)?;
+    let today = state.clock.now().with_timezone(&domain::clock::studio_tz()).date_naive();
     let rows = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
-        Ok(db::tasks::assignable_people(c).await?)
+        Ok(db::tasks::assignable_people(c, today).await?)
     })
     .await?;
     Ok(Json(
@@ -542,7 +543,8 @@ async fn assign(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
-        match db::milestones::set_assignees(c, id, &users).await? {
+        let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+        match db::milestones::set_assignees(c, id, &users, today, p.user_id, now).await? {
             AssignOutcome::Applied => {}
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),

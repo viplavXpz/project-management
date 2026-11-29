@@ -68,25 +68,36 @@ pub async fn list_for_project(
     Ok(rows.into_iter().filter_map(convert).collect())
 }
 
-/// Active studio users, the people work can be assigned to.
+/// Active studio users, the people work can be assigned to on `today` (studio-local date):
+/// freelancers whose access has ended are left out (review P-3 v2).
 pub async fn assignable_people(
     conn: &mut PgConnection,
+    today: NaiveDate,
 ) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
     sqlx::query_as(
-        "select id, display_name from app.users where side = 'studio' and status = 'active' \
-         order by lower(display_name), id",
+        "select u.id, u.display_name from app.users u \
+         join app.studio_memberships m on m.user_id = u.id \
+         where u.side = 'studio' and u.status = 'active' \
+           and not (m.is_freelancer and m.access_ends_on < $1) \
+         order by lower(u.display_name), u.id",
     )
+    .bind(today)
     .fetch_all(conn)
     .await
 }
 
-/// Display names of the given studio users (for showing task assignees).
+/// Display names of the given users (for showing task assignees and who did what). Someone
+/// deactivated is marked, since they still appear in history (review F-11).
 pub async fn display_names(
     conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, String>, sqlx::Error> {
     let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("select id, display_name from app.users where id = any($1)")
+        sqlx::query_as(
+            "select id, case when status = 'deactivated' then display_name || ' (deactivated)' \
+                             else display_name end \
+             from app.users where id = any($1)",
+        )
             .bind(ids)
             .fetch_all(conn)
             .await?;
@@ -241,6 +252,20 @@ pub async fn create(
             && all_active_studio_users(conn, &[*only]).await?
         {
             assignee = Some(UserId(*only));
+        }
+        // Whoever no longer has any assignment here loses project access (review P-4).
+        let by: Uuid = sqlx::query_scalar("select app.current_user_id()")
+            .fetch_one(&mut *conn)
+            .await?;
+        for gone in removed.iter().filter(|u| assignee.map(|a| a.as_uuid()) != Some(**u)) {
+            crate::project_people::release_if_unassigned(
+                conn,
+                parent.project_id,
+                UserId(*gone),
+                UserId(by),
+                now,
+            )
+            .await?;
         }
     }
     let id = TaskId::new();

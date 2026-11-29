@@ -700,6 +700,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .await
     .unwrap();
     let expected_definers = [
+        "admin_delete_invitee",
         "auth_accept_invitation",
         "auth_bind_google_sub",
         "auth_create_otp_challenge",

@@ -221,7 +221,7 @@ async fn milestone_status_and_assignees_wait_for_the_project_lock(pool: PgPool) 
                         == StatusOutcome::Applied
                 }
                 _ => {
-                    db::milestones::set_assignees(&mut second, w.review, &[w.artist]).await.unwrap()
+                    db::milestones::set_assignees(&mut second, w.review, &[w.artist], d(12, 1), w.lead, t0()).await.unwrap()
                         == AssignOutcome::Applied
                 }
             };
@@ -238,10 +238,10 @@ async fn milestone_status_and_assignees_wait_for_the_project_lock(pool: PgPool) 
 async fn concurrent_assignee_lists_do_not_merge(pool: PgPool) {
     let w = world(pool).await;
     let mut first = begin(&w).await;
-    db::milestones::set_assignees(&mut first, w.review, &[w.artist]).await.unwrap();
+    db::milestones::set_assignees(&mut first, w.review, &[w.artist], d(12, 1), w.lead, t0()).await.unwrap();
     let (out, _) = while_open(first, async || {
         let mut second = begin(&w).await;
-        let out = db::milestones::set_assignees(&mut second, w.review, &[w.arun]).await.unwrap();
+        let out = db::milestones::set_assignees(&mut second, w.review, &[w.arun], d(12, 1), w.lead, t0()).await.unwrap();
         second.commit().await.unwrap();
         out
     })
@@ -453,7 +453,7 @@ async fn splitting_a_done_milestone_is_refused(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn splitting_moves_a_sole_assignee_onto_the_first_task(pool: PgPool) {
     let w = world(pool).await;
-    with_user(&w.db.app, w.lead, async |c| db::milestones::set_assignees(c, w.review, &[w.artist]).await)
+    with_user(&w.db.app, w.lead, async |c| db::milestones::set_assignees(c, w.review, &[w.artist], d(12, 1), w.lead, t0()).await)
         .await
         .unwrap();
     let out = with_user(&w.db.app, w.lead, async |c| {
@@ -470,7 +470,7 @@ async fn splitting_moves_a_sole_assignee_onto_the_first_task(pool: PgPool) {
 async fn splitting_clears_several_whole_milestone_assignees(pool: PgPool) {
     let w = world(pool).await;
     with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.artist, w.arun]).await
+        db::milestones::set_assignees(c, w.review, &[w.artist, w.arun], d(12, 1), w.lead, t0()).await
     })
     .await
     .unwrap();

@@ -31,8 +31,8 @@
 
 	$effect(() => {
 		if (!roleId && people.roles.length > 0) {
-			// Default: a client lead when offered (they can confirm plans), else the first role.
-			roleId = (people.roles.find((r) => r.name === 'Client lead') ?? people.roles[0]).id;
+			// Default: a role that can confirm plans when offered, else the first role.
+			roleId = (people.roles.find((r) => r.can_confirm) ?? people.roles[0]).id;
 		}
 	});
 
@@ -67,7 +67,8 @@
 		});
 		busy = false;
 		if (res.status === 201) {
-			toast(`Invitation sent to ${name.trim()}.`);
+			// A client lead's own invitations show on this list once the person signs in.
+			toast(studio ? `Invitation sent to ${name.trim()}.` : `Invitation sent to ${name.trim()}. They appear here once they sign in.`);
 			name = '';
 			contact = '';
 			await invalidateAll();
@@ -109,19 +110,33 @@
 		}
 	}
 
+	/** The role being chosen for a person, by user id (applied with its own button). */
+	let roleDrafts: Record<string, string> = $state({});
+
+	async function changeRole(person: PeopleStudio['people'][number]) {
+		const role_id = roleDrafts[person.user_id];
+		if (!role_id || role_id === person.role_id) return;
+		const role = people.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
+		await run(
+			() => sendJson(fetch, 'PATCH', `/api/projects/${projectId}/people/${person.user_id}`, { role_id }),
+			`${person.name} is now ${role}.`
+		);
+		// Applied or refused: show the role they really have.
+		delete roleDrafts[person.user_id];
+	}
+
 	const studioPeople = $derived(studio ? (people as PeopleStudio).people : []);
 	const clientPeople = $derived(studio ? [] : (people as PeopleClient).people);
-	const hasLead = $derived(
-		studio
-			? studioPeople.some((p) => p.role_name === 'Client lead' && p.status !== 'withdrawn')
-			: true
-	);
+	const hasConfirmer = $derived(studio ? (people as PeopleStudio).has_confirmer : true);
 </script>
 
 <section class="card" aria-label={studio ? 'Client people on this project' : 'People on this project'}>
 	<h2 id="people-h">{studio ? 'Client people on this project' : 'People on this project'}</h2>
-	{#if studio && !hasLead}
-		<p class="banner">Invite a client lead: they confirm the plan and decide date changes.</p>
+	{#if studio && !hasConfirmer}
+		<p class="banner" data-testid="no-confirmer">
+			<strong>No one at the client can confirm.</strong> Invite someone with a role that can confirm the plan
+			(for example a client lead), or change the role of someone already here.
+		</p>
 	{/if}
 
 	{#if studio}
@@ -136,10 +151,36 @@
 							<span class="muted">{person.email ?? person.phone ?? ''}</span>
 						</div>
 						<div class="what">
-							<span>{person.role_name}</span>
+							{#if person.status !== 'withdrawn' && people.roles.length > 0}
+								<select
+									class="field slim"
+									aria-label={`Project role for ${person.name}`}
+									value={roleDrafts[person.user_id] ?? person.role_id}
+									disabled={!ready || busy}
+									onchange={(e) => (roleDrafts[person.user_id] = e.currentTarget.value)}
+								>
+									{#each people.roles as role (role.id)}
+										<option value={role.id}>{role.name}</option>
+									{/each}
+								</select>
+								{#if roleDrafts[person.user_id] && roleDrafts[person.user_id] !== person.role_id}
+									<button
+										type="button"
+										class="btn secondary small"
+										disabled={!ready || busy}
+										aria-label={`Change ${person.name}'s role`}
+										onclick={() => changeRole(person)}>Change role</button
+									>
+								{/if}
+							{:else}
+								<span>{person.role_name}</span>
+							{/if}
 							<span class="chip status-{person.status}">{STATUS[person.status] ?? person.status}</span>
 							{#if person.invitation_id && person.invitation_delivery_failed}
 								<span class="chip status-expired">Delivery failed — Resend</span>
+							{/if}
+							{#if person.can_confirm && person.status !== 'withdrawn'}
+								<span class="muted small">Can confirm</span>
 							{/if}
 							{#if person.status === 'invited' && person.invitation_expires_at}
 								<span class="muted small">until {formatDay(person.invitation_expires_at.slice(0, 10))}</span>
@@ -211,7 +252,10 @@
 					</select>
 				</label>
 			</div>
-			<p class="hint">They sign in with a one-time code sent to that address or number. Invitations last 7 days.</p>
+			<p class="hint">
+				They sign in with a one-time code sent to that address or number. Invitations last 7 days.{#if !studio}
+					People you invite appear on this list once they sign in.{/if}
+			</p>
 			<FormMessage {message} />
 			<p><button class="btn" type="submit" disabled={!ready || busy}>Send invitation</button></p>
 		</form>
@@ -282,6 +326,11 @@
 	}
 	.small {
 		font-size: 0.85rem;
+	}
+	.slim {
+		min-height: 40px;
+		padding: 0 var(--space-3);
+		font-size: 0.9rem;
 	}
 	.fields {
 		display: grid;
