@@ -1,0 +1,1388 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Xperienz studio portal API",
+    "description": "",
+    "license": {
+      "name": ""
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/admin/capabilities": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "capabilities",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilitiesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/invitations/studio": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "invite_studio",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/invitations/{id}": {
+      "delete": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/invitations/{id}/resend": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "resend",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/preview/exit": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "exit",
+        "responses": {
+          "204": {
+            "description": "Admin session restored"
+          },
+          "401": {
+            "description": "signed_out; both cookies cleared"
+          }
+        }
+      }
+    },
+    "/api/admin/preview/{user_id}": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The person to view the app as",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Preview session started (cookies set)"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/roles": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoleView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/roles/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AdminUserView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/users/{id}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUserView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/auth/code/request": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "request_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Always, whatever the identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/code/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "verify_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in; session cookie set"
+          },
+          "400": {
+            "description": "invalid_code"
+          }
+        }
+      }
+    },
+    "/api/auth/google/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/google/callback`: success sets `xp_session` (same properties as code\nsign-in) and redirects to `return_to`; every failure is the same `not_invited` redirect.",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Signed in, or /sign-in?error=not_invited"
+          }
+        }
+      }
+    },
+    "/api/auth/google/start": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`GET /api/auth/google/start?return_to=/path`: 302 to Google with PKCE (S256), `state`,\n`nonce` and `hd`. The attempt's secrets live in a short-lived, signed, HttpOnly cookie.",
+        "operationId": "start",
+        "parameters": [
+          {
+            "name": "return_to",
+            "in": "query",
+            "description": "Same-origin relative path to return to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to Google"
+          }
+        }
+      }
+    },
+    "/api/auth/sign-out": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Delete the session (if any) and clear the cookie. Always `204`.",
+        "description": "During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and\nboth cookies are cleared: signing out signs the person out, not just the preview.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Always"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "The API and its database are up"
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "operationId": "me",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "Studio users get the studio shape, client users the client shape",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectListDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "operationId": "detail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetailDoc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "not_found: unknown OR inaccessible, identical"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/invitations": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "invite_to_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Identical for every outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectInvitedResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AdminUserView": {
+        "type": "object",
+        "description": "One user for the Admin. Absent (not null) when it does not apply.",
+        "required": [
+          "id",
+          "display_name",
+          "side",
+          "status",
+          "is_freelancer"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_freelancer": {
+            "type": "boolean"
+          },
+          "last_active_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending_invitation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The newest invitation that is neither accepted nor revoked."
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Studio users only."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Studio users only: a client user's roles are per project."
+          },
+          "side": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "CapEntry": {
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "CapGroup": {
+        "type": "object",
+        "required": [
+          "group",
+          "caps"
+        ],
+        "properties": {
+          "caps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapEntry"
+            }
+          },
+          "group": {
+            "type": "string"
+          }
+        }
+      },
+      "CapabilitiesResponse": {
+        "type": "object",
+        "required": [
+          "studio",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapGroup"
+            }
+          },
+          "studio": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapGroup"
+            }
+          }
+        }
+      },
+      "ChallengeResponse": {
+        "type": "object",
+        "description": "Documentation-only: the body of `202` for `POST /api/auth/code/request`.",
+        "required": [
+          "challenge_id"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ChannelIn": {
+        "type": "string",
+        "enum": [
+          "email",
+          "whatsapp"
+        ]
+      },
+      "CodeRequest": {
+        "type": "object",
+        "required": [
+          "identifier",
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/ChannelIn"
+          },
+          "identifier": {
+            "type": "string"
+          }
+        }
+      },
+      "InvitationResponse": {
+        "type": "object",
+        "description": "`{id, expires_at}`: the same for every audience.",
+        "required": [
+          "id",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "MeResponse": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "display_name",
+          "side",
+          "studio_caps",
+          "project_caps"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "preview_of": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PreviewInfo"
+              }
+            ]
+          },
+          "project_caps": {
+            "type": "object",
+            "description": "Dotted capability keys held on each project the caller is an active member of.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "side": {
+            "type": "string"
+          },
+          "studio_caps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Dotted capability keys of the studio role; always empty for client users."
+          },
+          "user_id": {
+            "$ref": "#/components/schemas/UserId"
+          }
+        }
+      },
+      "PreviewInfo": {
+        "type": "object",
+        "required": [
+          "admin_user_id"
+        ],
+        "properties": {
+          "admin_user_id": {
+            "$ref": "#/components/schemas/UserId",
+            "description": "The real Admin behind this preview session."
+          }
+        }
+      },
+      "ProjectBody": {
+        "type": "object",
+        "required": [
+          "display_name",
+          "role_id"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectDetailDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProjectSummaryStudio"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectSummaryClient"
+          }
+        ],
+        "description": "Documentation-only: see [`ProjectListDoc`]."
+      },
+      "ProjectInvitedResponse": {
+        "type": "object",
+        "description": "The same body for every outcome and every inviter: no id of any kind (R21a).",
+        "required": [
+          "status",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectListDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSummaryStudio"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSummaryClient"
+            }
+          }
+        ],
+        "description": "Documentation-only: the list is the studio shape for studio users, the client shape for\nclient users (per-audience projections; data is removed, never hidden)."
+      },
+      "ProjectSummaryClient": {
+        "type": "object",
+        "description": "What client users see of a project. No code, company or member names.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectSummaryStudio": {
+        "type": "object",
+        "description": "What studio users see of a project.",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "client_company_name"
+        ],
+        "properties": {
+          "client_company_name": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleCreateBody": {
+        "type": "object",
+        "required": [
+          "side",
+          "name"
+        ],
+        "properties": {
+          "caps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Required unless `copy_from` is given (then the source's capabilities are the default)."
+          },
+          "copy_from": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RoleId"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_scope": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScopeIn"
+              }
+            ]
+          },
+          "side": {
+            "$ref": "#/components/schemas/SideIn"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoleId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "RoleUpdateBody": {
+        "type": "object",
+        "properties": {
+          "caps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_scope": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScopeIn"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RoleView": {
+        "type": "object",
+        "required": [
+          "id",
+          "side",
+          "name",
+          "is_builtin",
+          "caps_fixed",
+          "scope_fixed",
+          "caps",
+          "member_count",
+          "deletable"
+        ],
+        "properties": {
+          "builtin_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "caps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "caps_fixed": {
+            "type": "boolean",
+            "description": "The Admin role's capability set is fixed."
+          },
+          "deletable": {
+            "type": "boolean",
+            "description": "A custom role nobody references can be deleted."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_builtin": {
+            "type": "boolean"
+          },
+          "member_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Studio roles only: client roles always act per project."
+          },
+          "scope_fixed": {
+            "type": "boolean",
+            "description": "A built-in role's project scope is fixed."
+          },
+          "side": {
+            "type": "string"
+          }
+        }
+      },
+      "ScopeIn": {
+        "type": "string",
+        "enum": [
+          "all",
+          "assigned"
+        ]
+      },
+      "SideIn": {
+        "type": "string",
+        "enum": [
+          "studio",
+          "client"
+        ]
+      },
+      "StatusIn": {
+        "type": "string",
+        "enum": [
+          "active",
+          "deactivated"
+        ]
+      },
+      "StudioBody": {
+        "type": "object",
+        "required": [
+          "display_name",
+          "role_id",
+          "is_freelancer"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_freelancer": {
+            "type": "boolean"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role_id": {
+            "$ref": "#/components/schemas/RoleId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "UserUpdateBody": {
+        "type": "object",
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "role_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RoleId"
+              }
+            ]
+          },
+          "status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StatusIn"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "VerifyRequest": {
+        "type": "object",
+        "required": [
+          "challenge_id",
+          "code"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "xp_session"
+      }
+    }
+  }
+}

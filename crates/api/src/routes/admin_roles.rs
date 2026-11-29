@@ -78,19 +78,19 @@ fn parse_role_id(raw: &str) -> Result<RoleId, ApiError> {
 // Capabilities
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct CapEntry {
     key: &'static str,
     label: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct CapGroup {
     group: &'static str,
     caps: Vec<CapEntry>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct CapabilitiesResponse {
     studio: Vec<CapGroup>,
     client: Vec<CapGroup>,
@@ -116,6 +116,11 @@ fn grouped(caps: Vec<Cap>) -> Vec<CapGroup> {
     groups
 }
 
+#[utoipa::path(
+    get, path = "/api/admin/capabilities", tag = "admin",
+    security(("session" = [])),
+    responses((status = 200, body = CapabilitiesResponse), (status = 404))
+)]
 async fn capabilities(Authed(p): Authed) -> Result<Json<CapabilitiesResponse>, ApiError> {
     require_roles_manage(&p)?;
     Ok(Json(CapabilitiesResponse {
@@ -142,7 +147,7 @@ fn scope_name(scope: ProjectScope) -> &'static str {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct RoleView {
     id: Uuid,
     side: &'static str,
@@ -229,7 +234,7 @@ fn validate_caps(side: Side, keys: &[String]) -> Result<Vec<&'static str>, ApiEr
     Ok(out)
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum SideIn {
     Studio,
@@ -245,7 +250,7 @@ impl From<SideIn> for Side {
     }
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum ScopeIn {
     All,
@@ -283,6 +288,11 @@ fn is_fk_violation(e: &sqlx::Error) -> bool {
 // Handlers
 // ---------------------------------------------------------------------------------------------
 
+#[utoipa::path(
+    get, path = "/api/admin/roles", tag = "admin",
+    security(("session" = [])),
+    responses((status = 200, body = Vec<RoleView>), (status = 404))
+)]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     require_roles_manage(&p)?;
     let records = with_user(&state.db, p.user_id, roles::list_roles).await?;
@@ -290,7 +300,8 @@ async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Respon
     Ok(Json(out).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = RoleCreateBody)]
 #[serde(deny_unknown_fields)]
 struct CreateBody {
     side: SideIn,
@@ -301,6 +312,12 @@ struct CreateBody {
     copy_from: Option<RoleId>,
 }
 
+#[utoipa::path(
+    post, path = "/api/admin/roles", tag = "admin",
+    security(("session" = [])),
+    request_body = CreateBody,
+    responses((status = 201, body = RoleView), (status = 404), (status = 409), (status = 422))
+)]
 async fn create(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -388,7 +405,8 @@ async fn create(
     Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = RoleUpdateBody)]
 #[serde(deny_unknown_fields)]
 struct UpdateBody {
     name: Option<String>,
@@ -396,6 +414,13 @@ struct UpdateBody {
     caps: Option<Vec<String>>,
 }
 
+#[utoipa::path(
+    patch, path = "/api/admin/roles/{id}", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    request_body = UpdateBody,
+    responses((status = 200, body = RoleView), (status = 404), (status = 409), (status = 422))
+)]
 async fn update(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -497,6 +522,12 @@ async fn update(
     Ok(Json(view).into_response())
 }
 
+#[utoipa::path(
+    delete, path = "/api/admin/roles/{id}", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 204), (status = 404), (status = 422))
+)]
 async fn remove(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -546,3 +577,20 @@ async fn remove(
     .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(capabilities, list, create, update, remove),
+    components(schemas(
+        CapEntry,
+        CapGroup,
+        CapabilitiesResponse,
+        RoleView,
+        SideIn,
+        ScopeIn,
+        CreateBody,
+        UpdateBody
+    ))
+)]
+pub struct Doc;

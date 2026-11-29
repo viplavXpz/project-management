@@ -16,13 +16,13 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/me", get(me))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct PreviewInfo {
     /// The real Admin behind this preview session.
     pub admin_user_id: UserId,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MeResponse {
     pub user_id: UserId,
     pub display_name: String,
@@ -64,6 +64,11 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
     }
 }
 
+#[utoipa::path(
+    get, path = "/api/me", tag = "session",
+    security(("session" = [])),
+    responses((status = 200, body = MeResponse), (status = 401, description = "signed_out"))
+)]
 async fn me(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -75,3 +80,8 @@ async fn me(
     .ok_or(ApiError::SignedOut)?;
     Ok(Json(build_me(&p, name)))
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(paths(me), components(schemas(MeResponse, PreviewInfo)))]
+pub struct Doc;

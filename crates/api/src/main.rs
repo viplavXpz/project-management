@@ -32,7 +32,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let email: Arc<dyn EmailSender> = match config.email_provider {
         EmailProvider::Capture => {
             tracing::warn!("EMAIL_PROVIDER=capture: emails are kept in memory, not delivered");
-            Arc::new(CaptureEmail::new())
+            let capture = CaptureEmail::new();
+            #[cfg(feature = "test-endpoints")]
+            api::test_support::install(&capture);
+            Arc::new(capture)
         }
         EmailProvider::Ses => Arc::new(SesEmail::new(&config.ses_region, &config.ses_from).await),
     };

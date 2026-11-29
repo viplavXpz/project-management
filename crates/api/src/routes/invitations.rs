@@ -63,7 +63,7 @@ pub fn router() -> Router<AppState> {
 
 const DISPLAY_NAME_MAX_CHARS: usize = 200;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct StudioBody {
     display_name: String,
@@ -74,7 +74,7 @@ struct StudioBody {
     access_ends_on: Option<NaiveDate>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 struct ProjectBody {
     display_name: String,
@@ -84,7 +84,7 @@ struct ProjectBody {
 }
 
 /// `{id, expires_at}`: the same for every audience.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct InvitationResponse {
     id: Uuid,
     expires_at: String,
@@ -211,6 +211,12 @@ enum StudioResult {
     Done(StudioOutcome, bool),
 }
 
+#[utoipa::path(
+    post, path = "/api/admin/invitations/studio", tag = "invitations",
+    security(("session" = [])),
+    request_body = StudioBody,
+    responses((status = 201, body = InvitationResponse), (status = 404), (status = 409), (status = 422), (status = 429))
+)]
 async fn invite_studio(
     State(state): State<AppState>,
     Authed(principal): Authed,
@@ -314,7 +320,7 @@ enum ProjectResult {
 }
 
 /// The same body for every outcome and every inviter: no id of any kind (R21a).
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct ProjectInvitedResponse {
     status: &'static str,
     expires_at: String,
@@ -335,6 +341,13 @@ fn role_within_inviter(principal: &Principal, project: ProjectId, role_caps: &[S
         .all(|key| Cap::from_key(key).is_some_and(|cap| own.caps.contains(cap)))
 }
 
+#[utoipa::path(
+    post, path = "/api/projects/{id}/invitations", tag = "invitations",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    request_body = ProjectBody,
+    responses((status = 201, body = ProjectInvitedResponse, description = "Identical for every outcome"), (status = 404), (status = 422), (status = 429))
+)]
 async fn invite_to_project(
     State(state): State<AppState>,
     Authed(principal): Authed,
@@ -448,6 +461,12 @@ fn may_manage(p: &Principal, inv: &invitations::Managed) -> bool {
     }
 }
 
+#[utoipa::path(
+    delete, path = "/api/admin/invitations/{id}", tag = "invitations",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 204), (status = 404))
+)]
 async fn revoke(
     State(state): State<AppState>,
     Authed(principal): Authed,
@@ -468,6 +487,12 @@ async fn revoke(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[utoipa::path(
+    post, path = "/api/admin/invitations/{id}/resend", tag = "invitations",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 200, body = InvitationResponse), (status = 404), (status = 429))
+)]
 async fn resend(
     State(state): State<AppState>,
     Authed(principal): Authed,
@@ -498,6 +523,14 @@ async fn resend(
     }
     Ok((StatusCode::OK, Json(body)).into_response())
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(invite_studio, invite_to_project, revoke, resend),
+    components(schemas(StudioBody, ProjectBody, InvitationResponse, ProjectInvitedResponse))
+)]
+pub struct Doc;
 
 #[cfg(test)]
 mod tests {

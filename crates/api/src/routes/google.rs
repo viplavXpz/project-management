@@ -77,6 +77,11 @@ struct StartQuery {
 
 /// `GET /api/auth/google/start?return_to=/path`: 302 to Google with PKCE (S256), `state`,
 /// `nonce` and `hd`. The attempt's secrets live in a short-lived, signed, HttpOnly cookie.
+#[utoipa::path(
+    get, path = "/api/auth/google/start", tag = "auth",
+    params(("return_to" = Option<String>, Query, description = "Same-origin relative path to return to")),
+    responses((status = 302, description = "Redirect to Google"))
+)]
 async fn start(
     State(state): State<AppState>,
     query: Result<Query<StartQuery>, QueryRejection>,
@@ -247,6 +252,11 @@ async fn attempt(
 
 /// `GET /api/auth/google/callback`: success sets `xp_session` (same properties as code
 /// sign-in) and redirects to `return_to`; every failure is the same `not_invited` redirect.
+#[utoipa::path(
+    get, path = "/api/auth/google/callback", tag = "auth",
+    params(("code" = Option<String>, Query), ("state" = Option<String>, Query), ("error" = Option<String>, Query)),
+    responses((status = 302, description = "Signed in, or /sign-in?error=not_invited"))
+)]
 async fn callback(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -285,3 +295,8 @@ async fn callback(
     )?;
     found(&ok.return_to, vec![session_cookie, clear])
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(paths(start, callback))]
+pub struct Doc;

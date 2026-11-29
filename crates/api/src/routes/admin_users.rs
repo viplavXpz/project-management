@@ -74,7 +74,7 @@ fn instant(t: DateTime<Utc>) -> String {
 }
 
 /// One user for the Admin. Absent (not null) when it does not apply.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 struct AdminUserView {
     id: Uuid,
     display_name: String,
@@ -116,6 +116,11 @@ impl From<&AdminUserRow> for AdminUserView {
     }
 }
 
+#[utoipa::path(
+    get, path = "/api/admin/users", tag = "admin",
+    security(("session" = [])),
+    responses((status = 200, body = Vec<AdminUserView>), (status = 404))
+)]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     require_users_manage(&p)?;
     let rows = with_user(&state.db, p.user_id, users::list_admin).await?;
@@ -123,14 +128,15 @@ async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Respon
     Ok(Json(out).into_response())
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum StatusIn {
     Active,
     Deactivated,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
+#[schema(as = UserUpdateBody)]
 #[serde(deny_unknown_fields)]
 struct UpdateBody {
     role_id: Option<RoleId>,
@@ -139,6 +145,13 @@ struct UpdateBody {
 }
 
 #[allow(clippy::too_many_lines)]
+#[utoipa::path(
+    patch, path = "/api/admin/users/{id}", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    request_body = UpdateBody,
+    responses((status = 200, body = AdminUserView), (status = 404), (status = 409), (status = 422))
+)]
 async fn update(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -290,3 +303,11 @@ async fn update(
     .await?;
     Ok(Json(view).into_response())
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(list, update),
+    components(schemas(AdminUserView, StatusIn, UpdateBody))
+)]
+pub struct Doc;

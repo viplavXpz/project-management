@@ -66,14 +66,14 @@ fn send_limits() -> SendLimits {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum ChannelIn {
     Email,
     Whatsapp,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct CodeRequest {
     identifier: String,
     channel: ChannelIn,
@@ -265,6 +265,11 @@ fn deliver(state: &AppState, d: Delivery) {
     });
 }
 
+#[utoipa::path(
+    post, path = "/api/auth/code/request", tag = "auth",
+    request_body = CodeRequest,
+    responses((status = 202, body = ChallengeResponse, description = "Always, whatever the identifier"))
+)]
 async fn request_code(
     State(state): State<AppState>,
     PeerIp(peer): PeerIp,
@@ -301,7 +306,7 @@ async fn request_code(
         .into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, utoipa::ToSchema)]
 struct VerifyRequest {
     challenge_id: Uuid,
     code: String,
@@ -314,6 +319,11 @@ pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
         .map(|ua| ua.chars().take(USER_AGENT_MAX_CHARS).collect())
 }
 
+#[utoipa::path(
+    post, path = "/api/auth/code/verify", tag = "auth",
+    request_body = VerifyRequest,
+    responses((status = 204, description = "Signed in; session cookie set"), (status = 400, description = "invalid_code"))
+)]
 async fn verify_code(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -394,6 +404,10 @@ async fn verify_code(
 ///
 /// During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and
 /// both cookies are cleared: signing out signs the person out, not just the preview.
+#[utoipa::path(
+    post, path = "/api/auth/sign-out", tag = "auth",
+    responses((status = 204, description = "Always"))
+)]
 async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let secure = state.config.cookie_secure();
     let name = state.config.session_cookie_name.as_str();
@@ -414,3 +428,18 @@ async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<R
     }
     Ok(res)
 }
+
+/// Documentation-only: the body of `202` for `POST /api/auth/code/request`.
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[allow(dead_code)]
+struct ChallengeResponse {
+    challenge_id: Uuid,
+}
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(request_code, verify_code, sign_out),
+    components(schemas(CodeRequest, VerifyRequest, ChannelIn, ChallengeResponse))
+)]
+pub struct Doc;

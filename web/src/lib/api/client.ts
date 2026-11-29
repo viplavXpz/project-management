@@ -1,0 +1,38 @@
+import { browser } from '$app/env';
+
+/**
+ * Where the API lives. In the browser everything is same-origin (`/api/...`, proxied by Vite in
+ * development and by Caddy in production). During server-side rendering the request goes
+ * straight to the API server.
+ */
+const API_BASE: string = browser
+	? ''
+	: ((typeof process !== 'undefined' && process.env.API_BASE_URL) || 'http://127.0.0.1:8080');
+
+export interface ApiInit extends RequestInit {
+	/** The incoming `cookie` header, forwarded when rendering on the server. */
+	cookie?: string | null;
+}
+
+/**
+ * Call the API. Sends `credentials: 'include'` in the browser; during SSR it forwards the
+ * visitor's `cookie` header so the API sees their session.
+ */
+export function api(fetchFn: typeof fetch, path: string, init: ApiInit = {}): Promise<Response> {
+	const { cookie, headers: h, ...rest } = init;
+	const headers = new Headers(h);
+	if (!browser && cookie) headers.set('cookie', cookie);
+	return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' });
+}
+
+/** POST a JSON body. */
+export function postJson(
+	fetchFn: typeof fetch,
+	path: string,
+	body: unknown,
+	init: ApiInit = {}
+): Promise<Response> {
+	const headers = new Headers(init.headers);
+	headers.set('content-type', 'application/json');
+	return api(fetchFn, path, { ...init, method: 'POST', headers, body: JSON.stringify(body) });
+}

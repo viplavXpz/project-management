@@ -32,7 +32,7 @@ pub fn router() -> Router<AppState> {
 }
 
 /// What studio users see of a project.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProjectSummaryStudio {
     pub id: Uuid,
     pub code: String,
@@ -41,7 +41,7 @@ pub struct ProjectSummaryStudio {
 }
 
 /// What client users see of a project. No code, company or member names.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProjectSummaryClient {
     pub id: Uuid,
     pub name: String,
@@ -67,6 +67,11 @@ impl From<ClientProject> for ProjectSummaryClient {
     }
 }
 
+#[utoipa::path(
+    get, path = "/api/projects", tag = "projects",
+    security(("session" = [])),
+    responses((status = 200, body = ProjectListDoc, description = "Studio users get the studio shape, client users the client shape"), (status = 401, description = "signed_out"))
+)]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     // RLS filters inside with_user; `can` is checked again per row (belt and braces).
     let visible = |id: Uuid| can(&p, Cap::ProjectView, Some(ProjectId(id)));
@@ -92,6 +97,12 @@ async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Respon
     }
 }
 
+#[utoipa::path(
+    get, path = "/api/projects/{id}", tag = "projects",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 200, body = ProjectDetailDoc), (status = 401, description = "signed_out"), (status = 404, description = "not_found: unknown OR inaccessible, identical"))
+)]
 async fn detail(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -115,3 +126,35 @@ async fn detail(
         }
     }
 }
+
+/// Documentation-only: the list is the studio shape for studio users, the client shape for
+/// client users (per-audience projections; data is removed, never hidden).
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum ProjectListDoc {
+    Studio(Vec<ProjectSummaryStudio>),
+    Client(Vec<ProjectSummaryClient>),
+}
+
+/// Documentation-only: see [`ProjectListDoc`].
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum ProjectDetailDoc {
+    Studio(ProjectSummaryStudio),
+    Client(ProjectSummaryClient),
+}
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(list, detail),
+    components(schemas(
+        ProjectSummaryStudio,
+        ProjectSummaryClient,
+        ProjectListDoc,
+        ProjectDetailDoc
+    ))
+)]
+pub struct Doc;

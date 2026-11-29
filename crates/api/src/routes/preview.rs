@@ -38,6 +38,12 @@ fn append(res: &mut Response, cookie: HeaderValue) {
     res.headers_mut().append(header::SET_COOKIE, cookie);
 }
 
+#[utoipa::path(
+    post, path = "/api/admin/preview/{user_id}", tag = "admin",
+    security(("session" = [])),
+    params(("user_id" = uuid::Uuid, Path, description = "The person to view the app as")),
+    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404))
+)]
 async fn start(
     State(state): State<AppState>,
     Authed(p): Authed,
@@ -146,6 +152,10 @@ fn signed_out(state: &AppState) -> Result<Response, ApiError> {
     Ok(res)
 }
 
+#[utoipa::path(
+    post, path = "/api/admin/preview/exit", tag = "admin",
+    responses((status = 204, description = "Admin session restored"), (status = 401, description = "signed_out; both cookies cleared"))
+)]
 async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let name = state.config.session_cookie_name.as_str();
     let now = state.clock.now();
@@ -205,3 +215,8 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
     append(&mut res, cookies::set(ADMIN_COOKIE, "", "/", 0, secure)?);
     Ok(res)
 }
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(paths(start, exit))]
+pub struct Doc;
