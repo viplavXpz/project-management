@@ -94,6 +94,9 @@ const MESSAGES: Record<string, string> = {
 
 const FALLBACK = "That change isn't allowed.";
 
+/** The sentence for a lost session; `FormMessage` adds a sign-in link that comes back here. */
+export const SESSION_ENDED = 'Your session has ended. Please sign in again.';
+
 /**
  * The sentence for a failed API response. `overrides` words a code for the screen it appears on
  * (`name_taken` means a role on the roles screen and a company on the clients screen).
@@ -102,7 +105,7 @@ export async function errorText(
 	res: Response,
 	overrides: Record<string, string> = {}
 ): Promise<string> {
-	if (res.status === 401) return 'Your session has ended. Please sign in again.';
+	if (res.status === 401) return SESSION_ENDED;
 	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
 	try {
 		const body = await res.json();

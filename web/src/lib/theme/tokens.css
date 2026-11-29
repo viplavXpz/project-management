@@ -204,7 +204,14 @@ section {
 	}
 }
 
-/* Disabled buttons: clearly inactive but still readable (not just half transparent). */
+/* Disabled buttons: clearly inactive but still readable (not just half transparent).
+   `aria-disabled` is used while a save runs: the button looks inactive but keeps focus. */
+.btn[aria-disabled='true'],
+.link-button[aria-disabled='true'] {
+	cursor: progress;
+}
+.btn[aria-disabled='true'],
+.btn[aria-disabled='true']:hover,
 .btn:disabled {
 	opacity: 1;
 	background: var(--surface-3);
