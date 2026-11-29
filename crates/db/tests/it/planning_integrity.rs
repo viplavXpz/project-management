@@ -423,6 +423,12 @@ async fn first_split_keeps_an_in_progress_milestone_in_progress(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn splitting_a_done_milestone_is_refused(pool: PgPool) {
     let w = world(pool).await;
+    // Delivery can be done only on a plan confirmed at least once.
+    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+        .bind(w.project.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     with_user(&w.db.app, w.lead, async |c| {
         db::milestones::set_status(c, w.delivery, WorkStatus::Done, t0()).await
     })
