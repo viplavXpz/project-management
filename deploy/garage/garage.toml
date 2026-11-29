@@ -1,0 +1,21 @@
+# Local S3-compatible storage for development and tests ONLY (Plan 3, D1). Production uses
+# Backblaze B2. Every secret below is a fixed, public dev value; never reuse them anywhere else.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "sqlite"
+# One node, one copy: losing the volume loses the dev data, which is fine.
+replication_factor = 1
+
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+rpc_secret = "00000000000000000000000000000000000000000000000000000000000000de"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+# Path-style requests only (http://localhost:3900/<bucket>/<key>), as the S3 client is configured.
+root_domain = ".s3.garage.localhost"
+
+[admin]
+api_bind_addr = "[::]:3903"
+admin_token = "xp-garage-dev-admin-token"

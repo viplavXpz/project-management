@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api"]
+members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api", "crates/storage"]
 
 [workspace.package]
 edition = "2024"
@@ -29,6 +29,8 @@ strum = { version = "0.27", features = ["derive"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client", "credentials-process", "sso"] }
 aws-sdk-sesv2 = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client"] }
+aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client"] }
+bytes = "1"
 base64 = "0.22"
 getrandom = "0.3"
 hmac = "0.12"
@@ -41,6 +43,7 @@ domain = { path = "crates/domain" }
 db = { path = "crates/db" }
 auth = { path = "crates/auth" }
 providers = { path = "crates/providers" }
+storage = { path = "crates/storage" }
 
 # Faster dev and test builds: our own code keeps file/line debug info for backtraces;
 # dependencies carry none, which shrinks what the linker has to process.
