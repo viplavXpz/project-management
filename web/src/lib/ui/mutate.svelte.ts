@@ -11,7 +11,10 @@
  * - **Stale-state refusals** (a 409, or a 422 that means "the page is out of date", such as
  *   `bad_order`) also reload the data, so the page shows what is true now.
  * - **Focus** goes back to the control that started the change, or, when that control is gone
- *   or disabled, to the heading of its card or section, instead of the top of the page.
+ *   or disabled, to the title of its card or the heading of its section, instead of the top of
+ *   the page. Focus is placed after the caller's own changes have rendered: put state changes
+ *   that remove the trigger (closing a form, clearing a draft) in `onSettled`, which runs
+ *   before focus is restored; changes made right after `await run(...)` are also waited for.
  *
  * One mutator per page (`provideMutator()` in the page, `useMutator()` in its parts), so two
  * parts of the page never save over each other.
@@ -22,6 +25,8 @@ import { errorText } from '$lib/admin/errors';
 import { toast } from './toast.svelte';
 
 export const NETWORK_ERROR = 'We could not reach the server. Check your connection and try again.';
+/** A change the person confirmed in a dialog, then skipped because another save was still running. */
+export const SKIPPED_AFTER_CONFIRM = 'Another change was still being saved, so this was not done. Try again.';
 
 /** 422 codes that mean "what you saw is out of date": reload the page's data after showing them. */
 const STALE_422 = new Set([
@@ -50,8 +55,12 @@ export interface MutateOptions<T> {
 	messages?: Record<string, string>;
 	/** Reload the page's data after success (default true). */
 	invalidate?: boolean;
-	/** Runs after success, before the reload (for example clearing an input). */
+	/** Runs after success, before the reload (for example clearing an input). A failure in it
+	 *  never turns the saved change into an error. */
 	onOk?: (data: T | null) => void | Promise<void>;
+	/** Runs once the change is settled (saved, refused or failed, never for a skip), before focus
+	 *  is restored: the place for state changes that remove the trigger. */
+	onSettled?: (result: MutateResult<T>) => void;
 	/** The control that started the change (default: whatever has focus when `run` starts). */
 	trigger?: HTMLElement | null;
 	/** Where focus goes when the trigger is gone (default: the heading of its card or section). */
@@ -87,11 +96,13 @@ function usable(el: HTMLElement): boolean {
 	return el.isConnected && !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0;
 }
 
-/** Focus a card or section by its heading (made focusable for the purpose), or itself. */
+/** Focus a card or section by its title (`data-focus-title`) or heading (made focusable for the
+ *  purpose), or itself. */
 function focusHome(home: HTMLElement) {
 	const heading = home.tagName === 'MAIN'
 		? home.querySelector<HTMLElement>('h1')
-		: home.querySelector<HTMLElement>('h1, h2, h3, h4, legend');
+		: (home.querySelector<HTMLElement>(':scope [data-focus-title]') ??
+			home.querySelector<HTMLElement>('h1, h2, h3, h4, legend'));
 	const target = heading ?? home;
 	if (!target.hasAttribute('tabindex') && target.tabIndex < 0) target.setAttribute('tabindex', '-1');
 	target.focus({ preventScroll: false });
@@ -99,6 +110,10 @@ function focusHome(home: HTMLElement) {
 
 /** Put focus back where the person was, unless they have already moved on. */
 async function restoreFocus(chain: HTMLElement[], fallback?: () => HTMLElement | null | undefined) {
+	await tick();
+	// The caller may still change the page right after `await run(...)` (closing a form, say):
+	// let that render too before deciding where focus goes.
+	await new Promise((resolve) => setTimeout(resolve, 0));
 	await tick();
 	const active = document.activeElement as HTMLElement | null;
 	const trigger = chain[0];
@@ -127,41 +142,56 @@ export function createMutator(): Mutator {
 		const trigger =
 			options.trigger ?? (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null);
 		const chain = focusChain(trigger && trigger !== document.body ? trigger : null);
+		let result: MutateResult<T> = { status: 'error', message: NETWORK_ERROR, code: null, res: null };
 		try {
-			let res: Response;
-			try {
-				res = await call();
-			} catch {
-				return { status: 'error', message: NETWORK_ERROR, code: null, res: null };
-			}
-			if (res.ok) {
-				let data: T | null = null;
-				if (res.status !== 204) {
-					try {
-						data = (await res.json()) as T;
-					} catch {
-						data = null;
-					}
-				}
-				await options.onOk?.(data);
-				const done = typeof options.done === 'function' ? options.done(data) : options.done;
-				if (done) toast(done);
-				if (options.invalidate !== false) await reload();
-				return { status: 'ok', data, res };
-			}
-			let code: string | null = null;
-			try {
-				code = ((await res.clone().json()) as { error?: string })?.error ?? null;
-			} catch {
-				code = null;
-			}
-			const message = await errorText(res, options.messages);
-			if (isStale(res.status, code)) await reload();
-			return { status: 'error', message, code, res };
+			result = await attempt(call, options);
+			return result;
 		} finally {
 			busy = false;
+			try {
+				options.onSettled?.(result);
+			} catch {
+				// A failure in the caller's bookkeeping never hides the result.
+			}
 			void restoreFocus(chain, options.fallback);
 		}
+	}
+
+	async function attempt<T>(call: () => Promise<Response>, options: MutateOptions<T>): Promise<MutateResult<T>> {
+		let res: Response;
+		try {
+			res = await call();
+		} catch {
+			return { status: 'error', message: NETWORK_ERROR, code: null, res: null };
+		}
+		if (res.ok) {
+			let data: T | null = null;
+			if (res.status !== 204) {
+				try {
+					data = (await res.json()) as T;
+				} catch {
+					data = null;
+				}
+			}
+			try {
+				await options.onOk?.(data);
+			} catch {
+				// The change is saved: a failure in the follow-up (a navigation, say) is not an error.
+			}
+			const done = typeof options.done === 'function' ? options.done(data) : options.done;
+			if (done) toast(done);
+			if (options.invalidate !== false) await reload();
+			return { status: 'ok', data, res };
+		}
+		let code: string | null = null;
+		try {
+			code = ((await res.clone().json()) as { error?: string })?.error ?? null;
+		} catch {
+			code = null;
+		}
+		const message = await errorText(res, options.messages);
+		if (isStale(res.status, code)) await reload();
+		return { status: 'error', message, code, res };
 	}
 
 	return {
@@ -193,8 +223,13 @@ export function useMutator(): Mutator {
 	return getContext<Mutator | undefined>(KEY) ?? createMutator();
 }
 
-/** The message to show for a result ('' for success and for a skip). */
-export function messageOf(result: MutateResult): string {
+/**
+ * The message to show for a result ('' for success). A skip is '' too, except for a change the
+ * person confirmed in a dialog (`confirmed`): then it says the change was not done, instead of
+ * the dialog closing with nothing happening.
+ */
+export function messageOf(result: MutateResult, { confirmed = false }: { confirmed?: boolean } = {}): string {
+	if (result.status === 'skipped') return confirmed ? SKIPPED_AFTER_CONFIRM : '';
 	return result.status === 'error' ? result.message : '';
 }
 
