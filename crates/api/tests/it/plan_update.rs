@@ -179,9 +179,14 @@ async fn an_edit_undone_before_resending_restores_the_same_version(pool: PgPool)
 async fn resending_a_changed_plan_is_a_new_version(pool: PgPool) {
     let w = world(pool).await;
     assert_eq!(send_plan(&w).await.1["version"], 1);
-    // An internal rename does not withdraw the plan, but the client sees internal names.
+    // An internal rename does not withdraw the plan, and sending again keeps the version: what
+    // the client confirms is the client-facing plan, which did not change (review P3-6).
     let (status, body) = call(&w, Method::PATCH, &ms_uri(&w, w.internal), &w.lena_s, Some(json!({ "name": "Modelling and rigging" }))).await;
     assert_eq!((status, body["plan_status"].as_str()), (StatusCode::OK, Some("sent")));
+    assert_eq!(send_plan(&w).await.1["version"], 1);
+    // A client-facing change is a new version.
+    let (status, body) = call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "name": "Layout check" }))).await;
+    assert_eq!((status, body["plan_status"].as_str()), (StatusCode::OK, Some("draft")));
     assert_eq!(send_plan(&w).await.1["version"], 2);
     assert_eq!(confirm_plan(&w, 1).await, (StatusCode::CONFLICT, json!({ "error": "plan_changed" })));
 }

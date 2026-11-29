@@ -82,13 +82,6 @@ pub fn content_of_rows(rows: &[MilestoneRow]) -> Vec<PlanContentMilestone> {
         .collect()
 }
 
-/// Whether two plans show the client the same thing: names, kinds, order and client-facing
-/// dates. Work statuses move on by themselves and do not make a plan different.
-pub fn same_client_content(a: &[PlanContentMilestone], b: &[PlanContentMilestone]) -> bool {
-    let key = |m: &PlanContentMilestone| (m.name.clone(), m.kind, m.position, m.start, m.due);
-    a.len() == b.len() && a.iter().map(key).eq(b.iter().map(key))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmOutcome {
     Confirmed { locked: Vec<MilestoneId> },
@@ -154,6 +147,8 @@ pub async fn send(
     }
     let content = content_of_rows(&rows);
     // Sending what the client already has keeps that version: their open page still confirms.
+    // "What the client has" is what confirming compares (review P3-6): the client-facing
+    // milestones, their order, names and dates; internal milestones and statuses do not count.
     let latest: Option<(Uuid, i32, String, serde_json::Value)> = sqlx::query_as(
         "select id, version, status, content from app.plan_snapshots where project_id = $1 \
          order by version desc limit 1",
@@ -163,7 +158,7 @@ pub async fn send(
     .await?;
     if let Some((id, version, status, stored)) = latest
         && matches!(status.as_str(), "sent" | "withdrawn")
-        && same_client_content(&content_of(stored), &content)
+        && client_facing_view(&content_of(stored)) == client_facing_view(&content)
     {
         if status == "withdrawn" {
             sqlx::query("update app.plan_snapshots set status = 'sent' where id = $1")
@@ -371,6 +366,21 @@ pub async fn ever_confirmed(conn: &mut PgConnection, project: ProjectId) -> Resu
     .bind(project.as_uuid())
     .fetch_one(conn)
     .await
+}
+
+/// [`last_sent_content`] and when it was sent.
+pub async fn last_sent(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<(Vec<PlanContentMilestone>, DateTime<Utc>)>, sqlx::Error> {
+    let row: Option<(serde_json::Value, DateTime<Utc>)> = sqlx::query_as(
+        "select content, sent_at from app.plan_snapshots where project_id = $1 \
+         order by version desc limit 1",
+    )
+    .bind(project.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(content, at)| (content_of(content), at)))
 }
 
 /// The content of the newest snapshot the client was sent, whatever became of it since

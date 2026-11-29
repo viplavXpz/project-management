@@ -209,6 +209,7 @@ type MilestoneFactsRow = (
     chrono::NaiveDate,
     chrono::NaiveDate,
     Option<chrono::NaiveDate>,
+    bool,
 );
 
 async fn load_facts(
@@ -244,13 +245,16 @@ async fn load_facts(
         })
         .collect();
     let milestones: Vec<MilestoneFactsRow> = sqlx::query_as(
-        "select project_id, position, kind, status, planned_start, planned_end, agreed_date \
+        "select project_id, position, kind, status, planned_start, planned_end, agreed_date, \
+                dates_placeholder \
          from app.milestones where ($1::uuid is null or project_id = $1) order by project_id, position",
     )
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
-    for (project, position, kind, status, planned_start, planned_end, agreed_date) in milestones {
+    for (project, position, kind, status, planned_start, planned_end, agreed_date, dates_placeholder) in
+        milestones
+    {
         if let (Some(facts), Some(kind), Some(status)) = (
             out.get_mut(&project),
             MilestoneKind::parse(&kind),
@@ -263,6 +267,7 @@ async fn load_facts(
                 planned_start,
                 planned_end,
                 agreed_date,
+                dates_placeholder,
             });
         }
     }

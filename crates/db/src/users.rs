@@ -204,8 +204,20 @@ pub async fn deactivate(
     // Everything that depends on the acting user's studio runs BEFORE the status change: when
     // the acting user deactivates themselves, `app.current_studio_id()` is null afterwards, so
     // the audit entry and the session revocation would silently fail or write nothing.
+    // The projects whose people or assignments change are locked first, in id order, as every
+    // planning write does (review S3-3); the user row after them, and without blocking the key
+    // share an assignment insert takes on it (`for no key update`).
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "select project_id from app.project_members where user_id = $1 \
+         union select project_id from app.milestone_assignees where user_id = $1 \
+         union select project_id from app.tasks where assignee_user_id = $1",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    crate::milestones::lock_projects(conn, &projects).await?;
     let previous: Option<String> =
-        sqlx::query_scalar("select status from app.users where id = $1 for update")
+        sqlx::query_scalar("select status from app.users where id = $1 for no key update")
             .bind(user.as_uuid())
             .fetch_optional(&mut *conn)
             .await?;
@@ -223,6 +235,7 @@ pub async fn deactivate(
     crate::sessions::revoke_for_user(&mut *conn, user).await?;
     if newly.is_some() {
         remove_assignments(conn, user, now).await?;
+        end_studio_memberships(conn, user).await?;
     }
     if newly.is_some() {
         sqlx::query(
@@ -270,6 +283,23 @@ async fn remove_assignments(
     .bind(&tasks)
     .bind(now)
     .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// End the studio project memberships that gave a deactivated person access to assigned
+/// projects (review S3-8): with their assignments gone they have no business there, and a
+/// reactivation must not bring the access back by itself.
+async fn end_studio_memberships(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "update app.project_members set status = 'removed' \
+         where user_id = $1 and role_id is null and status = 'active'",
+    )
+    .bind(user.as_uuid())
+    .execute(conn)
     .await?;
     Ok(())
 }
@@ -398,6 +428,46 @@ pub async fn delete_invitee(conn: &mut sqlx::PgConnection, user: UserId) -> Resu
         .bind(user.as_uuid())
         .fetch_one(conn)
         .await
+}
+
+/// What became of deleting an invitee.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InviteeDeletion {
+    Deleted,
+    /// Not an invitee who never got in.
+    NotDeletable,
+    /// An invited client lead is the last one who could confirm a sent plan or decide a pending
+    /// date change on one of their projects (review P3-11).
+    LastConfirmer,
+}
+
+/// [`delete_invitee`] under the locks of the invitee's projects (id order), refused while they
+/// are the last one able to act on what waits for the client there.
+pub async fn delete_invitee_checked(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<InviteeDeletion, sqlx::Error> {
+    // Locks the projects first, then checks each of them.
+    if !crate::project_people::projects_left_without_decider(conn, user, now)
+        .await?
+        .is_empty()
+    {
+        return Ok(InviteeDeletion::LastConfirmer);
+    }
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "select project_id from app.milestone_assignees where user_id = $1 \
+         union select project_id from app.tasks where assignee_user_id = $1",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    crate::milestones::lock_projects(conn, &projects).await?;
+    Ok(if delete_invitee(conn, user).await? {
+        InviteeDeletion::Deleted
+    } else {
+        InviteeDeletion::NotDeletable
+    })
 }
 
 /// Give a studio user another studio role. Returns whether a membership was updated.

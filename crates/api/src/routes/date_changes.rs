@@ -179,7 +179,11 @@ async fn list(
     let project = parse_project_id(&raw)?;
     let studio = p.side == Side::Studio;
     let (rows, names) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-        let rows = db::date_changes::list(c, project).await?;
+        let rows = if studio {
+            db::date_changes::list(c, project).await?
+        } else {
+            db::date_changes::list_client(c, project).await?
+        };
         let names = if studio {
             let ids: Vec<Uuid> = rows
                 .iter()

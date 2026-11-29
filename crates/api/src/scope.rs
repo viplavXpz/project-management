@@ -93,11 +93,11 @@ pub async fn load_in_project<T>(
         .ok_or(ApiError::NotFound)
 }
 
-/// Whether user text contains control characters (newlines, tabs, NUL...). Names, codes and
-/// one-line notes never need them, and PostgreSQL refuses NUL outright (which used to surface
-/// as a 500).
+/// Whether user text contains control characters (newlines, tabs, NUL...), line or paragraph
+/// separators, or invisible and bidirectional controls (review S3-7). Names, codes and one-line
+/// notes never need them, and PostgreSQL refuses NUL outright (which used to surface as a 500).
 pub fn has_control(text: &str) -> bool {
-    text.chars().any(char::is_control)
+    domain::text::has_hidden_or_control(text)
 }
 
 /// Whether `actor` may hand out this role (assign it, invite into it, or preview someone holding

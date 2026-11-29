@@ -5,24 +5,43 @@ pub const DISPLAY_NAME_MAX_CHARS: usize = 200;
 
 /// Characters that reorder or hide text without being visible: bidirectional embeddings,
 /// overrides and isolates, directional marks, and zero-width characters. A name containing one
-/// can render as something other than what it is (in the app and in emails).
+/// can render as something other than what it is (in the app and in emails). The line and
+/// paragraph separators (U+2028, U+2029) break a line like a newline without being control
+/// characters (review S3-7).
 fn is_invisible_or_bidi(c: char) -> bool {
     matches!(
         c,
         '\u{061C}'
             | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
+            | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{2069}'
             | '\u{FEFF}'
     )
 }
 
+/// Whether one line of text people read contains something that does not belong there:
+/// control characters (newlines included), line or paragraph separators, or invisible and
+/// bidirectional controls.
+pub fn has_hidden_or_control(text: &str) -> bool {
+    text.chars().any(|c| c.is_control() || is_invisible_or_bidi(c))
+}
+
+/// Dots that mail clients and browsers may read as `.` in a link: the ideographic and
+/// full-width full stops (review S3-7).
+fn is_dot(c: char) -> bool {
+    matches!(c, '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}')
+}
+
 /// Whether the text looks like it carries a link: a scheme (`://`), `www.`, or a word directly
 /// followed by `.` and two or more letters (`evil.com`, `a@b.io`). Names with initials
 /// ("J. Smith", "St. John") stay valid: there the dot is followed by a space.
 fn looks_like_url(text: &str) -> bool {
-    let lower = text.to_lowercase();
+    let lower: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if is_dot(c) { '.' } else { c })
+        .collect();
     if lower.contains("://") || lower.contains("www.") {
         return true;
     }
@@ -41,7 +60,7 @@ pub fn clean_display_name(raw: &str) -> Option<String> {
     let name = raw.trim();
     if name.is_empty()
         || name.chars().count() > DISPLAY_NAME_MAX_CHARS
-        || name.chars().any(|c| c.is_control() || is_invisible_or_bidi(c))
+        || has_hidden_or_control(name)
         || looks_like_url(name)
     {
         return None;
@@ -73,6 +92,8 @@ mod tests {
             "Ri\u{200B}ya",
             "Riya\u{200F}",
             "\u{FEFF}Riya",
+            "Riya\u{2028}Click here",
+            "Riya\u{2029}Shah",
         ] {
             assert_eq!(clean_display_name(bad), None, "{bad:?}");
         }
@@ -87,6 +108,9 @@ mod tests {
             "Riya evil.com",
             "riya@kestrel.com",
             "Pay at bit.ly now",
+            "Riya evil\u{3002}com",
+            "Riya evil\u{FF0E}com",
+            "Riya evil\u{FF61}io",
         ] {
             assert_eq!(clean_display_name(bad), None, "{bad:?}");
         }

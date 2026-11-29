@@ -199,7 +199,7 @@ fn role_name(raw: &str) -> Result<String, ApiError> {
     let name = raw.trim();
     if name.is_empty()
         || name.chars().count() > NAME_MAX_CHARS
-        || name.chars().any(char::is_control)
+        || crate::scope::has_control(name)
     {
         return Err(unprocessable("invalid_name"));
     }

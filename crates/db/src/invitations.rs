@@ -600,6 +600,24 @@ pub struct Managed {
     pub id: InvitationId,
     pub side: Side,
     pub project_id: Option<ProjectId>,
+    /// The role accepting it gives.
+    pub role_id: RoleId,
+}
+
+/// The project of a pending invitation (`None` for a studio invitation or an unknown one),
+/// without locking anything: the caller locks the project first, then [`find_pending`].
+pub async fn pending_project(
+    conn: &mut PgConnection,
+    id: InvitationId,
+) -> Result<Option<ProjectId>, sqlx::Error> {
+    let project: Option<Option<Uuid>> = sqlx::query_scalar(
+        "select project_id from app.invitations \
+         where id = $1 and accepted_at is null and revoked_at is null",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(project.flatten().map(ProjectId))
 }
 
 /// Lock the pending invitation `id`. Project invitations are returned only for projects the
@@ -608,8 +626,8 @@ pub async fn find_pending(
     conn: &mut PgConnection,
     id: InvitationId,
 ) -> Result<Option<Managed>, sqlx::Error> {
-    let row: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
-        "select i.id, i.side, i.project_id from app.invitations i \
+    let row: Option<(Uuid, String, Option<Uuid>, Uuid)> = sqlx::query_as(
+        "select i.id, i.side, i.project_id, i.role_id from app.invitations i \
          where i.id = $1 and i.accepted_at is null and i.revoked_at is null \
            and (i.project_id is null or i.project_id in (select app.visible_project_ids())) \
          for update",
@@ -617,11 +635,12 @@ pub async fn find_pending(
     .bind(id.as_uuid())
     .fetch_optional(conn)
     .await?;
-    Ok(row.and_then(|(id, side, project)| {
+    Ok(row.and_then(|(id, side, project, role)| {
         Some(Managed {
             id: InvitationId(id),
             side: parse_side(&side)?,
             project_id: project.map(ProjectId),
+            role_id: RoleId(role),
         })
     }))
 }

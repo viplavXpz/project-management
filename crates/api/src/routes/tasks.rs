@@ -274,9 +274,9 @@ async fn update(
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let before = owned_task(c, project, milestone, task).await?.assignee_user_id;
+        let seen = owned_task(c, project, milestone, task).await?.assignee_user_id;
         let new_assignee = body.assignee_user_id.flatten();
-        if new_assignee.map(UserId) != before {
+        if new_assignee.map(UserId) != seen {
             check_new_assignee(c, new_assignee, now).await?;
         }
         let patch = TaskPatch {
@@ -285,7 +285,9 @@ async fn update(
             planned_end: body.planned_end,
             assignee: body.assignee_user_id.map(|a| a.map(UserId)),
         };
-        outcome(db::tasks::update(c, task, &patch).await?)?;
+        // The assignee before the change is the one read under the project lock (review S3-3).
+        let (out, before) = db::tasks::update_returning(c, task, &patch).await?;
+        outcome(out)?;
         if let Some(old) = before
             && body.assignee_user_id.is_some()
             && new_assignee != Some(old.as_uuid())
@@ -316,8 +318,9 @@ async fn remove(
     let task: TaskId = parse_id(&raw_task)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let before = owned_task(c, project, milestone, task).await?.assignee_user_id;
-        outcome(db::tasks::delete(c, task, now).await?)?;
+        owned_task(c, project, milestone, task).await?;
+        let (out, before) = db::tasks::delete_returning(c, task, now).await?;
+        outcome(out)?;
         if let Some(old) = before {
             db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
         }

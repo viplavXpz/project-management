@@ -236,20 +236,24 @@ pub async fn create(
     let first_split = existing == 0;
     let mut assignee = assignee;
     let mut status = WorkStatus::NotStarted;
+    // A new (open) task in a finished milestone would un-finish it, and un-deliver the project:
+    // whether it is the first split or one more task (review B3-2).
+    if parent.status == WorkStatus::Done {
+        return Ok(TaskOutcome::Refused("milestone_done"));
+    }
     if first_split {
-        // Splitting a finished milestone would un-finish it (and un-deliver the project).
-        if parent.status == WorkStatus::Done {
-            return Ok(TaskOutcome::Refused("milestone_done"));
-        }
         // The first task carries the work already started, so the split does not send the
         // milestone back to Not started.
         status = parent.status;
         // From now on work is assigned per task: a sole whole-milestone assignee moves onto
         // the first task (unless it names someone), everyone else is unassigned.
         let removed = remove_milestone_assignees(conn, milestone, &[]).await?;
+        // Only someone work can still go to today (not a freelancer whose access ended:
+        // review S3-9).
+        let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
         if assignee.is_none()
             && let [only] = removed.as_slice()
-            && all_active_studio_users(conn, &[*only]).await?
+            && crate::project_people::all_assignable(conn, &[*only], today).await?
         {
             assignee = Some(UserId(*only));
         }
@@ -306,9 +310,31 @@ pub async fn update(
     id: TaskId,
     patch: &TaskPatch<'_>,
 ) -> Result<TaskOutcome, sqlx::Error> {
+    update_returning(conn, id, patch).await.map(|(out, _)| out)
+}
+
+/// [`update`], also answering the assignee the task had before, read under the project lock
+/// (review S3-3: a concurrent edit cannot slip in between reading it and releasing them).
+pub async fn update_returning(
+    conn: &mut PgConnection,
+    id: TaskId,
+    patch: &TaskPatch<'_>,
+) -> Result<(TaskOutcome, Option<UserId>), sqlx::Error> {
     let Some((task, parent)) = lock_task(conn, id).await? else {
-        return Ok(TaskOutcome::NotFound);
+        return Ok((TaskOutcome::NotFound, None));
     };
+    let before = task.assignee_user_id;
+    let out = update_locked(conn, id, patch, task, parent).await?;
+    Ok((out, before))
+}
+
+async fn update_locked(
+    conn: &mut PgConnection,
+    id: TaskId,
+    patch: &TaskPatch<'_>,
+    task: TaskRow,
+    parent: MilestoneRow,
+) -> Result<TaskOutcome, sqlx::Error> {
     let start = patch.planned_start.unwrap_or(task.planned_start);
     let end = patch.planned_end.unwrap_or(task.planned_end);
     // The window is checked only when the dates change, so a task left outside its milestone
@@ -349,9 +375,29 @@ pub async fn delete(
     id: TaskId,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
+    delete_returning(conn, id, now).await.map(|(out, _)| out)
+}
+
+/// [`delete`], also answering the assignee the task had, read under the project lock.
+pub async fn delete_returning(
+    conn: &mut PgConnection,
+    id: TaskId,
+    now: DateTime<Utc>,
+) -> Result<(TaskOutcome, Option<UserId>), sqlx::Error> {
     let Some((task, _)) = lock_task(conn, id).await? else {
-        return Ok(TaskOutcome::NotFound);
+        return Ok((TaskOutcome::NotFound, None));
     };
+    let before = task.assignee_user_id;
+    let out = delete_locked(conn, id, task, now).await?;
+    Ok((out, before))
+}
+
+async fn delete_locked(
+    conn: &mut PgConnection,
+    id: TaskId,
+    task: TaskRow,
+    now: DateTime<Utc>,
+) -> Result<TaskOutcome, sqlx::Error> {
     // Removing the last open task finishes the milestone just as completing it would.
     let others: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1 and id <> $2")
         .bind(task.milestone_id.as_uuid())

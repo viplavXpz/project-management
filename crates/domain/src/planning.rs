@@ -64,6 +64,9 @@ pub struct MilestoneFacts {
     pub planned_start: NaiveDate,
     pub planned_end: NaiveDate,
     pub agreed_date: Option<NaiveDate>,
+    /// The dates came from a template and nobody has set them yet: they promise nothing, so
+    /// they never make the project At risk or Late (review P3-8).
+    pub dates_placeholder: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -98,7 +101,11 @@ pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
     if stage(f) == Stage::Delivered {
         return Health::OnTrack;
     }
-    let not_done = || f.milestones.iter().filter(|m| m.status != WorkStatus::Done);
+    let not_done = || {
+        f.milestones
+            .iter()
+            .filter(|m| m.status != WorkStatus::Done && !m.dates_placeholder)
+    };
     if f.ever_sent && not_done().any(|m| m.kind.client_facing() && today > due(m)) {
         Health::Late
     } else if f.pending_date_change || not_done().any(|m| today > m.planned_end) {
@@ -298,13 +305,18 @@ pub fn check_plan_ready(ms: &[MilestoneFacts]) -> Result<(), &'static str> {
     {
         return Err("delivery_required");
     }
-    let mut ordered: Vec<&MilestoneFacts> = ms.iter().filter(|m| m.kind.client_facing()).collect();
-    ordered.sort_by_key(|m| m.position);
-    // Ordered by the date each is due: the agreed date when set, else the planned end.
-    if ordered.windows(2).any(|w| due(w[1]) < due(w[0])) {
+    if !client_dates_in_order(ms) {
         return Err("dates_out_of_order");
     }
     Ok(())
+}
+
+/// Whether the client-facing milestones, in plan order, are due on dates that never go
+/// backwards (each due date is the agreed date when set, else the planned end).
+pub fn client_dates_in_order(ms: &[MilestoneFacts]) -> bool {
+    let mut ordered: Vec<&MilestoneFacts> = ms.iter().filter(|m| m.kind.client_facing()).collect();
+    ordered.sort_by_key(|m| m.position);
+    !ordered.windows(2).any(|w| due(w[1]) < due(w[0]))
 }
 
 /// Whether `date` is a working day under the studio calendar.
@@ -337,6 +349,7 @@ mod tests {
             planned_start: start,
             planned_end: end,
             agreed_date: agreed,
+            dates_placeholder: false,
         }
     }
 
@@ -642,6 +655,44 @@ mod tests {
         assert!(due_fits_client_order(&all, 4, d(2027, 1, 30)), "nothing after the delivery");
         // The internal milestone between the reviews (due Dec 30) is not a neighbour.
         assert!(due_fits_client_order(&all, 3, d(2026, 12, 7)));
+    }
+
+    #[test]
+    fn placeholder_dates_never_make_the_studio_health_worse() {
+        // Review P3-8: a template's dates are not a plan yet.
+        let mut internal = ms(0, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 3), None);
+        let mut review = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 4), None);
+        internal.dates_placeholder = true;
+        review.dates_placeholder = true;
+        let m = [internal, review];
+        let mut f = facts(PlanStatus::Draft, &m);
+        f.ever_sent = true;
+        assert_eq!(health(&f, d(2026, 12, 10)), Health::OnTrack);
+        // Once someone sets the dates they count.
+        let (mut internal_set, mut review_set) = (internal, review);
+        internal_set.dates_placeholder = false;
+        assert_eq!(health(&facts(PlanStatus::Draft, &[internal_set, review]), d(2026, 12, 10)), Health::AtRisk);
+        review_set.dates_placeholder = false;
+        let set = [internal, review_set];
+        let mut f = facts(PlanStatus::Draft, &set);
+        f.ever_sent = true;
+        assert_eq!(health(&f, d(2026, 12, 10)), Health::Late);
+    }
+
+    #[test]
+    fn client_dates_in_order_follows_positions_and_ignores_internal_ones() {
+        // Review P3-5: what a reorder of a confirmed plan must keep.
+        let r1 = ms(0, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5)));
+        let internal = ms(1, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
+        let del = ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 15), Some(d(2026, 12, 15)));
+        assert!(client_dates_in_order(&[r1, internal, del]));
+        let (mut r1_last, mut del_first) = (r1, del);
+        r1_last.position = 2;
+        del_first.position = 0;
+        assert!(!client_dates_in_order(&[r1_last, internal, del_first]));
+        let mut internal_first = internal;
+        internal_first.position = -1;
+        assert!(client_dates_in_order(&[r1, internal_first, del]));
     }
 
     #[test]

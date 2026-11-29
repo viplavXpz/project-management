@@ -60,9 +60,30 @@ echo "This replaces the live database with $(basename "$dump")."
 read -r -p "Type RESTORE to continue: " answer
 [[ "$answer" == "RESTORE" ]] || { echo "aborted"; exit 1; }
 
-# A safety copy of what is about to be replaced.
-"$here/backup.sh" --local-only
+# A safety copy of what is about to be replaced. `--safety` deletes no other local dump: the
+# usual "keep the three newest" pruning could otherwise delete the very dump being restored.
+"$here/backup.sh" --safety
 
+# From here on api and web are stopped: whatever happens, start them again on the way out (on
+# a failed restore they come back on whatever database there is, and say so in their logs).
+stopped=false
+restart() {
+	local status=$?
+	if $stopped; then
+		"${compose[@]}" up -d api web || true
+	fi
+	if [[ $status -ne 0 ]]; then
+		echo "restore FAILED (exit $status). The safety dump taken just now is the newest file in $here/local/." >&2
+	fi
+}
+trap restart EXIT
+
+# Check the dump once more right before the database is dropped: it must still be there and
+# readable.
+[[ -s "$dump" ]] || { echo "the dump disappeared: $dump" >&2; exit 66; }
+"${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$dump"
+
+stopped=true
 "${compose[@]}" stop web api
 "${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 select pg_terminate_backend(pid) from pg_stat_activity where datname = 'xperienz' and pid <> pg_backend_pid();
@@ -73,5 +94,6 @@ SQL
 # create them; grants and row-level security policies are part of the dump.
 "${compose[@]}" exec -T postgres pg_restore -U postgres -d xperienz --exit-on-error \
 	--no-owner --role=xp_migrator <"$dump"
+stopped=false
 "${compose[@]}" up -d api web
 echo "restored $(basename "$dump"); api and web restarted"

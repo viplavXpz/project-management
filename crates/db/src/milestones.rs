@@ -8,8 +8,8 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, UserId};
 use domain::planning::{
-    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, milestone_edit_effect,
-    structure_edit_effect,
+    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, client_dates_in_order,
+    milestone_edit_effect, structure_edit_effect,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -41,6 +41,7 @@ impl MilestoneRow {
             planned_start: self.planned_start,
             planned_end: self.planned_end,
             agreed_date: self.agreed_date,
+            dates_placeholder: self.dates_placeholder,
         }
     }
 }
@@ -142,9 +143,9 @@ pub async fn list_client(
         .fetch_optional(&mut *conn)
         .await?;
     if plan.as_deref() == Some("draft")
-        && let Some(sent) = crate::plans::last_sent_content(conn, project).await?
+        && let Some((sent, sent_at)) = crate::plans::last_sent(conn, project).await?
     {
-        return from_snapshot(conn, project, sent).await;
+        return from_snapshot(conn, project, sent, sent_at).await;
     }
     let rows: Vec<ClientRaw> =
         sqlx::query_as(
@@ -183,20 +184,41 @@ pub async fn list_client(
         .collect())
 }
 
+/// The client's view of a plan being changed: the snapshot they were last sent, with live
+/// statuses and agreed dates, and with what the client approved since (review P3-1): a removal
+/// they approved is gone, a milestone they approved making internal shows as internal. Studio
+/// drafts (renames, removals, new milestones) stay hidden until the next send (review P-14).
 async fn from_snapshot(
     conn: &mut PgConnection,
     project: ProjectId,
     sent: Vec<crate::plans::PlanContentMilestone>,
+    sent_at: DateTime<Utc>,
 ) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
     let live: Vec<(Uuid, String, String, String, Option<NaiveDate>)> = sqlx::query_as(
         "select id, name, kind, status, agreed_date from app.milestones where project_id = $1",
     )
     .bind(project.as_uuid())
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
+    let approved: Vec<(Uuid, String)> = sqlx::query_as(
+        "select milestone_ref, kind from app.date_change_requests \
+         where project_id = $1 and status = 'approved' and kind in ('remove', 'make_internal') \
+           and milestone_ref is not null and decided_at >= $2",
+    )
+    .bind(project.as_uuid())
+    .bind(sent_at)
+    .fetch_all(&mut *conn)
+    .await?;
+    let approved_as = |id: Option<Uuid>, kind: &str| {
+        id.is_some_and(|id| approved.iter().any(|(m, k)| *m == id && k == kind))
+    };
     Ok(sent
         .into_iter()
-        .map(|m| {
+        .filter(|m| !approved_as(m.id, "remove"))
+        .map(|mut m| {
+            if approved_as(m.id, "make_internal") {
+                m.kind = MilestoneKind::Internal;
+            }
             // Snapshots from before ids were recorded match on name and kind.
             let found = live.iter().find(|(id, name, kind, _, _)| match m.id {
                 Some(want) => *id == want,
@@ -266,6 +288,21 @@ pub(crate) async fn lock_project(
             .fetch_optional(conn)
             .await?;
     Ok(status.map(|s| PlanStatus::parse(&s).unwrap_or(PlanStatus::Draft)))
+}
+
+/// [`lock_project`] for several projects, in id order (so two writes that lock the same
+/// projects can never wait on each other). Projects the caller cannot see are skipped.
+pub(crate) async fn lock_projects(
+    conn: &mut PgConnection,
+    projects: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let mut ids = projects.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        lock_project(conn, ProjectId(id)).await?;
+    }
+    Ok(())
 }
 
 /// Carry out what an edit does to the plan and return the plan state afterwards.
@@ -504,12 +541,68 @@ pub async fn delete_returning(
         return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let effect = structure_edit_effect(plan, found.kind);
+    // Its assignees (whole-milestone and on its tasks) go with it; whoever has no assignment
+    // left on the project loses access (review S3-1).
+    let people = people_of(conn, id).await?;
     sqlx::query("delete from app.milestones where id = $1")
         .bind(id.as_uuid())
         .execute(&mut *conn)
         .await?;
+    let by: Option<Uuid> = sqlx::query_scalar("select app.current_user_id()")
+        .fetch_one(&mut *conn)
+        .await?;
+    release_people(conn, found.project_id, &people, by.map(UserId), now).await?;
     let plan_status = apply_effect(conn, found.project_id, plan, effect, now).await?;
     Ok((EditOutcome::Applied { plan_status }, Some(found)))
+}
+
+/// Everyone assigned to the milestone, as a whole-milestone assignee or on one of its tasks
+/// (through `app.milestone_people`, so it also works in the client's context while it approves
+/// a removal). The caller holds the project lock.
+pub(crate) async fn people_of(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("select app.milestone_people($1)")
+        .bind(milestone.as_uuid())
+        .fetch_all(conn)
+        .await
+}
+
+/// [`crate::project_people::release_if_unassigned`] for several people after their milestone
+/// went (through `app.release_unassigned`, which also works in the client's context while it
+/// approves a removal). Each ended membership is audited as `project_member.released`.
+pub(crate) async fn release_people(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    people: &[Uuid],
+    by: Option<UserId>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if people.is_empty() {
+        return Ok(());
+    }
+    let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
+        .bind(project.as_uuid())
+        .bind(people)
+        .fetch_all(&mut *conn)
+        .await?;
+    for user in released {
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: by,
+                preview_of: None,
+                action: "project_member.released",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "user": user, "reason": "no_assignments_left" }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Put the milestones in the given order. `ordered` must name every milestone of the project
@@ -542,6 +635,22 @@ pub async fn reorder(
             EditEffect::Refused(code) => return Ok(EditOutcome::Refused(code)),
             EditEffect::Free => {}
             other => effect = other,
+        }
+    }
+    // Once the client has a plan, its client-facing milestones stay in order of their due dates
+    // (review P3-5): a reorder that breaks it is refused, as a send would be.
+    if plan != PlanStatus::Draft {
+        let moved: Vec<MilestoneFacts> = (0_i32..)
+            .zip(ordered)
+            .filter_map(|(new_position, id)| {
+                current.iter().find(|m| m.id == *id).map(|m| MilestoneFacts {
+                    position: new_position,
+                    ..m.facts()
+                })
+            })
+            .collect();
+        if !client_dates_in_order(&moved) {
+            return Ok(EditOutcome::Refused("dates_out_of_order"));
         }
     }
     for (new_position, id) in (0_i32..).zip(ordered) {

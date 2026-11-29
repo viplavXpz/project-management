@@ -725,9 +725,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_insert_user",
         "invite_reserve_delivery",
         "invite_reserve_request",
+        "milestone_people",
         "my_company_ids",
+        "release_unassigned",
         "revoke_user_sessions",
         "role_is_builtin_admin",
+        "set_pending_invitation_role",
         "visible_project_ids",
     ];
     let mut definers = Vec::new();
