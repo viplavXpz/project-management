@@ -220,16 +220,34 @@ async fn confirm_in_window(
         }
         PlanStatus::Sent => {}
     }
-    let sent: Option<(Uuid, i32)> = sqlx::query_as(
-        "select id, version from app.plan_snapshots where project_id = $1 and status = 'sent' for update",
+    let sent: Option<(Uuid, i32, serde_json::Value)> = sqlx::query_as(
+        "select id, version, content from app.plan_snapshots \
+         where project_id = $1 and status = 'sent' for update",
     )
     .bind(project.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((snapshot, sent_version)) = sent else {
+    let Some((snapshot, sent_version, content)) = sent else {
         return Ok(ConfirmOutcome::NotSent);
     };
     if sent_version != version {
+        return Ok(ConfirmOutcome::PlanChanged);
+    }
+    // Confirming locks the live dates, so they must still be the ones the client was shown
+    // (review B2-2); anything else is a changed plan, and nothing is locked.
+    let live: Vec<PlanContentMilestone> = list_studio(conn, project)
+        .await?
+        .iter()
+        .map(|m| PlanContentMilestone {
+            name: m.name.clone(),
+            kind: m.kind,
+            position: m.position,
+            status: m.status,
+            start: m.kind.client_facing().then_some(m.planned_start),
+            due: m.kind.client_facing().then(|| m.agreed_date.unwrap_or(m.planned_end)),
+        })
+        .collect();
+    if client_facing_view(&content_of(content)) != client_facing_view(&live) {
         return Ok(ConfirmOutcome::PlanChanged);
     }
     sqlx::query(
@@ -275,6 +293,20 @@ async fn confirm_in_window(
     Ok(ConfirmOutcome::Confirmed {
         locked: locked.into_iter().map(MilestoneId).collect(),
     })
+}
+
+/// What the client confirms: the client-facing milestones in plan order, with their names, kinds
+/// and dates. Statuses and internal milestones change freely while a plan is sent.
+fn client_facing_view(
+    content: &[PlanContentMilestone],
+) -> Vec<(&str, MilestoneKind, Option<NaiveDate>, Option<NaiveDate>)> {
+    let mut facing: Vec<&PlanContentMilestone> =
+        content.iter().filter(|m| m.kind.client_facing()).collect();
+    facing.sort_by_key(|m| m.position);
+    facing
+        .into_iter()
+        .map(|m| (m.name.as_str(), m.kind, m.start, m.due))
+        .collect()
 }
 
 fn content_of(value: serde_json::Value) -> Vec<PlanContentMilestone> {

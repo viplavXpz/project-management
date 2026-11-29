@@ -298,22 +298,39 @@ pub async fn update(
     patch: &MilestonePatch<'_>,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
+    update_returning(conn, id, patch, now).await.map(|(out, _)| out)
+}
+
+/// The milestone as it was before an edit and as it is after it (for the audit trail).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub before: MilestoneRow,
+    pub after: MilestoneRow,
+}
+
+/// [`update`], also answering the row before and after the edit when it was applied.
+pub async fn update_returning(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    patch: &MilestonePatch<'_>,
+    now: DateTime<Utc>,
+) -> Result<(EditOutcome, Option<Change>), sqlx::Error> {
     let Some(before) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     let Some(plan) = lock_project(conn, before.project_id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     // Re-read under the lock so the rule sees the row as it now is.
     let Some(before) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     // Agreed dates never change through an edit, whatever else the edit does (a kind change
     // returns before the date rules run, so refuse it here, before anything is written).
     if let Some(agreed) = patch.agreed_date
         && agreed != before.agreed_date
     {
-        return Ok(EditOutcome::Refused("date_locked"));
+        return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let mut after = before.clone();
     if let Some(name) = patch.name {
@@ -333,7 +350,7 @@ pub async fn update(
     }
     let mut effect = milestone_edit_effect(plan, &before.facts(), &after.facts());
     if let EditEffect::Refused(code) = effect {
-        return Ok(EditOutcome::Refused(code));
+        return Ok((EditOutcome::Refused(code), None));
     }
     // A client-facing milestone's name is part of what a sent plan shows.
     if effect == EditEffect::Free
@@ -343,45 +360,22 @@ pub async fn update(
     {
         effect = EditEffect::WithdrawsSentPlan;
     }
-    // A milestone that stops being client-facing loses its agreed date: that is the structural
-    // change the plan is reopened for.
-    let drops_agreed = before.kind.client_facing() && !after.kind.client_facing();
-    if drops_agreed {
-        after.agreed_date = None;
-    }
-    // Becoming client-facing starts without an agreed date; confirmation sets it.
-    let write = async |c: &mut PgConnection| {
-        sqlx::query(
-            "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5, \
-                    agreed_date = $6 where id = $1",
-        )
-        .bind(id.as_uuid())
-        .bind(&after.name)
-        .bind(after.kind.as_str())
-        .bind(after.planned_start)
-        .bind(after.planned_end)
-        .bind(after.agreed_date)
-        .execute(c)
-        .await
-        .map(|_| ())
-    };
-    if drops_agreed {
-        allowing_agreed_change(conn, write).await?;
-        // A request to move a date that no longer exists would be meaningless (and could not be
-        // approved): withdraw it with the date.
-        sqlx::query(
-            "update app.date_change_requests set status = 'withdrawn', decided_at = $2 \
-             where milestone_id = $1 and status = 'pending'",
-        )
-        .bind(id.as_uuid())
-        .bind(now)
-        .execute(&mut *conn)
-        .await?;
-    } else {
-        write(conn).await?;
-    }
+    // A milestone with an agreed date never stops being client-facing through an edit (the rules
+    // refuse it: that takes a client-approved change request), so the agreed date is never
+    // written here. Becoming client-facing starts without an agreed date; confirmation sets it.
+    sqlx::query(
+        "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5 \
+         where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(&after.name)
+    .bind(after.kind.as_str())
+    .bind(after.planned_start)
+    .bind(after.planned_end)
+    .execute(&mut *conn)
+    .await?;
     let plan_status = apply_effect(conn, before.project_id, plan, effect, now).await?;
-    Ok(EditOutcome::Applied { plan_status })
+    Ok((EditOutcome::Applied { plan_status }, Some(Change { before, after })))
 }
 
 pub async fn delete(
@@ -389,14 +383,32 @@ pub async fn delete(
     id: MilestoneId,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
+    delete_returning(conn, id, now).await.map(|(out, _)| out)
+}
+
+/// [`delete`], also answering the row that was deleted.
+pub async fn delete_returning(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    now: DateTime<Utc>,
+) -> Result<(EditOutcome, Option<MilestoneRow>), sqlx::Error> {
     let Some(found) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     let Some(plan) = lock_project(conn, found.project_id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
+    };
+    // Re-read under the lock so the rules see the row as it now is.
+    let Some(found) = get(conn, id).await? else {
+        return Ok((EditOutcome::NotFound, None));
     };
     if found.kind == MilestoneKind::Delivery {
-        return Ok(EditOutcome::Refused("delivery_required"));
+        return Ok((EditOutcome::Refused("delivery_required"), None));
+    }
+    // A milestone whose date the client agreed is removed only with their approval (a `remove`
+    // change request), never directly.
+    if found.agreed_date.is_some() {
+        return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let effect = structure_edit_effect(plan, found.kind);
     sqlx::query("delete from app.milestones where id = $1")
@@ -404,7 +416,7 @@ pub async fn delete(
         .execute(&mut *conn)
         .await?;
     let plan_status = apply_effect(conn, found.project_id, plan, effect, now).await?;
-    Ok(EditOutcome::Applied { plan_status })
+    Ok((EditOutcome::Applied { plan_status }, Some(found)))
 }
 
 /// Put the milestones in the given order. `ordered` must name every milestone of the project
