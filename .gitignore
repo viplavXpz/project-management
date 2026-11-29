@@ -9,3 +9,4 @@ web/build/
 .local/
 web/test-results/
 web/playwright-report/
+deploy/backup/local/
