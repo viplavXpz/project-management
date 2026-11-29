@@ -79,7 +79,7 @@ The important ones:
 | `DATABASE_URL` | Local only: used by the test harness, must be the migrator URL |
 | `APP_ORIGIN` | The public address (`https://…` in production). Cookies are `Secure` exactly when it is https |
 | `OTP_HMAC_SECRET` | ≥ 32 random bytes; keys sign-in code hashes and the OAuth state cookie |
-| `GOOGLE_*` | Staff sign in with Google Workspace; register `<APP_ORIGIN>/api/auth/google/callback` |
+| `GOOGLE_*` | Staff sign in with Google Workspace; register `<APP_ORIGIN>/api/auth/google/callback`. `GOOGLE_WORKSPACE_DOMAIN` may list several domains, comma-separated |
 | `EMAIL_PROVIDER`, `SES_*` | `capture` (local) or `ses` |
 | `WHATSAPP_PROVIDER`, `WHATSAPP_*` | `fake` (local) or `meta` |
 | `TRUST_PROXY` | `true` only behind Caddy, so rate limits use the real client address |

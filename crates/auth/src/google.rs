@@ -188,8 +188,7 @@ pub fn validate_claims(
     expected: &Expected<'_>,
     now: DateTime<Utc>,
 ) -> Result<VerifiedIdentity, ClaimError> {
-    let domain = expected.workspace_domain.trim();
-    if domain.is_empty() || expected.client_id.is_empty() {
+    if parse_domains(expected.workspace_domain).is_empty() || expected.client_id.is_empty() {
         return Err(ClaimError::NotConfigured);
     }
     if claims.iss != ISSUER && claims.iss != ISSUER_ALT {
@@ -214,7 +213,7 @@ pub fn validate_claims(
         _ => return Err(ClaimError::Nonce),
     }
     match claims.hd.as_deref() {
-        Some(hd) if hd.eq_ignore_ascii_case(domain) => {}
+        Some(hd) if domain_listed(expected.workspace_domain, hd) => {}
         _ => return Err(ClaimError::HostedDomain),
     }
     if !claims.email_verified {
@@ -472,7 +471,24 @@ pub fn random_token() -> Result<String, RandomError> {
     Ok(URL_SAFE_NO_PAD.encode(random_bytes::<32>()?))
 }
 
-/// The authorization-endpoint URL for one attempt.
+/// The studio's Workspace domains from a setting such as `xperie.nz, xplorazzi.com`: lower case,
+/// without a leading `@`, empty entries dropped.
+pub fn parse_domains(list: &str) -> Vec<String> {
+    list.split([',', ';', ' '])
+        .map(|d| d.trim().trim_start_matches('@').to_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect()
+}
+
+/// Whether `domain` is exactly one of the listed domains (case-insensitive; a sub-domain or a
+/// longer name that merely starts or ends with one is not).
+pub fn domain_listed(list: &str, domain: &str) -> bool {
+    let domain = domain.trim().to_lowercase();
+    !domain.is_empty() && parse_domains(list).contains(&domain)
+}
+
+/// The authorization-endpoint URL for one attempt. Google's `hd` hint names one domain; with
+/// several, it is `*` (any Workspace account), and the callback still accepts only the listed ones.
 pub fn authorization_url(
     client_id: &str,
     redirect_uri: &str,
@@ -482,6 +498,11 @@ pub fn authorization_url(
     pkce_challenge: &str,
 ) -> Result<String, GoogleError> {
     let mut url = url::Url::parse(AUTH_ENDPOINT).map_err(|_| GoogleError::NotConfigured)?;
+    let domains = parse_domains(workspace_domain);
+    let hint = match domains.as_slice() {
+        [only] => only.as_str(),
+        _ => "*",
+    };
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", client_id)
@@ -491,7 +512,7 @@ pub fn authorization_url(
         .append_pair("nonce", nonce)
         .append_pair("code_challenge", pkce_challenge)
         .append_pair("code_challenge_method", "S256")
-        .append_pair("hd", workspace_domain)
+        .append_pair("hd", hint)
         .append_pair("prompt", "select_account");
     Ok(url.into())
 }
@@ -693,6 +714,58 @@ mod tests {
             },
             now(),
         )
+    }
+
+    #[test]
+    fn workspace_domains_are_a_comma_separated_list() {
+        assert_eq!(parse_domains("xperie.nz"), vec!["xperie.nz"]);
+        assert_eq!(
+            parse_domains(" Xperie.NZ , @xplorazzi.com,, "),
+            vec!["xperie.nz", "xplorazzi.com"]
+        );
+        assert!(parse_domains("  ").is_empty());
+        assert!(domain_listed("xperie.nz, xplorazzi.com", "XPLORAZZI.com"));
+        assert!(!domain_listed("xperie.nz, xplorazzi.com", "xplorazzi.com.evil.io"));
+        assert!(!domain_listed("xperie.nz, xplorazzi.com", "sub.xperie.nz"));
+        assert!(!domain_listed("", "xperie.nz"));
+    }
+
+    #[test]
+    fn several_workspace_domains_each_sign_in_and_nothing_else_does() {
+        let both = "xperie.nz, xplorazzi.com";
+        let with = |hd: Option<&str>, email: &str| {
+            let mut c = good_claims();
+            c.hd = hd.map(str::to_string);
+            c.email = Some(email.into());
+            validate_claims(
+                &c,
+                &Expected {
+                    client_id: "cid",
+                    workspace_domain: both,
+                    nonce: "n",
+                },
+                now(),
+            )
+        };
+        assert!(with(Some("xperie.nz"), "a@xperie.nz").is_ok());
+        assert!(with(Some("Xplorazzi.com"), "b@xplorazzi.com").is_ok());
+        assert_eq!(with(Some("gmail.com"), "c@gmail.com"), Err(ClaimError::HostedDomain));
+        assert_eq!(with(Some("xperie.nz.evil.io"), "d@xperie.nz.evil.io"), Err(ClaimError::HostedDomain));
+        assert_eq!(with(None, "e@xperie.nz"), Err(ClaimError::HostedDomain));
+    }
+
+    #[test]
+    fn the_google_domain_hint_is_one_domain_or_any_workspace() {
+        let hint = |domains: &str| {
+            let url = authorization_url("cid", "https://x/cb", domains, "s", "n", "c").unwrap();
+            url::Url::parse(&url)
+                .unwrap()
+                .query_pairs()
+                .find(|(k, _)| k == "hd")
+                .map(|(_, v)| v.into_owned())
+        };
+        assert_eq!(hint("xperie.nz").as_deref(), Some("xperie.nz"));
+        assert_eq!(hint("xperie.nz, xplorazzi.com").as_deref(), Some("*"));
     }
 
     #[test]

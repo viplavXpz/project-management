@@ -70,9 +70,15 @@ pub async fn run(
     now: DateTime<Utc>,
 ) -> Result<Outcome, BootstrapError> {
     let email = valid_email(opts.admin_email)?;
-    if let Some(domain) = opts.workspace_domain.filter(|d| !d.is_empty()) {
-        let wanted = format!("@{}", domain.trim_start_matches('@').to_lowercase());
-        if !email.ends_with(&wanted) {
+    // The setting may list several domains (comma-separated); the admin must be in one of them.
+    if let Some(domains) = opts
+        .workspace_domain
+        .filter(|d| !auth::google::parse_domains(d).is_empty())
+    {
+        let listed = email
+            .rsplit_once('@')
+            .is_some_and(|(_, d)| auth::google::domain_listed(domains, d));
+        if !listed {
             return Err(BootstrapError::NotInWorkspaceDomain);
         }
     }

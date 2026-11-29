@@ -136,6 +136,22 @@ async fn an_email_outside_the_workspace_domain_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn any_of_several_workspace_domains_is_accepted(pool: PgPool) {
+    // xperie.nz is a brand of xplorazzi.com: staff come from both.
+    let mut o = opts("founder@xplorazzi.com");
+    o.workspace_domain = Some("xperie.nz, xplorazzi.com");
+    assert!(matches!(
+        run(&pool, &o, t0()).await.unwrap(),
+        Outcome::Created { .. }
+    ));
+    let mut other = opts("mole@gmail.com");
+    other.workspace_domain = Some("xperie.nz, xplorazzi.com");
+    // The studio exists now, so use a fresh database for the refusal.
+    let err = run(&pool, &other, t0()).await;
+    assert!(matches!(err, Err(BootstrapError::NotInWorkspaceDomain)), "{err:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_malformed_email_is_refused(pool: PgPool) {
     for bad in ["", "not-an-email", "a b@xperie.nz", "98765 43210"] {
         let err = run(&pool, &opts(bad), t0()).await.unwrap_err();

@@ -136,16 +136,12 @@ fn actor_of(p: &Principal) -> Actor {
     }
 }
 
-/// The domain part of a normalised email equals the Workspace domain (case-insensitive).
+/// The domain part of a normalised email is one of the studio's Workspace domains
+/// (`GOOGLE_WORKSPACE_DOMAIN` may list several, comma-separated; case-insensitive, exact).
 fn in_workspace_domain(email: &str, workspace_domain: &str) -> bool {
-    let want = workspace_domain
-        .trim()
-        .trim_start_matches('@')
-        .to_lowercase();
-    !want.is_empty()
-        && email
-            .rsplit_once('@')
-            .is_some_and(|(_, d)| d.to_lowercase() == want)
+    email
+        .rsplit_once('@')
+        .is_some_and(|(_, d)| auth::google::domain_listed(workspace_domain, d))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -543,5 +539,10 @@ mod tests {
         assert!(!in_workspace_domain("a@sub.xperie.nz", "xperie.nz"));
         assert!(!in_workspace_domain("a@xperie.nz.evil.com", "xperie.nz"));
         assert!(!in_workspace_domain("a@gmail.com", ""));
+        // The studio may use several domains (xperie.nz is a brand of xplorazzi.com).
+        assert!(in_workspace_domain("a@xplorazzi.com", "xperie.nz, xplorazzi.com"));
+        assert!(in_workspace_domain("a@xperie.nz", "xperie.nz, xplorazzi.com"));
+        assert!(!in_workspace_domain("a@xplorazzi.com.evil.io", "xperie.nz, xplorazzi.com"));
+        assert!(!in_workspace_domain("a@gmail.com", "xperie.nz, xplorazzi.com"));
     }
 }
