@@ -25,6 +25,24 @@ export function api(fetchFn: typeof fetch, path: string, init: ApiInit = {}): Pr
 	return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' });
 }
 
+/** Send a JSON body with any method (PUT, PATCH, DELETE, POST). */
+export function sendJson(
+	fetchFn: typeof fetch,
+	method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+	path: string,
+	body?: unknown,
+	init: ApiInit = {}
+): Promise<Response> {
+	const headers = new Headers(init.headers);
+	if (body !== undefined) headers.set('content-type', 'application/json');
+	return api(fetchFn, path, {
+		...init,
+		method,
+		headers,
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+}
+
 /** POST a JSON body. */
 export function postJson(
 	fetchFn: typeof fetch,

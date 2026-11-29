@@ -1,0 +1,428 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
+	import { sendJson } from '$lib/api/client';
+	import { errorText } from '$lib/admin/errors';
+	import HealthBadge from '$lib/components/HealthBadge.svelte';
+	import StageSteps from '$lib/components/StageSteps.svelte';
+	import TurnBadge from '$lib/components/TurnBadge.svelte';
+	import { formatDay, formatInstant } from '$lib/format';
+	import MilestoneCard from './MilestoneCard.svelte';
+	import type {
+		DateChange,
+		DelayFlag,
+		Person,
+		SendResult,
+		StudioMilestone,
+		StudioPlan,
+		StudioProject
+	} from './types';
+
+	let {
+		id,
+		project,
+		milestones,
+		plan,
+		dateChanges,
+		flags,
+		people,
+		can
+	}: {
+		id: string;
+		project: StudioProject;
+		milestones: StudioMilestone[];
+		plan: StudioPlan;
+		dateChanges: DateChange[];
+		flags: DelayFlag[];
+		people: Person[];
+		can: string[];
+	} = $props();
+
+	let ready = $state(false);
+	onMount(() => (ready = true));
+	let busy = $state(false);
+	let message = $state('');
+	let warnings = $state<SendResult['warnings']>([]);
+
+	/** Run one change; refresh the page's data when it worked, show the reason when it did not. */
+	async function run(fn: () => Promise<Response>) {
+		if (busy) return;
+		busy = true;
+		message = '';
+		const res = await fn();
+		busy = false;
+		if (res.ok) {
+			await invalidateAll();
+		} else {
+			message = await errorText(res);
+		}
+	}
+
+	const api = $derived(`/api/projects/${id}`);
+	const has = (cap: string) => can.includes(cap);
+
+	// ---- the plan
+	async function sendPlan() {
+		if (busy) return;
+		busy = true;
+		message = '';
+		warnings = [];
+		const res = await sendJson(fetch, 'POST', `${api}/plan/send`);
+		busy = false;
+		if (res.ok) {
+			warnings = ((await res.json()) as SendResult).warnings;
+			await invalidateAll();
+		} else {
+			message = await errorText(res);
+		}
+	}
+
+	const planBanner = $derived(
+		plan.plan_status === 'draft' && plan.ever_sent
+			? 'The plan changed after it was sent. Send it again so the client can confirm it.'
+			: ''
+	);
+
+	// ---- milestones
+	let newName = $state('');
+	let newKind = $state<'review' | 'internal'>('review');
+	let newStart = $state('');
+	let newEnd = $state('');
+	const addMilestone = async () => {
+		await run(() =>
+			sendJson(fetch, 'POST', `${api}/milestones`, {
+				name: newName,
+				kind: newKind,
+				planned_start: newStart,
+				planned_end: newEnd
+			})
+		);
+		newName = '';
+	};
+	function move(milestoneId: string, direction: -1 | 1) {
+		const ids = milestones.map((m) => m.id);
+		const from = ids.indexOf(milestoneId);
+		const to = from + direction;
+		if (from < 0 || to < 0 || to >= ids.length) return;
+		[ids[from], ids[to]] = [ids[to], ids[from]];
+		run(() => sendJson(fetch, 'POST', `${api}/milestones/reorder`, { ids }));
+	}
+
+	// ---- date changes
+	const agreed = $derived(milestones.filter((m) => m.agreed_date));
+	let changeMilestone = $state(untrack(() => ''));
+	let changeTo = $state('');
+	let changeReason = $state('');
+	let changeForm: HTMLElement | undefined = $state();
+	function askToMove(milestoneId: string) {
+		changeMilestone = milestoneId;
+		changeForm?.scrollIntoView({ block: 'center' });
+		changeForm?.querySelector('input')?.focus();
+	}
+	const submitChange = async () => {
+		await run(() =>
+			sendJson(fetch, 'POST', `${api}/date-changes`, {
+				milestone_id: changeMilestone,
+				to_date: changeTo,
+				reason: changeReason
+			})
+		);
+		changeReason = '';
+	};
+	const STATUS_WORD: Record<string, string> = {
+		pending: 'Waiting for the client',
+		approved: 'Approved',
+		declined: 'Declined',
+		withdrawn: 'Withdrawn'
+	};
+
+	// ---- delay flags
+	let flagMilestone = $state('');
+	let flagExpected = $state('');
+	let flagArrived = $state('');
+	let flagNote = $state('');
+	const addFlag = async () => {
+		await run(() =>
+			sendJson(fetch, 'POST', `${api}/delay-flags`, {
+				milestone_id: flagMilestone || undefined,
+				expected_on: flagExpected,
+				arrived_on: flagArrived,
+				note: flagNote
+			})
+		);
+		flagNote = '';
+	};
+
+	// ---- studio note
+	let note = $state(untrack(() => project.studio_note?.body ?? ''));
+	const saveNote = (text: string) => run(() => sendJson(fetch, 'PUT', `${api}/note`, { body: text }));
+</script>
+
+<p><a href="/">← All projects</a></p>
+<header class="head">
+	<div>
+		<h1>{project.name}</h1>
+		<p class="muted">{project.code} · {project.client_company_name}{project.job_type ? ` · ${project.job_type}` : ''}</p>
+	</div>
+	<div class="badges">
+		<HealthBadge health={project.health} />
+		<TurnBadge turn={project.turn} />
+		<span class="muted">Rounds {project.rounds_used} of {project.round_limit}</span>
+		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'No delivery date yet'}</span>
+	</div>
+</header>
+<StageSteps stage={project.stage} />
+
+{#if message}
+	<p class="error-text" role="alert">{message}</p>
+{/if}
+
+<section class="card" aria-label="Plan">
+	<h2>Plan</h2>
+	{#if planBanner}
+		<p class="banner" role="status">{planBanner}</p>
+	{/if}
+	<p data-testid="plan-status">
+		{#if plan.plan_status === 'draft'}
+			Draft: not shown to the client yet.
+		{:else if plan.plan_status === 'sent'}
+			Sent: waiting for the client to confirm (version {plan.snapshot?.version}).
+		{:else}
+			Confirmed{plan.snapshot?.confirmed_by ? ` by ${plan.snapshot.confirmed_by.name}` : ''}
+			{plan.snapshot?.confirmed_at ? `on ${formatInstant(plan.snapshot.confirmed_at)}` : ''}. Agreed dates are locked.
+		{/if}
+	</p>
+	{#if has('plan.send') && plan.plan_status !== 'confirmed'}
+		<p>
+			<button type="button" class="btn" disabled={!ready || busy} onclick={sendPlan}>
+				{plan.plan_status === 'sent' ? 'Send again' : 'Send plan to client'}
+			</button>
+		</p>
+	{/if}
+	{#if warnings.length > 0}
+		<div class="banner" role="status">
+			<p>Sent. Check these dates:</p>
+			<ul>
+				{#each warnings as w (w.milestone_id)}
+					<li>{w.name}: {formatDay(w.date)} is {w.reason === 'holiday' ? 'a holiday' : 'not a working day'}.</li>
+				{/each}
+			</ul>
+		</div>
+	{/if}
+</section>
+
+<section class="card note" aria-label="Studio note">
+	<h2>Note to the client</h2>
+	{#if has('studio_note.post')}
+		<label for="note" class="muted">One line the client sees on their project page</label>
+		<div class="inline">
+			<input id="note" class="field" type="text" maxlength="200" bind:value={note} />
+			<button type="button" class="btn secondary" disabled={!ready || busy} onclick={() => saveNote(note)}>Save note</button>
+			<button type="button" class="btn secondary" disabled={!ready || busy} onclick={() => { note = ''; saveNote(''); }}>Clear</button>
+		</div>
+	{:else}
+		<p>{project.studio_note?.body ?? 'No note.'}</p>
+	{/if}
+</section>
+
+<section aria-label="Milestones">
+	<h2>Milestones</h2>
+	<div class="stack">
+		{#each milestones as m, i (m.id + JSON.stringify(m))}
+			<MilestoneCard
+				milestone={m}
+				projectId={id}
+				{people}
+				{can}
+				{ready}
+				isFirst={i === 0}
+				isLast={i === milestones.length - 1}
+				{run}
+				onmove={move}
+				onrequest={askToMove}
+			/>
+		{/each}
+		{#if milestones.length === 0}
+			<p class="muted">No milestones yet.</p>
+		{/if}
+	</div>
+
+	{#if has('milestone.edit')}
+		<form class="card add" onsubmit={(e) => { e.preventDefault(); addMilestone(); }}>
+			<h3>Add a milestone</h3>
+			<div class="fields">
+				<label>New milestone name <input class="field" type="text" bind:value={newName} /></label>
+				<label>New milestone kind
+					<select class="field" bind:value={newKind}>
+						<option value="review">Client review</option>
+						<option value="internal">Internal</option>
+					</select>
+				</label>
+				<label>New milestone starts <input class="field" type="date" bind:value={newStart} /></label>
+				<label>New milestone ends <input class="field" type="date" bind:value={newEnd} /></label>
+			</div>
+			<p><button class="btn" type="submit" disabled={!ready || busy || !newName.trim() || !newStart || !newEnd}>Add milestone</button></p>
+		</form>
+	{/if}
+</section>
+
+<section class="card" aria-label="Date changes" bind:this={changeForm}>
+	<h2>Date changes</h2>
+	<p class="muted">Agreed dates only move when the client approves. Until then the old date stands.</p>
+	{#if dateChanges.length === 0}
+		<p class="muted">No requests yet.</p>
+	{:else}
+		<ul class="plain">
+			{#each dateChanges as c (c.id)}
+				<li data-testid="date-change">
+					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
+					<span class="chip chip-{c.status}">{STATUS_WORD[c.status]}</span>
+					<span class="muted">“{c.reason}”{c.requested_by ? ` — ${c.requested_by.name}` : ''}</span>
+					{#if c.decision_note}<span class="muted"> Client: “{c.decision_note}”</span>{/if}
+					{#if c.status === 'pending' && has('date_change.request')}
+						<button type="button" class="btn secondary small" disabled={!ready || busy} onclick={() => run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/withdraw`))}>Withdraw</button>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	{#if has('date_change.request') && agreed.length > 0}
+		<form onsubmit={(e) => { e.preventDefault(); submitChange(); }}>
+			<h3>Ask the client to move a date</h3>
+			<div class="fields">
+				<label>Milestone
+					<select class="field" bind:value={changeMilestone}>
+						<option value="">Choose…</option>
+						{#each agreed as m (m.id)}
+							<option value={m.id}>{m.name} (agreed {formatDay(m.agreed_date)})</option>
+						{/each}
+					</select>
+				</label>
+				<label>New date <input class="field" type="date" bind:value={changeTo} /></label>
+				<label>Reason for the client <input class="field" type="text" bind:value={changeReason} /></label>
+			</div>
+			<p><button class="btn" type="submit" disabled={!ready || busy || !changeMilestone || !changeTo || !changeReason.trim()}>Send request</button></p>
+		</form>
+	{/if}
+</section>
+
+{#if has('delay_flag.view')}
+	<section class="card" aria-label="Client delays">
+		<h2>Client delays</h2>
+		<p class="muted">Only the studio sees this. Nothing moves by itself; you decide whether to ask for a new date.</p>
+		{#if flags.length === 0}
+			<p class="muted">No delays recorded.</p>
+		{:else}
+			<ul class="plain">
+				{#each flags as f (f.id)}
+					<li data-testid="delay-flag">
+						{#if f.milestone_name}<strong>{f.milestone_name}</strong>: {/if}due {formatDay(f.expected_on)}, arrived {formatDay(f.arrived_on)}
+						({f.days_late} {f.days_late === 1 ? 'day' : 'days'} late)
+						{#if f.note}<span class="muted"> {f.note}</span>{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if has('date_change.request')}
+			<form onsubmit={(e) => { e.preventDefault(); addFlag(); }}>
+				<h3>Flag a client delay</h3>
+				<div class="fields">
+					<label>Related milestone
+						<select class="field" bind:value={flagMilestone}>
+							<option value="">None</option>
+							{#each milestones as m (m.id)}
+								<option value={m.id}>{m.name}</option>
+							{/each}
+						</select>
+					</label>
+					<label>Expected on <input class="field" type="date" bind:value={flagExpected} /></label>
+					<label>Arrived on <input class="field" type="date" bind:value={flagArrived} /></label>
+					<label>Note <input class="field" type="text" bind:value={flagNote} /></label>
+				</div>
+				<p><button class="btn secondary" type="submit" disabled={!ready || busy || !flagExpected || !flagArrived}>Record delay</button></p>
+			</form>
+		{/if}
+	</section>
+{/if}
+
+<style>
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: var(--space-4);
+	}
+	.badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+		align-items: center;
+	}
+	section {
+		margin-top: var(--space-5);
+	}
+	.stack {
+		display: grid;
+		gap: var(--space-4);
+	}
+	.inline {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+	.inline .field {
+		flex: 1;
+		min-width: 12rem;
+	}
+	.banner {
+		border: 1px solid var(--warning);
+		color: var(--warning);
+		border-radius: var(--radius-input);
+		padding: var(--space-3) var(--space-4);
+	}
+	.fields {
+		display: grid;
+		gap: var(--space-3);
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+	}
+	label {
+		display: grid;
+		gap: var(--space-1);
+		font-size: 0.85rem;
+		color: var(--text-2);
+	}
+	.plain {
+		list-style: none;
+		padding: 0;
+		margin: 0 0 var(--space-4);
+		display: grid;
+		gap: var(--space-3);
+	}
+	.chip {
+		font-size: 0.8rem;
+		padding: 1px var(--space-3);
+		border: 1px solid currentColor;
+		border-radius: 999px;
+		margin: 0 var(--space-2);
+	}
+	.chip-pending {
+		color: var(--client);
+	}
+	.chip-approved {
+		color: var(--success);
+	}
+	.chip-declined {
+		color: var(--danger);
+	}
+	.small {
+		min-height: 36px;
+		padding: 0 var(--space-4);
+	}
+	h3 {
+		font-size: 1rem;
+		margin-top: var(--space-4);
+	}
+	.add {
+		margin-top: var(--space-4);
+	}
+</style>

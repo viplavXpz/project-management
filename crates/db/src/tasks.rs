@@ -65,6 +65,18 @@ pub async fn list_for_project(
     Ok(rows.into_iter().filter_map(convert).collect())
 }
 
+/// Active studio users, the people work can be assigned to.
+pub async fn assignable_people(
+    conn: &mut PgConnection,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "select id, display_name from app.users where side = 'studio' and status = 'active' \
+         order by lower(display_name), id",
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// Display names of the given studio users (for showing task assignees).
 pub async fn display_names(
     conn: &mut PgConnection,

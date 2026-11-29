@@ -316,6 +316,19 @@ async fn a_lead_without_task_assign_cannot_set_assignees(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assignable_people_are_active_studio_users_for_those_who_may_assign(pool: PgPool) {
+    let w = world(pool).await;
+    let uri = format!("/api/projects/{}/assignable-people", w.p1);
+    let (status, people) = call(&w, Method::GET, &uri, &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let names: Vec<&str> = people.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["Arun", "Asha", "Lena"], "active studio users, alphabetical");
+    assert!(!names.contains(&"Riya"), "clients are never assignable");
+    assert_eq!(call(&w, Method::GET, &uri, &w.arun_s, None).await, not_found());
+    assert_eq!(call(&w, Method::GET, &uri, &w.riya_s, None).await, not_found());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn forged_milestone_id_from_another_project_is_404(pool: PgPool) {
     let w = world(pool).await;
     let other: Uuid = sqlx::query_scalar("select id from app.milestones where project_id = $1")

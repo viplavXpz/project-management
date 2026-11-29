@@ -1,4 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
+
+type Playwright = PlaywrightWorkerArgs['playwright'];
 
 const API = 'http://127.0.0.1:8080';
 
@@ -109,4 +111,130 @@ test.describe('on a 375px phone', () => {
 			expect(fits, `no horizontal scrolling at 375px on ${url}`).toBe(true);
 		}
 	});
+});
+
+// ---------------------------------------------------------------------------------------------
+// The studio's project page: the plan editor, sending the plan, date changes, delays, the note
+// ---------------------------------------------------------------------------------------------
+
+/** The client lead confirms the plan through the API, in their own browser session. */
+async function clientConfirms(playwright: Playwright, projectId: string, email: string, version = 1) {
+	const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const signedIn = await ctx.post('/api/test/sign-in-as', { data: { email } });
+	expect(signedIn.status()).toBe(204);
+	const res = await ctx.post(`/api/projects/${projectId}/plan/confirm`, { data: { version } });
+	expect(res.status(), 'the client must be able to confirm').toBe(200);
+	await ctx.dispose();
+}
+
+test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+
+	await page.getByLabel('New milestone name').fill('Rigging');
+	await page.getByLabel('New milestone kind').selectOption('internal');
+	await page.getByLabel('New milestone starts').fill('2030-03-02');
+	await page.getByLabel('New milestone ends').fill('2030-03-05');
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await expect(page.getByRole('article', { name: 'Rigging' })).toBeVisible();
+
+	const review = page.getByRole('article', { name: 'Layout review' });
+	await review.getByLabel('Arjun').check();
+	await review.getByRole('button', { name: 'Save people' }).click();
+	await expect(page.getByRole('article', { name: 'Layout review' })).toContainText('Assigned to');
+
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	await expect(page.getByTestId('plan-status')).toContainText('waiting for the client');
+});
+
+test('an agreed date is locked after the client confirms', async ({ page, playwright }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	await clientConfirms(playwright, seed.project_visible, seed.client_email);
+
+	await open(page, `/projects/${seed.project_visible}`);
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed');
+	const review = page.getByRole('article', { name: 'Layout review' });
+	await expect(review.getByLabel('Agreed date')).toBeDisabled();
+	await expect(review).toContainText('Locked');
+	await expect(review.getByRole('button', { name: 'Ask the client to move it' })).toBeVisible();
+	// The internal milestone has nothing locked.
+	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Agreed date')).toHaveCount(0);
+});
+
+test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	const review = page.getByRole('article', { name: 'Layout review' });
+	await review.getByLabel('Ends').fill('2030-03-13');
+	await review.getByRole('button', { name: 'Save milestone' }).click();
+	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+});
+
+test('lead raises a date-change request', async ({ page, playwright }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	await clientConfirms(playwright, seed.project_visible, seed.client_email);
+
+	await open(page, `/projects/${seed.project_visible}`);
+	await page
+		.getByRole('article', { name: 'Layout review' })
+		.getByRole('button', { name: 'Ask the client to move it' })
+		.click();
+	await expect(page.getByRole('combobox', { name: 'Milestone', exact: true })).not.toHaveValue('');
+	await page.getByLabel('New date').fill('2030-03-18');
+	await page.getByLabel('Reason for the client').fill('Assets arrived late');
+	await page.getByRole('button', { name: 'Send request' }).click();
+
+	const entry = page.getByTestId('date-change');
+	await expect(entry).toContainText('Layout review');
+	await expect(entry).toContainText('Waiting for the client');
+	await expect(page.getByText('At risk')).toBeVisible();
+});
+
+test('the studio note saves and clears', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const field = page.getByLabel('One line the client sees on their project page');
+	await field.fill('Render queue is busy this week');
+	await page.getByRole('button', { name: 'Save note' }).click();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(field).toHaveValue('Render queue is busy this week');
+	await page.getByRole('button', { name: 'Clear' }).click();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(field).toHaveValue('');
+});
+
+test('a client delay can be recorded and is listed', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.getByLabel('Expected on').fill('2030-03-04');
+	await page.getByLabel('Arrived on').fill('2030-03-06');
+	await page.getByLabel('Note', { exact: true }).fill('Feedback two days late');
+	await page.getByRole('button', { name: 'Record delay' }).click();
+	await expect(page.getByTestId('delay-flag')).toContainText('2 days late');
+});
+
+test('an artist sees the project but cannot change the plan', async ({ page }) => {
+	await signInAs(page, seed.artist_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
+	await expect(page.getByRole('article', { name: 'Layout review' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Send plan to client' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save milestone' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Add milestone' })).toHaveCount(0);
+	await expect(page.getByLabel('Expected on')).toHaveCount(0);
 });

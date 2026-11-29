@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/milestones", get(list).post(create))
         .route("/api/projects/{id}/milestones/reorder", post(reorder))
+        .route("/api/projects/{id}/assignable-people", get(assignable))
         .route(
             "/api/projects/{id}/milestones/{mid}",
             axum::routing::patch(update).delete(remove),
@@ -259,6 +260,33 @@ async fn list(
             Ok(Json(out).into_response())
         }
     }
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/assignable-people", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 200, body = Vec<PersonRef>), (status = 404))
+)]
+async fn assignable(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<Vec<PersonRef>>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::TaskAssign, project)?;
+    let rows = with_user(&state.db, p.user_id, async |c| {
+        if db::projects::get_studio(c, project).await?.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        Ok(db::tasks::assignable_people(c).await?)
+    })
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(user_id, name)| PersonRef { user_id, name })
+            .collect(),
+    ))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -528,7 +556,7 @@ async fn set_status(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, create, update, remove, reorder, assign, set_status),
+    paths(list, assignable, create, update, remove, reorder, assign, set_status),
     components(schemas(
         PersonRef,
         MilestoneStudioView,
