@@ -71,7 +71,8 @@ test('a second click while a save runs sends nothing more and is not reported as
 	await record.click();
 	// Busy: the button stays focusable (aria-disabled), so a second click reaches it and is skipped.
 	await expect(record).toHaveAttribute('aria-disabled', 'true');
-	await record.click();
+	// Playwright waits for aria-disabled to clear; a person's click does not, so click regardless.
+	await record.click({ force: true });
 	release();
 	await expect(toast(page, 'Delay recorded')).toHaveCount(1);
 	await expect(page.getByTestId('delay-flag')).toHaveCount(1);
