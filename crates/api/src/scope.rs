@@ -44,6 +44,28 @@ pub fn parse_id<T: From<uuid::Uuid>>(raw: &str) -> Result<T, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
+/// Every date the API accepts lies in 2000..=2100: anything else is a typo, and dates far
+/// outside it used to reach PostgreSQL ("date out of range", a 500) or overflow date
+/// arithmetic. `422 invalid_date` otherwise.
+pub fn check_date(date: chrono::NaiveDate) -> Result<chrono::NaiveDate, ApiError> {
+    use chrono::Datelike;
+    if (2000..=2100).contains(&date.year()) {
+        Ok(date)
+    } else {
+        Err(ApiError::Unprocessable("invalid_date"))
+    }
+}
+
+/// [`check_date`] for an optional date.
+pub fn check_dates<'a>(
+    dates: impl IntoIterator<Item = &'a Option<chrono::NaiveDate>>,
+) -> Result<(), ApiError> {
+    for date in dates.into_iter().flatten() {
+        check_date(*date)?;
+    }
+    Ok(())
+}
+
 /// An instant as RFC 3339 UTC, the way the API returns every instant.
 pub fn instant(t: chrono::DateTime<chrono::Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)

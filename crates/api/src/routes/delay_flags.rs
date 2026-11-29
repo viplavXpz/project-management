@@ -65,6 +65,7 @@ async fn create(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_dates(&[Some(body.expected_on), Some(body.arrived_on)])?;
     let note = body.note.as_deref().unwrap_or("").trim();
     if crate::scope::has_control(note) || note.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));

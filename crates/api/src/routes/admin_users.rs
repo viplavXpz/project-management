@@ -173,6 +173,7 @@ async fn update(
     if body.role_id.is_none() && body.status.is_none() && body.access_ends_on.is_none() {
         return Err(ApiError::InvalidRequest);
     }
+    crate::scope::check_dates(&[body.access_ends_on])?;
     let now = state.clock.now();
     let today = now.with_timezone(&studio_tz()).date_naive();
 
