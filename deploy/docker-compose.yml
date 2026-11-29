@@ -1,4 +1,5 @@
-# Production stack: Caddy (TLS) -> web + api -> Postgres. Copy deploy/.env.example to
+# Production stack: Caddy (TLS) -> web + api -> Postgres, plus the media workers (video and
+# general pools) and object storage (Backblaze B2, outside this stack). Copy deploy/.env.example to
 # deploy/.env, fill it in, then:
 #
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
@@ -21,7 +22,60 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Object storage (S3 API; Backblaze B2 in production). Server-side calls use STORAGE_ENDPOINT,
+# browser URLs are signed for STORAGE_PUBLIC_ENDPOINT (on B2 both are the same).
+x-storage-env: &storage-env
+  STORAGE_PROVIDER: s3
+  STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:?set STORAGE_ENDPOINT in deploy/.env}
+  STORAGE_PUBLIC_ENDPOINT: ${STORAGE_PUBLIC_ENDPOINT:?set STORAGE_PUBLIC_ENDPOINT in deploy/.env}
+  STORAGE_REGION: ${STORAGE_REGION:?set STORAGE_REGION in deploy/.env}
+  STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET in deploy/.env}
+  STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:?set STORAGE_ACCESS_KEY_ID in deploy/.env}
+  STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:?set STORAGE_SECRET_ACCESS_KEY in deploy/.env}
+  STORAGE_PATH_STYLE: ${STORAGE_PATH_STYLE:-true}
+
+x-worker-build: &worker-build
+  context: ..
+  dockerfile: deploy/worker.Dockerfile
+
+# The media workers (review O-15): each has its own memory, CPU and process limits, a read-only
+# root filesystem, no capabilities, and a scratch volume that is never the database's disk.
+# Under memory pressure the kernel kills a worker first (oom_score_adj 500; the API and web are
+# 0, Postgres -800), and a killed job is re-run from its lease. No swap: memswap = mem_limit.
+x-worker: &worker
+  build: *worker-build
+  image: xperienz-worker
+  restart: unless-stopped
+  logging: *logging
+  # SIGTERM: stop claiming, kill the tools, release the lease (the job is re-queued).
+  stop_grace_period: 30s
+  oom_score_adj: 500
+  pids_limit: 256
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  # Scratch: the named volume worker_scratch, or a host directory on a separate disk
+  # (XP_SCRATCH_HOST_PATH=/mnt/scratch, owned by uid 10001). Each pool has its own
+  # subdirectory, because a worker sweeps its scratch directory on start.
+  volumes:
+    - ${XP_SCRATCH_HOST_PATH:-worker_scratch}:/scratch
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+x-worker-env: &worker-env
+  <<: *storage-env
+  # The least-privilege worker role (D12): no users, sessions or planning data.
+  WORKER_DATABASE_URL: postgres://xp_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  RUST_LOG: ${RUST_LOG:-info}
+
 x-api-env: &api-env
+  <<: *storage-env
   # The running API gets only the unprivileged login. The schema owner's password is given to
   # the one-shot `migrate` and `bootstrap` services alone, so a compromised API cannot bypass
   # row-level security.
@@ -75,6 +129,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in deploy/.env}
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}
+      # Read by initdb-prod/01-roles.sh when the cluster is first created (role xp_worker).
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}
     volumes:
       - pgdata:/var/lib/postgresql
       - ./initdb-prod:/docker-entrypoint-initdb.d:ro
@@ -142,6 +198,9 @@ services:
       ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
       API_BASE_URL: http://api:8080
       PORT: "3000"
+      # Origins added to the Content-Security-Policy for media, read at runtime (D22). Defaults
+      # to the storage endpoint browsers are sent to; comma-separated if there are several.
+      STORAGE_ORIGINS: ${STORAGE_ORIGINS:-${STORAGE_PUBLIC_ENDPOINT:?set STORAGE_PUBLIC_ENDPOINT in deploy/.env}}
     healthcheck:
       test: ["CMD", "node", "healthcheck.mjs"]
       interval: 10s
@@ -151,6 +210,33 @@ services:
     depends_on:
       api:
         condition: service_healthy
+
+  # Heavy pool: one video at a time per container (ffmpeg proxies, sprites, posters).
+  worker-video:
+    <<: *worker
+    mem_limit: ${WORKER_VIDEO_MEM:-4g}
+    memswap_limit: ${WORKER_VIDEO_MEM:-4g}
+    # Must not exceed the host's CPU count, or the container does not start.
+    cpus: ${WORKER_VIDEO_CPUS:-4}
+    environment:
+      <<: *worker-env
+      WORKER_POOL: video
+      WORKER_CONCURRENCY: "1"
+      SCRATCH_DIR: /scratch/video
+      TOOL_THREADS: ${WORKER_VIDEO_CPUS:-4}
+
+  # Stills, models, finals, briefs and the maintenance jobs.
+  worker-general:
+    <<: *worker
+    mem_limit: ${WORKER_GENERAL_MEM:-3g}
+    memswap_limit: ${WORKER_GENERAL_MEM:-3g}
+    cpus: 2
+    environment:
+      <<: *worker-env
+      WORKER_POOL: general
+      WORKER_CONCURRENCY: "2"
+      SCRATCH_DIR: /scratch/general
+      TOOL_THREADS: "1"
 
   caddy:
     image: caddy:2.11
@@ -194,5 +280,7 @@ services:
 
 volumes:
   pgdata:
+  # Worker scratch (media copies and tool outputs); unused when XP_SCRATCH_HOST_PATH is set.
+  worker_scratch:
   caddy_data:
   caddy_config:

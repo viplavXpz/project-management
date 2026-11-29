@@ -1,0 +1,14 @@
+{
+  "name": "xperienz-worker-tools",
+  "private": true,
+  "description": "Node tools baked into the media worker image (deploy/worker.Dockerfile). Exact versions, installed with npm ci.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "dependencies": {
+    "@gltf-transform/cli": "4.5.1",
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

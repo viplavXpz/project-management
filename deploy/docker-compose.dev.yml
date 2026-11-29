@@ -35,7 +35,74 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  # The media worker against the dev database on the host (scripts/dev-db.ps1, port 5544) and
+  # the Garage service above. Start with: docker compose -f deploy/docker-compose.dev.yml up worker-dev
+  worker-dev:
+    build:
+      context: ..
+      dockerfile: deploy/worker.Dockerfile
+    image: xp-test-worker
+    container_name: xp-test-worker-dev
+    profiles: ["worker"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment: &worker-dev-env
+      WORKER_DATABASE_URL: postgres://xp_worker:xp_worker_dev@host.docker.internal:5544/xperienz
+      WORKER_POOL: ${WORKER_POOL:-general}
+      SCRATCH_DIR: /scratch/dev
+      STORAGE_PROVIDER: s3
+      STORAGE_ENDPOINT: http://garage:3900
+      STORAGE_PUBLIC_ENDPOINT: http://localhost:3900
+      STORAGE_REGION: garage
+      STORAGE_BUCKET: xperienz-dev
+      STORAGE_ACCESS_KEY_ID: GK0000000000000000000000de
+      STORAGE_SECRET_ACCESS_KEY: dededededededededededededededededededededededededededededededede
+      STORAGE_PATH_STYLE: "true"
+      LOG_FORMAT: text
+      RUST_LOG: info
+    mem_limit: 3g
+    memswap_limit: 3g
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    volumes:
+      - worker-dev-scratch:/scratch
+    depends_on:
+      garage:
+        condition: service_healthy
+  # Worker tests that need the media tools (Unix-only and pipeline tests), inside the same tool
+  # image as production, with the source mounted and a cached target directory:
+  #   docker compose -f deploy/docker-compose.dev.yml run --rm worker-test
+  worker-test:
+    build:
+      context: ..
+      dockerfile: deploy/worker.Dockerfile
+      target: test
+    image: xp-test-worker-test
+    profiles: ["worker"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *worker-dev-env
+      # sqlx test databases (the migrator creates them) and the worker role on the host cluster.
+      DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@host.docker.internal:5544/xperienz
+      SCRATCH_DIR: /scratch/test
+      CARGO_TARGET_DIR: /target
+    working_dir: /src
+    command: ["cargo", "test", "--locked", "-p", "worker", "--features", "media-tools"]
+    volumes:
+      - ..:/src
+      - worker-test-target:/target
+      - worker-test-cargo:/usr/local/cargo/registry
+      - worker-dev-scratch:/scratch
+    depends_on:
+      garage:
+        condition: service_healthy
 volumes:
   pgdata:
   garage-meta:
   garage-data:
+  worker-dev-scratch:
+  worker-test-target:
+  worker-test-cargo:
