@@ -22,7 +22,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::capability::Cap;
-use domain::ids::{ClientCompanyId, InvitationId, ProjectId, RoleId, StudioId, UserId};
+use domain::ids::{
+    ClientCompanyId, InvitationId, MilestoneId, ProjectId, RoleId, StudioId, TaskId, UserId,
+};
+use domain::planning::MilestoneKind;
 use domain::principal::{ProjectScope, Side};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -410,6 +413,75 @@ impl StudioFixture {
     /// Assign a studio user to a project (active, no project role).
     pub async fn assign(&self, project: ProjectId, user: UserId) -> sqlx::Result<()> {
         self.member(project, user, None, MemberStatus::Active).await
+    }
+
+    /// A milestone with no agreed date. Written by the schema owner.
+    pub async fn milestone(
+        &self,
+        project: ProjectId,
+        position: i32,
+        name: &str,
+        kind: MilestoneKind,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> sqlx::Result<MilestoneId> {
+        let id: Uuid = sqlx::query_scalar(
+            "insert into app.milestones \
+             (studio_id, project_id, position, name, kind, planned_start, planned_end) \
+             values ($1, $2, $3, $4, $5, $6, $7) returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(project.as_uuid())
+        .bind(position)
+        .bind(name)
+        .bind(kind.as_str())
+        .bind(start)
+        .bind(end)
+        .fetch_one(&self.admin)
+        .await?;
+        Ok(MilestoneId(id))
+    }
+
+    /// Lock a milestone's agreed date, the way a plan confirmation does.
+    pub async fn agree(&self, milestone: MilestoneId, date: NaiveDate) -> sqlx::Result<()> {
+        let mut tx = self.admin.begin().await?;
+        sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("update app.milestones set agreed_date = $2 where id = $1")
+            .bind(milestone.as_uuid())
+            .bind(date)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    }
+
+    /// A task inside a milestone, optionally assigned.
+    pub async fn task(
+        &self,
+        milestone: MilestoneId,
+        position: i32,
+        name: &str,
+        start: NaiveDate,
+        end: NaiveDate,
+        assignee: Option<UserId>,
+    ) -> sqlx::Result<TaskId> {
+        let id: Uuid = sqlx::query_scalar(
+            "insert into app.tasks \
+             (studio_id, milestone_id, project_id, position, name, planned_start, planned_end, assignee_user_id) \
+             select $1, m.id, m.project_id, $3, $4, $5, $6, $7 from app.milestones m where m.id = $2 \
+             returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(milestone.as_uuid())
+        .bind(position)
+        .bind(name)
+        .bind(start)
+        .bind(end)
+        .bind(assignee.map(|u| u.as_uuid()))
+        .fetch_one(&self.admin)
+        .await?;
+        Ok(TaskId(id))
     }
 
     pub async fn set_member_status(

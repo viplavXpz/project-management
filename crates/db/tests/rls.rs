@@ -15,19 +15,30 @@ use uuid::Uuid;
 const ALL_TABLES: &[&str] = &[
     "audit_events",
     "client_companies",
+    "client_delay_flags",
     "client_users",
+    "date_change_requests",
+    "holidays",
     "invitations",
     "invite_throttle_log",
+    "milestone_assignees",
+    "milestone_templates",
+    "milestones",
     "otp_challenges",
     "otp_send_log",
+    "plan_snapshots",
     "project_members",
     "projects",
     "role_capabilities",
     "roles",
     "sessions",
     "studio_memberships",
+    "studio_notes",
     "studios",
+    "tasks",
+    "template_milestones",
     "users",
+    "working_calendar",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions.
@@ -153,6 +164,80 @@ async fn visible_member_projects(conn: &mut PgConnection) -> Result<Vec<Uuid>, s
 }
 
 /// Put at least one row in every table, the auth tables through their definer functions as xp_app.
+/// One row in every planning table, on project P1 (and studio-wide for templates, holidays).
+async fn seed_planning(w: &World) {
+    use domain::planning::MilestoneKind;
+    let d = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+    let review = w
+        .s
+        .milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
+        .await
+        .unwrap();
+    w.s.milestone(w.p1, 2, "Delivery", MilestoneKind::Delivery, d(6), d(15))
+        .await
+        .unwrap();
+    w.s.task(review, 1, "Block out scene", d(1), d(3), Some(w.artist))
+        .await
+        .unwrap();
+    let studio = w.s.id.as_uuid();
+    let statements: [(&str, Vec<Uuid>); 6] = [
+        (
+            "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
+             values ($1, $2, $3, $4)",
+            vec![review.as_uuid(), w.artist.as_uuid(), studio, w.p1.as_uuid()],
+        ),
+        (
+            "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
+             values ($1, $2, 1, 'sent', '{}'::jsonb, $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.date_change_requests \
+             (studio_id, project_id, milestone_id, from_date, to_date, reason, requested_by, requested_at) \
+             values ($1, $2, $4, '2026-12-05', '2026-12-08', 'Assets arrived late', $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid(), review.as_uuid()],
+        ),
+        (
+            "insert into app.client_delay_flags \
+             (studio_id, project_id, expected_on, arrived_on, note, source, flagged_by, created_at) \
+             values ($1, $2, '2026-12-02', '2026-12-04', 'Feedback two days late', 'manual', $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.studio_notes (studio_id, project_id, body, posted_by, posted_at) \
+             values ($1, $2, 'Render queue is busy this week', $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.holidays (studio_id, on_date, name) values ($1, '2026-12-25', 'Christmas')",
+            vec![studio],
+        ),
+    ];
+    for (sql, binds) in statements {
+        let mut q = sqlx::query(sql);
+        for b in binds {
+            q = q.bind(b);
+        }
+        q.execute(&w.db.admin).await.unwrap();
+    }
+    let template: Uuid = sqlx::query_scalar(
+        "insert into app.milestone_templates (studio_id, name) values ($1, '3D product video') returning id",
+    )
+    .bind(studio)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.template_milestones (template_id, studio_id, position, name, kind) \
+         values ($1, $2, 1, 'Final delivery', 'delivery')",
+    )
+    .bind(template)
+    .bind(studio)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+}
+
 async fn populate_everything(w: &World) {
     let dev =
         w.s.user(NewUser {
@@ -191,6 +276,7 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    seed_planning(w).await;
     sqlx::query("select app.auth_create_session($1, $2, $3, $4, $5, 'test-agent', null)")
         .bind(w.s.id.as_uuid())
         .bind(w.admin.as_uuid())
@@ -432,9 +518,12 @@ async fn no_user_context_is_zero_rows_on_every_table(pool: PgPool) {
         .unwrap();
 
     let tables = app_tables(&w.db.admin).await;
-    let names: Vec<&str> = tables.iter().map(|(n, _, _)| n.as_str()).collect();
+    let mut names: Vec<&str> = tables.iter().map(|(n, _, _)| n.as_str()).collect();
+    names.sort_unstable();
+    let mut expected: Vec<&str> = ALL_TABLES.to_vec();
+    expected.sort_unstable();
     assert_eq!(
-        names, ALL_TABLES,
+        names, expected,
         "table set changed: update this test and its seed"
     );
 
@@ -616,6 +705,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_single_studio_id",
         "auth_touch_session",
         "auth_verify_otp",
+        "can_create_projects",
+        "create_default_calendar",
+        "current_side",
         "current_studio_id",
         "invite_reserve_delivery",
         "invite_reserve_request",
@@ -646,6 +738,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         if [
             "current_user_id",
             "current_studio_id",
+            "current_side",
+            "can_create_projects",
             "visible_project_ids",
         ]
         .contains(&name.as_str())
