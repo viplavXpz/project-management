@@ -50,8 +50,9 @@ Branch: `review-fixes`. Execution: inline, TDD per task (failing test first), le
 
 ### People, access, invitations
 14. **Invitations (S-8, S-9, S-2).** Studio inviters get the real outcome; Workspace-domain addresses refused on
-    project invitations; client inviters cannot revive `removed` memberships; concealed outcomes show an "invited"
-    placeholder to the inviter only; admin can delete a never-accepted invitee.
+    project invitations; client inviters cannot revive `removed` memberships; concealed outcomes are indistinguishable because a
+    client inviter's own pending invitees stay off their People list until they sign in (ruling: simpler than a
+    placeholder row); admin can delete a never-accepted invitee.
 15. **Deactivated assignees (F-11).** Deactivation removes the person's milestone and task assignments; lists mark
     deactivated people.
 16. **Freelancer access end (P-3 v2).** Editable on Admin → People; "Access ended" status; ended freelancers are not

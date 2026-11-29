@@ -110,6 +110,9 @@ export async function errorText(
 ): Promise<string> {
 	if (res.status === 401) return SESSION_ENDED;
 	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
+	// A server-side failure is not a refusal: say so, so nobody reads it as a permission problem.
+	if (res.status >= 500)
+		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 	try {
 		const body = await res.json();
 		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;

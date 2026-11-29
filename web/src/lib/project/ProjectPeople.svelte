@@ -272,8 +272,7 @@
 				</label>
 			</div>
 			<p class="hint">
-				They sign in with a one-time code sent to that address or number. Invitations last 7 days.{#if !studio}
-					People you invite appear on this list once they sign in.{/if}
+				They sign in with a one-time code sent to that address or number. Invitations last 7 days.{#if !studio}{' '}People you invite appear on this list once they sign in.{/if}
 			</p>
 			<FormMessage {message} />
 			<p><button class="btn" type="submit" disabled={!ready} aria-disabled={waiting}>Send invitation</button></p>

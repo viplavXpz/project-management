@@ -70,9 +70,17 @@
 			);
 			return;
 		}
-		const dates = milestones
-			.filter((m) => m.kind !== 'internal')
-			.map((m) => `${m.name}: ${formatDay(m.agreed_date ?? m.planned_end)}`);
+		const facing = milestones.filter((m) => m.kind !== 'internal');
+		// Client-facing dates must not go backwards in list order (bad_order on send): name the
+		// first milestone that breaks it before the person confirms anything.
+		const due = (m: (typeof facing)[number]) => m.agreed_date ?? m.planned_end;
+		const broken = facing.findIndex((m, i) => i > 0 && due(m) < due(facing[i - 1]));
+		if (broken > 0) {
+			warnings = [];
+			planMessage = `${facing[broken].name} is due before ${facing[broken - 1].name}, which comes earlier in the list. Move it up, or change its dates, then send.`;
+			return;
+		}
+		const dates = facing.map((m) => `${m.name}: ${formatDay(due(m))}`);
 		const ok = await confirmAction({
 			title: plan.plan_status === 'sent' ? 'Send the plan again?' : 'Send the plan to the client?',
 			body: 'The client will be asked to confirm these dates:',

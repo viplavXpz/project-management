@@ -33,6 +33,7 @@ export default defineConfig({
 				APP_ORIGIN: WEB,
 				OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
 				EMAIL_PROVIDER: 'capture',
+				GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 				WHATSAPP_PROVIDER: 'fake',
 				BIND_ADDR: '127.0.0.1:8080',
 				RUST_LOG: 'warn',
