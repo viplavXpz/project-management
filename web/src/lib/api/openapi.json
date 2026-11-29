@@ -175,6 +175,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "role_exceeds_actor, last_confirmer"
           }
         },
         "security": [
@@ -215,6 +218,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "role_exceeds_actor"
           },
           "429": {
             "description": ""
@@ -272,7 +278,7 @@
             "description": ""
           },
           "422": {
-            "description": "preview_target_stronger, preview_access_ended"
+            "description": "preview_needs_all_projects, preview_target_stronger, preview_access_ended"
           }
         },
         "security": [
@@ -503,7 +509,7 @@
             "description": ""
           },
           "422": {
-            "description": "has_signed_in, role_exceeds_actor"
+            "description": "has_signed_in, role_exceeds_actor, last_confirmer"
           }
         },
         "security": [

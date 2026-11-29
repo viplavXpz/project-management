@@ -1639,6 +1639,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description role_exceeds_actor, last_confirmer */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     resend: {
@@ -1662,6 +1669,13 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description role_exceeds_actor */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1732,7 +1746,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description preview_target_stronger, preview_access_ended */
+            /** @description preview_needs_all_projects, preview_target_stronger, preview_access_ended */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -1932,7 +1946,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description has_signed_in, role_exceeds_actor */
+            /** @description has_signed_in, role_exceeds_actor, last_confirmer */
             422: {
                 headers: {
                     [name: string]: unknown;
