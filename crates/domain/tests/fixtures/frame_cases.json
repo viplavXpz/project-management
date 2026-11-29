@@ -1,0 +1,635 @@
+{
+ "_comment": "Shared frame-maths cases (D29), read by the domain media tests and the web vitest suite. start = frame / fps; start_ms = start rounded to the millisecond (iOS mediaTime); seek = (frame + 0.5) / fps; gop_frames = max(1, round(fps / 2)); timescale = num * ceil(10000 / num), ticks_per_frame = den * the same factor.",
+ "cases": [
+  {
+   "num": 24,
+   "den": 1,
+   "gop_frames": 12,
+   "timescale": 10008,
+   "ticks_per_frame": 417,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.020833333333333332
+    },
+    {
+     "frame": 1,
+     "start": 0.041666666666666664,
+     "start_ms": 0.042,
+     "seek": 0.0625
+    },
+    {
+     "frame": 2,
+     "start": 0.08333333333333333,
+     "start_ms": 0.083,
+     "seek": 0.10416666666666667
+    },
+    {
+     "frame": 11,
+     "start": 0.4583333333333333,
+     "start_ms": 0.458,
+     "seek": 0.4791666666666667
+    },
+    {
+     "frame": 12,
+     "start": 0.5,
+     "start_ms": 0.5,
+     "seek": 0.5208333333333334
+    },
+    {
+     "frame": 23,
+     "start": 0.9583333333333334,
+     "start_ms": 0.958,
+     "seek": 0.9791666666666666
+    },
+    {
+     "frame": 24,
+     "start": 1.0,
+     "start_ms": 1.0,
+     "seek": 1.0208333333333333
+    },
+    {
+     "frame": 25,
+     "start": 1.0416666666666667,
+     "start_ms": 1.042,
+     "seek": 1.0625
+    },
+    {
+     "frame": 29,
+     "start": 1.2083333333333333,
+     "start_ms": 1.208,
+     "seek": 1.2291666666666667
+    },
+    {
+     "frame": 30,
+     "start": 1.25,
+     "start_ms": 1.25,
+     "seek": 1.2708333333333333
+    },
+    {
+     "frame": 59,
+     "start": 2.4583333333333335,
+     "start_ms": 2.458,
+     "seek": 2.4791666666666665
+    },
+    {
+     "frame": 60,
+     "start": 2.5,
+     "start_ms": 2.5,
+     "seek": 2.5208333333333335
+    },
+    {
+     "frame": 1000,
+     "start": 41.666666666666664,
+     "start_ms": 41.667,
+     "seek": 41.6875
+    },
+    {
+     "frame": 1799,
+     "start": 74.95833333333333,
+     "start_ms": 74.958,
+     "seek": 74.97916666666667
+    },
+    {
+     "frame": 43156,
+     "start": 1798.1666666666667,
+     "start_ms": 1798.167,
+     "seek": 1798.1875
+    },
+    {
+     "frame": 86399,
+     "start": 3599.9583333333335,
+     "start_ms": 3599.958,
+     "seek": 3599.9791666666665
+    }
+   ]
+  },
+  {
+   "num": 25,
+   "den": 1,
+   "gop_frames": 13,
+   "timescale": 10000,
+   "ticks_per_frame": 400,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.02
+    },
+    {
+     "frame": 1,
+     "start": 0.04,
+     "start_ms": 0.04,
+     "seek": 0.06
+    },
+    {
+     "frame": 2,
+     "start": 0.08,
+     "start_ms": 0.08,
+     "seek": 0.1
+    },
+    {
+     "frame": 11,
+     "start": 0.44,
+     "start_ms": 0.44,
+     "seek": 0.46
+    },
+    {
+     "frame": 12,
+     "start": 0.48,
+     "start_ms": 0.48,
+     "seek": 0.5
+    },
+    {
+     "frame": 23,
+     "start": 0.92,
+     "start_ms": 0.92,
+     "seek": 0.94
+    },
+    {
+     "frame": 24,
+     "start": 0.96,
+     "start_ms": 0.96,
+     "seek": 0.98
+    },
+    {
+     "frame": 25,
+     "start": 1.0,
+     "start_ms": 1.0,
+     "seek": 1.02
+    },
+    {
+     "frame": 29,
+     "start": 1.16,
+     "start_ms": 1.16,
+     "seek": 1.18
+    },
+    {
+     "frame": 30,
+     "start": 1.2,
+     "start_ms": 1.2,
+     "seek": 1.22
+    },
+    {
+     "frame": 59,
+     "start": 2.36,
+     "start_ms": 2.36,
+     "seek": 2.38
+    },
+    {
+     "frame": 60,
+     "start": 2.4,
+     "start_ms": 2.4,
+     "seek": 2.42
+    },
+    {
+     "frame": 1000,
+     "start": 40.0,
+     "start_ms": 40.0,
+     "seek": 40.02
+    },
+    {
+     "frame": 1799,
+     "start": 71.96,
+     "start_ms": 71.96,
+     "seek": 71.98
+    },
+    {
+     "frame": 43156,
+     "start": 1726.24,
+     "start_ms": 1726.24,
+     "seek": 1726.26
+    },
+    {
+     "frame": 86399,
+     "start": 3455.96,
+     "start_ms": 3455.96,
+     "seek": 3455.98
+    }
+   ]
+  },
+  {
+   "num": 30000,
+   "den": 1001,
+   "gop_frames": 15,
+   "timescale": 30000,
+   "ticks_per_frame": 1001,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.016683333333333335
+    },
+    {
+     "frame": 1,
+     "start": 0.03336666666666667,
+     "start_ms": 0.033,
+     "seek": 0.05005
+    },
+    {
+     "frame": 2,
+     "start": 0.06673333333333334,
+     "start_ms": 0.067,
+     "seek": 0.08341666666666667
+    },
+    {
+     "frame": 11,
+     "start": 0.3670333333333333,
+     "start_ms": 0.367,
+     "seek": 0.38371666666666665
+    },
+    {
+     "frame": 12,
+     "start": 0.4004,
+     "start_ms": 0.4,
+     "seek": 0.4170833333333333
+    },
+    {
+     "frame": 23,
+     "start": 0.7674333333333333,
+     "start_ms": 0.767,
+     "seek": 0.7841166666666667
+    },
+    {
+     "frame": 24,
+     "start": 0.8008,
+     "start_ms": 0.801,
+     "seek": 0.8174833333333333
+    },
+    {
+     "frame": 25,
+     "start": 0.8341666666666666,
+     "start_ms": 0.834,
+     "seek": 0.85085
+    },
+    {
+     "frame": 29,
+     "start": 0.9676333333333333,
+     "start_ms": 0.968,
+     "seek": 0.9843166666666666
+    },
+    {
+     "frame": 30,
+     "start": 1.001,
+     "start_ms": 1.001,
+     "seek": 1.0176833333333333
+    },
+    {
+     "frame": 59,
+     "start": 1.9686333333333332,
+     "start_ms": 1.969,
+     "seek": 1.9853166666666666
+    },
+    {
+     "frame": 60,
+     "start": 2.002,
+     "start_ms": 2.002,
+     "seek": 2.018683333333333
+    },
+    {
+     "frame": 1000,
+     "start": 33.36666666666667,
+     "start_ms": 33.367,
+     "seek": 33.38335
+    },
+    {
+     "frame": 1799,
+     "start": 60.026633333333336,
+     "start_ms": 60.027,
+     "seek": 60.04331666666667
+    },
+    {
+     "frame": 43156,
+     "start": 1439.9718666666668,
+     "start_ms": 1439.972,
+     "seek": 1439.98855
+    },
+    {
+     "frame": 86399,
+     "start": 2882.8466333333336,
+     "start_ms": 2882.847,
+     "seek": 2882.863316666667
+    }
+   ]
+  },
+  {
+   "num": 24000,
+   "den": 1001,
+   "gop_frames": 12,
+   "timescale": 24000,
+   "ticks_per_frame": 1001,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.020854166666666667
+    },
+    {
+     "frame": 1,
+     "start": 0.04170833333333333,
+     "start_ms": 0.042,
+     "seek": 0.0625625
+    },
+    {
+     "frame": 2,
+     "start": 0.08341666666666667,
+     "start_ms": 0.083,
+     "seek": 0.10427083333333333
+    },
+    {
+     "frame": 11,
+     "start": 0.45879166666666665,
+     "start_ms": 0.459,
+     "seek": 0.4796458333333333
+    },
+    {
+     "frame": 12,
+     "start": 0.5005,
+     "start_ms": 0.501,
+     "seek": 0.5213541666666667
+    },
+    {
+     "frame": 23,
+     "start": 0.9592916666666667,
+     "start_ms": 0.959,
+     "seek": 0.9801458333333334
+    },
+    {
+     "frame": 24,
+     "start": 1.001,
+     "start_ms": 1.001,
+     "seek": 1.0218541666666667
+    },
+    {
+     "frame": 25,
+     "start": 1.0427083333333333,
+     "start_ms": 1.043,
+     "seek": 1.0635625
+    },
+    {
+     "frame": 29,
+     "start": 1.2095416666666667,
+     "start_ms": 1.21,
+     "seek": 1.2303958333333334
+    },
+    {
+     "frame": 30,
+     "start": 1.25125,
+     "start_ms": 1.251,
+     "seek": 1.2721041666666666
+    },
+    {
+     "frame": 59,
+     "start": 2.4607916666666667,
+     "start_ms": 2.461,
+     "seek": 2.4816458333333333
+    },
+    {
+     "frame": 60,
+     "start": 2.5025,
+     "start_ms": 2.503,
+     "seek": 2.5233541666666666
+    },
+    {
+     "frame": 1000,
+     "start": 41.708333333333336,
+     "start_ms": 41.708,
+     "seek": 41.7291875
+    },
+    {
+     "frame": 1799,
+     "start": 75.03329166666667,
+     "start_ms": 75.033,
+     "seek": 75.05414583333334
+    },
+    {
+     "frame": 43156,
+     "start": 1799.9648333333334,
+     "start_ms": 1799.965,
+     "seek": 1799.9856875
+    },
+    {
+     "frame": 86399,
+     "start": 3603.5582916666667,
+     "start_ms": 3603.558,
+     "seek": 3603.5791458333333
+    }
+   ]
+  },
+  {
+   "num": 60000,
+   "den": 1001,
+   "gop_frames": 30,
+   "timescale": 60000,
+   "ticks_per_frame": 1001,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.008341666666666667
+    },
+    {
+     "frame": 1,
+     "start": 0.016683333333333335,
+     "start_ms": 0.017,
+     "seek": 0.025025
+    },
+    {
+     "frame": 2,
+     "start": 0.03336666666666667,
+     "start_ms": 0.033,
+     "seek": 0.04170833333333333
+    },
+    {
+     "frame": 11,
+     "start": 0.18351666666666666,
+     "start_ms": 0.184,
+     "seek": 0.19185833333333333
+    },
+    {
+     "frame": 12,
+     "start": 0.2002,
+     "start_ms": 0.2,
+     "seek": 0.20854166666666665
+    },
+    {
+     "frame": 23,
+     "start": 0.38371666666666665,
+     "start_ms": 0.384,
+     "seek": 0.39205833333333334
+    },
+    {
+     "frame": 24,
+     "start": 0.4004,
+     "start_ms": 0.4,
+     "seek": 0.40874166666666667
+    },
+    {
+     "frame": 25,
+     "start": 0.4170833333333333,
+     "start_ms": 0.417,
+     "seek": 0.425425
+    },
+    {
+     "frame": 29,
+     "start": 0.4838166666666667,
+     "start_ms": 0.484,
+     "seek": 0.4921583333333333
+    },
+    {
+     "frame": 30,
+     "start": 0.5005,
+     "start_ms": 0.501,
+     "seek": 0.5088416666666666
+    },
+    {
+     "frame": 59,
+     "start": 0.9843166666666666,
+     "start_ms": 0.984,
+     "seek": 0.9926583333333333
+    },
+    {
+     "frame": 60,
+     "start": 1.001,
+     "start_ms": 1.001,
+     "seek": 1.0093416666666666
+    },
+    {
+     "frame": 1000,
+     "start": 16.683333333333334,
+     "start_ms": 16.683,
+     "seek": 16.691675
+    },
+    {
+     "frame": 1799,
+     "start": 30.013316666666668,
+     "start_ms": 30.013,
+     "seek": 30.021658333333335
+    },
+    {
+     "frame": 43156,
+     "start": 719.9859333333334,
+     "start_ms": 719.986,
+     "seek": 719.994275
+    },
+    {
+     "frame": 86399,
+     "start": 1441.4233166666668,
+     "start_ms": 1441.423,
+     "seek": 1441.4316583333334
+    }
+   ]
+  },
+  {
+   "num": 50,
+   "den": 1,
+   "gop_frames": 25,
+   "timescale": 10000,
+   "ticks_per_frame": 200,
+   "frames": [
+    {
+     "frame": 0,
+     "start": 0.0,
+     "start_ms": 0.0,
+     "seek": 0.01
+    },
+    {
+     "frame": 1,
+     "start": 0.02,
+     "start_ms": 0.02,
+     "seek": 0.03
+    },
+    {
+     "frame": 2,
+     "start": 0.04,
+     "start_ms": 0.04,
+     "seek": 0.05
+    },
+    {
+     "frame": 11,
+     "start": 0.22,
+     "start_ms": 0.22,
+     "seek": 0.23
+    },
+    {
+     "frame": 12,
+     "start": 0.24,
+     "start_ms": 0.24,
+     "seek": 0.25
+    },
+    {
+     "frame": 23,
+     "start": 0.46,
+     "start_ms": 0.46,
+     "seek": 0.47
+    },
+    {
+     "frame": 24,
+     "start": 0.48,
+     "start_ms": 0.48,
+     "seek": 0.49
+    },
+    {
+     "frame": 25,
+     "start": 0.5,
+     "start_ms": 0.5,
+     "seek": 0.51
+    },
+    {
+     "frame": 29,
+     "start": 0.58,
+     "start_ms": 0.58,
+     "seek": 0.59
+    },
+    {
+     "frame": 30,
+     "start": 0.6,
+     "start_ms": 0.6,
+     "seek": 0.61
+    },
+    {
+     "frame": 59,
+     "start": 1.18,
+     "start_ms": 1.18,
+     "seek": 1.19
+    },
+    {
+     "frame": 60,
+     "start": 1.2,
+     "start_ms": 1.2,
+     "seek": 1.21
+    },
+    {
+     "frame": 1000,
+     "start": 20.0,
+     "start_ms": 20.0,
+     "seek": 20.01
+    },
+    {
+     "frame": 1799,
+     "start": 35.98,
+     "start_ms": 35.98,
+     "seek": 35.99
+    },
+    {
+     "frame": 43156,
+     "start": 863.12,
+     "start_ms": 863.12,
+     "seek": 863.13
+    },
+    {
+     "frame": 86399,
+     "start": 1727.98,
+     "start_ms": 1727.98,
+     "seek": 1727.99
+    }
+   ]
+  }
+ ]
+}
