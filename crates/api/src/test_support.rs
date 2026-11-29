@@ -35,6 +35,30 @@ pub fn install(capture: &CaptureEmail) {
     let _ = CAPTURE.set(capture.clone());
 }
 
+/// Whether `origin` is a local development address. The destructive endpoints below (they wipe
+/// the database and mint sessions) refuse to run anywhere else, even if this feature were ever
+/// compiled into a deployed build by mistake.
+pub fn allowed_origin(origin: &str) -> bool {
+    ["http://localhost", "http://127.0.0.1"]
+        .iter()
+        .any(|local| {
+            origin
+                .strip_prefix(local)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+        })
+}
+
+/// A pool as the schema owner, only for a local origin and only when the owner URL is set.
+async fn owner_pool(state: &AppState, max_connections: u32) -> Result<sqlx::PgPool, ApiError> {
+    if !allowed_origin(&state.config.app_origin) || state.config.migrator_database_url.is_empty() {
+        return Err(ApiError::NotFound);
+    }
+    Ok(PgPoolOptions::new()
+        .max_connections(max_connections)
+        .connect(&state.config.migrator_database_url)
+        .await?)
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/test/last-email", get(last_email))
@@ -62,10 +86,7 @@ async fn last_email(Query(q): Query<ToQuery>) -> Result<Json<Value>, ApiError> {
 /// A fresh studio "Xperienz": Admin Asha (asha@xperie.nz), a client company with client lead
 /// Riya (riya@kestrel.com) who is on project KES-1 only, and project KES-2 she cannot see.
 async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let admin = PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&state.config.migrator_database_url)
-        .await?;
+    let admin = owner_pool(&state, 2).await?;
     // The send logs are not tied to a studio by a foreign key: clear them too, or repeated test
     // runs exhaust the per-address sign-in limits.
     sqlx::query("truncate app.studios, app.otp_send_log, app.otp_challenges, app.invite_throttle_log cascade")
@@ -110,10 +131,7 @@ async fn sign_in_as(
     State(state): State<AppState>,
     Json(body): Json<SignInAs>,
 ) -> Result<Response, ApiError> {
-    let admin = PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&state.config.migrator_database_url)
-        .await?;
+    let admin = owner_pool(&state, 1).await?;
     let row: Option<(Uuid, Uuid)> = sqlx::query_as(
         "select id, studio_id from app.users where email = $1::citext and status = 'active'",
     )
@@ -144,4 +162,29 @@ async fn sign_in_as(
         state.config.cookie_secure(),
     )?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_origin;
+
+    #[test]
+    fn only_a_local_origin_may_use_the_destructive_endpoints() {
+        for ok in [
+            "http://localhost:5173",
+            "http://127.0.0.1:3000",
+            "http://localhost",
+        ] {
+            assert!(allowed_origin(ok), "{ok}");
+        }
+        for bad in [
+            "https://portal.xperie.nz",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "https://localhost:5173",
+            "",
+        ] {
+            assert!(!allowed_origin(bad), "{bad}");
+        }
+    }
 }

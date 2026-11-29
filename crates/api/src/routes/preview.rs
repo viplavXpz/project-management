@@ -171,18 +171,22 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
         return signed_out(&state);
     };
 
-    // End the current preview session. A preview that belongs to someone else than the saved
-    // admin cookie is an inconsistent state: refuse, touching nobody's session.
+    // End the current preview session. If the browser's current session belongs to anyone other
+    // than the saved Admin (a different person's preview OR ordinary session, e.g. on a shared
+    // browser profile), the state is inconsistent: refuse, touching nobody's session. An expired
+    // or unknown current session is fine: the Admin is simply restored.
     let current = cookies::get(&headers, name).and_then(|v| SessionToken::decode(&v));
-    let preview = match &current {
-        Some(t) => db::sessions::find(&state.db, &t.hash(), now)
-            .await?
-            .filter(|s| s.preview_target.is_some()),
+    let current_row = match &current {
+        Some(t) => db::sessions::find(&state.db, &t.hash(), now).await?,
         None => None,
     };
-    if preview.as_ref().is_some_and(|s| s.user_id != admin.user_id) {
+    if current_row
+        .as_ref()
+        .is_some_and(|s| s.user_id != admin.user_id)
+    {
         return signed_out(&state);
     }
+    let preview = current_row.filter(|s| s.preview_target.is_some());
     if let (Some(current), Some(preview)) = (current, preview)
         && let Some(target) = preview.preview_target
     {

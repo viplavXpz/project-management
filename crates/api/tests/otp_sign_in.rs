@@ -184,6 +184,32 @@ impl Harness {
         }
     }
 
+    /// Request a code from a browser that already holds the `xp_otp_bind` cookie `bind`.
+    async fn request_code_bound(&self, identifier: &str, bind: Option<&str>) -> Requested {
+        let mut req = Request::post("/api/auth/code/request")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(b) = bind {
+            req = req.header(header::COOKIE, format!("xp_otp_bind={b}"));
+        }
+        let res = self
+            .send(
+                req.body(Body::from(
+                    json!({"identifier": identifier, "channel": "email"}).to_string(),
+                ))
+                .unwrap(),
+            )
+            .await;
+        let status = res.status();
+        let cookies = set_cookies(&res);
+        let bind = cookie_value(&cookies, "xp_otp_bind");
+        Requested {
+            status,
+            body: body_json(res).await,
+            bind,
+            set_cookies: cookies,
+        }
+    }
+
     async fn request_code(&self, identifier: &str, channel: &str) -> Requested {
         self.request_code_with(identifier, channel, None).await
     }
@@ -784,36 +810,91 @@ async fn session_last_seen_bumped_at_most_every_5_minutes(pool: PgPool) {
     assert_eq!(last_seen().await, t0() + chrono::Duration::minutes(5));
 }
 
+/// Tapping "resend" until the send limit is hit must not strand the person: the browser keeps its
+/// `xp_otp_bind` cookie, so a code they already hold still works. The cookie is kept for EVERY
+/// outcome (sent, rate-limited, unknown identifier), so its rotation reveals nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn resend_keeps_the_bind_cookie_even_when_nothing_is_sent(pool: PgPool) {
+    let h = harness(pool).await;
+    h.client_riya().await;
+
+    let first = h.request_code("riya@kestrel.com", "email").await;
+    let bind = first.bind.clone().expect("first request mints the cookie");
+    let code = first_code(&h.emails(1).await[0].text);
+
+    // Two more sends, then a fourth that is rate-limited and sends nothing.
+    for _ in 0..3 {
+        let again = h.request_code_bound("riya@kestrel.com", Some(&bind)).await;
+        assert_eq!(again.status, StatusCode::ACCEPTED);
+        assert_eq!(
+            again.bind.as_deref(),
+            Some(bind.as_str()),
+            "the cookie must not rotate"
+        );
+    }
+    assert_eq!(
+        h.emails(3).await.len(),
+        3,
+        "the fourth request sent nothing"
+    );
+
+    // Same for someone who does not exist.
+    let ghost = h
+        .request_code_bound("nobody@example.com", Some(&bind))
+        .await;
+    assert_eq!(ghost.bind.as_deref(), Some(bind.as_str()));
+
+    // The code from the very first request still signs them in.
+    let res = h
+        .verify(&first.body["challenge_id"], &code, Some(&bind))
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_browser_without_the_cookie_gets_a_fresh_one_each_time(pool: PgPool) {
+    let h = harness(pool).await;
+    h.client_riya().await;
+    let a = h.request_code("riya@kestrel.com", "email").await;
+    let b = h.request_code("riya@kestrel.com", "email").await;
+    assert_ne!(a.bind, b.bind);
+    // A garbage cookie is treated as no cookie.
+    let c = h
+        .request_code_bound("riya@kestrel.com", Some("not-a-token"))
+        .await;
+    assert!(c.bind.is_some() && c.bind.as_deref() != Some("not-a-token"));
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn send_rate_limit_per_ip(pool: PgPool) {
     let h = harness_with(pool, |c| c.trust_proxy = true).await;
     let company = h.studio.client_company("Many").await.unwrap();
-    for i in 0..11 {
+    for i in 0..61 {
         h.studio
             .client(company, "C", &format!("c{i}@many.example"))
             .await
             .unwrap();
     }
-    for i in 0..11 {
+    for i in 0..61 {
         let r = h
             .request_code_with(&format!("c{i}@many.example"), "email", Some("203.0.113.7"))
             .await;
         assert_eq!(r.status, StatusCode::ACCEPTED);
     }
     assert_eq!(
-        h.emails(10).await.len(),
-        10,
-        "11th from the same IP not sent"
+        h.emails(60).await.len(),
+        60,
+        "61st from the same IP not sent"
     );
 
     // Another client IP is unaffected; the rightmost X-Forwarded-For entry is the client.
     h.request_code_with(
-        "c10@many.example",
+        "c60@many.example",
         "email",
         Some("198.51.100.1, 203.0.113.9"),
     )
     .await;
-    assert_eq!(h.emails(11).await.len(), 11);
+    assert_eq!(h.emails(61).await.len(), 61);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

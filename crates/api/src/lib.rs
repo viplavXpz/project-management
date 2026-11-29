@@ -1,3 +1,8 @@
+// The test-only endpoints wipe the database and mint sessions. They exist for the browser tests
+// (debug builds) and must never be part of a release build.
+#[cfg(all(feature = "test-endpoints", not(debug_assertions)))]
+compile_error!("the `test-endpoints` feature must never be enabled in a release build");
+
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;

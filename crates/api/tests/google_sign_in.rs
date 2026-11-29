@@ -488,7 +488,12 @@ async fn wrong_issuer_rejected(pool: PgPool) {
     let h = harness(pool).await;
     let admin = h.admin_user().await;
     h.invited_staff("Meera", "meera@xperie.nz", admin).await;
-    for iss in ["https://evil.example", "accounts.google.com", ""] {
+    for iss in [
+        "https://evil.example",
+        "https://accounts.google.com/",
+        "HTTPS://ACCOUNTS.GOOGLE.COM",
+        "",
+    ] {
         let res = flow(&h, None, |n| {
             let mut c = valid_claims(n, "sub-meera", "meera@xperie.nz", t0());
             c.iss = iss.into();
@@ -497,6 +502,25 @@ async fn wrong_issuer_rejected(pool: PgPool) {
         .await;
         assert_not_invited(&res);
     }
+}
+
+/// Google documents BOTH `https://accounts.google.com` and `accounts.google.com` as valid ID-token
+/// issuers. Accepting only one could lock every staff member out, and nothing here can test the
+/// live service, so exactly these two are accepted.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn both_documented_google_issuers_are_accepted(pool: PgPool) {
+    let h = harness(pool).await;
+    let admin = h.admin_user().await;
+    h.invited_staff("Meera", "meera@xperie.nz", admin).await;
+    let res = flow(&h, None, |n| {
+        let mut c = valid_claims(n, "sub-meera", "meera@xperie.nz", t0());
+        c.iss = "accounts.google.com".into();
+        c
+    })
+    .await;
+    assert_eq!(res.status(), StatusCode::FOUND);
+    assert_eq!(location(&res), "/");
+    assert!(cookie_value(&set_cookies(&res), "xp_session").is_some());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

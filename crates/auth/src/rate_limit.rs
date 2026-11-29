@@ -10,8 +10,10 @@ use chrono::Duration;
 
 /// Code requests per identifier per [`identifier_window`].
 pub const PER_IDENTIFIER_MAX: i32 = 3;
-/// Code requests per client IP per [`ip_window`].
-pub const PER_IP_MAX: i32 = 10;
+/// Code requests per client IP per [`ip_window`]. Deliberately generous: a client office or a
+/// mobile carrier puts many reviewers behind one address, and a review-day morning must not lock
+/// them out. The per-identifier limit is the real guard against abuse of one account.
+pub const PER_IP_MAX: i32 = 60;
 
 pub fn identifier_window() -> Duration {
     Duration::minutes(15)

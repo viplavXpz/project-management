@@ -280,7 +280,13 @@ async fn request_code(
         return Err(ApiError::InvalidRequest);
     };
     let now = state.clock.now();
-    let bind = BindToken::generate().map_err(bad_random)?;
+    // A browser keeps its binding cookie across requests, whatever the outcome of this one (sent,
+    // rate-limited, unknown identifier): rotating it would strand codes the person already holds
+    // when a resend is refused, and rotating only sometimes would reveal who is eligible.
+    let bind = match cookies::get(&headers, BIND_COOKIE).and_then(|v| BindToken::decode(&v)) {
+        Some(existing) => existing,
+        None => BindToken::generate().map_err(bad_random)?,
+    };
     let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
     let ip =
         rate_limit::client_ip(forwarded, peer, state.config.trust_proxy).map(|ip| ip.to_string());

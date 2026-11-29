@@ -625,3 +625,54 @@ async fn a_preview_cannot_read_another_studios_data(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+/// The saved admin cookie lives 30 days. On a shared browser, a DIFFERENT person's ordinary
+/// session must never be swapped for the Admin's by calling exit.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn exit_cannot_swap_someone_elses_ordinary_session_for_the_admins(pool: PgPool) {
+    let w = world(pool).await;
+    let _ = w.preview(w.riya).await; // leaves Asha's token as the saved admin cookie
+    let bela =
+        w.h.studio
+            .staff("Bela", "bela@xperie.nz", w.h.roles.artist)
+            .await
+            .unwrap();
+    let bela_token = w.h.session_for(bela).await;
+
+    let res = w
+        .send(
+            Method::POST,
+            "/api/admin/preview/exit",
+            Some(&cookie_header(&bela_token, Some(&w.asha_token))),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    let cookies = set_cookies(&res);
+    assert!(cookie_line(&cookies, "xp_session").contains("Max-Age=0"));
+    assert!(cookie_line(&cookies, "xp_session_admin").contains("Max-Age=0"));
+    // Nobody's session was touched.
+    assert_eq!(w.me(&bela_token).await.status(), StatusCode::OK);
+    assert_eq!(w.me(&w.asha_token).await.status(), StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn exit_still_restores_the_admin_after_the_preview_expired(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, preview_token) = w.preview(w.riya).await;
+    w.h.clock.set(t0() + Duration::minutes(90));
+    // The Admin's own (30-day) session is still alive; the preview is long gone.
+    let res = w
+        .send(
+            Method::POST,
+            "/api/admin/preview/exit",
+            Some(&cookie_header(&preview_token, Some(&w.asha_token))),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        cookie_value(&set_cookies(&res), "xp_session").unwrap(),
+        w.asha_token
+    );
+}

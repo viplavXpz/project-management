@@ -120,7 +120,10 @@ impl Config {
         };
         let config = Config {
             app_database_url: req("APP_DATABASE_URL")?,
-            migrator_database_url: req("MIGRATOR_DATABASE_URL")?,
+            // The schema owner's credentials are NOT needed to serve requests: only the `migrate`
+            // and `bootstrap` commands (and the test-only endpoints) use them. The running API
+            // is not given them, so a compromised API process cannot bypass row-level security.
+            migrator_database_url: opt("MIGRATOR_DATABASE_URL", ""),
             app_origin: req("APP_ORIGIN")?,
             session_cookie_name: opt("SESSION_COOKIE_NAME", "xp_session"),
             otp_hmac_secret,
@@ -230,6 +233,20 @@ mod tests {
         ]);
         vars.extend(extra.iter().copied());
         move |k| vars.get(k).map(|v| v.to_string())
+    }
+
+    #[test]
+    fn the_runtime_does_not_need_the_schema_owner_credentials() {
+        let base = lookup(&[]);
+        let c = Config::from_lookup(|k| {
+            if k == "MIGRATOR_DATABASE_URL" {
+                None
+            } else {
+                base(k)
+            }
+        })
+        .expect("the API must start without the owner URL");
+        assert!(c.migrator_database_url.is_empty());
     }
 
     #[test]

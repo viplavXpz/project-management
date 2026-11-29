@@ -11,8 +11,10 @@ x-api-build: &api-build
   dockerfile: deploy/api.Dockerfile
 
 x-api-env: &api-env
+  # The running API gets only the unprivileged login. The schema owner's password is given to
+  # the one-shot `migrate` and `bootstrap` services alone, so a compromised API cannot bypass
+  # row-level security.
   APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD}@postgres:5432/xperienz
-  MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
   APP_ORIGIN: https://${APP_HOST}
   OTP_HMAC_SECRET: ${OTP_HMAC_SECRET}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

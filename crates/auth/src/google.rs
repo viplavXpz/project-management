@@ -43,6 +43,9 @@ pub const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 pub const JWKS_ENDPOINT: &str = "https://www.googleapis.com/oauth2/v3/certs";
 /// The only accepted `iss`.
 pub const ISSUER: &str = "https://accounts.google.com";
+/// Google documents this bare form as an equally valid issuer for ID tokens. Exactly these two
+/// values are accepted, compared exactly (no trailing slash, no case folding).
+pub const ISSUER_ALT: &str = "accounts.google.com";
 
 /// Name of the short-lived OAuth state cookie.
 pub const STATE_COOKIE: &str = "xp_google_oauth";
@@ -189,7 +192,7 @@ pub fn validate_claims(
     if domain.is_empty() || expected.client_id.is_empty() {
         return Err(ClaimError::NotConfigured);
     }
-    if claims.iss != ISSUER {
+    if claims.iss != ISSUER && claims.iss != ISSUER_ALT {
         return Err(ClaimError::Issuer);
     }
     let audience_ok = match claims.aud.as_slice() {

@@ -125,4 +125,31 @@ These were **not verified** here, and need a real check before the first client 
   fakes and local mock servers, never the live services.
 - Real-device behaviour (WhatsApp's in-app browser, iPhone) is untested; see the design document,
   §14.
-- Expired sign-in codes and rate-limit records are not yet purged by a background job.
+
+### Launch blockers (must be done before the studio is exposed to the internet)
+
+The final review judged these safe to merge but not safe to expose:
+
+- **Unbounded sign-in records.** Every code request writes a row (decoys included, so that
+  responses cannot reveal who has an account), and the malformed-input path is not rate-limited.
+  A flood of requests can fill the database. Add a per-address limiter on `/api/auth/code/request`
+  for all outcomes, and a background job that purges expired `otp_challenges`, `otp_send_log`,
+  `sessions` and `invite_throttle_log` rows (planned with the notifications and jobs plan).
+- **No cap on failed guesses per person across codes.** Each fresh code allows 5 guesses, so about
+  60 guesses an hour are possible against one email. Add a daily ceiling on failures per person
+  (the trade-off: an attacker could also use it to lock someone out of signing in for a while).
+- **Row-level security covers projects and project members only.** Other tables (people, roles,
+  invitations, the audit log) are scoped to the studio, and the application's permission check is
+  the only thing limiting a client to their own. The next plan's migration should add
+  client-aware policies, at least for the audit log, invitations and people.
+
+### Good to know
+
+- The running API is deliberately **not given** the schema owner's database password
+  (`MIGRATOR_DATABASE_URL`): only the one-shot `migrate` and `bootstrap` commands use it.
+- The database owner role must be named `xp_migrator` (the database guards recognise it by name);
+  `deploy/initdb-prod/01-roles.sh` creates it.
+- The browser-test endpoints refuse to run unless the app's address is `http://localhost…` or
+  `http://127.0.0.1…`, and the feature cannot be compiled into a release build.
+- `roles.manage` and `users.manage` are effectively Admin powers (someone holding them can grant
+  themselves anything): give them only to people you would make an Admin.
