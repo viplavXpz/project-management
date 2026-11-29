@@ -37,6 +37,9 @@
 		/** The request about this milestone that is waiting for the client, if any. */
 		pending?: DateChange;
 	} = $props();
+	// While the client is confirming a sent plan, no change can be asked for (the API refuses
+	// it: plan_sent), so nothing offers one.
+	const planSent = $derived(planStatus === 'sent');
 
 	const mutator = useMutator();
 	const waiting = $derived(mutator.busy ? 'true' : undefined);
@@ -50,6 +53,8 @@
 	const isDelivery = $derived(milestone.kind === 'delivery');
 	/** Where focus goes when the button that was used is gone or disabled: the card's title. */
 	let titleEl: HTMLElement | undefined = $state();
+	let statusSelect: HTMLSelectElement | undefined = $state();
+	let taskToggle: HTMLButtonElement | undefined = $state();
 
 	// The card keeps its own copy of the fields: a save elsewhere on the page reloads the data
 	// without wiping what someone is still typing here, and a field nobody touched here follows
@@ -76,10 +81,10 @@
 	const datesChanged = $derived(f.start !== milestone.planned_start || f.end !== milestone.planned_end);
 	const dirty = $derived(fields.dirty || (milestone.dates_placeholder && datesTouched));
 
-	async function act<T>(fn: () => Promise<Response>, options: MutateOptions<T> = {}) {
+	async function act<T>(fn: () => Promise<Response>, options: MutateOptions<T> = {}, confirmed = false) {
 		message = '';
 		const result = await mutator.run<T>(fn, { fallback: () => titleEl, ...options });
-		message = messageOf(result);
+		message = messageOf(result, { confirmed });
 		return result;
 	}
 
@@ -93,7 +98,9 @@
 		const kindFlip = before !== after;
 		const shownChange =
 			(before || after) && (kindFlip || name !== milestone.name || f.kind !== milestone.kind || datesChanged);
+		let confirmed = false;
 		if (planStatus === 'sent' && shownChange) {
+			confirmed = true;
 			const ok = await confirmAction({
 				title: 'Change the plan sent to the client?',
 				body: 'The client sees this milestone. Saving takes the plan back to Draft: the client can no longer confirm it, and you need to send it again.',
@@ -101,6 +108,7 @@
 			});
 			if (!ok) return;
 		} else if (planStatus === 'confirmed' && kindFlip) {
+			confirmed = true;
 			const ok = await confirmAction({
 				title: 'Change the confirmed plan?',
 				body: 'This milestone joins or leaves the plan the client confirmed. The plan reopens and needs sending to the client again.',
@@ -117,7 +125,7 @@
 		if ('start' in changed || placeholderTouched) body.planned_start = f.start;
 		if ('end' in changed || placeholderTouched) body.planned_end = f.end;
 		if (Object.keys(body).length === 0) return;
-		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Milestone saved.' });
+		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Milestone saved.' }, confirmed);
 		if (result.status === 'ok') {
 			datesTouched = false;
 			// What was saved is now the server's value (a trimmed name shows trimmed).
@@ -138,7 +146,7 @@
 		const ok = await confirmAction({
 			title: `Remove “${milestone.name}”?`,
 			body: reopens
-				? 'The client agreed this plan. Removing a client milestone sends the plan back to them to confirm again.'
+				? 'The client agreed this plan. Removing a client milestone reopens it: you then send the plan to them again to confirm.'
 				: withdraws
 					? 'The plan sent to the client changes, so it goes back to Draft and needs sending again.'
 					: tasks.length > 0
@@ -147,18 +155,20 @@
 			confirmLabel: 'Remove milestone',
 			danger: true
 		});
-		if (ok) await act(() => sendJson(fetch, 'DELETE', base), { done: 'Milestone removed.', fallback: undefined });
+		if (ok) await act(() => sendJson(fetch, 'DELETE', base), { done: 'Milestone removed.', fallback: undefined }, true);
 	}
 
 	async function applyStatus() {
 		const status = statusDraft;
 		if (!status || status === milestone.status) return;
-		const result = await act(() => sendJson(fetch, 'PUT', `${base}/status`, { status }), {
-			done: `Status set to ${STATUS_LABEL[status]}.`
+		// Saved or refused, the select shows the status the milestone really has (its Set status
+		// button goes, so focus goes to the select). A skipped attempt keeps the choice (and its
+		// button) so it can be tried again.
+		await act(() => sendJson(fetch, 'PUT', `${base}/status`, { status }), {
+			done: `Status set to ${STATUS_LABEL[status]}.`,
+			fallback: () => statusSelect,
+			onSettled: () => (statusDraft = null)
 		});
-		// Saved or refused, the select shows the status the milestone really has. A skipped
-		// attempt keeps the choice (and its Apply button) so it can be tried again.
-		if (result.status !== 'skipped') statusDraft = null;
 	}
 
 	async function savePeople() {
@@ -179,13 +189,41 @@
 					planned_end: taskEnd,
 					assignee_user_id: taskPerson || undefined
 				}),
-			{ done: 'Task added.' }
+			{
+				done: 'Task added.',
+				// The form closes, taking its Add task button: focus goes to the button that opens it again.
+				fallback: () => taskToggle,
+				onSettled: (r) => {
+					if (r.status !== 'ok') return;
+					taskName = '';
+					showTaskForm = false;
+				}
+			}
+		);
+		return result;
+	}
+
+	/** Keep the template's dates as the real ones (they stop being placeholders). */
+	async function keepDates() {
+		const result = await act(
+			() =>
+				sendJson(fetch, 'PATCH', base, {
+					planned_start: milestone.planned_start,
+					planned_end: milestone.planned_end
+				}),
+			{ done: 'Dates kept.' }
 		);
 		if (result.status === 'ok') {
-			taskName = '';
-			showTaskForm = false;
+			datesTouched = false;
+			fields.reset(['start', 'end']);
 		}
 	}
+
+	/** People assigned here who can no longer be assigned (a freelancer whose access ended): shown,
+	 *  so they can be taken off, but never offered to anyone new. */
+	const endedAssignees = $derived(
+		(milestone.assignees ?? []).filter((a) => !people.some((p) => p.user_id === a.user_id))
+	);
 
 	function toggle(id: string, on: boolean) {
 		assignees.draft.ids = on ? [...assignees.draft.ids, id] : assignees.draft.ids.filter((x) => x !== id);
@@ -195,7 +233,7 @@
 <article class="card milestone" data-testid="milestone" aria-label={milestone.name}>
 	<div class="top">
 		<span class="kind kind-{milestone.kind}">{KIND_LABEL[milestone.kind]}</span>
-		<strong class="title" tabindex="-1" bind:this={titleEl}>{milestone.name}</strong>
+		<strong class="title" tabindex="-1" data-focus-title bind:this={titleEl}>{milestone.name}</strong>
 		{#if locked}
 			<span class="lock" title="Agreed with the client">◆ Agreed {formatDay(milestone.agreed_date)}</span>
 		{/if}
@@ -247,7 +285,15 @@
 			</div>
 			{#if milestone.dates_placeholder}
 				<p class="note placeholder" data-testid="dates-placeholder">
-					These dates came from the template. Set the real dates{f.kind !== 'internal' ? ' before sending the plan' : ''}.
+					These dates came from the template. Set the real dates{f.kind !== 'internal' ? ' before sending the plan' : ''}, or keep these.
+					<button
+						type="button"
+						class="link-button"
+						disabled={!ready || datesChanged}
+						aria-disabled={waiting}
+						aria-label="Keep these dates for {milestone.name}"
+						onclick={keepDates}>Keep these dates</button
+					>
 				</p>
 			{/if}
 			{#if isDelivery}
@@ -262,7 +308,9 @@
 						Removing this milestone or making it internal needs their approval too, so its kind can't be
 						changed here.
 					{/if}
-					{#if canRequest && !pending}
+					{#if canRequest && !pending && planSent}
+						<span data-testid="request-wait">You can ask the client for a change once they confirm the plan.</span>
+					{:else if canRequest && !pending}
 						<button type="button" class="link-button" disabled={!ready} onclick={() => onrequest(milestone.id, 'move')}>
 							Ask the client to move it
 						</button>
@@ -293,7 +341,7 @@
 			<p class="actions">
 				<button type="submit" class="btn small" disabled={!ready || !dirty} aria-disabled={waiting}>Save milestone</button>
 				{#if !dirty}<span class="hint inline-hint">No changes to save</span>{/if}
-				{#if !isDelivery && (!locked || (canRequest && !pending))}
+				{#if !isDelivery && (!locked || (canRequest && !pending && !planSent))}
 					<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} onclick={remove}>
 						{locked ? 'Ask to remove' : 'Remove'}
 					</button>
@@ -312,6 +360,7 @@
 			<label>Status
 				<select
 					class="field"
+					bind:this={statusSelect}
 					value={statusDraft ?? milestone.status}
 					disabled={!ready || tasks.length > 0}
 					onchange={(e) => (statusDraft = e.currentTarget.value as WorkStatus)}
@@ -334,13 +383,19 @@
 	{#if canAssign && tasks.length === 0}
 		<fieldset class="people">
 			<legend>Assigned to</legend>
-			{#if people.length === 0}
+			{#if people.length === 0 && endedAssignees.length === 0}
 				<p class="muted note">No active studio people to assign yet.</p>
 			{:else}
 				{#each people as person (person.user_id)}
 					<label class="check">
 						<input type="checkbox" checked={assignees.draft.ids.includes(person.user_id)} onchange={(e) => toggle(person.user_id, e.currentTarget.checked)} />
 						{person.name}
+					</label>
+				{/each}
+				{#each endedAssignees as person (person.user_id)}
+					<label class="check">
+						<input type="checkbox" checked={assignees.draft.ids.includes(person.user_id)} onchange={(e) => toggle(person.user_id, e.currentTarget.checked)} />
+						{person.name} (access ended)
 					</label>
 				{/each}
 				<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} onclick={savePeople}>Save people</button>
@@ -398,7 +453,7 @@
 						{#if !taskName.trim()}<p class="hint">Give the task a name to add it.</p>{/if}
 					</form>
 				{:else}
-					<button type="button" class="btn secondary small" disabled={!ready} onclick={() => (showTaskForm = true)}>
+					<button type="button" class="btn secondary small" disabled={!ready} bind:this={taskToggle} onclick={() => (showTaskForm = true)}>
 						{tasks.length === 0 ? 'Split into tasks' : 'Add a task'}
 					</button>
 				{/if}
