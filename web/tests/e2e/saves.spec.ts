@@ -377,3 +377,46 @@ test('the role type switch is plain links, and turn glyphs are not read aloud', 
 	const glyph = page.locator('.turn [aria-hidden="true"]').first();
 	await expect(glyph).toHaveText(/[◔◑]/);
 });
+
+test('after adding a task, focus goes to the button that adds the next one', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const card = page.getByRole('article', { name: 'Modelling' });
+	await card.getByRole('button', { name: 'Split into tasks' }).click();
+	await card.getByLabel('Task name').fill('Base mesh');
+	const add = card.getByRole('button', { name: 'Add task' });
+	await add.focus();
+	await page.keyboard.press('Enter');
+	await expect(toast(page, 'Task added')).toBeVisible();
+	// The form closed with its button: focus is on "Add a task", never the top of the page.
+	await expect(card.getByRole('button', { name: 'Add a task' })).toBeFocused();
+	expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+});
+
+test('after saving project details, focus goes to the button that opens them', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const details = page.getByRole('region', { name: 'Project details' });
+	await details.getByRole('button', { name: 'Edit details' }).click();
+	await details.getByLabel('Project name').fill('Alpha renamed');
+	const save = details.getByRole('button', { name: 'Save details' });
+	await save.focus();
+	await page.keyboard.press('Enter');
+	await expect(toast(page, 'Project details saved')).toBeVisible();
+	await expect(details.getByRole('button', { name: 'Edit details' })).toBeFocused();
+	expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+});
+
+test('a refused status change puts focus on the status select, not the top of the page', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	// The delivery cannot be done before the client confirmed a plan (plan_not_confirmed).
+	const card = page.getByRole('article', { name: 'Final delivery' });
+	await card.getByLabel('Status').selectOption('done');
+	const set = card.getByRole('button', { name: 'Set status' });
+	await set.focus();
+	await page.keyboard.press('Enter');
+	await expect(card.getByRole('alert')).toContainText('has not confirmed a plan');
+	await expect(card.getByRole('button', { name: 'Set status' })).toHaveCount(0);
+	await expect(card.getByLabel('Status')).toBeFocused();
+});

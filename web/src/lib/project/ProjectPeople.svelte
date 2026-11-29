@@ -4,7 +4,7 @@
 	import { formatDay, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
 	import type { PeopleClient, PeopleStudio } from './types';
 
 	/**
@@ -78,10 +78,14 @@
 		message = messageOf(result);
 	}
 
-	async function run(call: () => Promise<Response>, done: string) {
+	async function run(
+		call: () => Promise<Response>,
+		done: string,
+		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
+	) {
 		message = '';
-		const result = await mutator.run(call, { done });
-		message = messageOf(result);
+		const result = await mutator.run(call, { done, ...options });
+		message = messageOf(result, { confirmed });
 		return result;
 	}
 
@@ -106,7 +110,8 @@
 		if (ok) {
 			await run(
 				() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/people/${person.user_id}`),
-				cancel ? `${person.name}'s invitation was cancelled.` : `${person.name} was removed from the project.`
+				cancel ? `${person.name}'s invitation was cancelled.` : `${person.name} was removed from the project.`,
+				{ confirmed: true }
 			);
 		}
 	}
@@ -121,14 +126,19 @@
 		const role_id = roleDrafts[person.user_id];
 		if (!role_id || role_id === person.role_id) return;
 		const role = people.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
-		const result = await run(
+		// Applied or refused: show the role they really have. Its Change role button goes, so focus
+		// goes to the role select. A skipped attempt keeps the choice (and its button) to retry.
+		await run(
 			() => sendJson(fetch, 'PATCH', `/api/projects/${projectId}/people/${person.user_id}`, { role_id }),
-			`${person.name} is now ${role}.`
+			`${person.name} is now ${role}.`,
+			{
+				fallback: () => roleSelects[person.user_id],
+				onSettled: () => delete roleDrafts[person.user_id]
+			}
 		);
-		// Applied or refused: show the role they really have. A skipped attempt keeps the choice
-		// (and its button) so it can be tried again.
-		if (result.status !== 'skipped') delete roleDrafts[person.user_id];
 	}
+	/** Each person's role select, by user id (where focus goes after a role change). */
+	const roleSelects: Record<string, HTMLSelectElement> = $state({});
 
 	const studioPeople = $derived(studio ? (people as PeopleStudio).people : []);
 	const clientPeople = $derived(studio ? [] : (people as PeopleClient).people);
@@ -160,6 +170,7 @@
 								<select
 									class="field slim"
 									aria-label={`Project role for ${person.name}`}
+									bind:this={roleSelects[person.user_id]}
 									value={roleDrafts[person.user_id] ?? person.role_id}
 									disabled={!ready}
 									onchange={(e) => (roleDrafts[person.user_id] = e.currentTarget.value)}
@@ -183,7 +194,7 @@
 							{/if}
 							<span class="chip status-{person.status}">{STATUS[person.status] ?? person.status}</span>
 							{#if person.invitation_id && person.invitation_delivery_failed}
-								<span class="chip status-expired">Delivery failed — Resend</span>
+								<span class="chip status-expired">Delivery failed: use Resend</span>
 							{/if}
 							{#if person.can_confirm && person.status !== 'withdrawn'}
 								<span class="muted small">Can confirm</span>

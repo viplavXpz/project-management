@@ -546,3 +546,85 @@ test('a lead edits project details, archives the project and brings it back', as
 	await page.getByRole('button', { name: 'Bring back from the archive' }).click();
 	await expect(page.getByText('This project is archived')).toHaveCount(0);
 });
+
+test('adding a client milestone to a sent plan warns first that it withdraws the plan', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await sendPlan(page);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByLabel('New milestone name').fill('Colour review');
+	await page.getByLabel('New milestone kind').selectOption('review');
+	await page.getByLabel('New milestone starts').fill('2030-03-10');
+	await page.getByLabel('New milestone ends').fill('2030-03-12');
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	// Cancelled: nothing is added and the plan stays with the client.
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('article', { name: 'Colour review' })).toHaveCount(0);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await dialog.getByRole('button', { name: 'Add and withdraw plan' }).click();
+	await expect(page.getByRole('article', { name: 'Colour review' })).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
+});
+
+test('moving a client milestone in a sent plan warns first that it withdraws the plan', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await sendPlan(page);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByRole('button', { name: 'Move Layout review up' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Order saved' })).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByTestId('milestone').first()).toHaveAttribute('aria-label', 'Layout review');
+});
+
+test('someone whose access ended stays visible on their work and can be taken off it', async ({ page, playwright }) => {
+	const lead = await leadSession(playwright);
+	const list = await (await lead.get(`/api/projects/${seed.project_visible}/milestones`)).json();
+	const modelling = list.find((m: { name: string }) => m.name === 'Modelling');
+	const review = list.find((m: { name: string }) => m.name === 'Layout review');
+	const people = await (await lead.get(`/api/projects/${seed.project_visible}/assignable-people`)).json();
+	const arjun = people.find((p: { name: string }) => p.name === 'Arjun');
+	const assigned = await lead.put(`/api/projects/${seed.project_visible}/milestones/${modelling.id}/assignees`, {
+		data: { user_ids: [arjun.user_id] }
+	});
+	expect(assigned.status()).toBe(204);
+	const made = await lead.post(`/api/projects/${seed.project_visible}/milestones/${review.id}/tasks`, {
+		data: { name: 'Blocking pass', planned_start: '2030-03-09', planned_end: '2030-03-11', assignee_user_id: arjun.user_id }
+	});
+	expect(made.status()).toBe(201);
+	await lead.dispose();
+	// Arjun leaves: he can no longer be given work, but what he was given still shows.
+	const admin = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	expect((await admin.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
+	const gone = await admin.patch(`/api/admin/users/${arjun.user_id}`, { data: { status: 'deactivated' } });
+	expect(gone.ok()).toBeTruthy();
+	await admin.dispose();
+
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const card = page.getByRole('article', { name: 'Modelling' });
+	const ended = card.getByRole('checkbox', { name: /Arjun.*\(access ended\)/ });
+	await expect(ended).toBeChecked();
+	// The task's artist select shows him too, instead of looking unassigned.
+	const task = page.getByRole('article', { name: 'Layout review' }).getByTestId('task');
+	await expect(task.getByLabel('Task artist')).toHaveValue(arjun.user_id);
+	// He is never offered for new work.
+	const delivery = page.getByRole('article', { name: 'Final delivery' });
+	await delivery.getByRole('button', { name: 'Split into tasks' }).click();
+	await expect(delivery.getByLabel('Task artist').locator('option', { hasText: 'Arjun' })).toHaveCount(0);
+
+	await ended.uncheck();
+	await card.getByRole('button', { name: 'Save people' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
+	await expect(card.getByRole('checkbox', { name: /Arjun/ })).toHaveCount(0);
+});

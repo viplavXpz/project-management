@@ -33,7 +33,7 @@
 			() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/studio-people/${person.user_id}`),
 			{ done: `${person.name} was removed from the project.` }
 		);
-		message = messageOf(result);
+		message = messageOf(result, { confirmed: true });
 	}
 </script>
 

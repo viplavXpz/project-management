@@ -26,6 +26,9 @@ const MESSAGES: Record<string, string> = {
 	never_accepted: "This person hasn't accepted their invitation yet, so they can't be reactivated.",
 	unknown_role: "That role doesn't exist.",
 	role_exceeds_inviter: "You can't give someone more access than you have.",
+	role_exceeds_actor:
+		"You can't manage someone whose role has more access than yours, or give anyone a role with more access than yours.",
+	preview_target_stronger: "You can only preview someone whose access is within your own.",
 	code_taken: 'A project with that code already exists.',
 	invalid_code: 'Enter a project code of up to 40 characters, without spaces.',
 	invalid_round_limit: 'Review rounds must be a number from 0 to 20.',

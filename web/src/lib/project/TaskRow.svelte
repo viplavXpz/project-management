@@ -40,11 +40,18 @@
 	/** The status being chosen, applied with its own button (never on every arrow key). */
 	let statusDraft = $state<WorkStatus | null>(null);
 	let nameInput: HTMLInputElement | undefined = $state();
+	let statusSelect: HTMLSelectElement | undefined = $state();
+	let row: HTMLElement | undefined = $state();
+	// The assignee can no longer be assigned (a freelancer whose access ended): the select still
+	// shows them, so the task never looks unassigned, and choosing someone else takes them off.
+	const endedAssignee = $derived(
+		task.assignee && !people.some((p) => p.user_id === task.assignee?.user_id) ? task.assignee : null
+	);
 
-	async function act<T>(fn: () => Promise<Response>, options: MutateOptions<T> = {}) {
+	async function act<T>(fn: () => Promise<Response>, options: MutateOptions<T> = {}, confirmed = false) {
 		message = '';
 		const result = await mutator.run<T>(fn, { fallback: () => nameInput, ...options });
-		message = messageOf(result);
+		message = messageOf(result, { confirmed });
 		return result;
 	}
 
@@ -70,21 +77,30 @@
 			confirmLabel: 'Remove task',
 			danger: true
 		});
-		if (ok) await act(() => sendJson(fetch, 'DELETE', base), { done: 'Task removed.', fallback: undefined });
+		// The row goes with the task: focus goes to its milestone's title.
+		const card = row?.closest('article');
+		if (ok)
+			await act(
+				() => sendJson(fetch, 'DELETE', base),
+				{ done: 'Task removed.', fallback: () => card?.querySelector<HTMLElement>('[data-focus-title]') },
+				true
+			);
 	}
 
 	async function applyStatus() {
 		const status = statusDraft;
 		if (!status || status === task.status) return;
-		const result = await act(() => sendJson(fetch, 'PUT', `${base}/status`, { status }), {
-			done: 'Task status saved.'
+		// Saved or refused, the select shows the status the task really has; its Set status button
+		// goes, so focus goes to the select.
+		await act(() => sendJson(fetch, 'PUT', `${base}/status`, { status }), {
+			done: 'Task status saved.',
+			fallback: () => statusSelect,
+			onSettled: () => (statusDraft = null)
 		});
-		// Saved or refused, the select shows the status the task really has.
-		if (result.status !== 'skipped') statusDraft = null;
 	}
 </script>
 
-<li class="task" data-testid="task">
+<li class="task" data-testid="task" bind:this={row}>
 	{#if canEdit}
 		<form class="row" onsubmit={save} novalidate>
 			<input class="field" type="text" aria-label="Task name" maxlength="120" bind:this={nameInput} bind:value={f.name} />
@@ -96,6 +112,12 @@
 					{#each people as p (p.user_id)}
 						<option value={p.user_id}>{p.name}</option>
 					{/each}
+					{#if endedAssignee}
+						<!-- A deactivated person's name already says so ("Name (deactivated)"). -->
+						<option value={endedAssignee.user_id}>
+							{endedAssignee.name.endsWith('(deactivated)') ? endedAssignee.name : `${endedAssignee.name} (access ended)`}
+						</option>
+					{/if}
 				</select>
 			{:else if task.assignee}
 				<span class="muted">{task.assignee.name}</span>
@@ -103,6 +125,7 @@
 			<select
 				class="field"
 				aria-label="Task status"
+				bind:this={statusSelect}
 				value={statusDraft ?? task.status}
 				disabled={!ready}
 				onchange={(e) => (statusDraft = e.currentTarget.value as WorkStatus)}
