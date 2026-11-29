@@ -706,9 +706,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_touch_session",
         "auth_verify_otp",
         "can_create_projects",
+        "client_mate_user_ids",
         "create_default_calendar",
         "current_side",
         "current_studio_id",
+        "invite_find_user",
+        "invite_insert_user",
         "invite_reserve_delivery",
         "invite_reserve_request",
         "revoke_user_sessions",
@@ -740,6 +743,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "current_studio_id",
             "current_side",
             "can_create_projects",
+            "client_mate_user_ids",
             "visible_project_ids",
         ]
         .contains(&name.as_str())

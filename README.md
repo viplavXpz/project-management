@@ -138,10 +138,9 @@ The final review judged these safe to merge but not safe to expose:
 - **No cap on failed guesses per person across codes.** Each fresh code allows 5 guesses, so about
   60 guesses an hour are possible against one email. Add a daily ceiling on failures per person
   (the trade-off: an attacker could also use it to lock someone out of signing in for a while).
-- **Row-level security covers projects and project members only.** Other tables (people, roles,
-  invitations, the audit log) are scoped to the studio, and the application's permission check is
-  the only thing limiting a client to their own. The next plan's migration should add
-  client-aware policies, at least for the audit log, invitations and people.
+- ~~Row-level security covered projects only.~~ Closed by Plan 2 (migrations 0006 and 0007):
+  clients can no longer read staff users, studio members, other companies' people or
+  invitations, the audit log, or any planning table meant for the studio, even directly.
 
 ### Good to know
 

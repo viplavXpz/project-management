@@ -31,10 +31,9 @@ Safe to merge, **not safe to expose to the internet** until done (also in the RE
    expired `otp_challenges`, `otp_send_log`, `sessions` and `invite_throttle_log` rows.
 2. **No daily cap on failed guesses per person across codes** (about 60 guesses an hour per
    email today). The trade-off to document: it also lets an attacker lock someone out for a while.
-3. **Row-level security covers projects and project members only.** People, roles, invitations
-   and the audit log are scoped to the studio; the application check is the only thing limiting
-   a client to their own. The next plan's migration should add client-aware policies, at least
-   for the audit log, invitations and people.
+3. ~~**Row-level security covers projects and project members only.**~~ **Closed 2026-11-29 by
+   Plan 2** (migrations 0006/0007): client contexts no longer see staff users, studio assignees,
+   other companies' people, invitations of other projects or the audit log.
 
 ## Never verified here
 
