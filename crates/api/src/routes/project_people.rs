@@ -58,6 +58,8 @@ pub struct ProjectPersonStudio {
     pub invitation_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation_expires_at: Option<String>,
+    /// The last delivery of the live invitation failed (offer "Resend").
+    pub invitation_delivery_failed: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -113,15 +115,21 @@ async fn list(
     };
     match p.side {
         Side::Studio => {
-            let (rows, roles) = load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
-                if db::projects::get_studio(c, project).await?.is_none() {
-                    return Ok(None);
-                }
-                let rows = db::project_people::list_studio(c, project, now).await?;
-                let roles = db::project_people::client_roles(c).await?;
-                Ok(Some((rows, roles)))
-            })
-            .await?;
+            let (rows, roles, failed) =
+                load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
+                    if db::projects::get_studio(&mut *c, project).await?.is_none() {
+                        return Ok(None);
+                    }
+                    let rows = db::project_people::list_studio(&mut *c, project, now).await?;
+                    let roles = db::project_people::client_roles(&mut *c).await?;
+                    let live: Vec<_> = rows
+                        .iter()
+                        .filter_map(|r| r.invitation.map(|i| i.0))
+                        .collect();
+                    let failed = db::deliveries::failed_invitations(&mut *c, &live).await?;
+                    Ok(Some((rows, roles, failed)))
+                })
+                .await?;
             let body = ProjectPeopleStudio {
                 people: rows
                     .into_iter()
@@ -135,6 +143,9 @@ async fn list(
                         status: r.status.as_str().to_string(),
                         invitation_id: r.invitation.map(|(id, _)| id.as_uuid()),
                         invitation_expires_at: r.invitation.map(|(_, at)| instant(at)),
+                        invitation_delivery_failed: r
+                            .invitation
+                            .is_some_and(|(id, _)| failed.contains(&id)),
                     })
                     .collect(),
                 roles: roles

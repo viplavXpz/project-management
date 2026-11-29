@@ -59,6 +59,7 @@ fn meta(base_url: String) -> MetaCloudWhatsApp {
         token: "test-token-not-real".into(),
         otp_template: "xp_sign_in_code".into(),
         language: "en".into(),
+        invite_language: "en_GB".into(),
     })
     .unwrap()
 }
@@ -182,4 +183,57 @@ fn ses_builds_simple_message_with_configuration_set() {
         ses.request(&none).unwrap().get_configuration_set_name(),
         &None
     );
+}
+
+#[test]
+fn an_invitation_template_uses_its_own_language() {
+    let wa = meta("http://unused".into());
+    let otp = wa.message_body("+919876543210", "xp_sign_in_code", &["123456".into()]);
+    assert_eq!(otp["template"]["language"]["code"], "en");
+    let invite = wa.message_body(
+        "+919876543210",
+        "xp_invitation",
+        &["Asha".into(), "https://portal.xperie.nz/sign-in".into()],
+    );
+    assert_eq!(invite["template"]["language"]["code"], "en_GB");
+}
+
+#[tokio::test]
+async fn stand_in_providers_keep_only_the_most_recent_messages() {
+    use providers::{CAPTURE_LIMIT, CaptureEmail, EmailSender, FakeWhatsApp};
+    let email = CaptureEmail::new();
+    let wa = FakeWhatsApp::new();
+    for i in 0..CAPTURE_LIMIT + 5 {
+        email
+            .send(EmailMessage {
+                to: format!("p{i}@example.com"),
+                subject: "s".into(),
+                text: "t".into(),
+                html: None,
+                configuration_set: None,
+            })
+            .await
+            .unwrap();
+        wa.send_template("+919876543210", "t", vec![i.to_string()])
+            .await
+            .unwrap();
+    }
+    let sent = email.sent();
+    assert_eq!(sent.len(), CAPTURE_LIMIT);
+    assert_eq!(
+        sent.last().unwrap().to,
+        format!("p{}@example.com", CAPTURE_LIMIT + 4)
+    );
+    assert_eq!(wa.sent().len(), CAPTURE_LIMIT);
+    email.clear();
+    wa.clear();
+    assert!(email.sent().is_empty() && wa.sent().is_empty());
+}
+
+#[test]
+fn ses_calls_have_timeouts() {
+    let t = providers::email::ses_timeouts();
+    assert!(t.connect_timeout().is_some());
+    assert!(t.operation_attempt_timeout().is_some());
+    assert!(t.operation_timeout().is_some());
 }

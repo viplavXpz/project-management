@@ -152,7 +152,12 @@
 							{u.role_name ?? 'Per project'}
 						{/if}
 					</td>
-					<td data-label="Status">{status(u)}</td>
+					<td data-label="Status">
+						{status(u)}
+						{#if u.pending_invitation_id && u.invitation_delivery_failed}
+							<span class="delivery-failed">Delivery failed — Resend</span>
+						{/if}
+					</td>
 					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
 					<td data-label="Access ends">{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}</td>
 					<td class="actions">
@@ -183,6 +188,11 @@
 </div>
 
 <style>
+	.delivery-failed {
+		display: block;
+		color: var(--warning);
+		font-size: 0.875em;
+	}
 	.head {
 		display: flex;
 		align-items: center;

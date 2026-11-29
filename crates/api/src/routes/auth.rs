@@ -125,6 +125,7 @@ async fn eligible(
 
 /// A code to deliver after the response.
 struct Delivery {
+    studio: StudioId,
     channel: Channel,
     to: String,
     code: OtpCode,
@@ -211,6 +212,7 @@ async fn plan_send(
     )
     .await?;
     let delivery = delivery_code.map(|code| Delivery {
+        studio,
         channel,
         to: identifier,
         code,
@@ -218,8 +220,7 @@ async fn plan_send(
     Ok((id, delivery))
 }
 
-fn otp_email(to: String, code: &OtpCode, configuration_set: &str) -> EmailMessage {
-    let code = code.expose();
+fn otp_email(to: String, code: &str, configuration_set: &str) -> EmailMessage {
     EmailMessage {
         to,
         subject: "Your Xperienz sign-in code".into(),
@@ -236,33 +237,35 @@ fn otp_email(to: String, code: &OtpCode, configuration_set: &str) -> EmailMessag
     }
 }
 
-/// Deliver the code off the request path. Failures are logged without the code or recipient.
+/// Deliver the code off the request path, with a delivery record and bounded retries
+/// (`crate::delivery`). Failures are logged and recorded without the code or recipient.
 fn deliver(state: &AppState, d: Delivery) {
     let email = state.email.clone();
     let whatsapp = state.whatsapp.clone();
     let config = state.config.clone();
-    tokio::spawn(async move {
-        let channel = d.channel;
-        let result = match channel {
-            Channel::Email => {
-                email
-                    .send(otp_email(d.to, &d.code, &config.ses_otp_configuration_set))
-                    .await
+    let base = std::time::Duration::from_millis(config.delivery_retry_base_ms);
+    let purpose = db::deliveries::Purpose::SignInCode(d.studio);
+    let channel = d.channel;
+    let Delivery { to, code, .. } = d;
+    let send = move || {
+        let (email, whatsapp, config, to) =
+            (email.clone(), whatsapp.clone(), config.clone(), to.clone());
+        let code = code.expose().to_string();
+        async move {
+            match channel {
+                Channel::Email => {
+                    let msg = otp_email(to, &code, &config.ses_otp_configuration_set);
+                    email.send(msg).await
+                }
+                Channel::WhatsApp => {
+                    whatsapp
+                        .send_template(&to, &config.whatsapp_otp_template, vec![code])
+                        .await
+                }
             }
-            Channel::WhatsApp => {
-                whatsapp
-                    .send_template(
-                        &d.to,
-                        &config.whatsapp_otp_template,
-                        vec![d.code.expose().to_string()],
-                    )
-                    .await
-            }
-        };
-        if let Err(e) = result {
-            tracing::warn!(channel = channel.as_str(), error = %e, "sign-in code delivery failed");
         }
-    });
+    };
+    crate::delivery::spawn(state.db.clone(), purpose, channel.as_str(), base, send);
 }
 
 #[utoipa::path(

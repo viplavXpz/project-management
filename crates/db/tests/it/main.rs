@@ -3,6 +3,7 @@
 
 mod auth_data;
 mod client_aware_rls;
+mod deliveries;
 mod planning_edit;
 mod planning_rls;
 mod planning_setup;

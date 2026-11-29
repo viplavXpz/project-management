@@ -94,6 +94,8 @@ struct AdminUserView {
     /// The newest invitation that is neither accepted nor revoked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_invitation_id: Option<Uuid>,
+    /// The last delivery of the pending invitation failed (offer "Resend").
+    invitation_delivery_failed: bool,
     /// How to tell two people with the same name apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
@@ -117,6 +119,7 @@ impl From<&AdminUserRow> for AdminUserView {
             is_freelancer: u.is_freelancer,
             access_ends_on: u.access_ends_on,
             pending_invitation_id: u.pending_invitation_id.map(|i| i.as_uuid()),
+            invitation_delivery_failed: false,
             email: u.email.clone(),
             phone: u.phone.clone(),
         }
@@ -130,8 +133,25 @@ impl From<&AdminUserRow> for AdminUserView {
 )]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     require_users_manage(&p)?;
-    let rows = with_user(&state.db, p.user_id, users::list_admin).await?;
-    let out: Vec<AdminUserView> = rows.iter().map(AdminUserView::from).collect();
+    let (rows, failed) = with_user(&state.db, p.user_id, async |c| {
+        let rows = users::list_admin(&mut *c).await?;
+        let pending: Vec<_> = rows
+            .iter()
+            .filter_map(|u| u.pending_invitation_id)
+            .collect();
+        let failed = db::deliveries::failed_invitations(&mut *c, &pending).await?;
+        Ok::<_, sqlx::Error>((rows, failed))
+    })
+    .await?;
+    let out: Vec<AdminUserView> = rows
+        .iter()
+        .map(|u| AdminUserView {
+            invitation_delivery_failed: u
+                .pending_invitation_id
+                .is_some_and(|i| failed.contains(&i)),
+            ..AdminUserView::from(u)
+        })
+        .collect();
     Ok(Json(out).into_response())
 }
 

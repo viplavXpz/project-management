@@ -174,27 +174,34 @@ fn invitation_email(state: &AppState, d: &Delivery) -> EmailMessage {
     }
 }
 
-/// Send the invitation off the request path. Failures are logged without the recipient.
-fn deliver(state: &AppState, d: Delivery) {
+/// Send the invitation off the request path, with a delivery record (shown to staff as
+/// "Delivery failed" when the last one failed) and bounded retries (`crate::delivery`).
+/// Failures are logged and recorded without the recipient.
+fn deliver(state: &AppState, invitation: InvitationId, d: Delivery) {
     let email = state.email.clone();
     let whatsapp = state.whatsapp.clone();
     let message = d.is_email().then(|| invitation_email(state, &d));
     let template = state.config.whatsapp_invite_template.clone();
     let link = sign_in_link(state);
-    tokio::spawn(async move {
-        let (channel, result) = match message {
-            Some(m) => ("email", email.send(m).await),
-            None => (
-                "whatsapp",
-                whatsapp
-                    .send_template(&d.identifier, &template, vec![d.inviter_name, link])
-                    .await,
-            ),
-        };
-        if let Err(e) = result {
-            tracing::warn!(channel, error = %e, "invitation delivery failed");
+    let base = std::time::Duration::from_millis(state.config.delivery_retry_base_ms);
+    let channel = if message.is_some() {
+        "email"
+    } else {
+        "whatsapp"
+    };
+    let send = move || {
+        let (email, whatsapp, message) = (email.clone(), whatsapp.clone(), message.clone());
+        let (to, template) = (d.identifier.clone(), template.clone());
+        let params = vec![d.inviter_name.clone(), link.clone()];
+        async move {
+            match message {
+                Some(m) => email.send(m).await,
+                None => whatsapp.send_template(&to, &template, params).await,
+            }
         }
-    });
+    };
+    let purpose = db::deliveries::Purpose::Invitation(invitation);
+    crate::delivery::spawn(state.db.clone(), purpose, channel, base, send);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -304,7 +311,7 @@ async fn invite_studio(
         StudioResult::Done(StudioOutcome::Created(issued), send) => {
             let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
             if send {
-                deliver(&state, issued.delivery);
+                deliver(&state, issued.id, issued.delivery);
             }
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
@@ -426,7 +433,7 @@ async fn invite_to_project(
     match result {
         ProjectResult::Rejected(e) => return Err(e),
         ProjectResult::Done(ProjectOutcome::Created(issued), true) => {
-            deliver(&state, issued.delivery);
+            deliver(&state, issued.id, issued.delivery);
         }
         // Over the per-target delivery cap, or nothing was created: no message.
         ProjectResult::Done(..) => {}
@@ -521,7 +528,7 @@ async fn resend(
     let (issued, send) = issued;
     let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
     if send {
-        deliver(&state, issued.delivery);
+        deliver(&state, issued.id, issued.delivery);
     }
     Ok((StatusCode::OK, Json(body)).into_response())
 }

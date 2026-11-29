@@ -138,6 +138,9 @@
 						<div class="what">
 							<span>{person.role_name}</span>
 							<span class="chip status-{person.status}">{STATUS[person.status] ?? person.status}</span>
+							{#if person.invitation_id && person.invitation_delivery_failed}
+								<span class="chip status-expired">Delivery failed — Resend</span>
+							{/if}
 							{#if person.status === 'invited' && person.invitation_expires_at}
 								<span class="muted small">until {formatDay(person.invitation_expires_at.slice(0, 10))}</span>
 							{/if}

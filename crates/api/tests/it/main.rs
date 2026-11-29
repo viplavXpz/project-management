@@ -4,12 +4,14 @@
 mod common;
 mod access_lifecycle;
 mod bootstrap;
+mod deliveries;
 mod escalation;
 mod google_sign_in;
 mod health;
 mod invitations;
 mod isolation;
 mod openapi;
+mod ops;
 mod otp_sign_in;
 mod plan_confirm;
 mod plan_flow;
