@@ -790,6 +790,13 @@
           "display_name": {
             "type": "string"
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How to tell two people with the same name apart."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -810,6 +817,12 @@
             ],
             "format": "uuid",
             "description": "The newest invitation that is neither accepted nor revoked."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "role_id": {
             "type": [

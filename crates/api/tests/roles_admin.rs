@@ -1258,6 +1258,39 @@ async fn deactivate_via_patch_ends_sessions_and_audits(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn users_list_shows_email_or_phone_so_people_can_be_told_apart(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let phone_only = h
+        .studio
+        .user(NewUser {
+            side: Side::Studio,
+            display_name: "Pia",
+            email: None,
+            phone: Some("+919876543210"),
+            google_sub: None,
+            status: UserStatus::Invited,
+        })
+        .await
+        .unwrap();
+    let list = body_json(get(h, "/api/admin/users", &w.asha_s).await).await;
+    let find = |id: UserId| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["id"] == json!(id))
+            .unwrap_or_else(|| panic!("user {id} not listed"))
+            .clone()
+    };
+    let asha = find(w.asha);
+    assert_eq!(asha["email"], json!("asha@xperie.nz"));
+    assert!(asha.get("phone").is_none(), "absent, not null");
+    let pia = find(phone_only);
+    assert_eq!(pia["phone"], json!("+919876543210"));
+    assert!(pia.get("email").is_none(), "absent, not null");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn users_list_includes_pending_invitation_id_and_last_active(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
@@ -1309,9 +1342,10 @@ async fn users_list_includes_pending_invitation_id_and_last_active(pool: PgPool)
     assert_eq!(riya["side"], json!("client"));
     assert!(riya.get("role_name").is_none() && riya.get("role_id").is_none());
     assert_eq!(list.as_array().unwrap().len(), 6);
-    // No secrets or contact data in this view.
+    // The Admin view shows each person's email or phone (ruling: so two people with the same
+    // name can be told apart), but never secrets.
     let text = list.to_string();
-    for needle in ["email", "phone", "google_sub", "token", "@"] {
+    for needle in ["google_sub", "token", "hash", "secret"] {
         assert!(
             !text.contains(needle),
             "unexpected {needle} in the user list"

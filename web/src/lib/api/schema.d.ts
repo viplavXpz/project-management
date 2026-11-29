@@ -346,6 +346,8 @@ export interface components {
             /** Format: date */
             access_ends_on?: string | null;
             display_name: string;
+            /** @description How to tell two people with the same name apart. */
+            email?: string | null;
             /** Format: uuid */
             id: string;
             is_freelancer: boolean;
@@ -355,6 +357,7 @@ export interface components {
              * @description The newest invitation that is neither accepted nor revoked.
              */
             pending_invitation_id?: string | null;
+            phone?: string | null;
             /**
              * Format: uuid
              * @description Studio users only.

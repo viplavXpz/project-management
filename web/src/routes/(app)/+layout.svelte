@@ -1,21 +1,39 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
+	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
 
 	let { data, children } = $props();
+
+	const isAdmin = $derived(
+		data.me.studio_caps.includes('users.manage') || data.me.studio_caps.includes('roles.manage')
+	);
 
 	async function signOut() {
 		await api(fetch, '/api/auth/sign-out', { method: 'POST' });
 		await goto('/sign-in');
 		await invalidateAll();
 	}
+
+	/** Leave a preview. The session changes, so reload everything. */
+	async function exitPreview() {
+		const res = await api(fetch, '/api/admin/preview/exit', { method: 'POST' });
+		window.location.assign(res.status === 204 ? '/admin/people' : '/sign-in');
+	}
 </script>
+
+{#if data.me.preview_of}
+	<PreviewBanner name={data.me.display_name} onexit={exitPreview} />
+{/if}
 
 <div class="app">
 	<header class="bar">
 		<a class="brand" href="/">Xperienz</a>
 		<nav aria-label="Main">
 			<a href="/">Projects</a>
+			{#if isAdmin}
+				<a href="/admin/people">Admin</a>
+			{/if}
 		</nav>
 		<div class="who">
 			<span class="muted name">{data.me.display_name}</span>
@@ -47,10 +65,15 @@
 	}
 	nav {
 		flex: 1;
+		display: flex;
+		gap: var(--space-5);
 	}
 	nav a {
 		color: var(--text-strong);
 		text-decoration: none;
+	}
+	nav a:hover {
+		color: var(--accent);
 	}
 	.who {
 		display: flex;

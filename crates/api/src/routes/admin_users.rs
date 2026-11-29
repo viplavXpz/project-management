@@ -94,6 +94,11 @@ struct AdminUserView {
     /// The newest invitation that is neither accepted nor revoked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_invitation_id: Option<Uuid>,
+    /// How to tell two people with the same name apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone: Option<String>,
 }
 
 impl From<&AdminUserRow> for AdminUserView {
@@ -112,6 +117,8 @@ impl From<&AdminUserRow> for AdminUserView {
             is_freelancer: u.is_freelancer,
             access_ends_on: u.access_ends_on,
             pending_invitation_id: u.pending_invitation_id.map(|i| i.as_uuid()),
+            email: u.email.clone(),
+            phone: u.phone.clone(),
         }
     }
 }

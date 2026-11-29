@@ -252,6 +252,9 @@ pub struct AdminUserRow {
     pub access_ends_on: Option<NaiveDate>,
     /// The newest invitation that is neither accepted nor revoked.
     pub pending_invitation_id: Option<InvitationId>,
+    /// How to tell two people with the same name apart (Admin view only).
+    pub email: Option<String>,
+    pub phone: Option<String>,
 }
 
 type AdminUserTuple = (
@@ -265,20 +268,36 @@ type AdminUserTuple = (
     bool,
     Option<NaiveDate>,
     Option<Uuid>,
+    Option<String>,
+    Option<String>,
 );
 
 const ADMIN_USER_SELECT: &str = "select u.id, u.display_name, u.side, m.role_id, r.name, u.status, \
      u.last_active_at, coalesce(m.is_freelancer, false), m.access_ends_on, \
      (select i.id from app.invitations i where i.user_id = u.id \
         and i.accepted_at is null and i.revoked_at is null \
-      order by i.created_at desc, i.id desc limit 1) \
+      order by i.created_at desc, i.id desc limit 1), \
+     u.email::text, u.phone \
      from app.users u \
      left join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id \
      left join app.roles r on r.id = m.role_id and r.studio_id = m.studio_id \
      where u.studio_id = app.current_studio_id()";
 
 fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
-    let (id, display_name, side, role_id, role_name, status, last, freelancer, ends, pending) = t;
+    let (
+        id,
+        display_name,
+        side,
+        role_id,
+        role_name,
+        status,
+        last,
+        freelancer,
+        ends,
+        pending,
+        email,
+        phone,
+    ) = t;
     Ok(AdminUserRow {
         id: UserId(id),
         display_name,
@@ -291,6 +310,8 @@ fn admin_user_from_row(t: AdminUserTuple) -> Result<AdminUserRow, sqlx::Error> {
         is_freelancer: freelancer,
         access_ends_on: ends,
         pending_invitation_id: pending.map(InvitationId),
+        email,
+        phone,
     })
 }
 
