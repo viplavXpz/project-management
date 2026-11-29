@@ -462,3 +462,90 @@ async fn date_change_history_hides_withdrawn_from_clients_and_names_the_decider_
     assert_eq!(approved["decided_by"]["name"], "Riya");
     assert!(approved["decided_at"].is_string());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_agreed_milestone_is_removed_only_with_the_clients_approval(pool: PgPool) {
+    // Review C-2 / P-1 / B2-3.
+    let w = world(pool).await;
+    confirm_via_api(&w).await;
+    assert_eq!(call(&w, Method::DELETE, &ms_uri(&w, w.review), &w.lena_s, None).await, refused("date_locked"));
+    assert_eq!(
+        call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "kind": "internal" }))).await,
+        refused("date_locked")
+    );
+    let list_uri = format!("{}/date-changes", project_uri(&w));
+    // A removal names no date; a move needs one.
+    let (status, _) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "kind": "remove", "to_date": "2026-12-12", "reason": "Dropped" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "reason": "No date" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, created) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "kind": "remove", "reason": "Layout is no longer needed" }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let (_, seen) = call(&w, Method::GET, &list_uri, &w.riya_s, None).await;
+    assert_eq!(seen[0]["kind"], "remove");
+    assert_eq!(seen[0]["milestone_name"], "Layout review");
+    assert!(seen[0].get("to_date").is_none());
+    let id = created["id"].as_str().unwrap();
+    let (status, _) = call(&w, Method::POST, &format!("/api/date-changes/{id}/decide"), &w.riya_s, Some(json!({ "approve": true }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, milestones) = call(&w, Method::GET, &format!("{}/milestones", project_uri(&w)), &w.lena_s, None).await;
+    assert!(milestones.as_array().unwrap().iter().all(|m| m["name"] != "Layout review"));
+    // The decision stays in both histories after the milestone is gone.
+    for s in [&w.riya_s, &w.lena_s] {
+        let (_, history) = call(&w, Method::GET, &list_uri, s, None).await;
+        let row = &history[0];
+        assert_eq!((row["status"].as_str(), row["milestone_name"].as_str()), (Some("approved"), Some("Layout review")));
+        assert!(row.get("milestone_id").is_none());
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_move_is_refused_while_the_plan_is_sent_or_out_of_order(pool: PgPool) {
+    // Review B2-2 and P-5 / B2-4.
+    let w = world(pool).await;
+    confirm_via_api(&w).await;
+    let list_uri = format!("{}/date-changes", project_uri(&w));
+    assert_eq!(
+        call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "to_date": "2026-12-16", "reason": "Late" }))).await,
+        refused("dates_out_of_order")
+    );
+    // Reopen (a new client milestone) and send again.
+    let (status, _) = call(&w, Method::POST, &format!("{}/milestones", project_uri(&w)), &w.lena_s, Some(json!({ "name": "Extra review", "kind": "review", "planned_start": "2026-12-12", "planned_end": "2026-12-15" }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(send_plan(&w).await.0, StatusCode::OK);
+    assert_eq!(
+        call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "to_date": "2026-12-12", "reason": "Late" }))).await,
+        refused("plan_sent")
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn milestone_audit_entries_carry_before_and_after_values(pool: PgPool) {
+    // Review B2-3 / P-11: the entries used to be `{}`.
+    let w = world(pool).await;
+    let (status, _) = call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "name": "Layout review 2", "planned_end": "2026-12-09" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&w, Method::DELETE, &ms_uri(&w, w.internal), &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let data = |action: &'static str| {
+        let pool = w.h.db.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, Value>("select data from app.audit_events where action = $1")
+                .bind(action)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let updated = data("milestone.updated").await;
+    assert_eq!(updated["before"]["name"], "Layout review");
+    assert_eq!(updated["after"]["name"], "Layout review 2");
+    assert_eq!(updated["before"]["planned_end"], "2026-12-10");
+    assert_eq!(updated["after"]["planned_end"], "2026-12-09");
+    assert_eq!(updated["after"]["kind"], "review");
+    assert!(updated["after"]["agreed_date"].is_null());
+    let deleted = data("milestone.deleted").await;
+    assert_eq!(deleted["before"]["name"], "Modelling");
+    assert_eq!(deleted["before"]["kind"], "internal");
+    assert_eq!(deleted["before"]["planned_start"], "2026-12-01");
+}

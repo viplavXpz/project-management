@@ -1,11 +1,16 @@
-//! Date-change requests: the only way an agreed date moves.
+//! Change requests: the only way an agreed date moves, and the only way a milestone with an
+//! agreed date is removed or made internal.
 //!
-//! - `POST /api/projects/{id}/date-changes {milestone_id, to_date, reason}` (`date_change.request`):
-//!   `201 {id}`; `422 not_agreed | same_date | earlier_than_planned_end | invalid_reason`,
+//! - `POST /api/projects/{id}/date-changes {milestone_id, kind?, to_date?, reason}`
+//!   (`date_change.request`): `kind` is `move` (default, needs `to_date`), `remove` or
+//!   `make_internal` (no `to_date`). `201 {id}`; `422 plan_sent | not_agreed | same_date |
+//!   earlier_than_planned_end | dates_out_of_order | delivery_required | invalid_reason`,
 //!   `409 request_pending`.
-//! - `GET /api/projects/{id}/date-changes` (`project.view`): clients do not see who asked.
+//! - `GET /api/projects/{id}/date-changes` (`project.view`): clients do not see who asked. A
+//!   decided request outlives its milestone (`milestone_id` absent, the name kept).
 //! - `POST /api/date-changes/{id}/decide {approve, note?}` (`date_change.decide`): `204`;
-//!   `409 already_decided`; `422 planned_end_after_new_date`.
+//!   `409 already_decided`; `422 plan_sent | planned_end_after_new_date | dates_out_of_order |
+//!   request_stale` (approvals only).
 //! - `POST /api/date-changes/{id}/withdraw` (`date_change.request`): `204`; `409 already_decided`.
 //!
 //! Until a request is approved the old date stands and the project shows "At risk".
@@ -18,11 +23,12 @@ use axum::{
     routing::{get, post},
 };
 use chrono::NaiveDate;
-use db::date_changes::{DecideOutcome, RequestInput, RequestOutcome};
+use db::date_changes::{Asked, DecideOutcome, RequestInput, RequestOutcome};
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{DateChangeId, MilestoneId};
+use domain::planning::ChangeKind;
 use domain::principal::Side;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -48,7 +54,13 @@ const NOTE_MAX_CHARS: usize = 500;
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateRequest {
     pub milestone_id: Uuid,
-    pub to_date: NaiveDate,
+    /// `move` (the default) asks for a new agreed date; `remove` and `make_internal` ask to
+    /// remove the agreed milestone or make it internal.
+    #[serde(default)]
+    pub kind: Option<ChangeKind>,
+    /// Required for a move; must be absent otherwise.
+    #[serde(default)]
+    pub to_date: Option<NaiveDate>,
     pub reason: String,
 }
 
@@ -82,21 +94,32 @@ async fn create(
     if reason.is_empty() || crate::scope::has_control(reason) || reason.chars().count() > REASON_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_reason"));
     }
+    let asked = match (body.kind.unwrap_or(ChangeKind::Move), body.to_date) {
+        (ChangeKind::Move, Some(date)) => Asked::Move(date),
+        (ChangeKind::Remove, None) => Asked::Remove,
+        (ChangeKind::MakeInternal, None) => Asked::MakeInternal,
+        _ => return Err(ApiError::InvalidRequest),
+    };
     let now = state.clock.now();
     let (id, warning) = with_user(&state.db, p.user_id, async |c| {
         let input = RequestInput {
             milestone: MilestoneId(body.milestone_id),
-            to_date: body.to_date,
+            asked,
             reason: reason.to_string(),
         };
-        let calendar = db::calendar::get(c).await?;
-        let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
-        let warning = if holidays.contains(&body.to_date) {
-            Some("holiday")
-        } else if !domain::planning::is_working_day(body.to_date, &calendar.weekdays, &holidays) {
-            Some("non_working_day")
-        } else {
-            None
+        let warning = match asked {
+            Asked::Move(date) => {
+                let calendar = db::calendar::get(c).await?;
+                let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+                if holidays.contains(&date) {
+                    Some("holiday")
+                } else if !domain::planning::is_working_day(date, &calendar.weekdays, &holidays) {
+                    Some("non_working_day")
+                } else {
+                    None
+                }
+            }
+            Asked::Remove | Asked::MakeInternal => None,
         };
         match db::date_changes::request(c, project, &input, p.user_id, now).await? {
             RequestOutcome::Created(id) => Ok((id, warning)),
@@ -112,10 +135,17 @@ async fn create(
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct DateChangeView {
     pub id: Uuid,
-    pub milestone_id: Uuid,
+    /// `move`, `remove` or `make_internal`.
+    pub kind: ChangeKind,
+    /// Absent once the milestone is gone (an approved removal); the name stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<Uuid>,
     pub milestone_name: String,
+    /// The agreed date when the request was made.
     pub from_date: NaiveDate,
-    pub to_date: NaiveDate,
+    /// The date asked for (moves only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_date: Option<NaiveDate>,
     pub reason: String,
     /// `pending`, `approved`, `declined` or `withdrawn`.
     pub status: String,
@@ -166,7 +196,8 @@ async fn list(
             .filter(|r| studio || r.status != "withdrawn")
             .map(|r| DateChangeView {
                 id: r.id.as_uuid(),
-                milestone_id: r.milestone_id.as_uuid(),
+                kind: r.kind,
+                milestone_id: r.milestone_id.map(|m| m.as_uuid()),
                 milestone_name: r.milestone_name,
                 from_date: r.from_date,
                 to_date: r.to_date,
