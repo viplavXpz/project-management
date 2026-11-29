@@ -198,6 +198,10 @@ test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 	const review = page.getByRole('article', { name: 'Layout review' });
 	await review.getByLabel('Ends').fill('2030-03-13');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
+	// Saving a change the client sees warns first that it takes the plan back to Draft.
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
 	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Draft');
 });
