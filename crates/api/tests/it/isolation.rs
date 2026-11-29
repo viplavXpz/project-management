@@ -66,6 +66,7 @@ async fn world(pool: PgPool) -> World {
         email: Arc::new(CaptureEmail::new()),
         whatsapp: Arc::new(FakeWhatsApp::new()),
         google: Arc::new(auth::google::UnconfiguredVerifier),
+        storage: Arc::new(storage::MemoryStore::new()),
     };
     World {
         app: build_app(state),

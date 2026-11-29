@@ -28,6 +28,14 @@ pub enum WhatsAppProvider {
     Meta,
 }
 
+/// `STORAGE_PROVIDER`: the S3 API (Backblaze B2, or the local Garage container in dev), or
+/// an in-memory store that forgets everything on restart (local origins only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageProvider {
+    S3,
+    Memory,
+}
+
 /// `LOG_FORMAT`: human-readable lines (default) or one JSON object per line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogFormat {
@@ -55,7 +63,8 @@ fn clean(v: Option<String>) -> Option<String> {
 }
 
 /// Runtime configuration. `Debug` redacts the secrets (`otp_hmac_secret`,
-/// `google_client_secret`, `whatsapp_token`) and the database URLs (which embed passwords).
+/// `google_client_secret`, `whatsapp_token`, `storage_secret_access_key`) and the database
+/// URLs (which embed passwords).
 #[derive(Clone)]
 pub struct Config {
     /// Runtime connection (role `xp_app`, subject to RLS).
@@ -101,6 +110,21 @@ pub struct Config {
     /// First retry delay of a failed message delivery; doubled per attempt
     /// (`DELIVERY_RETRY_BASE_MS`, default 2000).
     pub delivery_retry_base_ms: u64,
+    /// `STORAGE_PROVIDER` (`s3` | `memory`, default `s3`).
+    pub storage_provider: StorageProvider,
+    /// `STORAGE_ENDPOINT`: the S3 endpoint for server-side calls (`http://garage:3900` from
+    /// inside Docker in dev). The `storage_*` strings are required for `s3` and empty for
+    /// `memory`.
+    pub storage_endpoint: String,
+    /// `STORAGE_PUBLIC_ENDPOINT`: the endpoint browser URLs are signed for (the same as
+    /// `STORAGE_ENDPOINT` on B2).
+    pub storage_public_endpoint: String,
+    pub storage_region: String,
+    pub storage_bucket: String,
+    pub storage_access_key_id: String,
+    pub storage_secret_access_key: String,
+    /// `STORAGE_PATH_STYLE` (default true).
+    pub storage_path_style: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -139,6 +163,14 @@ impl std::fmt::Debug for Config {
             .field("request_timeout_secs", &self.request_timeout_secs)
             .field("shutdown_grace_secs", &self.shutdown_grace_secs)
             .field("delivery_retry_base_ms", &self.delivery_retry_base_ms)
+            .field("storage_provider", &self.storage_provider)
+            .field("storage_endpoint", &self.storage_endpoint)
+            .field("storage_public_endpoint", &self.storage_public_endpoint)
+            .field("storage_region", &self.storage_region)
+            .field("storage_bucket", &self.storage_bucket)
+            .field("storage_access_key_id", &self.storage_access_key_id)
+            .field("storage_secret_access_key", &R)
+            .field("storage_path_style", &self.storage_path_style)
             .finish()
     }
 }
@@ -232,6 +264,14 @@ fn bare_origin(raw: &str) -> Result<(String, bool, String), ConfigError> {
     Ok((origin, https, host))
 }
 
+/// `http://…` or `https://…` with something after the scheme.
+fn http_url(v: &str) -> bool {
+    let lower = v.to_ascii_lowercase();
+    ["http://", "https://"]
+        .iter()
+        .any(|p| lower.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+}
+
 fn is_local_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
@@ -268,6 +308,31 @@ impl Config {
             flag("ALLOW_FAKE_PROVIDERS", get("ALLOW_FAKE_PROVIDERS"), false)?;
         let (app_origin, https, host) = bare_origin(&req("APP_ORIGIN")?)?;
         let whatsapp_otp_template_language = opt("WHATSAPP_OTP_TEMPLATE_LANGUAGE", "en");
+        let storage_provider = match opt("STORAGE_PROVIDER", "s3").as_str() {
+            "s3" => StorageProvider::S3,
+            "memory" => StorageProvider::Memory,
+            other => return Err(ConfigError::Invalid("STORAGE_PROVIDER", other.into())),
+        };
+        // The S3 settings are read only for `s3`, and then every one is required.
+        let s3 = storage_provider == StorageProvider::S3;
+        let storage_value = |k: &'static str| -> Result<String, ConfigError> {
+            if s3 { req(k) } else { Ok(String::new()) }
+        };
+        let storage_endpoint = storage_value("STORAGE_ENDPOINT")?;
+        let storage_public_endpoint = storage_value("STORAGE_PUBLIC_ENDPOINT")?;
+        if s3 {
+            for (name, value) in [
+                ("STORAGE_ENDPOINT", &storage_endpoint),
+                ("STORAGE_PUBLIC_ENDPOINT", &storage_public_endpoint),
+            ] {
+                if !http_url(value) {
+                    return Err(ConfigError::Invalid(
+                        name,
+                        format!("{value:?} must start with http:// or https://"),
+                    ));
+                }
+            }
+        }
 
         let config = Config {
             app_database_url: req("APP_DATABASE_URL")?,
@@ -317,6 +382,14 @@ impl Config {
                 2000,
                 1..=60_000,
             )?,
+            storage_provider,
+            storage_endpoint,
+            storage_public_endpoint,
+            storage_region: storage_value("STORAGE_REGION")?,
+            storage_bucket: storage_value("STORAGE_BUCKET")?,
+            storage_access_key_id: storage_value("STORAGE_ACCESS_KEY_ID")?,
+            storage_secret_access_key: storage_value("STORAGE_SECRET_ACCESS_KEY")?,
+            storage_path_style: flag("STORAGE_PATH_STYLE", get("STORAGE_PATH_STYLE"), true)?,
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {
@@ -340,6 +413,32 @@ impl Config {
                 }
             }
         }
+        // Memory storage keeps every upload in RAM and forgets it on restart: local origins
+        // only, whatever ALLOW_FAKE_PROVIDERS says.
+        if config.storage_provider == StorageProvider::Memory && !is_local_host(&host) {
+            return Err(ConfigError::Invalid(
+                "STORAGE_PROVIDER",
+                "memory keeps uploads in RAM and loses them on restart; it is allowed only on a \
+                 localhost APP_ORIGIN (configure s3)"
+                    .into(),
+            ));
+        }
+        // An https page cannot load media from an http storage origin (mixed content).
+        if config.storage_provider == StorageProvider::S3
+            && https
+            && !is_local_host(&host)
+            && !config
+                .storage_public_endpoint
+                .get(..8)
+                .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        {
+            return Err(ConfigError::Invalid(
+                "STORAGE_PUBLIC_ENDPOINT",
+                "must be https:// when APP_ORIGIN is https (browsers block http media on an \
+                 https page)"
+                    .into(),
+            ));
+        }
         // On a public origin the stand-in providers would answer "sent" and deliver nothing.
         if https && !is_local_host(&host) && !config.allow_fake_providers {
             const WHY: &str = "deliver nothing on a public origin; configure the real provider \
@@ -358,6 +457,19 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    /// The S3 store's settings (meaningful only for [`StorageProvider::S3`]).
+    pub fn s3_config(&self) -> storage::S3Config {
+        storage::S3Config {
+            endpoint: self.storage_endpoint.clone(),
+            public_endpoint: self.storage_public_endpoint.clone(),
+            region: self.storage_region.clone(),
+            bucket: self.storage_bucket.clone(),
+            access_key_id: self.storage_access_key_id.clone(),
+            secret_access_key: self.storage_secret_access_key.clone(),
+            path_style: self.storage_path_style,
+        }
     }
 
     /// Google sign-in needs the client id and secret and the Workspace domain.
@@ -391,6 +503,8 @@ impl Config {
             ("OTP_HMAC_SECRET", "test-secret-test-secret-test-secret-00"),
             // Retries of failed sends without real waiting.
             ("DELIVERY_RETRY_BASE_MS", "5"),
+            // The API tests put a `MemoryStore` into the state themselves.
+            ("STORAGE_PROVIDER", "memory"),
         ]);
         match Self::from_lookup(|k| vars.get(k).map(|v| v.to_string())) {
             Ok(c) => c,
@@ -425,6 +539,18 @@ mod tests {
             ("WHATSAPP_TOKEN", "whatsapp-token-value"),
             // The default capture/fake providers on this public origin need the explicit opt-in.
             ("ALLOW_FAKE_PROVIDERS", "1"),
+            (
+                "STORAGE_ENDPOINT",
+                "https://s3.eu-central-003.backblazeb2.com",
+            ),
+            (
+                "STORAGE_PUBLIC_ENDPOINT",
+                "https://s3.eu-central-003.backblazeb2.com",
+            ),
+            ("STORAGE_REGION", "eu-central-003"),
+            ("STORAGE_BUCKET", "xperienz"),
+            ("STORAGE_ACCESS_KEY_ID", "key-id"),
+            ("STORAGE_SECRET_ACCESS_KEY", "storage-secret-value"),
         ]);
         vars.extend(extra.iter().copied());
         move |k| vars.get(k).map(|v| v.to_string())
@@ -454,6 +580,7 @@ mod tests {
             "whatsapp-token-value",
             "app-password",
             "mig-password",
+            "storage-secret-value",
         ] {
             assert!(!dbg.contains(secret), "{secret} leaked: {dbg}");
         }

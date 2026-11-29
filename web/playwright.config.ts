@@ -34,6 +34,9 @@ export default defineConfig({
 				OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
 				EMAIL_PROVIDER: 'capture',
 				WHATSAPP_PROVIDER: 'fake',
+				// No media flows yet: the in-memory store (local origins only). The media suites
+				// switch this to the Garage container.
+				STORAGE_PROVIDER: 'memory',
 				BIND_ADDR: '127.0.0.1:8080',
 				RUST_LOG: 'warn'
 			}
