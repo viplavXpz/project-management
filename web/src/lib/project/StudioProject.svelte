@@ -81,6 +81,17 @@
 	let warnings = $state<SendResult['warnings']>([]);
 	async function sendPlan() {
 		if (busy) return;
+		const dates = milestones
+			.filter((m) => m.kind !== 'internal')
+			.map((m) => `${m.name}: ${formatDay(m.agreed_date ?? m.planned_end)}`);
+		const ok = await confirmAction({
+			title: plan.plan_status === 'sent' ? 'Send the plan again?' : 'Send the plan to the client?',
+			body: 'The client will be asked to confirm these dates:',
+			items: dates,
+			after: 'Once they confirm, moving a date later needs their approval. Nothing notifies them yet: let them know on WhatsApp.',
+			confirmLabel: 'Send plan'
+		});
+		if (!ok) return;
 		busy = true;
 		planMessage = '';
 		warnings = [];
@@ -88,7 +99,7 @@
 			const res = await sendJson(fetch, 'POST', `${api}/plan/send`);
 			if (res.ok) {
 				warnings = ((await res.json()) as SendResult).warnings;
-				toast('Plan sent to the client.');
+				toast('Plan ready for the client to confirm. Let them know on WhatsApp.');
 				await invalidateAll();
 			} else {
 				planMessage = await errorText(res);
@@ -99,7 +110,9 @@
 	}
 	const planBanner = $derived(
 		plan.plan_status === 'draft' && plan.ever_sent
-			? 'The plan changed after it was sent. Send it again so the client can confirm it.'
+			? project.plan_update
+				? 'The plan changed since the client confirmed it. Send the update so they can confirm the changes.'
+				: 'The plan changed after it was sent. Send it again so the client can confirm it.'
 			: ''
 	);
 	// Day-off warnings are about the plan that was just sent: they go once it is back to Draft.
@@ -208,8 +221,8 @@
 				const body = (await res.json()) as { warning?: string };
 				toast(
 					body.warning
-						? `Request sent. Note: ${formatDay(changeTo)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
-						: 'Request sent to the client.'
+						? `Request ready for the client to decide. Let them know on WhatsApp. Note: ${formatDay(changeTo)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
+						: 'Request ready for the client to decide. Let them know on WhatsApp.'
 				);
 				changeReason = '';
 				changeTo = '';
@@ -298,6 +311,13 @@
 	</div>
 </div>
 <StageSteps stage={project.stage} />
+{#if project.plan_update}
+	<p class="plan-update" data-testid="plan-update">
+		{project.plan_update === 'not_sent'
+			? 'Plan update not sent yet: the client still sees the plan they confirmed.'
+			: 'Plan update waiting for the client to confirm.'}
+	</p>
+{/if}
 
 <ProjectSettings {project} canEdit={has('project.edit')} canArchive={has('project.archive')} {ready} />
 
@@ -310,7 +330,7 @@
 		{#if plan.plan_status === 'draft'}
 			{plan.ever_sent ? 'Draft: your latest changes are not shown to the client yet.' : 'Draft: not shown to the client yet.'}
 		{:else if plan.plan_status === 'sent'}
-			Sent: waiting for the client to confirm (version {plan.snapshot?.version}).
+			Sent{plan.snapshot ? ` on ${formatInstant(plan.snapshot.sent_at)}` : ''}: waiting for the client to confirm{plan.snapshot && plan.snapshot.version > 1 ? ` (plan update ${plan.snapshot.version - 1})` : ''}.
 		{:else}
 			Confirmed{plan.snapshot?.confirmed_by ? ` by ${plan.snapshot.confirmed_by.name}` : ''}
 			{plan.snapshot?.confirmed_at ? `on ${formatInstant(plan.snapshot.confirmed_at)}` : ''}. Agreed dates are locked.
@@ -578,6 +598,10 @@
 	.inline .field {
 		flex: 1;
 		min-width: 12rem;
+	}
+	.plan-update {
+		border-left: 3px solid var(--warning);
+		padding-left: var(--space-3);
 	}
 	.banner {
 		border: 1px solid var(--warning);

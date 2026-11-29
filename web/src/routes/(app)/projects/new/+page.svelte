@@ -209,7 +209,7 @@
 		{/each}
 	</select>
 
-	<label for="rounds">Review cycles included</label>
+	<label for="rounds">Review rounds included</label>
 	<input
 		id="rounds"
 		class="field"

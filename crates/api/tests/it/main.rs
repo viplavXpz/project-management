@@ -13,6 +13,7 @@ mod openapi;
 mod otp_sign_in;
 mod plan_confirm;
 mod plan_flow;
+mod plan_update;
 mod planning_setup;
 mod preview_as;
 mod roles_admin;

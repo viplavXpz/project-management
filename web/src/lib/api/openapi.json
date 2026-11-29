@@ -3427,7 +3427,8 @@
           "kind",
           "status",
           "planned_start",
-          "planned_end"
+          "planned_end",
+          "dates_placeholder"
         ],
         "properties": {
           "agreed_date": {
@@ -3452,6 +3453,10 @@
               "string",
               "null"
             ]
+          },
+          "dates_placeholder": {
+            "type": "boolean",
+            "description": "The dates came from a template and nobody has set them yet: the plan cannot be sent\n(`dates_not_set`) while a client-facing milestone has them."
           },
           "id": {
             "type": "string",
@@ -3715,6 +3720,14 @@
           }
         }
       },
+      "PlanUpdate": {
+        "type": "string",
+        "description": "A plan confirmed before is being changed: the update is not sent yet, or it waits for the\nclient to confirm it. The project stays In production meanwhile.",
+        "enum": [
+          "not_sent",
+          "waiting_for_client"
+        ]
+      },
       "PreviewInfo": {
         "type": "object",
         "required": [
@@ -3949,7 +3962,8 @@
             "format": "date"
           },
           "health": {
-            "$ref": "#/components/schemas/Health"
+            "$ref": "#/components/schemas/Health",
+            "description": "Judged on the dates the client was given only."
           },
           "id": {
             "type": "string",
@@ -3960,6 +3974,17 @@
           },
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
+          },
+          "plan_update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanUpdate",
+                "description": "The studio is changing a plan confirmed before (`not_sent`), or the change waits for the\nclient (`waiting_for_client`)."
+              }
+            ]
           },
           "round_limit": {
             "type": "integer",
@@ -4042,6 +4067,17 @@
           },
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
+          },
+          "plan_update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanUpdate",
+                "description": "A plan confirmed before is being changed: `not_sent` or `waiting_for_client`."
+              }
+            ]
           },
           "round_limit": {
             "type": "integer",

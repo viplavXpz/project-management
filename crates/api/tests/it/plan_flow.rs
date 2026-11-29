@@ -294,12 +294,13 @@ async fn a_draft_plan_is_invisible_to_the_client(pool: PgPool) {
     assert_eq!(milestones.as_array().unwrap().len(), 3);
     let (_, seen) = call(&w, Method::GET, &project, &w.riya_s, None).await;
     assert_eq!(seen["delivery_date"], "2026-12-15");
-    // A later draft (edited after sending) keeps the milestones visible but hides unsent dates.
+    // A later draft (edited after sending) keeps showing the client the plan they were sent: the
+    // unsent date stays hidden (review P-14).
     let (_, body) = call(&w, Method::PATCH, &ms_uri(&w, w.review), &w.lena_s, Some(json!({ "planned_end": "2026-12-09" }))).await;
     assert_eq!(body["plan_status"], "draft");
     let (_, milestones) = call(&w, Method::GET, &list, &w.riya_s, None).await;
     let review = milestones.as_array().unwrap().iter().find(|m| m["name"] == "Layout review").unwrap();
-    assert!(review.get("due_date").is_none() && review.get("start_date").is_none(), "{review}");
+    assert_eq!((review["start_date"].as_str(), review["due_date"].as_str()), (Some("2026-12-06"), Some("2026-12-10")), "{review}");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

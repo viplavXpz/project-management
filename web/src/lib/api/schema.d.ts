@@ -1080,6 +1080,11 @@ export interface components {
             /** @description Present only for callers who may see artist names. */
             assignees?: components["schemas"]["PersonRef"][] | null;
             completed_at?: string | null;
+            /**
+             * @description The dates came from a template and nobody has set them yet: the plan cannot be sent
+             *     (`dates_not_set`) while a client-facing milestone has them.
+             */
+            dates_placeholder: boolean;
             /** Format: uuid */
             id: string;
             kind: components["schemas"]["MilestoneKind"];
@@ -1151,6 +1156,12 @@ export interface components {
             plan_status: components["schemas"]["PlanStatus"];
             snapshot?: null | components["schemas"]["PlanSnapshotStudio"];
         };
+        /**
+         * @description A plan confirmed before is being changed: the update is not sent yet, or it waits for the
+         *     client to confirm it. The project stays In production meanwhile.
+         * @enum {string}
+         */
+        PlanUpdate: "not_sent" | "waiting_for_client";
         PreviewInfo: {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
@@ -1208,11 +1219,13 @@ export interface components {
         ProjectSummaryClient: {
             /** Format: date */
             delivery_date?: string | null;
+            /** @description Judged on the dates the client was given only. */
             health: components["schemas"]["Health"];
             /** Format: uuid */
             id: string;
             name: string;
             plan_status: components["schemas"]["PlanStatus"];
+            plan_update?: null | components["schemas"]["PlanUpdate"];
             /** Format: int32 */
             round_limit: number;
             /** Format: int32 */
@@ -1235,6 +1248,7 @@ export interface components {
             job_type?: string | null;
             name: string;
             plan_status: components["schemas"]["PlanStatus"];
+            plan_update?: null | components["schemas"]["PlanUpdate"];
             /** Format: int32 */
             round_limit: number;
             /**

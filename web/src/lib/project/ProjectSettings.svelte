@@ -8,7 +8,7 @@
 	import { toast } from '$lib/ui/toast.svelte';
 	import type { StudioProject } from './types';
 
-	/** Project details (name, kind of job, review cycles, who sends feedback) and archiving. */
+	/** Project details (name, kind of job, review rounds, who sends feedback) and archiving. */
 	let {
 		project,
 		canEdit,
@@ -35,7 +35,7 @@
 			return;
 		}
 		if (!roundsOk) {
-			message = 'Review cycles must be a whole number from 0 to 20.';
+			message = 'Review rounds must be a whole number from 0 to 20.';
 			return;
 		}
 		busy = true;
@@ -102,7 +102,7 @@
 				<div class="fields">
 					<label>Project name <input class="field" type="text" maxlength="120" bind:value={name} /></label>
 					<label>Kind of job <input class="field" type="text" maxlength="60" bind:value={jobType} /></label>
-					<label>Review cycles included
+					<label>Review rounds included
 						<input class="field" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={rounds} />
 					</label>
 					<label>Who can send feedback

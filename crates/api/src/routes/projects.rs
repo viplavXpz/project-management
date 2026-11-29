@@ -25,7 +25,8 @@ use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
 use domain::planning::{
-    Health, PlanStatus, ProjectFacts, Stage, Turn, delivery_date, health, stage, today_ist, turn,
+    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, delivery_date, health,
+    plan_update, stage, today_ist, turn,
 };
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -78,6 +79,9 @@ pub struct ProjectSummaryStudio {
     pub stage: Stage,
     pub health: Health,
     pub turn: Turn,
+    /// A plan confirmed before is being changed: `not_sent` or `waiting_for_client`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_update: Option<PlanUpdate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,8 +97,13 @@ pub struct ProjectSummaryClient {
     pub rounds_used: i32,
     pub plan_status: PlanStatus,
     pub stage: Stage,
+    /// Judged on the dates the client was given only.
     pub health: Health,
     pub turn: Turn,
+    /// The studio is changing a plan confirmed before (`not_sent`), or the change waits for the
+    /// client (`waiting_for_client`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_update: Option<PlanUpdate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,9 +112,13 @@ pub struct ProjectSummaryClient {
 
 struct Computed {
     stage: Stage,
+    /// The studio's view: internal overruns count as At risk.
     health: Health,
+    /// The client's view: client-facing dates only.
+    client_health: Health,
     turn: Turn,
     delivery_date: Option<NaiveDate>,
+    plan_update: Option<PlanUpdate>,
 }
 
 fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
@@ -114,12 +127,16 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
         milestones: &facts.milestones,
         pending_date_change: facts.pending_date_change,
         awaiting_client_review: false,
+        ever_sent: facts.ever_sent,
+        ever_confirmed: facts.ever_confirmed,
     };
     Computed {
         stage: stage(&f),
         health: health(&f, today),
+        client_health: client_health(&f, today),
         turn: turn(&f),
         delivery_date: delivery_date(&f),
+        plan_update: plan_update(&f),
     }
 }
 
@@ -128,6 +145,8 @@ fn empty_facts() -> PlanFacts {
         plan: PlanStatus::Draft,
         milestones: Vec::new(),
         pending_date_change: false,
+        ever_sent: false,
+        ever_confirmed: false,
     }
 }
 
@@ -158,6 +177,7 @@ fn studio_view(row: StudioProject, facts: &PlanFacts, note: Option<&(String, Dat
         stage: c.stage,
         health: c.health,
         turn: c.turn,
+        plan_update: c.plan_update,
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
     }
@@ -173,7 +193,6 @@ fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, Dat
         .any(|m| m.kind == domain::planning::MilestoneKind::Delivery && m.agreed_date.is_some());
     if facts.plan == PlanStatus::Draft && !delivery_agreed {
         c.delivery_date = None;
-        c.health = Health::OnTrack;
     }
     ProjectSummaryClient {
         id: row.id,
@@ -182,8 +201,9 @@ fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, Dat
         rounds_used: 0,
         plan_status: plan_status_of(&row.plan_status),
         stage: c.stage,
-        health: c.health,
+        health: c.client_health,
         turn: c.turn,
+        plan_update: c.plan_update,
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
     }

@@ -43,6 +43,11 @@ text_enum!(Stage {
     Delivered = "delivered",
 });
 text_enum!(Turn { Studio = "studio", Client = "client" });
+text_enum!(
+    /// A plan confirmed before is being changed: the update is not sent yet, or it waits for the
+    /// client to confirm it. The project stays In production meanwhile.
+    PlanUpdate { NotSent = "not_sent", WaitingForClient = "waiting_for_client" }
+);
 
 impl MilestoneKind {
     /// Whether the client sees (and agrees) dates for this kind.
@@ -69,6 +74,10 @@ pub struct ProjectFacts<'a> {
     pub pending_date_change: bool,
     /// A review is with the client (Plan 4 supplies this; false until then).
     pub awaiting_client_review: bool,
+    /// A plan was sent to the client at least once (a Draft plan may have been sent before).
+    pub ever_sent: bool,
+    /// The client confirmed a plan at least once (the plan may be reopened since).
+    pub ever_confirmed: bool,
 }
 
 /// The studio's calendar day for an instant.
@@ -81,13 +90,16 @@ fn due(m: &MilestoneFacts) -> NaiveDate {
     m.agreed_date.unwrap_or(m.planned_end)
 }
 
+/// Health as the studio sees it. Late is about client-facing dates only, and only once a plan
+/// was sent (a never-sent draft promised nothing); any overrun, internal ones included, is At
+/// risk: the studio's own early warning.
 pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
     // Delivered is the end: leftover open milestones no longer make the project late.
     if stage(f) == Stage::Delivered {
         return Health::OnTrack;
     }
     let not_done = || f.milestones.iter().filter(|m| m.status != WorkStatus::Done);
-    if not_done().any(|m| m.kind.client_facing() && today > due(m)) {
+    if f.ever_sent && not_done().any(|m| m.kind.client_facing() && today > due(m)) {
         Health::Late
     } else if f.pending_date_change || not_done().any(|m| today > m.planned_end) {
         Health::AtRisk
@@ -96,14 +108,42 @@ pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
     }
 }
 
+/// Health as the client sees it: only dates the client was given count. Internal overruns and
+/// the studio's own planned ends stay studio-only signals; a never-sent draft is never Late; while
+/// a plan is being changed (Draft), only the dates already agreed count. A waiting date-change
+/// request is At risk.
+pub fn client_health(f: &ProjectFacts, today: NaiveDate) -> Health {
+    if stage(f) == Stage::Delivered {
+        return Health::OnTrack;
+    }
+    let shown = |m: &&MilestoneFacts| {
+        m.kind.client_facing()
+            && m.status != WorkStatus::Done
+            && match f.plan {
+                PlanStatus::Draft => m.agreed_date.is_some(),
+                PlanStatus::Sent | PlanStatus::Confirmed => true,
+            }
+    };
+    if f.ever_sent && f.milestones.iter().filter(shown).any(|m| today > due(m)) {
+        Health::Late
+    } else if f.pending_date_change {
+        Health::AtRisk
+    } else {
+        Health::OnTrack
+    }
+}
+
 pub fn stage(f: &ProjectFacts) -> Stage {
-    let delivered = f
-        .milestones
-        .iter()
-        .any(|m| m.kind == MilestoneKind::Delivery && m.status == WorkStatus::Done);
+    // Delivered needs a plan the client confirmed at least once (review B2-7).
+    let delivered = f.ever_confirmed
+        && f
+            .milestones
+            .iter()
+            .any(|m| m.kind == MilestoneKind::Delivery && m.status == WorkStatus::Done);
     if delivered {
         Stage::Delivered
-    } else if f.plan != PlanStatus::Confirmed {
+    } else if f.plan != PlanStatus::Confirmed && !f.ever_confirmed {
+        // A plan confirmed once and reopened since stays In production (review P-2).
         Stage::SettingUp
     } else if f.pending_date_change || f.awaiting_client_review {
         Stage::WithClient
@@ -117,6 +157,18 @@ pub fn turn(f: &ProjectFacts) -> Turn {
         Turn::Client
     } else {
         Turn::Studio
+    }
+}
+
+/// Whether a plan confirmed before is being changed, and where that change stands.
+pub fn plan_update(f: &ProjectFacts) -> Option<PlanUpdate> {
+    if !f.ever_confirmed {
+        return None;
+    }
+    match f.plan {
+        PlanStatus::Draft => Some(PlanUpdate::NotSent),
+        PlanStatus::Sent => Some(PlanUpdate::WaitingForClient),
+        PlanStatus::Confirmed => None,
     }
 }
 
@@ -248,7 +300,8 @@ pub fn check_plan_ready(ms: &[MilestoneFacts]) -> Result<(), &'static str> {
     }
     let mut ordered: Vec<&MilestoneFacts> = ms.iter().filter(|m| m.kind.client_facing()).collect();
     ordered.sort_by_key(|m| m.position);
-    if ordered.windows(2).any(|w| w[1].planned_end < w[0].planned_end) {
+    // Ordered by the date each is due: the agreed date when set, else the planned end.
+    if ordered.windows(2).any(|w| due(w[1]) < due(w[0])) {
         return Err("dates_out_of_order");
     }
     Ok(())
@@ -293,6 +346,8 @@ mod tests {
             milestones,
             pending_date_change: false,
             awaiting_client_review: false,
+            ever_sent: plan != PlanStatus::Draft,
+            ever_confirmed: plan == PlanStatus::Confirmed,
         }
     }
 
@@ -361,7 +416,85 @@ mod tests {
     #[test]
     fn unconfirmed_client_facing_milestones_are_due_on_their_planned_end() {
         let m = [ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None)];
-        assert_eq!(health(&facts(PlanStatus::Draft, &m), d(2026, 12, 6)), Health::Late);
+        let mut f = facts(PlanStatus::Draft, &m);
+        f.ever_sent = true;
+        assert_eq!(health(&f, d(2026, 12, 6)), Health::Late);
+        f.plan = PlanStatus::Sent;
+        assert_eq!(health(&f, d(2026, 12, 6)), Health::Late);
+    }
+
+    #[test]
+    fn a_never_sent_draft_is_never_late() {
+        // Review P-3: nothing was promised yet; an overrun is the studio's own signal (At risk).
+        let m = [
+            ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None),
+            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 8), None),
+        ];
+        let f = facts(PlanStatus::Draft, &m);
+        assert_eq!(health(&f, d(2026, 12, 20)), Health::AtRisk);
+        assert_eq!(client_health(&f, d(2026, 12, 20)), Health::OnTrack);
+    }
+
+    #[test]
+    fn client_health_uses_client_facing_dates_only() {
+        // Review P-3: an internal overrun is a studio-only signal.
+        let m = [
+            ms(1, Internal, InProgress, d(2026, 12, 1), d(2026, 12, 5), None),
+            ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 12))),
+            ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 20), Some(d(2026, 12, 20))),
+        ];
+        let mut f = facts(PlanStatus::Confirmed, &m);
+        assert_eq!(health(&f, d(2026, 12, 8)), Health::AtRisk, "studio sees the internal overrun");
+        assert_eq!(client_health(&f, d(2026, 12, 8)), Health::OnTrack, "the client does not");
+        // A planned end past but before the agreed date is not the client's concern either.
+        assert_eq!(client_health(&f, d(2026, 12, 11)), Health::OnTrack);
+        assert_eq!(client_health(&f, d(2026, 12, 13)), Health::Late);
+        f.pending_date_change = true;
+        assert_eq!(client_health(&f, d(2026, 12, 8)), Health::AtRisk);
+    }
+
+    #[test]
+    fn client_health_of_a_reopened_plan_counts_agreed_dates_only() {
+        // A review added after confirmation is not shown to the client until the plan is sent.
+        let m = [
+            ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 3), None),
+            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 20), Some(d(2026, 12, 20))),
+        ];
+        let mut f = facts(PlanStatus::Draft, &m);
+        f.ever_sent = true;
+        f.ever_confirmed = true;
+        assert_eq!(client_health(&f, d(2026, 12, 8)), Health::OnTrack);
+        assert_eq!(client_health(&f, d(2026, 12, 21)), Health::Late);
+    }
+
+    #[test]
+    fn a_reopened_plan_stays_in_production_with_a_plan_update() {
+        // Review P-2: re-opening a confirmed plan does not throw the project back to Setting up.
+        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+        let mut f = facts(PlanStatus::Draft, &m);
+        f.ever_sent = true;
+        f.ever_confirmed = true;
+        assert_eq!((stage(&f), turn(&f), plan_update(&f)), (Stage::InProduction, Turn::Studio, Some(PlanUpdate::NotSent)));
+        f.plan = PlanStatus::Sent;
+        assert_eq!((stage(&f), turn(&f), plan_update(&f)), (Stage::InProduction, Turn::Client, Some(PlanUpdate::WaitingForClient)));
+        f.plan = PlanStatus::Confirmed;
+        assert_eq!(plan_update(&f), None);
+        // Never confirmed: still setting up, and no "update".
+        let mut g = facts(PlanStatus::Draft, &m);
+        g.ever_sent = true;
+        assert_eq!((stage(&g), plan_update(&g)), (Stage::SettingUp, None));
+    }
+
+    #[test]
+    fn delivered_needs_a_plan_confirmed_at_least_once() {
+        // Review B2-7: a Done delivery on a never-confirmed plan is not "Delivered".
+        let m = [ms(1, Delivery, Done, d(2026, 12, 1), d(2026, 12, 20), None)];
+        let f = facts(PlanStatus::Sent, &m);
+        assert_eq!(stage(&f), Stage::SettingUp);
+        let mut g = facts(PlanStatus::Draft, &m);
+        g.ever_sent = true;
+        g.ever_confirmed = true;
+        assert_eq!(stage(&g), Stage::Delivered);
     }
 
     #[test]
@@ -542,6 +675,22 @@ mod tests {
         let mut delb = del;
         delb.position = 4;
         assert_eq!(check_plan_ready(&[internal, r1b, r2b, delb]), Ok(()));
+    }
+
+    #[test]
+    fn plan_ready_orders_by_due_date() {
+        // Review P-5 / B2-4: a milestone's due date is its agreed date when it has one.
+        let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 12)));
+        let r2 = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), None);
+        let del = ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), None);
+        assert_eq!(check_plan_ready(&[r1, r2, del]), Err("dates_out_of_order"));
+        let mut r2_agreed = r2;
+        r2_agreed.agreed_date = Some(d(2026, 12, 12));
+        assert_eq!(check_plan_ready(&[r1, r2_agreed, del]), Ok(()));
+        // An agreed date can also put a planned-end disorder right.
+        let early = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 11), None);
+        let agreed_later = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 9), Some(d(2026, 12, 11)));
+        assert_eq!(check_plan_ready(&[early, agreed_later, del]), Ok(()));
     }
 
     #[test]

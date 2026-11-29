@@ -27,6 +27,9 @@ pub struct MilestoneRow {
     pub planned_end: NaiveDate,
     pub agreed_date: Option<NaiveDate>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// Dated by a template, not by a person yet: a plan is not sent while a client-facing
+    /// milestone still has placeholder dates (`dates_not_set`).
+    pub dates_placeholder: bool,
 }
 
 impl MilestoneRow {
@@ -68,16 +71,28 @@ type Raw = (
     NaiveDate,
     Option<NaiveDate>,
     Option<DateTime<Utc>>,
+    bool,
 );
 
 type ClientRaw = (Uuid, i32, String, String, String, Option<NaiveDate>, Option<NaiveDate>, bool);
 
 const SELECT: &str = "select id, project_id, position, name, kind, status, planned_start, \
-     planned_end, agreed_date, completed_at from app.milestones";
+     planned_end, agreed_date, completed_at, dates_placeholder from app.milestones";
 
 fn convert(raw: Raw) -> Option<MilestoneRow> {
-    let (id, project, position, name, kind, status, planned_start, planned_end, agreed_date, completed_at) =
-        raw;
+    let (
+        id,
+        project,
+        position,
+        name,
+        kind,
+        status,
+        planned_start,
+        planned_end,
+        agreed_date,
+        completed_at,
+        dates_placeholder,
+    ) = raw;
     Some(MilestoneRow {
         id: MilestoneId(id),
         project_id: ProjectId(project),
@@ -89,6 +104,7 @@ fn convert(raw: Raw) -> Option<MilestoneRow> {
         planned_end,
         agreed_date,
         completed_at,
+        dates_placeholder,
     })
 }
 
@@ -118,6 +134,18 @@ pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    // While a plan that was sent before is being changed (Draft), the client keeps seeing the
+    // plan they were last sent: renames, removals and new milestones stay hidden until the next
+    // send (review P-14). Work statuses and agreed dates are live: they are facts, not drafts.
+    let plan: Option<String> = sqlx::query_scalar("select plan_status from app.projects where id = $1")
+        .bind(project.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await?;
+    if plan.as_deref() == Some("draft")
+        && let Some(sent) = crate::plans::last_sent_content(conn, project).await?
+    {
+        return from_snapshot(conn, project, sent).await;
+    }
     let rows: Vec<ClientRaw> =
         sqlx::query_as(
             // A plan that was never sent is the studio's private draft: the client sees no
@@ -151,6 +179,43 @@ pub async fn list_client(
                 due_date,
                 agreed,
             })
+        })
+        .collect())
+}
+
+async fn from_snapshot(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    sent: Vec<crate::plans::PlanContentMilestone>,
+) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    let live: Vec<(Uuid, String, String, String, Option<NaiveDate>)> = sqlx::query_as(
+        "select id, name, kind, status, agreed_date from app.milestones where project_id = $1",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(sent
+        .into_iter()
+        .map(|m| {
+            // Snapshots from before ids were recorded match on name and kind.
+            let found = live.iter().find(|(id, name, kind, _, _)| match m.id {
+                Some(want) => *id == want,
+                None => *name == m.name && *kind == m.kind.as_str(),
+            });
+            let client_facing = m.kind.client_facing();
+            let agreed = found.and_then(|f| f.4).filter(|_| client_facing);
+            MilestoneClientRow {
+                id: MilestoneId(found.map(|f| f.0).or(m.id).unwrap_or_else(Uuid::now_v7)),
+                position: m.position,
+                name: m.name,
+                kind: m.kind,
+                status: found
+                    .and_then(|f| WorkStatus::parse(&f.3))
+                    .unwrap_or(m.status),
+                planned_start: if client_facing { m.start } else { None },
+                due_date: if client_facing { agreed.or(m.due) } else { None },
+                agreed: agreed.is_some(),
+            }
         })
         .collect())
 }
@@ -387,15 +452,19 @@ pub async fn update_returning(
     // A milestone with an agreed date never stops being client-facing through an edit (the rules
     // refuse it: that takes a client-approved change request), so the agreed date is never
     // written here. Becoming client-facing starts without an agreed date; confirmation sets it.
+    // Setting a milestone's dates (even to the same days) makes them real, not placeholders.
+    if patch.planned_start.is_some() || patch.planned_end.is_some() {
+        after.dates_placeholder = false;
+    }
     sqlx::query(
-        "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5 \
-         where id = $1",
+        "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5,                 dates_placeholder = $6 where id = $1",
     )
     .bind(id.as_uuid())
     .bind(&after.name)
     .bind(after.kind.as_str())
     .bind(after.planned_start)
     .bind(after.planned_end)
+    .bind(after.dates_placeholder)
     .execute(&mut *conn)
     .await?;
     let plan_status = apply_effect(conn, before.project_id, plan, effect, now).await?;
@@ -490,7 +559,8 @@ pub async fn reorder(
 pub enum StatusOutcome {
     Applied,
     NotFound,
-    /// A milestone split into tasks is done when its tasks are (`has_tasks`).
+    /// A milestone split into tasks is done when its tasks are (`has_tasks`); the delivery is
+    /// not done before the client confirmed a plan (`plan_not_confirmed`).
     Refused(&'static str),
 }
 
@@ -534,6 +604,18 @@ pub(crate) async fn write_status(
     Ok(true)
 }
 
+/// Whether finishing this milestone would deliver a project whose plan the client never
+/// confirmed (review B2-7: Delivered needs a plan confirmed at least once).
+pub(crate) async fn delivers_unconfirmed(
+    conn: &mut PgConnection,
+    milestone: &MilestoneRow,
+) -> Result<bool, sqlx::Error> {
+    if milestone.kind != MilestoneKind::Delivery {
+        return Ok(false);
+    }
+    Ok(!crate::plans::ever_confirmed(conn, milestone.project_id).await?)
+}
+
 pub async fn set_status(
     conn: &mut PgConnection,
     id: MilestoneId,
@@ -545,6 +627,9 @@ pub async fn set_status(
     };
     if lock_project(conn, found.project_id).await?.is_none() {
         return Ok(StatusOutcome::NotFound);
+    }
+    if status == WorkStatus::Done && delivers_unconfirmed(conn, &found).await? {
+        return Ok(StatusOutcome::Refused("plan_not_confirmed"));
     }
     let tasks: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
         .bind(id.as_uuid())
