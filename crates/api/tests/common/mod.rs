@@ -184,6 +184,28 @@ impl Harness {
         self.send(req.body(Body::empty()).unwrap()).await
     }
 
+    /// Any method, optionally signed in (`session` is the cookie value) and with a JSON body.
+    pub async fn call(
+        &self,
+        method: axum::http::Method,
+        uri: &str,
+        session: Option<&str>,
+        body: Option<Value>,
+    ) -> Response<Body> {
+        let mut req = Request::builder().method(method).uri(uri);
+        if let Some(s) = session {
+            req = req.header(header::COOKIE, format!("xp_session={s}"));
+        }
+        let body = match body {
+            Some(b) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(req.body(body).unwrap()).await
+    }
+
     pub async fn me(&self, session: &str) -> Response<Body> {
         self.get("/api/me", Some(&format!("xp_session={session}")))
             .await

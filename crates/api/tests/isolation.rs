@@ -161,6 +161,18 @@ impl World {
     }
 }
 
+/// What a client sees of a project (no delivery date or note before there is one).
+const CLIENT_PROJECT_KEYS: [&str; 8] = [
+    "health",
+    "id",
+    "name",
+    "plan_status",
+    "round_limit",
+    "rounds_used",
+    "stage",
+    "turn",
+];
+
 fn keys_of(v: &Value) -> Vec<String> {
     let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
     k.sort();
@@ -222,7 +234,8 @@ async fn client_list_only_member_projects(pool: PgPool) {
     assert_eq!(list.status, StatusCode::OK);
     let v = list.json();
     assert_eq!(ids_of(&v), vec![w.p1.to_string()]);
-    assert_eq!(keys_of(&v[0]), vec!["id", "name"]);
+    // Plan 2 added the computed progress fields; code, company and job type stay studio-only.
+    assert_eq!(keys_of(&v[0]), CLIENT_PROJECT_KEYS);
     assert_eq!(v[0]["name"], "Alpha");
 }
 
@@ -399,11 +412,19 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "code": "KES-1",
             "name": "Alpha",
             "client_company_name": "Kestrel Films",
+            "round_limit": 3,
+            "rounds_used": 0,
+            "feedback_send_mode": "any_member",
+            "plan_status": "draft",
+            "archived": false,
+            "stage": "setting_up",
+            "health": "on_track",
+            "turn": "studio",
         })
     );
 
     let c = w.get(&path, Some(&client)).await;
-    assert_eq!(keys_of(&c.json()), vec!["id", "name"]);
+    assert_eq!(keys_of(&c.json()), CLIENT_PROJECT_KEYS);
     let text = String::from_utf8(c.bytes).unwrap();
     assert!(!text.contains("KES-1") && !text.contains("Kestrel"));
 }
@@ -426,7 +447,20 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
     assert_eq!(got, want);
     assert_eq!(
         keys_of(&v[0]),
-        vec!["client_company_name", "code", "id", "name"]
+        vec![
+            "archived",
+            "client_company_name",
+            "code",
+            "feedback_send_mode",
+            "health",
+            "id",
+            "name",
+            "plan_status",
+            "round_limit",
+            "rounds_used",
+            "stage",
+            "turn"
+        ]
     );
 
     let r = w.get(&format!("/api/projects/{foreign}"), Some(&s)).await;

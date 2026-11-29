@@ -1,34 +1,63 @@
-//! `GET /api/projects` and `GET /api/projects/{id}`.
+//! Projects: reads for both audiences and the project-level writes.
 //!
-//! Studio and client users get different response structs from different queries. Anything
-//! the caller cannot access, and anything that does not exist, is the same `404 not_found`.
+//! - `GET /api/projects` (`?include_archived=true`, studio only), `GET /api/projects/{id}`: studio
+//!   and client users get different response structs from different queries. Stage, health and
+//!   whose turn it is are **computed** from the plan (`domain::planning`), never stored.
+//! - `GET /api/projects/counters` (studio): the numbers above the projects list.
+//! - `POST /api/projects` (`project.create`), `PATCH /api/projects/{id}` (`project.edit`),
+//!   `POST /api/projects/{id}/archive|unarchive` (`project.archive`).
+//!
+//! Anything the caller cannot access, and anything that does not exist, is the same
+//! `404 not_found`. Errors: `409 code_taken`, `422 invalid_code | invalid_name | invalid_job_type |
+//! invalid_round_limit | invalid_send_mode | unknown_company | unknown_template`.
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State, rejection::JsonRejection},
+    http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
-use db::projects::{ClientProject, StudioProject};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use db::audit::{AuditEntry, record};
+use db::projects::{ClientProject, NewProject, PlanFacts, ProjectPatch, StudioProject};
 use db::tx::with_user;
-use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::ProjectId;
-use domain::principal::Side;
-use serde::Serialize;
+use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
+use domain::planning::{
+    Health, PlanStatus, ProjectFacts, Stage, Turn, delivery_date, health, stage, today_ist, turn,
+};
+use domain::principal::{Principal, Side};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    scope::{load_in_project, parse_project_id},
+    scope::{instant, load_in_project, parse_id, parse_project_id, require, require_in},
 };
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/projects", get(list))
-        .route("/api/projects/{id}", get(detail))
+        .route("/api/projects", get(list).post(create))
+        .route("/api/projects/counters", get(counters))
+        .route("/api/projects/{id}", get(detail).patch(update))
+        .route("/api/projects/{id}/archive", post(archive))
+        .route("/api/projects/{id}/unarchive", post(unarchive))
+}
+
+const CODE_MAX_CHARS: usize = 40;
+const NAME_MAX_CHARS: usize = 120;
+const JOB_TYPE_MAX_CHARS: usize = 60;
+const ROUND_LIMIT_MAX: i32 = 20;
+
+/// A studio note and when it was posted.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct NoteView {
+    pub body: String,
+    pub posted_at: String,
 }
 
 /// What studio users see of a project.
@@ -38,59 +67,174 @@ pub struct ProjectSummaryStudio {
     pub code: String,
     pub name: String,
     pub client_company_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_type: Option<String>,
+    pub round_limit: i32,
+    /// Always 0 until Plan 4 (review rounds).
+    pub rounds_used: i32,
+    pub feedback_send_mode: String,
+    pub plan_status: PlanStatus,
+    pub archived: bool,
+    pub stage: Stage,
+    pub health: Health,
+    pub turn: Turn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_date: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub studio_note: Option<NoteView>,
 }
 
-/// What client users see of a project. No code, company or member names.
+/// What client users see of a project. No code, company, job type or members.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProjectSummaryClient {
     pub id: Uuid,
     pub name: String,
+    pub round_limit: i32,
+    pub rounds_used: i32,
+    pub plan_status: PlanStatus,
+    pub stage: Stage,
+    pub health: Health,
+    pub turn: Turn,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_date: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub studio_note: Option<NoteView>,
 }
 
-impl From<StudioProject> for ProjectSummaryStudio {
-    fn from(p: StudioProject) -> Self {
-        Self {
-            id: p.id,
-            code: p.code,
-            name: p.name,
-            client_company_name: p.client_company_name,
-        }
+struct Computed {
+    stage: Stage,
+    health: Health,
+    turn: Turn,
+    delivery_date: Option<NaiveDate>,
+}
+
+fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
+    let f = ProjectFacts {
+        plan: facts.plan,
+        milestones: &facts.milestones,
+        pending_date_change: facts.pending_date_change,
+        awaiting_client_review: false,
+    };
+    Computed {
+        stage: stage(&f),
+        health: health(&f, today),
+        turn: turn(&f),
+        delivery_date: delivery_date(&f),
     }
 }
 
-impl From<ClientProject> for ProjectSummaryClient {
-    fn from(p: ClientProject) -> Self {
-        Self {
-            id: p.id,
-            name: p.name,
-        }
+fn empty_facts() -> PlanFacts {
+    PlanFacts {
+        plan: PlanStatus::Draft,
+        milestones: Vec::new(),
+        pending_date_change: false,
     }
+}
+
+fn note_view(note: Option<&(String, DateTime<Utc>)>) -> Option<NoteView> {
+    note.map(|(body, at)| NoteView {
+        body: body.clone(),
+        posted_at: instant(*at),
+    })
+}
+
+fn plan_status_of(text: &str) -> PlanStatus {
+    PlanStatus::parse(text).unwrap_or(PlanStatus::Draft)
+}
+
+fn studio_view(row: StudioProject, facts: &PlanFacts, note: Option<&(String, DateTime<Utc>)>, today: NaiveDate) -> ProjectSummaryStudio {
+    let c = compute(facts, today);
+    ProjectSummaryStudio {
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        client_company_name: row.client_company_name,
+        job_type: row.job_type,
+        round_limit: row.round_limit,
+        rounds_used: 0,
+        feedback_send_mode: row.feedback_send_mode,
+        plan_status: plan_status_of(&row.plan_status),
+        archived: row.archived_at.is_some(),
+        stage: c.stage,
+        health: c.health,
+        turn: c.turn,
+        delivery_date: c.delivery_date,
+        studio_note: note_view(note),
+    }
+}
+
+fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, DateTime<Utc>)>, today: NaiveDate) -> ProjectSummaryClient {
+    let c = compute(facts, today);
+    ProjectSummaryClient {
+        id: row.id,
+        name: row.name,
+        round_limit: row.round_limit,
+        rounds_used: 0,
+        plan_status: plan_status_of(&row.plan_status),
+        stage: c.stage,
+        health: c.health,
+        turn: c.turn,
+        delivery_date: c.delivery_date,
+        studio_note: note_view(note),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ListQuery {
+    include_archived: Option<bool>,
 }
 
 #[utoipa::path(
     get, path = "/api/projects", tag = "projects",
     security(("session" = [])),
+    params(("include_archived" = Option<bool>, Query, description = "Studio users only: also list archived projects")),
     responses((status = 200, body = ProjectListDoc, description = "Studio users get the studio shape, client users the client shape"), (status = 401, description = "signed_out"))
 )]
-async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
+async fn list(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Query(q): Query<ListQuery>,
+) -> Result<Response, ApiError> {
+    let today = today_ist(state.clock.now());
     // RLS filters inside with_user; `can` is checked again per row (belt and braces).
-    let visible = |id: Uuid| can(&p, Cap::ProjectView, Some(ProjectId(id)));
+    let visible = |id: Uuid| domain::can::can(&p, Cap::ProjectView, Some(ProjectId(id)));
     match p.side {
         Side::Studio => {
-            let rows = with_user(&state.db, p.user_id, db::projects::list_studio).await?;
+            let include = q.include_archived.unwrap_or(false);
+            let (rows, facts, notes) = with_user(&state.db, p.user_id, async |c| {
+                let rows = db::projects::list_studio_filtered(c, include).await?;
+                let facts = db::projects::facts_all(c).await?;
+                let notes = db::notes::current_all(c).await?;
+                Ok::<_, ApiError>((rows, facts, notes))
+            })
+            .await?;
+            let blank = empty_facts();
             let out: Vec<ProjectSummaryStudio> = rows
                 .into_iter()
                 .filter(|r| visible(r.id))
-                .map(Into::into)
+                .map(|r| {
+                    let id = r.id;
+                    studio_view(r, facts.get(&id).unwrap_or(&blank), notes.get(&id), today)
+                })
                 .collect();
             Ok(Json(out).into_response())
         }
         Side::Client => {
-            let rows = with_user(&state.db, p.user_id, db::projects::list_client).await?;
+            let (rows, facts, notes) = with_user(&state.db, p.user_id, async |c| {
+                let rows = db::projects::list_client(c).await?;
+                let facts = db::projects::facts_all(c).await?;
+                let notes = db::notes::current_all(c).await?;
+                Ok::<_, ApiError>((rows, facts, notes))
+            })
+            .await?;
+            let blank = empty_facts();
             let out: Vec<ProjectSummaryClient> = rows
                 .into_iter()
                 .filter(|r| visible(r.id))
-                .map(Into::into)
+                .map(|r| {
+                    let id = r.id;
+                    client_view(r, facts.get(&id).unwrap_or(&blank), notes.get(&id), today)
+                })
                 .collect();
             Ok(Json(out).into_response())
         }
@@ -109,22 +253,337 @@ async fn detail(
     Path(raw): Path<String>,
 ) -> Result<Response, ApiError> {
     let id = parse_project_id(&raw)?;
+    let today = today_ist(state.clock.now());
     match p.side {
         Side::Studio => {
             let row = load_in_project(&state, &p, id, Cap::ProjectView, async |c| {
                 db::projects::get_studio(c, id).await
             })
             .await?;
-            Ok(Json(ProjectSummaryStudio::from(row)).into_response())
+            let (facts, note) = with_user(&state.db, p.user_id, async |c| {
+                let facts = db::projects::facts(c, id).await?.unwrap_or_else(empty_facts);
+                let note = db::notes::current(c, id).await?;
+                Ok::<_, ApiError>((facts, note))
+            })
+            .await?;
+            Ok(Json(studio_view(row, &facts, note.as_ref(), today)).into_response())
         }
         Side::Client => {
             let row = load_in_project(&state, &p, id, Cap::ProjectView, async |c| {
                 db::projects::get_client(c, id).await
             })
             .await?;
-            Ok(Json(ProjectSummaryClient::from(row)).into_response())
+            let (facts, note) = with_user(&state.db, p.user_id, async |c| {
+                let facts = db::projects::facts(c, id).await?.unwrap_or_else(empty_facts);
+                let note = db::notes::current(c, id).await?;
+                Ok::<_, ApiError>((facts, note))
+            })
+            .await?;
+            Ok(Json(client_view(row, &facts, note.as_ref(), today)).into_response())
         }
     }
+}
+
+/// The numbers above the projects list.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Counters {
+    pub waiting_on_client: u32,
+    pub at_risk: u32,
+    pub late: u32,
+    pub due_this_week: u32,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/counters", tag = "projects",
+    security(("session" = [])),
+    responses((status = 200, body = Counters), (status = 404))
+)]
+async fn counters(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<Counters>, ApiError> {
+    if p.side != Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let today = today_ist(state.clock.now());
+    let (rows, facts) = with_user(&state.db, p.user_id, async |c| {
+        let rows = db::projects::list_studio(c).await?;
+        let facts = db::projects::facts_all(c).await?;
+        Ok::<_, ApiError>((rows, facts))
+    })
+    .await?;
+    let monday = today - chrono::Days::new(u64::from(today.weekday().num_days_from_monday()));
+    let sunday = monday + chrono::Days::new(6);
+    let mut out = Counters {
+        waiting_on_client: 0,
+        at_risk: 0,
+        late: 0,
+        due_this_week: 0,
+    };
+    for row in rows {
+        if !domain::can::can(&p, Cap::ProjectView, Some(ProjectId(row.id))) {
+            continue;
+        }
+        let Some(f) = facts.get(&row.id) else { continue };
+        let c = compute(f, today);
+        if c.stage == Stage::Delivered {
+            continue;
+        }
+        if c.turn == Turn::Client {
+            out.waiting_on_client += 1;
+        }
+        match c.health {
+            Health::AtRisk => out.at_risk += 1,
+            Health::Late => out.late += 1,
+            Health::OnTrack => {}
+        }
+        if c.delivery_date.is_some_and(|d| d >= monday && d <= sunday) {
+            out.due_this_week += 1;
+        }
+    }
+    Ok(Json(out))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateProject {
+    pub company_id: Uuid,
+    pub code: String,
+    pub name: String,
+    pub job_type: Option<String>,
+    /// Default 3.
+    pub round_limit: Option<i32>,
+    /// `any_member` (default) or `client_lead_only`.
+    pub feedback_send_mode: Option<String>,
+    /// Start from a saved milestone list.
+    pub template_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CreatedProject {
+    pub id: Uuid,
+}
+
+fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
+    let t = text.trim();
+    if t.is_empty() || t.chars().count() > max {
+        return Err(ApiError::Unprocessable(code));
+    }
+    Ok(t.to_string())
+}
+
+fn send_mode(text: &str) -> Result<&'static str, ApiError> {
+    match text {
+        "any_member" => Ok("any_member"),
+        "client_lead_only" => Ok("client_lead_only"),
+        _ => Err(ApiError::Unprocessable("invalid_send_mode")),
+    }
+}
+
+fn round_limit(n: i32) -> Result<i32, ApiError> {
+    if (0..=ROUND_LIMIT_MAX).contains(&n) {
+        Ok(n)
+    } else {
+        Err(ApiError::Unprocessable("invalid_round_limit"))
+    }
+}
+
+fn job_type(text: &str) -> Result<Option<String>, ApiError> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if t.chars().count() > JOB_TYPE_MAX_CHARS {
+        return Err(ApiError::Unprocessable("invalid_job_type"));
+    }
+    Ok(Some(t.to_string()))
+}
+
+#[utoipa::path(
+    post, path = "/api/projects", tag = "projects",
+    security(("session" = [])),
+    request_body = CreateProject,
+    responses((status = 201, body = CreatedProject), (status = 404), (status = 409), (status = 422))
+)]
+async fn create(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    body: Result<Json<CreateProject>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require(&p, Cap::ProjectCreate)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let code = clean(&body.code, CODE_MAX_CHARS, "invalid_code")?;
+    let name = clean(&body.name, NAME_MAX_CHARS, "invalid_name")?;
+    let job = body.job_type.as_deref().map(job_type).transpose()?.flatten();
+    let rounds = round_limit(body.round_limit.unwrap_or(3))?;
+    let mode = send_mode(body.feedback_send_mode.as_deref().unwrap_or("any_member"))?;
+    let now = state.clock.now();
+    let id = ProjectId::new();
+    with_user(&state.db, p.user_id, async |c| {
+        let companies = db::companies::list(c).await?;
+        if !companies.iter().any(|co| co.id == body.company_id) {
+            return Err(ApiError::Unprocessable("unknown_company"));
+        }
+        let template = match body.template_id {
+            None => None,
+            Some(t) => Some(
+                db::templates::get(c, TemplateId(t))
+                    .await?
+                    .ok_or(ApiError::Unprocessable("unknown_template"))?,
+            ),
+        };
+        let new = NewProject {
+            id,
+            company: ClientCompanyId(body.company_id),
+            code: &code,
+            name: &name,
+            job_type: job.as_deref(),
+            round_limit: rounds,
+            feedback_send_mode: mode,
+            now,
+        };
+        if !db::projects::insert(c, &new).await? {
+            return Err(ApiError::Conflict("code_taken"));
+        }
+        if let Some(t) = &template {
+            db::templates::apply_to_project(c, t.id, id, today_ist(now)).await?;
+        }
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "project.created",
+                target_type: "project",
+                target_id: Some(id.as_uuid()),
+                data: json!({ "code": code, "template": body.template_id }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(CreatedProject { id: id.as_uuid() })).into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateProject {
+    pub name: Option<String>,
+    /// An empty string clears the job type.
+    pub job_type: Option<String>,
+    pub round_limit: Option<i32>,
+    pub feedback_send_mode: Option<String>,
+}
+
+#[utoipa::path(
+    patch, path = "/api/projects/{id}", tag = "projects",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = UpdateProject,
+    responses((status = 204), (status = 404), (status = 422))
+)]
+async fn update(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<UpdateProject>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id = parse_project_id(&raw)?;
+    require_in(&p, Cap::ProjectEdit, id)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let name = body.name.as_deref().map(|n| clean(n, NAME_MAX_CHARS, "invalid_name")).transpose()?;
+    let job = body.job_type.as_deref().map(job_type).transpose()?;
+    let rounds = body.round_limit.map(round_limit).transpose()?;
+    let mode = body.feedback_send_mode.as_deref().map(send_mode).transpose()?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let patch = ProjectPatch {
+            name: name.as_deref(),
+            job_type: job.as_ref().map(|j| j.as_deref()),
+            round_limit: rounds,
+            feedback_send_mode: mode,
+        };
+        if !db::projects::update(c, id, &patch, now).await? {
+            return Err(ApiError::NotFound);
+        }
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "project.updated",
+                target_type: "project",
+                target_id: Some(id.as_uuid()),
+                data: json!({ "round_limit": rounds, "feedback_send_mode": mode, "renamed": name.is_some() }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn set_archived(
+    state: &AppState,
+    p: &Principal,
+    raw: &str,
+    archived: bool,
+) -> Result<Response, ApiError> {
+    let id: ProjectId = parse_id(raw)?;
+    require_in(p, Cap::ProjectArchive, id)?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        if !db::projects::set_archived(c, id, archived, now).await? {
+            return Err(ApiError::NotFound);
+        }
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: if archived { "project.archived" } else { "project.unarchived" },
+                target_type: "project",
+                target_id: Some(id.as_uuid()),
+                data: json!({}),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/archive", tag = "projects",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 204), (status = 404))
+)]
+async fn archive(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    set_archived(&state, &p, &raw, true).await
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/unarchive", tag = "projects",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 204), (status = 404))
+)]
+async fn unarchive(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    set_archived(&state, &p, &raw, false).await
 }
 
 /// Documentation-only: the list is the studio shape for studio users, the client shape for
@@ -149,10 +608,15 @@ enum ProjectDetailDoc {
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, detail),
+    paths(list, detail, counters, create, update, archive, unarchive),
     components(schemas(
         ProjectSummaryStudio,
         ProjectSummaryClient,
+        NoteView,
+        Counters,
+        CreateProject,
+        CreatedProject,
+        UpdateProject,
         ProjectListDoc,
         ProjectDetailDoc
     ))

@@ -26,6 +26,23 @@ pub async fn post(
     Ok(())
 }
 
+/// The current note of every project the caller can see, keyed by project id.
+pub async fn current_all(
+    conn: &mut PgConnection,
+) -> Result<std::collections::HashMap<uuid::Uuid, (String, DateTime<Utc>)>, sqlx::Error> {
+    let rows: Vec<(uuid::Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+        "select distinct on (project_id) project_id, body, posted_at from app.studio_notes \
+         order by project_id, posted_at desc, id desc",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter(|(_, body, _)| !body.is_empty())
+        .map(|(project, body, at)| (project, (body, at)))
+        .collect())
+}
+
 /// The current note and when it was posted, if there is one.
 pub async fn current(
     conn: &mut PgConnection,

@@ -161,7 +161,11 @@ async fn preview_sees_exactly_target_projects(pool: PgPool) {
     assert_eq!(items[0]["id"], json!(w.p1.to_string()));
     let mut keys: Vec<_> = items[0].as_object().unwrap().keys().cloned().collect();
     keys.sort();
-    assert_eq!(keys, ["id", "name"], "the client's shape, not the studio's");
+    assert!(
+        !keys.iter().any(|k| ["code", "client_company_name", "job_type"].contains(&k.as_str())),
+        "the client's shape, not the studio's: {keys:?}"
+    );
+    assert!(keys.contains(&"stage".to_string()) && keys.contains(&"name".to_string()));
 
     // The Admin's own session is untouched and still sees both.
     let res = w

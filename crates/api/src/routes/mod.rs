@@ -1,9 +1,12 @@
 pub mod admin_roles;
 pub mod admin_users;
 pub mod auth;
+pub mod calendar;
+pub mod companies;
 pub mod google;
 pub mod health;
 pub mod invitations;
 pub mod me;
 pub mod preview;
 pub mod projects;
+pub mod templates;

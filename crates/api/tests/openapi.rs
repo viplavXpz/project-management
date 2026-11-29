@@ -64,10 +64,40 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
         k.sort();
         k
     };
-    assert_eq!(keys("ProjectSummaryClient"), ["id", "name"]);
+    assert_eq!(
+        keys("ProjectSummaryClient"),
+        [
+            "delivery_date",
+            "health",
+            "id",
+            "name",
+            "plan_status",
+            "round_limit",
+            "rounds_used",
+            "stage",
+            "studio_note",
+            "turn"
+        ]
+    );
     assert_eq!(
         keys("ProjectSummaryStudio"),
-        ["client_company_name", "code", "id", "name"]
+        [
+            "archived",
+            "client_company_name",
+            "code",
+            "delivery_date",
+            "feedback_send_mode",
+            "health",
+            "id",
+            "job_type",
+            "name",
+            "plan_status",
+            "round_limit",
+            "rounds_used",
+            "stage",
+            "studio_note",
+            "turn"
+        ]
     );
     assert!(schemas["MeResponse"]["properties"]["studio_caps"].is_object());
 }

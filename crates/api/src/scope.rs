@@ -18,6 +18,37 @@ pub fn parse_project_id(raw: &str) -> Result<ProjectId, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
+/// The studio-global gate: the capability must hold with no project, otherwise the uniform
+/// `NotFound` (checked before the body or the path are looked at).
+pub fn require(principal: &Principal, cap: Cap) -> Result<(), ApiError> {
+    if can(principal, cap, None) {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// The project-scoped gate, same uniform `NotFound`.
+pub fn require_in(principal: &Principal, cap: Cap, project: ProjectId) -> Result<(), ApiError> {
+    if can(principal, cap, Some(project)) {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// Parse any path id; anything that is not a UUID is `NotFound`, like an unknown id.
+pub fn parse_id<T: From<uuid::Uuid>>(raw: &str) -> Result<T, ApiError> {
+    raw.parse::<uuid::Uuid>()
+        .map(T::from)
+        .map_err(|_| ApiError::NotFound)
+}
+
+/// An instant as RFC 3339 UTC, the way the API returns every instant.
+pub fn instant(t: chrono::DateTime<chrono::Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
 /// Load one project-scoped resource for `principal`.
 ///
 /// 1. `can(principal, cap, Some(project))` must hold, otherwise `NotFound` (no query runs).
