@@ -76,7 +76,14 @@ pub async fn attempt<'e>(
     Ok(())
 }
 
-/// Of `ids`, the invitations whose most recent delivery failed (visible ones only).
+/// How long a delivery may stay `queued` before it counts as failed. The retries of one send
+/// take at most a few minutes (two waits of at most 60 s and 240 s, plus the provider
+/// timeouts); a row still queued after this was left behind by a process that stopped between
+/// two attempts, and nothing will ever retry it (review O3-3).
+pub const STALE_QUEUED_MINUTES: i32 = 15;
+
+/// Of `ids`, the invitations whose most recent delivery failed, or is stuck in the queue
+/// (visible ones only).
 pub async fn failed_invitations<'e>(
     ex: impl PgExecutor<'e>,
     ids: &[InvitationId],
@@ -85,18 +92,21 @@ pub async fn failed_invitations<'e>(
         return Ok(HashSet::new());
     }
     let ids: Vec<Uuid> = ids.iter().map(|i| i.as_uuid()).collect();
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "select distinct on (d.invitation_id) d.invitation_id, d.status
+    let rows: Vec<(Uuid, bool)> = sqlx::query_as(
+        "select distinct on (d.invitation_id) d.invitation_id,
+                d.status = 'failed'
+                or (d.status = 'queued' and d.updated_at < now() - make_interval(mins => $2))
          from app.message_deliveries d
          where d.invitation_id = any($1)
          order by d.invitation_id, d.id desc",
     )
     .bind(&ids)
+    .bind(STALE_QUEUED_MINUTES)
     .fetch_all(ex)
     .await?;
     Ok(rows
         .into_iter()
-        .filter(|(_, s)| s == "failed")
+        .filter(|(_, failed)| *failed)
         .map(|(id, _)| InvitationId(id))
         .collect())
 }

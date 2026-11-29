@@ -93,13 +93,14 @@ pub struct Config {
     pub allow_fake_providers: bool,
     /// Size of the runtime `xp_app` connection pool (`DB_POOL_SIZE`, 1..=100, default 10).
     pub db_pool_size: u32,
-    /// Whole-request time limit (`REQUEST_TIMEOUT_SECS`, 1..=300, default 30).
+    /// Whole-request time limit (`REQUEST_TIMEOUT_SECS`, 1..=300, default 30). On a public
+    /// origin it and `SHUTDOWN_GRACE_SECS` together are at most [`STOP_BUDGET_SECS`].
     pub request_timeout_secs: u64,
     /// After the last request on shutdown, how long background sends may still run
     /// (`SHUTDOWN_GRACE_SECS`, 0..=120, default 10).
     pub shutdown_grace_secs: u64,
-    /// First retry delay of a failed message delivery; doubled per attempt
-    /// (`DELIVERY_RETRY_BASE_MS`, default 2000).
+    /// First retry delay of a failed message delivery; the second retry waits four times as
+    /// long (`DELIVERY_RETRY_BASE_MS`, default 2000).
     pub delivery_retry_base_ms: u64,
 }
 
@@ -232,6 +233,10 @@ fn bare_origin(raw: &str) -> Result<(String, bool, String), ConfigError> {
     Ok((origin, https, host))
 }
 
+/// Seconds of the api container's 50 s `stop_grace_period` that requests in flight and
+/// background sends may use together (the rest is margin for the process to exit).
+pub const STOP_BUDGET_SECS: u64 = 45;
+
 fn is_local_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
@@ -357,7 +362,39 @@ impl Config {
                 ));
             }
         }
+        // On a stop, requests in flight may run REQUEST_TIMEOUT_SECS and background sends
+        // SHUTDOWN_GRACE_SECS more: together they must end before Docker kills the container
+        // (review O3-10). Local runs are not in that container.
+        if https
+            && !is_local_host(&host)
+            && config.request_timeout_secs + config.shutdown_grace_secs > STOP_BUDGET_SECS
+        {
+            return Err(ConfigError::Invalid(
+                "REQUEST_TIMEOUT_SECS",
+                format!(
+                    "REQUEST_TIMEOUT_SECS + SHUTDOWN_GRACE_SECS is {} s, more than the {STOP_BUDGET_SECS} s \
+                     that fit in the api container's stop_grace_period (50 s, deploy/docker-compose.yml)",
+                    config.request_timeout_secs + config.shutdown_grace_secs
+                ),
+            ));
+        }
         Ok(config)
+    }
+
+    /// Whether the app runs on a public origin (https, not a local host name).
+    pub fn public_origin(&self) -> bool {
+        bare_origin(&self.app_origin).is_ok_and(|(_, https, host)| https && !is_local_host(&host))
+    }
+
+    /// Whether messages on `channel` (`email` / `whatsapp`) go to a stand-in provider on a
+    /// public origin (`ALLOW_FAKE_PROVIDERS=1`): nobody receives them, so their deliveries are
+    /// recorded as failed (`stand_in_provider`) and staff see "Delivery failed" (review O3-2).
+    pub fn delivers_nothing(&self, channel: &str) -> bool {
+        let stand_in = match channel {
+            "email" => self.email_provider == EmailProvider::Capture,
+            _ => self.whatsapp_provider == WhatsAppProvider::Fake,
+        };
+        stand_in && self.public_origin()
     }
 
     /// Google sign-in needs the client id and secret and the Workspace domain.
@@ -628,6 +665,49 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn request_timeout_and_grace_fit_the_containers_stop_period_on_a_public_origin() {
+        // deploy/docker-compose.yml gives the api container 50 s to stop (review O3-10).
+        let ok = Config::from_lookup(lookup(&[
+            ("REQUEST_TIMEOUT_SECS", "35"),
+            ("SHUTDOWN_GRACE_SECS", "10"),
+        ]));
+        assert!(ok.is_ok());
+        let r = Config::from_lookup(lookup(&[
+            ("REQUEST_TIMEOUT_SECS", "40"),
+            ("SHUTDOWN_GRACE_SECS", "10"),
+        ]));
+        assert!(
+            matches!(r, Err(ConfigError::Invalid("REQUEST_TIMEOUT_SECS", _))),
+            "{r:?}"
+        );
+        // Local runs (the browser tests use 120 s) are not bound by the container.
+        assert!(
+            Config::from_lookup(lookup(&[
+                ("APP_ORIGIN", "http://localhost:5173"),
+                ("REQUEST_TIMEOUT_SECS", "120"),
+            ]))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn stand_in_providers_deliver_nothing_on_a_public_origin() {
+        let c = Config::from_lookup(lookup(&[("ALLOW_FAKE_PROVIDERS", "1")])).unwrap();
+        assert_eq!(c.email_provider, EmailProvider::Capture);
+        assert!(c.delivers_nothing("email") && c.delivers_nothing("whatsapp"));
+        let local = Config::test_default();
+        assert!(!local.delivers_nothing("email") && !local.delivers_nothing("whatsapp"));
+        let real = Config::from_lookup(lookup(&[
+            ("EMAIL_PROVIDER", "ses"),
+            ("SES_REGION", "ap-south-1"),
+            ("SES_FROM", "codes@xperie.nz"),
+            ("ALLOW_FAKE_PROVIDERS", "1"),
+        ]))
+        .unwrap();
+        assert!(!real.delivers_nothing("email") && real.delivers_nothing("whatsapp"));
     }
 
     #[test]
