@@ -35,7 +35,9 @@ export default defineConfig({
 				EMAIL_PROVIDER: 'capture',
 				WHATSAPP_PROVIDER: 'fake',
 				BIND_ADDR: '127.0.0.1:8080',
-				RUST_LOG: 'warn'
+				RUST_LOG: 'warn',
+				// The shared dev Postgres can be slow while other test runs create databases.
+				REQUEST_TIMEOUT_SECS: '120'
 			}
 		},
 		{
