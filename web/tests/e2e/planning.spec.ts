@@ -143,7 +143,12 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	const review = page.getByRole('article', { name: 'Layout review' });
 	await review.getByLabel('Arjun').check();
 	await review.getByRole('button', { name: 'Save people' }).click();
-	await expect(page.getByRole('article', { name: 'Layout review' })).toContainText('Assigned to');
+	// The "Assigned to" legend is always there: check the assignment itself, after a fresh load.
+	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Arjun')).toBeChecked();
+	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Arjun')).not.toBeChecked();
 
 	await page.getByRole('button', { name: 'Send plan to client' }).click();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
@@ -209,10 +214,14 @@ test('the studio note saves and clears', async ({ page }) => {
 	const field = page.getByLabel('One line the client sees on their project page');
 	await field.fill('Render queue is busy this week');
 	await page.getByRole('button', { name: 'Save note' }).click();
+	// Reload only once the save has answered (a reload before that would cancel it).
+	await expect(page.getByTestId('toast').filter({ hasText: 'Note saved' })).toBeVisible();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(field).toHaveValue('Render queue is busy this week');
 	await page.getByRole('button', { name: 'Clear' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Note cleared' })).toBeVisible();
+	await expect(field).toHaveValue('');
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(field).toHaveValue('');
@@ -500,7 +509,7 @@ test('a lead edits project details, archives the project and brings it back', as
 	const details = page.getByRole('region', { name: 'Project details' });
 	await details.getByRole('button', { name: 'Edit details' }).click();
 	await details.getByLabel('Project name').fill('Alpha renamed');
-	await details.getByLabel('Review cycles included').fill('5');
+	await details.getByLabel('Review rounds included').fill('5');
 	await details.getByRole('button', { name: 'Save details' }).click();
 	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
 	await expect(page.getByText('Review rounds 0 of 5')).toBeVisible();

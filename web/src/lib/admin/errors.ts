@@ -57,7 +57,7 @@ const MESSAGES: Record<string, string> = {
 		"Some of this milestone's tasks fall outside those dates. Move or shorten the tasks first.",
 	milestone_done: "This milestone is already done. Reopen it before splitting it into tasks.",
 	invalid_date: 'Enter a date between the years 2000 and 2100.',
-	bad_order: 'The milestone list changed. Reload and try again.',
+	bad_order: 'The milestone list changed meanwhile. It now shows the latest list: try again.',
 	request_pending: 'A request for this milestone is already waiting for the client.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",
 	same_date: "That's the date already agreed.",
