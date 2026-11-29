@@ -1,23 +1,25 @@
 # Xperienz studio portal
 
 Where clients review CGI work, the studio plans who does what, and everyone sees how far a
-project is. This repository holds **Plan 1: the foundation** — sign-in, people, roles and
-permissions, the admin screens and the deployment — on which the review, planning and progress
-features are built.
+project is. This repository holds **Plan 1** (the foundation: sign-in, people, roles and
+permissions, the admin screens and the deployment) and **Plan 2** (projects, milestones, tasks,
+sending a plan to the client, agreed dates that only move with the client's approval, and
+computed stage and health). The review, schedule and notification features come next.
 
 - Design: [`docs/superpowers/specs/2026-11-28-xperienz-studio-portal-design.md`](docs/superpowers/specs/2026-11-28-xperienz-studio-portal-design.md)
 - Plan 1: [`docs/superpowers/plans/2026-11-28-plan-01-foundation.md`](docs/superpowers/plans/2026-11-28-plan-01-foundation.md)
+- Plan 2: [`docs/superpowers/plans/2026-11-29-plan-02-projects-and-plans.md`](docs/superpowers/plans/2026-11-29-plan-02-projects-and-plans.md) and its [build record](docs/superpowers/plans/2026-11-29-plan-02-record.md)
 - Stack research: [`docs/research/tech-stack.md`](docs/research/tech-stack.md)
 
 ## What is in it
 
 | Part | Where | What |
 |---|---|---|
-| API | `crates/api` | Rust + Axum. Sign-in, sessions, invitations, roles, preview-as, OpenAPI contract |
-| Permissions | `crates/domain` | The capability catalogue and the single `can()` every request goes through |
+| API | `crates/api` | Rust + Axum. Sign-in, sessions, invitations, roles, preview-as, projects, plans and date changes, OpenAPI contract |
+| Permissions and planning rules | `crates/domain` | The capability catalogue, the single `can()` every request goes through, and the pure planning rules (health, stage, what an edit does to a plan) |
 | Database | `crates/db` | PostgreSQL schema, forced row-level security, the only place that touches data |
 | Providers | `crates/providers` | Email (Amazon SES) and WhatsApp (Meta Cloud API), each behind a trait with a fake |
-| Web | `web` | SvelteKit (server-rendered): sign-in, signed-in shell, admin people and roles |
+| Web | `web` | SvelteKit (server-rendered): sign-in, projects home (list and board), the plan editor, the client's project page, admin people, roles, clients and calendar |
 | Deploy | `deploy` | Dockerfiles, Compose, Caddy (TLS), database role setup |
 
 How access works, in one paragraph: every request carries a server-side session; the API loads the
