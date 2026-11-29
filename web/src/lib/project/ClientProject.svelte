@@ -60,7 +60,7 @@
 			toast(done);
 			await invalidateAll();
 		} else {
-			message = await errorText(res);
+			message = await errorText(res, DECIDE_MESSAGES);
 			await invalidateAll();
 		}
 	}
@@ -79,37 +79,90 @@
 		);
 	}
 
-	async function decide(change: DateChange, approve: boolean) {
-		const ok = await confirmAction(
-			approve
+	/** The dialog for approving or declining one request, worded for what it asks. */
+	function decision(c: DateChange, approve: boolean) {
+		const name = c.milestone_name;
+		if (c.kind === 'remove') {
+			return approve
 				? {
-						title: 'Approve the new date?',
-						body: `${change.milestone_name} moves from ${formatDay(change.from_date)} to ${formatDay(change.to_date)}. This becomes the agreed date.`,
-						confirmLabel: 'Approve new date'
+						title: `Approve removing “${name}”?`,
+						body: `${name} (agreed for ${formatDay(c.from_date)}) comes off the plan. The studio then sends you the updated plan to confirm.`,
+						confirmLabel: 'Approve removal'
 					}
 				: {
-						title: 'Decline the new date?',
-						body: `${change.milestone_name} stays on ${formatDay(change.from_date)}. The studio will be in touch.`,
+						title: `Keep “${name}”?`,
+						body: `${name} stays in the plan on ${formatDay(c.from_date)}. The studio will be in touch.`,
 						confirmLabel: 'Decline',
 						danger: true
+					};
+		}
+		if (c.kind === 'make_internal') {
+			return approve
+				? {
+						title: `Approve making “${name}” internal?`,
+						body: `${name} becomes studio work: it no longer has a date agreed with you (it was ${formatDay(c.from_date)}). The studio then sends you the updated plan to confirm.`,
+						confirmLabel: 'Approve change'
 					}
-		);
+				: {
+						title: `Keep “${name}” as agreed?`,
+						body: `${name} stays on ${formatDay(c.from_date)}. The studio will be in touch.`,
+						confirmLabel: 'Decline',
+						danger: true
+					};
+		}
+		return approve
+			? {
+					title: 'Approve the new date?',
+					body: `${name} moves from ${formatDay(c.from_date)} to ${formatDay(c.to_date)}. This becomes the agreed date.`,
+					confirmLabel: 'Approve new date'
+				}
+			: {
+					title: 'Decline the new date?',
+					body: `${name} stays on ${formatDay(c.from_date)}. The studio will be in touch.`,
+					confirmLabel: 'Decline',
+					danger: true
+				};
+	}
+
+	const DECIDE_MESSAGES: Record<string, string> = {
+		plan_sent: 'Please confirm the plan first; then you can decide this request.',
+		dates_out_of_order:
+			'The plan changed since this was asked: the new date would now be out of order with the other dates. Decline it, or ask the studio.'
+	};
+
+	async function decide(change: DateChange, approve: boolean) {
+		const ok = await confirmAction(decision(change, approve));
 		if (!ok) return;
 		working = change.id;
+		const done =
+			change.kind === 'move'
+				? approve
+					? 'Thank you. The new date is agreed.'
+					: 'Thank you. The original date stays.'
+				: approve
+					? 'Thank you. The change is approved.'
+					: `Thank you. ${change.milestone_name} stays as agreed.`;
 		await act(
 			() =>
 				sendJson(fetch, 'POST', `/api/date-changes/${change.id}/decide`, {
 					approve,
 					note: notes[change.id]?.trim() || undefined
 				}),
-			approve ? 'Thank you. The new date is agreed.' : 'Thank you. The original date stays.'
+			done
 		);
 	}
 
-	const STATUS_WORD: Record<string, string> = {
-		approved: 'New date agreed',
-		declined: 'Kept the original date',
-	};
+	function heading(c: DateChange): string {
+		if (c.kind === 'remove') return `The studio asks to remove ${c.milestone_name}`;
+		if (c.kind === 'make_internal') return `The studio asks to make ${c.milestone_name} internal`;
+		return 'The studio asks to move a date';
+	}
+
+	function outcome(c: DateChange): string {
+		if (c.kind === 'remove') return c.status === 'approved' ? 'Removal approved' : 'Kept in the plan';
+		if (c.kind === 'make_internal') return c.status === 'approved' ? 'Made internal' : 'Kept as agreed';
+		return c.status === 'approved' ? 'New date agreed' : 'Kept the original date';
+	}
 </script>
 
 <p><a class="back" href="/">← All projects</a></p>
@@ -152,17 +205,29 @@
 
 	{#each pending as c (c.id)}
 		<div class="item" data-testid="action-date-change">
-			<h3>The studio asks to move a date</h3>
-			<p>
-				<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → <strong>{formatDay(c.to_date)}</strong>
-			</p>
+			<h3>{heading(c)}</h3>
+			{#if c.kind === 'move'}
+				<p>
+					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → <strong>{formatDay(c.to_date)}</strong>
+				</p>
+			{:else}
+				<p>
+					<strong>{c.milestone_name}</strong> is agreed for {formatDay(c.from_date)}.
+					{c.kind === 'remove'
+						? 'If you approve, it comes off the plan.'
+						: 'If you approve, it becomes studio work without a date agreed with you.'}
+					Nothing changes unless you approve.
+				</p>
+			{/if}
 			<p class="muted">“{c.reason}”</p>
 			{#if canDecide}
 				<label>Add a note (optional)
 					<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
 				</label>
 				<div class="buttons">
-					<button type="button" class="btn big" disabled={!ready || busy} onclick={() => decide(c, true)}>Approve new date</button>
+					<button type="button" class="btn big" disabled={!ready || busy} onclick={() => decide(c, true)}>
+						{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
+					</button>
 					<button type="button" class="btn big secondary" disabled={!ready || busy} onclick={() => decide(c, false)}>Decline</button>
 				</div>
 			{:else}
@@ -209,8 +274,13 @@
 		<ul class="plain">
 			{#each decided as c (c.id)}
 				<li>
-					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
-					<span class="muted">· {STATUS_WORD[c.status]}{c.decided_at ? ` on ${formatInstant(c.decided_at)}` : ''}</span>
+					<strong>{c.milestone_name}</strong>:
+					{c.kind === 'move'
+						? `${formatDay(c.from_date)} → ${formatDay(c.to_date)}`
+						: c.kind === 'remove'
+							? `remove (agreed for ${formatDay(c.from_date)})`
+							: `make internal (agreed for ${formatDay(c.from_date)})`}
+					<span class="muted">· {outcome(c)}{c.decided_at ? ` on ${formatInstant(c.decided_at)}` : ''}</span>
 				</li>
 			{/each}
 		</ul>

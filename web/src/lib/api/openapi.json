@@ -270,6 +270,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "preview_target_stronger"
           }
         },
         "security": [
@@ -2666,6 +2669,15 @@
           }
         }
       },
+      "ChangeKind": {
+        "type": "string",
+        "description": "What a change request asks the client to approve: a new agreed date, removing an agreed\nmilestone, or making it internal (which drops its agreed date).",
+        "enum": [
+          "move",
+          "remove",
+          "make_internal"
+        ]
+      },
       "ChannelIn": {
         "type": "string",
         "enum": [
@@ -2880,10 +2892,20 @@
         "type": "object",
         "required": [
           "milestone_id",
-          "to_date",
           "reason"
         ],
         "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeKind",
+                "description": "`move` (the default) asks for a new agreed date; `remove` and `make_internal` ask to\nremove the agreed milestone or make it internal."
+              }
+            ]
+          },
           "milestone_id": {
             "type": "string",
             "format": "uuid"
@@ -2892,8 +2914,12 @@
             "type": "string"
           },
           "to_date": {
-            "type": "string",
-            "format": "date"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required for a move; must be absent otherwise."
           }
         }
       },
@@ -3030,10 +3056,9 @@
         "type": "object",
         "required": [
           "id",
-          "milestone_id",
+          "kind",
           "milestone_name",
           "from_date",
-          "to_date",
           "reason",
           "status",
           "requested_at"
@@ -3064,15 +3089,24 @@
           },
           "from_date": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "The agreed date when the request was made."
           },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "`move`, `remove` or `make_internal`."
+          },
           "milestone_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent once the milestone is gone (an approved removal); the name stays."
           },
           "milestone_name": {
             "type": "string"
@@ -3099,8 +3133,12 @@
             "description": "`pending`, `approved`, `declined` or `withdrawn`."
           },
           "to_date": {
-            "type": "string",
-            "format": "date"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The date asked for (moves only)."
           }
         }
       },

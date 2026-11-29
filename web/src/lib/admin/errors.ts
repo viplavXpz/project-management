@@ -41,14 +41,17 @@ const MESSAGES: Record<string, string> = {
 	already_confirmed: 'The client has already confirmed this plan.',
 	plan_changed: 'The plan changed after it was sent. Ask the studio to send it again.',
 	not_sent: 'No plan is waiting for confirmation.',
-	date_locked: 'This date is agreed with the client. Ask them to move it with a date-change request.',
+	date_locked:
+		'This date is agreed with the client. Moving it, removing the milestone or making it internal needs their approval: send them a request.',
+	plan_sent:
+		'The plan is with the client for confirmation. Wait until they confirm it (or change the plan) before asking for or approving a change.',
 	beyond_agreed_date: 'That is later than the date agreed with the client. Ask them to move it first.',
 	bad_dates: 'The start date must not be after the end date.',
 	task_outside_milestone: "A task's dates must sit inside its milestone's dates.",
 	invalid_assignee: 'Choose active studio team members only.',
 	has_tasks: "This milestone is split into tasks: it's done when its tasks are.",
 	bad_order: 'The milestone list changed. Reload and try again.',
-	request_pending: 'A date-change request for this milestone is already waiting for the client.',
+	request_pending: 'A request for this milestone is already waiting for the client.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",
 	same_date: "That's the date already agreed.",
 	earlier_than_planned_end:

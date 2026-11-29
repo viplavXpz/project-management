@@ -14,6 +14,7 @@
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ProjectSettings from './ProjectSettings.svelte';
 	import type {
+		ChangeKind,
 		DateChange,
 		DelayFlag,
 		PeopleStudio,
@@ -152,27 +153,55 @@
 		orderMessage = await run(() => sendJson(fetch, 'POST', `${api}/milestones/reorder`, { ids }), 'Order saved.');
 	}
 
-	// ---- date changes
+	// ---- change requests (move an agreed date, or remove / make internal an agreed milestone)
 	const agreed = $derived(milestones.filter((m) => m.agreed_date));
+	let changeKind = $state<ChangeKind>('move');
 	let changeMilestone = $state('');
 	let changeTo = $state('');
 	let changeReason = $state('');
 	let changeMessage = $state('');
 	let changeForm: HTMLElement | undefined = $state();
-	function askToMove(milestoneId: string) {
+	// The final delivery can only be moved, never removed or made internal.
+	const changeChoices = $derived(changeKind === 'move' ? agreed : agreed.filter((m) => m.kind !== 'delivery'));
+	const pendingFor = (milestoneId: string) =>
+		dateChanges.find((c) => c.status === 'pending' && c.milestone_id === milestoneId);
+	const CHANGE_MESSAGES: Record<string, string> = {
+		dates_out_of_order:
+			'That date would put this milestone after a later client milestone (or before an earlier one). Pick a date that keeps them in order.'
+	};
+	function askToMove(milestoneId: string, kind: ChangeKind = 'move') {
+		changeKind = kind;
 		changeMilestone = milestoneId;
+		changeMessage = '';
 		changeForm?.scrollIntoView({ block: 'center' });
-		changeForm?.querySelector<HTMLInputElement>('input[type=date]')?.focus();
+		changeForm
+			?.querySelector<HTMLInputElement>(kind === 'move' ? 'input[type=date]' : 'input[name=reason]')
+			?.focus();
 	}
+	const changeReady = $derived(!!changeMilestone && (changeKind !== 'move' || !!changeTo) && !!changeReason.trim());
 	async function submitChange(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
+		if (changeKind !== 'move') {
+			const m = milestones.find((x) => x.id === changeMilestone);
+			const name = m?.name ?? 'this milestone';
+			const ok = await confirmAction({
+				title: changeKind === 'remove' ? `Ask the client to remove “${name}”?` : `Ask the client to make “${name}” internal?`,
+				body:
+					changeKind === 'remove'
+						? `Its date is agreed with the client, so it stays in the plan until they approve. If they approve, it is removed (with its tasks) and the plan goes back to them to confirm again.`
+						: `Its date is agreed with the client, so nothing changes until they approve. If they approve, it becomes internal, its agreed date goes, and the plan goes back to them to confirm again.`,
+				confirmLabel: 'Send request'
+			});
+			if (!ok) return;
+		}
 		busy = true;
 		changeMessage = '';
 		try {
 			const res = await sendJson(fetch, 'POST', `${api}/date-changes`, {
 				milestone_id: changeMilestone,
-				to_date: changeTo,
+				kind: changeKind,
+				to_date: changeKind === 'move' ? changeTo : undefined,
 				reason: changeReason.trim()
 			});
 			if (res.ok) {
@@ -184,18 +213,30 @@
 				);
 				changeReason = '';
 				changeTo = '';
+				changeKind = 'move';
 				await invalidateAll();
 			} else {
-				changeMessage = await errorText(res);
+				changeMessage = await errorText(res, CHANGE_MESSAGES);
 			}
+		} catch {
+			changeMessage = 'We could not reach the server. Check your connection and try again.';
 		} finally {
 			busy = false;
 		}
 	}
+	/** One line saying what a request asks for. */
+	function asked(c: DateChange): string {
+		if (c.kind === 'remove') return `remove it (agreed for ${formatDay(c.from_date)})`;
+		if (c.kind === 'make_internal') return `make it internal (agreed for ${formatDay(c.from_date)})`;
+		return `${formatDay(c.from_date)} → ${formatDay(c.to_date)}`;
+	}
 	async function withdrawChange(c: DateChange) {
 		const ok = await confirmAction({
-			title: 'Withdraw this date-change request?',
-			body: `${c.milestone_name}: the request to move ${formatDay(c.from_date)} to ${formatDay(c.to_date)} is cancelled and the agreed date stays.`,
+			title: 'Withdraw this request?',
+			body:
+				c.kind === 'move'
+					? `${c.milestone_name}: the request to move ${formatDay(c.from_date)} to ${formatDay(c.to_date)} is cancelled and the agreed date stays.`
+					: `${c.milestone_name}: the request to ${c.kind === 'remove' ? 'remove it' : 'make it internal'} is cancelled and it stays as agreed.`,
 			confirmLabel: 'Withdraw request',
 			danger: true
 		});
@@ -342,6 +383,8 @@
 				{run}
 				onmove={move}
 				onrequest={askToMove}
+				onwithdraw={withdrawChange}
+				pending={pendingFor(m.id)}
 			/>
 		{/each}
 		{#if milestones.length === 0}
@@ -378,7 +421,10 @@
 
 <section class="card" aria-label="Date changes" bind:this={changeForm}>
 	<h2>Date changes</h2>
-	<p class="muted">Agreed dates only move when the client approves. Until then the old date stands.</p>
+	<p class="muted">
+		Agreed dates only move when the client approves, and a milestone with an agreed date is removed or made internal
+		only with their approval too. Until then it stays as agreed.
+	</p>
 	{#if dateChanges.length === 0}
 		<p class="muted">No requests yet.</p>
 	{:else}
@@ -386,7 +432,7 @@
 			{#each dateChanges as c (c.id)}
 				<li data-testid="date-change">
 					<div>
-						<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
+						<strong>{c.milestone_name}</strong>: {asked(c)}
 						<span class="chip chip-{c.status}">{STATUS_WORD[c.status]}</span>
 					</div>
 					<div class="muted small">
@@ -406,27 +452,47 @@
 	{/if}
 	{#if has('date_change.request') && agreed.length > 0}
 		<form onsubmit={submitChange} oninput={() => (changeMessage = '')} onchange={() => (changeMessage = '')} novalidate>
-			<h3>Ask the client to move a date</h3>
+			<h3>Ask the client to approve a change</h3>
 			<div class="fields">
+				<label>What to ask
+					<select
+						class="field"
+						bind:value={changeKind}
+						onchange={() => {
+							if (!changeChoices.some((m) => m.id === changeMilestone)) changeMilestone = '';
+						}}
+					>
+						<option value="move">Move the agreed date</option>
+						<option value="remove">Remove the milestone</option>
+						<option value="make_internal">Make it internal</option>
+					</select>
+				</label>
 				<label>Milestone
 					<select class="field" bind:value={changeMilestone}>
 						<option value="">Choose…</option>
-						{#each agreed as m (m.id)}
+						{#each changeChoices as m (m.id)}
 							<option value={m.id}>{m.name} (agreed {formatDay(m.agreed_date)})</option>
 						{/each}
 					</select>
 				</label>
-				<label>New date <input class="field" type="date" bind:value={changeTo} /></label>
-				<label>Reason for the client <input class="field" type="text" maxlength="500" bind:value={changeReason} /></label>
+				{#if changeKind === 'move'}
+					<label>New date <input class="field" type="date" bind:value={changeTo} /></label>
+				{/if}
+				<label>Reason for the client <input class="field" type="text" name="reason" maxlength="500" bind:value={changeReason} /></label>
 			</div>
+			{#if changeKind !== 'move'}
+				<p class="hint">
+					The client must approve this. Until they do, the milestone stays in the plan with its agreed date.
+				</p>
+			{/if}
 			<FormMessage message={changeMessage} />
 			<p>
-				<button class="btn" type="submit" disabled={!ready || busy || !changeMilestone || !changeTo || !changeReason.trim()}>
-					Send request
-				</button>
+				<button class="btn" type="submit" disabled={!ready || busy || !changeReady}>Send request</button>
 			</p>
-			{#if !changeMilestone || !changeTo || !changeReason.trim()}
-				<p class="hint">Choose the milestone, the new date and a short reason for the client.</p>
+			{#if !changeReady}
+				<p class="hint">
+					Choose the milestone{changeKind === 'move' ? ', the new date' : ''} and a short reason for the client.
+				</p>
 			{/if}
 		</form>
 	{:else}

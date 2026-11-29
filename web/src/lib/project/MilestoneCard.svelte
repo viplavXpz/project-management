@@ -5,7 +5,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import TaskRow from './TaskRow.svelte';
-	import type { MilestoneKind, Person, StudioMilestone, WorkStatus } from './types';
+	import type { ChangeKind, DateChange, MilestoneKind, Person, StudioMilestone, WorkStatus } from './types';
 
 	/** One change: resolves to an error sentence, or '' when it worked (the page then reloads data). */
 	type Run = (fn: () => Promise<Response>, done?: string) => Promise<string>;
@@ -21,7 +21,9 @@
 		isLast,
 		run,
 		onmove,
-		onrequest
+		onrequest,
+		onwithdraw,
+		pending
 	}: {
 		milestone: StudioMilestone;
 		projectId: string;
@@ -33,7 +35,11 @@
 		isLast: boolean;
 		run: Run;
 		onmove: (id: string, direction: -1 | 1) => void;
-		onrequest: (id: string) => void;
+		/** Open the request form for this milestone, preset to what to ask the client. */
+		onrequest: (id: string, kind?: ChangeKind) => void;
+		onwithdraw: (change: DateChange) => void;
+		/** The request about this milestone that is waiting for the client, if any. */
+		pending?: DateChange;
 	} = $props();
 
 	const base = untrack(() => `/api/projects/${projectId}/milestones/${milestone.id}`);
@@ -75,6 +81,11 @@
 		);
 
 	async function remove() {
+		// An agreed milestone comes off the plan only when the client approves: ask them instead.
+		if (locked) {
+			onrequest(milestone.id, 'remove');
+			return;
+		}
 		const clientFacing = milestone.kind !== 'internal';
 		const reopens = clientFacing && planStatus === 'confirmed';
 		const withdraws = clientFacing && planStatus === 'sent';
@@ -151,7 +162,12 @@
 					<input class="field" type="text" maxlength="120" bind:value={name} />
 				</label>
 				<label>Kind
-					<select class="field" bind:value={kind} disabled={isDelivery} aria-describedby={isDelivery ? `why-${milestone.id}` : undefined}>
+					<select
+						class="field"
+						bind:value={kind}
+						disabled={isDelivery || locked}
+						aria-describedby={isDelivery ? `why-${milestone.id}` : locked ? `lock-${milestone.id}` : undefined}
+					>
 						<option value="review">Client review</option>
 						<option value="internal">Internal</option>
 						{#if isDelivery}<option value="delivery">Final delivery</option>{/if}
@@ -175,11 +191,35 @@
 				</p>
 			{/if}
 			{#if locked}
-				<p class="muted note">
+				<p class="muted note" id="lock-{milestone.id}">
 					Locked: this date is agreed with the client. You can finish earlier; a later date needs their approval.
-					{#if canRequest}
-						<button type="button" class="link-button" disabled={!ready} onclick={() => onrequest(milestone.id)}>
+					{#if !isDelivery}
+						Removing this milestone or making it internal needs their approval too, so its kind can't be
+						changed here.
+					{/if}
+					{#if canRequest && !pending}
+						<button type="button" class="link-button" disabled={!ready} onclick={() => onrequest(milestone.id, 'move')}>
 							Ask the client to move it
+						</button>
+						{#if !isDelivery}
+							<button type="button" class="link-button" disabled={!ready} onclick={() => onrequest(milestone.id, 'make_internal')}>
+								Ask to make it internal
+							</button>
+						{/if}
+					{/if}
+				</p>
+			{/if}
+			{#if pending}
+				<p class="pending note" data-testid="pending-request">
+					Waiting for the client:
+					{pending.kind === 'remove'
+						? 'you asked to remove this milestone.'
+						: pending.kind === 'make_internal'
+							? 'you asked to make this milestone internal.'
+							: `you asked to move the date to ${formatDay(pending.to_date)}.`}
+					{#if canRequest}
+						<button type="button" class="link-button" disabled={!ready} onclick={() => pending && onwithdraw(pending)}>
+							Withdraw request
 						</button>
 					{/if}
 				</p>
@@ -188,8 +228,10 @@
 			<p class="actions">
 				<button type="submit" class="btn small" disabled={!ready || !dirty}>Save milestone</button>
 				{#if !dirty}<span class="hint inline-hint">No changes to save</span>{/if}
-				{#if !isDelivery}
-					<button type="button" class="btn secondary small" disabled={!ready} onclick={remove}>Remove</button>
+				{#if !isDelivery && (!locked || (canRequest && !pending))}
+					<button type="button" class="btn secondary small" disabled={!ready} onclick={remove}>
+						{locked ? 'Ask to remove' : 'Remove'}
+					</button>
 				{/if}
 			</p>
 		</form>
@@ -326,6 +368,9 @@
 	.lock {
 		color: var(--accent);
 		font-size: 0.9rem;
+	}
+	.pending {
+		color: var(--client);
 	}
 	.moves {
 		display: inline-flex;

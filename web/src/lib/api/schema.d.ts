@@ -836,6 +836,12 @@ export interface components {
             /** Format: uuid */
             challenge_id: string;
         };
+        /**
+         * @description What a change request asks the client to approve: a new agreed date, removing an agreed
+         *     milestone, or making it internal (which drops its agreed date).
+         * @enum {string}
+         */
+        ChangeKind: "move" | "remove" | "make_internal";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
         CodeRequest: {
@@ -906,11 +912,15 @@ export interface components {
             template_id?: string | null;
         };
         CreateRequest: {
+            kind?: null | components["schemas"]["ChangeKind"];
             /** Format: uuid */
             milestone_id: string;
             reason: string;
-            /** Format: date */
-            to_date: string;
+            /**
+             * Format: date
+             * @description Required for a move; must be absent otherwise.
+             */
+            to_date?: string | null;
         };
         CreateTask: {
             /** Format: uuid */
@@ -956,20 +966,31 @@ export interface components {
             decided_at?: string | null;
             decided_by?: null | components["schemas"]["PersonRef"];
             decision_note?: string | null;
-            /** Format: date */
+            /**
+             * Format: date
+             * @description The agreed date when the request was made.
+             */
             from_date: string;
             /** Format: uuid */
             id: string;
-            /** Format: uuid */
-            milestone_id: string;
+            /** @description `move`, `remove` or `make_internal`. */
+            kind: components["schemas"]["ChangeKind"];
+            /**
+             * Format: uuid
+             * @description Absent once the milestone is gone (an approved removal); the name stays.
+             */
+            milestone_id?: string | null;
             milestone_name: string;
             reason: string;
             requested_at: string;
             requested_by?: null | components["schemas"]["PersonRef"];
             /** @description `pending`, `approved`, `declined` or `withdrawn`. */
             status: string;
-            /** Format: date */
-            to_date: string;
+            /**
+             * Format: date
+             * @description The date asked for (moves only).
+             */
+            to_date?: string | null;
         };
         DateWarning: {
             /** Format: date */
@@ -1623,6 +1644,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_target_stronger */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
