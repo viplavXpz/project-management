@@ -128,6 +128,23 @@ pub fn delivery_date(f: &ProjectFacts) -> Option<NaiveDate> {
         .map(due)
 }
 
+text_enum!(
+    /// What a change request asks the client to approve: a new agreed date, removing an agreed
+    /// milestone, or making it internal (which drops its agreed date).
+    ChangeKind { Move = "move", Remove = "remove", MakeInternal = "make_internal" }
+);
+
+/// Whether giving the client-facing milestone at `position` the due date `new_due` keeps the
+/// client-facing milestones in order: no earlier than the one before it and no later than the one
+/// after it, each compared on its due date (agreed date when set, else planned end).
+pub fn due_fits_client_order(ms: &[MilestoneFacts], position: i32, new_due: NaiveDate) -> bool {
+    let mut facing: Vec<&MilestoneFacts> = ms.iter().filter(|m| m.kind.client_facing()).collect();
+    facing.sort_by_key(|m| m.position);
+    let before = facing.iter().rev().find(|m| m.position < position);
+    let after = facing.iter().find(|m| m.position > position);
+    before.is_none_or(|m| due(m) <= new_due) && after.is_none_or(|m| new_due <= due(m))
+}
+
 /// What an edit does to the plan around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditEffect {
@@ -167,6 +184,11 @@ pub fn milestone_edit_effect(
         return EditEffect::Refused("bad_dates");
     }
     if before.kind.client_facing() != after.kind.client_facing() {
+        // Ceasing to be client-facing would drop an agreed date: that needs the client's
+        // approval (a `make_internal` change request), never a direct edit.
+        if before.agreed_date.is_some() {
+            return EditEffect::Refused("date_locked");
+        }
         // Becoming or ceasing to be client-facing is a structural change, not a date edit.
         let kind = if before.kind.client_facing() {
             before.kind
@@ -457,6 +479,42 @@ mod tests {
         set.agreed_date = Some(d(2026, 12, 12));
         for plan in [PlanStatus::Draft, PlanStatus::Sent, PlanStatus::Confirmed] {
             assert_eq!(milestone_edit_effect(plan, &review, &set), EditEffect::Refused("date_locked"));
+        }
+    }
+
+    #[test]
+    fn an_agreed_milestone_cannot_be_made_internal_by_an_edit() {
+        // Review C-2: this used to erase the agreed date silently; it is a client-approved request now.
+        let locked = base(Review, Some(d(2026, 12, 12)));
+        let mut to_internal = locked;
+        to_internal.kind = Internal;
+        for plan in [PlanStatus::Draft, PlanStatus::Sent, PlanStatus::Confirmed] {
+            assert_eq!(milestone_edit_effect(plan, &locked, &to_internal), EditEffect::Refused("date_locked"));
+        }
+    }
+
+    #[test]
+    fn a_new_due_date_must_keep_client_facing_order() {
+        // Review P-5 / B2-4: ordered on the due date (the agreed date when there is one).
+        let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 6)));
+        let internal = ms(2, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
+        let r2 = ms(3, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 10)));
+        let del = ms(4, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), Some(d(2026, 12, 15)));
+        let all = [r1, internal, r2, del];
+        assert!(due_fits_client_order(&all, 3, d(2026, 12, 12)));
+        assert!(due_fits_client_order(&all, 3, d(2026, 12, 15)), "the same day as the next is fine");
+        assert!(!due_fits_client_order(&all, 3, d(2026, 12, 16)), "after the final delivery");
+        assert!(due_fits_client_order(&all, 3, d(2026, 12, 6)));
+        assert!(!due_fits_client_order(&all, 3, d(2026, 12, 5)), "before the agreed date of the review before it");
+        assert!(due_fits_client_order(&all, 4, d(2027, 1, 30)), "nothing after the delivery");
+        // The internal milestone between the reviews (due Dec 30) is not a neighbour.
+        assert!(due_fits_client_order(&all, 3, d(2026, 12, 7)));
+    }
+
+    #[test]
+    fn change_kinds_round_trip() {
+        for k in [ChangeKind::Move, ChangeKind::Remove, ChangeKind::MakeInternal] {
+            assert_eq!(ChangeKind::parse(k.as_str()), Some(k));
         }
     }
 
