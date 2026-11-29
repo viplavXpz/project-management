@@ -49,7 +49,7 @@ enum Started {
     post, path = "/api/admin/preview/{user_id}", tag = "admin",
     security(("session" = [])),
     params(("user_id" = uuid::Uuid, Path, description = "The person to view the app as")),
-    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_target_stronger, preview_access_ended"))
+    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_needs_all_projects, preview_target_stronger, preview_access_ended"))
 )]
 async fn start(
     State(state): State<AppState>,
@@ -67,6 +67,11 @@ async fn start(
         .map_err(|_| ApiError::NotFound)?;
     if target == p.user_id {
         return Err(ApiError::NotFound);
+    }
+    // A preview shows the target's projects, whoever they are (a client's, an artist's): only
+    // someone whose own role reaches every project may see them that way (review S3-2).
+    if p.studio_role.as_ref().map(|r| r.scope) != Some(domain::principal::ProjectScope::All) {
+        return Err(ApiError::Unprocessable("preview_needs_all_projects"));
     }
     let name = state.config.session_cookie_name.as_str();
     let admin_cookie = cookies::get(&headers, name).ok_or(ApiError::SignedOut)?;

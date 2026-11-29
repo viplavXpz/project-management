@@ -184,7 +184,6 @@ fn deliver(state: &AppState, invitation: InvitationId, d: Delivery) {
     let message = d.is_email().then(|| invitation_email(state, &d));
     let template = state.config.whatsapp_invite_template.clone();
     let link = sign_in_link(state);
-    let base = std::time::Duration::from_millis(state.config.delivery_retry_base_ms);
     let channel = if message.is_some() {
         "email"
     } else {
@@ -202,7 +201,8 @@ fn deliver(state: &AppState, invitation: InvitationId, d: Delivery) {
         }
     };
     let purpose = db::deliveries::Purpose::Invitation(invitation);
-    crate::delivery::spawn(state.db.clone(), purpose, channel, base, send);
+    let plan = crate::delivery::Plan::for_channel(&state.config, channel);
+    crate::delivery::spawn(state.db.clone(), purpose, plan, send);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,11 +506,27 @@ fn may_manage(p: &Principal, inv: &invitations::Managed) -> bool {
     }
 }
 
+/// A studio invitation into a role holding more than the actor's own is not theirs to resend or
+/// withdraw (review S3-9), just as they could not have sent it: `422 role_exceeds_actor`.
+async fn within_actor(
+    conn: &mut sqlx::PgConnection,
+    principal: &domain::principal::Principal,
+    inv: &invitations::Managed,
+) -> Result<(), ApiError> {
+    if inv.side == Side::Studio
+        && let Some(role) = db::roles::get_role(conn, inv.role_id).await?
+        && !crate::scope::role_within_actor(principal, &role)
+    {
+        return Err(unprocessable("role_exceeds_actor"));
+    }
+    Ok(())
+}
+
 #[utoipa::path(
     delete, path = "/api/admin/invitations/{id}", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404))
+    responses((status = 204), (status = 404), (status = 422, description = "role_exceeds_actor, last_confirmer"))
 )]
 async fn revoke(
     State(state): State<AppState>,
@@ -520,11 +536,25 @@ async fn revoke(
     let id = parse_invitation_id(&raw)?;
     let now = state.clock.now();
     with_user(&state.db, principal.user_id, async |conn| {
+        // A project invitation changes who can act on the project: under its lock, taken
+        // before the invitation row (review S3-3).
+        let project = invitations::pending_project(conn, id).await?;
+        if let Some(project) = project {
+            db::project_people::lock(conn, project).await?;
+        }
         let inv = match invitations::find_pending(conn, id).await? {
-            Some(inv) if may_manage(&principal, &inv) => inv,
+            Some(inv) if may_manage(&principal, &inv) && inv.project_id == project => inv,
             _ => return Ok::<_, ApiError>(None),
         };
+        within_actor(conn, &principal, &inv).await?;
         invitations::revoke(conn, actor_of(&principal), inv, now).await?;
+        // An invited client lead may be the last one who could confirm the sent plan or decide
+        // the pending date change (review P3-11); returning the error rolls the revoke back.
+        if let Some(project) = project
+            && !db::project_people::waiting_work_keeps_a_decider(conn, project, now, None).await?
+        {
+            return Err(unprocessable("last_confirmer"));
+        }
         Ok(Some(()))
     })
     .await?
@@ -536,7 +566,7 @@ async fn revoke(
     post, path = "/api/admin/invitations/{id}/resend", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 200, body = InvitationResponse), (status = 404), (status = 429))
+    responses((status = 200, body = InvitationResponse), (status = 404), (status = 422, description = "role_exceeds_actor"), (status = 429))
 )]
 async fn resend(
     State(state): State<AppState>,
@@ -550,6 +580,7 @@ async fn resend(
             Some(inv) if may_manage(&principal, &inv) => inv,
             _ => return Ok::<_, ApiError>(None),
         };
+        within_actor(conn, &principal, &inv).await?;
         if !invitations::reserve_request(conn, now).await? {
             return Err(ApiError::RateLimited);
         }

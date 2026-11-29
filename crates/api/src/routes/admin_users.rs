@@ -26,7 +26,8 @@
 //!   `422 last_confirmer`.
 //! - Every row says `access_ended` for a freelancer whose end date has passed.
 //! - `DELETE /api/admin/users/{id}` deletes an invitee who never got in (`422 has_signed_in`
-//!   for anyone else), audited `user.deleted` (review S-8).
+//!   for anyone else, `422 last_confirmer` for an invited client lead the project still waits on),
+//!   audited `user.deleted` (review S-8, P3-11).
 
 use axum::{
     Json, Router,
@@ -63,7 +64,7 @@ pub fn router() -> Router<AppState> {
     delete, path = "/api/admin/users/{id}", tag = "admin",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404), (status = 422, description = "has_signed_in, role_exceeds_actor"))
+    responses((status = 204), (status = 404), (status = 422, description = "has_signed_in, role_exceeds_actor, last_confirmer"))
 )]
 /// Delete someone who was invited but never got in (review S-8): for example an address a
 /// client lead invited by mistake, which would otherwise block inviting that person properly.
@@ -108,8 +109,10 @@ async fn delete_invitee(
             },
         )
         .await?;
-        if !users::delete_invitee(conn, target).await? {
-            return Err(unprocessable("has_signed_in"));
+        match users::delete_invitee_checked(conn, target, now).await? {
+            users::InviteeDeletion::Deleted => {}
+            users::InviteeDeletion::NotDeletable => return Err(unprocessable("has_signed_in")),
+            users::InviteeDeletion::LastConfirmer => return Err(unprocessable("last_confirmer")),
         }
         Ok::<_, ApiError>(())
     })
