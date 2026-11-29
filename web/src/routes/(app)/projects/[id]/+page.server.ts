@@ -6,6 +6,8 @@ import type {
 	ClientProject,
 	DateChange,
 	DelayFlag,
+	PeopleClient,
+	PeopleStudio,
 	Person,
 	StudioMilestone,
 	StudioPlan,
@@ -44,12 +46,29 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		const people = caps.has('task.assign')
 			? ((await get<Person[]>('/assignable-people', true)) ?? [])
 			: [];
-		return { side: 'studio' as const, id: params.id, project, milestones, plan, dateChanges, flags, people, can };
+		const projectPeople = caps.has('client.invite')
+			? await get<PeopleStudio>('/people', true)
+			: null;
+		return {
+			side: 'studio' as const,
+			id: params.id,
+			project,
+			milestones,
+			plan,
+			dateChanges,
+			flags,
+			people,
+			projectPeople,
+			can
+		};
 	}
 
 	const project = (await get<ClientProject>(''))!;
 	const milestones = (await get<ClientMilestone[]>('/milestones')) ?? [];
 	const plan = (await get<ClientPlan>('/plan'))!;
 	const dateChanges = (await get<DateChange[]>('/date-changes')) ?? [];
-	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, can };
+	const projectPeople = caps.has('client.invite')
+		? await get<PeopleClient>('/people', true)
+		: null;
+	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, can };
 };

@@ -18,11 +18,13 @@
 		dateChanges={data.dateChanges}
 		flags={data.flags}
 		people={data.people}
+		projectPeople={data.projectPeople}
 		can={data.can}
 	/>
 {:else}
 	<ClientProject
 		id={data.id}
+		projectPeople={data.projectPeople}
 		project={data.project}
 		milestones={data.milestones}
 		plan={data.plan}

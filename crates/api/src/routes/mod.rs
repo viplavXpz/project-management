@@ -13,6 +13,7 @@ pub mod milestones;
 pub mod notes;
 pub mod plans;
 pub mod preview;
+pub mod project_people;
 pub mod projects;
 pub mod tasks;
 pub mod templates;

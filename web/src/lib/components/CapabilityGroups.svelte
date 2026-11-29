@@ -45,7 +45,7 @@
 		display: flex;
 		align-items: flex-start;
 		gap: var(--space-2);
-		min-height: 32px;
+		min-height: 44px;
 		padding: var(--space-1) 0;
 		cursor: pointer;
 	}

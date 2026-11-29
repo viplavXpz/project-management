@@ -3,6 +3,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 	import { formatDay } from '$lib/format';
 
 	let { data } = $props();
@@ -26,7 +28,6 @@
 	let newName = $state('');
 	let busy = $state(false);
 	let message = $state('');
-	let notice = $state('');
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
@@ -48,7 +49,6 @@
 		if (busy) return;
 		busy = true;
 		message = '';
-		notice = '';
 		const res = await sendJson(fetch, 'PUT', '/api/admin/calendar', {
 			weekdays,
 			day_start: dayStart,
@@ -57,7 +57,7 @@
 		});
 		busy = false;
 		if (res.ok) {
-			notice = 'Calendar saved. It applies from now on; dates already agreed with clients do not move.';
+			toast('Calendar saved. It applies from now on; dates already agreed with clients do not move.');
 			await invalidateAll();
 		} else {
 			message = await errorText(res);
@@ -110,8 +110,7 @@
 		<button type="button" class="btn secondary" disabled={!ready || !newDate || !newName.trim()} onclick={addHoliday}>Add holiday</button>
 	</div>
 
-	{#if message}<p class="error-text" role="alert">{message}</p>{/if}
-	{#if notice}<p role="status">{notice}</p>{/if}
+	<FormMessage {message} />
 	<p><button class="btn" type="submit" disabled={!ready || busy}>Save calendar</button></p>
 </form>
 
@@ -132,6 +131,8 @@
 		display: inline-flex;
 		gap: var(--space-2);
 		align-items: center;
+		min-height: 44px;
+		cursor: pointer;
 	}
 	.hours,
 	.add {
@@ -164,7 +165,7 @@
 		gap: var(--space-3);
 	}
 	.small {
-		min-height: 36px;
+		min-height: 44px;
 		padding: 0 var(--space-4);
 	}
 </style>

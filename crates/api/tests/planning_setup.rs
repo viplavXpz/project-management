@@ -186,6 +186,36 @@ async fn creation_errors_are_specific(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn project_codes_ignore_case_and_have_no_spaces(pool: PgPool) {
+    // QA A-3: "QA-A1" and "qa-a1" were two different projects; codes with spaces were accepted.
+    let w = world(pool).await;
+    let company = w.company.as_uuid();
+    let post = async |code: &str| {
+        send(&w, Method::POST, "/api/projects", &w.lena_s, Some(json!({ "company_id": company, "code": code, "name": "x" }))).await
+    };
+    assert_eq!(post("QA-A1").await.0, StatusCode::CREATED);
+    assert_eq!(post("qa-a1").await, (StatusCode::CONFLICT, json!({ "error": "code_taken" })));
+    assert_eq!(post("KES-1").await, (StatusCode::CONFLICT, json!({ "error": "code_taken" })), "the seeded project's code");
+    assert_eq!(post("QA A5").await, (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "invalid_code" })));
+    assert_eq!(post("  QA-A6  ").await.0, StatusCode::CREATED, "surrounding spaces are trimmed");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn control_characters_in_free_text_are_refused_not_a_500(pool: PgPool) {
+    // Final-review minor: a NUL in any free text used to reach PostgreSQL and come back as a 500.
+    let w = world(pool).await;
+    let company = w.company.as_uuid();
+    let cases = [
+        ("/api/projects", json!({ "company_id": company, "code": "QA-N1", "name": "bad\u{0}name" }), "invalid_name"),
+        ("/api/projects", json!({ "company_id": company, "code": "QA\u{0}N2", "name": "ok" }), "invalid_code"),
+        ("/api/companies", json!({ "name": "Bad\u{0}Co" }), "invalid_name"),
+    ];
+    for (uri, body, code) in cases {
+        assert_eq!(send(&w, Method::POST, uri, &w.lena_s, Some(body)).await, (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": code })), "{uri}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn company_names_and_templates_reject_duplicates_and_bad_lists(pool: PgPool) {
     let w = world(pool).await;
     let (status, reply) = send(&w, Method::POST, "/api/companies", &w.lena_s, Some(json!({ "name": "KESTREL" }))).await;

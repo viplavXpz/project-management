@@ -14,8 +14,7 @@ const MESSAGES: Record<string, string> = {
 		'Freelancers can only have a role that works on assigned projects.',
 	role_not_allowed_for_freelancer:
 		'Freelancers can only have a role that works on assigned projects.',
-	invalid_name: 'Enter a name that is not empty and not too long.',
-	request_stale: 'The date this asked about is no longer the agreed one. Ask the studio to send a new request.',
+	invalid_name: 'Enter a name (up to 120 characters for projects, milestones and companies, 80 for roles), on one line.',
 	invalid_display_name: "Enter the person's name.",
 	invalid_identifier: 'Enter a valid email address or WhatsApp number.',
 	invalid_project_scope: "Client roles don't have a project access setting.",
@@ -28,7 +27,7 @@ const MESSAGES: Record<string, string> = {
 	unknown_role: "That role doesn't exist.",
 	role_exceeds_inviter: "You can't give someone more access than you have.",
 	code_taken: 'A project with that code already exists.',
-	invalid_code: 'Enter a project code of up to 40 characters.',
+	invalid_code: 'Enter a project code of up to 40 characters, without spaces.',
 	invalid_round_limit: 'Review cycles must be a number from 0 to 20.',
 	invalid_send_mode: 'Choose who can send feedback.',
 	unknown_company: "That client company doesn't exist.",
@@ -55,12 +54,17 @@ const MESSAGES: Record<string, string> = {
 	earlier_than_planned_end:
 		'Plan the work to finish by that date first, then ask the client to move it earlier.',
 	invalid_reason: 'Give the client a short reason (up to 500 characters).',
-	invalid_note: 'Keep the note to 200 characters.',
+	invalid_note: 'Keep the note short (200 characters for the client note, 500 for other notes), on one line.',
+	invalid_job_type: 'Keep the kind of job to 60 characters, on one line.',
+
+	preview_read_only:
+		"You're previewing the app as someone else, so nothing can be changed. Exit the preview to make changes (if you started it in another tab, reload this page).",
+	request_stale: 'The date this asked about is no longer the agreed one. Ask the studio to send a new request.',
 	planned_end_after_new_date: 'The plan now runs past the requested date, so it cannot be approved.',
 	already_decided: 'This request has already been decided.',
 	not_late: 'It arrived on time, so there is nothing to flag.',
 	invalid_weekdays: 'Choose at least one working day.',
-	invalid_hours: 'Start the working day before it ends (HH:MM).',
+	invalid_hours: 'The working day must start before it ends.',
 	invalid_holidays: 'Each holiday needs a date and a name.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again."
@@ -68,14 +72,31 @@ const MESSAGES: Record<string, string> = {
 
 const FALLBACK = "That change isn't allowed.";
 
-/** The sentence for a failed API response. */
-export async function errorText(res: Response): Promise<string> {
+/**
+ * The sentence for a failed API response. `overrides` words a code for the screen it appears on
+ * (`name_taken` means a role on the roles screen and a company on the clients screen).
+ */
+export async function errorText(
+	res: Response,
+	overrides: Record<string, string> = {}
+): Promise<string> {
 	if (res.status === 401) return 'Your session has ended. Please sign in again.';
 	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
 	try {
 		const body = await res.json();
-		return MESSAGES[body?.error] ?? FALLBACK;
+		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;
 	} catch {
 		return FALLBACK;
 	}
 }
+
+/** Wording for the screens that create client companies. */
+export const COMPANY_MESSAGES: Record<string, string> = {
+	name_taken: 'A client company with that name already exists.',
+	invalid_name: 'Enter a company name of up to 120 characters, on one line.'
+};
+
+/** Wording for the role editor. */
+export const ROLE_MESSAGES: Record<string, string> = {
+	invalid_name: 'Enter a role name of up to 80 characters.'
+};

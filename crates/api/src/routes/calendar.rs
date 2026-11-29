@@ -97,7 +97,7 @@ fn parse(body: CalendarView) -> Result<Calendar, ApiError> {
         || body
             .holidays
             .iter()
-            .any(|h| h.name.trim().is_empty() || h.name.chars().count() > NAME_MAX_CHARS)
+            .any(|h| h.name.trim().is_empty() || crate::scope::has_control(&h.name) || h.name.chars().count() > NAME_MAX_CHARS)
     {
         return Err(ApiError::Unprocessable("invalid_holidays"));
     }

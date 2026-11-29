@@ -53,6 +53,7 @@ pub struct DateChangeRow {
     pub requested_by: UserId,
     pub requested_at: DateTime<Utc>,
     pub decided_at: Option<DateTime<Utc>>,
+    pub decided_by: Option<UserId>,
     pub decision_note: Option<String>,
 }
 
@@ -289,6 +290,7 @@ type Raw = (
     Uuid,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
+    Option<Uuid>,
     Option<String>,
 );
 
@@ -298,7 +300,7 @@ pub async fn list(
 ) -> Result<Vec<DateChangeRow>, sqlx::Error> {
     let rows: Vec<Raw> = sqlx::query_as(
         "select r.id, r.milestone_id, m.name, r.from_date, r.to_date, r.reason, r.status, \
-                r.requested_by, r.requested_at, r.decided_at, r.decision_note \
+                r.requested_by, r.requested_at, r.decided_at, r.decided_by, r.decision_note \
          from app.date_change_requests r join app.milestones m on m.id = r.milestone_id \
          where r.project_id = $1 order by r.requested_at desc, r.id desc",
     )
@@ -308,7 +310,7 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(
-            |(id, milestone, name, from_date, to_date, reason, status, by, at, decided_at, note)| {
+            |(id, milestone, name, from_date, to_date, reason, status, by, at, decided_at, decided_by, note)| {
                 DateChangeRow {
                     id: DateChangeId(id),
                     milestone_id: MilestoneId(milestone),
@@ -320,6 +322,7 @@ pub async fn list(
                     requested_by: UserId(by),
                     requested_at: at,
                     decided_at,
+                    decided_by: decided_by.map(UserId),
                     decision_note: note,
                 }
             },

@@ -55,6 +55,9 @@ pub struct CreateRequest {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CreatedRequest {
     pub id: Uuid,
+    /// `non_working_day` or `holiday` when the new date is a day off (shown, never blocking).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<&'static str>,
 }
 
 #[utoipa::path(
@@ -76,25 +79,34 @@ async fn create(
         return Err(ApiError::InvalidRequest);
     };
     let reason = body.reason.trim();
-    if reason.is_empty() || reason.chars().count() > REASON_MAX_CHARS {
+    if reason.is_empty() || crate::scope::has_control(reason) || reason.chars().count() > REASON_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_reason"));
     }
     let now = state.clock.now();
-    let id = with_user(&state.db, p.user_id, async |c| {
+    let (id, warning) = with_user(&state.db, p.user_id, async |c| {
         let input = RequestInput {
             milestone: MilestoneId(body.milestone_id),
             to_date: body.to_date,
             reason: reason.to_string(),
         };
+        let calendar = db::calendar::get(c).await?;
+        let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+        let warning = if holidays.contains(&body.to_date) {
+            Some("holiday")
+        } else if !domain::planning::is_working_day(body.to_date, &calendar.weekdays, &holidays) {
+            Some("non_working_day")
+        } else {
+            None
+        };
         match db::date_changes::request(c, project, &input, p.user_id, now).await? {
-            RequestOutcome::Created(id) => Ok(id),
+            RequestOutcome::Created(id) => Ok((id, warning)),
             RequestOutcome::NotFound => Err(ApiError::NotFound),
             RequestOutcome::Refused("request_pending") => Err(ApiError::Conflict("request_pending")),
             RequestOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
         }
     })
     .await?;
-    Ok((StatusCode::CREATED, Json(CreatedRequest { id: id.as_uuid() })).into_response())
+    Ok((StatusCode::CREATED, Json(CreatedRequest { id: id.as_uuid(), warning })).into_response())
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -115,6 +127,9 @@ pub struct DateChangeView {
     /// Studio users only: who asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_by: Option<PersonRef>,
+    /// Studio users only: who decided (a client lead) or withdrew (the studio).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<PersonRef>,
 }
 
 #[utoipa::path(
@@ -133,7 +148,11 @@ async fn list(
     let (rows, names) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
         let rows = db::date_changes::list(c, project).await?;
         let names = if studio {
-            let ids: Vec<Uuid> = rows.iter().map(|r| r.requested_by.as_uuid()).collect();
+            let ids: Vec<Uuid> = rows
+                .iter()
+                .flat_map(|r| [Some(r.requested_by.as_uuid()), r.decided_by.map(|u| u.as_uuid())])
+                .flatten()
+                .collect();
             db::tasks::display_names(c, &ids).await?
         } else {
             Default::default()
@@ -143,6 +162,8 @@ async fn list(
     .await?;
     Ok(Json(
         rows.into_iter()
+            // A request the studio withdrew before the client saw it is not the client's business.
+            .filter(|r| studio || r.status != "withdrawn")
             .map(|r| DateChangeView {
                 id: r.id.as_uuid(),
                 milestone_id: r.milestone_id.as_uuid(),
@@ -157,6 +178,12 @@ async fn list(
                 requested_by: names.get(&r.requested_by.as_uuid()).map(|name| PersonRef {
                     user_id: r.requested_by.as_uuid(),
                     name: name.clone(),
+                }),
+                decided_by: r.decided_by.and_then(|u| {
+                    names.get(&u.as_uuid()).map(|name| PersonRef {
+                        user_id: u.as_uuid(),
+                        name: name.clone(),
+                    })
                 }),
             })
             .collect(),
@@ -187,7 +214,7 @@ async fn decide(
         return Err(ApiError::InvalidRequest);
     };
     let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
-    if note.is_some_and(|n| n.chars().count() > NOTE_MAX_CHARS) {
+    if note.is_some_and(|n| crate::scope::has_control(n) || n.chars().count() > NOTE_MAX_CHARS) {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();

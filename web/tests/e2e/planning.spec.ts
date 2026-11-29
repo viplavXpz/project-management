@@ -274,6 +274,8 @@ test.describe('on a 375px phone', () => {
 		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
 
 		await action.getByRole('button', { name: 'Confirm plan' }).click();
+		// A binding decision asks once more.
+		await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click();
 		await expect(action).toContainText('Nothing is waiting for you');
 		await expect(page.getByRole('region', { name: 'Progress' })).toContainText('Agreed');
 	});
@@ -287,6 +289,10 @@ test('the confirm button works from the keyboard with a visible focus ring', asy
 	await confirm.focus();
 	const outline = await confirm.evaluate((el) => getComputedStyle(el).outlineStyle);
 	expect(outline).not.toBe('none');
+	await page.keyboard.press('Enter');
+	// The confirmation dialog opens with Cancel focused; Tab to Confirm and press Enter.
+	await expect(page.getByRole('dialog')).toBeVisible();
+	await page.keyboard.press('Tab');
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('region', { name: 'Your action' })).toContainText('Nothing is waiting for you');
 });
@@ -308,6 +314,7 @@ test('a client declines a date change and the old date stands', async ({ page, p
 	await expect(action).toContainText('The studio asks to move a date');
 	await expect(action).toContainText('Assets arrived late');
 	await action.getByRole('button', { name: 'Decline' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Decline' }).click();
 	await expect(action).toContainText('Nothing is waiting for you');
 	const progress = page.getByRole('region', { name: 'Progress' });
 	await expect(progress).toContainText('Thu, 14 Mar 2030');
@@ -355,7 +362,7 @@ test('admin edits the working calendar and adds a holiday', async ({ page }) => 
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByRole('button', { name: 'Add holiday' }).click();
 	await page.getByRole('button', { name: 'Save calendar' }).click();
-	await expect(page.getByRole('status')).toContainText('Calendar saved');
+	await expect(page.getByTestId('toast').filter({ hasText: 'Calendar saved' })).toBeVisible();
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
@@ -374,4 +381,115 @@ test('admin adds a client company', async ({ page }) => {
 	await page.getByLabel('Add a client company').fill('falcon films');
 	await page.getByRole('button', { name: 'Add company' }).click();
 	await expect(page.getByRole('alert')).toContainText('already exists');
+});
+
+// ---------------------------------------------------------------------------------------------
+// QA pass (29 Nov 2026): the blockers and the most visible problems the browser testers found
+// ---------------------------------------------------------------------------------------------
+
+test('a lead takes a project with no template all the way to the client', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, '/projects/new');
+	await page.getByLabel('Project code').fill('QA-FLOW-1');
+	await page.getByLabel('Project name').fill('Hand-built plan');
+	await page.getByRole('button', { name: 'Create project' }).click();
+	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
+	await page.locator('html[data-hydrated]').waitFor();
+
+	// The final delivery can be added by hand (it used to be missing from the list).
+	await expect(page.getByLabel('New milestone kind')).toContainText('Final delivery');
+	await page.getByLabel('New milestone name').fill('Final delivery');
+	await page.getByLabel('New milestone kind').selectOption('delivery');
+	await page.getByLabel('New milestone starts').fill('2030-04-01');
+	await page.getByLabel('New milestone ends').fill('2030-04-10');
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await expect(page.getByRole('article', { name: 'Final delivery' })).toBeVisible();
+	await expect(page.getByLabel('New milestone kind')).not.toContainText('Final delivery');
+
+	// Sending without a client lead explains what is missing, right by the button.
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByRole('region', { name: 'Plan' }).getByRole('alert')).toContainText('Invite a client lead');
+
+	// Invite one from the project page.
+	const people = page.getByRole('region', { name: 'Client people on this project' });
+	await people.getByLabel('Name').fill('Kim Client');
+	await people.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
+	await people.getByLabel('Role').selectOption({ label: 'Client lead' });
+	await people.getByRole('button', { name: 'Send invitation' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
+	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
+	await expect(people.getByTestId('project-person')).toContainText('Invited');
+
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+});
+
+test('a lead can open the admin area for client companies', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, '/');
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click();
+	await expect(page).toHaveURL(/\/admin\/clients$/);
+	await expect(page.getByRole('heading', { name: 'Clients' })).toBeVisible();
+	await page.goto('/admin');
+	await expect(page).toHaveURL(/\/admin\/clients$/);
+	await page.goto('/admin/people');
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+});
+
+test('an error appears next to the card that caused it and keeps what was typed', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const card = page.getByRole('article', { name: 'Final delivery' });
+	await card.getByLabel('Name').fill('Final delivery (renamed)');
+	await card.getByLabel('Starts').fill('2030-03-25');
+	await card.getByLabel('Ends').fill('2030-03-21');
+	await card.getByRole('button', { name: 'Save milestone' }).click();
+	await expect(card.getByRole('alert')).toContainText('start date must not be after the end date');
+	await expect(card.getByLabel('Name')).toHaveValue('Final delivery (renamed)');
+});
+
+test('removing a milestone asks first, and cancelling keeps it', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await page.getByRole('article', { name: 'Modelling' }).getByRole('button', { name: 'Remove' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Remove “Modelling”?');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('article', { name: 'Modelling' })).toBeVisible();
+	await page.getByRole('article', { name: 'Modelling' }).getByRole('button', { name: 'Remove' }).click();
+	await dialog.getByRole('button', { name: 'Remove milestone' }).click();
+	await expect(page.getByRole('article', { name: 'Modelling' })).toHaveCount(0);
+	await expect(page.getByTestId('toast').filter({ hasText: 'Milestone removed' })).toBeVisible();
+});
+
+test('a very long name never makes the page scroll sideways', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	const res = await page.request.post('/api/projects', {
+		data: {
+			company_id: (await (await page.request.get('/api/companies')).json())[0].id,
+			code: 'QA-LONG',
+			name: 'Q'.repeat(120)
+		}
+	});
+	expect(res.status()).toBe(201);
+	const { id } = await res.json();
+	for (const width of [375, 768, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		for (const url of ['/', '/?view=board', `/projects/${id}`, '/admin/clients']) {
+			await open(page, url);
+			const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+			expect(fits, `${url} at ${width}px`).toBe(true);
+		}
+	}
+});
+
+test('the sign-in form checks the address before claiming a code was sent', async ({ page }) => {
+	await open(page, '/sign-in');
+	await page.getByLabel('Email or WhatsApp number').fill('not an email');
+	await page.getByRole('button', { name: 'Send me a code' }).click();
+	await expect(page.getByRole('alert')).toContainText('Enter your email address');
+	await expect(page).toHaveURL(/\/sign-in(\?|$)/);
+	// The code page without a request goes back to sign-in.
+	await page.goto('/sign-in/code');
+	await expect(page).toHaveURL(/\/sign-in\?return_to=/);
 });

@@ -7,10 +7,15 @@
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
 	import { formatDay, formatInstant } from '$lib/format';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 	import MilestoneCard from './MilestoneCard.svelte';
+	import ProjectPeople from './ProjectPeople.svelte';
 	import type {
 		DateChange,
 		DelayFlag,
+		PeopleStudio,
 		Person,
 		SendResult,
 		StudioMilestone,
@@ -26,6 +31,7 @@
 		dateChanges,
 		flags,
 		people,
+		projectPeople,
 		can
 	}: {
 		id: string;
@@ -35,26 +41,33 @@
 		dateChanges: DateChange[];
 		flags: DelayFlag[];
 		people: Person[];
+		projectPeople: PeopleStudio | null;
 		can: string[];
 	} = $props();
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
 	let busy = $state(false);
-	let message = $state('');
-	let warnings = $state<SendResult['warnings']>([]);
 
-	/** Run one change; refresh the page's data when it worked, show the reason when it did not. */
-	async function run(fn: () => Promise<Response>) {
-		if (busy) return;
+	/**
+	 * Run one change. On success: show `done` as a toast and reload the page's data. Returns the
+	 * error sentence ('' when it worked) for the caller to show next to its own form.
+	 */
+	async function run(fn: () => Promise<Response>, done?: string): Promise<string> {
+		if (busy) return '';
 		busy = true;
-		message = '';
-		const res = await fn();
-		busy = false;
-		if (res.ok) {
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
+		try {
+			const res = await fn();
+			if (res.ok) {
+				if (done) toast(done);
+				await invalidateAll();
+				return '';
+			}
+			return await errorText(res);
+		} catch {
+			return 'We could not reach the server. Check your connection and try again.';
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -62,77 +75,126 @@
 	const has = (cap: string) => can.includes(cap);
 
 	// ---- the plan
+	let planMessage = $state('');
+	let warnings = $state<SendResult['warnings']>([]);
 	async function sendPlan() {
 		if (busy) return;
 		busy = true;
-		message = '';
+		planMessage = '';
 		warnings = [];
-		const res = await sendJson(fetch, 'POST', `${api}/plan/send`);
-		busy = false;
-		if (res.ok) {
-			warnings = ((await res.json()) as SendResult).warnings;
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
+		try {
+			const res = await sendJson(fetch, 'POST', `${api}/plan/send`);
+			if (res.ok) {
+				warnings = ((await res.json()) as SendResult).warnings;
+				toast('Plan sent to the client.');
+				await invalidateAll();
+			} else {
+				planMessage = await errorText(res);
+			}
+		} finally {
+			busy = false;
 		}
 	}
-
 	const planBanner = $derived(
 		plan.plan_status === 'draft' && plan.ever_sent
 			? 'The plan changed after it was sent. Send it again so the client can confirm it.'
 			: ''
 	);
+	// Day-off warnings are about the plan that was just sent: they go once it is back to Draft.
+	const showWarnings = $derived(warnings.length > 0 && plan.plan_status === 'sent');
 
 	// ---- milestones
+	const hasDelivery = $derived(milestones.some((m) => m.kind === 'delivery'));
 	let newName = $state('');
-	let newKind = $state<'review' | 'internal'>('review');
+	let newKind = $state<'review' | 'internal' | 'delivery'>('review');
 	let newStart = $state('');
 	let newEnd = $state('');
-	const addMilestone = async () => {
-		await run(() =>
-			sendJson(fetch, 'POST', `${api}/milestones`, {
-				name: newName,
-				kind: newKind,
-				planned_start: newStart,
-				planned_end: newEnd
-			})
+	let addMessage = $state('');
+	$effect(() => {
+		// Offer the final delivery first while the plan has none.
+		if (!hasDelivery && untrack(() => newKind) === 'review' && milestones.length > 0) newKind = 'delivery';
+		if (hasDelivery && untrack(() => newKind) === 'delivery') newKind = 'review';
+	});
+	const addMissing = $derived(
+		[!newName.trim() && 'a name', !newStart && 'a start date', !newEnd && 'an end date'].filter(Boolean) as string[]
+	);
+	async function addMilestone(event: SubmitEvent) {
+		event.preventDefault();
+		addMessage = await run(
+			() =>
+				sendJson(fetch, 'POST', `${api}/milestones`, {
+					name: newName.trim(),
+					kind: newKind,
+					planned_start: newStart,
+					planned_end: newEnd
+				}),
+			'Milestone added.'
 		);
-		newName = '';
-	};
-	function move(milestoneId: string, direction: -1 | 1) {
+		if (!addMessage) newName = '';
+	}
+	let orderMessage = $state('');
+	async function move(milestoneId: string, direction: -1 | 1) {
 		const ids = milestones.map((m) => m.id);
 		const from = ids.indexOf(milestoneId);
 		const to = from + direction;
 		if (from < 0 || to < 0 || to >= ids.length) return;
 		[ids[from], ids[to]] = [ids[to], ids[from]];
-		run(() => sendJson(fetch, 'POST', `${api}/milestones/reorder`, { ids }));
+		orderMessage = await run(() => sendJson(fetch, 'POST', `${api}/milestones/reorder`, { ids }), 'Order saved.');
 	}
 
 	// ---- date changes
 	const agreed = $derived(milestones.filter((m) => m.agreed_date));
-	let changeMilestone = $state(untrack(() => ''));
+	let changeMilestone = $state('');
 	let changeTo = $state('');
 	let changeReason = $state('');
+	let changeMessage = $state('');
 	let changeForm: HTMLElement | undefined = $state();
 	function askToMove(milestoneId: string) {
 		changeMilestone = milestoneId;
 		changeForm?.scrollIntoView({ block: 'center' });
-		changeForm?.querySelector('input')?.focus();
+		changeForm?.querySelector<HTMLInputElement>('input[type=date]')?.focus();
 	}
-	const submitChange = async () => {
-		await run(() =>
-			sendJson(fetch, 'POST', `${api}/date-changes`, {
+	async function submitChange(event: SubmitEvent) {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		changeMessage = '';
+		try {
+			const res = await sendJson(fetch, 'POST', `${api}/date-changes`, {
 				milestone_id: changeMilestone,
 				to_date: changeTo,
-				reason: changeReason
-			})
-		);
-		changeReason = '';
-	};
+				reason: changeReason.trim()
+			});
+			if (res.ok) {
+				const body = (await res.json()) as { warning?: string };
+				toast(
+					body.warning
+						? `Request sent. Note: ${formatDay(changeTo)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
+						: 'Request sent to the client.'
+				);
+				changeReason = '';
+				changeTo = '';
+				await invalidateAll();
+			} else {
+				changeMessage = await errorText(res);
+			}
+		} finally {
+			busy = false;
+		}
+	}
+	async function withdrawChange(c: DateChange) {
+		const ok = await confirmAction({
+			title: 'Withdraw this date-change request?',
+			body: `${c.milestone_name}: the request to move ${formatDay(c.from_date)} to ${formatDay(c.to_date)} is cancelled and the agreed date stays.`,
+			confirmLabel: 'Withdraw request',
+			danger: true
+		});
+		if (ok) changeMessage = await run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/withdraw`), 'Request withdrawn.');
+	}
 	const STATUS_WORD: Record<string, string> = {
 		pending: 'Waiting for the client',
-		approved: 'Approved',
-		declined: 'Declined',
+		approved: 'Approved by the client',
+		declined: 'Declined by the client (original date kept)',
 		withdrawn: 'Withdrawn'
 	};
 
@@ -141,41 +203,50 @@
 	let flagExpected = $state('');
 	let flagArrived = $state('');
 	let flagNote = $state('');
-	const addFlag = async () => {
-		await run(() =>
-			sendJson(fetch, 'POST', `${api}/delay-flags`, {
-				milestone_id: flagMilestone || undefined,
-				expected_on: flagExpected,
-				arrived_on: flagArrived,
-				note: flagNote
-			})
+	let flagMessage = $state('');
+	async function addFlag(event: SubmitEvent) {
+		event.preventDefault();
+		flagMessage = await run(
+			() =>
+				sendJson(fetch, 'POST', `${api}/delay-flags`, {
+					milestone_id: flagMilestone || undefined,
+					expected_on: flagExpected,
+					arrived_on: flagArrived,
+					note: flagNote.trim()
+				}),
+			'Delay recorded.'
 		);
-		flagNote = '';
-	};
+		if (!flagMessage) flagNote = '';
+	}
 
 	// ---- studio note
 	let note = $state(untrack(() => project.studio_note?.body ?? ''));
-	const saveNote = (text: string) => run(() => sendJson(fetch, 'PUT', `${api}/note`, { body: text }));
+	let noteMessage = $state('');
+	async function saveNote(event?: SubmitEvent) {
+		event?.preventDefault();
+		const text = note.trim();
+		noteMessage = await run(
+			() => sendJson(fetch, 'PUT', `${api}/note`, { body: text }),
+			text ? 'Note saved.' : 'Note cleared.'
+		);
+		if (!noteMessage) note = text;
+	}
 </script>
 
-<p><a href="/">← All projects</a></p>
-<header class="head">
-	<div>
+<p><a class="back" href="/">← All projects</a></p>
+<div class="head">
+	<div class="title-block">
 		<h1>{project.name}</h1>
 		<p class="muted">{project.code} · {project.client_company_name}{project.job_type ? ` · ${project.job_type}` : ''}</p>
 	</div>
 	<div class="badges">
 		<HealthBadge health={project.health} />
 		<TurnBadge turn={project.turn} />
-		<span class="muted">Rounds {project.rounds_used} of {project.round_limit}</span>
+		<span class="muted">Review rounds {project.rounds_used} of {project.round_limit}</span>
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'No delivery date yet'}</span>
 	</div>
-</header>
+</div>
 <StageSteps stage={project.stage} />
-
-{#if message}
-	<p class="error-text" role="alert">{message}</p>
-{/if}
 
 <section class="card" aria-label="Plan">
 	<h2>Plan</h2>
@@ -199,7 +270,8 @@
 			</button>
 		</p>
 	{/if}
-	{#if warnings.length > 0}
+	<FormMessage message={planMessage} />
+	{#if showWarnings}
 		<div class="banner" role="status">
 			<p>Sent. Check these dates:</p>
 			<ul>
@@ -211,15 +283,31 @@
 	{/if}
 </section>
 
+{#if projectPeople}
+	<ProjectPeople projectId={id} people={projectPeople} studio={true} />
+{/if}
+
 <section class="card note" aria-label="Studio note">
 	<h2>Note to the client</h2>
 	{#if has('studio_note.post')}
-		<label for="note" class="muted">One line the client sees on their project page</label>
-		<div class="inline">
-			<input id="note" class="field" type="text" maxlength="200" bind:value={note} />
-			<button type="button" class="btn secondary" disabled={!ready || busy} onclick={() => saveNote(note)}>Save note</button>
-			<button type="button" class="btn secondary" disabled={!ready || busy} onclick={() => { note = ''; saveNote(''); }}>Clear</button>
-		</div>
+		<form onsubmit={saveNote} novalidate>
+			<label for="note" class="muted">One line the client sees on their project page</label>
+			<div class="inline">
+				<input id="note" class="field" type="text" maxlength="200" bind:value={note} />
+				<button type="submit" class="btn secondary" disabled={!ready || busy}>Save note</button>
+				<button
+					type="button"
+					class="btn secondary"
+					disabled={!ready || busy || !project.studio_note}
+					onclick={() => {
+						note = '';
+						void saveNote();
+					}}>Clear</button
+				>
+			</div>
+			<p class="hint">{note.length}/200</p>
+			<FormMessage message={noteMessage} />
+		</form>
 	{:else}
 		<p>{project.studio_note?.body ?? 'No note.'}</p>
 	{/if}
@@ -227,14 +315,16 @@
 
 <section aria-label="Milestones">
 	<h2>Milestones</h2>
+	<FormMessage message={orderMessage} />
 	<div class="stack">
-		{#each milestones as m, i (m.id + JSON.stringify(m))}
+		{#each milestones as m, i (m.id)}
 			<MilestoneCard
 				milestone={m}
 				projectId={id}
 				{people}
 				{can}
 				{ready}
+				planStatus={plan.plan_status}
 				isFirst={i === 0}
 				isLast={i === milestones.length - 1}
 				{run}
@@ -243,25 +333,33 @@
 			/>
 		{/each}
 		{#if milestones.length === 0}
-			<p class="muted">No milestones yet.</p>
+			<p class="muted">No milestones yet. Add them below, ending with the final delivery.</p>
 		{/if}
 	</div>
 
 	{#if has('milestone.edit')}
-		<form class="card add" onsubmit={(e) => { e.preventDefault(); addMilestone(); }}>
+		<form class="card add" onsubmit={addMilestone} novalidate>
 			<h3>Add a milestone</h3>
 			<div class="fields">
-				<label>New milestone name <input class="field" type="text" bind:value={newName} /></label>
+				<label>New milestone name <input class="field" type="text" maxlength="120" bind:value={newName} /></label>
 				<label>New milestone kind
 					<select class="field" bind:value={newKind}>
 						<option value="review">Client review</option>
 						<option value="internal">Internal</option>
+						{#if !hasDelivery}<option value="delivery">Final delivery</option>{/if}
 					</select>
 				</label>
 				<label>New milestone starts <input class="field" type="date" bind:value={newStart} /></label>
 				<label>New milestone ends <input class="field" type="date" bind:value={newEnd} /></label>
 			</div>
-			<p><button class="btn" type="submit" disabled={!ready || busy || !newName.trim() || !newStart || !newEnd}>Add milestone</button></p>
+			{#if !hasDelivery}
+				<p class="hint">The plan still needs its final delivery milestone before it can be sent.</p>
+			{/if}
+			<FormMessage message={addMessage} />
+			<p><button class="btn" type="submit" disabled={!ready || busy || addMissing.length > 0}>Add milestone</button></p>
+			{#if addMissing.length > 0}
+				<p class="hint">Fill in {addMissing.join(', ')} to add it.</p>
+			{/if}
 		</form>
 	{/if}
 </section>
@@ -275,19 +373,27 @@
 		<ul class="plain">
 			{#each dateChanges as c (c.id)}
 				<li data-testid="date-change">
-					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
-					<span class="chip chip-{c.status}">{STATUS_WORD[c.status]}</span>
-					<span class="muted">“{c.reason}”{c.requested_by ? ` — ${c.requested_by.name}` : ''}</span>
-					{#if c.decision_note}<span class="muted"> Client: “{c.decision_note}”</span>{/if}
+					<div>
+						<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
+						<span class="chip chip-{c.status}">{STATUS_WORD[c.status]}</span>
+					</div>
+					<div class="muted small">
+						“{c.reason}” — asked {c.requested_by ? `by ${c.requested_by.name} ` : ''}on {formatInstant(c.requested_at)}
+						{#if c.decided_at}
+							· {c.status === 'withdrawn' ? 'withdrawn' : 'decided'}
+							{c.decided_by ? `by ${c.decided_by.name} ` : ''}on {formatInstant(c.decided_at)}
+						{/if}
+					</div>
+					{#if c.decision_note}<div class="muted small">Client's note: “{c.decision_note}”</div>{/if}
 					{#if c.status === 'pending' && has('date_change.request')}
-						<button type="button" class="btn secondary small" disabled={!ready || busy} onclick={() => run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/withdraw`))}>Withdraw</button>
+						<button type="button" class="btn secondary small" disabled={!ready || busy} onclick={() => withdrawChange(c)}>Withdraw</button>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 	{/if}
 	{#if has('date_change.request') && agreed.length > 0}
-		<form onsubmit={(e) => { e.preventDefault(); submitChange(); }}>
+		<form onsubmit={submitChange} novalidate>
 			<h3>Ask the client to move a date</h3>
 			<div class="fields">
 				<label>Milestone
@@ -299,10 +405,20 @@
 					</select>
 				</label>
 				<label>New date <input class="field" type="date" bind:value={changeTo} /></label>
-				<label>Reason for the client <input class="field" type="text" bind:value={changeReason} /></label>
+				<label>Reason for the client <input class="field" type="text" maxlength="500" bind:value={changeReason} /></label>
 			</div>
-			<p><button class="btn" type="submit" disabled={!ready || busy || !changeMilestone || !changeTo || !changeReason.trim()}>Send request</button></p>
+			<FormMessage message={changeMessage} />
+			<p>
+				<button class="btn" type="submit" disabled={!ready || busy || !changeMilestone || !changeTo || !changeReason.trim()}>
+					Send request
+				</button>
+			</p>
+			{#if !changeMilestone || !changeTo || !changeReason.trim()}
+				<p class="hint">Choose the milestone, the new date and a short reason for the client.</p>
+			{/if}
 		</form>
+	{:else}
+		<FormMessage message={changeMessage} />
 	{/if}
 </section>
 
@@ -316,15 +432,15 @@
 			<ul class="plain">
 				{#each flags as f (f.id)}
 					<li data-testid="delay-flag">
-						{#if f.milestone_name}<strong>{f.milestone_name}</strong>: {/if}due {formatDay(f.expected_on)}, arrived {formatDay(f.arrived_on)}
-						({f.days_late} {f.days_late === 1 ? 'day' : 'days'} late)
-						{#if f.note}<span class="muted"> {f.note}</span>{/if}
+						<strong>{f.milestone_name ?? 'General'}</strong>: expected {formatDay(f.expected_on)}, arrived
+						{formatDay(f.arrived_on)} ({f.days_late} {f.days_late === 1 ? 'day' : 'days'} late)
+						{#if f.note}<span class="muted"> — {f.note}</span>{/if}
 					</li>
 				{/each}
 			</ul>
 		{/if}
 		{#if has('date_change.request')}
-			<form onsubmit={(e) => { e.preventDefault(); addFlag(); }}>
+			<form onsubmit={addFlag} novalidate>
 				<h3>Flag a client delay</h3>
 				<div class="fields">
 					<label>Related milestone
@@ -337,8 +453,9 @@
 					</label>
 					<label>Expected on <input class="field" type="date" bind:value={flagExpected} /></label>
 					<label>Arrived on <input class="field" type="date" bind:value={flagArrived} /></label>
-					<label>Note <input class="field" type="text" bind:value={flagNote} /></label>
+					<label>Note <input class="field" type="text" maxlength="500" bind:value={flagNote} /></label>
 				</div>
+				<FormMessage message={flagMessage} />
 				<p><button class="btn secondary" type="submit" disabled={!ready || busy || !flagExpected || !flagArrived}>Record delay</button></p>
 			</form>
 		{/if}
@@ -352,11 +469,20 @@
 		justify-content: space-between;
 		gap: var(--space-4);
 	}
+	.title-block {
+		min-width: 0;
+		flex: 1 1 20rem;
+	}
 	.badges {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-4);
 		align-items: center;
+	}
+	.back {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
 	}
 	section {
 		margin-top: var(--space-5);
@@ -415,8 +541,7 @@
 		color: var(--danger);
 	}
 	.small {
-		min-height: 36px;
-		padding: 0 var(--space-4);
+		font-size: 0.85rem;
 	}
 	h3 {
 		font-size: 1rem;

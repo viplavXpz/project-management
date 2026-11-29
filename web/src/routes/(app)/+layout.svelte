@@ -2,21 +2,14 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
+	import { adminAccess, firstAdminPage } from '$lib/admin/access';
+	import { page } from '$app/state';
 
 	let { data, children } = $props();
 
-	const caps = $derived(data.me.studio_caps);
-	const isAdmin = $derived(
-		caps.includes('users.manage') || caps.includes('roles.manage') || caps.includes('settings.manage')
-	);
-	// Land on the first admin screen this person may open.
-	const adminHref = $derived(
-		caps.includes('users.manage')
-			? '/admin/people'
-			: caps.includes('roles.manage')
-				? '/admin/roles'
-				: '/admin/calendar'
-	);
+	// The Admin link leads to the first admin screen this person may open (none: no link).
+	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
+	const inAdmin = $derived(page.url.pathname.startsWith('/admin'));
 
 	async function signOut() {
 		await api(fetch, '/api/auth/sign-out', { method: 'POST' });
@@ -35,34 +28,42 @@
 	<PreviewBanner name={data.me.display_name} onexit={exitPreview} />
 {/if}
 
+<a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
 	<header class="bar">
-		<a class="brand" href="/">Xperienz</a>
-		<nav aria-label="Main">
-			<a href="/">Projects</a>
-			{#if isAdmin}
-				<a href={adminHref}>Admin</a>
-			{/if}
-		</nav>
-		<div class="who">
-			<span class="muted name">{data.me.display_name}</span>
-			<button type="button" class="btn secondary small" onclick={signOut}>Sign out</button>
+		<div class="bar-inner">
+			<a class="brand" href="/">Xperienz</a>
+			<nav aria-label="Main">
+				<a href="/" aria-current={!inAdmin ? 'page' : undefined}>Projects</a>
+				{#if adminHref}
+					<a href={adminHref} aria-current={inAdmin ? 'page' : undefined}>Admin</a>
+				{/if}
+			</nav>
+			<div class="who">
+				<span class="muted name" title={data.me.display_name}>{data.me.display_name}</span>
+				<button type="button" class="btn secondary small" onclick={signOut}>Sign out</button>
+			</div>
 		</div>
 	</header>
-	<main class="content">
+	<main class="content" id="main" tabindex="-1">
 		{@render children()}
 	</main>
 </div>
 
 <style>
 	.bar {
+		background: var(--surface-1);
+		border-bottom: 1px solid var(--border);
+	}
+	/* The header lines up with the page content at every width. */
+	.bar-inner {
+		max-width: 72rem;
+		margin: 0 auto;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: var(--space-3) var(--space-5);
-		padding: var(--space-3) var(--space-4);
-		background: var(--surface-1);
-		border-bottom: 1px solid var(--border);
+		gap: var(--space-2) var(--space-5);
+		padding: var(--space-2) var(--space-4);
 	}
 	.brand {
 		color: var(--accent);
@@ -72,14 +73,25 @@
 		font-size: 0.85rem;
 		text-decoration: none;
 	}
+	.brand,
+	nav a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
 	nav {
 		flex: 1;
 		display: flex;
 		gap: var(--space-5);
 	}
 	nav a {
-		color: var(--text-strong);
+		color: var(--text-2);
 		text-decoration: none;
+		border-bottom: 2px solid transparent;
+	}
+	nav a[aria-current='page'] {
+		color: var(--text-strong);
+		border-bottom-color: var(--accent);
 	}
 	nav a:hover {
 		color: var(--accent);
@@ -88,10 +100,6 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
-	}
-	.small {
-		min-height: 36px;
-		padding: 0 var(--space-4);
 	}
 	.name {
 		max-width: 12rem;
@@ -103,5 +111,8 @@
 		max-width: 72rem;
 		margin: 0 auto;
 		padding: var(--space-5) var(--space-4);
+	}
+	.content:focus {
+		outline: none;
 	}
 </style>

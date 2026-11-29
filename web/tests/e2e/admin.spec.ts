@@ -40,7 +40,7 @@ test('admin invites a freelancer with an end date', async ({ page }) => {
 	const row = page.getByRole('row', { name: /Fay Freelance/ });
 	await expect(row).toContainText('fay@gmail.com');
 	await expect(row).toContainText('Invited');
-	await expect(row).toContainText('2027-03-31');
+	await expect(row).toContainText('31 Mar 2027');
 });
 
 test('client role editor never shows locked capabilities', async ({ page }) => {

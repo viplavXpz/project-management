@@ -66,7 +66,7 @@ async fn create(
         return Err(ApiError::InvalidRequest);
     };
     let note = body.note.as_deref().unwrap_or("").trim();
-    if note.chars().count() > NOTE_MAX_CHARS {
+    if crate::scope::has_control(note) || note.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();

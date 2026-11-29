@@ -374,3 +374,92 @@ async fn preview_cannot_write_planning(pool: PgPool) {
     // Reads still work.
     assert_eq!(call(&w, Method::GET, &plan_uri(&w, ""), &preview, None).await.0, StatusCode::OK);
 }
+
+// ---------------------------------------------------------------------------------------------
+// People on a project (QA blocker E-1: no screen could put a client on a project)
+// ---------------------------------------------------------------------------------------------
+
+fn people_uri(w: &World) -> String {
+    format!("/api/projects/{}/people", w.p1)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_studio_sees_who_is_on_a_project_and_can_invite_and_remove_them(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, people) = call(&w, Method::GET, &people_uri(&w), &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    let riya = &people["people"][0];
+    assert_eq!((riya["name"].as_str(), riya["status"].as_str(), riya["email"].as_str()), (Some("Riya"), Some("active"), Some("riya@kestrel.com")));
+    let roles: Vec<&str> = people["roles"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert!(roles.contains(&"Client lead") && roles.contains(&"Client reviewer"), "{roles:?}");
+    let lead_role = people["roles"].as_array().unwrap().iter().find(|r| r["name"] == "Client lead").unwrap()["id"].clone();
+
+    // Invite a second client lead through the existing route; they then show as invited with an invitation.
+    let (status, _) = call(&w, Method::POST, &format!("/api/projects/{}/invitations", w.p1), &w.lena_s,
+        Some(json!({ "display_name": "Dev", "email": "dev@kestrel.com", "role_id": lead_role }))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (_, people) = call(&w, Method::GET, &people_uri(&w), &w.lena_s, None).await;
+    let dev = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Dev").unwrap().clone();
+    assert_eq!(dev["status"], "invited");
+    assert!(dev["invitation_id"].is_string() && dev["invitation_expires_at"].is_string());
+
+    // Remove them: gone from the list, invitation withdrawn, audited.
+    let uri = format!("{}/{}", people_uri(&w), dev["user_id"].as_str().unwrap());
+    let (status, _) = call(&w, Method::DELETE, &uri, &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, people) = call(&w, Method::GET, &people_uri(&w), &w.lena_s, None).await;
+    assert!(people["people"].as_array().unwrap().iter().all(|p| p["name"] != "Dev"));
+    assert_eq!(scalar_i64(&w, "select count(*) from app.invitations where revoked_at is null and accepted_at is null and identifier = 'dev@kestrel.com'").await, 0);
+    assert_eq!(call(&w, Method::DELETE, &uri, &w.lena_s, None).await, not_found());
+    assert_eq!(scalar_i64(&w, "select count(*) from app.audit_events where action = 'project_member.removed'").await, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_lead_sees_colleagues_without_contacts_or_ids_and_cannot_remove(pool: PgPool) {
+    let w = world(pool).await;
+    let (status, people) = call(&w, Method::GET, &people_uri(&w), &w.riya_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{people}");
+    let text = people.to_string();
+    for secret in ["riya@kestrel.com", "user_id", "invitation_id", "email", "phone", "role_id"] {
+        assert!(!text.contains(secret), "client view leaks {secret}: {text}");
+    }
+    assert_eq!(people["people"][0]["name"], "Riya");
+    // Only roles within their own permissions are offered (the client lead has everything a reviewer has).
+    let roles: Vec<&str> = people["roles"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert!(roles.contains(&"Client reviewer"), "{roles:?}");
+    let any = Uuid::now_v7();
+    assert_eq!(call(&w, Method::DELETE, &format!("{}/{}", people_uri(&w), any), &w.riya_s, None).await, not_found());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn people_on_a_project_are_hidden_from_those_without_client_invite(pool: PgPool) {
+    let w = world(pool).await;
+    // The artist (no client.invite) and a stranger project id get the uniform 404.
+    assert_eq!(call(&w, Method::GET, &people_uri(&w), &w.arun_s, None).await, not_found());
+    assert_eq!(call(&w, Method::GET, &format!("/api/projects/{}/people", w.p2), &w.riya_s, None).await, not_found());
+    assert_eq!(call(&w, Method::GET, &format!("/api/projects/{}/people", Uuid::now_v7()), &w.lena_s, None).await, not_found());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn date_change_history_hides_withdrawn_from_clients_and_names_the_decider_for_the_studio(pool: PgPool) {
+    let w = world(pool).await;
+    confirm_via_api(&w).await;
+    let list_uri = format!("{}/date-changes", project_uri(&w));
+    // 13 Dec 2026 is a Sunday: the request is accepted with a warning.
+    let (status, first) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "to_date": "2026-12-13", "reason": "Assets late" }))).await;
+    assert_eq!((status, first["warning"].as_str()), (StatusCode::CREATED, Some("non_working_day")));
+    let (status, _) = call(&w, Method::POST, &format!("/api/date-changes/{}/withdraw", first["id"].as_str().unwrap()), &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, second) = call(&w, Method::POST, &list_uri, &w.lena_s, Some(json!({ "milestone_id": w.review.as_uuid(), "to_date": "2026-12-12", "reason": "Assets late" }))).await;
+    assert!(second.get("warning").is_none(), "Saturday is a working day: {second}");
+    let (status, _) = call(&w, Method::POST, &format!("/api/date-changes/{}/decide", second["id"].as_str().unwrap()), &w.riya_s, Some(json!({ "approve": true }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, client) = call(&w, Method::GET, &list_uri, &w.riya_s, None).await;
+    assert_eq!(client.as_array().unwrap().len(), 1, "the withdrawn one is hidden: {client}");
+    assert!(client[0].get("decided_by").is_none());
+    let (_, studio) = call(&w, Method::GET, &list_uri, &w.lena_s, None).await;
+    assert_eq!(studio.as_array().unwrap().len(), 2);
+    let approved = studio.as_array().unwrap().iter().find(|r| r["status"] == "approved").unwrap();
+    assert_eq!(approved["decided_by"]["name"], "Riya");
+    assert!(approved["decided_at"].is_string());
+}

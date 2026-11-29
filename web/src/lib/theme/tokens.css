@@ -164,3 +164,90 @@ select {
 		scroll-behavior: auto !important;
 	}
 }
+
+/* ---- QA pass: robustness for any text people type ---------------------------------------- */
+
+/* Long words, codes and pasted URLs wrap instead of pushing the page sideways. */
+body {
+	overflow-wrap: anywhere;
+}
+
+/* Flex and grid children may shrink below their content, so long text wraps inside them. */
+.card,
+.row-card,
+.main,
+.facts,
+li,
+td,
+th,
+article,
+section {
+	min-width: 0;
+}
+
+.btn.small,
+.btn.secondary.small {
+	min-height: 40px;
+}
+
+/* Comfortable touch targets on phones (WCAG 2.5.8; the studio's own aim is 44px). */
+@media (max-width: 720px), (pointer: coarse) {
+	.btn,
+	.btn.small,
+	.btn.secondary.small {
+		min-height: 44px;
+	}
+	input[type='checkbox'],
+	input[type='radio'] {
+		width: 22px;
+		height: 22px;
+	}
+}
+
+/* Disabled buttons: clearly inactive but still readable (not just half transparent). */
+.btn:disabled {
+	opacity: 1;
+	background: var(--surface-3);
+	color: var(--text-2);
+	border-color: var(--border);
+}
+
+.btn.danger {
+	background: var(--danger);
+	color: #111;
+}
+
+/* Skip link: hidden until focused by keyboard. */
+.skip-link {
+	position: absolute;
+	left: var(--space-4);
+	top: -100px;
+	z-index: 60;
+	padding: var(--space-3) var(--space-4);
+	background: var(--accent);
+	color: var(--on-accent);
+	border-radius: var(--radius-input);
+	font-weight: 600;
+}
+.skip-link:focus {
+	top: var(--space-3);
+}
+
+/* A text-looking button for secondary actions ("Add a client company"). */
+.link-button {
+	background: none;
+	border: 0;
+	padding: var(--space-2) 0;
+	min-height: 44px;
+	color: var(--accent);
+	cursor: pointer;
+	text-decoration: underline;
+	font: inherit;
+}
+
+/* Hint under a disabled main button, saying what is still missing. */
+.hint {
+	font-size: 0.85rem;
+	color: var(--text-2);
+	margin: var(--space-1) 0 0;
+}

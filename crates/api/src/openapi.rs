@@ -28,6 +28,7 @@ pub fn build() -> utoipa::openapi::OpenApi {
         routes::date_changes::Doc::openapi(),
         routes::delay_flags::Doc::openapi(),
         routes::notes::Doc::openapi(),
+        routes::project_people::Doc::openapi(),
         routes::invitations::Doc::openapi(),
         routes::admin_roles::Doc::openapi(),
         routes::admin_users::Doc::openapi(),

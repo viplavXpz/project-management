@@ -53,7 +53,7 @@ async fn replace(
         return Err(ApiError::InvalidRequest);
     };
     let text = body.body.trim();
-    if text.chars().count() > NOTE_MAX_CHARS {
+    if crate::scope::has_control(text) || text.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();

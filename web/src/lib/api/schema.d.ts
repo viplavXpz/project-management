@@ -625,6 +625,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/people/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/plan": {
         parameters: {
             query?: never;
@@ -913,6 +945,8 @@ export interface components {
         CreatedRequest: {
             /** Format: uuid */
             id: string;
+            /** @description `non_working_day` or `holiday` when the new date is a day off (shown, never blocking). */
+            warning?: string | null;
         };
         CreatedTask: {
             /** Format: uuid */
@@ -920,6 +954,7 @@ export interface components {
         };
         DateChangeView: {
             decided_at?: string | null;
+            decided_by?: null | components["schemas"]["PersonRef"];
             decision_note?: string | null;
             /** Format: date */
             from_date: string;
@@ -1117,6 +1152,37 @@ export interface components {
          *     client users (per-audience projections; data is removed, never hidden).
          */
         ProjectListDoc: components["schemas"]["ProjectSummaryStudio"][] | components["schemas"]["ProjectSummaryClient"][];
+        ProjectPeopleClient: {
+            people: components["schemas"]["ProjectPersonClient"][];
+            roles: components["schemas"]["RoleChoice"][];
+        };
+        /** @description Documentation-only: the studio or the client shape, by audience. */
+        ProjectPeopleDoc: components["schemas"]["ProjectPeopleStudio"] | components["schemas"]["ProjectPeopleClient"];
+        ProjectPeopleStudio: {
+            people: components["schemas"]["ProjectPersonStudio"][];
+            roles: components["schemas"]["RoleChoice"][];
+        };
+        ProjectPersonClient: {
+            name: string;
+            role_name: string;
+            /** @description `active`, `invited` or `expired`. */
+            status: string;
+        };
+        ProjectPersonStudio: {
+            email?: string | null;
+            invitation_expires_at?: string | null;
+            /** Format: uuid */
+            invitation_id?: string | null;
+            name: string;
+            phone?: string | null;
+            /** Format: uuid */
+            role_id: string;
+            role_name: string;
+            /** @description `active`, `invited`, `expired` or `withdrawn`. */
+            status: string;
+            /** Format: uuid */
+            user_id: string;
+        };
         /** @description What client users see of a project. No code, company, job type or members. */
         ProjectSummaryClient: {
             /** Format: date */
@@ -1162,6 +1228,11 @@ export interface components {
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
+        };
+        RoleChoice: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         RoleCreateBody: {
             /** @description Required unless `copy_from` is given (then the source's capabilities are the default). */
@@ -2902,6 +2973,62 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPeopleDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Client person */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

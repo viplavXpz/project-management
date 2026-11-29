@@ -67,7 +67,7 @@ async fn create(
         return Err(ApiError::InvalidRequest);
     };
     let name = body.name.trim();
-    if name.is_empty() || name.chars().count() > NAME_MAX_CHARS {
+    if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     let now = state.clock.now();

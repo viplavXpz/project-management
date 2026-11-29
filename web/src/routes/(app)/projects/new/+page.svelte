@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
+	import { COMPANY_MESSAGES, errorText } from '$lib/admin/errors';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 
 	let { data } = $props();
 
@@ -10,23 +12,54 @@
 	let companies = $state(untrack(() => [...data.companies]));
 	let companyId = $state(untrack(() => data.companies[0]?.id ?? ''));
 	let newCompany = $state('');
-	let addingCompany = $state(false);
+	let addingCompany = $state(untrack(() => data.companies.length === 0));
+	let companyMessage = $state('');
 	let code = $state('');
 	let name = $state('');
 	let jobType = $state('');
 	let templateId = $state('');
-	let roundLimit = $state(3);
+	let roundLimit = $state<number | null>(3);
 	let sendMode = $state('any_member');
 	let busy = $state(false);
 	let message = $state('');
+	let tried = $state(false);
+	let companyInput: HTMLInputElement | undefined = $state();
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
+	// Field problems found before anything is sent (shown once the person tries to submit).
+	const codeProblem = $derived(
+		!code.trim()
+			? 'Enter a project code.'
+			: /\s/.test(code.trim())
+				? 'A project code has no spaces (use - or _ instead).'
+				: ''
+	);
+	const nameProblem = $derived(!name.trim() ? 'Enter a project name.' : '');
+	const roundsProblem = $derived(
+		roundLimit === null || !Number.isInteger(roundLimit) || roundLimit < 0 || roundLimit > 20
+			? 'Enter a whole number from 0 to 20.'
+			: ''
+	);
+	const companyProblem = $derived(!companyId ? 'Choose or add a client company first.' : '');
+
+	async function openAddCompany() {
+		addingCompany = true;
+		companyMessage = '';
+		await tick();
+		companyInput?.focus();
+	}
+
 	async function addCompany() {
-		if (busy || !newCompany.trim()) return;
+		if (busy) return;
+		companyMessage = '';
+		if (!newCompany.trim()) {
+			companyMessage = 'Enter the company name.';
+			companyInput?.focus();
+			return;
+		}
 		busy = true;
-		message = '';
 		const res = await postJson(fetch, '/api/companies', { name: newCompany.trim() });
 		busy = false;
 		if (res.status === 201) {
@@ -35,16 +68,24 @@
 			companyId = created.id;
 			newCompany = '';
 			addingCompany = false;
+			toast(`${created.name} added.`);
 		} else {
-			message = await errorText(res);
+			companyMessage = await errorText(res, COMPANY_MESSAGES);
+			companyInput?.focus();
 		}
 	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
-		busy = true;
+		tried = true;
 		message = '';
+		if (companyProblem || codeProblem || nameProblem || roundsProblem) {
+			await tick();
+			document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+			return;
+		}
+		busy = true;
 		const res = await postJson(fetch, '/api/projects', {
 			company_id: companyId,
 			code: code.trim(),
@@ -57,10 +98,11 @@
 		busy = false;
 		if (res.status === 201) {
 			const created = await res.json();
+			toast('Project created.');
 			await invalidateAll();
 			await goto(`/projects/${created.id}`);
 		} else {
-			message = await errorText(res);
+			message = await errorText(res, COMPANY_MESSAGES);
 		}
 	}
 </script>
@@ -69,18 +111,23 @@
 	<title>New project · Xperienz</title>
 </svelte:head>
 
-<p><a href="/">← Projects</a></p>
+<p><a class="back" href="/">← Projects</a></p>
 <h1>New project</h1>
 
 <form class="card" onsubmit={submit} novalidate>
 	<label for="company">Client company</label>
 	{#if companies.length > 0 && !addingCompany}
-		<select id="company" class="field" bind:value={companyId}>
+		<select
+			id="company"
+			class="field"
+			bind:value={companyId}
+			aria-invalid={tried && companyProblem ? 'true' : undefined}
+		>
 			{#each companies as c (c.id)}
 				<option value={c.id}>{c.name}</option>
 			{/each}
 		</select>
-		<p><button type="button" class="link" onclick={() => (addingCompany = true)}>Add a client company</button></p>
+		<button type="button" class="link-button" onclick={openAddCompany}>Add a client company</button>
 	{:else}
 		<div class="inline">
 			<input
@@ -89,37 +136,83 @@
 				type="text"
 				placeholder="Company name"
 				aria-label="New company name"
+				maxlength="120"
+				bind:this={companyInput}
 				bind:value={newCompany}
 				autocomplete="off"
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						void addCompany();
+					}
+				}}
 			/>
-			<button type="button" class="btn secondary" disabled={!ready || busy} onclick={addCompany}>
+			<button type="button" class="btn secondary nowrap" disabled={!ready || busy} onclick={addCompany}>
 				Save company
 			</button>
 		</div>
+		<FormMessage message={companyMessage} />
 		{#if companies.length > 0}
-			<p><button type="button" class="link" onclick={() => (addingCompany = false)}>Choose an existing company</button></p>
+			<button type="button" class="link-button" onclick={() => ((addingCompany = false), (companyMessage = ''))}>
+				Choose an existing company
+			</button>
 		{/if}
 	{/if}
+	{#if tried && companyProblem}<p class="error-text field-error">{companyProblem}</p>{/if}
 
 	<label for="code">Project code</label>
-	<input id="code" class="field" type="text" bind:value={code} required autocomplete="off" placeholder="KES-2027-01" />
+	<input
+		id="code"
+		class="field"
+		type="text"
+		maxlength="40"
+		bind:value={code}
+		autocomplete="off"
+		placeholder="KES-2027-01"
+		aria-invalid={tried && codeProblem ? 'true' : undefined}
+		aria-describedby="code-help{tried && codeProblem ? ' code-error' : ''}"
+	/>
+	<p id="code-help" class="hint">Up to 40 characters, no spaces. Codes are unique, ignoring capitals.</p>
+	{#if tried && codeProblem}<p id="code-error" class="error-text field-error">{codeProblem}</p>{/if}
 
 	<label for="name">Project name</label>
-	<input id="name" class="field" type="text" bind:value={name} required autocomplete="off" />
+	<input
+		id="name"
+		class="field"
+		type="text"
+		maxlength="120"
+		bind:value={name}
+		autocomplete="off"
+		aria-invalid={tried && nameProblem ? 'true' : undefined}
+		aria-describedby={tried && nameProblem ? 'name-error' : undefined}
+	/>
+	{#if tried && nameProblem}<p id="name-error" class="error-text field-error">{nameProblem}</p>{/if}
 
 	<label for="job">Kind of job <span class="muted">(optional, e.g. 3D video, ad, render)</span></label>
-	<input id="job" class="field" type="text" bind:value={jobType} autocomplete="off" />
+	<input id="job" class="field" type="text" maxlength="60" bind:value={jobType} autocomplete="off" />
 
 	<label for="template">Start from a template</label>
 	<select id="template" class="field" bind:value={templateId}>
-		<option value="">No template: I'll add milestones myself</option>
+		<option value="">No template (add milestones yourself)</option>
 		{#each data.templates as t (t.id)}
 			<option value={t.id}>{t.name}</option>
 		{/each}
 	</select>
 
 	<label for="rounds">Review cycles included</label>
-	<input id="rounds" class="field" type="number" min="0" max="20" bind:value={roundLimit} />
+	<input
+		id="rounds"
+		class="field"
+		type="number"
+		min="0"
+		max="20"
+		step="1"
+		inputmode="numeric"
+		bind:value={roundLimit}
+		aria-invalid={tried && roundsProblem ? 'true' : undefined}
+		aria-describedby={tried && roundsProblem ? 'rounds-error' : undefined}
+	/>
+	{#if tried && roundsProblem}<p id="rounds-error" class="error-text field-error">{roundsProblem}</p>{/if}
 
 	<label for="mode">Who can send feedback to the studio</label>
 	<select id="mode" class="field" bind:value={sendMode}>
@@ -127,13 +220,9 @@
 		<option value="client_lead_only">Only a client lead</option>
 	</select>
 
-	{#if message}
-		<p class="error-text" role="alert">{message}</p>
-	{/if}
+	<FormMessage {message} />
 	<p>
-		<button class="btn" type="submit" disabled={!ready || busy || !companyId || !code.trim() || !name.trim()}>
-			Create project
-		</button>
+		<button class="btn" type="submit" disabled={!ready || busy}>{busy ? 'Creating…' : 'Create project'}</button>
 	</p>
 </form>
 
@@ -149,14 +238,27 @@
 	}
 	.inline {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.link {
-		background: none;
-		border: 0;
-		padding: 0;
-		color: var(--accent);
-		cursor: pointer;
-		text-decoration: underline;
+	.inline .field {
+		flex: 1 1 12rem;
+	}
+	.nowrap {
+		white-space: nowrap;
+	}
+	.field-error {
+		margin: 0;
+	}
+	select.field {
+		text-overflow: ellipsis;
+	}
+	.back {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+	p {
+		margin: 0;
 	}
 </style>

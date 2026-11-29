@@ -70,3 +70,10 @@ pub async fn load_in_project<T>(
         .await?
         .ok_or(ApiError::NotFound)
 }
+
+/// Whether user text contains control characters (newlines, tabs, NUL...). Names, codes and
+/// one-line notes never need them, and PostgreSQL refuses NUL outright (which used to surface
+/// as a 500).
+pub fn has_control(text: &str) -> bool {
+    text.chars().any(char::is_control)
+}

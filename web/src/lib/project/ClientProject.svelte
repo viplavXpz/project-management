@@ -6,7 +6,11 @@
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import { KIND_LABEL, STATUS_LABEL, formatDay, formatInstant } from '$lib/format';
-	import type { ClientMilestone, ClientPlan, ClientProject, DateChange } from './types';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
+	import ProjectPeople from './ProjectPeople.svelte';
+	import type { ClientMilestone, ClientPlan, ClientProject, DateChange, PeopleClient } from './types';
 
 	let {
 		id,
@@ -14,6 +18,7 @@
 		milestones,
 		plan,
 		dateChanges,
+		projectPeople,
 		can
 	}: {
 		id: string;
@@ -21,6 +26,7 @@
 		milestones: ClientMilestone[];
 		plan: ClientPlan;
 		dateChanges: DateChange[];
+		projectPeople: PeopleClient | null;
 		can: string[];
 	} = $props();
 
@@ -28,13 +34,15 @@
 	onMount(() => (ready = true));
 	let busy = $state(false);
 	let message = $state('');
-	let notice = $state('');
 	let notes = $state<Record<string, string>>({});
 
 	const awaitingPlan = $derived(plan.plan_status === 'sent' && !!plan.snapshot);
 	const pending = $derived(dateChanges.filter((c) => c.status === 'pending'));
 	const decided = $derived(dateChanges.filter((c) => c.status !== 'pending'));
 	const needsYou = $derived(awaitingPlan || pending.length > 0);
+	// Whether anything waiting is something this person can do themself.
+	const canActOnSomething = $derived((awaitingPlan && can.includes('plan.confirm')) || (pending.length > 0 && can.includes('date_change.decide')));
+	let working = $state('');
 	const canConfirm = $derived(can.includes('plan.confirm'));
 	const canDecide = $derived(can.includes('date_change.decide'));
 	const planDates = $derived((plan.snapshot?.milestones ?? []).filter((m) => m.kind !== 'internal'));
@@ -45,11 +53,11 @@
 		if (busy) return;
 		busy = true;
 		message = '';
-		notice = '';
 		const res = await fn();
 		busy = false;
+		working = '';
 		if (res.ok) {
-			notice = done;
+			toast(done);
 			await invalidateAll();
 		} else {
 			message = await errorText(res);
@@ -57,14 +65,38 @@
 		}
 	}
 
-	const confirmPlan = () =>
-		act(
+	async function confirmPlan() {
+		const ok = await confirmAction({
+			title: 'Confirm the plan?',
+			body: 'These dates become agreed. After this, the studio needs your approval to move any of them later.',
+			confirmLabel: 'Confirm plan'
+		});
+		if (!ok) return;
+		working = 'confirm';
+		await act(
 			() => sendJson(fetch, 'POST', `/api/projects/${id}/plan/confirm`, { version: plan.snapshot?.version }),
 			'Thank you. The plan is confirmed and the dates are agreed.'
 		);
+	}
 
-	const decide = (change: DateChange, approve: boolean) =>
-		act(
+	async function decide(change: DateChange, approve: boolean) {
+		const ok = await confirmAction(
+			approve
+				? {
+						title: 'Approve the new date?',
+						body: `${change.milestone_name} moves from ${formatDay(change.from_date)} to ${formatDay(change.to_date)}. This becomes the agreed date.`,
+						confirmLabel: 'Approve new date'
+					}
+				: {
+						title: 'Decline the new date?',
+						body: `${change.milestone_name} stays on ${formatDay(change.from_date)}. The studio will be in touch.`,
+						confirmLabel: 'Decline',
+						danger: true
+					}
+		);
+		if (!ok) return;
+		working = change.id;
+		await act(
 			() =>
 				sendJson(fetch, 'POST', `/api/date-changes/${change.id}/decide`, {
 					approve,
@@ -72,24 +104,24 @@
 				}),
 			approve ? 'Thank you. The new date is agreed.' : 'Thank you. The original date stays.'
 		);
+	}
 
 	const STATUS_WORD: Record<string, string> = {
 		approved: 'New date agreed',
 		declined: 'Kept the original date',
-		withdrawn: 'Withdrawn by the studio'
 	};
 </script>
 
-<p><a href="/">← All projects</a></p>
-<header class="head">
+<p><a class="back" href="/">← All projects</a></p>
+<div class="head">
 	<h1>{project.name}</h1>
 	<div class="badges">
 		<HealthBadge health={project.health} />
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}</span>
 	</div>
-</header>
+</div>
 <StageSteps stage={project.stage} />
-<p class="muted">Review rounds used: {project.rounds_used} of {project.round_limit}</p>
+<p class="muted">Review rounds {project.rounds_used} of {project.round_limit}</p>
 
 {#if project.studio_note}
 	<p class="studio-note" data-testid="studio-note">
@@ -99,7 +131,7 @@
 {/if}
 
 <section class="action card" class:needs={needsYou} aria-label="Your action">
-	<h2>{needsYou ? 'Your action' : 'Nothing is waiting for you'}</h2>
+	<h2>{!needsYou ? 'Nothing is waiting for you' : canActOnSomething ? 'Your action' : 'Waiting for your client lead'}</h2>
 
 	{#if awaitingPlan}
 		<div class="item" data-testid="action-plan">
@@ -111,7 +143,7 @@
 				{/each}
 			</ul>
 			{#if canConfirm}
-				<button type="button" class="btn big" disabled={!ready || busy} onclick={confirmPlan}>Confirm plan</button>
+				<button type="button" class="btn big" disabled={!ready || busy} onclick={confirmPlan}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
 			{:else}
 				<p class="muted">A client lead on this project needs to confirm the plan.</p>
 			{/if}
@@ -127,7 +159,7 @@
 			<p class="muted">“{c.reason}”</p>
 			{#if canDecide}
 				<label>Add a note (optional)
-					<input class="field" type="text" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
+					<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
 				</label>
 				<div class="buttons">
 					<button type="button" class="btn big" disabled={!ready || busy} onclick={() => decide(c, true)}>Approve new date</button>
@@ -142,8 +174,7 @@
 	{#if !needsYou}
 		<p class="muted">We'll let you know here when the studio needs something from you.</p>
 	{/if}
-	{#if message}<p class="error-text" role="alert">{message}</p>{/if}
-	{#if notice}<p role="status">{notice}</p>{/if}
+	<FormMessage {message} />
 </section>
 
 <section aria-label="Progress">
@@ -168,6 +199,10 @@
 	{/if}
 </section>
 
+{#if projectPeople}
+	<ProjectPeople projectId={id} people={projectPeople} studio={false} />
+{/if}
+
 {#if decided.length > 0}
 	<section aria-label="Date changes">
 		<h2>Date changes</h2>
@@ -175,7 +210,7 @@
 			{#each decided as c (c.id)}
 				<li>
 					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → {formatDay(c.to_date)}
-					<span class="muted">· {STATUS_WORD[c.status]}</span>
+					<span class="muted">· {STATUS_WORD[c.status]}{c.decided_at ? ` on ${formatInstant(c.decided_at)}` : ''}</span>
 				</li>
 			{/each}
 		</ul>
@@ -183,6 +218,11 @@
 {/if}
 
 <style>
+	.back {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
 	.head {
 		display: flex;
 		flex-wrap: wrap;
@@ -232,7 +272,7 @@
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-3);
+		gap: var(--space-5) var(--space-4);
 		margin-top: var(--space-3);
 	}
 	.big {

@@ -372,7 +372,7 @@ pub struct CreatedProject {
 
 fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
     let t = text.trim();
-    if t.is_empty() || t.chars().count() > max {
+    if t.is_empty() || crate::scope::has_control(t) || t.chars().count() > max {
         return Err(ApiError::Unprocessable(code));
     }
     Ok(t.to_string())
@@ -399,7 +399,7 @@ fn job_type(text: &str) -> Result<Option<String>, ApiError> {
     if t.is_empty() {
         return Ok(None);
     }
-    if t.chars().count() > JOB_TYPE_MAX_CHARS {
+    if crate::scope::has_control(t) || t.chars().count() > JOB_TYPE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_job_type"));
     }
     Ok(Some(t.to_string()))
@@ -421,6 +421,10 @@ async fn create(
         return Err(ApiError::InvalidRequest);
     };
     let code = clean(&body.code, CODE_MAX_CHARS, "invalid_code")?;
+    // A code is an identifier people type and read out: no spaces or control characters.
+    if code.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(ApiError::Unprocessable("invalid_code"));
+    }
     let name = clean(&body.name, NAME_MAX_CHARS, "invalid_name")?;
     let job = body.job_type.as_deref().map(job_type).transpose()?.flatten();
     let rounds = round_limit(body.round_limit.unwrap_or(3))?;

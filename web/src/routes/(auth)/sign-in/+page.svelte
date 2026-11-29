@@ -25,11 +25,25 @@
 		else if (/^[+\d\s()-]{6,}$/.test(v)) channel = 'whatsapp';
 	}
 
+	/** A plausible email or phone number. Checking the format reveals nothing about accounts. */
+	function looksSendable(value: string, via: 'email' | 'whatsapp'): boolean {
+		if (via === 'email') return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value);
+		return /^\+?[\d\s()-]{7,20}$/.test(value) && value.replace(/\D/g, '').length >= 7;
+	}
+
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
-		busy = true;
 		message = '';
+		const value = identifier.trim();
+		if (!looksSendable(value, channel)) {
+			message =
+				channel === 'email'
+					? 'Enter your email address, like name@company.com.'
+					: 'Enter your WhatsApp number with the country code, like +91 98765 43210.';
+			return;
+		}
+		busy = true;
 		try {
 			const res = await postJson(fetch, '/api/auth/code/request', {
 				identifier: identifier.trim(),
@@ -88,6 +102,8 @@
 			autocapitalize="off"
 			spellcheck="false"
 			required
+			aria-invalid={message ? 'true' : undefined}
+			aria-describedby={message ? 'identifier-error' : undefined}
 			bind:value={identifier}
 			oninput={guessChannel}
 		/>
@@ -99,7 +115,7 @@
 			>
 		</fieldset>
 		{#if message}
-			<p class="error-text" role="alert">{message}</p>
+			<p class="error-text" role="alert" id="identifier-error">{message}</p>
 		{/if}
 		<button class="btn wide" type="submit" disabled={busy || !ready}>Send me a code</button>
 	</form>

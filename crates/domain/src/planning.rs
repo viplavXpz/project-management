@@ -82,6 +82,10 @@ fn due(m: &MilestoneFacts) -> NaiveDate {
 }
 
 pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
+    // Delivered is the end: leftover open milestones no longer make the project late.
+    if stage(f) == Stage::Delivered {
+        return Health::OnTrack;
+    }
     let not_done = || f.milestones.iter().filter(|m| m.status != WorkStatus::Done);
     if not_done().any(|m| m.kind.client_facing() && today > due(m)) {
         Health::Late
@@ -318,6 +322,18 @@ mod tests {
             ms(3, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 30), Some(d(2026, 12, 30))),
         ];
         assert_eq!(health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 20)), Health::OnTrack);
+    }
+
+    #[test]
+    fn a_delivered_project_is_never_late_or_at_risk() {
+        // QA B-13: once the final delivery is done, leftover open milestones do not keep it "Late".
+        let m = [
+            ms(1, Review, InProgress, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5))),
+            ms(2, Delivery, Done, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 10))),
+        ];
+        let mut f = facts(PlanStatus::Confirmed, &m);
+        f.pending_date_change = true;
+        assert_eq!(health(&f, d(2027, 1, 1)), Health::OnTrack);
     }
 
     #[test]

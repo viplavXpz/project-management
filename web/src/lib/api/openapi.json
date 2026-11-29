@@ -2042,6 +2042,89 @@
         ]
       }
     },
+    "/api/projects/{id}/people": {
+      "get": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPeopleDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/people/{user_id}": {
+      "delete": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Client person",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/plan": {
       "get": {
         "tags": [
@@ -2921,6 +3004,13 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "warning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`non_working_day` or `holiday` when the new date is a day off (shown, never blocking)."
           }
         }
       },
@@ -2953,6 +3043,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "decided_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PersonRef",
+                "description": "Studio users only: who decided (a client lead) or withdrew (the studio)."
+              }
             ]
           },
           "decision_note": {
@@ -3660,6 +3761,134 @@
         ],
         "description": "Documentation-only: the list is the studio shape for studio users, the client shape for\nclient users (per-audience projections; data is removed, never hidden)."
       },
+      "ProjectPeopleClient": {
+        "type": "object",
+        "required": [
+          "people",
+          "roles"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectPersonClient"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleChoice"
+            }
+          }
+        }
+      },
+      "ProjectPeopleDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ProjectPeopleStudio"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectPeopleClient"
+          }
+        ],
+        "description": "Documentation-only: the studio or the client shape, by audience."
+      },
+      "ProjectPeopleStudio": {
+        "type": "object",
+        "required": [
+          "people",
+          "roles"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectPersonStudio"
+            }
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleChoice"
+            }
+          }
+        }
+      },
+      "ProjectPersonClient": {
+        "type": "object",
+        "required": [
+          "name",
+          "role_name",
+          "status"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `invited` or `expired`."
+          }
+        }
+      },
+      "ProjectPersonStudio": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "role_id",
+          "role_name",
+          "status"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invitation_expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invitation_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`active`, `invited`, `expired` or `withdrawn`."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "ProjectSummaryClient": {
         "type": "object",
         "description": "What client users see of a project. No code, company, job type or members.",
@@ -3816,6 +4045,22 @@
               "format": "uuid"
             },
             "description": "Every milestone of the project, in the new order."
+          }
+        }
+      },
+      "RoleChoice": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

@@ -35,6 +35,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::date_changes::router())
         .merge(routes::delay_flags::router())
         .merge(routes::notes::router())
+        .merge(routes::project_people::router())
         .merge(routes::invitations::router())
         .merge(routes::admin_roles::router())
         .merge(routes::admin_users::router())

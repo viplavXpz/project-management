@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import '$lib/theme/tokens.css';
+	import ConfirmHost from '$lib/ui/ConfirmHost.svelte';
+	import Toaster from '$lib/ui/Toaster.svelte';
 
 	let { children } = $props();
 
@@ -8,4 +10,10 @@
 	onMount(() => document.documentElement.setAttribute('data-hydrated', 'true'));
 </script>
 
+<svelte:head>
+	<title>Xperienz</title>
+</svelte:head>
+
 {@render children()}
+<Toaster />
+<ConfirmHost />

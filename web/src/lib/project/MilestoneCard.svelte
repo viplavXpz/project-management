@@ -2,7 +2,13 @@
 	import { untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import { KIND_LABEL, STATUS_LABEL, formatDay } from '$lib/format';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import TaskRow from './TaskRow.svelte';
 	import type { MilestoneKind, Person, StudioMilestone, WorkStatus } from './types';
+
+	/** One change: resolves to an error sentence, or '' when it worked (the page then reloads data). */
+	type Run = (fn: () => Promise<Response>, done?: string) => Promise<string>;
 
 	let {
 		milestone,
@@ -10,6 +16,7 @@
 		people,
 		can,
 		ready,
+		planStatus,
 		isFirst,
 		isLast,
 		run,
@@ -21,9 +28,10 @@
 		people: Person[];
 		can: string[];
 		ready: boolean;
+		planStatus: string;
 		isFirst: boolean;
 		isLast: boolean;
-		run: (fn: () => Promise<Response>) => Promise<void>;
+		run: Run;
 		onmove: (id: string, direction: -1 | 1) => void;
 		onrequest: (id: string) => void;
 	} = $props();
@@ -35,8 +43,10 @@
 	const canRequest = $derived(can.includes('date_change.request'));
 	const tasks = $derived(milestone.tasks ?? []);
 	const locked = $derived(!!milestone.agreed_date);
+	const isDelivery = $derived(milestone.kind === 'delivery');
 
-	// The fields start from what the page loaded; the card is rebuilt whenever they change.
+	// The card keeps its own copy of the fields: a save or a status change elsewhere on the page
+	// reloads the data without wiping what someone is still typing here.
 	let name = $state(untrack(() => milestone.name));
 	let kind = $state<MilestoneKind>(untrack(() => milestone.kind));
 	let start = $state(untrack(() => milestone.planned_start));
@@ -47,31 +57,64 @@
 	let taskStart = $state(untrack(() => milestone.planned_start));
 	let taskEnd = $state(untrack(() => milestone.planned_end));
 	let taskPerson = $state('');
+	let message = $state('');
+
+	const dirty = $derived(
+		name !== milestone.name || kind !== milestone.kind || start !== milestone.planned_start || end !== milestone.planned_end
+	);
+
+	async function act(fn: () => Promise<Response>, done?: string) {
+		message = await run(fn, done);
+		return !message;
+	}
 
 	const save = () =>
-		run(() =>
-			sendJson(fetch, 'PATCH', base, {
-				name,
-				kind,
-				planned_start: start,
-				planned_end: end
-			})
+		act(
+			() => sendJson(fetch, 'PATCH', base, { name: name.trim(), kind, planned_start: start, planned_end: end }),
+			'Milestone saved.'
 		);
-	const remove = () => run(() => sendJson(fetch, 'DELETE', base));
-	const setStatus = (status: WorkStatus) => run(() => sendJson(fetch, 'PUT', `${base}/status`, { status }));
-	const savePeople = () => run(() => sendJson(fetch, 'PUT', `${base}/assignees`, { user_ids: assigned }));
-	const addTask = async () => {
-		await run(() =>
-			sendJson(fetch, 'POST', `${base}/tasks`, {
-				name: taskName,
-				planned_start: taskStart,
-				planned_end: taskEnd,
-				assignee_user_id: taskPerson || undefined
-			})
+
+	async function remove() {
+		const clientFacing = milestone.kind !== 'internal';
+		const reopens = clientFacing && planStatus === 'confirmed';
+		const withdraws = clientFacing && planStatus === 'sent';
+		const ok = await confirmAction({
+			title: `Remove “${milestone.name}”?`,
+			body: reopens
+				? 'The client agreed this plan. Removing a client milestone sends the plan back to them to confirm again.'
+				: withdraws
+					? 'The plan sent to the client changes, so it goes back to Draft and needs sending again.'
+					: tasks.length > 0
+						? `Its ${tasks.length} task(s) are removed too. This can't be undone.`
+						: "This can't be undone.",
+			confirmLabel: 'Remove milestone',
+			danger: true
+		});
+		if (ok) await act(() => sendJson(fetch, 'DELETE', base), 'Milestone removed.');
+	}
+
+	const setStatus = (status: WorkStatus) =>
+		act(() => sendJson(fetch, 'PUT', `${base}/status`, { status }), `Status set to ${STATUS_LABEL[status]}.`);
+	const savePeople = () =>
+		act(() => sendJson(fetch, 'PUT', `${base}/assignees`, { user_ids: assigned }), 'People saved.');
+
+	async function addTask(event: SubmitEvent) {
+		event.preventDefault();
+		const ok = await act(
+			() =>
+				sendJson(fetch, 'POST', `${base}/tasks`, {
+					name: taskName.trim(),
+					planned_start: taskStart,
+					planned_end: taskEnd,
+					assignee_user_id: taskPerson || undefined
+				}),
+			'Task added.'
 		);
-		taskName = '';
-		showTaskForm = false;
-	};
+		if (ok) {
+			taskName = '';
+			showTaskForm = false;
+		}
+	}
 
 	function toggle(id: string, on: boolean) {
 		assigned = on ? [...assigned, id] : assigned.filter((x) => x !== id);
@@ -79,7 +122,7 @@
 </script>
 
 <article class="card milestone" data-testid="milestone" aria-label={milestone.name}>
-	<header>
+	<div class="top">
 		<span class="kind kind-{milestone.kind}">{KIND_LABEL[milestone.kind]}</span>
 		<strong class="title">{milestone.name}</strong>
 		{#if locked}
@@ -91,52 +134,67 @@
 				<button type="button" class="btn secondary small" disabled={!ready || isLast} aria-label="Move {milestone.name} down" onclick={() => onmove(milestone.id, 1)}>↓</button>
 			</span>
 		{/if}
-	</header>
+	</div>
 
 	{#if canEdit}
-		<div class="fields">
-			<label>Name
-				<input class="field" type="text" bind:value={name} />
-			</label>
-			<label>Kind
-				<select class="field" bind:value={kind} disabled={milestone.kind === 'delivery'}>
-					<option value="review">Client review</option>
-					<option value="internal">Internal</option>
-					{#if milestone.kind === 'delivery'}<option value="delivery">Final delivery</option>{/if}
-				</select>
-			</label>
-			<label>Starts
-				<input class="field" type="date" bind:value={start} />
-			</label>
-			<label>Ends
-				<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} />
-			</label>
-			{#if locked}
-				<label>Agreed date
-					<input class="field" type="date" value={milestone.agreed_date} disabled />
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				void save();
+			}}
+			novalidate
+		>
+			<div class="fields">
+				<label>Name
+					<input class="field" type="text" maxlength="120" bind:value={name} />
 				</label>
+				<label>Kind
+					<select class="field" bind:value={kind} disabled={isDelivery} aria-describedby={isDelivery ? `why-${milestone.id}` : undefined}>
+						<option value="review">Client review</option>
+						<option value="internal">Internal</option>
+						{#if isDelivery}<option value="delivery">Final delivery</option>{/if}
+					</select>
+				</label>
+				<label>Starts
+					<input class="field" type="date" bind:value={start} />
+				</label>
+				<label>Ends
+					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} />
+				</label>
+				{#if locked}
+					<label>Agreed date
+						<input class="field" type="date" value={milestone.agreed_date} disabled />
+					</label>
+				{/if}
+			</div>
+			{#if isDelivery}
+				<p class="muted note" id="why-{milestone.id}">
+					Every plan has exactly one final delivery, so it can't be removed or changed into another kind.
+				</p>
 			{/if}
-		</div>
-		{#if locked}
-			<p class="muted note">
-				Locked: this date is agreed with the client.
-				{#if canRequest}
-					<button type="button" class="link" disabled={!ready} onclick={() => onrequest(milestone.id)}>
-						Ask the client to move it
-					</button>
+			{#if locked}
+				<p class="muted note">
+					Locked: this date is agreed with the client. You can finish earlier; a later date needs their approval.
+					{#if canRequest}
+						<button type="button" class="link-button" disabled={!ready} onclick={() => onrequest(milestone.id)}>
+							Ask the client to move it
+						</button>
+					{/if}
+				</p>
+			{/if}
+			<FormMessage {message} />
+			<p class="actions">
+				<button type="submit" class="btn small" disabled={!ready || !dirty}>Save milestone</button>
+				{#if !isDelivery}
+					<button type="button" class="btn secondary small" disabled={!ready} onclick={remove}>Remove</button>
 				{/if}
 			</p>
-		{/if}
-		<p class="actions">
-			<button type="button" class="btn small" disabled={!ready} onclick={save}>Save milestone</button>
-			{#if milestone.kind !== 'delivery'}
-				<button type="button" class="btn secondary small" disabled={!ready} onclick={remove}>Remove</button>
-			{/if}
-		</p>
+		</form>
 	{:else}
 		<p class="muted">
 			{formatDay(milestone.planned_start)} → {formatDay(milestone.planned_end)}
 		</p>
+		<FormMessage {message} />
 	{/if}
 
 	{#if canTaskEdit}
@@ -160,13 +218,17 @@
 	{#if canAssign && tasks.length === 0}
 		<fieldset class="people">
 			<legend>Assigned to</legend>
-			{#each people as person (person.user_id)}
-				<label class="check">
-					<input type="checkbox" checked={assigned.includes(person.user_id)} onchange={(e) => toggle(person.user_id, e.currentTarget.checked)} />
-					{person.name}
-				</label>
-			{/each}
-			<button type="button" class="btn secondary small" disabled={!ready} onclick={savePeople}>Save people</button>
+			{#if people.length === 0}
+				<p class="muted note">No active studio people to assign yet.</p>
+			{:else}
+				{#each people as person (person.user_id)}
+					<label class="check">
+						<input type="checkbox" checked={assigned.includes(person.user_id)} onchange={(e) => toggle(person.user_id, e.currentTarget.checked)} />
+						{person.name}
+					</label>
+				{/each}
+				<button type="button" class="btn secondary small" disabled={!ready} onclick={savePeople}>Save people</button>
+			{/if}
 		</fieldset>
 	{:else if milestone.assignees && milestone.assignees.length > 0}
 		<p class="muted">Assigned to {milestone.assignees.map((a) => a.name).join(', ')}</p>
@@ -176,37 +238,49 @@
 		<section class="tasks" aria-label="Tasks of {milestone.name}">
 			{#if tasks.length > 0}<h3>Tasks</h3>{/if}
 			<ul>
-				{#each tasks as task (task.id + task.status + task.name + task.planned_start + task.planned_end + (task.assignee?.user_id ?? ''))}
-					{@render taskRow(task)}
+				{#each tasks as task (task.id)}
+					<TaskRow
+						{task}
+						{milestone}
+						base={`${base}/tasks/${task.id}`}
+						{people}
+						{ready}
+						canEdit={canTaskEdit}
+						{canAssign}
+						{run}
+					/>
 				{/each}
 			</ul>
 			{#if canTaskEdit}
 				{#if showTaskForm}
-					<div class="fields">
-						<label>Task name
-							<input class="field" type="text" bind:value={taskName} />
-						</label>
-						<label>Task starts
-							<input class="field" type="date" bind:value={taskStart} min={milestone.planned_start} max={milestone.planned_end} />
-						</label>
-						<label>Task ends
-							<input class="field" type="date" bind:value={taskEnd} min={milestone.planned_start} max={milestone.planned_end} />
-						</label>
-						{#if canAssign}
-							<label>Task artist
-								<select class="field" bind:value={taskPerson}>
-									<option value="">Unassigned</option>
-									{#each people as person (person.user_id)}
-										<option value={person.user_id}>{person.name}</option>
-									{/each}
-								</select>
+					<form onsubmit={addTask} novalidate>
+						<div class="fields">
+							<label>Task name
+								<input class="field" type="text" maxlength="120" bind:value={taskName} />
 							</label>
-						{/if}
-					</div>
-					<p class="actions">
-						<button type="button" class="btn small" disabled={!ready || !taskName.trim()} onclick={addTask}>Add task</button>
-						<button type="button" class="btn secondary small" onclick={() => (showTaskForm = false)}>Cancel</button>
-					</p>
+							<label>Task starts
+								<input class="field" type="date" bind:value={taskStart} min={milestone.planned_start} max={milestone.planned_end} />
+							</label>
+							<label>Task ends
+								<input class="field" type="date" bind:value={taskEnd} min={milestone.planned_start} max={milestone.planned_end} />
+							</label>
+							{#if canAssign}
+								<label>Task artist
+									<select class="field" bind:value={taskPerson}>
+										<option value="">Unassigned</option>
+										{#each people as person (person.user_id)}
+											<option value={person.user_id}>{person.name}</option>
+										{/each}
+									</select>
+								</label>
+							{/if}
+						</div>
+						<p class="actions">
+							<button type="submit" class="btn small" disabled={!ready || !taskName.trim()}>Add task</button>
+							<button type="button" class="btn secondary small" onclick={() => (showTaskForm = false)}>Cancel</button>
+						</p>
+						{#if !taskName.trim()}<p class="hint">Give the task a name to add it.</p>{/if}
+					</form>
 				{:else}
 					<button type="button" class="btn secondary small" disabled={!ready} onclick={() => (showTaskForm = true)}>
 						{tasks.length === 0 ? 'Split into tasks' : 'Add a task'}
@@ -217,52 +291,13 @@
 	{/if}
 </article>
 
-{#snippet taskRow(task: import('./types').Task)}
-	{@const taskBase = `${base}/tasks/${task.id}`}
-	{@const row = { name: task.name, start: task.planned_start, end: task.planned_end, person: task.assignee?.user_id ?? '' }}
-	<li class="task" data-testid="task">
-		{#if canTaskEdit}
-			<input class="field" type="text" aria-label="Task name" value={task.name} oninput={(e) => (row.name = e.currentTarget.value)} />
-			<input class="field" type="date" aria-label="Task starts" value={task.planned_start} min={milestone.planned_start} max={milestone.planned_end} oninput={(e) => (row.start = e.currentTarget.value)} />
-			<input class="field" type="date" aria-label="Task ends" value={task.planned_end} min={milestone.planned_start} max={milestone.planned_end} oninput={(e) => (row.end = e.currentTarget.value)} />
-			{#if canAssign}
-				<select class="field" aria-label="Task artist" onchange={(e) => (row.person = e.currentTarget.value)}>
-					<option value="" selected={!row.person}>Unassigned</option>
-					{#each people as person (person.user_id)}
-						<option value={person.user_id} selected={row.person === person.user_id}>{person.name}</option>
-					{/each}
-				</select>
-			{:else if task.assignee}
-				<span class="muted">{task.assignee.name}</span>
-			{/if}
-			<select class="field" aria-label="Task status" disabled={!ready} onchange={(e) => run(() => sendJson(fetch, 'PUT', `${taskBase}/status`, { status: e.currentTarget.value }))}>
-				{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
-					<option {value} selected={task.status === value}>{label}</option>
-				{/each}
-			</select>
-			<button type="button" class="btn secondary small" disabled={!ready} onclick={() => run(() => sendJson(fetch, 'PATCH', taskBase, {
-				name: row.name,
-				planned_start: row.start,
-				planned_end: row.end,
-				...(canAssign ? { assignee_user_id: row.person || null } : {})
-			}))}>Save task</button>
-			<button type="button" class="btn secondary small" disabled={!ready} aria-label="Remove task {task.name}" onclick={() => run(() => sendJson(fetch, 'DELETE', taskBase))}>Remove</button>
-		{:else}
-			<span>{task.name}</span>
-			<span class="muted">{formatDay(task.planned_start)} → {formatDay(task.planned_end)}</span>
-			{#if task.assignee}<span class="muted">{task.assignee.name}</span>{/if}
-			<span class="muted">{STATUS_LABEL[task.status]}</span>
-		{/if}
-	</li>
-{/snippet}
-
 <style>
 	.milestone {
 		display: grid;
 		gap: var(--space-3);
 		padding: var(--space-4) var(--space-5);
 	}
-	header {
+	.top {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-3);
@@ -270,7 +305,8 @@
 	}
 	.title {
 		color: var(--text-strong);
-		flex: 1;
+		flex: 1 1 12rem;
+		min-width: 0;
 	}
 	.kind {
 		font-size: 0.8rem;
@@ -308,20 +344,13 @@
 	}
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-3);
-		margin: 0;
+		margin: var(--space-2) 0 0;
 	}
 	.note {
-		margin: 0;
+		margin: var(--space-2) 0 0;
 		font-size: 0.9rem;
-	}
-	.link {
-		background: none;
-		border: 0;
-		padding: 0;
-		color: var(--accent);
-		cursor: pointer;
-		text-decoration: underline;
 	}
 	.people {
 		border: 1px solid var(--border);
@@ -336,7 +365,9 @@
 		flex-direction: row;
 		align-items: center;
 		gap: var(--space-2);
+		min-height: 44px;
 		color: var(--text);
+		font-size: 0.95rem;
 	}
 	.tasks ul {
 		list-style: none;
@@ -345,17 +376,7 @@
 		display: grid;
 		gap: var(--space-3);
 	}
-	.task {
-		display: grid;
-		gap: var(--space-2);
-		grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-		align-items: center;
-	}
 	h3 {
 		font-size: 0.95rem;
-	}
-	.small {
-		min-height: 36px;
-		padding: 0 var(--space-4);
 	}
 </style>

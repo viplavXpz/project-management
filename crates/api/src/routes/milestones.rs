@@ -166,7 +166,7 @@ fn audit(
 
 fn clean_name(text: &str) -> Result<String, ApiError> {
     let t = text.trim();
-    if t.is_empty() || t.chars().count() > NAME_MAX_CHARS {
+    if t.is_empty() || crate::scope::has_control(t) || t.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     Ok(t.to_string())

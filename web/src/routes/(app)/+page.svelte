@@ -23,6 +23,10 @@
 		{ key: 'late', label: 'late', field: 'late' },
 		{ key: 'due_week', label: 'due this week', field: 'due_this_week' }
 	] as const;
+
+	const activeLabel = $derived(
+		data.side === 'studio' ? counterDefs.find((c) => c.key === data.filter)?.label : undefined
+	);
 </script>
 
 <svelte:head>
@@ -38,12 +42,12 @@
 			{#each data.clientProjects as project (project.id)}
 				<li class="card">
 					<h2><a href={`/projects/${project.id}`}>{project.name}</a></h2>
-					<StageSteps stage={project.stage} />
+					<StageSteps stage={project.stage} compact />
 					<p class="row">
 						<HealthBadge health={project.health} />
-						{#if project.delivery_date}
-							<span class="muted">Delivery {formatDay(project.delivery_date)}</span>
-						{/if}
+						<span class="muted">
+							{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}
+						</span>
 					</p>
 				</li>
 			{/each}
@@ -65,18 +69,29 @@
 
 	<ul class="counters" aria-label="Filters">
 		{#each counterDefs as c (c.key)}
+			{@const on = data.filter === c.key}
 			<li>
 				<a
 					class="counter"
-					class:active={data.filter === c.key}
-					href={href({ filter: data.filter === c.key ? null : c.key })}
-					aria-current={data.filter === c.key ? 'true' : undefined}
+					class:active={on}
+					href={href({ filter: on ? null : c.key })}
+					aria-current={on ? 'true' : undefined}
+					title={on ? 'Show all projects' : `Show only projects ${c.label}`}
 				>
-					<strong>{data.counters[c.field]}</strong> {c.label}
+					{#if on}<span aria-hidden="true">✓</span>{/if}
+					<strong>{data.counters[c.field]}</strong>
+					{c.label}
 				</a>
 			</li>
 		{/each}
 	</ul>
+
+	{#if activeLabel}
+		<p class="showing" role="status">
+			Showing projects {activeLabel}.
+			<a href={href({ filter: null })}>Show all projects</a>
+		</p>
+	{/if}
 
 	{#if data.total === 0}
 		<p class="muted">No projects yet. Create the first one.</p>
@@ -91,29 +106,40 @@
 						<p class="muted">{project.code} · {project.client_company_name}</p>
 						<StageSteps stage={project.stage} />
 					</div>
-					<div class="facts">
-						<TurnBadge turn={project.turn} />
-						<span class="muted">Rounds {project.rounds_used} of {project.round_limit}</span>
-						<span>{project.delivery_date ? formatDay(project.delivery_date) : 'No date yet'}</span>
-						<HealthBadge health={project.health} />
-					</div>
+					<dl class="facts">
+						<div><dt class="sr-only">Whose turn</dt><dd><TurnBadge turn={project.turn} /></dd></div>
+						<div>
+							<dt class="sr-only">Review rounds</dt>
+							<dd class="muted">Review rounds {project.rounds_used} of {project.round_limit}</dd>
+						</div>
+						<div>
+							<dt class="sr-only">Delivery</dt>
+							<dd>{project.delivery_date ? formatDay(project.delivery_date) : 'No date yet'}</dd>
+						</div>
+						<div><dt class="sr-only">Health</dt><dd><HealthBadge health={project.health} /></dd></div>
+					</dl>
 				</li>
 			{/each}
 		</ul>
 	{:else}
 		<div class="board">
 			{#each STAGES as stage (stage)}
+				{@const items = data.projects.filter((p) => p.stage === stage)}
 				<section aria-label={STAGE_LABEL[stage]}>
-					<h2>{STAGE_LABEL[stage]}</h2>
-					<ul>
-						{#each data.projects.filter((p) => p.stage === stage) as project (project.id)}
-							<li class="card">
-								<a href={`/projects/${project.id}`}>{project.name}</a>
-								<p class="muted">{project.code}</p>
-								<HealthBadge health={project.health} />
-							</li>
-						{/each}
-					</ul>
+					<h2>{STAGE_LABEL[stage]} <span class="count">{items.length}</span></h2>
+					{#if items.length === 0}
+						<p class="muted empty">Nothing here</p>
+					{:else}
+						<ul>
+							{#each items as project (project.id)}
+								<li class="card">
+									<a class="title" href={`/projects/${project.id}`}>{project.name}</a>
+									<p class="muted">{project.code}</p>
+									<HealthBadge health={project.health} />
+								</li>
+							{/each}
+						</ul>
+					{/if}
 				</section>
 			{/each}
 		</div>
@@ -140,7 +166,10 @@
 		overflow: hidden;
 	}
 	.switch a {
-		padding: var(--space-2) var(--space-4);
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		padding: 0 var(--space-4);
 		color: var(--text);
 		text-decoration: none;
 	}
@@ -158,16 +187,24 @@
 		margin: var(--space-4) 0;
 	}
 	.counter {
-		display: inline-block;
-		padding: var(--space-2) var(--space-4);
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 44px;
+		padding: 0 var(--space-4);
 		border: 1px solid var(--border);
 		border-radius: 999px;
 		color: var(--text);
 		text-decoration: none;
 	}
 	.counter.active {
+		background: var(--accent);
 		border-color: var(--accent);
-		color: var(--text-strong);
+		color: var(--on-accent);
+		font-weight: 600;
+	}
+	.showing {
+		margin: 0 0 var(--space-4);
 	}
 	.rows,
 	.cards,
@@ -182,45 +219,99 @@
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
 	}
 	.row-card {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
 		gap: var(--space-4);
+		align-items: center;
 		padding: var(--space-4) var(--space-5);
 	}
 	.facts {
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: auto auto auto auto;
 		align-items: center;
 		gap: var(--space-4);
+		margin: 0;
+		justify-content: end;
+		white-space: nowrap;
+	}
+	.facts dd {
+		margin: 0;
+	}
+	@media (max-width: 820px) {
+		.row-card {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.facts {
+			grid-template-columns: repeat(2, auto);
+			justify-content: start;
+		}
 	}
 	h2 {
 		font-size: 1.05rem;
 		margin-bottom: var(--space-1);
 	}
 	h2 a,
-	.board a {
+	.board .title {
 		color: var(--text-strong);
 		text-decoration: none;
+		display: inline-block;
+		min-height: 24px;
+	}
+	/* Keep very long names from swallowing the list. */
+	h2 a,
+	.board .title {
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
 	}
 	p {
 		margin: 0 0 var(--space-2);
 	}
 	.row {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-3);
 		align-items: center;
 	}
+	/* Four equal columns on wide screens, two by two on tablets, one under another on phones. */
 	.board {
 		display: grid;
 		gap: var(--space-4);
-		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		grid-template-columns: repeat(4, minmax(0, 1fr));
 		align-items: start;
+	}
+	@media (max-width: 1023px) {
+		.board {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+	@media (max-width: 600px) {
+		.board {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 	.board section h2 {
 		color: var(--text-2);
 		font-size: 0.9rem;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
+	}
+	.count {
+		display: inline-block;
+		min-width: 1.6em;
+		padding: 0 var(--space-2);
+		border-radius: 999px;
+		background: var(--surface-3);
+		color: var(--text);
+		text-align: center;
+		letter-spacing: 0;
+	}
+	.empty {
+		border: 1px dashed var(--border);
+		border-radius: var(--radius-card);
+		padding: var(--space-4);
+		text-align: center;
 	}
 </style>

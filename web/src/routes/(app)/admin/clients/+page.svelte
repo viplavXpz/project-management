@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
+	import { COMPANY_MESSAGES, errorText } from '$lib/admin/errors';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 
 	let { data } = $props();
 
@@ -20,10 +22,11 @@
 		const res = await postJson(fetch, '/api/companies', { name: name.trim() });
 		busy = false;
 		if (res.status === 201) {
+			toast(`${name.trim()} added.`);
 			name = '';
 			await invalidateAll();
 		} else {
-			message = await errorText(res);
+			message = await errorText(res, COMPANY_MESSAGES);
 		}
 	}
 </script>
@@ -47,8 +50,8 @@
 
 <form class="card add" onsubmit={add} novalidate>
 	<label for="company">Add a client company</label>
-	<input id="company" class="field" type="text" bind:value={name} autocomplete="off" />
-	{#if message}<p class="error-text" role="alert">{message}</p>{/if}
+	<input id="company" class="field" type="text" maxlength="120" bind:value={name} autocomplete="off" />
+	<FormMessage {message} />
 	<p><button class="btn" type="submit" disabled={!ready || busy || !name.trim()}>Add company</button></p>
 </form>
 
@@ -61,6 +64,7 @@
 		gap: var(--space-2);
 	}
 	.list .card {
+		overflow-wrap: anywhere;
 		padding: var(--space-3) var(--space-5);
 	}
 	.add {

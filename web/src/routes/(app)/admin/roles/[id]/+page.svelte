@@ -2,7 +2,9 @@
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
+	import { ROLE_MESSAGES, errorText } from '$lib/admin/errors';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
 
 	let { data } = $props();
@@ -48,10 +50,11 @@
 		);
 		busy = false;
 		if (res.ok) {
+			toast(isNew ? `${name.trim()} was created.` : 'Role saved.');
 			await goto(`/admin/roles?side=${data.side}`);
 			await invalidateAll();
 		} else {
-			message = await errorText(res);
+			message = await errorText(res, ROLE_MESSAGES);
 		}
 	}
 </script>
@@ -92,7 +95,7 @@
 	<CapabilityGroups groups={data.groups} bind:selected={caps} disabled={capsFixed} />
 
 	{#if message}
-		<p class="error-text" role="alert">{message}</p>
+		<FormMessage {message} />
 	{/if}
 	<div class="buttons">
 		<button class="btn" type="submit" disabled={busy || !ready}>Save role</button>

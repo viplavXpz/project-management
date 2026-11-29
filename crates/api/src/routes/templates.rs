@@ -103,14 +103,14 @@ async fn create(
         return Err(ApiError::InvalidRequest);
     };
     let name = body.name.trim();
-    if name.is_empty() || name.chars().count() > NAME_MAX_CHARS {
+    if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     if body.items.len() > MAX_ITEMS
         || body
             .items
             .iter()
-            .any(|i| i.name.trim().is_empty() || i.name.chars().count() > NAME_MAX_CHARS)
+            .any(|i| i.name.trim().is_empty() || crate::scope::has_control(&i.name) || i.name.chars().count() > NAME_MAX_CHARS)
     {
         return Err(ApiError::Unprocessable("invalid_name"));
     }

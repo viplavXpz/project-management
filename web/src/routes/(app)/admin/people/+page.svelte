@@ -1,40 +1,42 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { api, postJson } from '$lib/api/client';
+	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
+	import { formatDay, formatInstant } from '$lib/format';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 
 	type User = components['schemas']['AdminUserView'];
 
 	let { data } = $props();
 
 	let message = $state('');
-	let notice = $state('');
-	let confirming = $state<User | null>(null);
-	let dialog: HTMLDialogElement | undefined = $state();
+	let busy = $state(false);
 
-	const STATUS: Record<string, string> = {
-		active: 'Active',
-		invited: 'Invited',
-		deactivated: 'Deactivated'
-	};
-
-	function lastActive(u: User): string {
-		return u.last_active_at ? new Date(u.last_active_at).toLocaleString() : 'Never';
+	function status(u: User): string {
+		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation withdrawn';
+		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
-	/** Run an API call; show its failure in plain language, or refresh the list on success. */
+	/** Run an API call; show its failure in plain language, or confirm and refresh on success. */
 	async function run(call: () => Promise<Response>, done = '') {
+		if (busy) return false;
+		busy = true;
 		message = '';
-		notice = '';
-		const res = await call();
-		if (res.ok) {
-			notice = done;
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
+		try {
+			const res = await call();
+			if (res.ok) {
+				if (done) toast(done);
+				await invalidateAll();
+			} else {
+				message = await errorText(res);
+			}
+			return res.ok;
+		} finally {
+			busy = false;
 		}
-		return res.ok;
 	}
 
 	function patch(u: User, body: Record<string, unknown>) {
@@ -45,16 +47,14 @@
 		});
 	}
 
-	function askDeactivate(u: User) {
-		confirming = u;
-		dialog?.showModal();
-	}
-
-	async function confirmDeactivate() {
-		const u = confirming;
-		dialog?.close();
-		confirming = null;
-		if (u) await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`);
+	async function deactivate(u: User) {
+		const ok = await confirmAction({
+			title: `Deactivate ${u.display_name}?`,
+			body: "They are signed out straight away and can't sign in again until you reactivate them. Their history stays.",
+			confirmLabel: 'Deactivate',
+			danger: true
+		});
+		if (ok) await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`);
 	}
 
 	async function previewAs(u: User) {
@@ -78,6 +78,13 @@
 
 	async function revoke(u: User) {
 		if (!u.pending_invitation_id) return;
+		const ok = await confirmAction({
+			title: `Withdraw ${u.display_name}'s invitation?`,
+			body: 'They will not be able to sign in with it. You can invite them again later.',
+			confirmLabel: 'Withdraw invitation',
+			danger: true
+		});
+		if (!ok) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}`, { method: 'DELETE' }),
 			`The invitation to ${u.display_name} was withdrawn.`
@@ -85,9 +92,12 @@
 	}
 
 	async function changeRole(u: User, event: Event) {
-		const role_id = (event.currentTarget as HTMLSelectElement).value;
+		// Keep the element: after an await, `event.currentTarget` is gone.
+		const select = event.currentTarget as HTMLSelectElement;
+		const role_id = select.value;
 		if (!(await run(() => patch(u, { role_id }), `${u.display_name}'s role was changed.`))) {
-			(event.currentTarget as HTMLSelectElement).value = u.role_id ?? '';
+			// Refused: show the role they really have.
+			select.value = u.role_id ?? '';
 		}
 	}
 </script>
@@ -101,14 +111,9 @@
 	<a class="btn" href="/admin/people/invite">Invite someone</a>
 </div>
 
-{#if message}
-	<p class="error-text" role="alert">{message}</p>
-{/if}
-{#if notice}
-	<p role="status">{notice}</p>
-{/if}
+<FormMessage {message} />
 
-<div class="scroll">
+<div class="table">
 	<table>
 		<thead>
 			<tr>
@@ -125,16 +130,17 @@
 			{#each data.users as u (u.id)}
 				<tr>
 					<th scope="row">
-						{u.display_name}
+						<span class="person">{u.display_name}</span>
 						<span class="muted contact">{u.email ?? u.phone ?? ''}</span>
 					</th>
-					<td>{u.side === 'studio' ? 'Studio' : 'Client'}</td>
-					<td>
+					<td data-label="Side">{u.side === 'studio' ? 'Studio' : 'Client'}</td>
+					<td data-label="Role">
 						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
 							<select
 								class="field slim"
 								aria-label={`Role for ${u.display_name}`}
 								value={u.role_id ?? ''}
+								disabled={busy}
 								onchange={(e) => changeRole(u, e)}
 							>
 								{#each data.roles as r (r.id)}
@@ -145,23 +151,25 @@
 							{u.role_name ?? 'Per project'}
 						{/if}
 					</td>
-					<td>{STATUS[u.status] ?? u.status}</td>
-					<td>{lastActive(u)}</td>
-					<td>{u.access_ends_on ?? '—'}</td>
+					<td data-label="Status">{status(u)}</td>
+					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
+					<td data-label="Access ends">{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}</td>
 					<td class="actions">
 						{#if u.status === 'active' && u.id !== data.me.user_id}
-							<button type="button" class="btn secondary slim" onclick={() => previewAs(u)}>Preview as</button>
+							<button type="button" class="btn secondary slim" aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
 						{/if}
 						{#if u.pending_invitation_id}
-							<button type="button" class="btn secondary slim" onclick={() => resend(u)}>Resend</button>
-							<button type="button" class="btn secondary slim" onclick={() => revoke(u)}>Revoke</button>
+							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
+							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Withdraw invitation to {u.display_name}" onclick={() => revoke(u)}>Withdraw</button>
 						{/if}
 						{#if u.status === 'active'}
-							<button type="button" class="btn secondary slim" onclick={() => askDeactivate(u)}>Deactivate</button>
+							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
 						{:else if u.status === 'deactivated'}
 							<button
 								type="button"
 								class="btn secondary slim"
+								disabled={busy}
+								aria-label="Reactivate {u.display_name}"
 								onclick={() => run(() => patch(u, { status: 'active' }), `${u.display_name} was reactivated.`)}
 								>Reactivate</button
 							>
@@ -172,18 +180,6 @@
 		</tbody>
 	</table>
 </div>
-
-<dialog bind:this={dialog} aria-labelledby="confirm-h" onclose={() => (confirming = null)}>
-	<h2 id="confirm-h">Deactivate {confirming?.display_name}?</h2>
-	<p class="muted">
-		They are signed out straight away and can't sign in again until you reactivate them. Their
-		history stays.
-	</p>
-	<div class="buttons">
-		<button type="button" class="btn secondary" onclick={() => dialog?.close()}>Cancel</button>
-		<button type="button" class="btn" onclick={confirmDeactivate}>Deactivate</button>
-	</div>
-</dialog>
 
 <style>
 	.head {
@@ -197,15 +193,15 @@
 	.head h1 {
 		margin: 0;
 	}
-	.scroll {
-		overflow-x: auto;
+	.table {
 		border: 1px solid var(--border);
 		border-radius: var(--radius-card);
+		overflow: hidden;
 	}
 	table {
 		width: 100%;
 		border-collapse: collapse;
-		min-width: 46rem;
+		table-layout: auto;
 	}
 	th,
 	td {
@@ -218,6 +214,7 @@
 		color: var(--text-2);
 		font-weight: 500;
 		font-size: 0.85rem;
+		white-space: nowrap;
 	}
 	tbody tr:last-child th,
 	tbody tr:last-child td {
@@ -226,41 +223,78 @@
 	tbody th {
 		color: var(--text-strong);
 		font-weight: 600;
+		/* Very long names wrap inside their cell instead of stretching the table. */
+		max-width: 18rem;
+		overflow-wrap: anywhere;
 	}
 	.contact {
 		display: block;
 		font-weight: 400;
 		font-size: 0.85rem;
+		overflow-wrap: anywhere;
 	}
 	.actions {
-		display: flex;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-		justify-content: flex-end;
+		text-align: right;
+		white-space: nowrap;
+	}
+	.actions .btn + .btn {
+		margin-left: var(--space-2);
 	}
 	.slim {
-		min-height: 36px;
+		min-height: 40px;
 		padding: 0 var(--space-3);
 		font-size: 0.9rem;
 	}
 	select.slim {
 		min-width: 8rem;
 	}
-	dialog {
-		max-width: 26rem;
-		background: var(--surface-1);
-		color: var(--text);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		padding: var(--space-5);
-	}
-	dialog::backdrop {
-		background: rgba(0, 0, 0, 0.6);
-	}
-	.buttons {
-		display: flex;
-		gap: var(--space-3);
-		justify-content: flex-end;
-		margin-top: var(--space-4);
+	/* Phones and narrow windows: each person becomes a card. */
+	@media (max-width: 900px) {
+		table,
+		thead,
+		tbody,
+		tr,
+		th,
+		td {
+			display: block;
+		}
+		thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+		}
+		tbody tr {
+			padding: var(--space-3) var(--space-4);
+			border-bottom: 1px solid var(--border);
+		}
+		th,
+		td {
+			border: 0;
+			padding: var(--space-1) 0;
+			max-width: none;
+		}
+		td[data-label]::before {
+			content: attr(data-label);
+			display: inline-block;
+			min-width: 7.5rem;
+			color: var(--text-2);
+			font-size: 0.85rem;
+		}
+		.actions {
+			text-align: left;
+			white-space: normal;
+			display: flex;
+			flex-wrap: wrap;
+			gap: var(--space-2);
+			padding-top: var(--space-2);
+		}
+		.actions .btn + .btn {
+			margin-left: 0;
+		}
+		.slim {
+			min-height: 44px;
+		}
 	}
 </style>

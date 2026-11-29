@@ -19,6 +19,9 @@
 
 	const returnTo = $derived(safeReturnTo(page.url.searchParams.get('return_to')));
 
+	/** Where the code went (from the sign-in page, kept in this tab only). */
+	let sentTo = $state('');
+
 	function startCountdown() {
 		secondsLeft = RESEND_AFTER_SECONDS;
 	}
@@ -26,6 +29,11 @@
 	onMount(() => {
 		ready = true;
 		input?.focus();
+		try {
+			sentTo = JSON.parse(sessionStorage.getItem('xp_signin') ?? 'null')?.identifier ?? '';
+		} catch {
+			sentTo = '';
+		}
 		const timer = setInterval(() => {
 			if (secondsLeft > 0) secondsLeft -= 1;
 		}, 1000);
@@ -77,6 +85,11 @@
 		const res = await postJson(fetch, '/api/auth/code/request', saved);
 		if (res.status === 202) {
 			challengeId = (await res.json()).challenge_id;
+			// Keep the address bar in step, so a reload checks the code against the new request.
+			await goto(
+				`/sign-in/code?challenge=${encodeURIComponent(challengeId)}&return_to=${encodeURIComponent(returnTo)}`,
+				{ replaceState: true }
+			);
 			notice = 'We sent a new code.';
 			startCountdown();
 		} else {
@@ -90,7 +103,10 @@
 </svelte:head>
 
 <h1>Enter your code</h1>
-<p class="muted">We sent a 6-digit code. It works for 10 minutes.</p>
+<p class="muted">
+	We sent a 6-digit code{sentTo ? ` to ${sentTo}` : ""}. It works for 10 minutes. If it doesn't arrive, check the
+	address or number and ask for a new one.
+</p>
 
 <form
 	class="card"

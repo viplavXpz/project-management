@@ -3,31 +3,33 @@
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { toast } from '$lib/ui/toast.svelte';
 
 	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();
 
 	let message = $state('');
-	let confirming = $state<Role | null>(null);
-	let dialog: HTMLDialogElement | undefined = $state();
 
 	const sideLabel = $derived(data.side === 'client' ? 'client' : 'studio');
 
-	function askDelete(r: Role) {
-		confirming = r;
-		dialog?.showModal();
-	}
-
-	async function confirmDelete() {
-		const r = confirming;
-		dialog?.close();
-		confirming = null;
-		if (!r) return;
+	async function askDelete(r: Role) {
+		const ok = await confirmAction({
+			title: `Delete ${r.name}?`,
+			body: "This can't be undone. Nobody is using this role.",
+			confirmLabel: 'Delete',
+			danger: true
+		});
+		if (!ok) return;
 		message = '';
 		const res = await api(fetch, `/api/admin/roles/${r.id}`, { method: 'DELETE' });
-		if (res.ok) await invalidateAll();
-		else message = await errorText(res);
+		if (res.ok) {
+			toast(`${r.name} was deleted.`);
+			await invalidateAll();
+			document.querySelector<HTMLElement>('main h1')?.focus();
+		} else message = await errorText(res);
 	}
 </script>
 
@@ -36,7 +38,7 @@
 </svelte:head>
 
 <div class="head">
-	<h1>Roles</h1>
+	<h1 tabindex="-1">Roles</h1>
 	<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
 </div>
 
@@ -45,9 +47,7 @@
 	<a role="tab" href="/admin/roles?side=client" aria-selected={data.side === 'client'}>Client</a>
 </div>
 
-{#if message}
-	<p class="error-text" role="alert">{message}</p>
-{/if}
+<FormMessage {message} />
 
 <ul class="list">
 	{#each data.roles as r (r.id)}
@@ -64,24 +64,16 @@
 				{r.member_count === 1 ? 'person' : 'people'}
 			</p>
 			<div class="buttons">
-				<a class="btn secondary slim" href={`/admin/roles/${r.id}`}>Edit</a>
-				<a class="btn secondary slim" href={`/admin/roles/new?side=${r.side}&copy_from=${r.id}`}>Copy</a>
+				<a class="btn secondary slim" href={`/admin/roles/${r.id}`} aria-label="Edit {r.name}">Edit</a>
+				<a class="btn secondary slim" href={`/admin/roles/new?side=${r.side}&copy_from=${r.id}`} aria-label="Copy {r.name}">Copy</a>
 				{#if !r.is_builtin && r.deletable}
-					<button type="button" class="btn secondary slim" onclick={() => askDelete(r)}>Delete</button>
+					<button type="button" class="btn secondary slim" aria-label="Delete {r.name}" onclick={() => askDelete(r)}>Delete</button>
 				{/if}
 			</div>
 		</li>
 	{/each}
 </ul>
 
-<dialog bind:this={dialog} aria-labelledby="del-h" onclose={() => (confirming = null)}>
-	<h2 id="del-h">Delete {confirming?.name}?</h2>
-	<p class="muted">This can't be undone. Nobody is using this role.</p>
-	<div class="buttons end">
-		<button type="button" class="btn secondary" onclick={() => dialog?.close()}>Cancel</button>
-		<button type="button" class="btn" onclick={confirmDelete}>Delete</button>
-	</div>
-</dialog>
 
 <style>
 	.head {
@@ -143,23 +135,8 @@
 		gap: var(--space-2);
 		flex-wrap: wrap;
 	}
-	.buttons.end {
-		justify-content: flex-end;
-		margin-top: var(--space-4);
-	}
 	.slim {
-		min-height: 36px;
+		min-height: 44px;
 		padding: 0 var(--space-4);
-	}
-	dialog {
-		max-width: 26rem;
-		background: var(--surface-1);
-		color: var(--text);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		padding: var(--space-5);
-	}
-	dialog::backdrop {
-		background: rgba(0, 0, 0, 0.6);
 	}
 </style>
