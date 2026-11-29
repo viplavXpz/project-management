@@ -118,9 +118,9 @@ to the API, everything else to the web app. Both containers run as non-root user
 
 These were **not verified** here, and need a real check before the first client is invited:
 
-- The Docker images were not built (no Docker engine was available): the Compose file is validated
-  (`docker compose config`) and the Rust and web builds are proven, but run
-  `docker compose … build` once on the target machine.
+- The Docker images build and the production stack starts (checked 2026-11-29 on a developer
+  machine: Caddy TLS, security headers, migrate and bootstrap, test endpoints absent, the API
+  holds no owner credentials). Still run it once on the real server.
 - Google Workspace sign-in, Amazon SES and the Meta WhatsApp Cloud API were exercised only against
   fakes and local mock servers, never the live services.
 - Real-device behaviour (WhatsApp's in-app browser, iPhone) is untested; see the design document,

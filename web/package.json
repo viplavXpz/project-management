@@ -12,6 +12,11 @@
     "test:e2e": "playwright test",
     "prepare": "svelte-kit sync"
   },
+  "overrides": {
+    "openapi-typescript": {
+      "typescript": "$typescript"
+    }
+  },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@sveltejs/adapter-node": "^6.0.6",
