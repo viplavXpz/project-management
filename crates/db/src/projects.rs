@@ -1,11 +1,16 @@
-//! Project reads. Every function expects a connection carrying the caller's RLS context
-//! (run it inside `db::tx::with_user`), so rows the caller cannot see are simply absent.
+//! Projects: reads and the project-level writes. Every function expects a connection carrying
+//! the caller's RLS context (run it inside `db::tx::with_user`), so rows the caller cannot see
+//! are simply absent.
 //!
 //! Studio and client audiences have separate row types and separate queries: the client
-//! queries never select `code`, the company or any member, so the data is removed rather
-//! than hidden by the serializer.
+//! queries never select `code`, the company, the job type or any member, so the data is removed
+//! rather than hidden by the serializer.
 
-use domain::ids::ProjectId;
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use domain::ids::{ClientCompanyId, ProjectId};
+use domain::planning::{MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -16,25 +21,47 @@ pub struct StudioProject {
     pub code: String,
     pub name: String,
     pub client_company_name: String,
+    pub job_type: Option<String>,
+    pub round_limit: i32,
+    pub feedback_send_mode: String,
+    pub plan_status: String,
+    pub archived_at: Option<DateTime<Utc>>,
 }
 
-/// A project as client users see it: id and name only.
+/// A project as client users see it: id, name, the round limit and the plan state.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ClientProject {
     pub id: Uuid,
     pub name: String,
+    pub round_limit: i32,
+    pub plan_status: String,
 }
 
-const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_company_name \
+const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_company_name, \
+     p.job_type, p.round_limit, p.feedback_send_mode, p.plan_status, p.archived_at \
      from app.projects p \
      join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
+const CLIENT_SELECT: &str = "select id, name, round_limit, plan_status from app.projects";
+
+/// Active projects (archived ones are left out).
 pub async fn list_studio(conn: &mut PgConnection) -> Result<Vec<StudioProject>, sqlx::Error> {
-    sqlx::query_as(&format!("{STUDIO_SELECT} order by p.name, p.id"))
-        .fetch_all(conn)
-        .await
+    list_studio_filtered(conn, false).await
 }
 
+pub async fn list_studio_filtered(
+    conn: &mut PgConnection,
+    include_archived: bool,
+) -> Result<Vec<StudioProject>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "{STUDIO_SELECT} where ($1 or p.archived_at is null) order by p.name, p.id"
+    ))
+    .bind(include_archived)
+    .fetch_all(conn)
+    .await
+}
+
+/// One project, archived or not.
 pub async fn get_studio(
     conn: &mut PgConnection,
     id: ProjectId,
@@ -46,17 +73,211 @@ pub async fn get_studio(
 }
 
 pub async fn list_client(conn: &mut PgConnection) -> Result<Vec<ClientProject>, sqlx::Error> {
-    sqlx::query_as("select id, name from app.projects order by name, id")
-        .fetch_all(conn)
-        .await
+    sqlx::query_as(&format!(
+        "{CLIENT_SELECT} where archived_at is null order by name, id"
+    ))
+    .fetch_all(conn)
+    .await
 }
 
 pub async fn get_client(
     conn: &mut PgConnection,
     id: ProjectId,
 ) -> Result<Option<ClientProject>, sqlx::Error> {
-    sqlx::query_as("select id, name from app.projects where id = $1")
+    sqlx::query_as(&format!("{CLIENT_SELECT} where id = $1"))
         .bind(id.as_uuid())
         .fetch_optional(conn)
         .await
+}
+
+/// A project to create. The id is minted by the caller: the insert has no `RETURNING`, because
+/// under forced row-level security a row is not visible to the visibility function while it is
+/// being inserted (read it back with a later statement).
+#[derive(Debug, Clone)]
+pub struct NewProject<'a> {
+    pub id: ProjectId,
+    pub company: ClientCompanyId,
+    pub code: &'a str,
+    pub name: &'a str,
+    pub job_type: Option<&'a str>,
+    pub round_limit: i32,
+    pub feedback_send_mode: &'a str,
+    pub now: DateTime<Utc>,
+}
+
+/// `Ok(false)` when the studio already has a project with that code.
+pub async fn insert(conn: &mut PgConnection, p: &NewProject<'_>) -> Result<bool, sqlx::Error> {
+    let rows = sqlx::query(
+        "insert into app.projects \
+         (id, studio_id, client_company_id, code, name, job_type, round_limit, feedback_send_mode, \
+          created_at, updated_at) \
+         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $8) \
+         on conflict do nothing",
+    )
+    .bind(p.id.as_uuid())
+    .bind(p.company.as_uuid())
+    .bind(p.code)
+    .bind(p.name)
+    .bind(p.job_type)
+    .bind(p.round_limit)
+    .bind(p.feedback_send_mode)
+    .bind(p.now)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(rows == 1)
+}
+
+/// Fields to change; `None` leaves a field alone. `job_type: Some(None)` clears it.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectPatch<'a> {
+    pub name: Option<&'a str>,
+    pub job_type: Option<Option<&'a str>>,
+    pub round_limit: Option<i32>,
+    pub feedback_send_mode: Option<&'a str>,
+}
+
+/// `false` when the project is not visible to the caller.
+pub async fn update(
+    conn: &mut PgConnection,
+    id: ProjectId,
+    patch: &ProjectPatch<'_>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let (set_job_type, job_type) = match patch.job_type {
+        Some(value) => (true, value),
+        None => (false, None),
+    };
+    let rows = sqlx::query(
+        "update app.projects set \
+            name = coalesce($2, name), \
+            job_type = case when $3 then $4 else job_type end, \
+            round_limit = coalesce($5, round_limit), \
+            feedback_send_mode = coalesce($6, feedback_send_mode), \
+            updated_at = $7 \
+         where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(patch.name)
+    .bind(set_job_type)
+    .bind(job_type)
+    .bind(patch.round_limit)
+    .bind(patch.feedback_send_mode)
+    .bind(now)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(rows == 1)
+}
+
+pub async fn set_archived(
+    conn: &mut PgConnection,
+    id: ProjectId,
+    archived: bool,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let rows = sqlx::query(
+        "update app.projects set archived_at = case when $2 then $3 else null end, updated_at = $3 \
+         where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(archived)
+    .bind(now)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(rows == 1)
+}
+
+/// Everything the planning rules need to know about one project.
+#[derive(Debug, Clone)]
+pub struct PlanFacts {
+    pub plan: PlanStatus,
+    pub milestones: Vec<MilestoneFacts>,
+    pub pending_date_change: bool,
+}
+
+type MilestoneFactsRow = (
+    Uuid,
+    i32,
+    String,
+    String,
+    chrono::NaiveDate,
+    chrono::NaiveDate,
+    Option<chrono::NaiveDate>,
+);
+
+async fn load_facts(
+    conn: &mut PgConnection,
+    only: Option<ProjectId>,
+) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
+    let only = only.map(|p| p.as_uuid());
+    let projects: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, plan_status from app.projects where ($1::uuid is null or id = $1)",
+    )
+    .bind(only)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out: HashMap<Uuid, PlanFacts> = projects
+        .into_iter()
+        .map(|(id, plan)| {
+            (
+                id,
+                PlanFacts {
+                    plan: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
+                    milestones: Vec::new(),
+                    pending_date_change: false,
+                },
+            )
+        })
+        .collect();
+    let milestones: Vec<MilestoneFactsRow> = sqlx::query_as(
+        "select project_id, position, kind, status, planned_start, planned_end, agreed_date \
+         from app.milestones where ($1::uuid is null or project_id = $1) order by project_id, position",
+    )
+    .bind(only)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (project, position, kind, status, planned_start, planned_end, agreed_date) in milestones {
+        if let (Some(facts), Some(kind), Some(status)) = (
+            out.get_mut(&project),
+            MilestoneKind::parse(&kind),
+            WorkStatus::parse(&status),
+        ) {
+            facts.milestones.push(MilestoneFacts {
+                position,
+                kind,
+                status,
+                planned_start,
+                planned_end,
+                agreed_date,
+            });
+        }
+    }
+    let pending: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct project_id from app.date_change_requests \
+         where status = 'pending' and ($1::uuid is null or project_id = $1)",
+    )
+    .bind(only)
+    .fetch_all(conn)
+    .await?;
+    for project in pending {
+        if let Some(facts) = out.get_mut(&project) {
+            facts.pending_date_change = true;
+        }
+    }
+    Ok(out)
+}
+
+/// The planning facts of one project (`None` when not visible).
+pub async fn facts(
+    conn: &mut PgConnection,
+    id: ProjectId,
+) -> Result<Option<PlanFacts>, sqlx::Error> {
+    Ok(load_facts(conn, Some(id)).await?.remove(&id.as_uuid()))
+}
+
+/// The planning facts of every project the caller can see, keyed by project id.
+pub async fn facts_all(conn: &mut PgConnection) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
+    load_facts(conn, None).await
 }

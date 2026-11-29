@@ -9,13 +9,17 @@
 //! - [`testing`] (cargo feature `testing`): test harness with a real `xp_app` pool and fixtures.
 
 pub mod audit;
+pub mod calendar;
+pub mod companies;
 pub mod invitations;
+pub mod notes;
 pub mod otp;
 pub mod pool;
 pub mod principal_loader;
 pub mod projects;
 pub mod roles;
 pub mod sessions;
+pub mod templates;
 pub mod tx;
 pub mod users;
 
