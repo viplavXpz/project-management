@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ClientProject from '$lib/project/ClientProject.svelte';
 	import StudioProject from '$lib/project/StudioProject.svelte';
+	import StudioPeople from '$lib/project/StudioPeople.svelte';
 
 	let { data } = $props();
 </script>
@@ -21,6 +22,9 @@
 		projectPeople={data.projectPeople}
 		can={data.can}
 	/>
+	{#if data.studioPeople}
+		<StudioPeople projectId={data.id} people={data.studioPeople} />
+	{/if}
 {:else}
 	<ClientProject
 		id={data.id}

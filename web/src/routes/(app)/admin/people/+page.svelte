@@ -17,6 +17,7 @@
 
 	function status(u: User): string {
 		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation cancelled';
+		if (u.status === 'active' && u.access_ended) return 'Access ended';
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
@@ -92,6 +93,38 @@
 		);
 	}
 
+	/** Someone who was invited but never got in can be deleted (for example a mistaken address). */
+	function neverGotIn(u: User): boolean {
+		return u.status === 'invited' && !u.last_active_at;
+	}
+
+	async function deleteInvitee(u: User) {
+		const ok = await confirmAction({
+			title: `Delete ${u.display_name}?`,
+			body: "They never accepted their invitation. Their account and invitations are deleted, and the address can be invited again. This can't be undone.",
+			confirmLabel: 'Delete',
+			cancelLabel: 'Keep them',
+			danger: true
+		});
+		if (ok) {
+			await run(
+				() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }),
+				`${u.display_name} was deleted.`
+			);
+		}
+	}
+
+	/** The freelancer access end date being edited, by user id. */
+	let endDrafts: Record<string, string> = $state({});
+
+	async function saveAccessEnd(u: User) {
+		const access_ends_on = endDrafts[u.id];
+		if (!access_ends_on || access_ends_on === u.access_ends_on) return;
+		if (await run(() => patch(u, { access_ends_on }), `${u.display_name}'s access end date was changed.`)) {
+			delete endDrafts[u.id];
+		}
+	}
+
 	async function changeRole(u: User, event: Event) {
 		// Keep the element: after an await, `event.currentTarget` is gone.
 		const select = event.currentTarget as HTMLSelectElement;
@@ -154,14 +187,40 @@
 					</td>
 					<td data-label="Status">{status(u)}</td>
 					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
-					<td data-label="Access ends">{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}</td>
+					<td data-label="Access ends">
+						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated'}
+							<span class="end">
+								<input
+									class="field slim"
+									type="date"
+									aria-label={`Access end date for ${u.display_name}`}
+									value={endDrafts[u.id] ?? u.access_ends_on}
+									oninput={(e) => (endDrafts[u.id] = e.currentTarget.value)}
+								/>
+								{#if endDrafts[u.id] && endDrafts[u.id] !== u.access_ends_on}
+									<button
+										type="button"
+										class="btn secondary slim"
+										disabled={busy}
+										aria-label={`Save the access end date for ${u.display_name}`}
+										onclick={() => saveAccessEnd(u)}>Save</button
+									>
+								{/if}
+							</span>
+						{:else}
+							{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}
+						{/if}
+					</td>
 					<td class="actions">
-						{#if u.status === 'active' && u.id !== data.me.user_id}
+						{#if u.status === 'active' && !u.access_ended && u.id !== data.me.user_id}
 							<button type="button" class="btn secondary slim" aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
 						{/if}
 						{#if u.pending_invitation_id}
 							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
 							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Cancel the invitation to {u.display_name}" onclick={() => revoke(u)}>Cancel invitation</button>
+						{/if}
+						{#if neverGotIn(u)}
+							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Delete {u.display_name}" onclick={() => deleteInvitee(u)}>Delete</button>
 						{/if}
 						{#if u.status === 'active'}
 							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
@@ -253,6 +312,11 @@
 	}
 	select.slim {
 		min-width: 8rem;
+	}
+	.end {
+		display: inline-flex;
+		gap: var(--space-2);
+		align-items: center;
 	}
 	/* Phones and narrow windows: each person becomes a card. */
 	@media (max-width: 900px) {

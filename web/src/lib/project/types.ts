@@ -18,3 +18,4 @@ export type WorkStatus = 'not_started' | 'in_progress' | 'done';
 export type MilestoneKind = 'review' | 'internal' | 'delivery';
 export type PeopleStudio = S['ProjectPeopleStudio'];
 export type PeopleClient = S['ProjectPeopleClient'];
+export type StudioProjectPerson = S['StudioProjectPerson'];

@@ -66,6 +66,18 @@ const MESSAGES: Record<string, string> = {
 	invalid_weekdays: 'Choose at least one working day.',
 	invalid_hours: 'The working day must start before it ends.',
 	invalid_holidays: 'Each holiday needs a date and a name.',
+	is_staff: 'That address belongs to someone in the studio team, so they can’t be invited as a client.',
+	belongs_to_other_company:
+		'That address belongs to a person at another client company, so they can’t join this project.',
+	user_deactivated: 'That person’s account is deactivated. Reactivate them in Admin → People first.',
+	already_member: 'That person is already on this project. Use Change role to give them another role.',
+	workspace_address:
+		'That is a studio address. Studio team members are invited from Admin → People and sign in with Google.',
+	has_signed_in:
+		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
+	last_confirmer:
+		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
+	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again."
 };
