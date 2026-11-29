@@ -4,6 +4,7 @@ use auth::google::IdTokenVerifier;
 use domain::clock::Clock;
 use providers::{EmailSender, WhatsAppSender};
 use sqlx::PgPool;
+use storage::ObjectStore;
 
 use crate::Config;
 
@@ -16,4 +17,7 @@ pub struct AppState {
     pub whatsapp: Arc<dyn WhatsAppSender>,
     /// Exchanges Google authorization codes for ID-token claims (a fake in tests).
     pub google: Arc<dyn IdTokenVerifier>,
+    /// The object store (S3/B2, or a `MemoryStore` in tests). Mint a signed URL only after
+    /// the capability and row checks.
+    pub storage: Arc<dyn ObjectStore>,
 }

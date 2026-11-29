@@ -90,6 +90,8 @@ pub struct Harness {
     pub google: Arc<FakeGoogle>,
     pub email: providers::CaptureEmail,
     pub wa: providers::FakeWhatsApp,
+    /// The in-memory object store in the app's state.
+    pub storage: Arc<storage::MemoryStore>,
 }
 
 pub async fn harness(pool: PgPool) -> Harness {
@@ -113,6 +115,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
     let google = Arc::new(FakeGoogle::default());
     let email = providers::CaptureEmail::new();
     let wa = providers::FakeWhatsApp::new();
+    let storage = Arc::new(storage::MemoryStore::new());
     let state = AppState {
         db: db.app.clone(),
         config: Arc::new(config),
@@ -120,6 +123,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         email: Arc::new(email.clone()),
         whatsapp: Arc::new(wa.clone()),
         google: google.clone(),
+        storage: storage.clone(),
     };
     Harness {
         app: build_app(state),
@@ -130,6 +134,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
         google,
         email,
         wa,
+        storage,
     }
 }
 
@@ -172,6 +177,11 @@ pub async fn body_json(res: Response<Body>) -> Value {
 }
 
 impl Harness {
+    /// The `MemoryStore` behind the app (`accept_part`, `put_object`, `object`).
+    pub fn storage(&self) -> &storage::MemoryStore {
+        &self.storage
+    }
+
     pub async fn send(&self, req: Request<Body>) -> Response<Body> {
         self.app.clone().oneshot(req).await.unwrap()
     }

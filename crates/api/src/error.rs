@@ -41,6 +41,21 @@ pub enum ApiError {
     /// secret, code or token.
     #[error("internal error: {0}")]
     Internal(&'static str),
+    /// The object store failed or refused a call: `503 {"error":"storage_unavailable"}`
+    /// (retryable in the UI). The cause is logged, never sent.
+    #[error("storage unavailable: {0}")]
+    StorageUnavailable(storage::StorageError),
+}
+
+/// A missing object is the uniform `404`; every other storage failure is a `503` whose
+/// cause stays in the log.
+impl From<storage::StorageError> for ApiError {
+    fn from(e: storage::StorageError) -> Self {
+        match e {
+            storage::StorageError::NotFound => ApiError::NotFound,
+            other => ApiError::StorageUnavailable(other),
+        }
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -53,6 +68,10 @@ impl IntoResponse for ApiError {
             ApiError::Db(_) | ApiError::Internal(_) => {
                 tracing::error!(error = %self, "request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+            }
+            ApiError::StorageUnavailable(cause) => {
+                tracing::warn!(error = %cause, "storage call failed");
+                (StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
             }
             ApiError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
