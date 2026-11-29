@@ -5,7 +5,7 @@
 	 * The error for one form or card, shown right next to it (never at the top of the page).
 	 * When a new message appears it is scrolled into view and announced.
 	 */
-	let { message }: { message: string } = $props();
+	let { message, id }: { message: string; id?: string } = $props();
 	let el: HTMLParagraphElement | undefined = $state();
 
 	$effect(() => {
@@ -14,7 +14,7 @@
 </script>
 
 {#if message}
-	<p class="error-text form-message" role="alert" bind:this={el} data-testid="form-message">
+	<p class="error-text form-message" role="alert" {id} bind:this={el} data-testid="form-message">
 		<span aria-hidden="true">!</span>
 		{message}
 	</p>

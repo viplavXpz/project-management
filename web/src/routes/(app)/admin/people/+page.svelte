@@ -16,7 +16,7 @@
 	let busy = $state(false);
 
 	function status(u: User): string {
-		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation withdrawn';
+		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation cancelled';
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
@@ -79,15 +79,16 @@
 	async function revoke(u: User) {
 		if (!u.pending_invitation_id) return;
 		const ok = await confirmAction({
-			title: `Withdraw ${u.display_name}'s invitation?`,
+			title: `Cancel ${u.display_name}'s invitation?`,
 			body: 'They will not be able to sign in with it. You can invite them again later.',
-			confirmLabel: 'Withdraw invitation',
+			confirmLabel: 'Cancel invitation',
+			cancelLabel: 'Keep invitation',
 			danger: true
 		});
 		if (!ok) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}`, { method: 'DELETE' }),
-			`The invitation to ${u.display_name} was withdrawn.`
+			`${u.display_name}'s invitation was cancelled.`
 		);
 	}
 
@@ -160,7 +161,7 @@
 						{/if}
 						{#if u.pending_invitation_id}
 							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
-							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Withdraw invitation to {u.display_name}" onclick={() => revoke(u)}>Withdraw</button>
+							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Cancel the invitation to {u.display_name}" onclick={() => revoke(u)}>Cancel invitation</button>
 						{/if}
 						{#if u.status === 'active'}
 							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
@@ -205,6 +206,8 @@
 	}
 	th,
 	td {
+		/* Short values never break inside a word ("Studi/o"); only names and emails wrap. */
+		overflow-wrap: normal;
 		padding: var(--space-3) var(--space-4);
 		text-align: left;
 		vertical-align: middle;
@@ -220,11 +223,14 @@
 	tbody tr:last-child td {
 		border-bottom: 0;
 	}
+	td {
+		white-space: nowrap;
+	}
 	tbody th {
 		color: var(--text-strong);
 		font-weight: 600;
 		/* Very long names wrap inside their cell instead of stretching the table. */
-		max-width: 18rem;
+		max-width: 20rem;
 		overflow-wrap: anywhere;
 	}
 	.contact {

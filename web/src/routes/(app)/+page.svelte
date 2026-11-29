@@ -126,7 +126,10 @@
 							<dt class="sr-only">Delivery</dt>
 							<dd>{project.delivery_date ? formatDay(project.delivery_date) : 'No date yet'}</dd>
 						</div>
-						<div><dt class="sr-only">Health</dt><dd><HealthBadge health={project.health} /></dd></div>
+						<div>
+							<dt class="sr-only">Health</dt>
+							<dd>{#if project.archived}<span class="archived">Archived</span>{:else}<HealthBadge health={project.health} />{/if}</dd>
+						</div>
 					</dl>
 				</li>
 			{/each}
@@ -143,9 +146,9 @@
 						<ul>
 							{#each items as project (project.id)}
 								<li class="card board-card">
-									<a class="title" href={`/projects/${project.id}`}>{project.name}</a>
+									<a class="title" href={`/projects/${project.id}`}><span class="clamp">{project.name}</span></a>
 									<p class="muted">{project.code}</p>
-									<HealthBadge health={project.health} />
+									{#if project.archived}<span class="archived">Archived</span>{:else}<HealthBadge health={project.health} />{/if}
 								</li>
 							{/each}
 						</ul>
@@ -269,7 +272,7 @@
 	}
 	/* Keep very long names from swallowing the list. */
 	h2 a,
-	.board .title {
+	.board .clamp {
 		display: -webkit-box;
 		-webkit-line-clamp: 3;
 		line-clamp: 3;
@@ -335,6 +338,13 @@
 		position: absolute;
 		inset: 0;
 		border-radius: var(--radius-card);
+	}
+	.archived {
+		font-size: 0.85rem;
+		padding: 2px var(--space-3);
+		border: 1px dashed var(--text-2);
+		border-radius: 999px;
+		color: var(--text-2);
 	}
 	.empty {
 		border: 1px dashed var(--border);

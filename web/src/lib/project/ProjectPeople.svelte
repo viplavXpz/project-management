@@ -40,7 +40,7 @@
 		active: 'Active',
 		invited: 'Invited',
 		expired: 'Invitation expired',
-		withdrawn: 'Invitation withdrawn'
+		withdrawn: 'Invitation cancelled'
 	};
 
 	async function invite(event: SubmitEvent) {
@@ -98,6 +98,7 @@
 				? 'They lose access to this project straight away. You can invite them again later.'
 				: 'Their invitation is withdrawn and they are taken off this project. You can invite them again later.',
 			confirmLabel: active ? 'Remove from project' : 'Cancel invitation',
+			cancelLabel: active ? 'Keep them' : 'Keep invitation',
 			danger: true
 		});
 		if (ok) {

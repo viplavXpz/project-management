@@ -158,10 +158,10 @@
 					</select>
 				</label>
 				<label>Starts
-					<input class="field" type="date" bind:value={start} aria-invalid={message ? 'true' : undefined} />
+					<input class="field" type="date" bind:value={start} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				<label>Ends
-					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} />
+					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				{#if locked}
 					<label>Agreed date
@@ -184,7 +184,7 @@
 					{/if}
 				</p>
 			{/if}
-			<FormMessage {message} />
+			<FormMessage {message} id={`msg-${milestone.id}`} />
 			<p class="actions">
 				<button type="submit" class="btn small" disabled={!ready || !dirty}>Save milestone</button>
 				{#if !dirty}<span class="hint inline-hint">No changes to save</span>{/if}

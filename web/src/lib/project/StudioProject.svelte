@@ -267,9 +267,7 @@
 	{/if}
 	<p data-testid="plan-status">
 		{#if plan.plan_status === 'draft'}
-			{plan.ever_sent
-				? `Draft: your latest changes are not shown to the client yet (they last saw version ${plan.snapshot?.version ?? 'an earlier version'}).`
-				: 'Draft: not shown to the client yet.'}
+			{plan.ever_sent ? 'Draft: your latest changes are not shown to the client yet.' : 'Draft: not shown to the client yet.'}
 		{:else if plan.plan_status === 'sent'}
 			Sent: waiting for the client to confirm (version {plan.snapshot?.version}).
 		{:else}
