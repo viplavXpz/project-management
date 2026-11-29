@@ -143,6 +143,25 @@ pub fn ses_email_content(msg: &EmailMessage) -> Result<aws_sdk_sesv2::types::Ema
     Ok(EmailContent::builder().simple(message).build())
 }
 
+/// Whether an SES service error is worth retrying (review O3-4): throttling and the service's
+/// own failures (any 5xx, a 429) are; everything else (a rejected message, an unverified
+/// sender, a paused account) is final.
+pub fn ses_error_is_transient(code: &str, http_status: Option<u16>) -> bool {
+    matches!(
+        code,
+        "Throttling"
+            | "ThrottlingException"
+            | "TooManyRequestsException"
+            | "InternalFailure"
+            | "InternalServiceError"
+            | "InternalServerError"
+            | "ServiceUnavailable"
+            | "ServiceUnavailableException"
+            | "RequestTimeout"
+            | "RequestTimeoutException"
+    ) || http_status.is_some_and(|s| s == 429 || s >= 500)
+}
+
 #[async_trait]
 impl EmailSender for SesEmail {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId> {
@@ -154,7 +173,8 @@ impl EmailSender for SesEmail {
             // Keep only the error code: never the request, which contains the message body.
             .map_err(|e| {
                 let code = e.code().unwrap_or("unknown").to_string();
-                if e.as_service_error().is_some() {
+                let http = e.raw_response().map(|r| r.status().as_u16());
+                if e.as_service_error().is_some() && !ses_error_is_transient(&code, http) {
                     ProviderError::Rejected(format!("ses error {code}"))
                 } else {
                     ProviderError::Unavailable(format!("ses request failed ({code})"))
