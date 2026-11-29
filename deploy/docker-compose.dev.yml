@@ -89,6 +89,7 @@ services:
       DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@host.docker.internal:5544/xperienz
       # The repo .env points at 127.0.0.1, which the container cannot reach; env beats .env.
       APP_DATABASE_URL: postgres://xp_app:xp_app_dev@host.docker.internal:5544/xperienz
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@host.docker.internal:5544/xperienz
       SCRATCH_DIR: /scratch/test
       CARGO_TARGET_DIR: /target
     working_dir: /src
