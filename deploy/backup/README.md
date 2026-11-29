@@ -28,15 +28,24 @@ policies) as one `pg_dump -Fc` file per night. Not in the dump: the Postgres rol
    BACKUP_S3_ACCESS_KEY_ID=<keyID>
    BACKUP_S3_SECRET_ACCESS_KEY=<applicationKey>
    # optional: BACKUP_S3_PREFIX=xperienz   BACKUP_RETENTION_DAYS=30
+   # recommended: a dead-man's-switch check (e.g. a free healthchecks.io check, period 1 day,
+   # grace 2 hours) that emails you when no successful backup arrived:
+   BACKUP_ALERT_URL=https://hc-ping.com/<uuid>
    ```
-5. Run it once by hand and check the file appears in the bucket:
+   The script pings `BACKUP_ALERT_URL` after every good backup and `BACKUP_ALERT_URL/fail` after
+   a failed one, so both a failing backup and one that never ran (cron broken, server down) are
+   noticed. Without it, nobody hears about a failure.
+5. Run it once by hand and check the file appears in the bucket (and the check turns green):
    `deploy/backup/backup.sh`
-6. Schedule it (host crontab, `crontab -e` as the deploy user, who must be in the `docker` group):
+6. Schedule it (host crontab, `crontab -e` as the deploy user, who must be in the `docker` group).
+   The log goes to a file the deploy user owns (`/var/log` is usually not writable for them,
+   and then cron would not run the script at all); `MAILTO` also mails any output cron sees:
    ```cron
-   15 2 * * * /opt/xperienz/deploy/backup/backup.sh >> /var/log/xperienz-backup.log 2>&1
+   MAILTO=ops@your-domain.com
+   15 2 * * * /opt/xperienz/deploy/backup/backup.sh >> /opt/xperienz/deploy/backup/local/backup.log 2>&1
    ```
-   Check `/var/log/xperienz-backup.log` after the first night. Exit code 2 means the bucket
-   settings are missing (the dump was still kept locally).
+   Check `deploy/backup/local/backup.log` after the first night. Exit code 2 means the bucket
+   settings are missing (the dump was still kept locally, and the alert check gets `/fail`).
 
 The script dumps inside the running `postgres` container, verifies the dump with
 `pg_restore --list`, keeps the three newest dumps in `deploy/backup/local/` (git-ignored), uploads
@@ -56,9 +65,12 @@ deploy/backup/restore.sh --from-bucket xperienz-20261201T021500Z.dump
 deploy/backup/restore.sh deploy/backup/local/xperienz-20261201T021500Z.dump
 ```
 
-It asks you to type `RESTORE`, takes a safety dump of the current database, stops `api` and
+It asks you to type `RESTORE`, takes a safety dump of the current database (`backup.sh
+--safety`: it deletes no other local dump), checks the chosen dump once more, stops `api` and
 `web`, recreates the `xperienz` database from the dump and starts them again (the `migrate`
-step re-runs and applies any migrations newer than the dump). Everyone stays signed in only if
+step re-runs and applies any migrations newer than the dump). If anything fails after `api` and
+`web` were stopped, they are started again anyway and the script says where the safety dump is
+(the newest file in `deploy/backup/local/`): restore that one to get back to where you were. Everyone stays signed in only if
 their session existed at the time of the dump.
 
 If the server itself is gone: provision a new one, check out the same release, restore
@@ -73,7 +85,10 @@ the same passwords), then run the restore as above and `xp up -d`.
 3. Get the release and build (until CI publishes images, see `.github/workflows/ci.yml`):
    `git pull --ff-only && xp build`
 4. Apply: `xp up -d`. `migrate` runs first; `api` starts only if it succeeded; `web` starts once
-   the API is healthy. The old API finishes the requests it is serving (SIGTERM, up to 50 s).
+   the API is healthy. The old API finishes the requests it is serving (SIGTERM, up to 50 s:
+   `REQUEST_TIMEOUT_SECS` + `SHUTDOWN_GRACE_SECS` must stay at or below 45, which the API
+   checks at start; raise `stop_grace_period` of `api` in `deploy/docker-compose.yml` first if
+   you ever need longer).
 5. Check: `xp ps` (everything `healthy`), `xp logs --since 5m api`, sign in once.
 6. If `migrate` failed, `xp up` stops with an error and the API is not replaced; `xp logs migrate`
    shows why. Each migration file runs in its own transaction, so a failed one leaves nothing
