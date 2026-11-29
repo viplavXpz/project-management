@@ -484,13 +484,14 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(completed, Some(t0()));
-    // Deleting the unfinished one leaves the milestone done; a new open task reopens it.
-    with_user(&w.db.app, w.lead, async |c| {
+    // A finished milestone takes no new task: it would un-finish it (review B3-2).
+    let extra = with_user(&w.db.app, w.lead, async |c| {
         db::tasks::create(c, w.review, "Extra", d(12, 9), d(12, 10), None, t0()).await
     })
     .await
     .unwrap();
-    status("in_progress").await;
+    assert_eq!(extra, TaskOutcome::Refused("milestone_done"));
+    status("done").await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
