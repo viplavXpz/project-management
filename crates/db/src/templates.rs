@@ -142,6 +142,10 @@ pub async fn apply_to_project(
     project: ProjectId,
     start: NaiveDate,
 ) -> Result<ApplyOutcome, sqlx::Error> {
+    // Under the project lock a double submit waits, then finds the project no longer empty.
+    if crate::milestones::lock_project(conn, project).await?.is_none() {
+        return Ok(ApplyOutcome::NotFound);
+    }
     let existing: i64 = sqlx::query_scalar("select count(*) from app.milestones where project_id = $1")
         .bind(project.as_uuid())
         .fetch_one(&mut *conn)

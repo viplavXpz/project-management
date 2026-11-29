@@ -1,6 +1,6 @@
 //! Tasks: the optional split of a milestone. Studio-only (clients never receive them).
 //! A task's dates lie inside its milestone's planned dates; a split milestone is done when all
-//! its tasks are.
+//! its tasks are. Every write takes the project lock first (see `milestones::lock_project`).
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
@@ -8,7 +8,10 @@ use domain::planning::{WorkStatus, check_task_window};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::milestones::{all_active_studio_users, ensure_member, get as get_milestone, write_status};
+use crate::milestones::{
+    MilestoneRow, all_active_studio_users, ensure_member, get as get_milestone, lock_project,
+    remove_milestone_assignees, write_status,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRow {
@@ -103,8 +106,43 @@ pub enum TaskOutcome {
     Created(TaskId),
     Applied,
     NotFound,
-    /// `bad_dates`, `task_outside_milestone` or `invalid_assignee`.
+    /// `bad_dates`, `task_outside_milestone`, `invalid_assignee` or `milestone_done`.
     Refused(&'static str),
+}
+
+/// Lock the project of `milestone`, then read the milestone as it now is. `None` when either
+/// cannot be seen.
+async fn lock_milestone(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<Option<MilestoneRow>, sqlx::Error> {
+    let Some(found) = get_milestone(conn, milestone).await? else {
+        return Ok(None);
+    };
+    if lock_project(conn, found.project_id).await?.is_none() {
+        return Ok(None);
+    }
+    get_milestone(conn, milestone).await
+}
+
+/// Lock the project of a task, then read the task (and its milestone) as they now are.
+async fn lock_task(
+    conn: &mut PgConnection,
+    id: TaskId,
+) -> Result<Option<(TaskRow, MilestoneRow)>, sqlx::Error> {
+    let Some(task) = get(conn, id).await? else {
+        return Ok(None);
+    };
+    if lock_milestone(conn, task.milestone_id).await?.is_none() {
+        return Ok(None);
+    }
+    let Some(task) = get(conn, id).await? else {
+        return Ok(None);
+    };
+    let Some(parent) = get_milestone(conn, task.milestone_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some((task, parent)))
 }
 
 /// Re-derive the milestone's status from its tasks: all done is Done, any progress is
@@ -145,7 +183,7 @@ pub async fn create(
     assignee: Option<UserId>,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
-    let Some(parent) = get_milestone(conn, milestone).await? else {
+    let Some(parent) = lock_milestone(conn, milestone).await? else {
         return Ok(TaskOutcome::NotFound);
     };
     if let Err(code) = check_task_window(&parent.facts(), start, end) {
@@ -156,11 +194,36 @@ pub async fn create(
     {
         return Ok(TaskOutcome::Refused("invalid_assignee"));
     }
+    let existing: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
+        .bind(milestone.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    let first_split = existing == 0;
+    let mut assignee = assignee;
+    let mut status = WorkStatus::NotStarted;
+    if first_split {
+        // Splitting a finished milestone would un-finish it (and un-deliver the project).
+        if parent.status == WorkStatus::Done {
+            return Ok(TaskOutcome::Refused("milestone_done"));
+        }
+        // The first task carries the work already started, so the split does not send the
+        // milestone back to Not started.
+        status = parent.status;
+        // From now on work is assigned per task: a sole whole-milestone assignee moves onto
+        // the first task (unless it names someone), everyone else is unassigned.
+        let removed = remove_milestone_assignees(conn, milestone, &[]).await?;
+        if assignee.is_none()
+            && let [only] = removed.as_slice()
+            && all_active_studio_users(conn, &[*only]).await?
+        {
+            assignee = Some(UserId(*only));
+        }
+    }
     let id = TaskId::new();
     sqlx::query(
         "insert into app.tasks (id, studio_id, milestone_id, project_id, position, name, planned_start, \
-                                planned_end, assignee_user_id) \
-         select $1, app.current_studio_id(), $2, $3, coalesce(max(position) + 1, 0), $4, $5, $6, $7 \
+                                planned_end, assignee_user_id, status) \
+         select $1, app.current_studio_id(), $2, $3, coalesce(max(position) + 1, 0), $4, $5, $6, $7, $8 \
          from app.tasks where milestone_id = $2",
     )
     .bind(id.as_uuid())
@@ -170,6 +233,7 @@ pub async fn create(
     .bind(start)
     .bind(end)
     .bind(assignee.map(|u| u.as_uuid()))
+    .bind(status.as_str())
     .execute(&mut *conn)
     .await?;
     if let Some(user) = assignee {
@@ -193,15 +257,16 @@ pub async fn update(
     id: TaskId,
     patch: &TaskPatch<'_>,
 ) -> Result<TaskOutcome, sqlx::Error> {
-    let Some(task) = get(conn, id).await? else {
-        return Ok(TaskOutcome::NotFound);
-    };
-    let Some(parent) = get_milestone(conn, task.milestone_id).await? else {
+    let Some((task, parent)) = lock_task(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
     let start = patch.planned_start.unwrap_or(task.planned_start);
     let end = patch.planned_end.unwrap_or(task.planned_end);
-    if let Err(code) = check_task_window(&parent.facts(), start, end) {
+    // The window is checked only when the dates change, so a task left outside its milestone
+    // (by older rules) can still be renamed or reassigned.
+    if (start, end) != (task.planned_start, task.planned_end)
+        && let Err(code) = check_task_window(&parent.facts(), start, end)
+    {
         return Ok(TaskOutcome::Refused(code));
     }
     let assignee = match patch.assignee {
@@ -235,7 +300,7 @@ pub async fn delete(
     id: TaskId,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
-    let Some(task) = get(conn, id).await? else {
+    let Some((task, _)) = lock_task(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
     sqlx::query("delete from app.tasks where id = $1")
@@ -252,7 +317,7 @@ pub async fn set_status(
     status: WorkStatus,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
-    let Some(task) = get(conn, id).await? else {
+    let Some((task, _)) = lock_task(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
     sqlx::query("update app.tasks set status = $2 where id = $1")
