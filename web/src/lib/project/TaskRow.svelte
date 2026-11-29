@@ -113,7 +113,10 @@
 						<option value={p.user_id}>{p.name}</option>
 					{/each}
 					{#if endedAssignee}
-						<option value={endedAssignee.user_id}>{endedAssignee.name} (access ended)</option>
+						<!-- A deactivated person's name already says so ("Name (deactivated)"). -->
+						<option value={endedAssignee.user_id}>
+							{endedAssignee.name.endsWith('(deactivated)') ? endedAssignee.name : `${endedAssignee.name} (access ended)`}
+						</option>
 					{/if}
 				</select>
 			{:else if task.assignee}
