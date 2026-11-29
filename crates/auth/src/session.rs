@@ -15,6 +15,12 @@ pub fn session_ttl() -> Duration {
     Duration::seconds(SESSION_MAX_AGE_SECS)
 }
 
+/// A preview-as session lives one hour from the moment it starts and is never extended
+/// (spec §3: read-only, audited, short-lived).
+pub fn preview_ttl() -> Duration {
+    Duration::hours(1)
+}
+
 /// `last_seen_at` is bumped at most this often.
 pub fn touch_interval() -> Duration {
     Duration::minutes(5)

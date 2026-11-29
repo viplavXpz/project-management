@@ -3,12 +3,32 @@
 use domain::ids::UserId;
 use sqlx::{PgConnection, PgPool};
 
+tokio::task_local! {
+    /// Set by the preview middleware (layer 3 of read-only enforcement, Task 10).
+    static READ_ONLY: bool;
+}
+
+/// Run `fut` with every [`with_user`] transaction inside it opened `READ ONLY`.
+///
+/// Used for the whole of a preview request, so that even a handler that forgot its own checks
+/// cannot write: Postgres itself refuses (SQLSTATE `25006`). The flag is task-local, so it
+/// never leaks to other requests or to the pooled connection afterwards.
+pub fn run_read_only<F: std::future::Future>(
+    fut: F,
+) -> impl std::future::Future<Output = F::Output> {
+    READ_ONLY.scope(true, fut)
+}
+
+fn read_only_scope() -> bool {
+    READ_ONLY.try_with(|v| *v).unwrap_or(false)
+}
+
 /// Run `f` inside a transaction whose RLS context is `user_id`.
 ///
 /// The context is set with `set_config('app.user_id', …, true)`, i.e. transaction-local: it
 /// disappears at commit or rollback, so a pooled connection never carries a previous user's
 /// context into its next use. The transaction commits when `f` returns `Ok` and rolls back when
-/// it returns `Err`.
+/// it returns `Err`. Inside [`run_read_only`] the transaction is `READ ONLY`.
 ///
 /// Every row a user cannot see is simply absent inside `f` (callers map "no row" to 404).
 pub async fn with_user<T, E, F>(pool: &PgPool, user_id: UserId, f: F) -> Result<T, E>
@@ -16,7 +36,30 @@ where
     F: AsyncFnOnce(&mut PgConnection) -> Result<T, E>,
     E: From<sqlx::Error>,
 {
+    run(pool, user_id, read_only_scope(), f).await
+}
+
+/// [`with_user`] that is always `READ ONLY`, regardless of [`run_read_only`].
+pub async fn with_user_read_only<T, E, F>(pool: &PgPool, user_id: UserId, f: F) -> Result<T, E>
+where
+    F: AsyncFnOnce(&mut PgConnection) -> Result<T, E>,
+    E: From<sqlx::Error>,
+{
+    run(pool, user_id, true, f).await
+}
+
+async fn run<T, E, F>(pool: &PgPool, user_id: UserId, read_only: bool, f: F) -> Result<T, E>
+where
+    F: AsyncFnOnce(&mut PgConnection) -> Result<T, E>,
+    E: From<sqlx::Error>,
+{
     let mut tx = pool.begin().await?;
+    if read_only {
+        // Must precede every other statement of the transaction.
+        sqlx::query("set transaction read only")
+            .execute(&mut *tx)
+            .await?;
+    }
     set_local_user(&mut tx, user_id).await?;
     match f(&mut tx).await {
         Ok(value) => {

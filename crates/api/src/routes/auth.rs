@@ -391,18 +391,26 @@ async fn verify_code(
 }
 
 /// Delete the session (if any) and clear the cookie. Always `204`.
+///
+/// During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and
+/// both cookies are cleared: signing out signs the person out, not just the preview.
 async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
-    if let Some(token) = cookies::get(&headers, &state.config.session_cookie_name)
-        .and_then(|v| SessionToken::decode(&v))
-    {
+    let secure = state.config.cookie_secure();
+    let name = state.config.session_cookie_name.as_str();
+    if let Some(token) = cookies::get(&headers, name).and_then(|v| SessionToken::decode(&v)) {
         db::sessions::delete(&state.db, &token.hash()).await?;
     }
-    let clear = cookies::set(
-        &state.config.session_cookie_name,
-        "",
-        "/",
-        0,
-        state.config.cookie_secure(),
-    )?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut()
+        .append(header::SET_COOKIE, cookies::set(name, "", "/", 0, secure)?);
+    if let Some(saved) = cookies::get(&headers, super::preview::ADMIN_COOKIE) {
+        if let Some(token) = SessionToken::decode(&saved) {
+            db::sessions::delete(&state.db, &token.hash()).await?;
+        }
+        res.headers_mut().append(
+            header::SET_COOKIE,
+            cookies::set(super::preview::ADMIN_COOKIE, "", "/", 0, secure)?,
+        );
+    }
+    Ok(res)
 }

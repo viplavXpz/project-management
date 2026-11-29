@@ -5,4 +5,5 @@ pub mod google;
 pub mod health;
 pub mod invitations;
 pub mod me;
+pub mod preview;
 pub mod projects;

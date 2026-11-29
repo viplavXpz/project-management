@@ -30,6 +30,10 @@ pub enum ApiError {
     /// Too many invitation requests: `429 {"error":"rate_limited"}`.
     #[error("rate limited")]
     RateLimited,
+    /// A write attempted in a preview session: `403 {"error":"preview_read_only"}`. The only
+    /// 403 in the API; it reveals nothing about any resource.
+    #[error("preview is read-only")]
+    PreviewReadOnly,
     /// A malformed request body: `400 {"error":"invalid_request"}`.
     #[error("invalid request")]
     InvalidRequest,
@@ -45,6 +49,7 @@ impl IntoResponse for ApiError {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),
+            ApiError::PreviewReadOnly => (StatusCode::FORBIDDEN, "preview_read_only"),
             ApiError::Db(_) | ApiError::Internal(_) => {
                 tracing::error!(error = %self, "request failed");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")

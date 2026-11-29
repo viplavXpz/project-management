@@ -7,10 +7,30 @@ use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use db::principal_loader::load_principal;
 use db::tx::with_user;
+use domain::can::can;
+use domain::capability::Cap;
 use domain::ids::UserId;
 use domain::principal::Principal;
 
-use crate::{AppState, cookies, error::ApiError};
+use crate::{AppState, cookies, error::ApiError, preview_guard::SessionCtx};
+
+/// Delete a preview session whose Admin lost the right to preview (best effort).
+async fn end_preview(
+    state: &AppState,
+    headers: &axum::http::HeaderMap,
+    known_hash: Option<[u8; 32]>,
+) {
+    let hash = known_hash.or_else(|| {
+        cookies::get(headers, &state.config.session_cookie_name)
+            .and_then(|v| SessionToken::decode(&v))
+            .map(|t| t.hash())
+    });
+    if let Some(hash) = hash
+        && let Err(e) = db::sessions::delete(&state.db, &hash).await
+    {
+        tracing::warn!(error = %e, "could not delete a preview session");
+    }
+}
 
 /// The signed-in caller.
 ///
@@ -39,13 +59,21 @@ impl FromRequestParts<AppState> for Authed {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let token = cookies::get(&parts.headers, &state.config.session_cookie_name)
-            .and_then(|v| SessionToken::decode(&v))
-            .ok_or(ApiError::SignedOut)?;
         let now = state.clock.now();
-        let session = db::sessions::find(&state.db, &token.hash(), now)
-            .await?
-            .ok_or(ApiError::SignedOut)?;
+        // The middleware looked the session up already; fall back to doing it here.
+        let (session, token_hash) = match parts.extensions.get::<SessionCtx>() {
+            Some(SessionCtx(s)) => (s.clone(), None),
+            None => {
+                let token = cookies::get(&parts.headers, &state.config.session_cookie_name)
+                    .and_then(|v| SessionToken::decode(&v))
+                    .ok_or(ApiError::SignedOut)?;
+                let hash = token.hash();
+                let s = db::sessions::find(&state.db, &hash, now)
+                    .await?
+                    .ok_or(ApiError::SignedOut)?;
+                (s, Some(hash))
+            }
+        };
 
         let subject = session.preview_target.unwrap_or(session.user_id);
         let mut principal = principal_of(state, subject)
@@ -55,10 +83,18 @@ impl FromRequestParts<AppState> for Authed {
             return Err(ApiError::SignedOut);
         }
         if session.preview_target.is_some() {
-            principal_of(state, session.user_id)
-                .await?
-                .ok_or(ApiError::SignedOut)?;
+            // The Admin must still be active and still hold the capability, on every request.
+            let admin = principal_of(state, session.user_id).await?;
+            if !admin
+                .as_ref()
+                .is_some_and(|a| can(a, Cap::PreviewAsUse, None))
+            {
+                end_preview(state, &parts.headers, token_hash).await;
+                return Err(ApiError::SignedOut);
+            }
             principal.preview_of = Some(session.user_id);
+            // A preview only ever expires; it is never touched or extended.
+            return Ok(Authed(principal));
         }
 
         if now - session.last_seen_at >= touch_interval() {
