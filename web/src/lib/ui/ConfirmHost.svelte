@@ -42,6 +42,16 @@
 		{#if confirmState.current.body}
 			<p id="confirm-body" class="muted">{confirmState.current.body}</p>
 		{/if}
+		{#if confirmState.current.items?.length}
+			<ul class="items">
+				{#each confirmState.current.items as item, i (i)}
+					<li>{item}</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if confirmState.current.after}
+			<p class="muted">{confirmState.current.after}</p>
+		{/if}
 		<div class="buttons">
 			<button type="button" class="btn secondary" bind:this={cancelButton} onclick={() => finish(false)}>
 				{confirmState.current.cancelLabel ?? 'Cancel'}

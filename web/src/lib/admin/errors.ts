@@ -28,7 +28,7 @@ const MESSAGES: Record<string, string> = {
 	role_exceeds_inviter: "You can't give someone more access than you have.",
 	code_taken: 'A project with that code already exists.',
 	invalid_code: 'Enter a project code of up to 40 characters, without spaces.',
-	invalid_round_limit: 'Review cycles must be a number from 0 to 20.',
+	invalid_round_limit: 'Review rounds must be a number from 0 to 20.',
 	invalid_send_mode: 'Choose who can send feedback.',
 	unknown_company: "That client company doesn't exist.",
 	unknown_template: "That template doesn't exist.",
@@ -38,6 +38,9 @@ const MESSAGES: Record<string, string> = {
 	delivery_exists: 'This project already has a final delivery milestone.',
 	dates_out_of_order: 'Client-facing dates must not go backwards: check the order and the dates.',
 	no_client_lead: 'Invite a client lead who can confirm the plan before sending it.',
+	dates_not_set:
+		'Some client milestones still have the dates the template gave them. Set their real dates before sending the plan.',
+	plan_not_confirmed: 'The client has not confirmed a plan yet, so the final delivery cannot be marked done.',
 	already_confirmed: 'The client has already confirmed this plan.',
 	plan_changed: 'The plan changed after it was sent. Ask the studio to send it again.',
 	not_sent: 'No plan is waiting for confirmation.',

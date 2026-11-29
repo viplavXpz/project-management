@@ -50,6 +50,9 @@ export const STAGE_LABEL: Record<Stage, string> = {
 	delivered: 'Delivered'
 };
 
+/** The same stages as the client reads them: "With client" is about them, so it says so. */
+export const CLIENT_STAGE_LABEL: Record<Stage, string> = { ...STAGE_LABEL, with_client: 'Waiting on you' };
+
 export const HEALTH_LABEL = { on_track: 'On track', at_risk: 'At risk', late: 'Late' } as const;
 export type Health = keyof typeof HEALTH_LABEL;
 

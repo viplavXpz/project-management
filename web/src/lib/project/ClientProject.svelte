@@ -120,7 +120,10 @@
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}</span>
 	</div>
 </div>
-<StageSteps stage={project.stage} />
+<StageSteps stage={project.stage} client />
+{#if project.plan_update === 'not_sent'}
+	<p class="studio-note" data-testid="plan-update">The studio is updating the plan. You'll be asked to confirm the changes here.</p>
+{/if}
 <p class="muted">Review rounds {project.rounds_used} of {project.round_limit}</p>
 
 {#if project.studio_note}
@@ -135,7 +138,7 @@
 
 	{#if awaitingPlan}
 		<div class="item" data-testid="action-plan">
-			<h3>Please confirm the plan</h3>
+			<h3>{project.plan_update === 'waiting_for_client' ? 'Please confirm the updated plan' : 'Please confirm the plan'}</h3>
 			<p class="muted">These are the dates we are agreeing with you. Once you confirm, they are fixed; moving one later needs your approval.</p>
 			<ul class="dates">
 				{#each planDates as m (m.position)}

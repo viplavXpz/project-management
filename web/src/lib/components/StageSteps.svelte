@@ -1,22 +1,23 @@
 <script lang="ts">
-	import { STAGES, STAGE_LABEL, type Stage } from '$lib/format';
+	import { CLIENT_STAGE_LABEL, STAGES, STAGE_LABEL, type Stage } from '$lib/format';
 
 	/** `compact`: only the current stage is labelled (for narrow cards); the rest are named on hover
-	 *  and for screen readers. */
-	let { stage, compact = false }: { stage: Stage; compact?: boolean } = $props();
+	 *  and for screen readers. `client`: the stage names as the client reads them. */
+	let { stage, compact = false, client = false }: { stage: Stage; compact?: boolean; client?: boolean } = $props();
 	const index = $derived(STAGES.indexOf(stage));
+	const LABEL = $derived(client ? CLIENT_STAGE_LABEL : STAGE_LABEL);
 </script>
 
-<ol class="steps" class:compact aria-label="Stage: {STAGE_LABEL[stage]}">
+<ol class="steps" class:compact aria-label="Stage: {LABEL[stage]}">
 	{#each STAGES as s, i (s)}
 		<li
 			class:done={i < index}
 			class:current={i === index}
 			aria-current={i === index ? 'step' : undefined}
-			title={STAGE_LABEL[s]}
+			title={LABEL[s]}
 		>
 			<span class="dot" aria-hidden="true"></span>
-			<span class="label">{STAGE_LABEL[s]}</span>
+			<span class="label">{LABEL[s]}</span>
 		</li>
 	{/each}
 </ol>

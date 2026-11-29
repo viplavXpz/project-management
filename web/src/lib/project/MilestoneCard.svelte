@@ -51,6 +51,8 @@
 	let kind = $state<MilestoneKind>(untrack(() => milestone.kind));
 	let start = $state(untrack(() => milestone.planned_start));
 	let end = $state(untrack(() => milestone.planned_end));
+	// Template dates are placeholders until someone sets them: touching a date field counts.
+	let datesTouched = $state(false);
 	let assigned = $state<string[]>(untrack(() => (milestone.assignees ?? []).map((a) => a.user_id)));
 	let showTaskForm = $state(false);
 	let taskName = $state('');
@@ -59,8 +61,12 @@
 	let taskPerson = $state('');
 	let message = $state('');
 
+	const datesChanged = $derived(start !== milestone.planned_start || end !== milestone.planned_end);
 	const dirty = $derived(
-		name !== milestone.name || kind !== milestone.kind || start !== milestone.planned_start || end !== milestone.planned_end
+		name !== milestone.name ||
+			kind !== milestone.kind ||
+			datesChanged ||
+			(milestone.dates_placeholder && datesTouched)
 	);
 
 	async function act(fn: () => Promise<Response>, done?: string) {
@@ -68,11 +74,35 @@
 		return !message;
 	}
 
-	const save = () =>
-		act(
-			() => sendJson(fetch, 'PATCH', base, { name: name.trim(), kind, planned_start: start, planned_end: end }),
-			'Milestone saved.'
-		);
+	async function save() {
+		// Anything the client was shown changes: a sent plan goes back to Draft (or a confirmed plan
+		// reopens when the milestone joins or leaves the client's plan). Say so before saving.
+		const before = milestone.kind !== 'internal';
+		const after = kind !== 'internal';
+		const kindFlip = before !== after;
+		const shownChange = (before || after) && (kindFlip || name.trim() !== milestone.name || kind !== milestone.kind || datesChanged);
+		if (planStatus === 'sent' && shownChange) {
+			const ok = await confirmAction({
+				title: 'Change the plan sent to the client?',
+				body: 'The client sees this milestone. Saving takes the plan back to Draft: the client can no longer confirm it, and you need to send it again.',
+				confirmLabel: 'Save and withdraw plan'
+			});
+			if (!ok) return;
+		} else if (planStatus === 'confirmed' && kindFlip) {
+			const ok = await confirmAction({
+				title: 'Change the confirmed plan?',
+				body: 'This milestone joins or leaves the plan the client confirmed. The plan reopens and needs sending to the client again.',
+				confirmLabel: 'Save and reopen plan'
+			});
+			if (!ok) return;
+		}
+		const body: Record<string, string> = { name: name.trim(), kind };
+		if (datesChanged || datesTouched) {
+			body.planned_start = start;
+			body.planned_end = end;
+		}
+		if (await act(() => sendJson(fetch, 'PATCH', base, body), 'Milestone saved.')) datesTouched = false;
+	}
 
 	async function remove() {
 		const clientFacing = milestone.kind !== 'internal';
@@ -158,10 +188,10 @@
 					</select>
 				</label>
 				<label>Starts
-					<input class="field" type="date" bind:value={start} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
+					<input class="field" type="date" bind:value={start} oninput={() => (datesTouched = true)} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				<label>Ends
-					<input class="field" type="date" bind:value={end} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
+					<input class="field" type="date" bind:value={end} oninput={() => (datesTouched = true)} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				{#if locked}
 					<label>Agreed date
@@ -169,6 +199,11 @@
 					</label>
 				{/if}
 			</div>
+			{#if milestone.dates_placeholder}
+				<p class="note placeholder" data-testid="dates-placeholder">
+					These dates came from the template. Set the real dates{kind !== 'internal' ? ' before sending the plan' : ''}.
+				</p>
+			{/if}
 			{#if isDelivery}
 				<p class="muted note" id="why-{milestone.id}">
 					Every plan has exactly one final delivery, so it can't be removed or changed into another kind.
@@ -358,6 +393,10 @@
 	.note {
 		margin: var(--space-2) 0 0;
 		font-size: 0.9rem;
+	}
+	.placeholder {
+		border-left: 3px solid var(--warning);
+		padding-left: var(--space-3);
 	}
 	.people {
 		border: 1px solid var(--border);
