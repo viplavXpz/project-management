@@ -1,11 +1,10 @@
 //! Access lifecycle (Task 7): freelancer access ends at IST midnight; deactivation signs a user
 //! out everywhere. Runs under a real `xp_app` login with a `FixedClock`.
 
-mod common;
 
 use axum::http::StatusCode;
 use chrono::{NaiveDate, TimeZone, Utc};
-use common::*;
+use crate::common::*;
 use db::tx::with_user;
 use domain::clock::Clock;
 use sqlx::PgPool;

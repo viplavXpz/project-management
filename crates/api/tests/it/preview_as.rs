@@ -1,14 +1,13 @@
 //! Preview as (Task 10): an Admin views the app exactly as another person sees it, read-only and
 //! audited. Runs under a real `xp_app` login (forced RLS) with a `FixedClock`.
 
-mod common;
 
 use axum::{
     body::Body,
     http::{Method, Request, Response, StatusCode, header},
 };
 use chrono::Duration;
-use common::*;
+use crate::common::*;
 use db::testing::{MemberStatus, UserStatus};
 use domain::capability::Cap;
 use domain::ids::{ProjectId, UserId};

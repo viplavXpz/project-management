@@ -1,0 +1,11 @@
+//! All integration tests of this crate in one test binary: each separate file under tests/
+//! would be linked on its own, and linking dominates the build time.
+
+mod auth_data;
+mod client_aware_rls;
+mod planning_edit;
+mod planning_rls;
+mod planning_setup;
+mod plans;
+mod read_only;
+mod rls;

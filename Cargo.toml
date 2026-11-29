@@ -41,3 +41,11 @@ domain = { path = "crates/domain" }
 db = { path = "crates/db" }
 auth = { path = "crates/auth" }
 providers = { path = "crates/providers" }
+
+# Faster dev and test builds: our own code keeps file/line debug info for backtraces;
+# dependencies carry none, which shrinks what the linker has to process.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -3,7 +3,6 @@
 //! concurrency), the uniform 404, audit trail and "no cached permissions".
 //! Runs under a real `xp_app` login (forced RLS) with a `FixedClock`.
 
-mod common;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -13,7 +12,7 @@ use axum::{
     http::{Method, Request, Response, StatusCode, header},
 };
 use chrono::NaiveDate;
-use common::*;
+use crate::common::*;
 use db::testing::{MemberStatus, NewUser, UserStatus};
 use db::tx::with_user;
 use domain::capability::{Cap, Sides, client_offerable_caps, studio_offerable_caps};
@@ -481,9 +480,10 @@ async fn last_admin_cannot_be_downgraded_or_deactivated(pool: PgPool) {
         .staff("Bela", "bela@xperie.nz", h.roles.admin)
         .await
         .unwrap();
-    let res = patch(h, &uri, &w.asha_s, json!({"role_id": h.roles.lead})).await;
-    assert_eq!(res.status(), StatusCode::OK);
+    // (Bela, a full Admin, makes the change: Asha's narrower Ops role may not grant Lead.)
     let bela_s = h.session_for(bela).await;
+    let res = patch(h, &uri, &bela_s, json!({"role_id": h.roles.lead})).await;
+    assert_eq!(res.status(), StatusCode::OK);
     let res = patch(
         h,
         &format!("/api/admin/users/{bela}"),

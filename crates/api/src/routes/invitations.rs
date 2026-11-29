@@ -257,6 +257,12 @@ async fn invite_studio(
         if role.side != Side::Studio {
             return Ok(StudioResult::Rejected(unprocessable("role_side_mismatch")));
         }
+        // Never invite someone into more than the inviter holds (review C-1).
+        if let Some(record) = db::roles::get_role(conn, body.role_id).await?
+            && !crate::scope::role_within_actor(&principal, &record)
+        {
+            return Ok(StudioResult::Rejected(unprocessable("role_exceeds_actor")));
+        }
         // A freelancer signs in with a code, so they must not hold a role that reaches every
         // project (never Admin/Lead-like access without Google).
         if body.is_freelancer && role.scope != Some(ProjectScope::Assigned) {

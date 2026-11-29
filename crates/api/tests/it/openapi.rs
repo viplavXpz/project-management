@@ -1,10 +1,9 @@
 //! The OpenAPI contract (Task 11): every route of Tasks 1-10 is documented, with per-audience
 //! schemas, and the document is served at `GET /api/openapi.json`.
 
-mod common;
 
 use axum::http::StatusCode;
-use common::*;
+use crate::common::*;
 use serde_json::Value;
 use sqlx::PgPool;
 

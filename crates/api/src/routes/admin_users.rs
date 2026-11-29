@@ -193,6 +193,15 @@ async fn update(
         };
 
         // Validate everything the request asks for before changing anything.
+        // Nobody manages someone whose role holds more than their own, nor grants a role beyond
+        // their own (review C-1): `users.manage` alone must never reach Admin.
+        if target != p.user_id
+            && let Some(current) = before.role_id
+            && let Some(current) = roles::get_role(conn, current).await?
+            && !crate::scope::role_within_actor(&p, &current)
+        {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
         let new_role = match body.role_id {
             None => None,
             Some(role_id) => {
@@ -204,6 +213,9 @@ async fn update(
                     .ok_or_else(|| unprocessable("unknown_role"))?;
                 if role.side != Side::Studio {
                     return Err(unprocessable("side_mismatch"));
+                }
+                if !crate::scope::role_within_actor(&p, &role) {
+                    return Err(unprocessable("role_exceeds_actor"));
                 }
                 if before.is_freelancer && role.scope != Some(ProjectScope::Assigned) {
                     return Err(unprocessable("freelancer_requires_assigned_scope"));

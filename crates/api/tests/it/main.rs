@@ -1,0 +1,18 @@
+//! All integration tests of this crate in one test binary: each separate file under tests/
+//! would be linked on its own, and linking dominates the build time.
+
+mod common;
+mod access_lifecycle;
+mod bootstrap;
+mod escalation;
+mod google_sign_in;
+mod health;
+mod invitations;
+mod isolation;
+mod openapi;
+mod otp_sign_in;
+mod plan_confirm;
+mod plan_flow;
+mod planning_setup;
+mod preview_as;
+mod roles_admin;

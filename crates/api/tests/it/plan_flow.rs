@@ -2,11 +2,10 @@
 //! plan, date changes, delay flags and the studio note (Task 9). Runs under a real `xp_app`
 //! login with a `FixedClock` at Tue 2026-12-01 09:00 UTC.
 
-mod common;
 
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
-use common::*;
+use crate::common::*;
 use db::testing::MemberStatus;
 use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, UserId};

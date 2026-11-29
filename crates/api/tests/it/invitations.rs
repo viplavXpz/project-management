@@ -2,7 +2,6 @@
 //! revoke/resend, delivery without any token, acceptance by normal sign-in and the audit trail.
 //! Runs under a real `xp_app` login (forced RLS) with fake providers and a `FixedClock`.
 
-mod common;
 
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use axum::{
     http::{Request, Response, StatusCode, header},
 };
 use chrono::{DateTime, Utc};
-use common::*;
+use crate::common::*;
 use db::testing::MemberStatus;
 use db::tx::with_user;
 use domain::capability::Cap;

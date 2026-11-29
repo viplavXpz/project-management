@@ -38,11 +38,17 @@ fn append(res: &mut Response, cookie: HeaderValue) {
     res.headers_mut().append(header::SET_COOKIE, cookie);
 }
 
+enum Started {
+    Yes,
+    No,
+    Stronger,
+}
+
 #[utoipa::path(
     post, path = "/api/admin/preview/{user_id}", tag = "admin",
     security(("session" = [])),
     params(("user_id" = uuid::Uuid, Path, description = "The person to view the app as")),
-    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404))
+    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_target_stronger"))
 )]
 async fn start(
     State(state): State<AppState>,
@@ -76,7 +82,20 @@ async fn start(
                 .fetch_optional(&mut *c)
                 .await?;
         if active != Some(true) {
-            return Ok::<bool, sqlx::Error>(false);
+            return Ok::<Started, sqlx::Error>(Started::No);
+        }
+        // Never preview someone whose studio role holds more than the previewer's (C-3).
+        let target_role: Option<uuid::Uuid> = sqlx::query_scalar(
+            "select role_id from app.studio_memberships where user_id = $1",
+        )
+        .bind(target.as_uuid())
+        .fetch_optional(&mut *c)
+        .await?;
+        if let Some(role) = target_role
+            && let Some(role) = db::roles::get_role(&mut *c, domain::ids::RoleId(role)).await?
+            && !crate::scope::role_within_actor(&p, &role)
+        {
+            return Ok(Started::Stronger);
         }
         db::sessions::create(
             &mut *c,
@@ -104,11 +123,15 @@ async fn start(
             },
         )
         .await?;
-        Ok(true)
+        Ok(Started::Yes)
     })
     .await?;
-    if !started {
-        return Err(ApiError::NotFound);
+    match started {
+        Started::Yes => {}
+        Started::No => return Err(ApiError::NotFound),
+        Started::Stronger => {
+            return Err(ApiError::Unprocessable("preview_target_stronger"));
+        }
     }
 
     let secure = state.config.cookie_secure();
