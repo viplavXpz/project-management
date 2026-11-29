@@ -1,0 +1,79 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "hevc",
+            "profile": "Main 10",
+            "codec_type": "video",
+            "codec_tag_string": "hvc1",
+            "width": 1920,
+            "height": 1080,
+            "coded_width": 1920,
+            "coded_height": 1080,
+            "has_b_frames": 2,
+            "sample_aspect_ratio": "1:1",
+            "display_aspect_ratio": "16:9",
+            "pix_fmt": "yuv420p10le",
+            "color_range": "tv",
+            "color_space": "bt2020nc",
+            "color_transfer": "arib-std-b67",
+            "color_primaries": "bt2020",
+            "r_frame_rate": "30/1",
+            "avg_frame_rate": "21480/717",
+            "time_base": "1/600",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 4302,
+            "duration": "7.170000",
+            "bit_rate": "9876543",
+            "nb_frames": "215",
+            "disposition": {"default": 1, "attached_pic": 0},
+            "tags": {
+                "creation_time": "2026-11-21T16:03:10.000000Z",
+                "language": "und",
+                "handler_name": "Core Media Video",
+                "vendor_id": "[0][0][0][0]",
+                "encoder": "HEVC"
+            },
+            "side_data_list": [
+                {"side_data_type": "DOVI configuration record", "dv_profile": 8},
+                {
+                    "side_data_type": "Display Matrix",
+                    "displaymatrix": "\n00000000:            0       65536           0\n00000001:       -65536           0           0\n00000002:     70778880           0  1073741824\n",
+                    "rotation": -90
+                }
+            ]
+        },
+        {
+            "index": 1,
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "sample_rate": "44100",
+            "channels": 2,
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "duration": "7.170000",
+            "disposition": {"default": 1, "attached_pic": 0}
+        },
+        {
+            "index": 2,
+            "codec_name": "bin_data",
+            "codec_type": "data",
+            "codec_tag_string": "mebx",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "tags": {"handler_name": "Core Media Metadata"}
+        }
+    ],
+    "format": {
+        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+        "duration": "7.170000",
+        "size": "8853000",
+        "tags": {
+            "major_brand": "qt  ",
+            "com.apple.quicktime.make": "Apple",
+            "com.apple.quicktime.model": "iPhone 15 Pro",
+            "com.apple.quicktime.location.ISO6709": "+12.9716+077.5946+920.000/"
+        }
+    }
+}
