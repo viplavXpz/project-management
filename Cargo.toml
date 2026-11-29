@@ -22,9 +22,9 @@ thiserror = "2"
 utoipa = { version = "5", features = ["chrono", "uuid"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["trace"] }
+tower-http = { version = "0.6", features = ["trace", "timeout"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 strum = { version = "0.27", features = ["derive"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "behavior-version-latest", "default-https-client", "credentials-process", "sso"] }

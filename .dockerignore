@@ -1,13 +1,17 @@
 target/
+**/target/
 .git/
 .local/
 .superpowers/
-.env
-.env.*
-!.env.example
+.claude/
+# Secrets never enter a build context, at any depth.
+**/.env
+**/.env.*
+!**/.env.example
 deploy/.env
+deploy/backup/*.dump
 docs/
-web/node_modules/
+**/node_modules/
 web/.svelte-kit/
 web/build/
 web/test-results/

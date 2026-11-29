@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -18,10 +21,12 @@ pub trait EmailSender: Send + Sync {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId>;
 }
 
-/// Test/dev sender that stores messages instead of sending them.
+/// Test/dev sender that stores messages instead of sending them. Keeps only the newest
+/// [`CAPTURE_LIMIT`](crate::CAPTURE_LIMIT) messages, so sign-in codes do not pile up in memory.
 #[derive(Clone, Default)]
 pub struct CaptureEmail {
-    sent: Arc<Mutex<Vec<EmailMessage>>>,
+    sent: Arc<Mutex<VecDeque<EmailMessage>>>,
+    count: Arc<AtomicUsize>,
 }
 
 impl CaptureEmail {
@@ -30,7 +35,17 @@ impl CaptureEmail {
     }
 
     pub fn sent(&self) -> Vec<EmailMessage> {
-        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Forget every stored message.
+    pub fn clear(&self) {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -38,8 +53,12 @@ impl CaptureEmail {
 impl EmailSender for CaptureEmail {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId> {
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
-        sent.push(msg);
-        Ok(ProviderMessageId(format!("capture-{}", sent.len())))
+        if sent.len() >= crate::CAPTURE_LIMIT {
+            sent.pop_front();
+        }
+        sent.push_back(msg);
+        let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        Ok(ProviderMessageId(format!("capture-{n}")))
     }
 }
 
@@ -58,11 +77,21 @@ impl std::fmt::Debug for SesEmail {
     }
 }
 
+/// Time limits for SES calls: a hung connection must never hold a delivery (or shutdown) open.
+pub fn ses_timeouts() -> aws_config::timeout::TimeoutConfig {
+    aws_config::timeout::TimeoutConfig::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .operation_attempt_timeout(Duration::from_secs(10))
+        .operation_timeout(Duration::from_secs(25))
+        .build()
+}
+
 impl SesEmail {
     /// Build a sender for `region`, sending from `from`.
     pub async fn new(region: &str, from: &str) -> SesEmail {
         let conf = aws_config::defaults(aws_config::BehaviorVersion::latest())
             .region(aws_config::Region::new(region.to_string()))
+            .timeout_config(ses_timeouts())
             .load()
             .await;
         SesEmail::with_client(aws_sdk_sesv2::Client::new(&conf), from)

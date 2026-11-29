@@ -8,6 +8,8 @@ const DB = 'postgres://%s:%s@127.0.0.1:5544/xperienz';
 
 export default defineConfig({
 	testDir: 'tests/e2e',
+	// Production-build smoke tests run with playwright.prod.config.ts only.
+	testIgnore: /.*\.prod\.spec\.ts/,
 	fullyParallel: false,
 	workers: 1,
 	retries: 0,

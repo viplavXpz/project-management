@@ -4,6 +4,9 @@ pub mod whatsapp;
 pub use email::{CaptureEmail, EmailMessage, EmailSender, SesEmail};
 pub use whatsapp::{FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SentTemplate, WhatsAppSender};
 
+/// How many messages the stand-in providers ([`CaptureEmail`], [`FakeWhatsApp`]) keep.
+pub const CAPTURE_LIMIT: usize = 100;
+
 /// Identifier a provider returns for an accepted outbound message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderMessageId(pub String);
@@ -14,6 +17,13 @@ pub enum ProviderError {
     Rejected(String),
     #[error("provider unavailable: {0}")]
     Unavailable(String),
+}
+
+impl ProviderError {
+    /// Worth trying again later (network trouble, throttling, a 5xx); a rejection is final.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, ProviderError::Unavailable(_))
+    }
 }
 
 pub type Result<T> = std::result::Result<T, ProviderError>;

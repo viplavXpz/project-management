@@ -1,3 +1,11 @@
+//! Runtime configuration from the environment.
+//!
+//! Every value is trimmed, and a value that is empty after trimming counts as unset (so a
+//! half-filled `.env` line such as `SES_REGION=` behaves exactly like a missing one).
+//!
+//! The studio's time zone is not configurable: studio dates ("today", end-of-day access
+//! expiry, plan days) are India Standard Time by design (`domain::clock::studio_tz`).
+
 use std::{collections::HashMap, env};
 
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +28,32 @@ pub enum WhatsAppProvider {
     Meta,
 }
 
+/// `LOG_FORMAT`: human-readable lines (default) or one JSON object per line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Text,
+    Json,
+}
+
+impl LogFormat {
+    pub fn from_env() -> Result<LogFormat, ConfigError> {
+        Self::from_lookup(|k| env::var(k).ok())
+    }
+
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<LogFormat, ConfigError> {
+        match clean(get("LOG_FORMAT")).as_deref() {
+            None | Some("text") => Ok(LogFormat::Text),
+            Some("json") => Ok(LogFormat::Json),
+            Some(other) => Err(ConfigError::Invalid("LOG_FORMAT", other.into())),
+        }
+    }
+}
+
+/// Trimmed; empty means unset.
+fn clean(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
 /// Runtime configuration. `Debug` redacts the secrets (`otp_hmac_secret`,
 /// `google_client_secret`, `whatsapp_token`) and the database URLs (which embed passwords).
 #[derive(Clone)]
@@ -28,6 +62,7 @@ pub struct Config {
     pub app_database_url: String,
     /// Owner connection used only to run migrations.
     pub migrator_database_url: String,
+    /// The public origin, `scheme://host[:port]`, without a trailing slash.
     pub app_origin: String,
     pub session_cookie_name: String,
     pub otp_hmac_secret: String,
@@ -46,12 +81,26 @@ pub struct Config {
     pub whatsapp_invite_template: String,
     /// Language code of the approved OTP template (e.g. `en`, `en_US`).
     pub whatsapp_otp_template_language: String,
+    /// Language code of the approved invitation template (`WHATSAPP_INVITE_LANGUAGE`; defaults
+    /// to the OTP template's language).
+    pub whatsapp_invite_template_language: String,
     /// Graph API version for the WhatsApp Cloud API (e.g. `v23.0`).
     pub whatsapp_api_version: String,
-    pub studio_timezone: String,
     /// Trust the rightmost `X-Forwarded-For` entry as the client IP (set when the API runs
     /// behind the Caddy reverse proxy; never when it is reachable directly).
     pub trust_proxy: bool,
+    /// `ALLOW_FAKE_PROVIDERS=1`: permit the capture/fake providers on a public https origin.
+    pub allow_fake_providers: bool,
+    /// Size of the runtime `xp_app` connection pool (`DB_POOL_SIZE`, 1..=100, default 10).
+    pub db_pool_size: u32,
+    /// Whole-request time limit (`REQUEST_TIMEOUT_SECS`, 1..=300, default 30).
+    pub request_timeout_secs: u64,
+    /// After the last request on shutdown, how long background sends may still run
+    /// (`SHUTDOWN_GRACE_SECS`, 0..=120, default 10).
+    pub shutdown_grace_secs: u64,
+    /// First retry delay of a failed message delivery; doubled per attempt
+    /// (`DELIVERY_RETRY_BASE_MS`, default 2000).
+    pub delivery_retry_base_ms: u64,
 }
 
 impl std::fmt::Debug for Config {
@@ -79,11 +128,112 @@ impl std::fmt::Debug for Config {
                 "whatsapp_otp_template_language",
                 &self.whatsapp_otp_template_language,
             )
+            .field(
+                "whatsapp_invite_template_language",
+                &self.whatsapp_invite_template_language,
+            )
             .field("whatsapp_api_version", &self.whatsapp_api_version)
-            .field("studio_timezone", &self.studio_timezone)
             .field("trust_proxy", &self.trust_proxy)
+            .field("allow_fake_providers", &self.allow_fake_providers)
+            .field("db_pool_size", &self.db_pool_size)
+            .field("request_timeout_secs", &self.request_timeout_secs)
+            .field("shutdown_grace_secs", &self.shutdown_grace_secs)
+            .field("delivery_retry_base_ms", &self.delivery_retry_base_ms)
             .finish()
     }
+}
+
+/// `true`/`1` or `false`/`0`.
+fn flag(name: &'static str, v: Option<String>, default: bool) -> Result<bool, ConfigError> {
+    match v.as_deref() {
+        None => Ok(default),
+        Some("true" | "1") => Ok(true),
+        Some("false" | "0") => Ok(false),
+        Some(other) => Err(ConfigError::Invalid(name, other.into())),
+    }
+}
+
+fn number<T>(
+    name: &'static str,
+    v: Option<String>,
+    default: T,
+    range: std::ops::RangeInclusive<T>,
+) -> Result<T, ConfigError>
+where
+    T: std::str::FromStr + PartialOrd + std::fmt::Display + Copy,
+{
+    let Some(raw) = v else { return Ok(default) };
+    match raw.parse::<T>() {
+        Ok(n) if range.contains(&n) => Ok(n),
+        _ => Err(ConfigError::Invalid(
+            name,
+            format!(
+                "{raw:?} is not a number from {} to {}",
+                range.start(),
+                range.end()
+            ),
+        )),
+    }
+}
+
+/// A bare origin `http(s)://host[:port]` (one optional trailing slash), returned without the
+/// slash; the host part is a plain host name, IPv4 or bracketed IPv6 address. Catches an
+/// `APP_HOST` that was given a scheme, path, port typo or credentials.
+fn bare_origin(raw: &str) -> Result<(String, bool, String), ConfigError> {
+    let bad = || {
+        ConfigError::Invalid(
+            "APP_ORIGIN",
+            format!(
+                "{raw:?} is not a bare origin like https://portal.example.com \
+                 (APP_HOST must be a host name only: no scheme, path or credentials)"
+            ),
+        )
+    };
+    let lower = raw.to_ascii_lowercase();
+    let (https, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err(bad());
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = if let Some(v6) = rest.strip_prefix('[') {
+        let (h, after) = v6.split_once(']').ok_or_else(bad)?;
+        if h.is_empty() || !h.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+            return Err(bad());
+        }
+        (
+            format!("[{h}]"),
+            after.strip_prefix(':').map(str::to_string),
+        )
+    } else {
+        let (h, p) = match rest.split_once(':') {
+            Some((h, p)) => (h, Some(p.to_string())),
+            None => (rest, None),
+        };
+        let label_ok = |l: &str| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        };
+        if h.is_empty() || !h.split('.').all(label_ok) {
+            return Err(bad());
+        }
+        (h.to_string(), p)
+    };
+    if let Some(p) = &port
+        && !(p.parse::<u16>().is_ok_and(|n| n > 0))
+    {
+        return Err(bad());
+    }
+    let origin = raw.strip_suffix('/').unwrap_or(raw).to_string();
+    Ok((origin, https, host))
+}
+
+fn is_local_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]") || host.ends_with(".localhost")
 }
 
 impl Config {
@@ -92,6 +242,7 @@ impl Config {
     }
 
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config, ConfigError> {
+        let get = |k: &str| clean(get(k));
         let req = |k: &'static str| get(k).ok_or(ConfigError::Missing(k));
         let opt = |k: &str, default: &str| get(k).unwrap_or_else(|| default.to_string());
 
@@ -112,19 +263,19 @@ impl Config {
             "meta" => WhatsAppProvider::Meta,
             other => return Err(ConfigError::Invalid("WHATSAPP_PROVIDER", other.into())),
         };
+        let trust_proxy = flag("TRUST_PROXY", get("TRUST_PROXY"), false)?;
+        let allow_fake_providers =
+            flag("ALLOW_FAKE_PROVIDERS", get("ALLOW_FAKE_PROVIDERS"), false)?;
+        let (app_origin, https, host) = bare_origin(&req("APP_ORIGIN")?)?;
+        let whatsapp_otp_template_language = opt("WHATSAPP_OTP_TEMPLATE_LANGUAGE", "en");
 
-        let trust_proxy = match opt("TRUST_PROXY", "false").as_str() {
-            "true" | "1" => true,
-            "false" | "0" => false,
-            other => return Err(ConfigError::Invalid("TRUST_PROXY", other.into())),
-        };
         let config = Config {
             app_database_url: req("APP_DATABASE_URL")?,
             // The schema owner's credentials are NOT needed to serve requests: only the `migrate`
             // and `bootstrap` commands (and the test-only endpoints) use them. The running API
             // is not given them, so a compromised API process cannot bypass row-level security.
             migrator_database_url: opt("MIGRATOR_DATABASE_URL", ""),
-            app_origin: req("APP_ORIGIN")?,
+            app_origin,
             session_cookie_name: opt("SESSION_COOKIE_NAME", "xp_session"),
             otp_hmac_secret,
             google_client_id: opt("GOOGLE_CLIENT_ID", ""),
@@ -139,10 +290,33 @@ impl Config {
             whatsapp_token: opt("WHATSAPP_TOKEN", ""),
             whatsapp_otp_template: opt("WHATSAPP_OTP_TEMPLATE", ""),
             whatsapp_invite_template: opt("WHATSAPP_INVITE_TEMPLATE", "xp_invitation"),
-            whatsapp_otp_template_language: opt("WHATSAPP_OTP_TEMPLATE_LANGUAGE", "en"),
+            whatsapp_invite_template_language: opt(
+                "WHATSAPP_INVITE_LANGUAGE",
+                &whatsapp_otp_template_language,
+            ),
+            whatsapp_otp_template_language,
             whatsapp_api_version: opt("WHATSAPP_API_VERSION", "v23.0"),
-            studio_timezone: opt("STUDIO_TIMEZONE", "Asia/Kolkata"),
             trust_proxy,
+            allow_fake_providers,
+            db_pool_size: number("DB_POOL_SIZE", get("DB_POOL_SIZE"), 10, 1..=100)?,
+            request_timeout_secs: number(
+                "REQUEST_TIMEOUT_SECS",
+                get("REQUEST_TIMEOUT_SECS"),
+                30,
+                1..=300,
+            )?,
+            shutdown_grace_secs: number(
+                "SHUTDOWN_GRACE_SECS",
+                get("SHUTDOWN_GRACE_SECS"),
+                10,
+                0..=120,
+            )?,
+            delivery_retry_base_ms: number(
+                "DELIVERY_RETRY_BASE_MS",
+                get("DELIVERY_RETRY_BASE_MS"),
+                2000,
+                1..=60_000,
+            )?,
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {
@@ -164,6 +338,23 @@ impl Config {
                 if value.is_empty() {
                     return Err(ConfigError::Missing(name));
                 }
+            }
+        }
+        // On a public origin the stand-in providers would answer "sent" and deliver nothing.
+        if https && !is_local_host(&host) && !config.allow_fake_providers {
+            const WHY: &str = "deliver nothing on a public origin; configure the real provider \
+                               or set ALLOW_FAKE_PROVIDERS=1";
+            if config.email_provider == EmailProvider::Capture {
+                return Err(ConfigError::Invalid(
+                    "EMAIL_PROVIDER",
+                    format!("capture would {WHY}"),
+                ));
+            }
+            if config.whatsapp_provider == WhatsAppProvider::Fake {
+                return Err(ConfigError::Invalid(
+                    "WHATSAPP_PROVIDER",
+                    format!("fake would {WHY}"),
+                ));
             }
         }
         Ok(config)
@@ -198,6 +389,8 @@ impl Config {
             ("MIGRATOR_DATABASE_URL", "postgres://unused"),
             ("APP_ORIGIN", "http://localhost:5173"),
             ("OTP_HMAC_SECRET", "test-secret-test-secret-test-secret-00"),
+            // Retries of failed sends without real waiting.
+            ("DELIVERY_RETRY_BASE_MS", "5"),
         ]);
         match Self::from_lookup(|k| vars.get(k).map(|v| v.to_string())) {
             Ok(c) => c,
@@ -230,6 +423,8 @@ mod tests {
             ("OTP_HMAC_SECRET", "hmac-secret-hmac-secret-hmac-secret-0"),
             ("GOOGLE_CLIENT_SECRET", "google-secret-value"),
             ("WHATSAPP_TOKEN", "whatsapp-token-value"),
+            // The default capture/fake providers on this public origin need the explicit opt-in.
+            ("ALLOW_FAKE_PROVIDERS", "1"),
         ]);
         vars.extend(extra.iter().copied());
         move |k| vars.get(k).map(|v| v.to_string())
@@ -315,7 +510,133 @@ mod tests {
     fn test_default_is_valid() {
         let c = Config::test_default();
         assert_eq!(c.session_cookie_name, "xp_session");
-        assert_eq!(c.studio_timezone, "Asia/Kolkata");
         assert_eq!(c.whatsapp_invite_template, "xp_invitation");
+    }
+
+    #[test]
+    fn values_are_trimmed_and_empty_means_unset() {
+        let c = Config::from_lookup(lookup(&[
+            ("SESSION_COOKIE_NAME", "  "),
+            ("EMAIL_PROVIDER", " ses\r"),
+            ("SES_REGION", " ap-south-1 "),
+            ("SES_FROM", "codes@xperie.nz\n"),
+            ("TRUST_PROXY", ""),
+        ]))
+        .unwrap();
+        assert_eq!(c.session_cookie_name, "xp_session");
+        assert_eq!(c.email_provider, EmailProvider::Ses);
+        assert_eq!(c.ses_region, "ap-south-1");
+        assert_eq!(c.ses_from, "codes@xperie.nz");
+        assert!(!c.trust_proxy);
+        // A required value that is only whitespace is missing.
+        let r = Config::from_lookup(lookup(&[("OTP_HMAC_SECRET", "   ")]));
+        assert!(matches!(r, Err(ConfigError::Missing("OTP_HMAC_SECRET"))));
+    }
+
+    #[test]
+    fn app_origin_must_be_a_bare_origin() {
+        for bad in [
+            "https://https://portal.xperie.nz",
+            "https://portal.xperie.nz/app",
+            "https://portal.xperie.nz?x=1",
+            "https://user@portal.xperie.nz",
+            "portal.xperie.nz",
+            "ftp://portal.xperie.nz",
+            "https://",
+            "https://portal xperie.nz",
+        ] {
+            let r = Config::from_lookup(lookup(&[("APP_ORIGIN", bad)]));
+            assert!(
+                matches!(r, Err(ConfigError::Invalid("APP_ORIGIN", _))),
+                "{bad} accepted"
+            );
+        }
+        for good in [
+            "https://portal.xperie.nz",
+            "https://portal.xperie.nz/",
+            "http://localhost:5173",
+            "http://127.0.0.1:8080",
+        ] {
+            let c = Config::from_lookup(lookup(&[("APP_ORIGIN", good)])).unwrap();
+            assert!(!c.app_origin.ends_with('/'), "{good}");
+        }
+    }
+
+    #[test]
+    fn fake_providers_are_refused_on_a_public_origin() {
+        let public = |extra: &[(&'static str, &'static str)]| {
+            let base = lookup(extra);
+            Config::from_lookup(move |k| {
+                if k == "ALLOW_FAKE_PROVIDERS" {
+                    None
+                } else {
+                    base(k)
+                }
+            })
+        };
+        let ses = [
+            ("EMAIL_PROVIDER", "ses"),
+            ("SES_REGION", "ap-south-1"),
+            ("SES_FROM", "codes@xperie.nz"),
+        ];
+        // Fake WhatsApp on https://portal.xperie.nz: refused.
+        let r = public(&ses);
+        assert!(matches!(
+            r,
+            Err(ConfigError::Invalid("WHATSAPP_PROVIDER", _))
+        ));
+        // Capture email: refused.
+        let r = public(&[
+            ("WHATSAPP_PROVIDER", "meta"),
+            ("WHATSAPP_PHONE_NUMBER_ID", "1"),
+            ("WHATSAPP_OTP_TEMPLATE", "otp"),
+        ]);
+        assert!(matches!(r, Err(ConfigError::Invalid("EMAIL_PROVIDER", _))));
+        // Allowed explicitly.
+        assert!(Config::from_lookup(lookup(&[("ALLOW_FAKE_PROVIDERS", "1")])).is_ok());
+        // A local origin may use them.
+        assert!(
+            Config::from_lookup(lookup(&[
+                ("APP_ORIGIN", "https://localhost:8443"),
+                ("ALLOW_FAKE_PROVIDERS", "0")
+            ]))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn pool_size_timeouts_and_invite_language() {
+        let c = Config::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(c.db_pool_size, 10);
+        assert_eq!(c.request_timeout_secs, 30);
+        assert_eq!(c.shutdown_grace_secs, 10);
+        assert_eq!(c.whatsapp_invite_template_language, "en");
+        let c = Config::from_lookup(lookup(&[
+            ("DB_POOL_SIZE", "25"),
+            ("WHATSAPP_OTP_TEMPLATE_LANGUAGE", "en_US"),
+        ]))
+        .unwrap();
+        assert_eq!(c.db_pool_size, 25);
+        // The invitation template falls back to the OTP template's language.
+        assert_eq!(c.whatsapp_invite_template_language, "en_US");
+        let c = Config::from_lookup(lookup(&[("WHATSAPP_INVITE_LANGUAGE", "en_GB")])).unwrap();
+        assert_eq!(c.whatsapp_invite_template_language, "en_GB");
+        for bad in ["0", "-1", "lots", "1000"] {
+            let r = Config::from_lookup(lookup(&[("DB_POOL_SIZE", bad)]));
+            assert!(
+                matches!(r, Err(ConfigError::Invalid("DB_POOL_SIZE", _))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn log_format_text_or_json() {
+        assert_eq!(LogFormat::from_lookup(|_| None).unwrap(), LogFormat::Text);
+        assert_eq!(
+            LogFormat::from_lookup(|_| Some(" json ".into())).unwrap(),
+            LogFormat::Json
+        );
+        assert!(LogFormat::from_lookup(|_| Some("xml".into())).is_err());
     }
 }

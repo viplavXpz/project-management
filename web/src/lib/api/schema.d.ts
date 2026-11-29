@@ -782,6 +782,8 @@ export interface components {
             email?: string | null;
             /** Format: uuid */
             id: string;
+            /** @description The last delivery of the pending invitation failed (offer "Resend"). */
+            invitation_delivery_failed: boolean;
             is_freelancer: boolean;
             last_active_at?: string | null;
             /**
@@ -1202,6 +1204,8 @@ export interface components {
         };
         ProjectPersonStudio: {
             email?: string | null;
+            /** @description The last delivery of the live invitation failed (offer "Resend"). */
+            invitation_delivery_failed: boolean;
             invitation_expires_at?: string | null;
             /** Format: uuid */
             invitation_id?: string | null;

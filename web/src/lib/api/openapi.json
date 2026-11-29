@@ -2470,7 +2470,8 @@
           "display_name",
           "side",
           "status",
-          "is_freelancer"
+          "is_freelancer",
+          "invitation_delivery_failed"
         ],
         "properties": {
           "access_ends_on": {
@@ -2493,6 +2494,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation_delivery_failed": {
+            "type": "boolean",
+            "description": "The last delivery of the pending invitation failed (offer \"Resend\")."
           },
           "is_freelancer": {
             "type": "boolean"
@@ -3892,7 +3897,8 @@
           "name",
           "role_id",
           "role_name",
-          "status"
+          "status",
+          "invitation_delivery_failed"
         ],
         "properties": {
           "email": {
@@ -3900,6 +3906,10 @@
               "string",
               "null"
             ]
+          },
+          "invitation_delivery_failed": {
+            "type": "boolean",
+            "description": "The last delivery of the live invitation failed (offer \"Resend\")."
           },
           "invitation_expires_at": {
             "type": [
