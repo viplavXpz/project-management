@@ -10,7 +10,9 @@
 //!   (`task.edit`).
 //!
 //! An edit answers `{plan_status}` (the plan state after it: an edit can withdraw a sent plan or
-//! reopen a confirmed one). Refusals are `422 {"error": <code>}`: `date_locked`,
+//! reopen a confirmed one). A milestone with an agreed date is neither deleted nor made internal
+//! here (`date_locked`): that is a client-approved change request (`routes::date_changes`).
+//! Refusals are `422 {"error": <code>}`: `date_locked`,
 //! `beyond_agreed_date`, `bad_dates`, `delivery_required`, `delivery_exists`, `bad_order`,
 //! `has_tasks`, `invalid_assignee`, `tasks_outside_milestone` (a date edit would leave a task
 //! outside the milestone), `invalid_date` (any date outside 2000..=2100).
@@ -163,6 +165,17 @@ fn audit(
         data,
         at,
     }
+}
+
+/// The values an audit entry records for a milestone (review B2-3 / P-11: entries used to be `{}`).
+fn values(m: &MilestoneRow) -> serde_json::Value {
+    json!({
+        "name": m.name,
+        "kind": m.kind,
+        "planned_start": m.planned_start,
+        "planned_end": m.planned_end,
+        "agreed_date": m.agreed_date,
+    })
 }
 
 fn clean_name(text: &str) -> Result<String, ApiError> {
@@ -337,7 +350,23 @@ async fn create(
         let plan_status = edit_result(out)?;
         record(
             c,
-            audit(&p, "milestone.created", Some(id.as_uuid()), project, json!({ "kind": body.kind }), now),
+            audit(
+                &p,
+                "milestone.created",
+                Some(id.as_uuid()),
+                project,
+                json!({
+                    "kind": body.kind,
+                    "after": {
+                        "name": name,
+                        "kind": body.kind,
+                        "planned_start": body.planned_start,
+                        "planned_end": body.planned_end,
+                        "agreed_date": null,
+                    }
+                }),
+                now,
+            ),
         )
         .await?;
         Ok::<_, ApiError>(plan_status)
@@ -403,9 +432,12 @@ async fn update(
             planned_end: body.planned_end,
             agreed_date: body.agreed_date,
         };
-        let out = db::milestones::update(c, id, &patch, now).await?;
+        let (out, change) = db::milestones::update_returning(c, id, &patch, now).await?;
         let plan_status = edit_result(out)?;
-        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, json!({}), now)).await?;
+        let data = change.map_or(json!({}), |ch| {
+            json!({ "before": values(&ch.before), "after": values(&ch.after) })
+        });
+        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, data, now)).await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -429,9 +461,10 @@ async fn remove(
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
-        let out = db::milestones::delete(c, id, now).await?;
+        let (out, gone) = db::milestones::delete_returning(c, id, now).await?;
         let plan_status = edit_result(out)?;
-        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, json!({}), now)).await?;
+        let data = gone.map_or(json!({}), |m| json!({ "before": values(&m) }));
+        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, data, now)).await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;

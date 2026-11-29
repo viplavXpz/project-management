@@ -333,8 +333,9 @@ async fn removing_the_delivery_milestone_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
+    // A review milestone without an agreed date (added after the last confirmation) is removed
+    // directly, and that reopens the confirmed plan.
     let w = world(pool).await;
-    w.s.agree(w.review, d(12, 10)).await.unwrap();
     set_plan(&w, "confirmed").await;
     let out = with_user(&w.db.app, w.lead, async |c| {
         db::milestones::delete(c, w.review, t0()).await
@@ -342,13 +343,12 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(out, applied(PlanStatus::Draft));
-    // Turning a locked review milestone into an internal one drops its agreed date, reopening too.
+    // Turning one into an internal milestone reopens it too.
     let w2_review = w
         .s
         .milestone(w.project, 5, "Second review", MilestoneKind::Review, d(12, 7), d(12, 9))
         .await
         .unwrap();
-    w.s.agree(w2_review, d(12, 9)).await.unwrap();
     set_plan(&w, "confirmed").await;
     let out = update(
         &w,
@@ -357,7 +357,29 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     )
     .await;
     assert_eq!(out, applied(PlanStatus::Draft));
-    assert_eq!(agreed(&w, w2_review).await, None);
+    // With an agreed date neither is a direct edit any more (review C-2): it takes a
+    // client-approved change request.
+    let w3_review = w
+        .s
+        .milestone(w.project, 6, "Third review", MilestoneKind::Review, d(12, 7), d(12, 9))
+        .await
+        .unwrap();
+    w.s.agree(w3_review, d(12, 9)).await.unwrap();
+    set_plan(&w, "confirmed").await;
+    let out = update(
+        &w,
+        w3_review,
+        MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+    )
+    .await;
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::delete(c, w3_review, t0()).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    assert_eq!(agreed(&w, w3_review).await, Some(d(12, 9)));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
