@@ -6,14 +6,19 @@
 //! - [`audit`], [`invitations`]: the audit trail and the invite flow (Task 8).
 //! - [`roles`], [`users`], [`otp`], [`sessions`], [`principal_loader`], [`pool`]: built-in role
 //!   seed, pre-login definer-function wrappers, the per-request principal and the runtime pool.
+//! - [`versions`], [`slots`], [`files`], [`uploads`], [`renditions`], [`briefs`], [`finals`]:
+//!   request-side media data (Plan 3).
 //! - [`testing`] (cargo feature `testing`): test harness with a real `xp_app` pool and fixtures.
 
 pub mod audit;
+pub mod briefs;
 pub mod calendar;
 pub mod companies;
 pub mod date_changes;
 pub mod delay_flags;
 pub mod deliveries;
+pub mod files;
+pub mod finals;
 pub mod invitations;
 pub mod jobs;
 pub mod milestones;
@@ -24,12 +29,16 @@ pub mod pool;
 pub mod principal_loader;
 pub mod project_people;
 pub mod projects;
+pub mod renditions;
 pub mod roles;
 pub mod sessions;
+pub mod slots;
 pub mod tasks;
 pub mod templates;
 pub mod tx;
+pub mod uploads;
 pub mod users;
+pub mod versions;
 
 #[cfg(feature = "testing")]
 pub mod testing;
