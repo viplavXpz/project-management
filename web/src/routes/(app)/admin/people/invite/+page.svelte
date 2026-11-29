@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
+	import { istToday } from '$lib/format';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
 
@@ -11,7 +13,7 @@
 	let roleId = $state('');
 	let freelancer = $state(false);
 	let endsOn = $state('');
-	let busy = $state(false);
+	const mutator = createMutator();
 	let message = $state('');
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
@@ -24,29 +26,31 @@
 		}
 	});
 
-	const today = new Date().toISOString().slice(0, 10);
+	// Access ends at the end of a studio (IST) day: today in India is the earliest choice.
+	const today = istToday();
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
-		busy = true;
 		message = '';
 		const value = identifier.trim();
 		const contact = value.includes('@') ? { email: value } : { phone: value };
-		const res = await postJson(fetch, '/api/admin/invitations/studio', {
-			display_name: name.trim(),
-			...contact,
-			role_id: roleId,
-			is_freelancer: freelancer,
-			...(freelancer && endsOn ? { access_ends_on: endsOn } : {})
-		});
-		busy = false;
-		if (res.status === 201) {
-			await goto('/admin/people');
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
-		}
+		const who = name.trim();
+		const result = await mutator.run(
+			() =>
+				postJson(fetch, '/api/admin/invitations/studio', {
+					display_name: who,
+					...contact,
+					role_id: roleId,
+					is_freelancer: freelancer,
+					...(freelancer && endsOn ? { access_ends_on: endsOn } : {})
+				}),
+			{
+				done: `Invitation sent to ${who}.`,
+				invalidate: false,
+				onOk: () => goto('/admin/people', { invalidateAll: true })
+			}
+		);
+		message = messageOf(result);
 	}
 </script>
 
@@ -94,10 +98,8 @@
 		<p class="muted small">Access stops automatically at the end of that day (India time).</p>
 	{/if}
 
-	{#if message}
-		<p class="error-text" role="alert">{message}</p>
-	{/if}
-	<button class="btn" type="submit" disabled={busy || !ready}>Send invitation</button>
+	<FormMessage {message} />
+	<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button>
 </form>
 
 <style>
