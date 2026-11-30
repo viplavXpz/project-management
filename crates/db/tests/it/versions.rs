@@ -761,6 +761,16 @@ async fn reprocess_enqueues_next_attempt_key(pool: PgPool) {
         files::request_reprocess(c, p1, exr, Some("aces_sdr"), lead, now()).await
     })
     .await;
+    // One run at a time (gate 3, B-1): refused while the first waits, queued once it is done.
+    let busy = run(&w, lead, async |c| {
+        files::request_reprocess(c, p1, exr, None, lead, now()).await
+    })
+    .await;
+    assert_eq!(busy, Outcome::Refused("file_processing"));
+    sqlx::query("update app.jobs set status = 'succeeded'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     let second = run(&w, lead, async |c| {
         files::request_reprocess(c, p1, exr, None, lead, now()).await
     })

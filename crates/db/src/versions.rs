@@ -24,7 +24,7 @@ use domain::media::{
 use domain::planning::MilestoneKind;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
@@ -53,30 +53,16 @@ pub(crate) struct LockedProject {
 /// Lock the project row (the first lock of every media write, Concurrency rules 1 and 2) and
 /// read what media writes need; `None` when the caller cannot see the project.
 ///
-/// A row lock needs the row to pass the `projects` UPDATE policy too, which admits a client
-/// only inside the transaction-local change window. Client writes (brief uploads and deletes)
-/// open the window just for the locking select; nothing else is written meanwhile.
+/// A plain row lock would need the row to pass the `projects` UPDATE policy, which admits a
+/// client only inside the agreed-change window (and that window admits more than a lock). The
+/// lock is therefore taken by the narrow definer function `app.lock_media_project` (migration
+/// 0019), which locks the row for any caller who can see the project and writes nothing.
 pub(crate) async fn lock_media_project(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<LockedProject>, sqlx::Error> {
-    let side: Option<String> = sqlx::query_scalar("select app.current_side()")
-        .fetch_one(&mut *conn)
-        .await?;
-    if side.as_deref() == Some("client") {
-        crate::milestones::allowing_agreed_change(conn, async |c| lock_row(c, project).await).await
-    } else {
-        lock_row(conn, project).await
-    }
-}
-
-async fn lock_row(
-    conn: &mut PgConnection,
-    project: ProjectId,
-) -> Result<Option<LockedProject>, sqlx::Error> {
     let row: Option<(Uuid, bool, bool)> = sqlx::query_as(
-        "select studio_id, archived_at is not null, watermark_enabled from app.projects \
-         where id = $1 for no key update",
+        "select studio_id, archived, watermark_enabled from app.lock_media_project($1)",
     )
     .bind(project.as_uuid())
     .fetch_optional(conn)
@@ -107,10 +93,6 @@ pub(crate) fn audit_entry(
         data,
         at,
     }
-}
-
-pub(crate) fn is_constraint(err: &sqlx::Error, name: &str) -> bool {
-    err.as_database_error().and_then(|e| e.constraint()) == Some(name)
 }
 
 pub(crate) fn sqlstate_is(err: &sqlx::Error, code: &str) -> bool {
@@ -153,7 +135,7 @@ pub struct ItemRow {
     pub carried_from: Option<VersionId>,
 }
 
-/// A version as client users see it: shared review versions and released finals.
+/// A version as client users see it: shared review versions (finals are on the delivery).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionClientRow {
     pub id: VersionId,
@@ -344,9 +326,10 @@ pub async fn list_deleted_studio(
 const CLIENT_SELECT: &str = "select id, milestone_id, kind, client_number, label, shared_at, \
      released_at from app.versions";
 
-/// Client-visible versions only: shared now, or released.
+/// Client-visible review versions only: shared now. Released finals reach clients only through
+/// the delivery (`finals::list_client`, as "Final N"), never as a review version (QA3-1).
 const CLIENT_FILTER: &str =
-    "(visibility = 'shared' or released_at is not null) and client_number is not null";
+    "kind = 'review' and visibility = 'shared' and client_number is not null";
 
 fn client_version_from(row: &PgRow) -> Result<VersionClientRow, sqlx::Error> {
     let kind: String = row.try_get("kind")?;
@@ -562,6 +545,23 @@ pub async fn create(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<Outcome<VersionId>, sqlx::Error> {
+    create_from(conn, project, milestone, kind, label, None, by, now).await
+}
+
+/// [`create`], optionally starting with every item of `copy_from` (a version of the same
+/// milestone and kind) as carry-overs: the same slots, the same files, `carried_from` set.
+/// Refused `carry_source_missing` when that version is not one of this milestone's.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_from(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    kind: VersionKind,
+    label: Option<&str>,
+    copy_from: Option<VersionId>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<VersionId>, sqlx::Error> {
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -585,44 +585,78 @@ pub async fn create(
         Ok(l) => l,
         Err(code) => return Ok(Outcome::Refused(code)),
     };
-    // max + 1 under the project lock. Soft-deleted versions are invisible here but keep their
-    // numbers (history), so a collision with one moves on to the next number.
-    let mut number: i32 = sqlx::query_scalar(
-        "select coalesce(max(number), 0) + 1 from app.versions where milestone_id = $1",
-    )
-    .bind(milestone.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
+    // The items to start with, read before anything is written.
+    let carried: Vec<(Uuid, Uuid)> = match copy_from {
+        None => Vec::new(),
+        Some(source) => {
+            let found: Option<String> = sqlx::query_scalar(
+                "select kind from app.versions where id = $1 and project_id = $2 and milestone_id = $3",
+            )
+            .bind(source.as_uuid())
+            .bind(project.as_uuid())
+            .bind(milestone.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+            if found.as_deref() != Some(kind.key()) {
+                return Ok(Outcome::Refused("carry_source_missing"));
+            }
+            sqlx::query_as(
+                "select slot_id, file_id from app.version_items \
+                 where version_id = $1 order by position",
+            )
+            .bind(source.as_uuid())
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+    // max + 1 over every version of the milestone, soft-deleted ones included (they keep their
+    // numbers: history), read by a definer function because row-level security hides deleted
+    // versions. The project lock serialises two creates.
+    let number: Option<i32> = sqlx::query_scalar("select app.next_version_number($1)")
+        .bind(milestone.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    let Some(number) = number else {
+        return Ok(Outcome::NotFound);
+    };
     let id = VersionId::new();
-    loop {
-        let mut savepoint = conn.begin().await?;
-        let inserted = sqlx::query(
-            "insert into app.versions \
-             (id, studio_id, project_id, milestone_id, kind, number, label, created_by, created_at) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    sqlx::query(
+        "insert into app.versions \
+         (id, studio_id, project_id, milestone_id, kind, number, label, created_by, created_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(id.as_uuid())
+    .bind(locked.studio.as_uuid())
+    .bind(project.as_uuid())
+    .bind(milestone.as_uuid())
+    .bind(kind.key())
+    .bind(number)
+    .bind(&label)
+    .bind(by.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    for (position, (slot, file)) in (0_i32..).zip(&carried) {
+        sqlx::query(
+            "insert into app.version_items \
+             (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
-        .bind(id.as_uuid())
+        .bind(VersionItemId::new().as_uuid())
         .bind(locked.studio.as_uuid())
         .bind(project.as_uuid())
-        .bind(milestone.as_uuid())
-        .bind(kind.key())
-        .bind(number)
-        .bind(&label)
-        .bind(by.as_uuid())
-        .bind(now)
-        .execute(&mut *savepoint)
-        .await;
-        match inserted {
-            Ok(_) => {
-                savepoint.commit().await?;
-                break;
-            }
-            Err(err) if is_constraint(&err, "versions_number_key") && number < i32::MAX => {
-                savepoint.rollback().await?;
-                number += 1;
-            }
-            Err(err) => return Err(err),
-        }
+        .bind(id.as_uuid())
+        .bind(slot)
+        .bind(file)
+        .bind(position)
+        .bind(copy_from.map(|v| v.as_uuid()))
+        .execute(&mut *conn)
+        .await?;
+    }
+    let mut after = json!({ "kind": kind, "number": number, "label": label });
+    if let Some(source) = copy_from {
+        after["copied_from"] = json!(source);
+        after["items"] = item_list(conn, id).await?;
     }
     record(
         conn,
@@ -635,7 +669,7 @@ pub async fn create(
                 "project": project,
                 "milestone": milestone,
                 "before": null,
-                "after": { "kind": kind, "number": number, "label": label },
+                "after": after,
             }),
             now,
         ),
@@ -737,7 +771,7 @@ async fn item_list(conn: &mut PgConnection, id: VersionId) -> Result<Value, sqlx
 /// released (`version_frozen`). Each slot must be one of the version's milestone
 /// (`slot_not_found`) and appear once (`duplicate_slot`); an uploaded file must be a live file
 /// of this project (`file_not_found`) whose purpose matches the version's kind
-/// (`file_purpose_mismatch`) and whose upload was not aborted (`file_not_uploaded`); a carried
+/// (`file_purpose_mismatch`) and that is uploaded, processing or ready (`file_not_attachable`); a carried
 /// item needs the source version to hold that slot (`carry_source_missing`).
 pub async fn set_items(
     conn: &mut PgConnection,
@@ -883,8 +917,10 @@ async fn resolve_item(
             if purpose != v.kind.key() {
                 return Ok(Err("file_purpose_mismatch"));
             }
-            if status == "rejected" {
-                return Ok(Err("file_not_uploaded"));
+            // Only a finished upload that is (or will be) playable: never one still uploading,
+            // rejected, or failed or corrupt in processing (B-8).
+            if !matches!(status.as_str(), "uploaded" | "processing" | "ready") {
+                return Ok(Err("file_not_attachable"));
             }
             Ok(Ok((item.slot, file.as_uuid(), None)))
         }
@@ -1183,6 +1219,9 @@ pub async fn set_watermark(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    if v.facts.project_archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
     if v.watermark_mode == mode {
         return Ok(Outcome::Done(()));
     }
@@ -1223,6 +1262,9 @@ pub async fn set_project_watermark(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
     if locked.watermark_enabled == enabled {
         return Ok(Outcome::Done(()));
     }

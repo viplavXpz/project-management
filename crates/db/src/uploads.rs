@@ -35,6 +35,10 @@ pub const MAX_ACTIVE_UPLOADS: i64 = 50;
 pub const SESSION_DAYS: i64 = 7;
 /// Most characters of a brief's note.
 pub const MAX_NOTE_CHARS: usize = 300;
+/// Most bytes of one brief file (S-6): briefs are reference material, not masters.
+pub const MAX_BRIEF_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Most bytes of all of a project's briefs together, unfinished uploads included (S-6).
+pub const MAX_PROJECT_BRIEF_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct NewUpload<'a> {
@@ -136,8 +140,8 @@ fn convert(raw: Raw) -> Option<UploadRow> {
 /// Start an upload: classify (`empty_file`, `file_too_large`, `unsupported_type`), refuse on an
 /// archived project (`project_archived`), for a client anything but a brief
 /// (`purpose_not_allowed`), a note on a non-brief (`note_only_for_briefs`) or a long one
-/// (`note_too_long`), a bad name (`bad_filename`), and a 51st active session
-/// (`too_many_uploads`). The capability (`version.upload`, `final.upload`, `brief.upload`) is
+/// (`note_too_long`), a bad name (`bad_filename`), a brief over 2 GiB or past the project's
+/// 20 GiB of briefs (`brief_quota`), and a 51st active session (`too_many_uploads`). The capability (`version.upload`, `final.upload`, `brief.upload`) is
 /// the caller's.
 #[allow(clippy::too_many_arguments)]
 pub async fn begin(
@@ -178,6 +182,22 @@ pub async fn begin(
         }
         other => other,
     };
+    if u.purpose == FilePurpose::Brief {
+        if u.size > MAX_BRIEF_BYTES {
+            return Ok(Outcome::Refused("brief_quota"));
+        }
+        // Live briefs of the project (row-level security shows every one of them to both
+        // sides), including uploads still running; the project lock serialises two begins.
+        let used: i64 = sqlx::query_scalar(
+            "select coalesce(sum(size_bytes), 0)::bigint from app.files              where project_id = $1 and purpose = 'brief' and status <> 'rejected'",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if u64::try_from(used).unwrap_or(u64::MAX).saturating_add(u.size) > MAX_PROJECT_BRIEF_BYTES {
+            return Ok(Outcome::Refused("brief_quota"));
+        }
+    }
     let active: i64 = sqlx::query_scalar(
         "select count(*) from app.upload_sessions where created_by = $1 \
          and status in ('active', 'completing') and expires_at > $2",
@@ -285,6 +305,14 @@ async fn lock_session(
     conn: &mut PgConnection,
     id: UploadId,
 ) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
+    Ok(lock_session_in(conn, id).await?.map(|(status, expires, _)| (status, expires)))
+}
+
+/// [`lock_session`], also answering whether the project is archived.
+async fn lock_session_in(
+    conn: &mut PgConnection,
+    id: UploadId,
+) -> Result<Option<(String, DateTime<Utc>, bool)>, sqlx::Error> {
     let project: Option<Uuid> = sqlx::query_scalar(
         "select project_id from app.upload_sessions where id = $1 and created_by = app.current_user_id()",
     )
@@ -294,16 +322,15 @@ async fn lock_session(
     let Some(project) = project else {
         return Ok(None);
     };
-    if lock_media_project(conn, ProjectId(project))
-        .await?
-        .is_none()
-    {
+    let Some(locked) = lock_media_project(conn, ProjectId(project)).await? else {
         return Ok(None);
-    }
-    sqlx::query_as("select status, expires_at from app.upload_sessions where id = $1 for update")
-        .bind(id.as_uuid())
-        .fetch_optional(conn)
-        .await
+    };
+    let row: Option<(String, DateTime<Utc>)> =
+        sqlx::query_as("select status, expires_at from app.upload_sessions where id = $1 for update")
+            .bind(id.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.map(|(status, expires)| (status, expires, locked.archived)))
 }
 
 async fn reload(conn: &mut PgConnection, id: UploadId) -> Result<Outcome<UploadRow>, sqlx::Error> {
@@ -315,17 +342,31 @@ async fn reload(conn: &mut PgConnection, id: UploadId) -> Result<Outcome<UploadR
 
 /// Transaction A of a complete. Answers the session with status `completing` (go on with the
 /// storage calls) or `completed` (already done: answer the earlier result). Refused:
-/// `upload_not_active` (aborted or expired), `upload_expired` (past its expiry).
+/// `upload_not_active` (aborted or expired), `upload_expired` (past its expiry),
+/// `project_archived` (an unfinished upload of an archived project, S-7). A retried complete of
+/// a session still `completing` refreshes `completing_since`, so the stuck-upload sweep does not
+/// take it back while this attempt runs (B-4).
 pub async fn mark_completing(
     conn: &mut PgConnection,
     id: UploadId,
     now: DateTime<Utc>,
 ) -> Result<Outcome<UploadRow>, sqlx::Error> {
-    let Some((status, expires_at)) = lock_session(conn, id).await? else {
+    let Some((status, expires_at, archived)) = lock_session_in(conn, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    if archived && matches!(status.as_str(), "active" | "completing") {
+        return Ok(Outcome::Refused("project_archived"));
+    }
     match status.as_str() {
         "active" if expires_at <= now => Ok(Outcome::Refused("upload_expired")),
+        "completing" => {
+            sqlx::query("update app.upload_sessions set completing_since = $2 where id = $1")
+                .bind(id.as_uuid())
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+            reload(conn, id).await
+        }
         "active" => {
             sqlx::query(
                 "update app.upload_sessions set status = 'completing', completing_since = $2 \
@@ -337,7 +378,7 @@ pub async fn mark_completing(
             .await?;
             reload(conn, id).await
         }
-        "completing" | "completed" => reload(conn, id).await,
+        "completed" => reload(conn, id).await,
         _ => Ok(Outcome::Refused("upload_not_active")),
     }
 }
@@ -459,7 +500,7 @@ pub async fn fail_completing(
     conn: &mut PgConnection,
     id: UploadId,
     code: &'static str,
-    _now: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     let Some((status, _)) = lock_session(conn, id).await? else {
         return Ok(());
@@ -474,7 +515,23 @@ pub async fn fail_completing(
         .bind(id.as_uuid())
         .execute(&mut *conn)
         .await?;
-    reject_file(conn, row.file_id, code).await
+    reject_file(conn, row.file_id, code).await?;
+    queue_rejected_original(conn, row.file_id, now).await
+}
+
+/// Queue the original of a rejected upload for collection (B-3): a complete may have finished
+/// in storage after all, and nothing else would ever remove that object.
+async fn queue_rejected_original(
+    conn: &mut PgConnection,
+    file: FileId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select app.gc_rejected_original($1, $2)")
+        .bind(file.as_uuid())
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Abort an unfinished upload (the caller then aborts it in storage). Idempotent for a session
@@ -484,7 +541,7 @@ pub async fn abort(
     conn: &mut PgConnection,
     id: UploadId,
     _by: UserId,
-    _now: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<Outcome<UploadRow>, sqlx::Error> {
     let Some((status, _)) = lock_session(conn, id).await? else {
         return Ok(Outcome::NotFound);
@@ -502,6 +559,7 @@ pub async fn abort(
                 .execute(&mut *conn)
                 .await?;
             reject_file(conn, row.file_id, "aborted").await?;
+            queue_rejected_original(conn, row.file_id, now).await?;
             reload(conn, id).await
         }
     }
