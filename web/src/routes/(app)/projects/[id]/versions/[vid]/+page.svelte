@@ -241,6 +241,8 @@
 	}
 	.main {
 		display: grid;
+		/* One column that may shrink below the player's content width (no sideways scroll at 375 px). */
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.loading {
