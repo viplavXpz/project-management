@@ -97,6 +97,10 @@ function watchParts(page: Page) {
 
 const row = (page: Page, name = 'hero.mp4') => page.getByTestId('upload-row').filter({ hasText: name });
 
+/**
+ * The status of the version's first file. Poll it: a row shows "processing" as soon as its upload
+ * completes, while the browser is still putting the file into its item.
+ */
 async function versionFileStatus(page: Page): Promise<string | undefined> {
 	const v = await (await page.request.get(`/api/projects/${seed.project_visible}/versions/${versionId}`)).json();
 	return v.items?.[0]?.file?.status;
@@ -110,7 +114,7 @@ test('uploads_a_40mib_file_in_three_parts', async ({ page }, info) => {
 	expect([...parts.ok].sort()).toEqual([1, 2, 3]);
 	expect(parts.sent).toHaveLength(3);
 	// Attached to the version, and uploaded (the worker is not running in this suite).
-	expect(['uploaded', 'processing', 'ready']).toContain(await versionFileStatus(page));
+	await expect.poll(() => versionFileStatus(page), { timeout: 30_000 }).toMatch(/^(uploaded|processing|ready)$/);
 	await expect(page.getByTestId('upload-announcer')).toContainText('hero.mp4');
 });
 
@@ -175,7 +179,7 @@ test('resumes_after_reload', async ({ page }, info) => {
 	await page.getByTestId('resume-input').setInputFiles(path);
 	await expect(row(page)).toHaveAttribute('data-state', 'processing', { timeout: 120_000 });
 	expect([...after.sent].sort()).toEqual([2, 3]);
-	expect(['uploaded', 'processing', 'ready']).toContain(await versionFileStatus(page));
+	await expect.poll(() => versionFileStatus(page), { timeout: 30_000 }).toMatch(/^(uploaded|processing|ready)$/);
 });
 
 test('different_file_cannot_resume', async ({ page }, info) => {
@@ -292,9 +296,15 @@ test('an_item_is_never_named_after_its_file (S-1, F-1)', async ({ page }, info) 
 	for (const r of await page.getByTestId('upload-row').all()) {
 		await expect(r).toHaveAttribute('data-state', /processing|ready/, { timeout: 120_000 });
 	}
-	// Two files with the same stem became two items, both neutrally named by the server.
-	const v = await (await page.request.get(`/api/projects/${seed.project_visible}/versions/${versionId}`)).json();
-	const names: string[] = v.items.map((i: { slot_name: string }) => i.slot_name);
+	// Two files with the same stem became two items, both neutrally named by the server. A row
+	// shows "processing" as soon as its upload completes, while the browser is still putting the
+	// file into its item, so wait for the version to hold both.
+	const itemNames = async (): Promise<string[]> => {
+		const v = await (await page.request.get(`/api/projects/${seed.project_visible}/versions/${versionId}`)).json();
+		return v.items.map((i: { slot_name: string }) => i.slot_name);
+	};
+	await expect.poll(async () => (await itemNames()).length, { timeout: 30_000 }).toBe(2);
+	const names = await itemNames();
 	expect(names).toHaveLength(2);
 	for (const n of names) expect(n).toMatch(/^Item \d+$/);
 });
