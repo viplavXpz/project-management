@@ -4,7 +4,8 @@
 //!   get every live version in the studio shape; with `version.view_shared` only, the shared and
 //!   released ones (studio shape); clients (`version.view_shared`) the client shape
 //!   ([`VersionClient`]: client numbers, slot names, no studio number, creator, file name,
-//!   status, failure, flags or note).
+//!   status, failure, flags or note). A client version names its milestone as it is now, even
+//!   when the plan was never sent (Plan 3B D9); nothing else of such a plan shows.
 //! - `POST /api/projects/{id}/versions {milestone_id, kind, label?}` (review: `version.upload`,
 //!   final: `final.upload`): `201` with the new version.
 //! - `GET|PATCH|DELETE /api/projects/{id}/versions/{vid}`: view as for the list; edit with the
@@ -53,6 +54,7 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{FileId, MilestoneId, ProjectId, SlotId, UserId, VersionId};
 use domain::media::{FilePurpose, Fps, MediaKind, VersionKind, WatermarkMode};
+use domain::planning::MilestoneKind;
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -258,6 +260,9 @@ pub struct VersionStudio {
 pub struct VersionClient {
     pub id: Uuid,
     pub milestone_id: Uuid,
+    /// The version's milestone as it is now (shown even before the plan was ever sent).
+    pub milestone_name: String,
+    pub milestone_kind: MilestoneKind,
     pub kind: VersionKind,
     pub client_number: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,10 +331,36 @@ fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>, me: UserId) -> Vers
     }
 }
 
-fn client_view(v: VersionClientRow) -> VersionClient {
-    VersionClient {
+/// The name and kind of each milestone of the project, for the client shape (D9): only the
+/// milestones of versions the client can see are ever used.
+async fn milestone_names(
+    c: &mut PgConnection,
+    project: ProjectId,
+) -> Result<HashMap<Uuid, (String, MilestoneKind)>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, String)> =
+        sqlx::query_as("select id, name, kind from app.milestones where project_id = $1")
+            .bind(project.as_uuid())
+            .fetch_all(c)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, name, kind)| MilestoneKind::parse(&kind).map(|k| (id, (name, k))))
+        .collect())
+}
+
+fn client_view(
+    v: VersionClientRow,
+    milestones: &HashMap<Uuid, (String, MilestoneKind)>,
+) -> Result<VersionClient, ApiError> {
+    let (milestone_name, milestone_kind) = milestones
+        .get(&v.milestone_id.as_uuid())
+        .cloned()
+        .ok_or(ApiError::Internal("a shared version without its milestone"))?;
+    Ok(VersionClient {
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
+        milestone_name,
+        milestone_kind,
         kind: v.kind,
         client_number: v.client_number,
         label: v.label,
@@ -346,7 +377,7 @@ fn client_view(v: VersionClientRow) -> VersionClient {
                 file: i.file.into(),
             })
             .collect(),
-    }
+    })
 }
 
 /// Creator names for `rows` when the caller may see them; empty otherwise (every creator is
@@ -447,15 +478,17 @@ async fn list(
     };
     match p.side {
         Side::Client => {
-            let rows = with_user(&state.db, p.user_id, async |c| {
-                db::versions::list_client(c, project).await
+            let (rows, names) = with_user(&state.db, p.user_id, async |c| {
+                let rows = db::versions::list_client(c, project).await?;
+                let names = milestone_names(c, project).await?;
+                Ok::<_, sqlx::Error>((rows, names))
             })
             .await?;
             let out: Vec<VersionClient> = rows
                 .into_iter()
                 .filter(|v| milestone.is_none_or(|m| v.milestone_id == m))
-                .map(client_view)
-                .collect();
+                .map(|v| client_view(v, &names))
+                .collect::<Result<_, _>>()?;
             Ok(Json(out).into_response())
         }
         Side::Studio => {
@@ -494,12 +527,15 @@ async fn get_one(
     let id: VersionId = parse_id(&raw_version)?;
     match p.side {
         Side::Client => {
-            let v = with_user(&state.db, p.user_id, async |c| {
-                db::versions::get_client(c, project, id).await
+            let (v, names) = with_user(&state.db, p.user_id, async |c| {
+                let v = db::versions::get_client(c, project, id)
+                    .await?
+                    .ok_or(ApiError::NotFound)?;
+                let names = milestone_names(c, project).await?;
+                Ok::<_, ApiError>((v, names))
             })
-            .await?
-            .ok_or(ApiError::NotFound)?;
-            Ok(Json(client_view(v)).into_response())
+            .await?;
+            Ok(Json(client_view(v, &names)?).into_response())
         }
         Side::Studio => {
             let v = with_user(&state.db, p.user_id, async |c| {
