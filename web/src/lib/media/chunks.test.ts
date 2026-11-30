@@ -49,7 +49,11 @@ describe.skipIf(!built)('client chunks', () => {
 		expect(entries.length).toBeGreaterThan(1);
 		const offenders = entries.filter((k) => containsThree(manifest, k));
 		expect(offenders).toEqual([]);
-		// And some route really does load the core on demand (the media stage).
-		expect(entries.some((k) => manifest[k].dynamicImports?.includes(core))).toBe(true);
+		// And some route really does load the core on demand (the media stage). The dynamic
+		// import may sit in a chunk the route shares with others, so look through each entry's
+		// static imports, not only the entry itself.
+		const loadsCore = (k: string) =>
+			[...closure(manifest, k)].some((c) => manifest[c].dynamicImports?.includes(core));
+		expect(entries.some(loadsCore)).toBe(true);
 	});
 });
