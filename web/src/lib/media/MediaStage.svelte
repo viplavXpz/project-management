@@ -3,9 +3,13 @@
 	on top (D10). The `stage` element is what goes fullscreen, so the watermark goes with it.
 	Where the Fullscreen API cannot take an element (iOS Safari only fullscreens <video>, which
 	would drop the overlay) the stage fills the viewport with CSS instead; Escape leaves it.
+	Plan 4: `overlay` draws the annotation and marker layers over the media's content box (video
+	and stills; under the watermark, which stays on top); `seek(frame)` pauses and shows a frame;
+	`exactFrames`, `ticks`, `range` and `onrangekey` reach the video player.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+	import type { ContentBox } from '$lib/review/anchors';
 	import { failureSentence } from '$lib/admin/errors';
 	import ImageViewer from './ImageViewer.svelte';
 	import ModelViewer from './ModelViewer.svelte';
@@ -18,7 +22,13 @@
 		refresh,
 		label = 'Media',
 		frame = $bindable(0),
-		stage = $bindable()
+		stage = $bindable(),
+		exact = $bindable(false),
+		exactFrames = true,
+		overlay,
+		ticks = [],
+		range = null,
+		onrangekey
 	}: {
 		manifest: MediaManifest;
 		/** Fetch a fresh manifest (the parent then passes it in); used when a URL has expired. */
@@ -29,7 +39,22 @@
 		frame?: number;
 		/** The element that goes fullscreen. */
 		stage?: HTMLDivElement;
+		/** Whether the paused video frame shown is the exactly decoded one (bindable). */
+		exact?: boolean;
+		exactFrames?: boolean;
+		overlay?: Snippet<[ContentBox]>;
+		ticks?: number[];
+		range?: [number, number] | null;
+		onrangekey?: (which: 'in' | 'out') => void;
 	} = $props();
+
+	let player: VideoPlayer | undefined = $state();
+
+	/** Pause the video and show frame `n` (deep links, the comment list). */
+	export function seek(n: number) {
+		player?.pause();
+		player?.seekFrame(n);
+	}
 
 	let nativeFullscreen = $state(false);
 	let pseudo = $state(false);
@@ -124,6 +149,13 @@
 		</div>
 	{:else if manifest.media_kind === 'video' && manifest.fps && manifest.frame_count}
 		<VideoPlayer
+			bind:this={player}
+			bind:exact
+			{exactFrames}
+			{overlay}
+			{ticks}
+			{range}
+			{onrangekey}
 			sources={manifest.sources}
 			fps={manifest.fps}
 			frameCount={manifest.frame_count}
@@ -137,6 +169,7 @@
 		/>
 	{:else if manifest.media_kind === 'image'}
 		<ImageViewer
+			{overlay}
 			sources={manifest.sources}
 			width={manifest.width}
 			height={manifest.height}

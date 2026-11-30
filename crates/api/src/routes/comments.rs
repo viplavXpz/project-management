@@ -135,7 +135,7 @@ impl AnchorBody {
                 w: self.w.ok_or_else(missing)?,
                 h: self.h.ok_or_else(missing)?,
             }),
-            AnchorKind::Pin => Mark::Pin(self.pin.ok_or_else(missing)?),
+            AnchorKind::Pin => Mark::Pin(self.pin.ok_or(ApiError::Unprocessable("bad_pin"))?),
         };
         Ok(AnchorInput {
             mark,
