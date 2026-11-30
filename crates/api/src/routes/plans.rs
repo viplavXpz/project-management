@@ -1,14 +1,23 @@
 //! Sending the plan to the client and the client confirming it.
 //!
-//! - `POST /api/projects/{id}/plan/send` (`plan.send`): `200 {version, warnings}`. Warnings are
-//!   dates on a non-working day or holiday: shown to the lead, never blocking. Refusals are
-//!   `422`: `empty_plan`, `delivery_required`, `dates_out_of_order`, `no_client_lead`,
-//!   `already_confirmed`.
+//! - `POST /api/projects/{id}/plan/send` (`plan.send`): `200 {version, warnings, notices}`.
+//!   Warnings are dates on a non-working day or holiday: shown to the lead, never blocking.
+//!   `notices: ["no_client_confirmer"]` when nobody at the client can confirm in the portal: the
+//!   studio records their confirmation when they agree (Plan 3B D8; information, never a
+//!   refusal). Refusals are `422`: `empty_plan`, `delivery_required`, `dates_out_of_order`,
+//!   `dates_not_set`, `already_confirmed`.
 //! - `GET /api/projects/{id}/plan` (`project.view`): the studio sees the plan state and who
 //!   confirmed; the client sees only what was sent to them (names, kinds, statuses, and dates for
-//!   client-facing milestones), never a draft.
+//!   client-facing milestones), never a draft. A confirmation the studio recorded on the
+//!   client's behalf carries `on_behalf` (the client: how, when and the note; the studio adds
+//!   the recorder).
 //! - `POST /api/projects/{id}/plan/confirm {version}` (`plan.confirm`): `200 {locked}`;
 //!   `409 plan_changed | already_confirmed | not_sent`. Confirming locks the agreed dates.
+//! - `POST /api/projects/{id}/plan/record-confirmation {version?, dates, agreed}`
+//!   (`client_decision.record`): the client's confirmation, recorded on their behalf (D6).
+//!   `version` is the Sent version the Lead saw (absent for a Draft); `dates` are the
+//!   client-facing dates the Lead saw. `200 {version, locked}`; `409 plan_changed |
+//!   already_confirmed`; `422` the send rules (from Draft) and the agreement codes.
 
 use axum::{
     Json, Router,
@@ -16,10 +25,12 @@ use axum::{
     routing::{get, post},
 };
 use chrono::NaiveDate;
-use db::plans::{ConfirmOutcome, PlanContentMilestone, SendOutcome};
+use db::plans::{
+    ConfirmOutcome, PlanContentMilestone, RecordConfirmOutcome, SeenDate, SendOutcome,
+};
 use db::tx::with_user;
 use domain::capability::Cap;
-use domain::ids::ProjectId;
+use domain::ids::{MilestoneId, ProjectId};
 use domain::planning::{MilestoneKind, PlanStatus, WorkStatus, is_working_day};
 use domain::principal::Side;
 use serde::{Deserialize, Serialize};
@@ -29,6 +40,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
+    routes::history::{AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement},
     routes::milestones::PersonRef,
     scope::{instant, load_in_project, parse_project_id, require_in},
 };
@@ -38,6 +50,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/plan", get(read))
         .route("/api/projects/{id}/plan/send", post(send))
         .route("/api/projects/{id}/plan/confirm", post(confirm))
+        .route(
+            "/api/projects/{id}/plan/record-confirmation",
+            post(record_confirmation),
+        )
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -53,6 +69,9 @@ pub struct DateWarning {
 pub struct SendResult {
     pub version: i32,
     pub warnings: Vec<DateWarning>,
+    /// Information for the lead, never blocking: `no_client_confirmer` when nobody at the
+    /// client can confirm in the portal (record their confirmation when they agree).
+    pub notices: Vec<String>,
 }
 
 #[utoipa::path(
@@ -69,9 +88,13 @@ async fn send(
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::PlanSend, project)?;
     let now = state.clock.now();
-    let (version, warnings) = with_user(&state.db, p.user_id, async |c| {
-        let version = match db::plans::send(c, project, p.user_id, now).await? {
-            SendOutcome::Sent { version, .. } => version,
+    let (version, warnings, notices) = with_user(&state.db, p.user_id, async |c| {
+        let (version, no_confirmer) = match db::plans::send(c, project, p.user_id, now).await? {
+            SendOutcome::Sent {
+                version,
+                no_confirmer,
+                ..
+            } => (version, no_confirmer),
             SendOutcome::NotFound => return Err(ApiError::NotFound),
             SendOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
         };
@@ -99,10 +122,19 @@ async fn send(
                 })
             })
             .collect::<Vec<_>>();
-        Ok::<_, ApiError>((version, warnings))
+        let notices = if no_confirmer {
+            vec!["no_client_confirmer".to_string()]
+        } else {
+            Vec::new()
+        };
+        Ok::<_, ApiError>((version, warnings, notices))
     })
     .await?;
-    Ok(Json(SendResult { version, warnings }))
+    Ok(Json(SendResult {
+        version,
+        warnings,
+        notices,
+    }))
 }
 
 /// One milestone of a sent plan.
@@ -140,8 +172,13 @@ pub struct PlanSnapshotStudio {
     pub sent_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_at: Option<String>,
+    /// Who confirmed: the client person, or for a recorded confirmation the studio recorder
+    /// (named with `people.view_artist_names`, otherwise "Studio").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_by: Option<PersonRef>,
+    /// Set when the studio recorded the confirmation on the client's behalf.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_behalf: Option<OnBehalfStudio>,
     pub milestones: Vec<PlanMilestoneView>,
 }
 
@@ -161,6 +198,9 @@ pub struct PlanSnapshotClient {
     pub sent_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confirmed_at: Option<String>,
+    /// How and when the client agreed, when the studio recorded it on their behalf.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_behalf: Option<OnBehalfClient>,
     pub milestones: Vec<PlanMilestoneView>,
 }
 
@@ -195,36 +235,62 @@ async fn read(
     let project = parse_project_id(&raw)?;
     match p.side {
         Side::Studio => {
-            let (plan, snapshot, ever, name) =
+            let (plan, snapshot, ever, name, studio_names) =
                 load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
                     let Some(row) = db::projects::get_studio(c, project).await? else {
                         return Ok(None);
                     };
                     let snapshot = db::plans::current_for_studio(c, project).await?;
                     let ever = db::plans::ever_sent(c, project).await?;
+                    let recorder = snapshot
+                        .as_ref()
+                        .and_then(|s| s.on_behalf.as_ref())
+                        .map(|r| r.recorded_by);
+                    // The client who confirmed is named; a studio recorder follows the studio
+                    // naming rule (people.view_artist_names, otherwise "Studio").
                     let name = match snapshot.as_ref().and_then(|s| s.confirmed_by) {
-                        Some(user) => db::tasks::display_names(c, &[user.as_uuid()])
-                            .await?
-                            .remove(&user.as_uuid())
-                            .map(|name| (user, name)),
-                        None => None,
+                        Some(user) if recorder.is_none() => {
+                            db::tasks::display_names(c, &[user.as_uuid()])
+                                .await?
+                                .remove(&user.as_uuid())
+                                .map(|name| (user, name))
+                        }
+                        _ => None,
                     };
-                    Ok(Some((row.plan_status, snapshot, ever, name)))
+                    let studio_names = StudioNames::load(c, &p, project, recorder).await?;
+                    Ok(Some((row.plan_status, snapshot, ever, name, studio_names)))
                 })
                 .await?;
             let view = PlanStudioView {
                 plan_status: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
                 ever_sent: ever,
-                snapshot: snapshot.map(|s| PlanSnapshotStudio {
-                    version: s.version,
-                    status: s.status,
-                    sent_at: instant(s.sent_at),
-                    confirmed_at: s.confirmed_at.map(instant),
-                    confirmed_by: name.map(|(user, name)| PersonRef {
-                        user_id: user.as_uuid(),
-                        name,
-                    }),
-                    milestones: milestone_views(s.milestones),
+                snapshot: snapshot.map(|s| {
+                    let on_behalf = s.on_behalf.map(|r| {
+                        studio_names.on_behalf(
+                            r.via,
+                            r.agreed_on,
+                            r.note,
+                            r.recorded_by,
+                            r.recorded_at,
+                        )
+                    });
+                    let confirmed_by = match (&on_behalf, name) {
+                        (Some(r), _) => Some(r.recorded_by.clone()),
+                        (None, Some((user, name))) => Some(PersonRef {
+                            user_id: user.as_uuid(),
+                            name,
+                        }),
+                        (None, None) => None,
+                    };
+                    PlanSnapshotStudio {
+                        version: s.version,
+                        status: s.status,
+                        sent_at: instant(s.sent_at),
+                        confirmed_at: s.confirmed_at.map(instant),
+                        confirmed_by,
+                        on_behalf,
+                        milestones: milestone_views(s.milestones),
+                    }
                 }),
             };
             Ok(Json(view).into_response())
@@ -246,6 +312,11 @@ async fn read(
                     status: s.status,
                     sent_at: instant(s.sent_at),
                     confirmed_at: s.confirmed_at.map(instant),
+                    on_behalf: s.on_behalf.map(|r| OnBehalfClient {
+                        via: r.via,
+                        agreed_on: r.agreed_on,
+                        note: r.note,
+                    }),
                     milestones: milestone_views(s.milestones),
                 }),
             };
@@ -297,10 +368,87 @@ async fn confirm(
     Ok(Json(ConfirmResult { locked }))
 }
 
+/// A client-facing date as the Lead saw it when recording.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SeenDateBody {
+    pub milestone_id: Uuid,
+    pub due_date: NaiveDate,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct RecordConfirmationBody {
+    /// The Sent version the Lead saw; absent when the plan is a Draft.
+    #[serde(default)]
+    pub version: Option<i32>,
+    /// Every client-facing milestone's date as the Lead saw it.
+    pub dates: Vec<SeenDateBody>,
+    pub agreed: AgreementBody,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RecordConfirmationResult {
+    /// The confirmed version.
+    pub version: i32,
+    /// How many milestones got an agreed date.
+    pub locked: usize,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/plan/record-confirmation", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = RecordConfirmationBody,
+    responses((status = 200, body = RecordConfirmationResult), (status = 400), (status = 404),
+              (status = 409), (status = 422))
+)]
+async fn record_confirmation(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<RecordConfirmationBody>, JsonRejection>,
+) -> Result<Json<RecordConfirmationResult>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::ClientDecisionRecord, project)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let seen: Vec<SeenDate> = body
+        .dates
+        .iter()
+        .map(|d| SeenDate {
+            milestone: MilestoneId(d.milestone_id),
+            due: d.due_date,
+        })
+        .collect();
+    let now = state.clock.now();
+    let (version, locked) = with_user(&state.db, p.user_id, async |c| {
+        let agreed = agreement(c, project, &body.agreed, now).await?;
+        match db::plans::record_confirmation(
+            c,
+            project,
+            body.version,
+            &seen,
+            p.user_id,
+            &agreed,
+            now,
+        )
+        .await?
+        {
+            RecordConfirmOutcome::Confirmed { version, locked } => Ok((version, locked.len())),
+            RecordConfirmOutcome::AlreadyConfirmed => Err(ApiError::Conflict("already_confirmed")),
+            RecordConfirmOutcome::PlanChanged => Err(ApiError::Conflict("plan_changed")),
+            RecordConfirmOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+            RecordConfirmOutcome::NotFound => Err(ApiError::NotFound),
+        }
+    })
+    .await?;
+    Ok(Json(RecordConfirmationResult { version, locked }))
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(send, read, confirm),
+    paths(send, read, confirm, record_confirmation),
     components(schemas(
         DateWarning,
         SendResult,
@@ -311,7 +459,10 @@ async fn confirm(
         PlanClientView,
         PlanDoc,
         ConfirmBody,
-        ConfirmResult
+        ConfirmResult,
+        SeenDateBody,
+        RecordConfirmationBody,
+        RecordConfirmationResult
     ))
 )]
 pub struct Doc;

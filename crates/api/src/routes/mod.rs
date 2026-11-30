@@ -11,6 +11,7 @@ pub mod downloads;
 pub mod finals;
 pub mod google;
 pub mod health;
+pub mod history;
 pub mod invitations;
 pub mod me;
 pub mod media;
