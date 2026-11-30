@@ -91,6 +91,8 @@ pub enum Report {
     LeaseLost,
     /// The file was deleted: the job is cancelled.
     FileDeleted,
+    /// A newer run of the same file exists: cancelled, nothing written to the file.
+    Superseded,
     Failed {
         code: &'static str,
         job: JobOutcome,
@@ -345,6 +347,7 @@ impl Runner {
         Ok(match got {
             CommitResult::Committed => Report::Committed,
             CommitResult::FileDeleted => Report::FileDeleted,
+            CommitResult::Superseded => Report::Superseded,
             CommitResult::LeaseLost => {
                 worker_side::queue_gc(&self.db, file.studio_id, &keys, "fenced_out", now).await?;
                 Report::LeaseLost
@@ -474,6 +477,7 @@ impl Runner {
                 },
                 CommitResult::LeaseLost => Report::LeaseLost,
                 CommitResult::FileDeleted => Report::FileDeleted,
+                CommitResult::Superseded => Report::Superseded,
             });
         }
         let class = if err.is_permanent() {
