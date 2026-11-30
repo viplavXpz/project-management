@@ -25,10 +25,7 @@ use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, PlanStatus, WorkStatus, today_ist};
 use domain::principal::Principal;
-use domain::schedule::{
-    Booking, BookingSource, Calendar, ItemRef, Span, check_window, counts_as_booking,
-    overbookings_within,
-};
+use domain::schedule::{Booking, Calendar, ItemRef, Span, check_window, overbookings_within};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -226,39 +223,10 @@ fn names_visible(p: &Principal) -> bool {
             .any(|id| can(p, Cap::PeopleViewArtistNames, Some(*id)))
 }
 
-/// Every booking in the window (D8): open tasks with an assignee, and open milestones without
-/// tasks for each whole assignee; template dates and client-review windows never count.
+/// Every booking in the window (D8); the rule lives in [`db::schedule::bookings`], which the
+/// schedule's change path uses for its warnings too.
 pub fn bookings(w: &Window) -> Vec<Booking> {
-    let mut out = Vec::new();
-    for t in &w.tasks {
-        if let Some(person) = t.assignee
-            && counts_as_booking(BookingSource::Task, t.status, t.dates_placeholder)
-        {
-            out.push(Booking {
-                person,
-                item: ItemRef::Task(t.id),
-                span: t.span,
-            });
-        }
-    }
-    for m in &w.milestones {
-        if m.task_count == 0
-            && counts_as_booking(
-                BookingSource::WholeMilestone(m.kind),
-                m.status,
-                m.dates_placeholder,
-            )
-        {
-            for person in &m.assignees {
-                out.push(Booking {
-                    person: *person,
-                    item: ItemRef::Milestone(m.id),
-                    span: m.span,
-                });
-            }
-        }
-    }
-    out
+    db::schedule::bookings(w)
 }
 
 fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView {

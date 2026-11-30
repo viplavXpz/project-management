@@ -13,7 +13,7 @@ use chrono::{DateTime, NaiveDate, Utc, Weekday};
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, PlanStatus, WorkStatus};
-use domain::schedule::{MAX_BARS, Span};
+use domain::schedule::{Booking, BookingSource, ItemRef, MAX_BARS, Span, counts_as_booking};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -292,6 +292,68 @@ fn weekday_from_iso(n: i16) -> Option<Weekday> {
     }
 }
 
+/// The studio's working weekdays (Monday first) and the holidays inside `span`, by date.
+pub async fn calendar(
+    conn: &mut PgConnection,
+    span: Span,
+) -> Result<(Vec<Weekday>, Vec<(NaiveDate, String)>), sqlx::Error> {
+    let days: Option<Vec<i16>> = sqlx::query_scalar(
+        "select working_weekdays from app.working_calendar          where studio_id = app.current_studio_id()",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let mut weekdays: Vec<Weekday> = days
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(weekday_from_iso)
+        .collect();
+    weekdays.sort_by_key(|d| d.number_from_monday());
+    let holidays: Vec<(NaiveDate, String)> = sqlx::query_as(
+        "select on_date, name from app.holidays where on_date between $1 and $2 order by on_date",
+    )
+    .bind(span.start)
+    .bind(span.end)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok((weekdays, holidays))
+}
+
+/// Every booking in the window (D8): open tasks with an assignee, and open milestones without
+/// tasks for each whole assignee; template dates and client-review windows never count
+/// ([`domain::schedule::counts_as_booking`]).
+pub fn bookings(w: &Window) -> Vec<Booking> {
+    let mut out = Vec::new();
+    for t in &w.tasks {
+        if let Some(person) = t.assignee
+            && counts_as_booking(BookingSource::Task, t.status, t.dates_placeholder)
+        {
+            out.push(Booking {
+                person,
+                item: ItemRef::Task(t.id),
+                span: t.span,
+            });
+        }
+    }
+    for m in &w.milestones {
+        if m.task_count == 0
+            && counts_as_booking(
+                BookingSource::WholeMilestone(m.kind),
+                m.status,
+                m.dates_placeholder,
+            )
+        {
+            for person in &m.assignees {
+                out.push(Booking {
+                    person: *person,
+                    item: ItemRef::Milestone(m.id),
+                    span: m.span,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Read the window. The caller runs it read-only, in the caller's RLS context.
 pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome, sqlx::Error> {
     sqlx::query("set local statement_timeout = '5s'")
@@ -379,25 +441,7 @@ pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome
         })
         .collect::<Result<Vec<_>, sqlx::Error>>()?;
 
-    let days: Option<Vec<i16>> = sqlx::query_scalar(
-        "select working_weekdays from app.working_calendar \
-         where studio_id = app.current_studio_id()",
-    )
-    .fetch_optional(&mut *conn)
-    .await?;
-    let mut weekdays: Vec<Weekday> = days
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(weekday_from_iso)
-        .collect();
-    weekdays.sort_by_key(|d| d.number_from_monday());
-    let holidays: Vec<(NaiveDate, String)> = sqlx::query_as(
-        "select on_date, name from app.holidays where on_date between $1 and $2 order by on_date",
-    )
-    .bind(span.start)
-    .bind(span.end)
-    .fetch_all(&mut *conn)
-    .await?;
+    let (weekdays, holidays) = calendar(conn, span).await?;
 
     Ok(WindowOutcome::Rows(Window {
         people,
