@@ -230,6 +230,25 @@ describe('the part engine', () => {
 		expect(h.sleeps.every((ms) => ms === 1000)).toBe(true);
 	});
 
+	it('shows offline as soon as the page says the connection is lost, with parts still in flight', async () => {
+		let release!: () => void;
+		const held = new Promise<number>((r) => (release = () => r(200)));
+		const h = harness({ put: () => held });
+		const engine = new UploadEngine(h.deps);
+		const finished = engine.run(job(bytes(20), 16));
+		await new Promise((r) => setTimeout(r, 5));
+		engine.setOnline(false);
+		expect(h.events.map((e) => e.type)).toContain('offline');
+		engine.setOnline(true);
+		const types = h.events.map((e) => e.type);
+		expect(types.indexOf('online')).toBeGreaterThan(types.indexOf('offline'));
+		release();
+		expect(await finished).toBe('done');
+		// Shown once each way.
+		expect(h.events.filter((e) => e.type === 'offline')).toHaveLength(1);
+		expect(h.events.filter((e) => e.type === 'online')).toHaveLength(1);
+	});
+
 	it('still uploads when hashing is unavailable (server-side check only)', async () => {
 		const h = harness({ hasher: false });
 		expect(await new UploadEngine(h.deps).run(job(bytes(20), 16))).toBe('done');

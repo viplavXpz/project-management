@@ -175,6 +175,15 @@ export class UploadEngine {
 
 	setOnline(online: boolean) {
 		this.online = online;
+		if (this.stopped || this.failed || this.paused) return;
+		// Say so at once: parts in flight on a lost connection may only fail much later.
+		if (!online && !this.offlineShown) {
+			this.offlineShown = true;
+			this.deps.emit({ type: 'offline' });
+		} else if (online && this.offlineShown && this.isOnline()) {
+			this.offlineShown = false;
+			this.deps.emit({ type: 'online' });
+		}
 		if (online) this.wakeAll();
 	}
 
