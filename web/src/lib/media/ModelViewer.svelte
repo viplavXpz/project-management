@@ -5,7 +5,7 @@
 	keys: arrows orbit, + − zoom, R resets the view.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { modelSources } from './player';
 	import type { MediaSource } from './types';
 	import type { Viewer } from './model/core';
@@ -32,13 +32,60 @@
 	let status = $state('Loading the 3D model…');
 	let viewer: Viewer | null = null;
 	let retried = false;
+	/** Bumped to build a fresh canvas (a lost WebGL context can't be used again, F-10). */
+	let generation = $state(0);
+	/** Whether the fallback offers to try again (after a lost context). */
+	let canRetry = $state(false);
+	let restart: (() => void) | null = null;
 
 	const STEP = Math.PI / 24;
+
+	/** Try again on a new canvas (the person pressed Try again, or the context came back). */
+	async function retry() {
+		canRetry = false;
+		phase = 'loading';
+		status = 'Loading the 3D model…';
+		generation += 1;
+		await tick();
+		restart?.();
+	}
 
 	onMount(() => {
 		let cancelled = false;
 		let observer: ResizeObserver | undefined;
+		let lostTimer: ReturnType<typeof setTimeout> | undefined;
+		let unwatch: (() => void) | undefined;
+		/** A lost GPU context (driver reset, too many contexts, or forced): rebuild the viewer
+		 *  once it is restored, or offer Try again if it doesn't come back. */
+		const watchContext = (el: HTMLCanvasElement) => {
+			const onlost = (e: Event) => {
+				e.preventDefault();
+				observer?.disconnect();
+				viewer?.dispose();
+				viewer = null;
+				phase = 'loading';
+				status = 'The 3D view was interrupted. Restoring it…';
+				clearTimeout(lostTimer);
+				lostTimer = setTimeout(() => {
+					if (cancelled) return;
+					canRetry = true;
+					fallback('The 3D view was interrupted and did not come back.');
+				}, 4000);
+			};
+			const onrestored = () => {
+				clearTimeout(lostTimer);
+				if (!cancelled) void retry();
+			};
+			el.addEventListener('webglcontextlost', onlost);
+			el.addEventListener('webglcontextrestored', onrestored);
+			return () => {
+				el.removeEventListener('webglcontextlost', onlost);
+				el.removeEventListener('webglcontextrestored', onrestored);
+			};
+		};
 		const start = async () => {
+			unwatch?.();
+			unwatch = canvas ? watchContext(canvas) : undefined;
 			const urls = modelSources(sources);
 			if (!urls) {
 				fallback('This model has no web preview yet.');
@@ -77,9 +124,13 @@
 				fallback('The 3D model could not be loaded.');
 			}
 		};
+		restart = () => void start();
 		void start();
 		return () => {
 			cancelled = true;
+			restart = null;
+			clearTimeout(lostTimer);
+			unwatch?.();
 			observer?.disconnect();
 			viewer?.dispose();
 			viewer = null;
@@ -144,7 +195,9 @@
 				aria-label={`${label}. Arrow keys orbit, plus and minus zoom, R resets the view.`}
 				{onkeydown}
 			>
-				<canvas bind:this={canvas} aria-hidden="true"></canvas>
+				{#key generation}
+					<canvas bind:this={canvas} aria-hidden="true"></canvas>
+				{/key}
 			</div>
 			{#if phase === 'loading'}
 				<p class="note" aria-hidden="true">Loading the 3D model…</p>
@@ -159,6 +212,9 @@
 					</svg>
 				{/if}
 				<p>{reason}</p>
+				{#if canRetry}
+					<button type="button" class="btn secondary small" onclick={retry} data-testid="model-retry">Try again</button>
+				{/if}
 			</div>
 		{/if}
 	</div>

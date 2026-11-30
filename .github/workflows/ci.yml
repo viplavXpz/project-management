@@ -123,6 +123,10 @@ jobs:
       # The production build, behind its real Content-Security-Policy (the dev server sends
       # none), so a CSP regression fails here rather than in production.
       - run: npm run build
+      # After the build: the chunk check reads its Vite manifest, and fails (not skips) in CI
+      # when the manifest is missing (F-13).
+      - name: Unit tests
+        run: npx vitest run
       - name: Smoke tests (production build)
         run: npx playwright test -c playwright.prod.config.ts
 

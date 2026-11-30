@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { failureSentence } from '$lib/admin/errors';
 	import ImageViewer from './ImageViewer.svelte';
 	import ModelViewer from './ModelViewer.svelte';
 	import VideoPlayer from './VideoPlayer.svelte';
@@ -34,11 +35,15 @@
 	let pseudo = $state(false);
 	const fullscreen = $derived(nativeFullscreen || pseudo);
 
+	// QA3-11: a failed file says why, in the same words as the versions page (studio only:
+	// clients never get a manifest for a file that is not ready).
 	const notReady = $derived(
 		isStudioManifest(manifest) && manifest.status !== 'ready'
-			? manifest.status === 'failed' || manifest.status === 'corrupt' || manifest.status === 'rejected'
-				? 'This file could not be processed.'
-				: 'This file is still being processed.'
+			? manifest.status === 'failed' || manifest.status === 'corrupt'
+				? failureSentence(manifest.status === 'corrupt' ? 'corrupt' : manifest.failure_code)
+				: manifest.status === 'rejected'
+					? 'This upload never finished. Upload the file again.'
+					: 'This file is still being processed.'
 			: manifest.sources.length === 0
 				? 'There is no preview for this file yet.'
 				: ''
@@ -74,17 +79,28 @@
 		return () => document.removeEventListener('fullscreenchange', onchange);
 	});
 
-	// The CSS mode: the page behind must not scroll, and Escape leaves it.
+	// The CSS mode: the page behind must not scroll, can't be reached with Tab or a screen
+	// reader (`inert` on everything outside the stage, F-9), and Escape leaves it.
 	$effect(() => {
-		if (!pseudo) return;
+		if (!pseudo || !stage) return;
 		const before = document.documentElement.style.overflow;
 		document.documentElement.style.overflow = 'hidden';
+		const madeInert: HTMLElement[] = [];
+		for (let el: HTMLElement | null = stage; el && el !== document.body; el = el.parentElement) {
+			for (const sib of el.parentElement?.children ?? []) {
+				if (sib !== el && sib instanceof HTMLElement && !sib.inert) {
+					sib.inert = true;
+					madeInert.push(sib);
+				}
+			}
+		}
 		const onkey = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') pseudo = false;
 		};
 		window.addEventListener('keydown', onkey);
 		return () => {
 			document.documentElement.style.overflow = before;
+			for (const el of madeInert) el.inert = false;
 			window.removeEventListener('keydown', onkey);
 		};
 	});
@@ -144,7 +160,10 @@
 		</div>
 	{/if}
 	{/key}
-	<Watermark watermark={manifest.watermark} />
+	<!-- No watermark over a message: it covers pictures, not words (QA3-11). -->
+	{#if !notReady}
+		<Watermark watermark={manifest.watermark} />
+	{/if}
 </div>
 
 <style>

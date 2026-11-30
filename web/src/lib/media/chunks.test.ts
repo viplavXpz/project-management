@@ -37,6 +37,16 @@ function containsThree(manifest: Record<string, Chunk>, key: string): boolean {
 	);
 }
 
+// F-13: in CI the build always runs first, so a missing manifest is a failure there, never a
+// silent skip. Locally (no `CI`) the check is skipped until `npm run build` has run.
+const inCi = !!process.env.CI;
+
+describe.runIf(inCi && !built)('client chunks in CI', () => {
+	it('has the build output to check', () => {
+		expect(built, `no Vite manifest at ${manifestPath}: run \`npm run build\` before the unit tests`).toBe(true);
+	});
+});
+
 describe.skipIf(!built)('client chunks', () => {
 	const manifest = built ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as Record<string, Chunk>) : {};
 
