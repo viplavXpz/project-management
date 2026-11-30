@@ -698,64 +698,61 @@ async fn sent_plan(w: &World) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_last_confirmer_cannot_go_while_a_plan_waits(pool: PgPool) {
+async fn the_last_confirmer_can_go_and_the_studio_records(pool: PgPool) {
+    // Plan 3B D8: no gate assumes a client login. The last client person who could confirm the
+    // sent plan may change role, leave and be deactivated; the people list says nobody can
+    // confirm (information for the warning), and the studio records the client's decision.
     let w = world(pool).await;
     let h = &w.h;
     sent_plan(&w).await;
     let person = format!("/api/projects/{}/people/{}", w.p1, w.riya);
-    let refused = (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"error": "last_confirmer"}),
-    );
-    assert_eq!(
-        call(h, Method::DELETE, &person, &w.asha_s, None).await,
-        refused
-    );
-    assert_eq!(
-        call(
-            h,
-            Method::PATCH,
-            &person,
-            &w.asha_s,
-            Some(json!({"role_id": h.roles.client_reviewer}))
-        )
-        .await,
-        refused
-    );
-    assert_eq!(
-        call(
-            h,
-            Method::PATCH,
-            &format!("/api/admin/users/{}", w.riya),
-            &w.asha_s,
-            Some(json!({"status": "deactivated"}))
-        )
-        .await,
-        refused
-    );
-    assert_eq!(
-        member_status(h, w.p1, w.riya).await.as_deref(),
-        Some("active")
-    );
-    let role: uuid::Uuid =
-        sqlx::query_scalar("select role_id from app.project_members where user_id = $1")
-            .bind(w.riya.as_uuid())
-            .fetch_one(&h.db.admin)
-            .await
-            .unwrap();
-    assert_eq!(role, h.roles.client_lead.as_uuid(), "rolled back");
-    // With a second client lead, Riya can go.
-    let mia = h
-        .studio
-        .client(w.kestrel, "Mia", "mia@kestrel.com")
-        .await
-        .unwrap();
-    h.studio
-        .member(w.p1, mia, Some(h.roles.client_lead), MemberStatus::Active)
-        .await
-        .unwrap();
+    let people = format!("/api/projects/{}/people", w.p1);
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &person,
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.client_reviewer})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
+    assert_eq!(body["has_confirmer"], false, "{body}");
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &person,
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.client_lead})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = call(h, Method::DELETE, &person, &w.asha_s, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        member_status(h, w.p1, w.riya).await.as_deref(),
+        Some("removed")
+    );
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/admin/users/{}", w.riya),
+        &w.asha_s,
+        Some(json!({"status": "deactivated"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
+    assert_eq!(body["has_confirmer"], false, "{body}");
+    // The plan still waits, for the studio to record the client's confirmation.
+    let waiting: i64 = sqlx::query_scalar(
+        "select count(*) from app.plan_snapshots where project_id = $1 and status = 'sent'",
+    )
+    .bind(w.p1.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(waiting, 1);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -547,14 +547,8 @@ async fn revoke(
             _ => return Ok::<_, ApiError>(None),
         };
         within_actor(conn, &principal, &inv).await?;
+        // Allowed even for the last one who could confirm or decide (Plan 3B D8).
         invitations::revoke(conn, actor_of(&principal), inv, now).await?;
-        // An invited client lead may be the last one who could confirm the sent plan or decide
-        // the pending date change (review P3-11); returning the error rolls the revoke back.
-        if let Some(project) = project
-            && !db::project_people::waiting_work_keeps_a_decider(conn, project, now, None).await?
-        {
-            return Err(unprocessable("last_confirmer"));
-        }
         Ok(Some(()))
     })
     .await?

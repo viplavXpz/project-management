@@ -5,6 +5,7 @@ mod auth_data;
 mod client_aware_rls;
 mod client_decisions_schema;
 mod deliveries;
+mod finals_withdraw;
 mod gate3;
 mod gate_fixes;
 mod jobs;
