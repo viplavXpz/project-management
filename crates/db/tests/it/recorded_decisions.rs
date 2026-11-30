@@ -129,10 +129,12 @@ fn seen(w: &World) -> Vec<SeenDate> {
         SeenDate {
             milestone: w.review,
             due: d(12, 10),
+            name: None,
         },
         SeenDate {
             milestone: w.delivery,
             due: d(12, 15),
+            name: None,
         },
     ]
 }
@@ -460,6 +462,58 @@ async fn record_from_draft_refuses_changed_dates(pool: PgPool) {
     assert_eq!(agreed(&w, w.review).await, None);
 }
 
+/// Gate C-6: the Draft path compares what the Lead was shown, not just the dates: the
+/// milestones in plan order and, when the dialog sent them, their names.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn record_from_draft_compares_names_and_order(pool: PgPool) {
+    let w = world(pool).await;
+    let mut swapped = seen(&w);
+    swapped.reverse();
+    assert_eq!(
+        record(&w, None, &swapped).await,
+        RecordConfirmOutcome::PlanChanged,
+        "another order"
+    );
+    let mut renamed = seen(&w);
+    renamed[0].name = Some("Layout check".to_string());
+    renamed[1].name = Some("Final delivery".to_string());
+    assert_eq!(
+        record(&w, None, &renamed).await,
+        RecordConfirmOutcome::PlanChanged,
+        "another name"
+    );
+    assert_eq!(
+        count(&w, "select count(*) from app.plan_snapshots").await,
+        0
+    );
+    assert_eq!(
+        count(&w, "select count(*) from app.on_behalf_records").await,
+        0
+    );
+    let mut named = seen(&w);
+    named[0].name = Some("Layout review".to_string());
+    named[1].name = Some("Final delivery".to_string());
+    assert!(matches!(
+        record(&w, None, &named).await,
+        RecordConfirmOutcome::Confirmed { version: 1, .. }
+    ));
+    // The snapshot was sent by the recorder and confirmed in the same step.
+    let row: (String, Uuid, Uuid) = sqlx::query_as(
+        "select status, sent_by, confirmed_by from app.plan_snapshots where version = 1",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            "confirmed".to_string(),
+            w.lead.as_uuid(),
+            w.lead.as_uuid()
+        )
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn record_from_draft_applies_send_rules(pool: PgPool) {
     let w = world(pool).await;
@@ -520,6 +574,7 @@ async fn record_plan_update_keeps_earlier_agreed_dates(pool: PgPool) {
     shown.push(SeenDate {
         milestone: extra,
         due: d(12, 15),
+        name: None,
     });
     let RecordConfirmOutcome::Confirmed { version, locked } = record(&w, None, &shown).await else {
         panic!("not confirmed")

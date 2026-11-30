@@ -141,11 +141,14 @@ pub enum SendOutcome {
     Refused(&'static str),
 }
 
-/// A client-facing date the Lead saw when recording a confirmation (D6 exactness).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A client-facing milestone as the Lead saw it when recording a confirmation (D6 exactness),
+/// in plan order.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenDate {
     pub milestone: MilestoneId,
     pub due: NaiveDate,
+    /// The name the Lead saw; checked when given (gate C-6).
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,21 +478,18 @@ async fn lock_agreed_dates(
     Ok(locked.into_iter().map(MilestoneId).collect())
 }
 
-/// Whether `seen` is exactly the live client-facing dates: the same milestones, each due on
-/// the same day (the agreed date, otherwise the planned end).
+/// Whether `seen` is exactly the live client-facing view the Lead was shown (gate C-6): the
+/// same milestones in plan order, each due on the same day (the agreed date, otherwise the
+/// planned end) and, when the Lead's list carried names, under the same name.
 fn seen_matches(rows: &[MilestoneRow], seen: &[SeenDate]) -> bool {
-    let mut live: Vec<(Uuid, NaiveDate)> = rows
-        .iter()
-        .filter(|m| m.kind.client_facing())
-        .map(|m| (m.id.as_uuid(), m.agreed_date.unwrap_or(m.planned_end)))
-        .collect();
-    let mut shown: Vec<(Uuid, NaiveDate)> = seen
-        .iter()
-        .map(|s| (s.milestone.as_uuid(), s.due))
-        .collect();
-    live.sort();
-    shown.sort();
-    live == shown
+    let mut live: Vec<&MilestoneRow> = rows.iter().filter(|m| m.kind.client_facing()).collect();
+    live.sort_by_key(|m| (m.position, m.id.as_uuid()));
+    live.len() == seen.len()
+        && live.iter().zip(seen).all(|(m, s)| {
+            m.id == s.milestone
+                && m.agreed_date.unwrap_or(m.planned_end) == s.due
+                && s.name.as_deref().is_none_or(|n| n == m.name)
+        })
 }
 
 /// Record the client's confirmation on their behalf (D6). The caller validated the agreement
@@ -585,6 +585,31 @@ async fn record_in_window(
             return Ok(RecordConfirmOutcome::PlanChanged);
         }
     };
+    sqlx::query(
+        "update app.plan_snapshots set status = 'superseded' \
+         where project_id = $1 and status in ('sent', 'confirmed') and id <> $2",
+    )
+    .bind(project.as_uuid())
+    .bind(snapshot.as_uuid())
+    .execute(&mut *conn)
+    .await?;
+    // From Draft the snapshot is sent first (by the recorder, in this transaction): a record
+    // decides only a sent snapshot (gate S-2), and a snapshot never starts confirmed (S-1).
+    if let Some(content) = new_content {
+        sqlx::query(
+            "insert into app.plan_snapshots \
+             (id, studio_id, project_id, version, status, content, sent_by, sent_at) \
+             values ($1, app.current_studio_id(), $2, $3, 'sent', $4, $5, $6)",
+        )
+        .bind(snapshot.as_uuid())
+        .bind(project.as_uuid())
+        .bind(version)
+        .bind(serde_json::to_value(&content).unwrap_or(serde_json::Value::Null))
+        .bind(recorder.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    }
     let record_id = crate::on_behalf::insert(
         conn,
         project,
@@ -596,45 +621,16 @@ async fn record_in_window(
     )
     .await?;
     sqlx::query(
-        "update app.plan_snapshots set status = 'superseded' \
-         where project_id = $1 and status in ('sent', 'confirmed') and id <> $2",
+        "update app.plan_snapshots \
+         set status = 'confirmed', confirmed_by = $2, confirmed_at = $3, on_behalf_id = $4 \
+         where id = $1",
     )
-    .bind(project.as_uuid())
     .bind(snapshot.as_uuid())
+    .bind(recorder.as_uuid())
+    .bind(now)
+    .bind(record_id.as_uuid())
     .execute(&mut *conn)
     .await?;
-    match new_content {
-        None => {
-            sqlx::query(
-                "update app.plan_snapshots \
-                 set status = 'confirmed', confirmed_by = $2, confirmed_at = $3, on_behalf_id = $4 \
-                 where id = $1",
-            )
-            .bind(snapshot.as_uuid())
-            .bind(recorder.as_uuid())
-            .bind(now)
-            .bind(record_id.as_uuid())
-            .execute(&mut *conn)
-            .await?;
-        }
-        Some(content) => {
-            sqlx::query(
-                "insert into app.plan_snapshots \
-                 (id, studio_id, project_id, version, status, content, sent_by, sent_at, \
-                  confirmed_by, confirmed_at, on_behalf_id) \
-                 values ($1, app.current_studio_id(), $2, $3, 'confirmed', $4, $5, $6, $5, $6, $7)",
-            )
-            .bind(snapshot.as_uuid())
-            .bind(project.as_uuid())
-            .bind(version)
-            .bind(serde_json::to_value(&content).unwrap_or(serde_json::Value::Null))
-            .bind(recorder.as_uuid())
-            .bind(now)
-            .bind(record_id.as_uuid())
-            .execute(&mut *conn)
-            .await?;
-        }
-    }
     let locked = lock_agreed_dates(conn, project, now).await?;
     crate::history::append(
         conn,

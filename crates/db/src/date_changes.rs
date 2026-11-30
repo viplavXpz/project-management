@@ -357,16 +357,9 @@ pub async fn record_agreed_change(
         // A savepoint: should the decision refuse after the request was written, neither stays.
         let mut sp = c.begin().await?;
         let id = DateChangeId::new();
-        let record_id = crate::on_behalf::insert(
-            &mut sp,
-            project,
-            SubjectKind::DateChangeDecision,
-            id.as_uuid(),
-            a,
-            recorder,
-            now,
-        )
-        .await?;
+        // The request first: a record decides only a pending request (gate S-2). Its id is
+        // chosen here so the request's audit entry carries the record too.
+        let record_id = OnBehalfId::new();
         insert_request(
             &mut sp,
             project,
@@ -377,6 +370,17 @@ pub async fn record_agreed_change(
             recorder,
             now,
             Some(crate::on_behalf::audit_value(record_id, a)),
+        )
+        .await?;
+        crate::on_behalf::insert_with_id(
+            &mut sp,
+            record_id,
+            project,
+            SubjectKind::DateChangeDecision,
+            id.as_uuid(),
+            a,
+            recorder,
+            now,
         )
         .await?;
         let decided = decide_in_window(
@@ -463,6 +467,7 @@ type Pending = (
     String,
     NaiveDate,
     Option<NaiveDate>,
+    String,
 );
 
 async fn decide_in_window(
@@ -482,13 +487,13 @@ async fn decide_in_window(
         return Ok(DecideOutcome::NotFound);
     };
     let row: Option<Pending> = sqlx::query_as(
-        "select status, kind, milestone_id, milestone_name, from_date, to_date \
+        "select status, kind, milestone_id, milestone_name, from_date, to_date, reason \
          from app.date_change_requests where id = $1 for update",
     )
     .bind(id.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, kind, milestone, name, from_date, to_date)) = row else {
+    let Some((status, kind, milestone, name, from_date, to_date, reason)) = row else {
         return Ok(DecideOutcome::NotFound);
     };
     if status != "pending" {
@@ -598,12 +603,14 @@ async fn decide_in_window(
     .bind(on_behalf.map(|(r, _)| r.as_uuid()))
     .execute(&mut *conn)
     .await?;
-    // What the client was told: the stored milestone name, the change and its dates.
+    // What the client was told: the stored milestone name, the change, its dates and the
+    // studio's reason (gate P-5; the client reads it on the request already).
     let facts = serde_json::json!({
         "change_kind": kind,
         "milestone_name": name,
         "from": from_date,
         "to": to_date,
+        "reason": reason,
     });
     crate::history::append(
         conn,

@@ -261,7 +261,7 @@ async fn studio_cannot_decide_without_a_record_in_sql(pool: PgPool) {
             &[w.delivery.as_uuid(), w.lead.as_uuid()],
         )
         .await,
-        "client_decision_unrecorded",
+        "decision_inserted",
         "studio inserts an approved request",
     );
 
@@ -330,7 +330,7 @@ async fn studio_cannot_decide_without_a_record_in_sql(pool: PgPool) {
             &[w.snapshot],
         )
         .await,
-        "on_behalf_fixed",
+        "decision_fixed",
         "unlinking a record",
     );
 }
@@ -734,6 +734,17 @@ async fn history_insert_rules(pool: PgPool) {
         ins(&w, w.riya, true, insert, "client", w.riya, Some(rec)).await,
         "client event with a record",
     );
+    // Gate S-3: a history row tells a decision that happened.
+    assert_policy_refused(
+        ins(&w, w.riya, true, insert, "client", w.riya, None).await,
+        "a confirmation that never happened",
+    );
+    assert_eq!(
+        run(&w, w.riya, true, CONFIRM, &[w.snapshot, w.riya.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(
         ins(&w, w.riya, true, insert, "client", w.riya, None)
             .await
@@ -741,12 +752,9 @@ async fn history_insert_rules(pool: PgPool) {
         1,
         "client's own event inside the window"
     );
-    assert_eq!(
-        ins(&w, w.lead, false, insert, "studio", w.lead, Some(rec))
-            .await
-            .unwrap(),
-        1,
-        "studio event"
+    assert_policy_refused(
+        ins(&w, w.lead, false, insert, "studio", w.lead, Some(rec)).await,
+        "a studio event for the client's own confirmation",
     );
     // A client of another project does not even see P1 to write into it.
     assert_eq!(
@@ -1363,7 +1371,8 @@ async fn backfill_matches_existing_decisions(pool: PgPool) {
     assert_eq!(
         rows[2].5,
         json!({ "change_kind": "move", "milestone_name": "Layout review",
-                "from": "2026-12-05", "to": "2026-12-08", "actor_name": "Riya" })
+                "from": "2026-12-05", "to": "2026-12-08", "reason": "Late assets",
+                "actor_name": "Riya" })
     );
     let r = &rows[4];
     assert_eq!(
@@ -1575,6 +1584,12 @@ async fn insert_and_list_through_the_primitive(pool: PgPool) {
             now,
         )
         .await?;
+        sqlx::query(CONFIRM_RECORDED)
+            .bind(snapshot)
+            .bind(lead.as_uuid())
+            .bind(rec.as_uuid())
+            .execute(&mut *c)
+            .await?;
         db::history::append(
             &mut *c,
             p1,
@@ -1599,6 +1614,14 @@ async fn insert_and_list_through_the_primitive(pool: PgPool) {
         sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
             .execute(&mut *c)
             .await?;
+        sqlx::query(
+            "update app.date_change_requests set status = 'declined', decided_by = $2, \
+             decided_at = now() where id = $1",
+        )
+        .bind(request)
+        .bind(riya.as_uuid())
+        .execute(&mut *c)
+        .await?;
         db::history::append(
             &mut *c,
             p1,
@@ -1663,4 +1686,732 @@ async fn insert_and_list_through_the_primitive(pool: PgPool) {
     .await
     .unwrap();
     assert!(none.is_empty());
+}
+
+// ---------------------------------------------------------------- gate fixes (S-1, S-2, S-3, S-6, C-4)
+
+/// The Lead records the client's confirmation of the sent snapshot and the client's approval of
+/// the pending request, in SQL (record first, then the decision). Returns the two record ids.
+async fn record_both(w: &World) -> (Uuid, Uuid) {
+    let (snapshot, request, lead, p1) = (w.snapshot, w.request, w.lead, w.p1);
+    with_user(&w.db.app, lead, async |c| {
+        let now = Utc::now();
+        let plan = db::on_behalf::insert(
+            &mut *c,
+            p1,
+            SubjectKind::PlanConfirmation,
+            snapshot,
+            &agreement(),
+            lead,
+            now,
+        )
+        .await?;
+        sqlx::query(CONFIRM_RECORDED)
+            .bind(snapshot)
+            .bind(lead.as_uuid())
+            .bind(plan.as_uuid())
+            .execute(&mut *c)
+            .await?;
+        let req = db::on_behalf::insert(
+            &mut *c,
+            p1,
+            SubjectKind::DateChangeDecision,
+            request,
+            &agreement(),
+            lead,
+            now,
+        )
+        .await?;
+        sqlx::query(APPROVE_RECORDED)
+            .bind(request)
+            .bind(lead.as_uuid())
+            .bind(req.as_uuid())
+            .execute(&mut *c)
+            .await?;
+        Ok::<_, sqlx::Error>((plan.as_uuid(), req.as_uuid()))
+    })
+    .await
+    .unwrap()
+}
+
+/// A pending request on P1's Delivery milestone, written by the owner.
+async fn pending_on_delivery(w: &World) -> Uuid {
+    sqlx::query_scalar(
+        "insert into app.date_change_requests \
+         (studio_id, project_id, milestone_id, from_date, to_date, reason, requested_by, requested_at) \
+         values ($1, $2, $3, '2026-12-15', '2026-12-18', 'More shots', $4, now()) returning id",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.delivery.as_uuid())
+    .bind(w.lead.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap()
+}
+
+const WITHDRAW_SQL: &str = "update app.date_change_requests set status = 'withdrawn', \
+                            decided_by = $2, decided_at = now() where id = $1";
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn decided_snapshot_never_changes_its_decision(pool: PgPool) {
+    let w = world(pool).await;
+    let (plan_rec, _) = record_both(&w).await;
+    let (snap, lead, admin) = (w.snapshot, w.lead.as_uuid(), w.admin.as_uuid());
+    for (sql, what) in [
+        (
+            "update app.plan_snapshots set status = 'sent' where id = $1",
+            "confirmed back to sent",
+        ),
+        (
+            "update app.plan_snapshots set status = 'withdrawn' where id = $1",
+            "confirmed to withdrawn",
+        ),
+        (
+            "update app.plan_snapshots set confirmed_at = now() - interval '1 day' where id = $1",
+            "confirmed_at rewritten",
+        ),
+    ] {
+        assert_raises(
+            run(&w, w.lead, false, sql, &[snap]).await,
+            "decision_fixed",
+            what,
+        );
+    }
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            "update app.plan_snapshots set confirmed_by = $2 where id = $1",
+            &[snap, admin],
+        )
+        .await,
+        "decision_fixed",
+        "confirmed_by rewritten",
+    );
+    // The one move a confirmed snapshot makes: superseded by a newer one.
+    assert_eq!(
+        run(
+            &w,
+            w.lead,
+            false,
+            "update app.plan_snapshots set status = 'superseded' where id = $1",
+            &[snap],
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    // A superseded snapshot never comes back, recorded or not.
+    assert_raises(
+        run(&w, w.lead, false, CONFIRM_RECORDED, &[snap, lead, plan_rec]).await,
+        "decision_fixed",
+        "superseded recorded snapshot back to confirmed",
+    );
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            "update app.plan_snapshots set status = 'sent' where id = $1",
+            &[snap],
+        )
+        .await,
+        "decision_fixed",
+        "superseded back to sent",
+    );
+
+    // A confirmation the client made in the portal is just as fixed.
+    let v2: Uuid = sqlx::query_scalar(
+        "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
+         values ($1, $2, 2, 'sent', '{}'::jsonb, $3, now()) returning id",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.lead.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        run(&w, w.riya, true, CONFIRM, &[v2, w.riya.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            "update app.plan_snapshots set confirmed_by = $2 where id = $1",
+            &[v2, lead],
+        )
+        .await,
+        "decision_fixed",
+        "the studio renames the client's confirmer",
+    );
+    assert_raises(
+        run(
+            &w,
+            w.riya,
+            true,
+            "update app.plan_snapshots set status = 'sent', confirmed_by = null, \
+             confirmed_at = null where id = $1",
+            &[v2],
+        )
+        .await,
+        "decision_fixed",
+        "the client takes back a confirmation",
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn decided_request_never_changes_its_decision(pool: PgPool) {
+    let w = world(pool).await;
+    record_both(&w).await;
+    let (req, admin) = (w.request, w.admin.as_uuid());
+    for (sql, what) in [
+        (
+            "update app.date_change_requests set status = 'declined' where id = $1",
+            "approved flipped to declined",
+        ),
+        (
+            "update app.date_change_requests set status = 'withdrawn' where id = $1",
+            "approved to withdrawn",
+        ),
+        (
+            "update app.date_change_requests set status = 'pending', decided_by = null, \
+             decided_at = null, on_behalf_id = null where id = $1",
+            "approved back to pending",
+        ),
+        (
+            "update app.date_change_requests set decision_note = 'later' where id = $1",
+            "decision note added",
+        ),
+    ] {
+        assert_raises(
+            run(&w, w.lead, false, sql, &[req]).await,
+            "decision_fixed",
+            what,
+        );
+    }
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            "update app.date_change_requests set decided_by = $2 where id = $1",
+            &[req, admin],
+        )
+        .await,
+        "decision_fixed",
+        "decided_by rewritten",
+    );
+    assert_raises(
+        run(
+            &w,
+            w.riya,
+            true,
+            "update app.date_change_requests set status = 'declined', decided_by = $2 where id = $1",
+            &[req, w.riya.as_uuid()],
+        )
+        .await,
+        "decision_fixed",
+        "the client flips a recorded approval",
+    );
+
+    // A withdrawn request is decided too: it is never approved afterwards.
+    let other = pending_on_delivery(&w).await;
+    assert_eq!(
+        run(&w, w.lead, false, WITHDRAW_SQL, &[other, w.lead.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
+    let rec =
+        w.s.on_behalf(
+            w.p1,
+            "date_change_decision",
+            other,
+            "call",
+            d(11, 30),
+            "x",
+            w.lead,
+        )
+        .await
+        .unwrap();
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            APPROVE_RECORDED,
+            &[other, w.lead.as_uuid(), rec],
+        )
+        .await,
+        "decision_fixed",
+        "a withdrawn request approved on the client's behalf",
+    );
+    assert_raises(
+        run(&w, w.riya, true, APPROVE, &[other, w.riya.as_uuid()]).await,
+        "decision_fixed",
+        "a withdrawn request approved by the client",
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn withdrawing_a_request_is_the_studios(pool: PgPool) {
+    let w = world(pool).await;
+    assert_raises(
+        run(&w, w.riya, true, WITHDRAW_SQL, &[w.request, w.riya.as_uuid()]).await,
+        "client_decision_forged",
+        "the client withdraws the studio's request",
+    );
+    assert_raises(
+        run(&w, w.lead, false, WITHDRAW_SQL, &[w.request, w.admin.as_uuid()]).await,
+        "decision_fixed",
+        "the Lead withdraws in someone else's name",
+    );
+    assert_eq!(
+        run(&w, w.lead, false, WITHDRAW_SQL, &[w.request, w.lead.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn inserts_never_carry_a_decision(pool: PgPool) {
+    let w = world(pool).await;
+    let (p1, lead, riya) = (w.p1.as_uuid(), w.lead.as_uuid(), w.riya.as_uuid());
+    let snapshot_insert = |status: &str, confirmer: bool| {
+        format!(
+            "insert into app.plan_snapshots (studio_id, project_id, version, status, content, \
+             sent_by, sent_at, confirmed_by, confirmed_at) \
+             select studio_id, id, 9, '{status}', '{{}}'::jsonb, $2, now(), {c}, {a} \
+             from app.projects where id = $1",
+            c = if confirmer { "$3" } else { "null::uuid" },
+            a = if confirmer { "now()" } else { "null" },
+        )
+    };
+    for (status, confirmer, what) in [
+        ("superseded", true, "a superseded snapshot naming the client"),
+        ("confirmed", true, "a confirmed snapshot"),
+        ("sent", true, "a sent snapshot with a confirmer"),
+        ("withdrawn", false, "a withdrawn snapshot"),
+    ] {
+        let sql = snapshot_insert(status, confirmer);
+        let binds: Vec<Uuid> = if confirmer {
+            vec![p1, lead, riya]
+        } else {
+            vec![p1, lead]
+        };
+        assert_raises(
+            run(&w, w.lead, false, &sql, &binds).await,
+            "decision_inserted",
+            what,
+        );
+    }
+    // A confirmed snapshot carrying a record made for it in advance.
+    let new_id = Uuid::now_v7();
+    let rec =
+        w.s.on_behalf(
+            w.p1,
+            "plan_confirmation",
+            new_id,
+            "call",
+            d(11, 30),
+            "x",
+            w.lead,
+        )
+        .await
+        .unwrap();
+    assert_raises(
+        run(
+            &w,
+            w.lead,
+            false,
+            "insert into app.plan_snapshots (id, studio_id, project_id, version, status, content, \
+             sent_by, sent_at, confirmed_by, confirmed_at, on_behalf_id) \
+             select $2, studio_id, id, 9, 'confirmed', '{}'::jsonb, $3, now(), $3, now(), $4 \
+             from app.projects where id = $1",
+            &[p1, new_id, lead, rec],
+        )
+        .await,
+        "decision_inserted",
+        "a recorded confirmed snapshot inserted directly",
+    );
+
+    let request_insert = |status: &str, decider: bool| {
+        format!(
+            "insert into app.date_change_requests (studio_id, project_id, milestone_id, from_date, \
+             to_date, reason, status, requested_by, requested_at, decided_by, decided_at) \
+             select studio_id, project_id, id, '2026-12-15', '2026-12-18', 'x', '{status}', $2, \
+             now(), {b}, {a} from app.milestones where id = $1",
+            b = if decider { "$2" } else { "null::uuid" },
+            a = if decider { "now()" } else { "null" },
+        )
+    };
+    let delivery = w.delivery.as_uuid();
+    for (status, what) in [
+        ("approved", "an approved request"),
+        ("declined", "a declined request"),
+        ("withdrawn", "a withdrawn request"),
+        ("pending", "a pending request with a decider"),
+    ] {
+        assert_raises(
+            run(
+                &w,
+                w.lead,
+                false,
+                &request_insert(status, true),
+                &[delivery, lead],
+            )
+            .await,
+            "decision_inserted",
+            what,
+        );
+    }
+    assert_eq!(
+        run(
+            &w,
+            w.lead,
+            false,
+            &request_insert("pending", false),
+            &[delivery, lead]
+        )
+        .await
+        .unwrap(),
+        1,
+        "a plain pending request"
+    );
+}
+
+/// Insert a record as `user` in SQL: `kind`, `project`, `subject`.
+async fn insert_record(
+    w: &World,
+    user: UserId,
+    kind: &str,
+    project: ProjectId,
+    subject: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let sql = format!(
+        "insert into app.on_behalf_records (studio_id, project_id, subject_kind, subject_id, \
+         via, agreed_on, note, recorded_by, recorded_at) \
+         select studio_id, id, '{kind}', $2, 'call', '2026-11-30', 'x', $3, now() \
+         from app.projects where id = $1"
+    );
+    run(
+        w,
+        user,
+        false,
+        &sql,
+        &[project.as_uuid(), subject, user.as_uuid()],
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn records_need_an_open_subject_of_the_project(pool: PgPool) {
+    let w = world(pool).await;
+    let p2_snapshot: Uuid = sqlx::query_scalar(
+        "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
+         values ($1, $2, 1, 'sent', '{}'::jsonb, $3, now()) returning id",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p2.as_uuid())
+    .bind(w.lead.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    for (kind, subject, what) in [
+        ("plan_confirmation", Uuid::now_v7(), "no such snapshot"),
+        ("date_change_decision", Uuid::now_v7(), "no such request"),
+        ("plan_confirmation", w.request, "a request as a plan"),
+        ("date_change_decision", w.snapshot, "a snapshot as a request"),
+        ("plan_confirmation", p2_snapshot, "another project's snapshot"),
+    ] {
+        assert_policy_refused(insert_record(&w, w.lead, kind, w.p1, subject).await, what);
+    }
+    assert_eq!(
+        insert_record(&w, w.lead, "plan_confirmation", w.p1, w.snapshot)
+            .await
+            .unwrap(),
+        1,
+        "the sent snapshot"
+    );
+    // One record per decision: a second is a unique violation (the API answers 409).
+    let dup = insert_record(&w, w.lead, "plan_confirmation", w.p1, w.snapshot)
+        .await
+        .unwrap_err();
+    assert_eq!(sqlstate(&dup).as_deref(), Some("23505"), "{dup}");
+    assert_eq!(
+        dup.as_database_error().and_then(|e| e.constraint()),
+        Some("on_behalf_records_one_per_subject")
+    );
+
+    // A decided subject takes no record.
+    assert_eq!(
+        run(&w, w.riya, true, APPROVE, &[w.request, w.riya.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_policy_refused(
+        insert_record(&w, w.lead, "date_change_decision", w.p1, w.request).await,
+        "an approved request",
+    );
+    let withdrawn = pending_on_delivery(&w).await;
+    run(&w, w.lead, false, WITHDRAW_SQL, &[withdrawn, w.lead.as_uuid()])
+        .await
+        .unwrap();
+    assert_policy_refused(
+        insert_record(&w, w.lead, "date_change_decision", w.p1, withdrawn).await,
+        "a withdrawn request",
+    );
+    let open = pending_on_delivery(&w).await;
+    assert_eq!(
+        insert_record(&w, w.lead, "date_change_decision", w.p1, open)
+            .await
+            .unwrap(),
+        1,
+        "a pending request"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn history_rows_must_match_their_decision(pool: PgPool) {
+    let w = world(pool).await;
+    // The check constraint holds even for the owner.
+    for (kind, side, subject, what) in [
+        (
+            "plan_confirmed",
+            "studio",
+            w.snapshot,
+            "a studio confirmation without a record",
+        ),
+        (
+            "date_change_approved",
+            "studio",
+            w.request,
+            "a studio approval without a record",
+        ),
+        ("finals_released", "client", w.released, "a client release"),
+    ] {
+        let err =
+            w.s.history_row(
+                w.p1,
+                kind,
+                side,
+                Some(w.lead),
+                None,
+                subject,
+                d(11, 30),
+                json!({}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(sqlstate(&err).as_deref(), Some("23514"), "{what}: {err}");
+    }
+    let (plan_rec, req_rec) = record_both(&w).await;
+    // The record of another subject (the snapshot's record on the request's row).
+    let err =
+        w.s.history_row(
+            w.p1,
+            "date_change_approved",
+            "studio",
+            Some(w.lead),
+            Some(plan_rec),
+            w.request,
+            d(11, 30),
+            json!({}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(sqlstate(&err).as_deref(), Some("23503"), "{err}");
+
+    let ins = |kind: &str, side: &str, subject: Uuid, rec: Option<Uuid>| {
+        format!(
+            "insert into app.project_history (studio_id, project_id, kind, at, happened_on, \
+             actor_side, actor_id, on_behalf_id, subject_id) \
+             select studio_id, id, '{kind}', now(), '2026-11-30', '{side}', $2, {r}, '{subject}' \
+             from app.projects where id = $1",
+            r = rec.map_or("null::uuid".to_string(), |r| format!("'{r}'"))
+        )
+    };
+    let (p1, lead, riya) = (w.p1.as_uuid(), w.lead.as_uuid(), w.riya.as_uuid());
+    // The studio's own rows match the recorded decision: kind, subject, record and recorder.
+    assert_policy_refused(
+        run(
+            &w,
+            w.lead,
+            false,
+            &ins("date_change_declined", "studio", w.request, Some(req_rec)),
+            &[p1, lead],
+        )
+        .await,
+        "a recorded approval written as a decline",
+    );
+    assert_policy_refused(
+        run(
+            &w,
+            w.admin,
+            false,
+            &ins("date_change_approved", "studio", w.request, Some(req_rec)),
+            &[p1, w.admin.as_uuid()],
+        )
+        .await,
+        "someone else's recording",
+    );
+    assert_eq!(
+        run(
+            &w,
+            w.lead,
+            false,
+            &ins("date_change_approved", "studio", w.request, Some(req_rec)),
+            &[p1, lead]
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        run(
+            &w,
+            w.lead,
+            false,
+            &ins("finals_released", "studio", w.released, None),
+            &[p1, lead]
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    // The client writes only its own decisions, and only the decision kinds.
+    let other = pending_on_delivery(&w).await;
+    assert_policy_refused(
+        run(
+            &w,
+            w.riya,
+            true,
+            &ins("finals_released", "client", w.released, None),
+            &[p1, riya],
+        )
+        .await,
+        "a client release",
+    );
+    assert_policy_refused(
+        run(
+            &w,
+            w.riya,
+            true,
+            &ins("date_change_declined", "client", other, None),
+            &[p1, riya],
+        )
+        .await,
+        "a decline that never happened",
+    );
+    assert_eq!(
+        run(
+            &w,
+            w.riya,
+            true,
+            "update app.date_change_requests set status = 'declined', decided_by = $2, \
+             decided_at = now() where id = $1",
+            &[other, riya],
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    assert_policy_refused(
+        run(
+            &w,
+            w.riya,
+            true,
+            &ins("date_change_approved", "client", other, None),
+            &[p1, riya],
+        )
+        .await,
+        "a decline written as an approval",
+    );
+    assert_eq!(
+        run(
+            &w,
+            w.riya,
+            true,
+            &ins("date_change_declined", "client", other, None),
+            &[p1, riya]
+        )
+        .await
+        .unwrap(),
+        1,
+        "the client's own decline"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn on_behalf_matches_stays_in_the_callers_studio(pool: PgPool) {
+    let w = world(pool).await;
+    let rec =
+        w.s.on_behalf(
+            w.p1,
+            "plan_confirmation",
+            w.snapshot,
+            "call",
+            d(11, 30),
+            "x",
+            w.lead,
+        )
+        .await
+        .unwrap();
+    let other = w.db.studio("Elsewhere").await.unwrap();
+    let roles: BuiltinRoles = {
+        let mut conn = w.db.admin.acquire().await.unwrap();
+        seed_builtin_roles(&mut conn, other.id).await.unwrap()
+    };
+    let stranger = other
+        .staff("Sam Stranger", "sam@elsewhere.test", roles.admin)
+        .await
+        .unwrap();
+    let (p1, snapshot) = (w.p1.as_uuid(), w.snapshot);
+    for (user, expected) in [(w.lead, true), (stranger, false)] {
+        let got = with_user(&w.db.app, user, async |c| {
+            sqlx::query_scalar::<_, bool>(
+                "select app.on_behalf_matches($1, $2, 'plan_confirmation', $3)",
+            )
+            .bind(rec)
+            .bind(p1)
+            .bind(snapshot)
+            .fetch_one(c)
+            .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, expected, "{user:?}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn plan_status_confirmed_needs_a_confirmed_snapshot(pool: PgPool) {
+    let w = world(pool).await;
+    let set = "update app.projects set plan_status = 'confirmed' where id = $1";
+    assert_raises(
+        run(&w, w.lead, false, set, &[w.p1.as_uuid()]).await,
+        "plan_unconfirmed",
+        "confirmed while only sent",
+    );
+    assert_raises(
+        run(&w, w.riya, true, set, &[w.p1.as_uuid()]).await,
+        "plan_unconfirmed",
+        "the client marks it confirmed",
+    );
+    record_both(&w).await;
+    assert_eq!(
+        run(&w, w.lead, false, set, &[w.p1.as_uuid()])
+            .await
+            .unwrap(),
+        1
+    );
 }
