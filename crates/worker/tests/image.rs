@@ -7,7 +7,8 @@ use std::path::Path;
 
 use domain::media::{Rendition, SourceFormat};
 use worker::pipelines::image::{
-    ExrView, OiioInput, Outputs, StillProbe, oiio_args, plan_image, vips_args,
+    ExrPrimaries, ExrView, OiioInput, Outputs, StillProbe, exr_primaries, oiio_args, plan_image,
+    vips_args,
 };
 
 fn strings(args: &[OsString]) -> Vec<String> {
@@ -114,7 +115,8 @@ fn exr_view_args() {
         keep_icc: false,
     };
 
-    let std = strings(&oiio_args(src, &rgb, ExrView::Standard, out).unwrap());
+    let std =
+        strings(&oiio_args(src, &rgb, ExrView::Standard, ExrPrimaries::Unknown, out).unwrap());
     assert_eq!(std.first().map(String::as_str), Some("-i:ch=R,G,B"));
     assert!(
         std.contains(&"/scratch/jobs/j/source".to_string()),
@@ -139,7 +141,7 @@ fn exr_view_args() {
         "no alpha, no unpremult"
     );
 
-    let aces = strings(&oiio_args(src, &rgb, ExrView::AcesSdr, out).unwrap());
+    let aces = strings(&oiio_args(src, &rgb, ExrView::AcesSdr, ExrPrimaries::Ap1, out).unwrap());
     assert!(has_pair(&aces, "--iscolorspace", "ACEScg"), "{aces:?}");
     let od = aces.iter().position(|a| a == "--ociodisplay:unpremult=0");
     let od = od.unwrap_or_else(|| panic!("no ociodisplay in {aces:?}"));
@@ -152,7 +154,7 @@ fn exr_view_args() {
         channels: vec!["A".into(), "B".into(), "G".into(), "R".into()],
         ..rgb.clone()
     };
-    let a = strings(&oiio_args(src, &rgba, ExrView::Standard, out).unwrap());
+    let a = strings(&oiio_args(src, &rgba, ExrView::Standard, ExrPrimaries::Unknown, out).unwrap());
     assert_eq!(a[0], "-i:ch=R,G,B,A");
     let un = a.iter().position(|x| x == "--unpremult").unwrap();
     assert!(
@@ -166,7 +168,7 @@ fn exr_view_args() {
         channels: vec!["Y".into()],
         ..rgb.clone()
     };
-    let ya = strings(&oiio_args(src, &y, ExrView::Standard, out).unwrap());
+    let ya = strings(&oiio_args(src, &y, ExrView::Standard, ExrPrimaries::Unknown, out).unwrap());
     assert_eq!(ya[0], "-i:ch=Y");
     assert!(has_pair(&ya, "--ch", "R=Y,G=Y,B=Y"), "{ya:?}");
 
@@ -175,7 +177,7 @@ fn exr_view_args() {
         channels: vec!["diffuse.R".into(), "diffuse.G".into(), "diffuse.B".into()],
         ..rgb.clone()
     };
-    let err = oiio_args(src, &aov, ExrView::Standard, out).unwrap_err();
+    let err = oiio_args(src, &aov, ExrView::Standard, ExrPrimaries::Unknown, out).unwrap_err();
     assert_eq!(err.code(), "unsupported_codec");
 
     // PSD: the composite as it is, no view transform; a non-RGB document drops its ICC profile
@@ -185,7 +187,7 @@ fn exr_view_args() {
         channels: vec!["R".into(), "G".into(), "B".into()],
         keep_icc: false,
     };
-    let p = strings(&oiio_args(src, &psd, ExrView::AcesSdr, out).unwrap());
+    let p = strings(&oiio_args(src, &psd, ExrView::AcesSdr, ExrPrimaries::Ap1, out).unwrap());
     assert!(
         !p.iter()
             .any(|a| a.contains("colorconvert") || a.contains("ociodisplay"))
@@ -196,14 +198,160 @@ fn exr_view_args() {
         keep_icc: true,
         ..psd.clone()
     };
-    let k = strings(&oiio_args(src, &keep, ExrView::Standard, out).unwrap());
+    let k = strings(&oiio_args(src, &keep, ExrView::Standard, ExrPrimaries::Unknown, out).unwrap());
     assert!(!k.contains(&"--eraseattrib".to_string()), "{k:?}");
+}
 
-    // The view names round-trip from the files.exr_view column; unknown or absent is standard.
-    assert_eq!(ExrView::from_key(Some("aces_sdr")), ExrView::AcesSdr);
+/// Product call (d): the ACES view is the default. Only an explicit `standard` keeps the old
+/// view (existing files get it from migration 0021); absent or unknown is ACES.
+#[test]
+fn exr_view_defaults_to_aces() {
+    assert_eq!(ExrView::from_key(None), ExrView::AcesSdr);
     assert_eq!(ExrView::from_key(Some("standard")), ExrView::Standard);
-    assert_eq!(ExrView::from_key(None), ExrView::Standard);
+    assert_eq!(ExrView::from_key(Some("aces_sdr")), ExrView::AcesSdr);
+    assert_eq!(ExrView::from_key(Some("")), ExrView::AcesSdr);
+    assert_eq!(ExrView::from_key(Some("Standard")), ExrView::AcesSdr);
     assert_eq!(ExrView::AcesSdr.key(), "aces_sdr");
+    assert_eq!(ExrView::Standard.key(), "standard");
+}
+
+#[test]
+fn exr_primaries_from_info_lines() {
+    let info = |chroma: &str| {
+        format!(
+            "Reading source
+source :   32 x   24, 3 channel, half openexr
+                 channel list: R, G, B
+    compression: \"zip\"
+{chroma}                 Software: \"oiiotool --attrib chromaticities 0.64,0.33\"
+                 oiio:ColorSpace: \"Linear\"
+"
+        )
+    };
+    // Rec.709 / sRGB primaries, D65.
+    let rec709 = info(
+        "    chromaticities: 0.64, 0.33, 0.3, 0.6, 0.15, 0.06, 0.3127, 0.329
+",
+    );
+    assert_eq!(exr_primaries(&rec709), ExrPrimaries::Rec709);
+    // AP1 (ACEScg), as OpenImageIO prints it.
+    let ap1 = info(
+        "    chromaticities: 0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767
+",
+    );
+    assert_eq!(exr_primaries(&ap1), ExrPrimaries::Ap1);
+    // AP0 (ACES2065-1), written with float noise within the 0.005 tolerance.
+    let ap0 = info(
+        "    chromaticities: 0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077, 0.32168, 0.33767
+",
+    );
+    assert_eq!(exr_primaries(&ap0), ExrPrimaries::Ap0);
+    let ap0_noisy = info(
+        "    chromaticities: 0.7330, 0.2660, 0.0031, 0.9970, 0.0001, -0.0769, 0.3217, 0.3377
+",
+    );
+    assert_eq!(exr_primaries(&ap0_noisy), ExrPrimaries::Ap0);
+    // Absent: unknown (the Software line naming the attribute does not count).
+    assert_eq!(exr_primaries(&info("")), ExrPrimaries::Unknown);
+    assert_eq!(exr_primaries(""), ExrPrimaries::Unknown);
+    // Garbled: too few values, not numbers, or primaries that are none of the three.
+    for bad in [
+        "    chromaticities: 0.64, 0.33, 0.3
+",
+        "    chromaticities: 0.64, 0.33, 0.3, 0.6, 0.15, 0.06, 0.3127, 0.329, 0.1
+",
+        "    chromaticities: a, b, c, d, e, f, g, h
+",
+        "    chromaticities: 0.64, 0.33, 0.3, 0.6, 0.15, 0.06, 0.3127, NaN
+",
+        "    chromaticities:
+",
+        // Just outside the tolerance of Rec.709.
+        "    chromaticities: 0.646, 0.33, 0.3, 0.6, 0.15, 0.06, 0.3127, 0.329
+",
+        // Display P3: real, but not one we read.
+        "    chromaticities: 0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.329
+",
+    ] {
+        assert_eq!(exr_primaries(&info(bad)), ExrPrimaries::Unknown, "{bad}");
+    }
+}
+
+#[test]
+fn aces_args_follow_the_primaries() {
+    let src = Path::new("/scratch/jobs/j/source");
+    let out = Path::new("/scratch/jobs/j/linear.tif");
+    let rgb = OiioInput {
+        format: SourceFormat::Exr,
+        channels: vec!["R".into(), "G".into(), "B".into()],
+        keep_icc: false,
+    };
+    for (primaries, input) in [
+        (ExrPrimaries::Rec709, "Linear Rec.709 (sRGB)"),
+        (ExrPrimaries::Ap1, "ACEScg"),
+        (ExrPrimaries::Ap0, "ACES2065-1"),
+        (ExrPrimaries::Unknown, "ACEScg"),
+    ] {
+        let a = strings(&oiio_args(src, &rgb, ExrView::AcesSdr, primaries, out).unwrap());
+        let is = a.iter().position(|x| x == "--iscolorspace");
+        let is = is.unwrap_or_else(|| panic!("no iscolorspace in {a:?}"));
+        assert_eq!(a[is + 1], input, "{primaries:?}: {a:?}");
+        assert_eq!(a[is + 2], "--ociodisplay:unpremult=0", "{a:?}");
+        assert_eq!(a[is + 3], "sRGB - Display");
+        assert_eq!(a[is + 4], "ACES 1.0 - SDR Video");
+        assert_eq!(
+            a.iter().filter(|x| *x == "--iscolorspace").count(),
+            1,
+            "{a:?}"
+        );
+        assert!(!a.iter().any(|x| x.starts_with("--colorconvert")), "{a:?}");
+        // Cropped to the display window before the transform.
+        let crop = a.iter().position(|x| x == "--croptofull").unwrap();
+        assert!(crop < is, "{a:?}");
+    }
+    // The primaries the input colour space names.
+    assert_eq!(ExrPrimaries::Rec709.aces_input(), "Linear Rec.709 (sRGB)");
+    assert_eq!(ExrPrimaries::Unknown.aces_input(), "ACEScg");
+}
+
+#[test]
+fn standard_args_unchanged() {
+    let src = Path::new("/scratch/jobs/j/source");
+    let out = Path::new("/scratch/jobs/j/linear.tif");
+    let rgb = OiioInput {
+        format: SourceFormat::Exr,
+        channels: vec!["R".into(), "G".into(), "B".into()],
+        keep_icc: false,
+    };
+    let expected: Vec<String> = [
+        "-i:ch=R,G,B",
+        "/scratch/jobs/j/source",
+        "--croptofull",
+        "--colorconvert:unpremult=0",
+        "Linear Rec.709 (sRGB)",
+        "sRGB - Texture",
+        "--eraseattrib",
+        "ICCProfile",
+        "-d",
+        "uint16",
+        "--compression",
+        "zip",
+        "-o",
+        "/scratch/jobs/j/linear.tif",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    // Whatever the file says, the Standard view reads it as Linear Rec.709, as before.
+    for primaries in [
+        ExrPrimaries::Rec709,
+        ExrPrimaries::Ap1,
+        ExrPrimaries::Ap0,
+        ExrPrimaries::Unknown,
+    ] {
+        let a = strings(&oiio_args(src, &rgb, ExrView::Standard, primaries, out).unwrap());
+        assert_eq!(a, expected, "{primaries:?}");
+    }
 }
 
 fn cc_pos(args: &[String]) -> usize {
@@ -433,10 +581,13 @@ mod media {
         );
     }
 
+    /// Product call (d): a file with no view (a new upload, or one the column misses) renders
+    /// through the ACES view, deterministically, and differently from Standard.
     #[tokio::test]
-    async fn exr_standard_and_aces_differ_and_are_deterministic() {
+    async fn exr_default_is_aces_and_deterministic() {
+        let default = ExrView::from_key(None);
         let mut outputs = Vec::new();
-        for view in [ExrView::Standard, ExrView::AcesSdr, ExrView::Standard] {
+        for view in [default, ExrView::Standard, default, ExrView::AcesSdr] {
             let (_dir, got) = run("still.exr", SourceFormat::Exr, view, Outputs::Review).await;
             let o = got.unwrap();
             assert_eq!((o.probe.width, o.probe.height), (Some(32), Some(24)));
@@ -448,11 +599,96 @@ mod media {
             assert_eq!(field(&h, "format").as_deref(), Some("uchar"));
             outputs.push(std::fs::read(&r.local).unwrap());
         }
+        assert_eq!(default, ExrView::AcesSdr);
         assert_ne!(outputs[0], outputs[1], "the ACES view must look different");
         assert_eq!(
             outputs[0], outputs[2],
             "the same input and view must give the same bytes"
         );
+        assert_eq!(outputs[0], outputs[3], "the default is the ACES view");
+    }
+
+    /// The fixture has no `chromaticities`: the ACES view reads it as ACEScg and says so to the
+    /// studio (`assumed_acescg`). The Standard view never raises the flag.
+    #[tokio::test]
+    async fn exr_without_chromaticities_is_flagged_assumed_acescg() {
+        let (_dir, got) = run(
+            "still.exr",
+            SourceFormat::Exr,
+            ExrView::AcesSdr,
+            Outputs::Review,
+        )
+        .await;
+        let o = got.unwrap();
+        assert_eq!(o.probe.flags, ["assumed_acescg"]);
+        assert_eq!(o.probe.raw["input_colorspace"], "ACEScg");
+        let aces_bytes = std::fs::read(&rendition(&o, Rendition::ImageReview).local).unwrap();
+
+        let (_dir, got) = run(
+            "still.exr",
+            SourceFormat::Exr,
+            ExrView::Standard,
+            Outputs::Review,
+        )
+        .await;
+        let o = got.unwrap();
+        assert!(o.probe.flags.is_empty(), "{:?}", o.probe.flags);
+        assert_eq!(o.probe.raw["input_colorspace"], "Linear Rec.709 (sRGB)");
+
+        // The same pixels tagged with primaries: read from the file, no flag. AP1 is what the
+        // assumption reads, so the picture is the same; Rec.709 and AP0 differ from it.
+        let mut by_primaries = Vec::new();
+        for (chroma, input) in [
+            (
+                "0.713,0.293,0.165,0.830,0.128,0.044,0.32168,0.33767",
+                "ACEScg",
+            ),
+            (
+                "0.64,0.33,0.30,0.60,0.15,0.06,0.3127,0.3290",
+                "Linear Rec.709 (sRGB)",
+            ),
+            (
+                "0.7347,0.2653,0.0,1.0,0.0001,-0.077,0.32168,0.33767",
+                "ACES2065-1",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("source");
+            let made = std::process::Command::new("oiiotool")
+                .arg(fixture("still.exr"))
+                .arg("--attrib:type=float[8]")
+                .arg("chromaticities")
+                .arg(chroma)
+                .arg("-o")
+                .arg(dir.path().join("tagged.exr"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+            std::fs::rename(dir.path().join("tagged.exr"), &src).unwrap();
+            let o = process(
+                &src,
+                dir.path(),
+                SourceFormat::Exr,
+                ExrView::AcesSdr,
+                Outputs::Review,
+                Duration::from_secs(120),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+            assert!(o.probe.flags.is_empty(), "{input}: {:?}", o.probe.flags);
+            assert_eq!(o.probe.raw["input_colorspace"], input);
+            by_primaries.push(std::fs::read(&rendition(&o, Rendition::ImageReview).local).unwrap());
+        }
+        assert_eq!(
+            by_primaries[0], aces_bytes,
+            "AP1 is what the assumption reads"
+        );
+        assert_ne!(
+            by_primaries[1], aces_bytes,
+            "Rec.709 primaries are converted"
+        );
+        assert_ne!(by_primaries[2], aces_bytes, "AP0 primaries are converted");
     }
 
     #[tokio::test]

@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 
 pub use error::StorageError;
 pub use memory::MemoryStore;
-pub use s3::{S3Config, S3Store};
+pub use s3::{S3Config, S3Store, dev_app_origins, is_local_endpoint};
 
 /// `put_file` switches to a multipart upload above this size.
 pub const PUT_FILE_MULTIPART_THRESHOLD: u64 = 64 * 1024 * 1024;

@@ -120,6 +120,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "archived",
             "client_company_name",
             "code",
+            "created_on",
             "delivery_date",
             "feedback_send_mode",
             "health",

@@ -5,7 +5,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
-	import type { PeopleClient, PeopleStudio } from './types';
+	import type { PeopleClient, PeopleStudio, ProjectPersonStudio } from './types';
 
 	/**
 	 * Who from the client side is on this project, and inviting more people. The studio sees
@@ -14,8 +14,25 @@
 	let {
 		projectId,
 		people,
-		studio
-	}: { projectId: string; people: PeopleStudio | PeopleClient; studio: boolean } = $props();
+		studio,
+		decisionWaits = false,
+		canRecord = false
+	}: {
+		projectId: string;
+		people: PeopleStudio | PeopleClient;
+		studio: boolean;
+		/** A plan or a date-change request waits for the client's decision (studio view). */
+		decisionWaits?: boolean;
+		/** This person may record the client's decisions: "here" is then a place they can act (P-9). */
+		canRecord?: boolean;
+	} = $props();
+
+	/** Said when nobody at the client can confirm (Plan 3B D8: information, never a refusal). */
+	const NO_CONFIRMER = $derived(
+		canRecord
+			? 'Nobody at the client can confirm in the portal. You can still record their decisions here.'
+			: 'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
+	);
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
@@ -93,10 +110,20 @@
 	const cancels = (person: PeopleStudio['people'][number]) =>
 		person.status === 'invited' || person.status === 'expired';
 
+	/**
+	 * Taking this person off (or giving them a role that cannot confirm) leaves nobody at the
+	 * client who can act on what waits, so the dialog says so. The API says who that is: its
+	 * per-person `last_decider` flag counts everyone who can confirm the plan or decide a date
+	 * change. It is allowed (owner answer 6); the studio then records the client's decisions.
+	 */
+	const lastConfirmer = (person: ProjectPersonStudio) =>
+		decisionWaits && person.last_decider;
+
 	async function remove(person: PeopleStudio['people'][number]) {
 		if (mutator.busy) return;
 		const cancel = cancels(person);
 		const ok = await confirmAction({
+			after: lastConfirmer(person) ? NO_CONFIRMER : undefined,
 			title: cancel ? `Cancel ${person.name}'s invitation?` : `Remove ${person.name} from this project?`,
 			body: cancel
 				? 'Their invitation is withdrawn and they are taken off this project. You can invite them again later.'
@@ -125,7 +152,18 @@
 	async function changeRole(person: PeopleStudio['people'][number]) {
 		const role_id = roleDrafts[person.user_id];
 		if (!role_id || role_id === person.role_id) return;
-		const role = people.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
+		const next = people.roles.find((r) => r.id === role_id);
+		const role = next?.name ?? 'the new role';
+		if (lastConfirmer(person) && next && !next.can_confirm) {
+			const ok = await confirmAction({
+				title: `Make ${person.name} ${role}?`,
+				body: `${role} can't confirm the plan or decide date changes.`,
+				after: NO_CONFIRMER,
+				confirmLabel: 'Change role',
+				cancelLabel: 'Keep their role'
+			});
+			if (!ok) return;
+		}
 		// Applied or refused: show the role they really have. Its Change role button goes, so focus
 		// goes to the role select. A skipped attempt keeps the choice (and its button) to retry.
 		await run(
@@ -148,10 +186,7 @@
 <section class="card" aria-label={studio ? 'Client people on this project' : 'People on this project'}>
 	<h2 id="people-h">{studio ? 'Client people on this project' : 'People on this project'}</h2>
 	{#if studio && !hasConfirmer}
-		<p class="banner" data-testid="no-confirmer">
-			<strong>No one at the client can confirm.</strong> Invite someone with a role that can confirm the plan
-			(for example a client lead), or change the role of someone already here.
-		</p>
+		<p class="banner" data-testid="no-confirmer">{NO_CONFIRMER}</p>
 	{/if}
 
 	{#if studio}

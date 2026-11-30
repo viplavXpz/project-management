@@ -97,18 +97,21 @@ const DETAIL_MAX: usize = 2048;
 /// The EXR view transform, per file (`files.exr_view`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExrView {
-    /// Scene-linear Rec.709 primaries to sRGB, no tone curve (the default).
+    /// Scene-linear Rec.709 primaries to sRGB, no tone curve ("Standard (no tone curve)").
     Standard,
-    /// ACEScg through the ACES 1.0 SDR output transform for an sRGB display.
+    /// The file's scene-linear colour space ([`ExrPrimaries`]) through the ACES 1.0 SDR output
+    /// transform for an sRGB display (the default, product call d).
     AcesSdr,
 }
 
 impl ExrView {
-    /// The column value; anything but `aces_sdr` is the standard view.
+    /// The column value: only `standard` is the standard view; absent or anything else is
+    /// ACES (new EXR uploads get `aces_sdr` at begin, files from before get `standard` from
+    /// migration 0021).
     pub fn from_key(key: Option<&str>) -> ExrView {
         match key {
-            Some("aces_sdr") => ExrView::AcesSdr,
-            _ => ExrView::Standard,
+            Some("standard") => ExrView::Standard,
+            _ => ExrView::AcesSdr,
         }
     }
 
@@ -117,6 +120,76 @@ impl ExrView {
             ExrView::Standard => "standard",
             ExrView::AcesSdr => "aces_sdr",
         }
+    }
+}
+
+/// The primaries an EXR's `chromaticities` header names, as far as the ACES view cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExrPrimaries {
+    /// Rec.709 / sRGB primaries, D65 white.
+    Rec709,
+    /// ACES AP1 (ACEScg).
+    Ap1,
+    /// ACES AP0 (ACES2065-1).
+    Ap0,
+    /// No `chromaticities`, an unreadable one, or primaries that are none of the above: read as
+    /// ACEScg and flagged `assumed_acescg` (owner answer 8).
+    Unknown,
+}
+
+/// Flag on a file whose EXR had no colour space the ACES view could read, so it was read as
+/// ACEScg (studio-only: "No colour space in the file; read as ACEScg").
+pub const ASSUMED_ACESCG: &str = "assumed_acescg";
+
+/// Most a header value may differ from the reference chromaticities and still match.
+const CHROMATICITY_TOLERANCE: f64 = 0.005;
+/// `red x, red y, green x, green y, blue x, blue y, white x, white y`.
+const REC709_CHROMATICITIES: [f64; 8] = [0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290];
+const AP1_CHROMATICITIES: [f64; 8] = [0.713, 0.293, 0.165, 0.830, 0.128, 0.044, 0.32168, 0.33767];
+const AP0_CHROMATICITIES: [f64; 8] = [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.0770, 0.32168, 0.33767];
+
+impl ExrPrimaries {
+    /// The OCIO colour space (the ACES CG config) the ACES view reads the pixels as.
+    pub fn aces_input(self) -> &'static str {
+        match self {
+            ExrPrimaries::Rec709 => "Linear Rec.709 (sRGB)",
+            ExrPrimaries::Ap1 | ExrPrimaries::Unknown => "ACEScg",
+            ExrPrimaries::Ap0 => "ACES2065-1",
+        }
+    }
+}
+
+/// The primaries from the `chromaticities: rx, ry, gx, gy, bx, by, wx, wy` line of
+/// `oiiotool --info -v`: each of the eight values within 0.005 of Rec.709, AP1 or AP0.
+/// Absent, garbled (not eight numbers) or other primaries is [`ExrPrimaries::Unknown`].
+pub fn exr_primaries(info: &str) -> ExrPrimaries {
+    let Some(list) = info
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("chromaticities:"))
+    else {
+        return ExrPrimaries::Unknown;
+    };
+    let values: Option<Vec<f64>> = list
+        .split(',')
+        .map(|v| v.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    let Some(values) = values.filter(|v| v.len() == 8) else {
+        return ExrPrimaries::Unknown;
+    };
+    let near = |reference: &[f64; 8]| {
+        values
+            .iter()
+            .zip(reference)
+            .all(|(v, r)| (v - r).abs() <= CHROMATICITY_TOLERANCE)
+    };
+    if near(&REC709_CHROMATICITIES) {
+        ExrPrimaries::Rec709
+    } else if near(&AP1_CHROMATICITIES) {
+        ExrPrimaries::Ap1
+    } else if near(&AP0_CHROMATICITIES) {
+        ExrPrimaries::Ap0
+    } else {
+        ExrPrimaries::Unknown
     }
 }
 
@@ -348,13 +421,16 @@ pub struct OiioInput {
 ///   load; no such channels is `unsupported_codec`;
 /// - alpha is unpremultiplied first and marked unassociated (libvips treats alpha as straight);
 /// - EXR: cropped to the display window, then `Standard`: "Linear Rec.709 (sRGB)" to
-///   "sRGB - Texture", or `AcesSdr`: "ACEScg" through display "sRGB - Display", view
-///   "ACES 1.0 - SDR Video" (the ACES CG config for OCIO 2.1 in `$OCIO`);
+///   "sRGB - Texture" (whatever `primaries` says, as before), or `AcesSdr`: the colour space
+///   `primaries` names ([`ExrPrimaries::aces_input`]; ACEScg when unknown) through display
+///   "sRGB - Display", view "ACES 1.0 - SDR Video" (the ACES CG config for OCIO 2.1 in
+///   `$OCIO`);
 /// - PSD: the composite as it is (only the first subimage is read).
 pub fn oiio_args(
     src: &Path,
     input: &OiioInput,
     view: ExrView,
+    primaries: ExrPrimaries,
     out: &Path,
 ) -> Result<Vec<OsString>, PipelineError> {
     let has = |c: &str| input.channels.iter().any(|x| x == c);
@@ -399,7 +475,7 @@ pub fn oiio_args(
             ]),
             ExrView::AcesSdr => a.extend([
                 "--iscolorspace".into(),
-                "ACEScg".into(),
+                primaries.aces_input().into(),
                 "--ociodisplay:unpremult=0".into(),
                 "sRGB - Display".into(),
                 "ACES 1.0 - SDR Video".into(),
@@ -673,6 +749,7 @@ pub async fn process(
         cancel,
     };
     let mut raw = serde_json::Map::new();
+    let mut flags = Vec::new();
     // EXR and PSD: OpenImageIO first, into a TIFF that libvips reads.
     let vips_src: PathBuf = match format {
         SourceFormat::Jpeg | SourceFormat::Png | SourceFormat::Tiff => src.to_path_buf(),
@@ -682,10 +759,20 @@ pub async fn process(
             let mut info_args = global.clone();
             info_args.extend(oiio_info_args(src));
             let info = tools.run("oiiotool", info_args).await?;
-            let channels = parse_oiio_channels(&String::from_utf8_lossy(&info))?;
+            let info = String::from_utf8_lossy(&info);
+            let channels = parse_oiio_channels(&info)?;
             raw.insert("channels".into(), json!(channels));
+            let primaries = exr_primaries(&info);
             if format == SourceFormat::Exr {
                 raw.insert("exr_view".into(), json!(view.key()));
+                let input = match view {
+                    ExrView::Standard => "Linear Rec.709 (sRGB)",
+                    ExrView::AcesSdr => primaries.aces_input(),
+                };
+                raw.insert("input_colorspace".into(), json!(input));
+                if view == ExrView::AcesSdr && primaries == ExrPrimaries::Unknown {
+                    flags.push(ASSUMED_ACESCG.to_string());
+                }
             }
             let input = OiioInput {
                 format,
@@ -694,7 +781,7 @@ pub async fn process(
             };
             let mid = work.join("intermediate.tif");
             let mut args = global;
-            args.extend(oiio_args(src, &input, view, &mid)?);
+            args.extend(oiio_args(src, &input, view, primaries, &mid)?);
             // One conversion at a time: each may hold the whole decoded image in memory.
             let _permit = tokio::select! {
                 p = OIIO_GATE.acquire() => p.map_err(|e| {
@@ -760,6 +847,7 @@ pub async fn process(
             width: Some(plan.width),
             height: Some(plan.height),
             has_alpha: Some(plan.has_alpha),
+            flags,
             raw: Value::Object(raw),
             ..Probe::default()
         },

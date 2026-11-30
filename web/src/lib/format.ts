@@ -12,22 +12,49 @@ export function formatDay(day: string | null | undefined): string {
 	});
 }
 
-/** Instants are shown in the viewer's own time zone. */
+/** The studio's zone: every instant and every "today" in the studio UI is read in it. */
+export const STUDIO_ZONE = 'Asia/Kolkata';
+
+const INSTANT = new Intl.DateTimeFormat('en-GB', {
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric',
+	hour: '2-digit',
+	minute: '2-digit',
+	hour12: false,
+	timeZone: STUDIO_ZONE
+});
+
+/**
+ * The one formatter for an instant (QA3B-2): en-GB in IST, "30 Nov 2026, 16:37", for every
+ * person on every screen, whatever their browser's zone or language.
+ */
 export function formatInstant(instant: string | null | undefined): string {
 	if (!instant) return '';
-	return new Date(instant).toLocaleString(undefined, {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit'
-	});
+	const at = new Date(instant);
+	return Number.isNaN(at.getTime()) ? instant : INSTANT.format(at);
 }
 
-/** Today's calendar day in the studio's zone (IST), as `YYYY-MM-DD`. */
+const IST_PARTS = new Intl.DateTimeFormat('en-CA', {
+	year: 'numeric',
+	month: '2-digit',
+	day: '2-digit',
+	timeZone: STUDIO_ZONE
+});
+
+/** Today's calendar day in the studio's zone (IST), as `YYYY-MM-DD` (P-15, C-10: via Intl, not a fixed offset). */
 export function istToday(now: Date = new Date()): string {
-	const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
-	return ist.toISOString().slice(0, 10);
+	const parts = Object.fromEntries(IST_PARTS.formatToParts(now).map((p) => [p.type, p.value]));
+	return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** A calendar day moved by whole years (29 Feb moves to 28 Feb in a year without it). */
+export function addYears(day: string, years: number): string {
+	const [y, m, d] = day.split('-').map(Number);
+	const target = y + years;
+	const last = new Date(Date.UTC(target, m, 0)).getUTCDate();
+	const p = (n: number, w = 2) => String(n).padStart(w, '0');
+	return `${p(target, 4)}-${p(m)}-${p(Math.min(d, last))}`;
 }
 
 /** Monday and Sunday (`YYYY-MM-DD`) of the studio week containing `today`. */

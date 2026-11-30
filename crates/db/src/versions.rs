@@ -19,9 +19,10 @@ use domain::ids::{
 };
 use domain::media::{
     VersionFacts, VersionKind, WatermarkMode, can_delete, can_edit_items, can_release, can_share,
-    can_unshare,
+    can_unshare, can_withdraw, validate_withdraw_reason,
 };
-use domain::planning::MilestoneKind;
+use domain::planning::{MilestoneKind, today_ist};
+use domain::principal::Side;
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -31,6 +32,7 @@ use crate::audit::{AuditEntry, record};
 use crate::files::{
     FILE_CLIENT_COLS, FILE_COLS, FileClientSummary, FileSummary, client_summary_from, summary_from,
 };
+use crate::history::{self, HistoryKind, NewHistory};
 
 /// The result of a media write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +121,12 @@ pub struct VersionRow {
     pub watermark_mode: WatermarkMode,
     pub shared_at: Option<DateTime<Utc>>,
     pub released_at: Option<DateTime<Utc>>,
+    /// Released at least once (stays true after a withdrawal, D11).
+    pub ever_released: bool,
+    /// When the release was withdrawn (`None` unless withdrawn and not released again).
+    pub withdrawn_at: Option<DateTime<Utc>>,
+    /// The reason the client reads for the withdrawal.
+    pub withdraw_reason: Option<String>,
     pub created_by: UserId,
     pub created_at: DateTime<Utc>,
     pub items: Vec<ItemRow>,
@@ -171,7 +179,8 @@ pub struct DeletedVersionRow {
 }
 
 const STUDIO_SELECT: &str = "select id, milestone_id, kind, number, client_number, label, note, \
-     visibility, ever_shared, watermark_mode, shared_at, released_at, created_by, created_at \
+     visibility, ever_shared, watermark_mode, shared_at, released_at, ever_released, \
+     withdrawn_at, withdraw_reason, created_by, created_at \
      from app.versions";
 
 fn decode<T>(what: &str, found: Option<T>) -> Result<T, sqlx::Error> {
@@ -194,6 +203,9 @@ fn version_from(row: &PgRow) -> Result<VersionRow, sqlx::Error> {
         watermark_mode: decode("watermark mode", WatermarkMode::from_key(&mode))?,
         shared_at: row.try_get("shared_at")?,
         released_at: row.try_get("released_at")?,
+        ever_released: row.try_get("ever_released")?,
+        withdrawn_at: row.try_get("withdrawn_at")?,
+        withdraw_reason: row.try_get("withdraw_reason")?,
         created_by: UserId(row.try_get("created_by")?),
         created_at: row.try_get("created_at")?,
         items: Vec::new(),
@@ -416,7 +428,19 @@ pub async fn get_client(
         .pop())
 }
 
-type FactsRaw = (String, String, bool, bool, bool, bool, bool, i64, i64);
+type FactsRaw = (
+    String,
+    String,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    i64,
+    i64,
+);
 
 /// The facts the version rules need, or `None` when the caller cannot see the version.
 pub async fn facts(
@@ -425,7 +449,7 @@ pub async fn facts(
 ) -> Result<Option<VersionFacts>, sqlx::Error> {
     let row: Option<FactsRaw> = sqlx::query_as(
         "select v.kind, m.kind, v.ever_shared, v.visibility = 'shared', v.released_at is not null, \
-                v.deleted_at is not null, p.archived_at is not null, \
+                v.ever_released, v.withdrawn_at is not null, v.deleted_at is not null, p.archived_at is not null, \
                 (select count(*) from app.version_items vi where vi.version_id = v.id), \
                 (select count(*) from app.version_items vi join app.files f on f.id = vi.file_id \
                  where vi.version_id = v.id and f.status = 'ready') \
@@ -437,8 +461,19 @@ pub async fn facts(
     .bind(id.as_uuid())
     .fetch_optional(conn)
     .await?;
-    let Some((kind, m_kind, ever_shared, shared_now, released, deleted, archived, total, ready)) =
-        row
+    let Some((
+        kind,
+        m_kind,
+        ever_shared,
+        shared_now,
+        released,
+        ever_released,
+        withdrawn,
+        deleted,
+        archived,
+        total,
+        ready,
+    )) = row
     else {
         return Ok(None);
     };
@@ -448,6 +483,8 @@ pub async fn facts(
         ever_shared,
         shared_now,
         released,
+        ever_released,
+        withdrawn,
         deleted,
         items_total: usize::try_from(total).unwrap_or(0),
         items_ready: usize::try_from(ready).unwrap_or(0),
@@ -1159,7 +1196,10 @@ pub async fn unshare(
 }
 
 /// Release a final version's masters to the client. It gets a client number like a share does
-/// (clients never see studio numbers) and is frozen from then on.
+/// (clients never see studio numbers) and is frozen from then on. A withdrawn final may be
+/// released again (D11): it keeps its client number and the withdrawal columns are cleared.
+/// Appends `finals_released` to the project history; the audit entry carries
+/// `rerelease: true` after a withdrawal.
 pub async fn release(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1173,12 +1213,14 @@ pub async fn release(
     if let Err(code) = can_release(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
+    let rerelease = v.facts.withdrawn;
     let client_number = match v.client_number {
         Some(n) => n,
         None => next_client_number(conn, v.milestone).await?,
     };
     sqlx::query(
         "update app.versions set released_at = $2, released_by = $3, client_number = $4, \
+                withdrawn_at = null, withdrawn_by = null, withdraw_reason = null, \
                 updated_at = $2 where id = $1",
     )
     .bind(id.as_uuid())
@@ -1187,24 +1229,124 @@ pub async fn release(
     .bind(client_number)
     .execute(&mut *conn)
     .await?;
+    finals_history(
+        conn,
+        project,
+        id,
+        HistoryKind::FinalsReleased,
+        json!({ "client_number": client_number, "label": v.label }),
+        by,
+        now,
+    )
+    .await?;
+    let mut data = json!({
+        "project": project,
+        "milestone": v.milestone,
+        "before": { "released": false, "client_number": v.client_number },
+        "after": { "released": true, "client_number": client_number },
+    });
+    if rerelease {
+        data["rerelease"] = json!(true);
+    }
+    record(
+        conn,
+        audit_entry(by, "version.released", "version", id.as_uuid(), data, now),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Withdraw a released final from the client (D11). The client no longer sees the version or
+/// its masters (row-level security hides unreleased finals); the version stays frozen and
+/// undeletable (`ever_released`) and keeps its client number. The trimmed `reason` is shown to
+/// the client. Allowed on archived projects. Appends `finals_withdrawn` to the history.
+pub async fn withdraw(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    reason: &str,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_withdraw(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let reason = match validate_withdraw_reason(reason) {
+        Ok(r) => r,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    let released_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "update app.versions v set released_at = null, released_by = null, withdrawn_at = $2, \
+                withdrawn_by = $3, withdraw_reason = $4, updated_at = $2 \
+         from (select released_at from app.versions where id = $1) old \
+         where v.id = $1 returning old.released_at",
+    )
+    .bind(id.as_uuid())
+    .bind(now)
+    .bind(by.as_uuid())
+    .bind(&reason)
+    .fetch_one(&mut *conn)
+    .await?;
+    finals_history(
+        conn,
+        project,
+        id,
+        HistoryKind::FinalsWithdrawn,
+        json!({ "client_number": v.client_number, "label": v.label, "reason": reason }),
+        by,
+        now,
+    )
+    .await?;
     record(
         conn,
         audit_entry(
             by,
-            "version.released",
+            "version.withdrawn",
             "version",
             id.as_uuid(),
             json!({
                 "project": project,
                 "milestone": v.milestone,
-                "before": { "released": false, "client_number": v.client_number },
-                "after": { "released": true, "client_number": client_number },
+                "client_number": v.client_number,
+                "before": { "released_at": released_at },
+                "after": { "withdrawn": true, "reason": reason },
             }),
             now,
         ),
     )
     .await?;
     Ok(Outcome::Done(()))
+}
+
+/// A studio event about a final in the client-safe history (D10), dated the IST day of `now`.
+async fn finals_history(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    kind: HistoryKind,
+    facts: Value,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    history::append(
+        conn,
+        project,
+        &NewHistory {
+            kind,
+            actor_side: Side::Studio,
+            actor: by,
+            on_behalf: None,
+            subject: id.as_uuid(),
+            happened_on: today_ist(now),
+            facts,
+        },
+        now,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Follow the project's watermark setting (`inherit`) or switch it off for this version.

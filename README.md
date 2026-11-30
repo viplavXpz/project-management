@@ -138,9 +138,21 @@ and a `cargo test …` starts at once instead of waiting 20–60 s for the build
 The browser tests run the real API built with the `test-endpoints` feature, which adds
 `/api/test/seed`, `/api/test/sign-in-as` and `/api/test/last-email`. **That feature is never part
 of a normal or release build.** They run on 3 workers in parallel (`E2E_WORKERS` changes it; up to 4 can
-upload media), each with its own API (`:8080`, then `:8091`, `:8092`, …; 8081 is the production smoke tests'), web server (`:5173 + n`) and database: worker 0 wipes the
+upload media), each with its own API (`:8080`, then `:8091`, `:8092`, …; 8081 is the production smoke tests'),
+web server (`:5173 + n`) and database: worker 0 wipes the
 `xperienz` development database, worker n the `xperienz_e2e_<n>` database. `E2E_DB_PORT=5550` puts them on a
 `scripts/test-db.ps1` container instead of the dev Postgres.
+
+Two checkouts (worktrees) can run their browser suites at the same time when each sets its own
+`E2E_PORT_OFFSET` and its own `E2E_DB_PORT`: the offset is added to every port above, including the production
+smoke tests' (`8081`, `4173`). Use `0`, `200` or `400`: the Garage bucket's CORS
+(`scripts/dev-storage.ps1`, re-run it once after pulling this) allows the web ports 5173–5176 and 4173 at those
+three offsets only, so another offset runs the suite but the media uploads fail.
+
+```powershell
+$env:E2E_DB_PORT = 5562; $env:E2E_PORT_OFFSET = 200   # a second checkout
+npx playwright test
+```
 
 ### The API contract
 
@@ -194,7 +206,11 @@ The final review judged these safe to merge but not safe to expose:
   assignees, delay flags), and can write nothing except confirming a plan and deciding a date
   change. What remains: a client context can still read the *rows* of internal milestones
   (names, statuses, dates) of its own projects directly in SQL, because the client's progress line
-  needs their names; the API never sends the dates. The write guard (a transaction-local
+  needs their names; the API never sends the dates. Likewise a client context can read, in SQL,
+  the opaque ids of studio users on its own projects' decision rows: `recorded_by` of an on-behalf
+  record, `actor_id` of a studio entry in the project history, and the decider and sender columns
+  of plans and date changes (Plan 3B). The API never sends them to a client, and the studio users
+  themselves (names, contacts) are not readable by clients. The write guard (a transaction-local
   "change window") stops a mistaken query, not an attacker who can already run arbitrary SQL as
   the app role.
 

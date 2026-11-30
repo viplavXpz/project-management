@@ -149,6 +149,24 @@ pub async fn next_default_name(
     Ok(format!("{prefix} {}", highest.unwrap_or(0) + 1))
 }
 
+/// Add a slot with the next neutral name (`"{prefix} N"`, see [`next_default_name`]). The name is
+/// chosen after the project lock is taken, so two uploads begun at once each get their own number
+/// instead of one being refused `slot_name_taken`. Refused as [`create`] does.
+pub async fn create_neutral(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    prefix: &str,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<SlotId>, sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let name = next_default_name(conn, milestone, prefix).await?;
+    create(conn, project, milestone, &name, by, now).await
+}
+
 /// Remove a slot no live version holds (soft delete: the items of deleted draft versions keep
 /// it, and its name becomes free). Refused: `slot_in_use`, `project_archived`.
 pub async fn delete(

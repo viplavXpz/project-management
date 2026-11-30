@@ -61,6 +61,7 @@ export type FinalVersionStudio = Schemas['FinalVersionStudio'];
 export type FinalVersionClient = Schemas['FinalVersionClient'];
 export type DeliveryStudio = Schemas['DeliveryStudio'];
 export type DeliveryClient = Schemas['DeliveryClient'];
+export type WithdrawnFinalClient = Schemas['WithdrawnFinalClient'];
 export type DownloadLink = Schemas['DownloadLink'];
 export type DownloadLogEntry = Schemas['DownloadLogEntry'];
 export type JobView = Schemas['JobView'];

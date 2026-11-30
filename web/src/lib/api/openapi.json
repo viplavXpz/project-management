@@ -170,14 +170,21 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleChangeResult"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
           },
           "422": {
-            "description": "role_exceeds_actor, last_confirmer"
+            "description": "role_exceeds_actor"
           }
         },
         "security": [
@@ -586,14 +593,21 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleChangeResult"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
           },
           "422": {
-            "description": "has_signed_in, role_exceeds_actor, last_confirmer"
+            "description": "has_signed_in, role_exceeds_actor"
           }
         },
         "security": [
@@ -896,6 +910,58 @@
         },
         "responses": {
           "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/date-changes/{id}/record-decision": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "record_decision",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Date-change request id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
             "description": ""
           },
           "404": {
@@ -1489,10 +1555,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DateChangeView"
-                  }
+                  "$ref": "#/components/schemas/DateChangeListDoc"
                 }
               }
             }
@@ -1544,6 +1607,65 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/date-changes/record": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "record_change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordChangeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -1966,6 +2088,61 @@
             "description": "file_processing"
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/history": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "path",
+            "description": "An entry's id: the page continues after it (older entries).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
             "description": ""
           }
         },
@@ -3092,9 +3269,6 @@
           },
           "404": {
             "description": ""
-          },
-          "422": {
-            "description": "last_confirmer"
           }
         },
         "security": [
@@ -3148,7 +3322,7 @@
             "description": ""
           },
           "422": {
-            "description": "unknown_role, role_side_mismatch, last_confirmer"
+            "description": "unknown_role, role_side_mismatch"
           }
         },
         "security": [
@@ -3241,6 +3415,65 @@
             "description": ""
           },
           "409": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/plan/record-confirmation": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "record_confirmation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordConfirmationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordConfirmationResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
             "description": ""
           }
         },
@@ -4203,6 +4436,65 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/withdraw": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "withdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Final version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WithdrawBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "not_final, not_released, withdraw_reason_required, withdraw_reason_too_long"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/watermark": {
       "put": {
         "tags": [
@@ -4556,6 +4848,25 @@
   },
   "components": {
     "schemas": {
+      "ActorRef": {
+        "type": "object",
+        "description": "Someone who acted on a client decision, as studio users read them: a client person by id and\nname; a studio person by id and name with `people.view_artist_names`, otherwise only as\n\"Studio\" with no id (gate S-5: an id would tell studio people apart all the same).",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "AdminUserView": {
         "type": "object",
         "description": "One user for the Admin. Absent (not null) when it does not apply.",
@@ -4607,6 +4918,13 @@
               "null"
             ]
           },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeopleNotice"
+            },
+            "description": "After a change only: what it left behind (`no_client_confirmer` with the projects)."
+          },
           "pending_invitation_id": {
             "type": [
               "string",
@@ -4620,6 +4938,13 @@
               "string",
               "null"
             ]
+          },
+          "projects_left_without_decider": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client users only: the projects (by name) where they are the last one at the client\nable to act on what waits (a sent plan, a pending date change). Deactivating them,\nwithdrawing their invitation or deleting them leaves those projects to the studio's\nrecording (Plan 3B D8): the screen warns first (gate C-1). Absent when none."
           },
           "role_id": {
             "type": [
@@ -4641,6 +4966,30 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "AgreementBody": {
+        "type": "object",
+        "description": "How and when the client agreed outside the portal. The note is shown to the client verbatim.",
+        "required": [
+          "via",
+          "agreed_on",
+          "note"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The day (IST) the client agreed: not after today, not more than a year before the\nproject was created (`agreed_too_long_ago`)."
+          },
+          "note": {
+            "type": "string",
+            "description": "1-300 characters; the client reads it as written."
+          },
+          "via": {
+            "type": "string",
+            "description": "`call | meeting | email | whatsapp | other`."
           }
         }
       },
@@ -5023,6 +5372,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "Channel": {
+        "type": "string",
+        "description": "How the client agreed outside the portal.",
+        "enum": [
+          "call",
+          "meeting",
+          "email",
+          "whatsapp",
+          "other"
+        ]
       },
       "ChannelIn": {
         "type": "string",
@@ -5453,8 +5813,142 @@
           }
         }
       },
+      "DateChangeClientView": {
+        "type": "object",
+        "description": "A request as client users see it: never who asked, decided or recorded.",
+        "required": [
+          "id",
+          "kind",
+          "milestone_name",
+          "from_date",
+          "reason",
+          "status",
+          "requested_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decision_note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "description": "The agreed date when the request was made."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "`move`, `remove` or `make_internal`."
+          },
+          "milestone_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent once the milestone is gone (an approved removal); the name stays."
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient",
+                "description": "How and when the client agreed, when the studio recorded the decision on their behalf."
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`pending`, `approved` or `declined`."
+          },
+          "to_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The date asked for (moves only)."
+          }
+        }
+      },
+      "DateChangeFacts": {
+        "type": "object",
+        "description": "A date change decided, as the client was told it.",
+        "required": [
+          "change_kind",
+          "milestone_name",
+          "from"
+        ],
+        "properties": {
+          "change_kind": {
+            "$ref": "#/components/schemas/ChangeKind"
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The studio's reason for the change, as the client read it on the request (gate P-5)."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Moves only."
+          }
+        }
+      },
+      "DateChangeListDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DateChangeView"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DateChangeClientView"
+            }
+          }
+        ],
+        "description": "Documentation-only: the studio or the client shape, by audience."
+      },
       "DateChangeView": {
         "type": "object",
+        "description": "A request as studio users see it.",
         "required": [
           "id",
           "kind",
@@ -5477,8 +5971,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PersonRef",
-                "description": "Studio users only: who decided (a client lead) or withdrew (the studio)."
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Studio users only: who decided (a client lead), withdrew (the studio), or recorded the\nclient's decision (named with `people.view_artist_names`, otherwise \"Studio\" with no id)."
               }
             ]
           },
@@ -5511,6 +6005,17 @@
           },
           "milestone_name": {
             "type": "string"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio",
+                "description": "Set when the studio recorded the decision on the client's behalf."
+              }
+            ]
           },
           "reason": {
             "type": "string"
@@ -5642,7 +6147,8 @@
       "DeliveryClient": {
         "type": "object",
         "required": [
-          "finals"
+          "finals",
+          "withdrawn"
         ],
         "properties": {
           "finals": {
@@ -5650,6 +6156,13 @@
             "items": {
               "$ref": "#/components/schemas/FinalVersionClient"
             }
+          },
+          "withdrawn": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WithdrawnFinalClient"
+            },
+            "description": "Withdrawn finals not released again, oldest withdrawal first."
           }
         }
       },
@@ -6023,6 +6536,7 @@
           "id",
           "milestone_id",
           "number",
+          "ever_released",
           "created_at",
           "items"
         ],
@@ -6036,6 +6550,10 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "ever_released": {
+            "type": "boolean",
+            "description": "Released at least once (stays true after a withdrawal: the version stays frozen)."
           },
           "id": {
             "type": "string",
@@ -6066,6 +6584,46 @@
               "string",
               "null"
             ]
+          },
+          "withdraw_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason the client reads for the withdrawal."
+          },
+          "withdrawn_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the release was withdrawn (absent unless withdrawn and not released again)."
+          }
+        }
+      },
+      "FinalsFacts": {
+        "type": "object",
+        "description": "A final released to the client, or withdrawn (with the reason the client reads).",
+        "required": [
+          "client_number"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Withdrawals only."
           }
         }
       },
@@ -6094,6 +6652,186 @@
           "on_track",
           "at_risk",
           "late"
+        ]
+      },
+      "HistoryActorClient": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "side"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "client"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "side"
+            ],
+            "properties": {
+              "side": {
+                "type": "string",
+                "enum": [
+                  "studio"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who acted, as the client reads it: a client person by name, or \"the studio\"."
+      },
+      "HistoryDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntryStudio"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntryClient"
+            }
+          }
+        ],
+        "description": "Documentation-only: the studio or the client shape, by audience."
+      },
+      "HistoryEntryClient": {
+        "type": "object",
+        "description": "One history entry as client users read it.",
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "happened_on",
+          "by",
+          "facts"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/HistoryActorClient"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/HistoryFactsClient"
+          },
+          "happened_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day it happened: the day agreed, for a decision recorded on the client's behalf."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HistoryKind"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient"
+              }
+            ]
+          }
+        }
+      },
+      "HistoryEntryStudio": {
+        "type": "object",
+        "description": "One history entry as studio users read it.",
+        "required": [
+          "id",
+          "kind",
+          "at",
+          "happened_on",
+          "actor_side",
+          "facts"
+        ],
+        "properties": {
+          "actor_side": {
+            "type": "string",
+            "description": "`client` or `studio`: whose action it was (a recorded decision is the studio's)."
+          },
+          "at": {
+            "type": "string"
+          },
+          "by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Client people by name; studio people need `people.view_artist_names`, otherwise\n\"Studio\" with no id. Absent only when the stored row names nobody."
+              }
+            ]
+          },
+          "facts": {
+            "$ref": "#/components/schemas/HistoryFactsClient"
+          },
+          "happened_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/HistoryKind"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio"
+              }
+            ]
+          }
+        }
+      },
+      "HistoryFactsClient": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PlanConfirmedFacts"
+          },
+          {
+            "$ref": "#/components/schemas/DateChangeFacts"
+          },
+          {
+            "$ref": "#/components/schemas/FinalsFacts"
+          }
+        ],
+        "description": "The facts of one entry, by kind. Client-safe values only; the same for both audiences."
+      },
+      "HistoryKind": {
+        "type": "string",
+        "description": "What happened.",
+        "enum": [
+          "plan_confirmed",
+          "date_change_approved",
+          "date_change_declined",
+          "finals_released",
+          "finals_withdrawn"
         ]
       },
       "HolidayView": {
@@ -6916,6 +7654,57 @@
           }
         }
       },
+      "OnBehalfClient": {
+        "type": "object",
+        "description": "A decision the studio recorded on the client's behalf, as the client reads it: how, when\nand the note; never who recorded it.",
+        "required": [
+          "via",
+          "agreed_on",
+          "note"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string"
+          },
+          "via": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
+      "OnBehalfStudio": {
+        "type": "object",
+        "description": "The same record as studio users read it, with the recorder.",
+        "required": [
+          "via",
+          "agreed_on",
+          "note",
+          "recorded_by",
+          "recorded_at"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "recorded_by": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Named with `people.view_artist_names`, otherwise \"Studio\" (and no id)."
+          },
+          "via": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
       "OneItem": {
         "type": "object",
         "properties": {
@@ -6954,6 +7743,42 @@
           }
         }
       },
+      "PeopleChangeResult": {
+        "type": "object",
+        "description": "The answer of a people change that has nothing else to say.",
+        "required": [
+          "notices"
+        ],
+        "properties": {
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeopleNotice"
+            }
+          }
+        }
+      },
+      "PeopleNotice": {
+        "type": "object",
+        "description": "Information a people change answers with, never a refusal (Plan 3B D8, gate C-1).",
+        "required": [
+          "code",
+          "projects"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`no_client_confirmer`: nobody at the client can act on what waits on these projects\nany more; the studio records the client's decisions there."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Project names."
+          }
+        }
+      },
       "PersonRef": {
         "type": "object",
         "required": [
@@ -6988,6 +7813,19 @@
                 "$ref": "#/components/schemas/PlanSnapshotClient"
               }
             ]
+          }
+        }
+      },
+      "PlanConfirmedFacts": {
+        "type": "object",
+        "description": "A plan version confirmed.",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -7062,6 +7900,17 @@
               "$ref": "#/components/schemas/PlanMilestoneView"
             }
           },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient",
+                "description": "How and when the client agreed, when the studio recorded it on their behalf."
+              }
+            ]
+          },
           "sent_at": {
             "type": "string"
           },
@@ -7095,7 +7944,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PersonRef"
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Who confirmed: the client person, or for a recorded confirmation the studio recorder\n(named with `people.view_artist_names`, otherwise \"Studio\")."
               }
             ]
           },
@@ -7104,6 +7954,17 @@
             "items": {
               "$ref": "#/components/schemas/PlanMilestoneView"
             }
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio",
+                "description": "Set when the studio recorded the confirmation on the client's behalf."
+              }
+            ]
           },
           "sent_at": {
             "type": "string"
@@ -7286,7 +8147,7 @@
         "properties": {
           "has_confirmer": {
             "type": "boolean",
-            "description": "Someone at the client can confirm the plan: an active member, or an invited one with an\nunexpired invitation, whose role holds `plan.confirm`."
+            "description": "Someone at the client can confirm the plan: an active member, or an invited one with an\nunexpired invitation, whose role holds `plan.confirm`. Information only (Plan 3B D8):\nwhen false, the studio records the client's confirmation; nothing is refused."
           },
           "people": {
             "type": "array",
@@ -7335,6 +8196,7 @@
           "role_name",
           "status",
           "can_confirm",
+          "last_decider",
           "invitation_delivery_failed"
         ],
         "properties": {
@@ -7365,6 +8227,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "last_decider": {
+            "type": "boolean",
+            "description": "They are the last one at the client who can act on what waits here: the sent plan\n(`plan.confirm`) or a pending date change (`date_change.decide`). Removing them, or\nchanging their role, is allowed (Plan 3B D8); the screen warns first (gate C-11)."
           },
           "name": {
             "type": "string"
@@ -7485,7 +8351,8 @@
           "archived",
           "stage",
           "health",
-          "turn"
+          "turn",
+          "created_on"
         ],
         "properties": {
           "archived": {
@@ -7496,6 +8363,11 @@
           },
           "code": {
             "type": "string"
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the project was created. A recorded agreement may date from up to a year\nbefore it (owner answer P-1)."
           },
           "delivery_date": {
             "type": [
@@ -7571,6 +8443,106 @@
         ],
         "properties": {
           "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecordChangeBody": {
+        "type": "object",
+        "required": [
+          "milestone_id",
+          "reason",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/AgreementBody"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeKind",
+                "description": "`move` (the default), `remove` or `make_internal`."
+              }
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "to_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required for a move; must be absent otherwise."
+          }
+        }
+      },
+      "RecordConfirmationBody": {
+        "type": "object",
+        "required": [
+          "dates",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/AgreementBody"
+          },
+          "dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeenDateBody"
+            },
+            "description": "Every client-facing milestone as the Lead saw it, in plan order: a different order,\ndate or (when given) name is `409 plan_changed`."
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The Sent version the Lead saw; absent when the plan is a Draft (recording from Draft\nsends the plan too, so it also needs `plan.send`)."
+          }
+        }
+      },
+      "RecordConfirmationResult": {
+        "type": "object",
+        "required": [
+          "version",
+          "locked"
+        ],
+        "properties": {
+          "locked": {
+            "type": "integer",
+            "description": "How many milestones got an agreed date.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The confirmed version."
+          }
+        }
+      },
+      "RecordDecisionBody": {
+        "type": "object",
+        "required": [
+          "approve",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/AgreementBody"
+          },
+          "approve": {
             "type": "boolean"
           }
         }
@@ -7788,13 +8760,46 @@
           "assigned"
         ]
       },
+      "SeenDateBody": {
+        "type": "object",
+        "description": "A client-facing milestone as the Lead saw it when recording, in plan order.",
+        "required": [
+          "milestone_id",
+          "due_date"
+        ],
+        "properties": {
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the Lead saw. When given, a different live name is `409 plan_changed`."
+          }
+        }
+      },
       "SendResult": {
         "type": "object",
         "required": [
           "version",
-          "warnings"
+          "warnings",
+          "notices"
         ],
         "properties": {
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Information for the lead, never blocking: `no_client_confirmer` when nobody at the\nclient can confirm in the portal (record their confirmation when they agree)."
+          },
           "version": {
             "type": "integer",
             "format": "int32"
@@ -8496,6 +9501,8 @@
         "required": [
           "id",
           "milestone_id",
+          "milestone_name",
+          "milestone_kind",
           "kind",
           "client_number",
           "items"
@@ -8527,6 +9534,13 @@
           "milestone_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "milestone_kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_name": {
+            "type": "string",
+            "description": "The version's milestone as it is now (shown even before the plan was ever sent)."
           },
           "released_at": {
             "type": [
@@ -8714,6 +9728,45 @@
               "null"
             ],
             "description": "The person being previewed, in a preview-as session."
+          }
+        }
+      },
+      "WithdrawBody": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why the files are taken back (1–300 characters after trimming). The client reads it."
+          }
+        }
+      },
+      "WithdrawnFinalClient": {
+        "type": "object",
+        "description": "A final the studio took back after releasing it (Plan 3B D11). The client reads the reason.",
+        "required": [
+          "client_number",
+          "withdrawn_at",
+          "reason"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "withdrawn_at": {
+            "type": "string"
           }
         }
       },

@@ -62,6 +62,7 @@ const ARTIST_CAPS: &[Cap] = &[
     Cap::FilesViewInternal,
     Cap::BriefUpload,
     Cap::FinalDownload,
+    Cap::FinalUpload,
     Cap::PeopleViewArtistNames,
 ];
 

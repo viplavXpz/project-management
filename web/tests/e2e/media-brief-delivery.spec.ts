@@ -147,6 +147,9 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await expect(dialog).toContainText('Hero still');
 	await expect(dialog).not.toContainText('grid_3000x2000');
 	await expect(dialog).toContainText('The client isn’t notified automatically yet. Send them the link.');
+	// Plan 3B D11: a release can be taken back, so the dialog no longer says it cannot.
+	await expect(dialog).toContainText('You can take a release back later; anything the client already downloaded stays with them.');
+	await expect(dialog).not.toContainText('cannot be taken back');
 	await dialog.getByRole('button', { name: 'Release to client' }).click();
 	await expect(version).toContainText('Released to the client');
 	await expect(version.getByRole('button', { name: 'Release to client' })).toHaveCount(0);
@@ -251,8 +254,14 @@ test('delivery_upload_asks_for_item_names_and_defaults_to_master_n (P-1, S-1)', 
 	await expect(field).toHaveValue('');
 	await naming.getByTestId('start-named-upload').click();
 	await expect(version.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, { timeout: 90_000 });
-	const finals = await (await page.request.get(`/api/projects/${seed.project_visible}/delivery`)).json();
-	const names: string[] = finals.finals[0].items.map((i: { slot_name: string }) => i.slot_name);
+	// A row shows "processing" as soon as its upload completes, while the browser is still putting
+	// the file into its item, so wait for the final version to hold it.
+	const itemNames = async (): Promise<string[]> => {
+		const finals = await (await page.request.get(`/api/projects/${seed.project_visible}/delivery`)).json();
+		return finals.finals[0].items.map((i: { slot_name: string }) => i.slot_name);
+	};
+	await expect.poll(async () => (await itemNames()).length, { timeout: 30_000 }).toBe(1);
+	const names = await itemNames();
 	expect(names).toEqual([expect.stringMatching(/^Master \d+$/)]);
 	expect(names.join(' ')).not.toContain('arjun');
 });

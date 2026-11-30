@@ -28,9 +28,11 @@ const ALL_TABLES: &[&str] = &[
     "milestone_assignees",
     "milestone_templates",
     "milestones",
+    "on_behalf_records",
     "otp_challenges",
     "otp_send_log",
     "plan_snapshots",
+    "project_history",
     "project_members",
     "projects",
     "renditions",
@@ -247,6 +249,32 @@ async fn seed_planning(w: &World) {
     .await
     .unwrap();
     seed_media(w, review).await;
+    // Plan 3B (migration 0021): an on-behalf record and a history row.
+    let subject = Uuid::now_v7();
+    let record =
+        w.s.on_behalf(
+            w.p1,
+            "plan_confirmation",
+            subject,
+            "call",
+            d(1),
+            "Agreed on a call",
+            w.admin,
+        )
+        .await
+        .unwrap();
+    w.s.history_row(
+        w.p1,
+        "plan_confirmed",
+        "studio",
+        Some(w.admin),
+        Some(record),
+        subject,
+        d(1),
+        serde_json::json!({ "version": 1 }),
+    )
+    .await
+    .unwrap();
 }
 
 /// One row in every media table (migration 0017), on project P1, created by the Admin.
@@ -788,8 +816,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "delivery_attempt",
         "delivery_start",
         "gc_rejected_original",
+        "guard_plan_confirmed",
         "guard_version_item",
         "guard_version_update",
+        "history_matches_decision",
         "invite_find_user",
         "invite_insert_user",
         "invite_reserve_delivery",
@@ -799,6 +829,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "milestone_people",
         "my_company_ids",
         "next_version_number",
+        "on_behalf_matches",
+        "on_behalf_subject_open",
         "release_unassigned",
         "revoke_user_sessions",
         "role_is_builtin_admin",

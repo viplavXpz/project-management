@@ -2,9 +2,10 @@
 //! S3 API (Garage's CLI has no command for them). Called by `scripts/dev-storage.ps1` and
 //! `deploy/garage/init.sh`; reads `STORAGE_*` from the environment or `.env`.
 //!
-//!     cargo run -p storage --example dev_bucket -- http://localhost:5173 http://localhost:4173
+//!     cargo run -p storage --example dev_bucket
 //!
-//! Origins in `STORAGE_CORS_ORIGINS` (comma-separated) are added to those given: the origin
+//! With no arguments the origins are [`storage::dev_app_origins`] (the dev and browser-test web
+//! servers at every documented `E2E_PORT_OFFSET`); arguments replace them. Origins in `STORAGE_CORS_ORIGINS` (comma-separated) are added to those given: the origin
 //! of a local production-style stack using this Garage (`https://<APP_HOST>`, see
 //! `deploy/docker-compose.local.yml`) needs CORS too.
 
@@ -35,10 +36,7 @@ async fn main() {
     };
     let mut origins: Vec<String> = std::env::args().skip(1).collect();
     if origins.is_empty() {
-        origins = vec![
-            "http://localhost:5173".into(),
-            "http://localhost:4173".into(),
-        ];
+        origins = storage::dev_app_origins();
     }
     for extra in std::env::var("STORAGE_CORS_ORIGINS")
         .unwrap_or_default()

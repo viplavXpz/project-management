@@ -217,11 +217,15 @@ pub async fn begin(
     let object_key = object_key_original(locked.studio, project, file);
     let size =
         i64::try_from(u.size).map_err(|_| sqlx::Error::Protocol("size out of range".into()))?;
+    // Product call (d): a new EXR is shown through the ACES view; files from before it keep
+    // `standard` (migration 0021). Other formats have no view.
+    let exr_view = (format == SourceFormat::Exr).then_some("aces_sdr");
     // status is left to its default ('uploading').
     sqlx::query(
         "insert into app.files (id, studio_id, project_id, purpose, media_kind, source_format, \
-         original_name, content_type, size_bytes, object_key, note, uploaded_by, created_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+         original_name, content_type, size_bytes, object_key, note, uploaded_by, created_at, \
+         exr_view) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(file.as_uuid())
     .bind(locked.studio.as_uuid())
@@ -236,6 +240,7 @@ pub async fn begin(
     .bind(note)
     .bind(by.as_uuid())
     .bind(now)
+    .bind(exr_view)
     .execute(&mut *conn)
     .await?;
     let plan = part_plan(u.size);

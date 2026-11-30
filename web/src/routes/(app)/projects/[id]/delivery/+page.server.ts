@@ -5,7 +5,7 @@ import type { ClientProject, StudioMilestone, StudioProject } from '$lib/project
 import type { PageServerLoad } from './$types';
 
 /** Final delivery of one project (D8): the studio's masters, release and download log, or the
- *  client's released finals. */
+ *  client's released finals and the ones the studio took back. */
 export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
 	const cookie = request.headers.get('cookie');
 	const base = `/api/projects/${encodeURIComponent(params.id)}`;
@@ -67,6 +67,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		name: project.name,
 		previewing,
 		finals: delivery.finals,
+		// Finals the studio took back, with the reason the client reads (Plan 3B D11).
+		withdrawn: delivery.withdrawn ?? [],
 		canDownload: caps.has('final.download')
 	};
 };

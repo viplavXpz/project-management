@@ -526,7 +526,7 @@ async fn within_actor(
     delete, path = "/api/admin/invitations/{id}", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404), (status = 422, description = "role_exceeds_actor, last_confirmer"))
+    responses((status = 200, body = crate::routes::admin_users::PeopleChangeResult), (status = 404), (status = 422, description = "role_exceeds_actor"))
 )]
 async fn revoke(
     State(state): State<AppState>,
@@ -535,7 +535,7 @@ async fn revoke(
 ) -> Result<Response, ApiError> {
     let id = parse_invitation_id(&raw)?;
     let now = state.clock.now();
-    with_user(&state.db, principal.user_id, async |conn| {
+    let notices = with_user(&state.db, principal.user_id, async |conn| {
         // A project invitation changes who can act on the project: under its lock, taken
         // before the invitation row (review S3-3).
         let project = invitations::pending_project(conn, id).await?;
@@ -547,19 +547,20 @@ async fn revoke(
             _ => return Ok::<_, ApiError>(None),
         };
         within_actor(conn, &principal, &inv).await?;
+        // Allowed even for the last one who could confirm or decide (Plan 3B D8); the answer
+        // says which project that leaves to the studio's recording (gate C-1).
+        let notices = match (project, invitations::invitee_of(conn, inv.id).await?) {
+            (Some(project), Some(user)) => {
+                crate::routes::admin_users::decider_notices(conn, user, Some(project), now).await?
+            }
+            _ => Vec::new(),
+        };
         invitations::revoke(conn, actor_of(&principal), inv, now).await?;
-        // An invited client lead may be the last one who could confirm the sent plan or decide
-        // the pending date change (review P3-11); returning the error rolls the revoke back.
-        if let Some(project) = project
-            && !db::project_people::waiting_work_keeps_a_decider(conn, project, now, None).await?
-        {
-            return Err(unprocessable("last_confirmer"));
-        }
-        Ok(Some(()))
+        Ok(Some(notices))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok(Json(crate::routes::admin_users::PeopleChangeResult { notices }).into_response())
 }
 
 #[utoipa::path(

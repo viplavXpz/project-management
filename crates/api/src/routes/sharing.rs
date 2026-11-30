@@ -1,4 +1,4 @@
-//! Sharing, release and watermarks (Plan 3, Task 13).
+//! Sharing, release, withdrawal and watermarks (Plan 3, Task 13; Plan 3B Task 8).
 //!
 //! - `POST /api/projects/{id}/versions/{vid}/share` (`version.share`): `200 {client_number}`;
 //!   `422 project_archived | final_not_shareable | internal_milestone | already_shared |
@@ -7,7 +7,14 @@
 //!   archived projects (taking something back from a client is always possible).
 //! - `POST …/versions/{vid}/release` (`version.share`, finals only): `204`;
 //!   `422 project_archived | not_final | not_delivery_milestone | already_released |
-//!   empty_version | files_not_ready`.
+//!   empty_version | files_not_ready`. Also re-releases a withdrawn final (Plan 3B D11): it
+//!   keeps its client number, and the audit entry carries `rerelease: true`.
+//! - `POST …/versions/{vid}/withdraw {reason}` (`version.share`, Plan 3B D11): `204`;
+//!   `422 not_final | not_released | withdraw_reason_required | withdraw_reason_too_long`.
+//!   Takes a released final back from the client: the client no longer reaches the version, its
+//!   masters or new links to them (a link issued in the last 5 minutes lives until it expires);
+//!   the version stays frozen and undeletable and keeps its client number and download log. The
+//!   reason (1–300 characters) is shown to the client. Allowed on archived projects.
 //! - `PUT /api/projects/{id}/watermark {enabled}` and `PUT …/versions/{vid}/watermark {mode}`
 //!   (`watermark.manage`): `204`. Allowed on archived projects.
 //!
@@ -41,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/versions/{vid}/share", post(share))
         .route("/api/projects/{id}/versions/{vid}/unshare", post(unshare))
         .route("/api/projects/{id}/versions/{vid}/release", post(release))
+        .route("/api/projects/{id}/versions/{vid}/withdraw", post(withdraw))
         .route("/api/projects/{id}/watermark", put(project_watermark))
         .route(
             "/api/projects/{id}/versions/{vid}/watermark",
@@ -131,6 +139,44 @@ async fn release(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct WithdrawBody {
+    /// Why the files are taken back (1–300 characters after trimming). The client reads it.
+    pub reason: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/versions/{vid}/withdraw", tag = "media",
+    security(("session" = [])),
+    params(
+        ("id" = uuid::Uuid, Path, description = "Project id"),
+        ("vid" = uuid::Uuid, Path, description = "Final version id"),
+    ),
+    request_body = WithdrawBody,
+    responses(
+        (status = 204), (status = 400), (status = 404),
+        (status = 422, description = "not_final, not_released, withdraw_reason_required, withdraw_reason_too_long")
+    )
+)]
+async fn withdraw(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version)): Path<(String, String)>,
+    body: Result<Json<WithdrawBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let (project, version) = ids(&raw_project, &raw_version)?;
+    require_in(&p, Cap::VersionShare, project)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        outcome(db::versions::withdraw(c, project, version, &body.reason, p.user_id, now).await?)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ProjectWatermarkBody {
     pub enabled: bool,
 }
@@ -201,7 +247,14 @@ async fn version_watermark(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(share, unshare, release, project_watermark, version_watermark),
-    components(schemas(Shared, ProjectWatermarkBody, VersionWatermarkBody))
+    paths(
+        share,
+        unshare,
+        release,
+        withdraw,
+        project_watermark,
+        version_watermark
+    ),
+    components(schemas(Shared, WithdrawBody, ProjectWatermarkBody, VersionWatermarkBody))
 )]
 pub struct Doc;

@@ -424,18 +424,16 @@ async fn artist_on_unassigned_project_gets_404(pool: PgPool) {
     let (status, _) = call(&w, Method::GET, &versions_uri(w.p1), &w.arun_s, None).await;
     assert_eq!(status, StatusCode::OK);
     create_version(&w, &w.arun_s, w.review, "review").await;
-    // Artists hold no final.upload.
-    assert_eq!(
-        call(
-            &w,
-            Method::POST,
-            &versions_uri(w.p1),
-            &w.arun_s,
-            Some(json!({ "milestone_id": w.delivery, "kind": "final" }))
-        )
-        .await,
-        not_found()
-    );
+    // Artists upload finals too (Plan 3B D13: final.upload is a built-in Artist default).
+    let (status, _) = call(
+        &w,
+        Method::POST,
+        &versions_uri(w.p1),
+        &w.arun_s,
+        Some(json!({ "milestone_id": w.delivery, "kind": "final" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
 }
 
 /// A shared version (client number 1) with one ready item, and an internal one.

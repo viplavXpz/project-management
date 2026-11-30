@@ -26,6 +26,8 @@ pub struct StudioProject {
     pub feedback_send_mode: String,
     pub plan_status: String,
     pub archived_at: Option<DateTime<Utc>>,
+    /// The IST day the project was created.
+    pub created_on: chrono::NaiveDate,
 }
 
 /// A project as client users see it: id, name, the round limit and the plan state.
@@ -41,7 +43,8 @@ pub struct ClientProject {
 }
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_company_name, \
-     p.job_type, p.round_limit, p.feedback_send_mode, p.plan_status, p.archived_at \
+     p.job_type, p.round_limit, p.feedback_send_mode, p.plan_status, p.archived_at, \
+     (p.created_at at time zone 'Asia/Kolkata')::date as created_on \
      from app.projects p \
      join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 

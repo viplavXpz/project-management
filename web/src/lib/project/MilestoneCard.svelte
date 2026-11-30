@@ -20,6 +20,7 @@
 		onmove,
 		onrequest,
 		onwithdraw,
+		onrecord,
 		pending
 	}: {
 		milestone: StudioMilestone;
@@ -34,6 +35,8 @@
 		/** Open the request form for this milestone, preset to what to ask the client. */
 		onrequest: (id: string, kind?: ChangeKind) => void;
 		onwithdraw: (change: DateChange) => void;
+		/** Record the client's approval (`true`) or decline of the waiting request, agreed outside the portal. */
+		onrecord?: (change: DateChange, approve: boolean) => void;
 		/** The request about this milestone that is waiting for the client, if any. */
 		pending?: DateChange;
 	} = $props();
@@ -48,6 +51,7 @@
 	const canTaskEdit = $derived(can.includes('task.edit'));
 	const canAssign = $derived(can.includes('task.assign'));
 	const canRequest = $derived(can.includes('date_change.request'));
+	const canRecord = $derived(can.includes('client_decision.record') && !!onrecord);
 	const tasks = $derived(milestone.tasks ?? []);
 	const locked = $derived(!!milestone.agreed_date);
 	const isDelivery = $derived(milestone.kind === 'delivery');
@@ -230,6 +234,47 @@
 	}
 </script>
 
+{#snippet pendingLine()}
+	{#if pending}
+		<p class="pending note" data-testid="pending-request">
+			Waiting for the client:
+			{pending.kind === 'remove'
+				? 'you asked to remove this milestone.'
+				: pending.kind === 'make_internal'
+					? 'you asked to make this milestone internal.'
+					: `you asked to move the date to ${formatDay(pending.to_date)}.`}
+			{#if canRecord}
+				<!-- Approving waits for a sent plan to be confirmed (the API refuses it: plan_sent). -->
+				{#if !planSent}
+					<button
+						type="button"
+						class="link-button"
+						disabled={!ready}
+						aria-disabled={waiting}
+						aria-label="Record client's approval for {milestone.name}"
+						onclick={() => pending && onrecord?.(pending, true)}>Record client's approval</button
+					>
+				{:else}
+					<span class="muted">Approval can be recorded once the client confirms the plan.</span>
+				{/if}
+				<button
+					type="button"
+					class="link-button"
+					disabled={!ready}
+					aria-disabled={waiting}
+					aria-label="Record client's decline for {milestone.name}"
+					onclick={() => pending && onrecord?.(pending, false)}>Record client's decline</button
+				>
+			{/if}
+			{#if canRequest}
+				<button type="button" class="link-button" disabled={!ready} onclick={() => pending && onwithdraw(pending)}>
+					Withdraw request
+				</button>
+			{/if}
+		</p>
+	{/if}
+{/snippet}
+
 <article class="card milestone" data-testid="milestone" aria-label={milestone.name}>
 	<div class="top">
 		<span class="kind kind-{milestone.kind}">{KIND_LABEL[milestone.kind]}</span>
@@ -283,6 +328,9 @@
 					</label>
 				{/if}
 			</div>
+			{#if f.kind === 'internal'}
+				<p class="hint" data-testid="internal-hint">Clients see this name and its status.</p>
+			{/if}
 			{#if milestone.dates_placeholder}
 				<p class="note placeholder" data-testid="dates-placeholder">
 					These dates came from the template. Set the real dates{f.kind !== 'internal' ? ' before sending the plan' : ''}, or keep these.
@@ -322,21 +370,7 @@
 					{/if}
 				</p>
 			{/if}
-			{#if pending}
-				<p class="pending note" data-testid="pending-request">
-					Waiting for the client:
-					{pending.kind === 'remove'
-						? 'you asked to remove this milestone.'
-						: pending.kind === 'make_internal'
-							? 'you asked to make this milestone internal.'
-							: `you asked to move the date to ${formatDay(pending.to_date)}.`}
-					{#if canRequest}
-						<button type="button" class="link-button" disabled={!ready} onclick={() => pending && onwithdraw(pending)}>
-							Withdraw request
-						</button>
-					{/if}
-				</p>
-			{/if}
+			{@render pendingLine()}
 			<FormMessage {message} id={`msg-${milestone.id}`} />
 			<p class="actions">
 				<button type="submit" class="btn small" disabled={!ready || !dirty} aria-disabled={waiting}>Save milestone</button>
@@ -352,6 +386,7 @@
 		<p class="muted">
 			{formatDay(milestone.planned_start)} → {formatDay(milestone.planned_end)}
 		</p>
+		{@render pendingLine()}
 		<FormMessage {message} />
 	{/if}
 

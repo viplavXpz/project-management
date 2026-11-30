@@ -8,7 +8,7 @@ use serde_json::json;
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
     #[error("database error: {0}")]
-    Db(#[from] sqlx::Error),
+    Db(sqlx::Error),
     /// No valid session: `401 {"error":"signed_out"}`.
     #[error("signed out")]
     SignedOut,
@@ -45,6 +45,18 @@ pub enum ApiError {
     /// (retryable in the UI). The cause is logged, never sent.
     #[error("storage unavailable: {0}")]
     StorageUnavailable(storage::StorageError),
+}
+
+/// A database failure is a `500`, except a second on-behalf record for one decision: the
+/// decision is already recorded, `409 already_recorded` (gate S-2).
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        if db::on_behalf::is_duplicate_record(&e) {
+            ApiError::Conflict("already_recorded")
+        } else {
+            ApiError::Db(e)
+        }
+    }
 }
 
 /// A missing object is the uniform `404`; every other storage failure is a `503` whose

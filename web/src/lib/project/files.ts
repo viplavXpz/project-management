@@ -3,6 +3,8 @@
  * Task 19). No `$app/*` imports: unit-tested in Node.
  */
 import { failureSentence } from '$lib/admin/errors';
+import { istToday } from '$lib/format';
+import { dayText } from './history';
 
 const KIND: Record<string, string> = {
 	video: 'Video',
@@ -45,6 +47,24 @@ export function releaseBlocker(items: { status: string }[]): string | null {
 	if (items.some((i) => i.status !== 'ready'))
 		return 'Some masters are still being checked or failed the check. Release is possible once every master shows "Checked (SHA-256)".';
 	return null;
+}
+
+/** The longest reason for taking a release back (the API's `withdraw_reason_too_long`). */
+export const MAX_WITHDRAW_REASON = 300;
+
+/** Why a withdrawal reason would be refused (the API's code), or null when it is fine. Counts
+ *  characters after trimming, as the server does. */
+export function withdrawReasonProblem(reason: string): 'withdraw_reason_required' | 'withdraw_reason_too_long' | null {
+	const length = [...reason.trim()].length;
+	if (length === 0) return 'withdraw_reason_required';
+	if (length > MAX_WITHDRAW_REASON) return 'withdraw_reason_too_long';
+	return null;
+}
+
+/** The studio's calendar day (IST) of a withdrawal, as "4 Dec". */
+export function takenBackDay(instant: string): string {
+	const at = new Date(instant);
+	return Number.isNaN(at.getTime()) ? instant : dayText(istToday(at));
 }
 
 const JOB_KIND: Record<string, string> = {

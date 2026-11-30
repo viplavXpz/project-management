@@ -247,8 +247,9 @@ pub async fn has_confirmer(
 
 /// Whether what waits for the client still has someone to act on it once `excluding` is gone
 /// (or, with `None`, as things stand now): a sent plan needs a `plan.confirm` holder, a pending
-/// date-change request a `date_change.decide` holder. `false` means the change would leave
-/// the project stuck (`last_confirmer`).
+/// date-change request a `date_change.decide` holder. `false` means nobody at the client could
+/// act on it in the portal. Information only since Plan 3B (D8): nothing refuses on it; the
+/// people screen warns, and the studio records the client's decision.
 pub async fn waiting_work_keeps_a_decider(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -272,7 +273,8 @@ pub async fn waiting_work_keeps_a_decider(
 }
 
 /// The projects where `user` is a client-side member (active or invited) and is the last one
-/// who can act on what waits there. Used before deactivating a client user.
+/// who can act on what waits there (taking the projects' locks, in id order). Information only
+/// (Plan 3B D8): the API turns it into a warning, never a refusal.
 pub async fn projects_left_without_decider(
     conn: &mut PgConnection,
     user: UserId,
@@ -296,6 +298,75 @@ pub async fn projects_left_without_decider(
     Ok(stuck)
 }
 
+/// One person who is the last one at the client able to act on what waits on a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastDecider {
+    pub user: UserId,
+    pub project: ProjectId,
+    pub project_name: String,
+}
+
+/// Who is the last one at the client able to act on what waits (gate C-11, C-1), on `project`
+/// or on every project the caller can see: a sent plan waits for a `plan.confirm` holder, a
+/// pending date change for a `date_change.decide` holder; someone counts as they do in
+/// [`has_holder`] (active, or invited with a live invitation, and not deactivated). A person
+/// is listed when they hold a capability something waits for and nobody else on the project
+/// holds it. Information only (Plan 3B D8): the people screens warn before such a person
+/// goes; the studio then records the client's decisions. Takes no lock.
+pub async fn last_deciders(
+    conn: &mut PgConnection,
+    project: Option<ProjectId>,
+    now: DateTime<Utc>,
+) -> Result<Vec<LastDecider>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "with waiting as ( \
+             select p.id, p.name, \
+                    exists (select 1 from app.plan_snapshots s \
+                            where s.project_id = p.id and s.status = 'sent') as plan_sent, \
+                    exists (select 1 from app.date_change_requests r \
+                            where r.project_id = p.id and r.status = 'pending') as request_pending \
+             from app.projects p where $1::uuid is null or p.id = $1), \
+         holders as ( \
+             select pm.project_id, pm.user_id, \
+                    bool_or(rc.cap_key = 'plan.confirm') as confirms, \
+                    bool_or(rc.cap_key = 'date_change.decide') as decides \
+             from app.project_members pm \
+             join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+             join app.role_capabilities rc on rc.role_id = pm.role_id \
+                  and rc.cap_key in ('plan.confirm', 'date_change.decide') \
+             where pm.role_id is not null and u.status <> 'deactivated' \
+               and ($1::uuid is null or pm.project_id = $1) \
+               and (pm.status = 'active' \
+                    or (pm.status = 'invited' and exists ( \
+                         select 1 from app.invitations i \
+                         where i.user_id = pm.user_id and i.project_id = pm.project_id \
+                           and i.accepted_at is null and i.revoked_at is null \
+                           and i.expires_at > $2))) \
+             group by pm.project_id, pm.user_id) \
+         select h.user_id, w.id, w.name \
+         from holders h join waiting w on w.id = h.project_id \
+         where (w.plan_sent and h.confirms and not exists ( \
+                    select 1 from holders o \
+                    where o.project_id = h.project_id and o.user_id <> h.user_id and o.confirms)) \
+            or (w.request_pending and h.decides and not exists ( \
+                    select 1 from holders o \
+                    where o.project_id = h.project_id and o.user_id <> h.user_id and o.decides)) \
+         order by lower(w.name), w.id, h.user_id",
+    )
+    .bind(project.map(|p| p.as_uuid()))
+    .bind(now)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user, project, project_name)| LastDecider {
+            user: UserId(user),
+            project: ProjectId(project),
+            project_name,
+        })
+        .collect())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Changing client people
 // ---------------------------------------------------------------------------------------------
@@ -306,13 +377,12 @@ pub enum PersonChange {
     Applied,
     /// Not a client-side person of this project.
     NotFound,
-    /// Nobody would be left to confirm the sent plan or decide a pending date change.
-    LastConfirmer,
 }
 
 /// Take a client person off the project: they lose access at once, and a live invitation to it
-/// is withdrawn. Refused while they are the last one who can act on a sent plan or a pending
-/// date change.
+/// is withdrawn. Allowed even when they are the last one who can act on a sent plan or a
+/// pending date change (Plan 3B D8): the studio can record the client's decision instead, and
+/// [`waiting_work_keeps_a_decider`] tells the people screen to warn first.
 pub async fn remove(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -320,7 +390,7 @@ pub async fn remove(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<PersonChange, sqlx::Error> {
-    // The last-confirmer rule reads the project's people: under the project lock (review S3-3).
+    // A change of who is on the project: under the project lock (review S3-3).
     if lock_project(conn, project).await?.is_none() {
         return Ok(PersonChange::NotFound);
     }
@@ -335,10 +405,6 @@ pub async fn remove(
     .rows_affected();
     if changed == 0 {
         return Ok(PersonChange::NotFound);
-    }
-    if !waiting_work_keeps_a_decider(conn, project, now, Some(user)).await? {
-        // The caller rolls the transaction back.
-        return Ok(PersonChange::LastConfirmer);
     }
     sqlx::query(
         "update app.invitations set revoked_at = $3 \
@@ -367,8 +433,8 @@ pub async fn remove(
 
 /// Give a client person of the project another client role (review P-7). The live invitation
 /// of an invited person follows, since accepting applies the invitation's role. The role's side
-/// is the caller's check. Refused while the change would leave nobody to act on a sent plan or
-/// a pending date change.
+/// is the caller's check. Allowed even when it leaves nobody at the client to act on a sent plan
+/// or a pending date change (Plan 3B D8).
 pub async fn set_role(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -414,9 +480,6 @@ pub async fn set_role(
         .bind(role.as_uuid())
         .execute(&mut *conn)
         .await?;
-    if !waiting_work_keeps_a_decider(conn, project, now, None).await? {
-        return Ok(PersonChange::LastConfirmer);
-    }
     let new_name: String = sqlx::query_scalar("select name from app.roles where id = $1")
         .bind(role.as_uuid())
         .fetch_one(&mut *conn)

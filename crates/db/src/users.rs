@@ -439,27 +439,22 @@ pub enum InviteeDeletion {
     Deleted,
     /// Not an invitee who never got in.
     NotDeletable,
-    /// An invited client lead is the last one who could confirm a sent plan or decide a pending
-    /// date change on one of their projects (review P3-11).
-    LastConfirmer,
 }
 
-/// [`delete_invitee`] under the locks of the invitee's projects (id order), refused while they
-/// are the last one able to act on what waits for the client there.
+/// [`delete_invitee`] under the locks of the invitee's projects (id order). Allowed even when
+/// they are the last one able to act on what waits for the client there (Plan 3B D8): the
+/// studio records the client's decision instead.
 pub async fn delete_invitee_checked(
     conn: &mut sqlx::PgConnection,
     user: UserId,
-    now: DateTime<Utc>,
+    _now: DateTime<Utc>,
 ) -> Result<InviteeDeletion, sqlx::Error> {
-    // Locks the projects first, then checks each of them.
-    if !crate::project_people::projects_left_without_decider(conn, user, now)
-        .await?
-        .is_empty()
-    {
-        return Ok(InviteeDeletion::LastConfirmer);
-    }
+    // A change of who is on the invitee's projects and what is assigned there: under those
+    // projects' locks, all in id order (review S3-3).
     let projects: Vec<Uuid> = sqlx::query_scalar(
-        "select project_id from app.milestone_assignees where user_id = $1 \
+        "select project_id from app.project_members \
+         where user_id = $1 and role_id is not null and status in ('active', 'invited') \
+         union select project_id from app.milestone_assignees where user_id = $1 \
          union select project_id from app.tasks where assignee_user_id = $1",
     )
     .bind(user.as_uuid())

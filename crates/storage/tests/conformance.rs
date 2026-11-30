@@ -9,10 +9,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::Utc;
-use storage::{Disposition, MemoryStore, ObjectStore, PartInfo, S3Config, S3Store, StorageError};
+use storage::{
+    Disposition, MemoryStore, ObjectStore, PartInfo, S3Config, S3Store, StorageError,
+    dev_app_origins, is_local_endpoint,
+};
 
 const MIB: usize = 1024 * 1024;
-const DEV_ORIGINS: [&str; 2] = ["http://localhost:5173", "http://localhost:4173"];
 
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name)
@@ -446,13 +448,48 @@ async fn ranged_get_carries_the_stored_content_type() {
     store.delete(&key).await.expect("delete");
 }
 
+/// The app origin the CORS test checks: `STORAGE_TEST_ORIGIN` (for B2, `https://<APP_HOST>`),
+/// default `http://localhost:5173`.
+fn test_origin() -> String {
+    env_or("STORAGE_TEST_ORIGIN", "http://localhost:5173")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// On a local store (Garage) the test sets the bucket's rules itself: the dev origins
+/// (`storage::dev_app_origins`, as `scripts/dev-storage.ps1` sets them, so it never narrows them), the
+/// test origin and `STORAGE_CORS_ORIGINS` (a local stack's https origin), so the shared dev
+/// bucket keeps every origin it had. On a remote store (B2) `ensure_bucket_dev` is refused and
+/// the test checks the bucket's existing rules instead.
 #[tokio::test]
 async fn cors_preflight_allows_app_origin_put_and_get() {
     let (store, cfg) = s3().await;
-    store
-        .ensure_bucket_dev(&DEV_ORIGINS)
-        .await
-        .expect("ensure_bucket_dev");
+    let origin = test_origin();
+    if is_local_endpoint(&cfg.endpoint) {
+        let mut origins = dev_app_origins();
+        for extra in env_or("STORAGE_CORS_ORIGINS", "")
+            .split(',')
+            .map(|o| o.trim().trim_end_matches('/'))
+            .chain([origin.as_str()])
+        {
+            if !extra.is_empty() && !origins.iter().any(|o| o == extra) {
+                origins.push(extra.to_string());
+            }
+        }
+        let origins: Vec<&str> = origins.iter().map(String::as_str).collect();
+        store
+            .ensure_bucket_dev(&origins)
+            .await
+            .expect("ensure_bucket_dev");
+    } else {
+        assert!(
+            matches!(
+                store.ensure_bucket_dev(&[origin.as_str()]).await,
+                Err(StorageError::Rejected(m)) if m.contains("is not a local endpoint")
+            ),
+            "dev bucket set-up is refused on a remote store"
+        );
+    }
     let key = format!("{}/original", prefix());
     let url = format!(
         "{}/{}/{}",
@@ -461,13 +498,10 @@ async fn cors_preflight_allows_app_origin_put_and_get() {
         key
     );
     let http = reqwest::Client::new();
-    for (origin, method, headers) in [
-        (DEV_ORIGINS[0], "PUT", "content-type"),
-        (DEV_ORIGINS[1], "GET", "range"),
-    ] {
+    for (method, headers) in [("PUT", "content-type"), ("GET", "range")] {
         let res = http
             .request(reqwest::Method::OPTIONS, &url)
-            .header("origin", origin)
+            .header("origin", &origin)
             .header("access-control-request-method", method)
             .header("access-control-request-headers", headers)
             .send()
@@ -478,7 +512,10 @@ async fn cors_preflight_allows_app_origin_put_and_get() {
             "preflight {method}: {}",
             res.status()
         );
-        assert_eq!(res.headers()["access-control-allow-origin"], origin);
+        assert_eq!(
+            res.headers()["access-control-allow-origin"],
+            origin.as_str()
+        );
         let methods = res.headers()["access-control-allow-methods"]
             .to_str()
             .unwrap()
@@ -523,12 +560,15 @@ async fn cors_preflight_allows_app_origin_put_and_get() {
         .expect("presign_get");
     let res = http
         .get(&presigned.url)
-        .header("origin", DEV_ORIGINS[0])
+        .header("origin", &origin)
         .send()
         .await
         .expect("GET");
     assert!(res.status().is_success());
-    assert_eq!(res.headers()["access-control-allow-origin"], DEV_ORIGINS[0]);
+    assert_eq!(
+        res.headers()["access-control-allow-origin"],
+        origin.as_str()
+    );
     let exposed = res.headers()["access-control-expose-headers"]
         .to_str()
         .unwrap()

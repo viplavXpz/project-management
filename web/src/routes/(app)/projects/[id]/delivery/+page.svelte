@@ -59,7 +59,14 @@
 			can={data.can}
 		/>
 	{:else}
-		<DeliveryList side="client" project={data.id} finals={data.finals} readOnly={data.previewing} canDownload={data.canDownload} />
+		<DeliveryList
+			side="client"
+			project={data.id}
+			finals={data.finals}
+			withdrawn={data.withdrawn}
+			readOnly={data.previewing}
+			canDownload={data.canDownload}
+		/>
 	{/if}
 {/key}
 

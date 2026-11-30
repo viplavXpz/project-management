@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
+	import { afterSentence, beforeSentence, type PeopleNotice } from '$lib/admin/people-notices';
 	import type { components } from '$lib/api/schema';
 	import { formatDay, formatInstant, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -14,6 +15,8 @@
 	let { data } = $props();
 
 	let message = $state('');
+	/** Said after a change that left projects without anyone to decide (the studio then records for them). */
+	let notice = $state('');
 	const mutator = createMutator();
 	const waiting = $derived(mutator.busy ? 'true' : undefined);
 	let ready = $state(false);
@@ -56,7 +59,14 @@
 		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
 	) {
 		message = '';
-		const result = await mutator.run(call, { done, ...options });
+		notice = '';
+		const result = await mutator.run<{ notices?: PeopleNotice[] }>(call, {
+			done,
+			...options,
+			onOk: (data) => {
+				notice = afterSentence(data?.notices);
+			}
+		});
 		message = messageOf(result, { confirmed });
 		return result;
 	}
@@ -74,6 +84,7 @@
 		const ok = await confirmAction({
 			title: `Deactivate ${u.display_name}?`,
 			body: "They are signed out straight away and can't sign in again until you reactivate them. Their history stays.",
+			after: beforeSentence(u),
 			confirmLabel: 'Deactivate',
 			danger: true
 		});
@@ -111,6 +122,7 @@
 			title: `Cancel ${u.display_name}'s invitation?`,
 			body: 'They will not be able to sign in with it. You can invite them again later.',
 			confirmLabel: 'Cancel invitation',
+			after: beforeSentence(u),
 			cancelLabel: 'Keep invitation',
 			danger: true
 		});
@@ -132,6 +144,7 @@
 		const ok = await confirmAction({
 			title: `Delete ${u.display_name}?`,
 			body: "They never accepted their invitation. Their account and invitations are deleted, and the address can be invited again. This can't be undone.",
+			after: beforeSentence(u),
 			confirmLabel: 'Delete',
 			cancelLabel: 'Keep them',
 			danger: true
@@ -189,6 +202,9 @@
 </div>
 
 <FormMessage {message} />
+{#if notice}
+	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
+{/if}
 
 <div class="table">
 	<table>
@@ -308,6 +324,12 @@
 </div>
 
 <style>
+	.notice {
+		border: 1px solid var(--warning);
+		color: var(--warning);
+		border-radius: var(--radius-input);
+		padding: var(--space-3) var(--space-4);
+	}
 	.above {
 		font-size: 0.875em;
 		white-space: normal;

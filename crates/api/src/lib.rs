@@ -40,6 +40,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::tasks::router())
         .merge(routes::plans::router())
         .merge(routes::date_changes::router())
+        .merge(routes::history::router())
         .merge(routes::delay_flags::router())
         .merge(routes::notes::router())
         .merge(routes::project_people::router())
@@ -59,11 +60,15 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app.merge(test_support::router());
-    app.layer(axum::middleware::from_fn_with_state(
+    let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         preview_guard::session_context,
-    ))
-    .layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
-    .layer(ops::trace_layer())
-    .with_state(state)
+    ));
+    // Outside the session context (which reads the database): the test seed waits for every
+    // request in flight (test_support::SEED_GATE).
+    #[cfg(feature = "test-endpoints")]
+    let app = app.layer(axum::middleware::from_fn(test_support::seed_gate));
+    app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
+        .layer(ops::trace_layer())
+        .with_state(state)
 }

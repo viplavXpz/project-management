@@ -31,11 +31,17 @@
 
 	const studio = $derived(data.side === 'studio');
 	const items = $derived<(ItemStudio | ItemClient)[]>(data.version.items);
-	// Clients: "Storyboard · Version 1", since every milestone counts its own versions (P-13).
+	// Clients: "Storyboard · Version 1", since every milestone counts its own versions (P-13). The
+	// version names its milestone itself (D9), so an early-shared version of a never-sent plan has
+	// its name too. The list and this page read that same name (P-6): never the plan's own copy,
+	// which can differ.
+	const milestoneName = $derived(
+		data.side === 'client' ? (data.version as VersionClient).milestone_name : (data.milestone?.name ?? '')
+	);
 	const title = $derived(
 		data.side === 'studio'
 			? studioFullTitle(data.version as VersionStudio)
-			: clientFullTitle(data.version as VersionClient, data.milestone?.name)
+			: clientFullTitle(data.version as VersionClient, milestoneName)
 	);
 	const shortTitle = $derived(
 		data.side === 'studio' ? studioTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)
@@ -158,7 +164,7 @@
 	<div class="head">
 		<h1 data-testid="review-title">{title}{data.version.label ? ` · ${data.version.label}` : ''}</h1>
 		<p class="muted">
-			{data.milestone ? `${data.milestone.name} · ${KIND_LABEL[data.milestone.kind as MilestoneKind]} · ` : ''}{data.project.name}
+			{data.milestone ? `${milestoneName || data.milestone.name} · ${KIND_LABEL[data.milestone.kind as MilestoneKind]} · ` : ''}{data.project.name}
 		</p>
 	</div>
 

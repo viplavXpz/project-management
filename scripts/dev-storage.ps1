@@ -1,7 +1,7 @@
 # Starts the local S3-compatible storage (Garage, container xp-test-garage) on localhost:3900
 # and initialises it idempotently: single-node layout, the dev key from .env.example, the
 # bucket xperienz-dev, and the bucket's CORS (http://localhost:5173-5176, one per parallel browser-test
-# worker, and :4173) and lifecycle.
+# worker, and :4173, each at the E2E_PORT_OFFSETs 0, 200 and 400: storage::dev_app_origins) and lifecycle.
 # Dev and tests only; production uses Backblaze B2. Safe to re-run.
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -59,7 +59,7 @@ if ($garageExit -ne 0) { Write-Error "garage bucket allow failed"; exit 1 }
 # https origin of a local stack on this Garage (deploy/docker-compose.local.yml).
 Push-Location $root
 try {
-  & cargo run -q -p storage --example dev_bucket -- http://localhost:5173 http://localhost:5174 http://localhost:5175 http://localhost:5176 http://localhost:4173
+  & cargo run -q -p storage --example dev_bucket
   if ($LASTEXITCODE -ne 0) { Write-Error "setting the bucket CORS and lifecycle failed"; exit 1 }
 } finally { Pop-Location }
 

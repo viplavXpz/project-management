@@ -116,7 +116,8 @@
 	}
 
 	function done(t: Target) {
-		if (!t.many && t.slot && 'name' in t.slot) newName = '';
+		// Only the name this upload used: the field may already hold the next item's name.
+		if (!t.many && t.slot && 'name' in t.slot && newName.trim().toLowerCase() === t.name.toLowerCase()) newName = '';
 	}
 
 	async function carryOver(c: CarryCandidate) {

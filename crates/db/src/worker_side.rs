@@ -59,11 +59,11 @@ const NEWER_RUN_EXISTS: &str = "exists (select 1 from app.jobs n \
                    then split_part(j.idempotency_key, ':', 3)::bigint end))";
 
 /// Renditions whose objects stay even when superseded (B-2/S-4): every `glb_web` (Plan 4 pins
-/// annotations to it) and every rendition of a file that an ever-shared or released version
+/// annotations to it) and every rendition of a file that an ever-shared or ever-released version
 /// item holds (what the client saw stays available). `r` is the rendition row.
 const KEEP_SUPERSEDED: &str = "(r.kind = 'glb_web' or exists ( \
      select 1 from app.version_items vi join app.versions v on v.id = vi.version_id \
-     where vi.file_id = r.file_id and (v.ever_shared or v.released_at is not null)))";
+     where vi.file_id = r.file_id and (v.ever_shared or v.ever_released)))";
 
 /// The file a pipeline job works on.
 #[derive(Debug, Clone)]
@@ -358,12 +358,13 @@ pub async fn commit_success(
         tx.commit().await?;
         return Ok(CommitResult::Superseded);
     }
-    // A file an ever-shared or released version holds keeps the facts the client reviewed
-    // against (size, frame rate and count, duration) when they are known (S-4).
+    // A file an ever-shared or ever-released version (withdrawn finals too) holds keeps the
+    // facts the client reviewed against (size, frame rate and count, duration) when they are
+    // known (S-4).
     let frozen: bool = sqlx::query_scalar(
         "select exists (select 1 from app.version_items vi \
                         join app.versions v on v.id = vi.version_id \
-                        where vi.file_id = $1 and (v.ever_shared or v.released_at is not null))",
+                        where vi.file_id = $1 and (v.ever_shared or v.ever_released))",
     )
     .bind(file.as_uuid())
     .fetch_one(&mut *tx)

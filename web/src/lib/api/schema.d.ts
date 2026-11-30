@@ -343,6 +343,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/date-changes/{id}/record-decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/date-changes/{id}/withdraw": {
         parameters: {
             query?: never;
@@ -559,6 +575,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/date-changes/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/delay-flags": {
         parameters: {
             query?: never;
@@ -665,6 +697,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reprocess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -943,6 +991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/plan/record-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_confirmation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/plan/send": {
         parameters: {
             query?: never;
@@ -1167,6 +1231,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/watermark": {
         parameters: {
             query?: never;
@@ -1267,6 +1347,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Someone who acted on a client decision, as studio users read them: a client person by id and
+         *     name; a studio person by id and name with `people.view_artist_names`, otherwise only as
+         *     "Studio" with no id (gate S-5: an id would tell studio people apart all the same).
+         */
+        ActorRef: {
+            name: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
         AdminUserView: {
             /**
@@ -1285,12 +1375,21 @@ export interface components {
             invitation_delivery_failed: boolean;
             is_freelancer: boolean;
             last_active_at?: string | null;
+            /** @description After a change only: what it left behind (`no_client_confirmer` with the projects). */
+            notices?: components["schemas"]["PeopleNotice"][];
             /**
              * Format: uuid
              * @description The newest invitation that is neither accepted nor revoked.
              */
             pending_invitation_id?: string | null;
             phone?: string | null;
+            /**
+             * @description Client users only: the projects (by name) where they are the last one at the client
+             *     able to act on what waits (a sent plan, a pending date change). Deactivating them,
+             *     withdrawing their invitation or deleting them leaves those projects to the studio's
+             *     recording (Plan 3B D8): the screen warns first (gate C-1). Absent when none.
+             */
+            projects_left_without_decider?: string[];
             /**
              * Format: uuid
              * @description Studio users only.
@@ -1300,6 +1399,19 @@ export interface components {
             role_name?: string | null;
             side: string;
             status: string;
+        };
+        /** @description How and when the client agreed outside the portal. The note is shown to the client verbatim. */
+        AgreementBody: {
+            /**
+             * Format: date
+             * @description The day (IST) the client agreed: not after today, not more than a year before the
+             *     project was created (`agreed_too_long_ago`).
+             */
+            agreed_on: string;
+            /** @description 1-300 characters; the client reads it as written. */
+            note: string;
+            /** @description `call | meeting | email | whatsapp | other`. */
+            via: string;
         };
         ApplyBody: {
             /**
@@ -1417,6 +1529,11 @@ export interface components {
             /** Format: uuid */
             role_id: string;
         };
+        /**
+         * @description How the client agreed outside the portal.
+         * @enum {string}
+         */
+        Channel: "call" | "meeting" | "email" | "whatsapp" | "other";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
         CodeRequest: {
@@ -1561,9 +1678,9 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
-        DateChangeView: {
+        /** @description A request as client users see it: never who asked, decided or recorded. */
+        DateChangeClientView: {
             decided_at?: string | null;
-            decided_by?: null | components["schemas"]["PersonRef"];
             decision_note?: string | null;
             /**
              * Format: date
@@ -1580,6 +1697,54 @@ export interface components {
              */
             milestone_id?: string | null;
             milestone_name: string;
+            on_behalf?: null | components["schemas"]["OnBehalfClient"];
+            reason: string;
+            requested_at: string;
+            /** @description `pending`, `approved` or `declined`. */
+            status: string;
+            /**
+             * Format: date
+             * @description The date asked for (moves only).
+             */
+            to_date?: string | null;
+        };
+        /** @description A date change decided, as the client was told it. */
+        DateChangeFacts: {
+            change_kind: components["schemas"]["ChangeKind"];
+            /** Format: date */
+            from: string;
+            milestone_name: string;
+            /** @description The studio's reason for the change, as the client read it on the request (gate P-5). */
+            reason?: string | null;
+            /**
+             * Format: date
+             * @description Moves only.
+             */
+            to?: string | null;
+        };
+        /** @description Documentation-only: the studio or the client shape, by audience. */
+        DateChangeListDoc: components["schemas"]["DateChangeView"][] | components["schemas"]["DateChangeClientView"][];
+        /** @description A request as studio users see it. */
+        DateChangeView: {
+            decided_at?: string | null;
+            decided_by?: null | components["schemas"]["ActorRef"];
+            decision_note?: string | null;
+            /**
+             * Format: date
+             * @description The agreed date when the request was made.
+             */
+            from_date: string;
+            /** Format: uuid */
+            id: string;
+            /** @description `move`, `remove` or `make_internal`. */
+            kind: components["schemas"]["ChangeKind"];
+            /**
+             * Format: uuid
+             * @description Absent once the milestone is gone (an approved removal); the name stays.
+             */
+            milestone_id?: string | null;
+            milestone_name: string;
+            on_behalf?: null | components["schemas"]["OnBehalfStudio"];
             reason: string;
             requested_at: string;
             requested_by?: null | components["schemas"]["PersonRef"];
@@ -1623,6 +1788,8 @@ export interface components {
         };
         DeliveryClient: {
             finals: components["schemas"]["FinalVersionClient"][];
+            /** @description Withdrawn finals not released again, oldest withdrawal first. */
+            withdrawn: components["schemas"]["WithdrawnFinalClient"][];
         };
         /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
         DeliveryDoc: components["schemas"]["DeliveryStudio"] | components["schemas"]["DeliveryClient"];
@@ -1735,6 +1902,8 @@ export interface components {
             /** Format: int32 */
             client_number?: number | null;
             created_at: string;
+            /** @description Released at least once (stays true after a withdrawal: the version stays frozen). */
+            ever_released: boolean;
             /** Format: uuid */
             id: string;
             items: components["schemas"]["FinalFileStudio"][];
@@ -1744,6 +1913,18 @@ export interface components {
             /** Format: int32 */
             number: number;
             released_at?: string | null;
+            /** @description The reason the client reads for the withdrawal. */
+            withdraw_reason?: string | null;
+            /** @description When the release was withdrawn (absent unless withdrawn and not released again). */
+            withdrawn_at?: string | null;
+        };
+        /** @description A final released to the client, or withdrawn (with the reason the client reads). */
+        FinalsFacts: {
+            /** Format: int32 */
+            client_number: number;
+            label?: string | null;
+            /** @description Withdrawals only. */
+            reason?: string | null;
         };
         FpsView: {
             /** Format: int32 */
@@ -1753,6 +1934,53 @@ export interface components {
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
+        /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
+        HistoryActorClient: {
+            name: string;
+            /** @enum {string} */
+            side: "client";
+        } | {
+            /** @enum {string} */
+            side: "studio";
+        };
+        /** @description Documentation-only: the studio or the client shape, by audience. */
+        HistoryDoc: components["schemas"]["HistoryEntryStudio"][] | components["schemas"]["HistoryEntryClient"][];
+        /** @description One history entry as client users read it. */
+        HistoryEntryClient: {
+            at: string;
+            by: components["schemas"]["HistoryActorClient"];
+            facts: components["schemas"]["HistoryFactsClient"];
+            /**
+             * Format: date
+             * @description The IST day it happened: the day agreed, for a decision recorded on the client's behalf.
+             */
+            happened_on: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["HistoryKind"];
+            on_behalf?: null | components["schemas"]["OnBehalfClient"];
+        };
+        /** @description One history entry as studio users read it. */
+        HistoryEntryStudio: {
+            /** @description `client` or `studio`: whose action it was (a recorded decision is the studio's). */
+            actor_side: string;
+            at: string;
+            by?: null | components["schemas"]["ActorRef"];
+            facts: components["schemas"]["HistoryFactsClient"];
+            /** Format: date */
+            happened_on: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["HistoryKind"];
+            on_behalf?: null | components["schemas"]["OnBehalfStudio"];
+        };
+        /** @description The facts of one entry, by kind. Client-safe values only; the same for both audiences. */
+        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"];
+        /**
+         * @description What happened.
+         * @enum {string}
+         */
+        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn";
         HolidayView: {
             /** Format: date */
             date: string;
@@ -1998,6 +2226,26 @@ export interface components {
             body: string;
             posted_at: string;
         };
+        /**
+         * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
+         *     and the note; never who recorded it.
+         */
+        OnBehalfClient: {
+            /** Format: date */
+            agreed_on: string;
+            note: string;
+            via: components["schemas"]["Channel"];
+        };
+        /** @description The same record as studio users read it, with the recorder. */
+        OnBehalfStudio: {
+            /** Format: date */
+            agreed_on: string;
+            note: string;
+            recorded_at: string;
+            /** @description Named with `people.view_artist_names`, otherwise "Studio" (and no id). */
+            recorded_by: components["schemas"]["ActorRef"];
+            via: components["schemas"]["Channel"];
+        };
         OneItem: {
             /**
              * Format: uuid
@@ -2014,6 +2262,20 @@ export interface components {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
             parts: number[];
         };
+        /** @description The answer of a people change that has nothing else to say. */
+        PeopleChangeResult: {
+            notices: components["schemas"]["PeopleNotice"][];
+        };
+        /** @description Information a people change answers with, never a refusal (Plan 3B D8, gate C-1). */
+        PeopleNotice: {
+            /**
+             * @description `no_client_confirmer`: nobody at the client can act on what waits on these projects
+             *     any more; the studio records the client's decisions there.
+             */
+            code: string;
+            /** @description Project names. */
+            projects: string[];
+        };
         PersonRef: {
             name: string;
             /** Format: uuid */
@@ -2022,6 +2284,11 @@ export interface components {
         PlanClientView: {
             plan_status: components["schemas"]["PlanStatus"];
             snapshot?: null | components["schemas"]["PlanSnapshotClient"];
+        };
+        /** @description A plan version confirmed. */
+        PlanConfirmedFacts: {
+            /** Format: int32 */
+            version: number;
         };
         /** @description Documentation-only: the studio or the client shape, by audience. */
         PlanDoc: components["schemas"]["PlanStudioView"] | components["schemas"]["PlanClientView"];
@@ -2040,6 +2307,7 @@ export interface components {
         PlanSnapshotClient: {
             confirmed_at?: string | null;
             milestones: components["schemas"]["PlanMilestoneView"][];
+            on_behalf?: null | components["schemas"]["OnBehalfClient"];
             sent_at: string;
             status: string;
             /** Format: int32 */
@@ -2047,8 +2315,9 @@ export interface components {
         };
         PlanSnapshotStudio: {
             confirmed_at?: string | null;
-            confirmed_by?: null | components["schemas"]["PersonRef"];
+            confirmed_by?: null | components["schemas"]["ActorRef"];
             milestones: components["schemas"]["PlanMilestoneView"][];
+            on_behalf?: null | components["schemas"]["OnBehalfStudio"];
             sent_at: string;
             /** @description `sent` or `confirmed`. */
             status: string;
@@ -2100,7 +2369,8 @@ export interface components {
         ProjectPeopleStudio: {
             /**
              * @description Someone at the client can confirm the plan: an active member, or an invited one with an
-             *     unexpired invitation, whose role holds `plan.confirm`.
+             *     unexpired invitation, whose role holds `plan.confirm`. Information only (Plan 3B D8):
+             *     when false, the studio records the client's confirmation; nothing is refused.
              */
             has_confirmer: boolean;
             people: components["schemas"]["ProjectPersonStudio"][];
@@ -2123,6 +2393,12 @@ export interface components {
             invitation_expires_at?: string | null;
             /** Format: uuid */
             invitation_id?: string | null;
+            /**
+             * @description They are the last one at the client who can act on what waits here: the sent plan
+             *     (`plan.confirm`) or a pending date change (`date_change.decide`). Removing them, or
+             *     changing their role, is allowed (Plan 3B D8); the screen warns first (gate C-11).
+             */
+            last_decider: boolean;
             name: string;
             /** @description Only for callers with `people.view_client_contacts`. */
             phone?: string | null;
@@ -2160,6 +2436,12 @@ export interface components {
             archived: boolean;
             client_company_name: string;
             code: string;
+            /**
+             * Format: date
+             * @description The IST day the project was created. A recorded agreement may date from up to a year
+             *     before it (owner answer P-1).
+             */
+            created_on: string;
             /** Format: date */
             delivery_date?: string | null;
             feedback_send_mode: string;
@@ -2183,6 +2465,45 @@ export interface components {
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        RecordChangeBody: {
+            agreed: components["schemas"]["AgreementBody"];
+            kind?: null | components["schemas"]["ChangeKind"];
+            /** Format: uuid */
+            milestone_id: string;
+            reason: string;
+            /**
+             * Format: date
+             * @description Required for a move; must be absent otherwise.
+             */
+            to_date?: string | null;
+        };
+        RecordConfirmationBody: {
+            agreed: components["schemas"]["AgreementBody"];
+            /**
+             * @description Every client-facing milestone as the Lead saw it, in plan order: a different order,
+             *     date or (when given) name is `409 plan_changed`.
+             */
+            dates: components["schemas"]["SeenDateBody"][];
+            /**
+             * Format: int32
+             * @description The Sent version the Lead saw; absent when the plan is a Draft (recording from Draft
+             *     sends the plan too, so it also needs `plan.send`).
+             */
+            version?: number | null;
+        };
+        RecordConfirmationResult: {
+            /** @description How many milestones got an agreed date. */
+            locked: number;
+            /**
+             * Format: int32
+             * @description The confirmed version.
+             */
+            version: number;
+        };
+        RecordDecisionBody: {
+            agreed: components["schemas"]["AgreementBody"];
+            approve: boolean;
         };
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
@@ -2239,7 +2560,21 @@ export interface components {
         };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
+        /** @description A client-facing milestone as the Lead saw it when recording, in plan order. */
+        SeenDateBody: {
+            /** Format: date */
+            due_date: string;
+            /** Format: uuid */
+            milestone_id: string;
+            /** @description The name the Lead saw. When given, a different live name is `409 plan_changed`. */
+            name?: string | null;
+        };
         SendResult: {
+            /**
+             * @description Information for the lead, never blocking: `no_client_confirmer` when nobody at the
+             *     client can confirm in the portal (record their confirmation when they agree).
+             */
+            notices: string[];
             /** Format: int32 */
             version: number;
             warnings: components["schemas"]["DateWarning"][];
@@ -2471,6 +2806,9 @@ export interface components {
             label?: string | null;
             /** Format: uuid */
             milestone_id: string;
+            milestone_kind: components["schemas"]["MilestoneKind"];
+            /** @description The version's milestone as it is now (shown even before the plan was ever sent). */
+            milestone_name: string;
             released_at?: string | null;
             shared_at?: string | null;
         };
@@ -2529,6 +2867,18 @@ export interface components {
             lines: string[];
             /** @description The person being previewed, in a preview-as session. */
             previewing_as?: string | null;
+        };
+        WithdrawBody: {
+            /** @description Why the files are taken back (1–300 characters after trimming). The client reads it. */
+            reason: string;
+        };
+        /** @description A final the studio took back after releasing it (Plan 3B D11). The client reads the reason. */
+        WithdrawnFinalClient: {
+            /** Format: int32 */
+            client_number: number;
+            label?: string | null;
+            reason: string;
+            withdrawn_at: string;
         };
         /** @enum {string} */
         WorkStatus: "not_started" | "in_progress" | "done";
@@ -2685,11 +3035,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PeopleChangeResult"];
+                };
             };
             404: {
                 headers: {
@@ -2697,7 +3049,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description role_exceeds_actor, last_confirmer */
+            /** @description role_exceeds_actor */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3059,11 +3411,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PeopleChangeResult"];
+                };
             };
             404: {
                 headers: {
@@ -3071,7 +3425,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description has_signed_in, role_exceeds_actor, last_confirmer */
+            /** @description has_signed_in, role_exceeds_actor */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3321,6 +3675,54 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    record_decision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Date-change request id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordDecisionBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3814,7 +4216,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DateChangeView"][];
+                    "application/json": components["schemas"]["DateChangeListDoc"];
                 };
             };
             404: {
@@ -3848,6 +4250,56 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CreatedRequest"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    record_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordChangeBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedRequest"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {
@@ -4164,6 +4616,42 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description An entry's id: the page continues after it (older entries). */
+                before: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryDoc"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4937,13 +5425,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description last_confirmer */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
         };
     };
     change_role: {
@@ -4976,7 +5457,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description unknown_role, role_side_mismatch, last_confirmer */
+            /** @description unknown_role, role_side_mismatch */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5044,6 +5525,56 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    record_confirmation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordConfirmationBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordConfirmationResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5727,6 +6258,51 @@ export interface operations {
                 content?: never;
             };
             /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Final version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_final, not_released, withdraw_reason_required, withdraw_reason_too_long */
             422: {
                 headers: {
                     [name: string]: unknown;

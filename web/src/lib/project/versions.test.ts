@@ -7,6 +7,7 @@ import {
 	currentExrView,
 	fileStatus,
 	groupByMilestone,
+	hasOpenFinal,
 	latestShared,
 	shareBlockReason,
 	shareQuestion,
@@ -142,9 +143,20 @@ describe('client numbering and lists', () => {
 		]);
 		expect(list.map((v) => v.id)).toEqual(['a']);
 	});
-	it('preselects_the_current_exr_view (P-8)', () => {
-		expect(currentExrView(item('a').file)).toBe('standard');
-		expect(currentExrView({ ...item('a').file, exr_view: 'aces_sdr' } as ItemStudio['file'])).toBe('aces_sdr');
+	it('preselects_the_current_exr_view (P-8; ACES is the default, Plan 3B D14)', () => {
+		expect(currentExrView(item('a').file)).toBe('aces_sdr');
+		expect(currentExrView({ ...item('a').file, exr_view: null })).toBe('aces_sdr');
+		expect(currentExrView({ ...item('a').file, exr_view: 'aces_sdr' })).toBe('aces_sdr');
+		expect(currentExrView({ ...item('a').file, exr_view: 'standard' })).toBe('standard');
+	});
+	it('withdrawn_final_is_not_open (Plan 3B D11)', () => {
+		const released = { released_at: '2026-12-01T10:00:00Z', ever_released: true, withdrawn_at: null };
+		const withdrawn = { released_at: null, ever_released: true, withdrawn_at: '2026-12-04T10:00:00Z' };
+		const unreleased = { released_at: null, ever_released: false, withdrawn_at: null };
+		expect(hasOpenFinal([])).toBe(false);
+		expect(hasOpenFinal([released])).toBe(false);
+		expect(hasOpenFinal([released, withdrawn])).toBe(false);
+		expect(hasOpenFinal([withdrawn, unreleased])).toBe(true);
 	});
 });
 

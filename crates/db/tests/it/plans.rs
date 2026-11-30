@@ -244,13 +244,21 @@ async fn send_refuses_incomplete_plans(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn send_refuses_without_a_client_lead(pool: PgPool) {
+async fn send_without_a_client_confirmer_gives_a_notice(pool: PgPool) {
+    // Plan 3B D8: a project may run with no client login; the studio records confirmations.
     let w = world(pool).await;
     sqlx::query("delete from app.project_members where role_id is not null")
         .execute(&w.db.admin)
         .await
         .unwrap();
-    assert_eq!(send(&w).await, SendOutcome::Refused("no_client_lead"));
+    assert!(matches!(
+        send(&w).await,
+        SendOutcome::Sent {
+            version: 1,
+            no_confirmer: true,
+            ..
+        }
+    ));
     // A reviewer who cannot confirm does not count.
     let reviewer_role =
         w.s.role(Side::Client, "Reviewer", None, &[Cap::ProjectView])
@@ -259,8 +267,26 @@ async fn send_refuses_without_a_client_lead(pool: PgPool) {
     w.s.member(w.project, w.dev, Some(reviewer_role), MemberStatus::Active)
         .await
         .unwrap();
-    assert_eq!(send(&w).await, SendOutcome::Refused("no_client_lead"));
-    let _ = w.client_role;
+    assert!(matches!(
+        send(&w).await,
+        SendOutcome::Sent {
+            version: 1,
+            no_confirmer: true,
+            ..
+        }
+    ));
+    // Someone who can confirm clears the notice.
+    w.s.member(w.project, w.riya, Some(w.client_role), MemberStatus::Active)
+        .await
+        .unwrap();
+    assert!(matches!(
+        send(&w).await,
+        SendOutcome::Sent {
+            version: 1,
+            no_confirmer: false,
+            ..
+        }
+    ));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

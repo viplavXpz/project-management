@@ -1,0 +1,220 @@
+//! The client-safe project history (Plan 3B D10): append-only rows written in the same
+//! transaction as the event they describe (a plan confirmed, a date change decided, finals
+//! released or withdrawn). Clients read their projects' rows; studio users read them too.
+//! Nobody updates or deletes them (migration 0021).
+//!
+//! `facts` holds only client-safe values. For a client actor, [`append`] adds `actor_name` as
+//! it is at the time, so the history keeps the name even if the person later leaves.
+//! [`list`] returns every column the caller's row-level view allows; the API strips per
+//! audience (a client never gets `actor`, `on_behalf.recorded_by` or ids of studio people).
+
+use chrono::{DateTime, NaiveDate, Utc};
+use domain::ids::{HistoryEntryId, OnBehalfId, ProjectId, UserId};
+use domain::principal::Side;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::on_behalf::{OnBehalfRow, from_raw};
+
+/// What happened. Plan 4 adds the review kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryKind {
+    PlanConfirmed,
+    DateChangeApproved,
+    DateChangeDeclined,
+    FinalsReleased,
+    FinalsWithdrawn,
+}
+
+impl HistoryKind {
+    /// The text stored in the database and used in the API.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HistoryKind::PlanConfirmed => "plan_confirmed",
+            HistoryKind::DateChangeApproved => "date_change_approved",
+            HistoryKind::DateChangeDeclined => "date_change_declined",
+            HistoryKind::FinalsReleased => "finals_released",
+            HistoryKind::FinalsWithdrawn => "finals_withdrawn",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "plan_confirmed" => Some(HistoryKind::PlanConfirmed),
+            "date_change_approved" => Some(HistoryKind::DateChangeApproved),
+            "date_change_declined" => Some(HistoryKind::DateChangeDeclined),
+            "finals_released" => Some(HistoryKind::FinalsReleased),
+            "finals_withdrawn" => Some(HistoryKind::FinalsWithdrawn),
+            _ => None,
+        }
+    }
+}
+
+fn side_str(side: Side) -> &'static str {
+    match side {
+        Side::Studio => "studio",
+        Side::Client => "client",
+    }
+}
+
+fn parse_side(text: &str) -> Option<Side> {
+    match text {
+        "studio" => Some(Side::Studio),
+        "client" => Some(Side::Client),
+        _ => None,
+    }
+}
+
+/// A history event to append.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewHistory {
+    pub kind: HistoryKind,
+    pub actor_side: Side,
+    pub actor: UserId,
+    /// The record, when the studio recorded the decision on the client's behalf.
+    pub on_behalf: Option<OnBehalfId>,
+    /// The snapshot, request or version the event is about.
+    pub subject: Uuid,
+    /// The IST day it happened (`agreed_on` for a recorded decision).
+    pub happened_on: NaiveDate,
+    /// Client-safe values only (a JSON object).
+    pub facts: Value,
+}
+
+/// Append one event, in the caller's transaction. For a client actor `facts.actor_name` is set
+/// to their name as it is now. Row-level security admits studio events from the studio, and a
+/// client's own decision only inside the change window its decision path opens.
+pub async fn append(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    e: &NewHistory,
+    now: DateTime<Utc>,
+) -> Result<HistoryEntryId, sqlx::Error> {
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.project_history \
+         (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
+         select p.studio_id, p.id, $2, $3, $4, $5, $6, $7, $8, \
+                case when $5 = 'client' \
+                     then $9::jsonb || jsonb_build_object('actor_name', \
+                          (select u.display_name from app.users u where u.id = $6)) \
+                     else $9::jsonb end \
+         from app.projects p where p.id = $1 \
+         returning id",
+    )
+    .bind(project.as_uuid())
+    .bind(e.kind.as_str())
+    .bind(now)
+    .bind(e.happened_on)
+    .bind(side_str(e.actor_side))
+    .bind(e.actor.as_uuid())
+    .bind(e.on_behalf.map(|r| r.as_uuid()))
+    .bind(e.subject)
+    .bind(&e.facts)
+    .fetch_one(conn)
+    .await?;
+    Ok(HistoryEntryId(id))
+}
+
+/// One history row with its on-behalf record, if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryRow {
+    pub id: HistoryEntryId,
+    pub kind: HistoryKind,
+    pub at: DateTime<Utc>,
+    pub happened_on: NaiveDate,
+    pub actor_side: Side,
+    pub actor: Option<UserId>,
+    pub facts: Value,
+    pub on_behalf: Option<OnBehalfRow>,
+}
+
+/// The newest `limit` events of a project (newest day first, then newest instant), as far as
+/// the caller may see them. The API decides what each audience gets.
+pub async fn list(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    limit: i64,
+) -> Result<Vec<HistoryRow>, sqlx::Error> {
+    Ok(page(conn, project, limit, None).await?.unwrap_or_default())
+}
+
+/// One page of [`list`]: the newest `limit` events after the entry `before` in that order
+/// (gate C-8), or from the start without one. `None` when `before` is not an entry of this
+/// project the caller can see.
+pub async fn page(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    limit: i64,
+    before: Option<HistoryEntryId>,
+) -> Result<Option<Vec<HistoryRow>>, sqlx::Error> {
+    if let Some(cursor) = before {
+        let known: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.project_history where id = $1 and project_id = $2)",
+        )
+        .bind(cursor.as_uuid())
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if !known {
+            return Ok(None);
+        }
+    }
+    let rows = sqlx::query(
+        "select h.id, h.kind, h.at, h.happened_on, h.actor_side, h.actor_id, h.facts, \
+                r.id as r_id, r.subject_kind, r.subject_id, r.via, r.agreed_on, r.note, \
+                r.recorded_by, r.recorded_at \
+         from app.project_history h \
+         left join app.on_behalf_records r on r.id = h.on_behalf_id \
+         where h.project_id = $1 \
+           and ($3::uuid is null or (h.happened_on, h.at, h.id) < \
+                (select c.happened_on, c.at, c.id from app.project_history c where c.id = $3)) \
+         order by h.happened_on desc, h.at desc, h.id desc \
+         limit $2",
+    )
+    .bind(project.as_uuid())
+    .bind(limit)
+    .bind(before.map(|b| b.as_uuid()))
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            let kind: String = row.try_get("kind")?;
+            let side: String = row.try_get("actor_side")?;
+            let record_id: Option<Uuid> = row.try_get("r_id")?;
+            let on_behalf = match record_id {
+                Some(id) => Some(from_raw((
+                    id,
+                    row.try_get("subject_kind")?,
+                    row.try_get("subject_id")?,
+                    row.try_get("via")?,
+                    row.try_get("agreed_on")?,
+                    row.try_get("note")?,
+                    row.try_get("recorded_by")?,
+                    row.try_get("recorded_at")?,
+                ))?),
+                None => None,
+            };
+            Ok(HistoryRow {
+                id: HistoryEntryId(row.try_get("id")?),
+                kind: HistoryKind::parse(&kind).ok_or_else(|| decode("kind", &kind))?,
+                at: row.try_get("at")?,
+                happened_on: row.try_get("happened_on")?,
+                actor_side: parse_side(&side).ok_or_else(|| decode("actor_side", &side))?,
+                actor: row.try_get::<Option<Uuid>, _>("actor_id")?.map(UserId),
+                facts: row.try_get("facts")?,
+                on_behalf,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map(Some)
+}
+
+fn decode(column: &str, value: &str) -> sqlx::Error {
+    sqlx::Error::ColumnDecode {
+        index: column.to_string(),
+        source: format!("unknown value {value:?}").into(),
+    }
+}
