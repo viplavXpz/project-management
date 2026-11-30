@@ -594,6 +594,22 @@ impl ObjectStore for S3Store {
     }
 }
 
+/// The app origins the local dev bucket allows (CORS), set by `scripts/dev-storage.ps1`,
+/// `deploy/garage/init.sh` (through the `dev_bucket` example) and the conformance suite: the dev
+/// and browser-test web servers 5173–5176 and the production-build preview 4173, each at the
+/// browser-test port offsets 0, 200 and 400 (`E2E_PORT_OFFSET`, `web/tests/e2e/stack.ts`), so
+/// up to three checkouts can run their browser suites at once.
+pub fn dev_app_origins() -> Vec<String> {
+    [0_u16, 200, 400]
+        .iter()
+        .flat_map(|offset| {
+            [5173_u16, 5174, 5175, 5176, 4173]
+                .into_iter()
+                .map(move |port| format!("http://localhost:{}", port + offset))
+        })
+        .collect()
+}
+
 /// True when `url`'s host is a local development store (`localhost`, `127.0.0.1`, `[::1]`,
 /// `garage` or `host.docker.internal`). Only such endpoints may have their bucket settings
 /// rewritten by [`S3Store::ensure_bucket_dev`]; a production bucket (B2) never.
@@ -694,5 +710,20 @@ mod tests {
                     .into()
             )
         );
+    }
+
+    /// The bucket allows every web port the browser tests use at the documented
+    /// `E2E_PORT_OFFSET`s (web/tests/e2e/stack.ts), and nothing on another host.
+    #[test]
+    fn dev_app_origins_cover_every_documented_test_port() {
+        let origins = dev_app_origins();
+        for offset in [0, 200, 400] {
+            for port in [5173, 5174, 5175, 5176, 4173] {
+                let origin = format!("http://localhost:{}", port + offset);
+                assert!(origins.contains(&origin), "{origin} missing");
+            }
+        }
+        assert_eq!(origins.len(), 15);
+        assert!(origins.iter().all(|o| o.starts_with("http://localhost:")));
     }
 }

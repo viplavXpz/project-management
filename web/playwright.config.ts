@@ -11,6 +11,9 @@ import { apiPort, webPort } from './tests/e2e/stack';
 // one database). E2E_DB_PORT picks the Postgres (default the dev one on 5544; a
 // `scripts/test-db.ps1` container is faster). The Garage bucket CORS allows web ports 5173-5176
 // (`scripts/dev-storage.ps1`), so up to 4 workers can upload media.
+// E2E_PORT_OFFSET (default 0; tests/e2e/stack.ts) shifts every API and web port, so several
+// checkouts can run their suites at once: give each its own offset (0, 200 or 400, which the
+// Garage CORS allows) and its own E2E_DB_PORT.
 type ServerList = Extract<PlaywrightTestConfig['webServer'], unknown[]>;
 const WORKERS = Number(process.env.E2E_WORKERS ?? (process.env.E2E_WORKER ? 1 : 3));
 const DB_PORT = process.env.E2E_DB_PORT ?? '5544';

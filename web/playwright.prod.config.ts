@@ -1,5 +1,6 @@
 import { defineConfig, devices } from '@playwright/test';
 import base from './playwright.config';
+import { PROD_API, PROD_API_PORT, PROD_WEB, PROD_WEB_PORT } from './tests/e2e/stack';
 
 // Tests against the PRODUCTION build (`npm run build`, then `vite preview`, which runs the built
 // server with the same hooks and Content-Security-Policy as `node build` and adds the `/api`
@@ -7,12 +8,12 @@ import base from './playwright.config';
 // exercised exactly as deployed (the dev server sends no CSP).
 // Run: `npx playwright test -c playwright.prod.config.ts` (it builds first).
 //
-// Its own ports (web 4173, API 8081), so it never reuses a dev server or the default test API.
-// The API stores media in the local Garage container (`scripts/dev-storage.ps1`, bucket
-// xperienz-dev, whose CORS allows http://localhost:4173), and the web server gets that origin
-// as STORAGE_ORIGINS, as the deployed web container does (D22).
-const WEB = 'http://localhost:4173';
-const API = 'http://127.0.0.1:8081';
+// Its own ports (web 4173, API 8081, both + E2E_PORT_OFFSET), so it never reuses a dev server or
+// the default test API. The API stores media in the local Garage container
+// (`scripts/dev-storage.ps1`, bucket xperienz-dev, whose CORS allows http://localhost:4173), and
+// the web server gets that origin as STORAGE_ORIGINS, as the deployed web container does (D22).
+const WEB = PROD_WEB;
+const API = PROD_API;
 const STORAGE_ORIGIN = 'http://localhost:3900';
 const apiServer = Array.isArray(base.webServer) ? base.webServer[0] : base.webServer;
 
@@ -31,7 +32,7 @@ export default defineConfig({
 			env: {
 				...apiServer!.env,
 				APP_ORIGIN: WEB,
-				BIND_ADDR: '127.0.0.1:8081',
+				BIND_ADDR: `127.0.0.1:${PROD_API_PORT}`,
 				STORAGE_PROVIDER: 's3',
 				STORAGE_ENDPOINT: STORAGE_ORIGIN,
 				STORAGE_PUBLIC_ENDPOINT: STORAGE_ORIGIN,
@@ -45,7 +46,7 @@ export default defineConfig({
 			}
 		},
 		{
-			command: 'npm run build && npx vite preview --port 4173 --strictPort',
+			command: `npm run build && npx vite preview --port ${PROD_WEB_PORT} --strictPort`,
 			url: `${WEB}/sign-in`,
 			timeout: 300_000,
 			reuseExistingServer: false,
