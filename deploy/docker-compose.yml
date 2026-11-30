@@ -73,6 +73,11 @@ x-worker-env: &worker-env
   WORKER_DATABASE_URL: postgres://xp_worker:${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
   LOG_FORMAT: ${LOG_FORMAT:-json}
   RUST_LOG: ${RUST_LOG:-info}
+  # Scratch use by jobs (crates/worker/src/scratch.rs): at most SCRATCH_MAX_BYTES (0 = the whole
+  # disk), never the last SCRATCH_MIN_FREE_BYTES of the disk (for Postgres and its WAL if the
+  # scratch volume shares their disk).
+  SCRATCH_MAX_BYTES: ${SCRATCH_MAX_BYTES:-42949672960}
+  SCRATCH_MIN_FREE_BYTES: ${SCRATCH_MIN_FREE_BYTES:-4294967296}
 
 x-api-env: &api-env
   <<: *storage-env
@@ -202,6 +207,9 @@ services:
       # Origins added to the Content-Security-Policy for media, read at runtime (D22). Defaults
       # to the storage endpoint browsers are sent to; comma-separated if there are several.
       STORAGE_ORIGINS: ${STORAGE_ORIGINS:-${STORAGE_PUBLIC_ENDPOINT:?set STORAGE_PUBLIC_ENDPOINT in deploy/.env}}
+      # 1 only for a local stack on the dev Garage (http://localhost:3900, see
+      # docker-compose.local.yml): production refuses plain-http storage origins otherwise.
+      CSP_ALLOW_HTTP_STORAGE: ${CSP_ALLOW_HTTP_STORAGE:-0}
     healthcheck:
       test: ["CMD", "node", "healthcheck.mjs"]
       interval: 10s
@@ -212,6 +220,9 @@ services:
       api:
         condition: service_healthy
 
+  # Memory: all limits together are Postgres 1g + API 512m + web 512m + Caddy 256m + video 4g +
+  # general 3g = about 9.3 GB, so the host needs about 10 GB (lower the worker limits on a
+  # smaller one). The EXR/PSD pixel cap follows the general pool's memory (about 110 MP at 3g).
   # Heavy pool: one video at a time per container (ffmpeg proxies, sprites, posters).
   worker-video:
     <<: *worker
@@ -231,13 +242,16 @@ services:
     <<: *worker
     mem_limit: ${WORKER_GENERAL_MEM:-3g}
     memswap_limit: ${WORKER_GENERAL_MEM:-3g}
-    cpus: 2
+    # Must not exceed the host's CPU count. Two jobs at a time, so each tool gets
+    # WORKER_GENERAL_TOOL_THREADS threads (CPUs / 2).
+    cpus: ${WORKER_GENERAL_CPUS:-2}
     environment:
       <<: *worker-env
       WORKER_POOL: general
       WORKER_CONCURRENCY: "2"
       SCRATCH_DIR: /scratch/general
-      TOOL_THREADS: "1"
+      TOOL_THREADS: ${WORKER_GENERAL_TOOL_THREADS:-1}
+
 
   caddy:
     image: caddy:2.11

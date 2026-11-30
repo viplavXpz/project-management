@@ -36,7 +36,9 @@ services:
       timeout: 3s
       retries: 10
   # The media worker against the dev database on the host (scripts/dev-db.ps1, port 5544) and
-  # the Garage service above. Start with: docker compose -f deploy/docker-compose.dev.yml up worker-dev
+  # the Garage service above. `worker-dev` runs the general pool (stills, models, finals,
+  # briefs, maintenance); videos need `worker-dev-video` as well:
+  #   docker compose -f deploy/docker-compose.dev.yml --profile worker up -d worker-dev worker-dev-video
   worker-dev:
     build:
       context: ..
@@ -71,7 +73,34 @@ services:
     depends_on:
       garage:
         condition: service_healthy
+  # The video pool for dev (one ffmpeg job at a time), beside worker-dev.
+  worker-dev-video:
+    image: xp-test-worker
+    container_name: xp-test-worker-dev-video
+    profiles: ["worker"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *worker-dev-env
+      WORKER_POOL: video
+      SCRATCH_DIR: /scratch/dev-video
+      WORKER_ID: xp-test-worker-dev-video
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    volumes:
+      - worker-dev-scratch:/scratch
+    depends_on:
+      garage:
+        condition: service_healthy
+      worker-dev:
+        # worker-dev builds the image both use.
+        condition: service_started
   # Worker tests that need the media tools (Unix-only and pipeline tests), inside the same tool
+
   # image as production, with the source mounted and a cached target directory:
   #   docker compose -f deploy/docker-compose.dev.yml run --rm worker-test
   worker-test:

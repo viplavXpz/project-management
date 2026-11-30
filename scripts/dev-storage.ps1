@@ -54,6 +54,8 @@ $null = Invoke-Garage bucket allow --read --write --owner $bucket --key $keyId
 if ($garageExit -ne 0) { Write-Error "garage bucket allow failed"; exit 1 }
 
 # CORS and lifecycle go through the S3 API (Garage's CLI has no command for them).
+# STORAGE_CORS_ORIGINS (comma-separated, from the environment or .env) adds origins, e.g. the
+# https origin of a local stack on this Garage (deploy/docker-compose.local.yml).
 Push-Location $root
 try {
   & cargo run -q -p storage --example dev_bucket -- http://localhost:5173 http://localhost:4173

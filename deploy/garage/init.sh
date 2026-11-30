@@ -33,6 +33,8 @@ garage bucket info "$bucket" >/dev/null 2>&1 || garage bucket create "$bucket"
 garage bucket allow --read --write --owner "$bucket" --key "$key_id"
 
 # CORS and lifecycle go through the S3 API (Garage's CLI has no command for them).
+# STORAGE_CORS_ORIGINS (comma-separated, from the environment or .env) adds origins, e.g. the
+# https origin of a local stack on this Garage (deploy/docker-compose.local.yml).
 cd "$root"
 cargo run -q -p storage --example dev_bucket -- http://localhost:5173 http://localhost:4173
 echo "Garage is up on http://localhost:3900 (bucket $bucket, region garage)"

@@ -11,8 +11,9 @@ alias xp='docker compose -f deploy/docker-compose.yml --env-file deploy/.env'
 
 What is backed up: the whole `xperienz` database (schema, data, grants and row-level security
 policies) as one `pg_dump -Fc` file per night. Not in the dump: the Postgres roles (`xp_app`,
-`xp_migrator`, created once by `deploy/initdb-prod/01-roles.sh`) and `deploy/.env`; keep a copy of
-`deploy/.env` in the team password manager.
+`xp_migrator`, `xp_worker`, created once by `deploy/initdb-prod/01-roles.sh` or
+`deploy/roles/add-worker-role.sql`), `deploy/.env` (keep a copy in the team password manager)
+and the **media objects** in the storage bucket (section 7).
 
 ### One-time setup
 
@@ -66,12 +67,14 @@ deploy/backup/restore.sh deploy/backup/local/xperienz-20261201T021500Z.dump
 ```
 
 It asks you to type `RESTORE`, takes a safety dump of the current database (`backup.sh
---safety`: it deletes no other local dump), checks the chosen dump once more, stops `api` and
-`web`, recreates the `xperienz` database from the dump and starts them again (the `migrate`
-step re-runs and applies any migrations newer than the dump). If anything fails after `api` and
-`web` were stopped, they are started again anyway and the script says where the safety dump is
-(the newest file in `deploy/backup/local/`): restore that one to get back to where you were. Everyone stays signed in only if
-their session existed at the time of the dump.
+--safety`: it deletes no other local dump), checks the chosen dump once more, stops `api`, `web`
+and both media workers (a stop releases the workers' leases), recreates the `xperienz` database
+from the dump (`drop database ... with (force)`, so a forgotten `psql` session cannot block it)
+and starts them all again (the `migrate` step re-runs and applies any migrations newer than the
+dump). If anything fails after they were stopped, they are started again anyway and the script
+says where the safety dump is (the newest file in `deploy/backup/local/`): restore that one to
+get back to where you were. Everyone stays signed in only if their session existed at the time
+of the dump. Media objects are not restored: see "Restore and media" in section 7.
 
 If the server itself is gone: provision a new one, check out the same release, restore
 `deploy/.env` from the password manager, `xp up -d postgres` (first start creates the roles from
@@ -109,6 +112,8 @@ Generate every value with `openssl rand -hex 32`.
 | `GOOGLE_CLIENT_SECRET` | create a new secret in Google Cloud console, update `deploy/.env`, `xp up -d api`, then delete the old secret there |
 | `WHATSAPP_TOKEN`, SES keys | issue a new one at Meta / AWS IAM, update `deploy/.env`, `xp up -d api`, revoke the old one |
 | `BACKUP_S3_*` key | create a new B2 application key, update `deploy/.env`, run `backup.sh` once, delete the old key |
+| `WORKER_DB_PASSWORD` (xp_worker) | put the new value in `deploy/.env`, `xp up -d postgres` (the container reads it), then `xp exec -T postgres sh -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v worker_pw="$WORKER_DB_PASSWORD" -f -' < deploy/roles/add-worker-role.sql` (it sets the password of an existing role), `xp up -d worker-video worker-general` |
+| `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` (media bucket) | create a second B2 application key for the media bucket (same capabilities: read, write, delete, list, multipart), update `deploy/.env`, `xp up -d api worker-video worker-general`, check an upload and a playback, then delete the old key in B2. Signed URLs already handed out stop working when the old key is deleted (they last at most an hour) |
 
 The `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` and `MIGRATOR_DB_PASSWORD` values in `deploy/.env` are
 read by Postgres only on the very first start (when the data directory is created); afterwards
@@ -127,3 +132,89 @@ the schema before it and after it (a restore, or a rollback to the previous imag
 Never edit an applied migration (the `migrate` step refuses a changed checksum); add a new one.
 A long-running migration (index on a big table) uses `create index concurrently` in its own
 migration file with `-- no-transaction` at the top.
+
+## 6. Plan 3 upgrade (media: uploads, workers, storage)
+
+The first release with media adds the storage bucket, two worker containers and a database
+role. On a server that ran an earlier release, do these steps **in this order**; the plain
+`xp up -d --build` of section 3 fails otherwise (compose stops on the missing `STORAGE_*` and
+`WORKER_DB_PASSWORD` values, and migration 0016 stops when the role `xp_worker` is missing:
+the role is created by `01-roles.sh` only when the data directory is first initialised).
+
+1. **Backup** first: `deploy/backup/backup.sh --local-only`.
+2. **Bucket** (Backblaze B2, production): a private bucket for media (not the backup bucket),
+   an application key restricted to it, and its CORS rules for the app origin:
+   ```sh
+   cargo run -q -p storage --example b2-cors -- https://<APP_HOST> > /tmp/cors.json
+   b2 bucket update --cors-rules "$(cat /tmp/cors.json)" <media bucket> allPrivate
+   ```
+   (or paste the same JSON in the B2 web UI, Bucket Settings, CORS Rules, custom rules).
+   Then decide the bucket's file-retention setting (section 7, **decide**).
+3. **deploy/.env**: add `STORAGE_ENDPOINT`, `STORAGE_PUBLIC_ENDPOINT`, `STORAGE_REGION`,
+   `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` (see
+   `deploy/.env.example`) and `WORKER_DB_PASSWORD` (`openssl rand -hex 32`). Optional:
+   `XP_SCRATCH_HOST_PATH` (a separate disk for scratch, owned by uid 10001),
+   `WORKER_*_MEM`/`WORKER_*_CPUS`, `SCRATCH_MAX_BYTES`/`SCRATCH_MIN_FREE_BYTES`.
+   Check without printing any value: `xp config -q && echo ok`.
+4. **The role** on the existing cluster, before `migrate` runs (the postgres container reads
+   `WORKER_DB_PASSWORD` from `deploy/.env` when it is recreated, so the password never appears
+   on a command line):
+   ```sh
+   xp up -d postgres
+   xp exec -T postgres sh -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+       -v worker_pw="$WORKER_DB_PASSWORD" -f -' < deploy/roles/add-worker-role.sql
+   ```
+   It creates `xp_worker` (or sets its password when it exists) and lets `xp_migrator` grant to
+   it. It refuses to run without a password: there is no silent fallback to the dev password.
+5. **Migrations order:** on a database that already ran 0018 (the review-fixes release), the
+   media migrations 0016 and 0017 are applied after it; that is expected and safe (they do
+   not depend on 0018). Then 0019 and 0020 follow.
+6. **Build and start**: `git pull --ff-only && xp build && xp up -d`. Then `xp ps`: `migrate`
+   exited 0, `api`, `web`, `worker-video` and `worker-general` are `healthy` (the workers'
+   health check needs the database and a claim loop that makes progress).
+7. **Check**: upload a short video and a still on a test project; within a minute both show
+   as ready with a preview (`xp logs --since 5m worker-video worker-general` shows the jobs).
+
+**A local stack on the dev Garage instead of B2** (demos, rehearsing this upgrade on a
+workstation): `deploy/docker-compose.local.yml` explains the three settings it needs (the
+endpoint pair `http://host.docker.internal:3900` for containers and `http://localhost:3900`
+for browsers, the CSP's http allowance, and Garage's CORS for `https://<APP_HOST>`, set with
+`STORAGE_CORS_ORIGINS=https://<APP_HOST>` when running `deploy/garage/init.sh` or
+`scripts/dev-storage.ps1`). `APP_HOST` must then be a `*.localhost` name: the API refuses a
+plain-http storage endpoint for any other https origin. The dev key's values are in the repo's
+`.env.example`.
+
+## 7. Media storage and backups
+
+Media (originals, renditions, final masters, briefs) lives only in the storage bucket; the
+nightly database dump does not contain it, and nothing copies the bucket elsewhere.
+
+**Decide (owner's call, not yet decided):** how long deleted media can be recovered. Given
+the backup bucket's lifecycle of section 1 ("keep only the last version": hidden, i.e. deleted
+or overwritten, versions are removed after one day), one mistaken deletion by the app, a bad
+release or a stolen key would destroy masters for good within a day. Recommendation for the
+media bucket, pick one:
+- **Keep hidden versions at least 30 days** on the media bucket (B2 lifecycle: "Keep prior
+  versions for this number of days: 30"). Costs storage for 30 days of deleted and replaced
+  files; protects against mistakes found within a month. The app itself deletes the objects of
+  deleted files only 30 days after the deletion, so the two windows add up.
+- **Or B2 Object Lock** for final masters (governance mode, e.g. 90 days): masters then cannot
+  be deleted even with the app's key. Object keys carry no user text and no `finals/` prefix
+  today (D4: `s/{studio}/p/{project}/f/{file}/original`), so a lock limited to masters needs a
+  code change (a separate prefix or bucket for finals, or the API setting a retention on
+  master uploads); a bucket-wide default retention locks every original and rendition. Costs
+  storage for the lock period; removing a locked file early needs a key with the bypass
+  capability. Object Lock must be enabled when the bucket is created.
+Until this is decided, leave the media bucket on B2's default ("keep all versions"), not on
+the backup bucket's one-day rule.
+
+**Restore and media.** Restoring an older dump does not change the bucket, so:
+- Files uploaded after the dump have objects but no rows: nothing references them and nothing
+  collects them (they cost storage only). Remove them with B2's lifecycle or leave them.
+- Files whose objects the app deleted after the dump (soft-deleted more than 30 days before,
+  or superseded renditions of unshared files after 2 hours) have rows but no objects: their
+  previews fail. With hidden versions kept (above), un-hide those versions in B2 (the B2 UI
+  "Show hidden files", or `b2 file unhide`); otherwise re-upload or re-process the file (a
+  re-process rebuilds renditions from the original, which must still exist).
+- Jobs in the dump that were running at dump time are reaped and re-run after the restore.
+

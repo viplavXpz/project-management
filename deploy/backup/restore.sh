@@ -5,9 +5,10 @@
 #   deploy/backup/restore.sh --from-bucket xperienz-20261201T021500Z.dump
 #   deploy/backup/restore.sh --list-bucket
 #
-# Stops api and web (nothing may write during the restore), replaces the whole `xperienz`
-# database with the dump's contents, then starts them again. The roles (xp_app, xp_migrator)
-# are not part of the dump: they exist from the first initialisation of the data directory.
+# Stops api, web and the media workers (nothing may write during the restore), replaces the
+# whole `xperienz` database with the dump's contents, then starts them again. The roles
+# (xp_app, xp_migrator, xp_worker) are not part of the dump: they exist from the first
+# initialisation of the data directory (or deploy/roles/add-worker-role.sql).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -15,6 +16,8 @@ deploy="$(dirname "$here")"
 env_file="$deploy/.env"
 compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 rclone_image="rclone/rclone:1.71"
+# Everything that writes to the database: stopped before the restore, started after it.
+writers=(web api worker-video worker-general)
 
 setting() {
 	local v
@@ -64,13 +67,13 @@ read -r -p "Type RESTORE to continue: " answer
 # usual "keep the three newest" pruning could otherwise delete the very dump being restored.
 "$here/backup.sh" --safety
 
-# From here on api and web are stopped: whatever happens, start them again on the way out (on
+# From here on the writers are stopped: whatever happens, start them again on the way out (on
 # a failed restore they come back on whatever database there is, and say so in their logs).
 stopped=false
 restart() {
 	local status=$?
 	if $stopped; then
-		"${compose[@]}" up -d api web || true
+		"${compose[@]}" up -d "${writers[@]}" || true
 	fi
 	if [[ $status -ne 0 ]]; then
 		echo "restore FAILED (exit $status). The safety dump taken just now is the newest file in $here/local/." >&2
@@ -84,10 +87,13 @@ trap restart EXIT
 "${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$dump"
 
 stopped=true
-"${compose[@]}" stop web api
+# The workers finish nothing mid-restore: a stop releases their leases (the jobs are queued
+# again in the restored database only if the dump has them).
+"${compose[@]}" stop "${writers[@]}"
+# `with (force)` ends any session still connected (a psql left open, a reconnecting client)
+# instead of failing with "database is being accessed by other users".
 "${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-select pg_terminate_backend(pid) from pg_stat_activity where datname = 'xperienz' and pid <> pg_backend_pid();
-drop database xperienz;
+drop database xperienz with (force);
 create database xperienz owner xp_migrator;
 SQL
 # --no-owner: every object ends up owned by xp_migrator (the connecting role), as migrations
@@ -95,5 +101,7 @@ SQL
 "${compose[@]}" exec -T postgres pg_restore -U postgres -d xperienz --exit-on-error \
 	--no-owner --role=xp_migrator <"$dump"
 stopped=false
-"${compose[@]}" up -d api web
-echo "restored $(basename "$dump"); api and web restarted"
+"${compose[@]}" up -d "${writers[@]}"
+echo "restored $(basename "$dump"); api, web and the workers restarted"
+echo "Media objects are not part of the dump: see README.md, \"Restore and media\"."
+
