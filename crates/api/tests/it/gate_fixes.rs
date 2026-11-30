@@ -693,7 +693,7 @@ async fn an_invitation_into_a_stronger_role_cannot_be_resent_or_withdrawn(pool: 
         )
         .await
         .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
 }
 
@@ -763,8 +763,14 @@ async fn the_last_invited_confirmer_can_be_withdrawn_and_deleted_while_a_plan_wa
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    // Plan 3B D8: no gate assumes a client login; the studio records the confirmation.
-    let (status, _) = call(
+    // Plan 3B D8: no gate assumes a client login; the studio records the confirmation. The
+    // answer names the project now left to the studio (gate C-1).
+    let name: String = sqlx::query_scalar("select name from app.projects where id = $1")
+        .bind(w.p1.as_uuid())
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    let (status, body) = call(
         h,
         Method::DELETE,
         &format!("/api/admin/invitations/{inv}"),
@@ -772,8 +778,13 @@ async fn the_last_invited_confirmer_can_be_withdrawn_and_deleted_while_a_plan_wa
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = call(
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({ "notices": [{ "code": "no_client_confirmer", "projects": [name] }] })
+    );
+    // With the invitation withdrawn, deleting Nia leaves nothing more behind.
+    let (status, body) = call(
         h,
         Method::DELETE,
         &format!("/api/admin/users/{nia}"),
@@ -781,7 +792,8 @@ async fn the_last_invited_confirmer_can_be_withdrawn_and_deleted_while_a_plan_wa
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({ "notices": [] }));
     assert_eq!(scalar_i64(h, "select count(*) from app.invitations where revoked_at is null and user_id is not null and project_id is not null").await, 0);
     assert_eq!(
         scalar_i64(

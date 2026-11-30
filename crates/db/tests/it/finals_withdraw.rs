@@ -615,3 +615,125 @@ async fn invitee_with_last_confirm_right_can_be_deleted(pool: PgPool) {
         .unwrap();
     assert_eq!(users, 0);
 }
+
+/// Wait until another connection of this test database waits on a lock.
+async fn wait_for_lock_waiter(w: &World) {
+    for _ in 0..500 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("nobody waited on the lock");
+}
+
+/// Gate C-7: a withdrawal and a re-release of the same final really race. One holds the lock
+/// in an open transaction while the other waits on it, and the waiter then acts on what the
+/// first left: committed, or rolled back.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn withdraw_and_release_race_through_the_lock(pool: PgPool) {
+    let w = world(pool).await;
+    let (fin, _, _) = released_final(&w).await;
+    let app = w.db.app_pool(4).await.unwrap();
+    let (p1, lead) = (w.p1, w.lead);
+    let spawn_release = |app: sqlx::PgPool| {
+        tokio::spawn(async move {
+            with_user(&app, lead, async |c| {
+                versions::release(c, p1, fin, lead, again()).await
+            })
+            .await
+            .unwrap()
+        })
+    };
+    let spawn_withdraw = |app: sqlx::PgPool| {
+        tokio::spawn(async move {
+            with_user(&app, lead, async |c| {
+                versions::withdraw(c, p1, fin, "second thoughts", lead, again()).await
+            })
+            .await
+            .unwrap()
+        })
+    };
+
+    // 1. A withdrawal holds the lock; the re-release waits, then releases the withdrawn final.
+    let mut tx = app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, lead).await.unwrap();
+    assert_eq!(
+        versions::withdraw(&mut tx, p1, fin, REASON, lead, later())
+            .await
+            .unwrap(),
+        Outcome::Done(())
+    );
+    let waiter = spawn_release(app.clone());
+    wait_for_lock_waiter(&w).await;
+    assert!(!waiter.is_finished());
+    tx.commit().await.unwrap();
+    assert_eq!(waiter.await.unwrap(), Outcome::Done(()));
+
+    // 2. A withdrawal holds the lock and is rolled back: the waiting release finds the final
+    //    still released.
+    let mut tx = app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, lead).await.unwrap();
+    assert_eq!(
+        versions::withdraw(&mut tx, p1, fin, REASON, lead, later())
+            .await
+            .unwrap(),
+        Outcome::Done(())
+    );
+    let waiter = spawn_release(app.clone());
+    wait_for_lock_waiter(&w).await;
+    tx.rollback().await.unwrap();
+    assert_eq!(waiter.await.unwrap(), Outcome::Refused("already_released"));
+
+    // 3. After a committed withdrawal, a re-release holds the lock; the waiting withdrawal
+    //    then withdraws the final it released.
+    assert_eq!(withdraw(&w, fin, REASON).await, Outcome::Done(()));
+    let mut tx = app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, lead).await.unwrap();
+    assert_eq!(
+        versions::release(&mut tx, p1, fin, lead, again())
+            .await
+            .unwrap(),
+        Outcome::Done(())
+    );
+    let waiter = spawn_withdraw(app.clone());
+    wait_for_lock_waiter(&w).await;
+    tx.commit().await.unwrap();
+    assert_eq!(waiter.await.unwrap(), Outcome::Done(()));
+
+    // The history and the audit tell exactly the committed moves (the test's clock values are
+    // not in order, so count them): the first release, then three withdrawals and two
+    // re-releases; the rolled-back withdrawal left nothing.
+    let kinds: Vec<HistoryKind> = history_kinds(&w).await.into_iter().map(|k| k.0).collect();
+    let count = |k: HistoryKind| kinds.iter().filter(|x| **x == k).count();
+    assert_eq!(
+        (
+            count(HistoryKind::FinalsReleased),
+            count(HistoryKind::FinalsWithdrawn)
+        ),
+        (3, 3),
+        "{kinds:?}"
+    );
+    let row: (Option<DateTime<Utc>>, Option<String>) =
+        sqlx::query_as("select released_at, withdraw_reason from app.versions where id = $1")
+            .bind(fin.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(row, (None, Some("second thoughts".to_string())));
+    let audit = audit_actions(&w, fin.as_uuid()).await;
+    assert_eq!(
+        audit
+            .iter()
+            .filter(|(a, _)| a == "version.withdrawn")
+            .count(),
+        3
+    );
+}

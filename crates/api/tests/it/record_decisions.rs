@@ -466,11 +466,12 @@ async fn record_needs_the_capability(pool: PgPool) {
         0
     );
 
-    // A custom studio role holding the capability records.
+    // A custom studio role holding the capability records (from Draft it sends too, so it
+    // also needs plan.send: gate C-2).
     let (_, with) = custom_staff(
         &w,
         "Producer",
-        &[Cap::ProjectView, Cap::ClientDecisionRecord],
+        &[Cap::ProjectView, Cap::ClientDecisionRecord, Cap::PlanSend],
     )
     .await;
     let (status, done) = record_confirmation(&w, w.p1, &with, body).await;
@@ -579,7 +580,7 @@ async fn agreement_is_validated(pool: PgPool) {
             body("call", "2026-11-30", "agreed\tthen"),
             "agreement_bad_characters",
         ),
-        (body("call", "2026-10-31", "ok"), "agreed_before_project"),
+        (body("call", "2025-10-31", "ok"), "agreed_too_long_ago"),
         (body("call", "2026-12-02", "ok"), "agreed_in_future"),
     ] {
         assert_eq!(

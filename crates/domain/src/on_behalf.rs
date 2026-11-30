@@ -2,7 +2,7 @@
 //! an agreement (how and when the client agreed, with a note the client reads verbatim) and a
 //! `Decider` that says whether the client decided in the portal or the studio recorded it.
 
-use chrono::NaiveDate;
+use chrono::{Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::can::can;
@@ -51,7 +51,19 @@ pub struct AgreementInput {
     pub note: String,
 }
 
-/// A validated agreement: a known channel, a day inside the project's life, a trimmed note.
+/// How long before the project was created an agreement may date from (owner answer P-1:
+/// projects carried over from before the portal were agreed earlier).
+pub const AGREED_BEFORE_PROJECT_MONTHS: u32 = 12;
+
+/// The earliest day an agreement may carry: a year before the project was created (IST).
+pub fn earliest_agreed_on(project_created_ist: NaiveDate) -> NaiveDate {
+    project_created_ist
+        .checked_sub_months(Months::new(AGREED_BEFORE_PROJECT_MONTHS))
+        .unwrap_or(NaiveDate::MIN)
+}
+
+/// A validated agreement: a known channel, a day not in the future and not more than a year
+/// before the project, a trimmed note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agreement {
     pub via: Channel,
@@ -61,7 +73,8 @@ pub struct Agreement {
 
 /// Check an agreement against D3: a known channel; a note of 1–300 characters after trimming
 /// with no control characters except newline (the client reads it verbatim); a day (IST) not
-/// after today and not before the project was created.
+/// after today (`agreed_in_future`) and not more than a year before the project was created
+/// (`agreed_too_long_ago`, owner answer P-1; it applies to every record path).
 pub fn validate_agreement(
     a: &AgreementInput,
     today_ist: NaiveDate,
@@ -81,8 +94,8 @@ pub fn validate_agreement(
     if a.agreed_on > today_ist {
         return Err("agreed_in_future");
     }
-    if a.agreed_on < project_created_ist {
-        return Err("agreed_before_project");
+    if a.agreed_on < earliest_agreed_on(project_created_ist) {
+        return Err("agreed_too_long_ago");
     }
     Ok(Agreement {
         via,
@@ -242,10 +255,26 @@ mod tests {
             check(&input("call", created, "ok")).unwrap().agreed_on,
             created
         );
+        // Up to a year before the project was created (P-1), never earlier.
+        let earliest = d(CREATED.0 - 1, CREATED.1, CREATED.2);
+        assert_eq!(earliest_agreed_on(created), earliest);
         assert_eq!(
-            check(&input("call", created.pred_opt().unwrap(), "ok")),
-            Err("agreed_before_project")
+            check(&input("call", created.pred_opt().unwrap(), "ok"))
+                .unwrap()
+                .agreed_on,
+            created.pred_opt().unwrap()
         );
+        assert_eq!(
+            check(&input("call", earliest, "ok")).unwrap().agreed_on,
+            earliest
+        );
+        assert_eq!(
+            check(&input("call", earliest.pred_opt().unwrap(), "ok")),
+            Err("agreed_too_long_ago")
+        );
+        // A leap day a year on: the earliest day is the 28th.
+        assert_eq!(earliest_agreed_on(d(2029, 2, 28)), d(2028, 2, 28));
+        assert_eq!(earliest_agreed_on(d(2028, 2, 29)), d(2027, 2, 28));
 
         assert_eq!(
             check(&input("email", today, "  Agreed by email with Priya.  ")),

@@ -138,6 +138,30 @@ pub async fn list(
     project: ProjectId,
     limit: i64,
 ) -> Result<Vec<HistoryRow>, sqlx::Error> {
+    Ok(page(conn, project, limit, None).await?.unwrap_or_default())
+}
+
+/// One page of [`list`]: the newest `limit` events after the entry `before` in that order
+/// (gate C-8), or from the start without one. `None` when `before` is not an entry of this
+/// project the caller can see.
+pub async fn page(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    limit: i64,
+    before: Option<HistoryEntryId>,
+) -> Result<Option<Vec<HistoryRow>>, sqlx::Error> {
+    if let Some(cursor) = before {
+        let known: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.project_history where id = $1 and project_id = $2)",
+        )
+        .bind(cursor.as_uuid())
+        .bind(project.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+        if !known {
+            return Ok(None);
+        }
+    }
     let rows = sqlx::query(
         "select h.id, h.kind, h.at, h.happened_on, h.actor_side, h.actor_id, h.facts, \
                 r.id as r_id, r.subject_kind, r.subject_id, r.via, r.agreed_on, r.note, \
@@ -145,11 +169,14 @@ pub async fn list(
          from app.project_history h \
          left join app.on_behalf_records r on r.id = h.on_behalf_id \
          where h.project_id = $1 \
+           and ($3::uuid is null or (h.happened_on, h.at, h.id) < \
+                (select c.happened_on, c.at, c.id from app.project_history c where c.id = $3)) \
          order by h.happened_on desc, h.at desc, h.id desc \
          limit $2",
     )
     .bind(project.as_uuid())
     .bind(limit)
+    .bind(before.map(|b| b.as_uuid()))
     .fetch_all(conn)
     .await?;
     rows.into_iter()
@@ -181,7 +208,8 @@ pub async fn list(
                 on_behalf,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map(Some)
 }
 
 fn decode(column: &str, value: &str) -> sqlx::Error {

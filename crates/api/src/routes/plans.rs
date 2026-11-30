@@ -14,10 +14,12 @@
 //! - `POST /api/projects/{id}/plan/confirm {version}` (`plan.confirm`): `200 {locked}`;
 //!   `409 plan_changed | already_confirmed | not_sent`. Confirming locks the agreed dates.
 //! - `POST /api/projects/{id}/plan/record-confirmation {version?, dates, agreed}`
-//!   (`client_decision.record`): the client's confirmation, recorded on their behalf (D6).
-//!   `version` is the Sent version the Lead saw (absent for a Draft); `dates` are the
-//!   client-facing dates the Lead saw. `200 {version, locked}`; `409 plan_changed |
-//!   already_confirmed`; `422` the send rules (from Draft) and the agreement codes.
+//!   (`client_decision.record`, and `plan.send` too from Draft: gate C-2): the client's
+//!   confirmation, recorded on their behalf (D6). `version` is the Sent version the Lead saw
+//!   (absent for a Draft); `dates` are the client-facing milestones the Lead saw, in plan
+//!   order, with their names (gate C-6). `200 {version, locked}`; `409 plan_changed |
+//!   already_confirmed | already_recorded`; `422` the send rules (from Draft) and the
+//!   agreement codes.
 
 use axum::{
     Json, Router,
@@ -40,8 +42,9 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::history::{AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement},
-    routes::milestones::PersonRef,
+    routes::history::{
+        ActorRef, AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement,
+    },
     scope::{instant, load_in_project, parse_project_id, require_in},
 };
 
@@ -175,7 +178,7 @@ pub struct PlanSnapshotStudio {
     /// Who confirmed: the client person, or for a recorded confirmation the studio recorder
     /// (named with `people.view_artist_names`, otherwise "Studio").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirmed_by: Option<PersonRef>,
+    pub confirmed_by: Option<ActorRef>,
     /// Set when the studio recorded the confirmation on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
@@ -276,10 +279,7 @@ async fn read(
                     });
                     let confirmed_by = match (&on_behalf, name) {
                         (Some(r), _) => Some(r.recorded_by.clone()),
-                        (None, Some((user, name))) => Some(PersonRef {
-                            user_id: user.as_uuid(),
-                            name,
-                        }),
+                        (None, Some((user, name))) => Some(ActorRef::named(user, name)),
                         (None, None) => None,
                     };
                     PlanSnapshotStudio {
@@ -368,19 +368,24 @@ async fn confirm(
     Ok(Json(ConfirmResult { locked }))
 }
 
-/// A client-facing date as the Lead saw it when recording.
+/// A client-facing milestone as the Lead saw it when recording, in plan order.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SeenDateBody {
     pub milestone_id: Uuid,
     pub due_date: NaiveDate,
+    /// The name the Lead saw. When given, a different live name is `409 plan_changed`.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct RecordConfirmationBody {
-    /// The Sent version the Lead saw; absent when the plan is a Draft.
+    /// The Sent version the Lead saw; absent when the plan is a Draft (recording from Draft
+    /// sends the plan too, so it also needs `plan.send`).
     #[serde(default)]
     pub version: Option<i32>,
-    /// Every client-facing milestone's date as the Lead saw it.
+    /// Every client-facing milestone as the Lead saw it, in plan order: a different order,
+    /// date or (when given) name is `409 plan_changed`.
     pub dates: Vec<SeenDateBody>,
     pub agreed: AgreementBody,
 }
@@ -412,12 +417,18 @@ async fn record_confirmation(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    // Gate C-2: recording from Draft sends the plan as well, so it needs `plan.send` (D7's
+    // rule for the one-step change, applied to plans).
+    if body.version.is_none() {
+        require_in(&p, Cap::PlanSend, project)?;
+    }
     let seen: Vec<SeenDate> = body
         .dates
         .iter()
         .map(|d| SeenDate {
             milestone: MilestoneId(d.milestone_id),
             due: d.due_date,
+            name: d.name.clone(),
         })
         .collect();
     let now = state.clock.now();

@@ -581,13 +581,16 @@ pub fn can_withdraw(v: &VersionFacts) -> Result<(), &'static str> {
 /// The most characters a withdrawal reason may have, after trimming.
 pub const MAX_WITHDRAW_REASON: usize = 300;
 
-/// The reason the client reads for a withdrawal: 1–300 characters after trimming.
+/// The reason the client reads for a withdrawal: 1–300 characters after trimming, with no
+/// control characters except newline (like the agreement note, gate C-9).
 pub fn validate_withdraw_reason(raw: &str) -> Result<String, &'static str> {
     let reason = raw.trim();
     if reason.is_empty() {
         Err("withdraw_reason_required")
     } else if reason.chars().count() > MAX_WITHDRAW_REASON {
         Err("withdraw_reason_too_long")
+    } else if reason.chars().any(|c| c.is_control() && c != '\n') {
+        Err("withdraw_bad_characters")
     } else {
         Ok(reason.to_string())
     }
@@ -1521,6 +1524,23 @@ mod tests {
         assert_eq!(
             validate_withdraw_reason(&format!("{max}x")),
             Err("withdraw_reason_too_long")
+        );
+        // Gate C-9: no control characters except newline (the client reads it verbatim).
+        for bad in [
+            "Wrong\tgrade",
+            "Wrong\u{0}grade",
+            "Wrong\u{1b}[31mgrade",
+            "Wrong\rgrade",
+        ] {
+            assert_eq!(
+                validate_withdraw_reason(bad),
+                Err("withdraw_bad_characters"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            validate_withdraw_reason("Wrong grade.\nA new master follows."),
+            Ok("Wrong grade.\nA new master follows.".to_string())
         );
     }
 

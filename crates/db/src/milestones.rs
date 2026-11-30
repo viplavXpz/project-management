@@ -370,12 +370,14 @@ pub(crate) async fn allowing_agreed_change<T>(
     sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
         .execute(&mut *conn)
         .await?;
-    let result = f(&mut *conn).await;
+    // On an error the caller rolls the transaction back (which ends the setting too), and the
+    // transaction may be aborted: keep the original error rather than the failed reset's.
+    let value = f(&mut *conn).await?;
     sqlx::query("select set_config('app.allow_agreed_change', $1, true)")
         .bind(before)
         .execute(&mut *conn)
         .await?;
-    result
+    Ok(value)
 }
 
 /// Append a milestone to the project. The id is minted by the caller so it can answer with it.

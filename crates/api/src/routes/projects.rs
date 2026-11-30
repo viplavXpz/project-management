@@ -86,6 +86,9 @@ pub struct ProjectSummaryStudio {
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studio_note: Option<NoteView>,
+    /// The IST day the project was created. A recorded agreement may date from up to a year
+    /// before it (owner answer P-1).
+    pub created_on: NaiveDate,
 }
 
 /// What client users see of a project. No code, company, job type or members.
@@ -187,6 +190,7 @@ fn studio_view(
         plan_update: c.plan_update,
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
+        created_on: row.created_on,
     }
 }
 

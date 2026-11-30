@@ -1,12 +1,15 @@
 //! The client-safe project history, and the on-behalf shapes every record route shares
 //! (Plan 3B D3, D10).
 //!
-//! - `GET /api/projects/{id}/history` (`project.view`): newest day first, at most 200 entries.
+//! - `GET /api/projects/{id}/history?before=<entry id>` (`project.view`): newest day first, at
+//!   most 200 entries a page; `before` (an entry's id) gives the page after that entry (gate
+//!   C-8: a short page is the last one). An unknown entry is `404`, a malformed one `400`.
 //!   Clients get [`HistoryEntryClient`]: who acted is `{side: "client", name}` or
 //!   `{side: "studio"}`, and a decision the studio recorded on their behalf carries how, when
 //!   and the note, never who recorded it. Studio users get [`HistoryEntryStudio`]: the actor
-//!   and the recorder as `PersonRef`, studio names only with `people.view_artist_names`
-//!   (otherwise "Studio").
+//!   and the recorder as [`ActorRef`], studio names only with `people.view_artist_names`
+//!   (otherwise "Studio", and then no id: gate S-5). Both carry `at`, when the entry was
+//!   written, next to `happened_on` (gate P-4: a backdated record shows both days).
 //! - `facts` are explicit per-kind structs ([`HistoryFactsClient`]), never the stored JSON
 //!   passed through, so a key that is not client-safe can never reach a client by accident.
 
@@ -14,7 +17,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -23,7 +26,7 @@ use db::history::HistoryRow;
 use db::on_behalf::OnBehalfRow;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{ProjectId, UserId};
+use domain::ids::{HistoryEntryId, ProjectId, UserId};
 use domain::on_behalf::{Agreement, AgreementInput, Channel, validate_agreement};
 use domain::planning::{ChangeKind, today_ist};
 use domain::principal::{Principal, Side};
@@ -35,7 +38,6 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::milestones::PersonRef,
     scope::{instant, load_in_project, parse_project_id},
 };
 
@@ -58,7 +60,8 @@ pub const STUDIO: &str = "Studio";
 pub struct AgreementBody {
     /// `call | meeting | email | whatsapp | other`.
     pub via: String,
-    /// The day (IST) the client agreed: not after today, not before the project was created.
+    /// The day (IST) the client agreed: not after today, not more than a year before the
+    /// project was created (`agreed_too_long_ago`).
     pub agreed_on: NaiveDate,
     /// 1-300 characters; the client reads it as written.
     pub note: String,
@@ -97,14 +100,35 @@ pub struct OnBehalfClient {
     pub note: String,
 }
 
+/// Someone who acted on a client decision, as studio users read them: a client person by id and
+/// name; a studio person by id and name with `people.view_artist_names`, otherwise only as
+/// "Studio" with no id (gate S-5: an id would tell studio people apart all the same).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ActorRef {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    pub name: String,
+}
+
+impl ActorRef {
+    /// A person named by their display name (a client person, or a studio person whose name
+    /// the caller may see).
+    pub fn named(user: UserId, name: String) -> Self {
+        ActorRef {
+            user_id: Some(user.as_uuid()),
+            name,
+        }
+    }
+}
+
 /// The same record as studio users read it, with the recorder.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct OnBehalfStudio {
     pub via: Channel,
     pub agreed_on: NaiveDate,
     pub note: String,
-    /// Named with `people.view_artist_names`, otherwise "Studio".
-    pub recorded_by: PersonRef,
+    /// Named with `people.view_artist_names`, otherwise "Studio" (and no id).
+    pub recorded_by: ActorRef,
     pub recorded_at: String,
 }
 
@@ -135,15 +159,14 @@ impl StudioNames {
         })
     }
 
-    /// A studio person as a `PersonRef`: the name, or "Studio".
-    pub fn person(&self, user: UserId) -> PersonRef {
-        PersonRef {
-            user_id: user.as_uuid(),
-            name: self
-                .names
-                .get(&user.as_uuid())
-                .cloned()
-                .unwrap_or_else(|| STUDIO.to_string()),
+    /// A studio person: their id and name, or "Studio" and no id.
+    pub fn person(&self, user: UserId) -> ActorRef {
+        match self.names.get(&user.as_uuid()) {
+            Some(name) => ActorRef::named(user, name.clone()),
+            None => ActorRef {
+                user_id: None,
+                name: STUDIO.to_string(),
+            },
         }
     }
 
@@ -217,6 +240,9 @@ pub struct DateChangeFacts {
     /// Moves only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<NaiveDate>,
+    /// The studio's reason for the change, as the client read it on the request (gate P-5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A final released to the client, or withdrawn (with the reason the client reads).
@@ -282,9 +308,9 @@ pub struct HistoryEntryStudio {
     /// `client` or `studio`: whose action it was (a recorded decision is the studio's).
     pub actor_side: String,
     /// Client people by name; studio people need `people.view_artist_names`, otherwise
-    /// "Studio". Absent only when the stored row names nobody.
+    /// "Studio" with no id. Absent only when the stored row names nobody.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub by: Option<PersonRef>,
+    pub by: Option<ActorRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
     pub facts: HistoryFactsClient,
@@ -339,10 +365,7 @@ fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiError> {
 fn studio_entry(row: HistoryRow, names: &StudioNames) -> Result<HistoryEntryStudio, ApiError> {
     let facts = facts_of(&row)?;
     let by = row.actor.map(|user| match row.actor_side {
-        Side::Client => PersonRef {
-            user_id: user.as_uuid(),
-            name: client_name(&row),
-        },
+        Side::Client => ActorRef::named(user, client_name(&row)),
         Side::Studio => names.person(user),
     });
     Ok(HistoryEntryStudio {
@@ -363,18 +386,32 @@ fn studio_entry(row: HistoryRow, names: &StudioNames) -> Result<HistoryEntryStud
     })
 }
 
+/// The page of history to read.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct HistoryQuery {
+    /// An entry's id: the page continues after it (older entries).
+    pub before: Option<String>,
+}
+
 #[utoipa::path(
     get, path = "/api/projects/{id}/history", tag = "planning",
     security(("session" = [])),
-    params(("id" = uuid::Uuid, Path, description = "Project id")),
-    responses((status = 200, body = HistoryDoc), (status = 404))
+    params(("id" = uuid::Uuid, Path, description = "Project id"), HistoryQuery),
+    responses((status = 200, body = HistoryDoc), (status = 400), (status = 404))
 )]
 async fn list(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path(raw): Path<String>,
+    Query(query): Query<HistoryQuery>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
+    let before = match query.before.as_deref() {
+        None => None,
+        Some(text) => Some(HistoryEntryId(
+            text.parse::<Uuid>().map_err(|_| ApiError::InvalidRequest)?,
+        )),
+    };
     let studio = p.side == Side::Studio;
     let (rows, names) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
         // The project itself must be visible: an empty history of an unknown id is a 404.
@@ -384,7 +421,9 @@ async fn list(
         {
             return Ok(None);
         }
-        let rows = db::history::list(c, project, HISTORY_LIMIT).await?;
+        let Some(rows) = db::history::page(c, project, HISTORY_LIMIT, before).await? else {
+            return Ok(None);
+        };
         let names = if studio {
             let mut ids: Vec<UserId> = Vec::new();
             for r in &rows {
@@ -424,6 +463,7 @@ async fn list(
     paths(list),
     components(schemas(
         AgreementBody,
+        ActorRef,
         OnBehalfClient,
         OnBehalfStudio,
         HistoryKind,

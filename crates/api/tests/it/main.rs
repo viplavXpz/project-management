@@ -13,6 +13,7 @@ mod deliveries;
 mod escalation;
 mod finals;
 mod gate3;
+mod gate_3b;
 mod gate_fixes;
 mod google_sign_in;
 mod health;

@@ -302,3 +302,11 @@ export const WORKER_FLAG_TEXT: Record<string, string> = {
 	reprocess_failed:
 		'Re-processing this file failed, so it still shows the previous preview. Try again, or ask an Admin to check the job.'
 };
+// ---- Plan 3B gate fixes (backend): new refusal codes ----
+Object.assign(MESSAGES, {
+	agreed_too_long_ago:
+		"The date they agreed can't be more than a year before the project was created.",
+	withdraw_bad_characters:
+		'The reason can only contain text and line breaks. Remove tabs or other special characters.',
+	already_recorded: 'A decision is already recorded for this. Reload the page to see it.'
+});

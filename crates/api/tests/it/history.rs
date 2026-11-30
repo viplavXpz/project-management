@@ -137,7 +137,7 @@ async fn client_history_says_recorded_by_the_studio(pool: PgPool) {
     );
     assert_eq!(
         approved["facts"],
-        json!({ "change_kind": "move", "milestone_name": "Layout review", "from": "2026-12-10", "to": "2026-12-12" })
+        json!({ "change_kind": "move", "milestone_name": "Layout review", "from": "2026-12-10", "to": "2026-12-12", "reason": "Assets arrived late" })
     );
 }
 

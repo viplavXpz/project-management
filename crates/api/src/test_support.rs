@@ -269,6 +269,7 @@ async fn decisions_fixture(
                             .map(|m| SeenDate {
                                 milestone: m.id,
                                 due: m.agreed_date.unwrap_or(m.planned_end),
+                                name: Some(m.name.clone()),
                             })
                             .collect();
                         let agreed = Agreement {

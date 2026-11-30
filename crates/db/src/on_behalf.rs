@@ -60,8 +60,19 @@ fn decode(column: &str, value: &str) -> sqlx::Error {
     }
 }
 
-/// Insert the record of a decision about `subject` (the snapshot or request id, generated in
-/// Rust when the subject is new). Studio context only (row-level security).
+/// The unique constraint that keeps one record per decision. A second record for the same
+/// subject violates it; the API answers `409 already_recorded` (gate S-2).
+pub const ONE_PER_SUBJECT: &str = "on_behalf_records_one_per_subject";
+
+/// Whether `e` is the unique violation of a second record for one decision.
+pub fn is_duplicate_record(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .is_some_and(|d| d.is_unique_violation() && d.constraint() == Some(ONE_PER_SUBJECT))
+}
+
+/// Insert the record of a decision about `subject` (the snapshot or request id). Studio context
+/// only, and only while the subject is undecided: a sent snapshot or a pending request of the
+/// project (row-level security, gate S-2), so the subject is written first.
 pub async fn insert(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -71,10 +82,26 @@ pub async fn insert(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<OnBehalfId, sqlx::Error> {
+    insert_with_id(conn, OnBehalfId::new(), project, kind, subject, a, by, now).await
+}
+
+/// [`insert`] with an id chosen by the caller (when an audit entry written before the record
+/// must name it).
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_with_id(
+    conn: &mut PgConnection,
+    id: OnBehalfId,
+    project: ProjectId,
+    kind: SubjectKind,
+    subject: Uuid,
+    a: &Agreement,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<OnBehalfId, sqlx::Error> {
     let id: Uuid = sqlx::query_scalar(
         "insert into app.on_behalf_records \
-         (studio_id, project_id, subject_kind, subject_id, via, agreed_on, note, recorded_by, recorded_at) \
-         select p.studio_id, p.id, $2, $3, $4, $5, $6, $7, $8 from app.projects p where p.id = $1 \
+         (id, studio_id, project_id, subject_kind, subject_id, via, agreed_on, note, recorded_by, recorded_at) \
+         select $9, p.studio_id, p.id, $2, $3, $4, $5, $6, $7, $8 from app.projects p where p.id = $1 \
          returning id",
     )
     .bind(project.as_uuid())
@@ -85,6 +112,7 @@ pub async fn insert(
     .bind(&a.note)
     .bind(by.as_uuid())
     .bind(now)
+    .bind(id.as_uuid())
     .fetch_one(conn)
     .await?;
     Ok(OnBehalfId(id))
