@@ -88,12 +88,17 @@ The important ones:
 
 ```powershell
 cargo test --workspace                       # API, permissions, database isolation, bootstrap
+cargo test -p api --test it roles_admin::     # one test file (all integration tests of a crate are one binary)
 cargo clippy --all-targets -- -D warnings
 cd web
 npm run check                                # types
 npx playwright install chromium              # once
 npx playwright test                          # browser tests (starts the API and the web app)
 ```
+
+Integration tests live in `crates/<crate>/tests/it/`; list a new file in that folder's `main.rs`. Runs that
+share the dev Postgres at the same moment can clash on test-database names (`pg_database_datname_index`):
+rerun once the other run finishes.
 
 The browser tests run the real API built with the `test-endpoints` feature, which adds
 `/api/test/seed`, `/api/test/sign-in-as` and `/api/test/last-email`. **That feature is never part
