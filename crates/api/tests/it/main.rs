@@ -21,3 +21,7 @@ mod planning_setup;
 mod preview_as;
 mod roles_admin;
 mod date_bounds;
+mod media_access;
+mod briefs;
+mod finals;
+mod admin_jobs;
