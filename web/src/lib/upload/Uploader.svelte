@@ -184,7 +184,7 @@
 		ondragleave={() => (dragging = false)}
 		ondrop={onDrop}
 	>
-		<button type="button" class="btn" onclick={() => input?.click()}>
+		<button type="button" class="btn" onclick={() => input?.click()} aria-describedby="{uid}-hint">
 			{multiple ? 'Choose files' : 'Choose a file'}
 		</button>
 		<span class="drop-hint muted" aria-hidden="true">or drop {multiple ? 'them' : 'it'} here</span>
