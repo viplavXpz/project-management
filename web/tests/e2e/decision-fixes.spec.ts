@@ -258,7 +258,8 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 
 test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ page, browser }) => {
 	await signInAs(page, seed.lead_email);
-	await fixture(page, 'draft_no_client');
+	// Sent, so Riya is still on the project: a client taken off it gets a 404, never the history.
+	await fixture(page, 'sent');
 	await open(page);
 	const agreed = istDay(-3);
 	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
@@ -267,13 +268,7 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 	await dialog.getByLabel('When?').fill(agreed);
 	await dialog.getByLabel('Note for the record').fill('Agreed in the Monday meeting.');
 	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	// A project made today: agreeing three days earlier needs the one-year rule (owner answer P-1).
-	// An API that still refuses it keeps the dialog open with its sentence, and the test stops here.
-	const refused = dialog.getByTestId('record-error');
-	await expect(dialog.getByRole('button', { name: 'Recording…' })).toHaveCount(0);
-	if (await refused.isVisible()) {
-		test.skip(true, 'the API in this checkout does not yet accept a day before the project (3b-fix-backend)');
-	}
+	// A project made today: agreeing three days earlier is within the one-year rule (owner answer P-1).
 	await expect(dialog).toBeHidden();
 
 	const studioHistory = page.getByRole('region', { name: 'History' }).getByRole('listitem').first();

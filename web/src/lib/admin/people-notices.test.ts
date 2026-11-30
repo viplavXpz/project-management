@@ -3,7 +3,7 @@ import { afterSentence, beforeSentence, listNames } from './people-notices';
 
 describe('people_notices', () => {
 	it('names the projects before the change', () => {
-		expect(beforeSentence({ display_name: 'Riya', projects_left_without_decider: ['Alpha', { name: 'Beta' }] })).toBe(
+		expect(beforeSentence({ display_name: 'Riya', projects_left_without_decider: ['Alpha', 'Beta'] })).toBe(
 			'Riya is the last person who can confirm or decide for Alpha and Beta. Nobody at the client will be able to do that in the portal there, so the studio records their decisions instead.'
 		);
 		expect(beforeSentence({ display_name: 'Riya', projects_left_without_decider: [] })).toBeUndefined();

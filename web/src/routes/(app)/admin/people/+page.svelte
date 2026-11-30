@@ -9,10 +9,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
 
-	type User = components['schemas']['AdminUserView'] & {
-		/** Pre-check: the projects this person is the last decider on (names), when the API says. */
-		projects_left_without_decider?: (string | { name: string })[] | null;
-	};
+	type User = components['schemas']['AdminUserView'];
 	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();

@@ -117,16 +117,7 @@
 	 * change. It is allowed (owner answer 6); the studio then records the client's decisions.
 	 */
 	const lastConfirmer = (person: ProjectPersonStudio) =>
-		decisionWaits && (person.last_decider ?? onlyConfirmer(person));
-
-	/** Until the API sends the flag: the only person who can confirm the plan. */
-	const confirmers = $derived(
-		studio
-			? (people as PeopleStudio).people.filter((p) => p.can_confirm && (p.status === 'active' || p.status === 'invited'))
-			: []
-	);
-	const onlyConfirmer = (person: ProjectPersonStudio) =>
-		confirmers.length === 1 && confirmers[0].user_id === person.user_id;
+		decisionWaits && person.last_decider;
 
 	async function remove(person: PeopleStudio['people'][number]) {
 		if (mutator.busy) return;
