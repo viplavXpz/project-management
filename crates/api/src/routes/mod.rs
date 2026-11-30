@@ -21,6 +21,7 @@ pub mod plans;
 pub mod preview;
 pub mod project_people;
 pub mod projects;
+pub mod schedule;
 pub mod sharing;
 pub mod slots;
 pub mod tasks;
