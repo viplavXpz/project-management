@@ -367,9 +367,13 @@
 	</div>
 </div>
 <StageSteps stage={project.stage} />
-{#if has('version.view_internal') || has('version.view_shared')}
-	<p class="media-link"><a href="/projects/{id}/versions" data-testid="versions-link">Versions and review</a></p>
-{/if}
+<nav class="media-link" aria-label="Project files">
+	{#if has('version.view_internal') || has('version.view_shared')}
+		<a href="/projects/{id}/versions" data-testid="versions-link">Versions and review</a>
+	{/if}
+	<a href="/projects/{id}/brief">Brief and references</a>
+	<a href="/projects/{id}/delivery">Final delivery</a>
+</nav>
 {#if project.plan_update}
 	<p class="plan-update" data-testid="plan-update">
 		{project.plan_update === 'not_sent'
@@ -623,6 +627,12 @@
 {/if}
 
 <style>
+	.media-link {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-5);
+		margin: var(--space-3) 0;
+	}
 	.media-link a {
 		display: inline-flex;
 		align-items: center;

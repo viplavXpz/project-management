@@ -107,12 +107,37 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
+		min-width: 0;
+		margin-left: auto;
+	}
+	/* QA3-17: words never break letter by letter at 375 px; the name shortens instead, and the
+	   person's part moves to its own line when there is no room. */
+	.brand,
+	nav a,
+	.who .btn {
+		white-space: nowrap;
+		overflow-wrap: normal;
+		word-break: normal;
+		flex-shrink: 0;
+	}
+	nav {
+		min-width: max-content;
 	}
 	.name {
 		max-width: 12rem;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		overflow-wrap: normal;
+	}
+	@media (max-width: 480px) {
+		.bar-inner {
+			gap: 0 var(--space-4);
+		}
+		.name {
+			max-width: 9rem;
+		}
 	}
 	.content {
 		max-width: 72rem;
