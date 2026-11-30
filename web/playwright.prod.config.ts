@@ -1,10 +1,19 @@
 import { defineConfig, devices } from '@playwright/test';
 import base from './playwright.config';
 
-// Smoke tests against the PRODUCTION build (`npm run build`, served by `node build`), so the
-// Content-Security-Policy and the hashed inline bootstrap are exercised exactly as deployed
-// (the dev server sends no CSP). Run: `npm run build && npx playwright test -c playwright.prod.config.ts`.
+// Tests against the PRODUCTION build (`npm run build`, then `vite preview`, which runs the built
+// server with the same hooks and Content-Security-Policy as `node build` and adds the `/api`
+// proxy that Caddy provides when deployed), so the CSP and the hashed inline bootstrap are
+// exercised exactly as deployed (the dev server sends no CSP).
+// Run: `npx playwright test -c playwright.prod.config.ts` (it builds first).
+//
+// Its own ports (web 4173, API 8081), so it never reuses a dev server or the default test API.
+// The API stores media in the local Garage container (`scripts/dev-storage.ps1`, bucket
+// xperienz-dev, whose CORS allows http://localhost:4173), and the web server gets that origin
+// as STORAGE_ORIGINS, as the deployed web container does (D22).
 const WEB = 'http://localhost:4173';
+const API = 'http://127.0.0.1:8081';
+const STORAGE_ORIGIN = 'http://localhost:3900';
 const apiServer = Array.isArray(base.webServer) ? base.webServer[0] : base.webServer;
 
 export default defineConfig({
@@ -12,18 +21,42 @@ export default defineConfig({
 	testMatch: /.*\.prod\.spec\.ts/,
 	testIgnore: [],
 	use: { baseURL: WEB, trace: 'retain-on-failure' },
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+	// Branded Chrome (D28): Playwright's bundled Chromium cannot decode H.264 proxies.
+	projects: [{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome' } }],
 	webServer: [
 		{
 			...apiServer!,
-			env: { ...apiServer!.env, APP_ORIGIN: WEB }
+			url: `${API}/api/health`,
+			reuseExistingServer: false,
+			env: {
+				...apiServer!.env,
+				APP_ORIGIN: WEB,
+				BIND_ADDR: '127.0.0.1:8081',
+				STORAGE_PROVIDER: 's3',
+				STORAGE_ENDPOINT: STORAGE_ORIGIN,
+				STORAGE_PUBLIC_ENDPOINT: STORAGE_ORIGIN,
+				STORAGE_REGION: 'garage',
+				STORAGE_BUCKET: 'xperienz-dev',
+				// The dev-only Garage key from .env.example (never a real credential).
+				STORAGE_ACCESS_KEY_ID: 'GK0000000000000000000000de',
+				STORAGE_SECRET_ACCESS_KEY:
+					'dededededededededededededededededededededededededededededededede',
+				STORAGE_PATH_STYLE: 'true'
+			}
 		},
 		{
-			command: 'node build',
+			command: 'npm run build && npx vite preview --port 4173 --strictPort',
 			url: `${WEB}/sign-in`,
-			timeout: 60_000,
+			timeout: 300_000,
 			reuseExistingServer: false,
-			env: { ORIGIN: WEB, PORT: '4173', API_BASE_URL: 'http://127.0.0.1:8080' }
+			env: {
+				NODE_ENV: 'production',
+				ORIGIN: WEB,
+				API_BASE_URL: API,
+				STORAGE_ORIGINS: STORAGE_ORIGIN,
+				// The local Garage is plain http; production refuses http storage without this.
+				CSP_ALLOW_HTTP_STORAGE: '1'
+			}
 		}
 	]
 });
