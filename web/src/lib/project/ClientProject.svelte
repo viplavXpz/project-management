@@ -1,14 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import { KIND_LABEL, STATUS_LABEL, formatDay, formatInstant } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import type { ClientMilestone, ClientPlan, ClientProject, DateChange, PeopleClient } from './types';
 
@@ -32,7 +30,9 @@
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
-	let busy = $state(false);
+	const mutator = useMutator();
+	const busy = $derived(mutator.busy);
+	const waiting = $derived(busy ? 'true' : undefined);
 	let message = $state('');
 	let notes = $state<Record<string, string>>({});
 
@@ -49,23 +49,17 @@
 	// "Now": the first milestone that is not finished.
 	const currentId = $derived(milestones.find((m) => m.status !== 'done')?.id);
 
+	/** Run a decision; a refusal (already decided, plan changed…) reloads so the page shows now. */
 	async function act(fn: () => Promise<Response>, done: string) {
-		if (busy) return;
-		busy = true;
 		message = '';
-		const res = await fn();
-		busy = false;
+		const result = await mutator.run(fn, { done, messages: DECIDE_MESSAGES });
 		working = '';
-		if (res.ok) {
-			toast(done);
-			await invalidateAll();
-		} else {
-			message = await errorText(res, DECIDE_MESSAGES);
-			await invalidateAll();
-		}
+		// Every decision here was confirmed in a dialog first.
+		message = messageOf(result, { confirmed: true });
 	}
 
 	async function confirmPlan() {
+		if (busy) return;
 		const ok = await confirmAction({
 			title: 'Confirm the plan?',
 			body: 'These dates become agreed. After this, the studio needs your approval to move any of them later.',
@@ -131,6 +125,7 @@
 	};
 
 	async function decide(change: DateChange, approve: boolean) {
+		if (busy) return;
 		const ok = await confirmAction(decision(change, approve));
 		if (!ok) return;
 		working = change.id;
@@ -199,7 +194,7 @@
 				{/each}
 			</ul>
 			{#if canConfirm}
-				<button type="button" class="btn big" disabled={!ready || busy} onclick={confirmPlan}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
+				<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={confirmPlan}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
 			{:else}
 				<p class="muted">A client lead on this project needs to confirm the plan.</p>
 			{/if}
@@ -227,11 +222,21 @@
 				<label>Add a note (optional)
 					<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
 				</label>
+				{#if awaitingPlan}
+					<!-- Approving waits for the plan (the API refuses it: plan_sent); declining does not. -->
+					<p class="muted" data-testid="decide-wait">
+						{canConfirm
+							? 'Confirm the plan above first; then you can approve this request.'
+							: 'The plan above needs confirming first; then this request can be approved.'}
+					</p>
+				{/if}
 				<div class="buttons">
-					<button type="button" class="btn big" disabled={!ready || busy} onclick={() => decide(c, true)}>
-						{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
-					</button>
-					<button type="button" class="btn big secondary" disabled={!ready || busy} onclick={() => decide(c, false)}>Decline</button>
+					{#if !awaitingPlan}
+						<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, true)}>
+							{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
+						</button>
+					{/if}
+					<button type="button" class="btn big secondary" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, false)}>Decline</button>
 				</div>
 			{:else}
 				<p class="muted">A client lead on this project decides this.</p>

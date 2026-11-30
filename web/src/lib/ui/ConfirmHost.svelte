@@ -31,7 +31,7 @@
 	bind:this={dialog}
 	class="confirm"
 	aria-labelledby="confirm-title"
-	aria-describedby="confirm-body"
+	aria-describedby={confirmState.current?.body ? 'confirm-body' : undefined}
 	oncancel={(e) => {
 		e.preventDefault();
 		finish(false);

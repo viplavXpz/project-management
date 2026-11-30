@@ -26,6 +26,9 @@ const MESSAGES: Record<string, string> = {
 	never_accepted: "This person hasn't accepted their invitation yet, so they can't be reactivated.",
 	unknown_role: "That role doesn't exist.",
 	role_exceeds_inviter: "You can't give someone more access than you have.",
+	role_exceeds_actor:
+		"You can't manage someone whose role has more access than yours, or give anyone a role with more access than yours.",
+	preview_target_stronger: "You can only preview someone whose access is within your own.",
 	code_taken: 'A project with that code already exists.',
 	invalid_code: 'Enter a project code of up to 40 characters, without spaces.',
 	invalid_round_limit: 'Review rounds must be a number from 0 to 20.',
@@ -57,7 +60,7 @@ const MESSAGES: Record<string, string> = {
 		"Some of this milestone's tasks fall outside those dates. Move or shorten the tasks first.",
 	milestone_done: "This milestone is already done. Reopen it before splitting it into tasks.",
 	invalid_date: 'Enter a date between the years 2000 and 2100.',
-	bad_order: 'The milestone list changed. Reload and try again.',
+	bad_order: 'The milestone list changed meanwhile. It now shows the latest list: try again.',
 	request_pending: 'A request for this milestone is already waiting for the client.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",
 	same_date: "That's the date already agreed.",
@@ -105,6 +108,8 @@ const MESSAGES: Record<string, string> = {
 	last_confirmer:
 		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
+	preview_needs_all_projects:
+		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again.",
 
@@ -150,6 +155,9 @@ const MESSAGES: Record<string, string> = {
 
 const FALLBACK = "That change isn't allowed.";
 
+/** The sentence for a lost session; `FormMessage` adds a sign-in link that comes back here. */
+export const SESSION_ENDED = 'Your session has ended. Please sign in again.';
+
 /**
  * The sentence for a failed API response. `overrides` words a code for the screen it appears on
  * (`name_taken` means a role on the roles screen and a company on the clients screen).
@@ -158,8 +166,11 @@ export async function errorText(
 	res: Response,
 	overrides: Record<string, string> = {}
 ): Promise<string> {
-	if (res.status === 401) return 'Your session has ended. Please sign in again.';
+	if (res.status === 401) return SESSION_ENDED;
 	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
+	// A server-side failure is not a refusal: say so, so nobody reads it as a permission problem.
+	if (res.status >= 500)
+		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 	try {
 		const body = await res.json();
 		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;

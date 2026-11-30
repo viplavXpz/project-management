@@ -5,6 +5,9 @@
 //! - `POST /api/test/seed`             wipe the database and create a small demo studio
 //! - `POST /api/test/sign-in-as`       start a session for a seeded user (replaces Google sign-in,
 //!   which a browser test cannot perform)
+//! - `POST /api/test/end-access`       `{user_id, ends_on}`: set a freelancer's access end date to
+//!   any day, past ones included (the admin route refuses a past date), so a test can have an
+//!   "access ended" freelancer who is still assigned work
 
 use std::sync::OnceLock;
 
@@ -66,6 +69,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/last-email", get(last_email))
         .route("/api/test/seed", post(seed))
         .route("/api/test/sign-in-as", post(sign_in_as))
+        .route("/api/test/end-access", post(end_access))
 }
 
 #[derive(Deserialize)]
@@ -206,6 +210,31 @@ async fn sign_in_as(
         state.config.cookie_secure(),
     )?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+}
+
+#[derive(Deserialize)]
+struct EndAccess {
+    user_id: Uuid,
+    ends_on: NaiveDate,
+}
+
+async fn end_access(
+    State(state): State<AppState>,
+    Json(body): Json<EndAccess>,
+) -> Result<Response, ApiError> {
+    let admin = owner_pool(&state, 1).await?;
+    let changed = sqlx::query(
+        "update app.studio_memberships set access_ends_on = $2 where user_id = $1 and is_freelancer",
+    )
+    .bind(body.user_id)
+    .bind(body.ends_on)
+    .execute(&admin)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[cfg(test)]

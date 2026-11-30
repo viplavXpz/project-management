@@ -96,7 +96,7 @@
 
 	{#if activeLabel}
 		<p class="showing" role="status">
-			Showing projects {activeLabel}.
+			Showing projects {activeLabel}{data.archived ? ' (archived projects are never counted)' : ''}.
 			<a href={href({ filter: null })}>Show all projects</a>
 		</p>
 	{/if}

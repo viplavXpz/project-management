@@ -243,7 +243,7 @@ fn deliver(state: &AppState, d: Delivery) {
     let email = state.email.clone();
     let whatsapp = state.whatsapp.clone();
     let config = state.config.clone();
-    let base = std::time::Duration::from_millis(config.delivery_retry_base_ms);
+    let plan = crate::delivery::Plan::for_channel(&config, d.channel.as_str());
     let purpose = db::deliveries::Purpose::SignInCode(d.studio);
     let channel = d.channel;
     let Delivery { to, code, .. } = d;
@@ -265,7 +265,7 @@ fn deliver(state: &AppState, d: Delivery) {
             }
         }
     };
-    crate::delivery::spawn(state.db.clone(), purpose, channel.as_str(), base, send);
+    crate::delivery::spawn(state.db.clone(), purpose, plan, send);
 }
 
 #[utoipa::path(

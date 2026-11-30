@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::audit::{AuditEntry, record};
 use crate::milestones::{
     allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio, lock_project,
+    people_of, release_people,
 };
 
 /// What the studio asks the client to approve.
@@ -327,11 +328,15 @@ async fn decide_in_window(
                     .await?;
             }
             (ChangeKind::Remove, _) => {
+                // The milestone's assignees go with it; whoever has no assignment left on the
+                // project loses access, as when the studio deletes a milestone (review S3-1).
+                let people = people_of(conn, MilestoneId(milestone)).await?;
                 // Versions may have arrived since the request (even internal ones, which the
                 // client cannot see): then it can no longer be approved.
                 if !delete_unless_media(conn, MilestoneId(milestone)).await? {
                     return Ok(DecideOutcome::Refused("request_stale"));
                 }
+                release_people(conn, project, &people, Some(by), now).await?;
                 apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
             }
             (ChangeKind::MakeInternal, _) => {
@@ -425,18 +430,38 @@ type Raw = (
     Option<String>,
 );
 
+/// Every request of the project, newest first, named as the studio sees the milestone now.
 pub async fn list(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<DateChangeRow>, sqlx::Error> {
+    list_named(conn, project, false).await
+}
+
+/// The same for client users: each request keeps the milestone name it was asked about. A
+/// rename the studio has not sent yet stays hidden from the client (review S3-6).
+pub async fn list_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<DateChangeRow>, sqlx::Error> {
+    list_named(conn, project, true).await
+}
+
+async fn list_named(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    stored_name: bool,
+) -> Result<Vec<DateChangeRow>, sqlx::Error> {
     let rows: Vec<Raw> = sqlx::query_as(
-        "select r.id, r.kind, r.milestone_id, coalesce(m.name, r.milestone_name), r.from_date, \
-                r.to_date, r.reason, r.status, r.requested_by, r.requested_at, r.decided_at, \
-                r.decided_by, r.decision_note \
+        "select r.id, r.kind, r.milestone_id, \
+                case when $2 then r.milestone_name else coalesce(m.name, r.milestone_name) end, \
+                r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
+                r.decided_at, r.decided_by, r.decision_note \
          from app.date_change_requests r left join app.milestones m on m.id = r.milestone_id \
          where r.project_id = $1 order by r.requested_at desc, r.id desc",
     )
     .bind(project.as_uuid())
+    .bind(stored_name)
     .fetch_all(conn)
     .await?;
     Ok(rows

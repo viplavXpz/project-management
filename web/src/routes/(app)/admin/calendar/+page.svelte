@@ -1,10 +1,8 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import { formatDay } from '$lib/format';
 
 	let { data } = $props();
@@ -26,10 +24,19 @@
 	let holidays = $state(untrack(() => data.calendar.holidays.map((h) => ({ ...h }))));
 	let newDate = $state('');
 	let newName = $state('');
-	let busy = $state(false);
+	const mutator = createMutator();
 	let message = $state('');
 	let ready = $state(false);
 	onMount(() => (ready = true));
+
+	/** The calendar as saved, and as on screen, in one comparable shape. */
+	const shape = (c: { weekdays: number[]; day_start: string; day_end: string; holidays: { date: string; name: string }[] }) =>
+		JSON.stringify([[...c.weekdays].sort(), c.day_start.slice(0, 5), c.day_end.slice(0, 5), c.holidays.map((h) => [h.date, h.name])]);
+	const unsaved = $derived(
+		shape(data.calendar) !== shape({ weekdays, day_start: dayStart, day_end: dayEnd, holidays }) ||
+			!!newDate ||
+			!!newName.trim()
+	);
 
 	function toggle(day: number, on: boolean) {
 		weekdays = on ? [...weekdays, day].sort() : weekdays.filter((d) => d !== day);
@@ -46,21 +53,29 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
-		busy = true;
+		// A holiday typed but not added yet goes in too, rather than being dropped.
+		if (newDate && newName.trim()) addHoliday();
 		message = '';
-		const res = await sendJson(fetch, 'PUT', '/api/admin/calendar', {
-			weekdays,
-			day_start: dayStart,
-			day_end: dayEnd,
-			holidays
-		});
-		busy = false;
-		if (res.ok) {
-			toast('Calendar saved. It applies from now on; dates already agreed with clients do not move.');
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
+		const result = await mutator.run(
+			() =>
+				sendJson(fetch, 'PUT', '/api/admin/calendar', {
+					weekdays,
+					day_start: dayStart,
+					day_end: dayEnd,
+					holidays
+				}),
+			{ done: 'Calendar saved. It applies from now on; dates already agreed with clients do not move.' }
+		);
+		message = messageOf(result);
+	}
+
+	/** Enter in a holiday field adds the holiday (instead of saving the form without it). */
+	function holidayKey(e: KeyboardEvent) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		if (newDate && newName.trim()) {
+			addHoliday();
+			document.getElementById('holiday-date')?.focus();
 		}
 	}
 </script>
@@ -105,13 +120,16 @@
 		</ul>
 	{/if}
 	<div class="add">
-		<label>Holiday date <input class="field" type="date" bind:value={newDate} /></label>
-		<label>Holiday name <input class="field" type="text" bind:value={newName} /></label>
+		<label>Holiday date <input id="holiday-date" class="field" type="date" bind:value={newDate} onkeydown={holidayKey} /></label>
+		<label>Holiday name <input class="field" type="text" bind:value={newName} onkeydown={holidayKey} /></label>
 		<button type="button" class="btn secondary" disabled={!ready || !newDate || !newName.trim()} onclick={addHoliday}>Add holiday</button>
 	</div>
 
 	<FormMessage {message} />
-	<p><button class="btn" type="submit" disabled={!ready || busy}>Save calendar</button></p>
+	{#if unsaved}
+		<p class="hint" data-testid="calendar-unsaved">You have changes that are not saved yet. Save the calendar to keep them.</p>
+	{/if}
+	<p><button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save calendar</button></p>
 </form>
 
 <style>

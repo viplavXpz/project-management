@@ -197,9 +197,17 @@ async fn resending_supersedes_the_earlier_snapshot(pool: PgPool) {
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
     // Unchanged: the same version stays (review P-9).
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
-    // Changed (an internal name the client sees; it does not withdraw the plan): a new version.
+    // An internal change alone keeps the version too: the client confirms the client-facing
+    // plan (review P3-6).
     sqlx::query("update app.milestones set name = 'Modelling and rigging' where id = $1")
         .bind(w.internal.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // A client-facing change is a new version.
+    sqlx::query("update app.milestones set name = 'Layout check' where id = $1")
+        .bind(w.review.as_uuid())
         .execute(&w.db.admin)
         .await
         .unwrap();

@@ -33,12 +33,15 @@ export default defineConfig({
 				APP_ORIGIN: WEB,
 				OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
 				EMAIL_PROVIDER: 'capture',
+				GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 				WHATSAPP_PROVIDER: 'fake',
 				// No media flows yet: the in-memory store (local origins only). The media suites
 				// switch this to the Garage container.
 				STORAGE_PROVIDER: 'memory',
 				BIND_ADDR: '127.0.0.1:8080',
-				RUST_LOG: 'warn'
+				RUST_LOG: 'warn',
+				// The shared dev Postgres can be slow while other test runs create databases.
+				REQUEST_TIMEOUT_SECS: '120'
 			}
 		},
 		{

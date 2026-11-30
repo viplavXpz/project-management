@@ -156,6 +156,50 @@ async fn a_failed_last_delivery_is_reported_to_those_who_see_the_invitation(pool
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_final_delivery_never_changes_and_a_signed_in_caller_stays_in_their_studio(pool: PgPool) {
+    // Review O3-11 and B3-7.
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let other = db.studio("Other").await.unwrap();
+    let role = s
+        .role(Side::Studio, "Admin", Some(ProjectScope::All), &studio_offerable_caps())
+        .await
+        .unwrap();
+    let admin = s.staff("Asha", "asha@xperie.nz", role).await.unwrap();
+
+    let sent = deliveries::start(&db.app, Purpose::SignInCode(s.id), "email").await.unwrap();
+    deliveries::attempt(&db.app, sent, Status::Sent, None, Some("ses-1")).await.unwrap();
+    deliveries::attempt(&db.app, sent, Status::Failed, Some("late"), None).await.unwrap();
+    let row: (String, i32, Option<String>) = sqlx::query_as(
+        "select status, attempts, error_code from app.message_deliveries where id = $1",
+    )
+    .bind(sent)
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    assert_eq!(row, ("sent".to_string(), 1, None));
+
+    // Under a user context, another studio's delivery can be neither started nor updated.
+    let elsewhere = deliveries::start(&db.app, Purpose::SignInCode(other.id), "email").await.unwrap();
+    let refused = with_user(&db.app, admin, async |c| {
+        deliveries::start(c, Purpose::SignInCode(other.id), "email").await
+    })
+    .await;
+    assert!(refused.is_err());
+    with_user(&db.app, admin, async |c| {
+        deliveries::attempt(c, elsewhere, Status::Failed, Some("x"), None).await
+    })
+    .await
+    .unwrap();
+    let status: String = sqlx::query_scalar("select status from app.message_deliveries where id = $1")
+        .bind(elsewhere)
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "queued");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn runtime_pool_sets_statement_and_idle_transaction_timeouts(pool: PgPool) {
     let db = TestDb::new(pool).await.unwrap();
     let opts = (*db.app.connect_options()).clone();

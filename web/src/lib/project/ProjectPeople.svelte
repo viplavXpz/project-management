@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { errorText } from '$lib/admin/errors';
-	import { formatDay } from '$lib/format';
+	import { formatDay, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
 	import type { PeopleClient, PeopleStudio } from './types';
 
 	/**
@@ -21,7 +19,8 @@
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
-	let busy = $state(false);
+	const mutator = useMutator();
+	const waiting = $derived(mutator.busy ? 'true' : undefined);
 	let message = $state('');
 	let name = $state('');
 	let contact = $state('');
@@ -45,7 +44,7 @@
 
 	async function invite(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
+		if (mutator.busy) return;
 		message = '';
 		const value = contact.trim();
 		if (!name.trim()) {
@@ -59,56 +58,66 @@
 			contactInput?.focus();
 			return;
 		}
-		busy = true;
-		const res = await sendJson(fetch, 'POST', `/api/projects/${projectId}/invitations`, {
-			display_name: name.trim(),
-			...(isEmail ? { email: value } : { phone: value }),
-			role_id: roleId
-		});
-		busy = false;
-		if (res.status === 201) {
-			// A client lead's own invitations show on this list once the person signs in.
-			toast(studio ? `Invitation sent to ${name.trim()}.` : `Invitation sent to ${name.trim()}. They appear here once they sign in.`);
-			name = '';
-			contact = '';
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
-		}
+		const who = name.trim();
+		const result = await mutator.run(
+			() =>
+				sendJson(fetch, 'POST', `/api/projects/${projectId}/invitations`, {
+					display_name: who,
+					...(isEmail ? { email: value } : { phone: value }),
+					role_id: roleId
+				}),
+			{
+				// A client lead's own invitations show on this list once the person signs in.
+				done: studio ? `Invitation sent to ${who}.` : `Invitation sent to ${who}. They appear here once they sign in.`,
+				onOk: () => {
+					name = '';
+					contact = '';
+				}
+			}
+		);
+		message = messageOf(result);
 	}
 
-	async function run(call: () => Promise<Response>, done: string) {
-		if (busy) return;
-		busy = true;
+	async function run(
+		call: () => Promise<Response>,
+		done: string,
+		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
+	) {
 		message = '';
-		const res = await call();
-		busy = false;
-		if (res.ok) {
-			toast(done);
-			await invalidateAll();
-		} else {
-			message = await errorText(res);
-		}
+		const result = await mutator.run(call, { done, ...options });
+		message = messageOf(result, { confirmed });
+		return result;
 	}
+
+	/** An invitation that is still open (or lapsed) can be cancelled; anyone else is removed. */
+	const cancels = (person: PeopleStudio['people'][number]) =>
+		person.status === 'invited' || person.status === 'expired';
 
 	async function remove(person: PeopleStudio['people'][number]) {
-		const active = person.status === 'active';
+		if (mutator.busy) return;
+		const cancel = cancels(person);
 		const ok = await confirmAction({
-			title: active ? `Remove ${person.name} from this project?` : `Cancel ${person.name}'s invitation?`,
-			body: active
-				? 'They lose access to this project straight away. You can invite them again later.'
-				: 'Their invitation is withdrawn and they are taken off this project. You can invite them again later.',
-			confirmLabel: active ? 'Remove from project' : 'Cancel invitation',
-			cancelLabel: active ? 'Keep them' : 'Keep invitation',
+			title: cancel ? `Cancel ${person.name}'s invitation?` : `Remove ${person.name} from this project?`,
+			body: cancel
+				? 'Their invitation is withdrawn and they are taken off this project. You can invite them again later.'
+				: person.status === 'active'
+					? 'They lose access to this project straight away. You can invite them again later.'
+					: 'They are taken off this project. You can invite them again later.',
+			confirmLabel: cancel ? 'Cancel invitation' : 'Remove from project',
+			cancelLabel: cancel ? 'Keep invitation' : 'Keep them',
 			danger: true
 		});
 		if (ok) {
 			await run(
 				() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/people/${person.user_id}`),
-				active ? `${person.name} was removed from the project.` : `${person.name}'s invitation was cancelled.`
+				cancel ? `${person.name}'s invitation was cancelled.` : `${person.name} was removed from the project.`,
+				{ confirmed: true }
 			);
 		}
 	}
+
+	/** The invitation's last day, in studio time (IST). */
+	const expiresOn = (instant: string) => istToday(new Date(instant));
 
 	/** The role being chosen for a person, by user id (applied with its own button). */
 	let roleDrafts: Record<string, string> = $state({});
@@ -117,13 +126,19 @@
 		const role_id = roleDrafts[person.user_id];
 		if (!role_id || role_id === person.role_id) return;
 		const role = people.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
+		// Applied or refused: show the role they really have. Its Change role button goes, so focus
+		// goes to the role select. A skipped attempt keeps the choice (and its button) to retry.
 		await run(
 			() => sendJson(fetch, 'PATCH', `/api/projects/${projectId}/people/${person.user_id}`, { role_id }),
-			`${person.name} is now ${role}.`
+			`${person.name} is now ${role}.`,
+			{
+				fallback: () => roleSelects[person.user_id],
+				onSettled: () => delete roleDrafts[person.user_id]
+			}
 		);
-		// Applied or refused: show the role they really have.
-		delete roleDrafts[person.user_id];
 	}
+	/** Each person's role select, by user id (where focus goes after a role change). */
+	const roleSelects: Record<string, HTMLSelectElement> = $state({});
 
 	const studioPeople = $derived(studio ? (people as PeopleStudio).people : []);
 	const clientPeople = $derived(studio ? [] : (people as PeopleClient).people);
@@ -155,8 +170,9 @@
 								<select
 									class="field slim"
 									aria-label={`Project role for ${person.name}`}
+									bind:this={roleSelects[person.user_id]}
 									value={roleDrafts[person.user_id] ?? person.role_id}
-									disabled={!ready || busy}
+									disabled={!ready}
 									onchange={(e) => (roleDrafts[person.user_id] = e.currentTarget.value)}
 								>
 									{#each people.roles as role (role.id)}
@@ -167,8 +183,9 @@
 									<button
 										type="button"
 										class="btn secondary small"
-										disabled={!ready || busy}
-										aria-label={`Change ${person.name}'s role`}
+										disabled={!ready}
+										aria-disabled={waiting}
+										aria-label={`Change role for ${person.name}`}
 										onclick={() => changeRole(person)}>Change role</button
 									>
 								{/if}
@@ -177,13 +194,13 @@
 							{/if}
 							<span class="chip status-{person.status}">{STATUS[person.status] ?? person.status}</span>
 							{#if person.invitation_id && person.invitation_delivery_failed}
-								<span class="chip status-expired">Delivery failed — Resend</span>
+								<span class="chip status-expired">Delivery failed: use Resend</span>
 							{/if}
 							{#if person.can_confirm && person.status !== 'withdrawn'}
 								<span class="muted small">Can confirm</span>
 							{/if}
 							{#if person.status === 'invited' && person.invitation_expires_at}
-								<span class="muted small">until {formatDay(person.invitation_expires_at.slice(0, 10))}</span>
+								<span class="muted small">until {formatDay(expiresOn(person.invitation_expires_at))}</span>
 							{/if}
 						</div>
 						<div class="actions">
@@ -191,7 +208,8 @@
 								<button
 									type="button"
 									class="btn secondary small"
-									disabled={!ready || busy}
+									disabled={!ready}
+									aria-disabled={waiting}
 									aria-label="Resend invitation to {person.name}"
 									onclick={() =>
 										run(
@@ -203,9 +221,10 @@
 							<button
 								type="button"
 								class="btn secondary small"
-								disabled={!ready || busy}
-								aria-label={person.status === 'active' ? `Remove ${person.name} from the project` : `Cancel the invitation to ${person.name}`}
-								onclick={() => remove(person)}>{person.status === 'active' ? 'Remove' : 'Cancel invitation'}</button
+								disabled={!ready}
+								aria-disabled={waiting}
+								aria-label={cancels(person) ? `Cancel invitation for ${person.name}` : `Remove ${person.name} from the project`}
+								onclick={() => remove(person)}>{cancels(person) ? 'Cancel invitation' : 'Remove'}</button
 							>
 						</div>
 					</li>
@@ -253,11 +272,10 @@
 				</label>
 			</div>
 			<p class="hint">
-				They sign in with a one-time code sent to that address or number. Invitations last 7 days.{#if !studio}
-					People you invite appear on this list once they sign in.{/if}
+				They sign in with a one-time code sent to that address or number. Invitations last 7 days.{#if !studio}{' '}People you invite appear on this list once they sign in.{/if}
 			</p>
 			<FormMessage {message} />
-			<p><button class="btn" type="submit" disabled={!ready || busy}>Send invitation</button></p>
+			<p><button class="btn" type="submit" disabled={!ready} aria-disabled={waiting}>Send invitation</button></p>
 		</form>
 	{/if}
 </section>

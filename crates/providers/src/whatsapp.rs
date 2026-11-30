@@ -155,6 +155,20 @@ impl MetaCloudWhatsApp {
     }
 }
 
+/// Whether a failed Cloud API call is worth retrying (review O3-4): any 5xx or 429, and the
+/// rate-limit and temporary-failure error codes, which Meta answers with a 400:
+/// 130429 (throughput reached), 131056 (too many messages to this number), 131048 (spam rate
+/// limit), 4 / 80007 (app or account rate limit), 1 / 2 / 131000 / 131016 (unknown or temporary
+/// service error). Everything else (an invalid number, a template problem) is final.
+pub fn meta_error_is_transient(http_status: u16, code: i64) -> bool {
+    http_status == 429
+        || http_status >= 500
+        || matches!(
+            code,
+            1 | 2 | 4 | 80007 | 130429 | 131000 | 131016 | 131048 | 131056
+        )
+}
+
 #[async_trait]
 impl WhatsAppSender for MetaCloudWhatsApp {
     async fn send_template(
@@ -187,7 +201,7 @@ impl WhatsAppSender for MetaCloudWhatsApp {
             let code = body["error"]["code"].as_i64().unwrap_or(0);
             let sub = body["error"]["error_subcode"].as_i64().unwrap_or(0);
             let detail = format!("whatsapp http {}, meta error {code}/{sub}", status.as_u16());
-            return Err(if status.is_server_error() || status.as_u16() == 429 {
+            return Err(if meta_error_is_transient(status.as_u16(), code) {
                 ProviderError::Unavailable(detail)
             } else {
                 ProviderError::Rejected(detail)

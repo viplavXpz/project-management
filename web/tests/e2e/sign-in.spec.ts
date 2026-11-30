@@ -65,12 +65,52 @@ test.describe('on a 375px phone', () => {
 		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
 	});
 
-	test('an unknown identifier looks exactly like a known one', async ({ page }) => {
+	test('an unknown identifier looks exactly like a known one', async ({ page, playwright }) => {
+		/** What the API answers, and what the next page says, for one address. */
+		async function attempt(identifier: string) {
+			const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+			const res = await ctx.post('/api/auth/code/request', { data: { identifier, channel: 'email' } });
+			const body = await res.json().catch(() => null);
+			await ctx.dispose();
+
+			await open(page, '/sign-in');
+			await page.getByLabel('Email or WhatsApp number').fill(identifier);
+			await page.getByRole('button', { name: 'Send me a code' }).click();
+			await expect(page).toHaveURL(/\/sign-in\/code\?challenge=[0-9a-f-]{36}/);
+			await expect(page.getByLabel('6-digit code')).toBeVisible();
+			// Everything on the page but the address itself (and the resend countdown) must match.
+			const text = (await page.locator('main').innerText())
+				.replaceAll(identifier, '<address>')
+				.replace(/\d+s\b/g, 'Ns');
+			return {
+				status: res.status(),
+				keys: body ? Object.keys(body).sort() : null,
+				challengeShape: typeof body?.challenge_id === 'string' && /^[0-9a-f-]{36}$/.test(body.challenge_id),
+				text
+			};
+		}
+		const known = await attempt(seed.client_email);
+		const unknown = await attempt('nobody@example.com');
+		expect(unknown.status).toBe(known.status);
+		expect(unknown.keys).toEqual(known.keys);
+		expect(unknown.challengeShape).toBe(true);
+		expect(known.challengeShape).toBe(true);
+		expect(unknown.text).toBe(known.text);
+	});
+
+	test('a pasted code with a space keeps all six digits', async ({ page }) => {
 		await open(page, '/sign-in');
 		await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
 		await page.getByRole('button', { name: 'Send me a code' }).click();
 		await expect(page).toHaveURL(/\/sign-in\/code/);
-		await expect(page.getByLabel('6-digit code')).toBeVisible();
+		await page.locator('html[data-hydrated]').waitFor();
+		const input = page.getByLabel('6-digit code');
+		await input.focus();
+		const [verify] = await Promise.all([
+			page.waitForRequest((r) => r.url().endsWith('/api/auth/code/verify')),
+			page.keyboard.insertText('123 456')
+		]);
+		expect(verify.postDataJSON().code).toBe('123456');
 	});
 });
 

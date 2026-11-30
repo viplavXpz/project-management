@@ -12,7 +12,11 @@ export async function adminGet<T>(
 	options: { optional?: boolean } = {}
 ): Promise<T | null> {
 	const res = await api(fetchFn, path, { cookie: request.headers.get('cookie') });
-	if (res.status === 401) redirect(303, '/sign-in');
+	if (res.status === 401) {
+		// Back to this screen after signing in again.
+		const here = new URL(request.url);
+		redirect(303, `/sign-in?return_to=${encodeURIComponent(here.pathname + here.search)}`);
+	}
 	if (res.status === 404) {
 		if (options.optional) return null;
 		error(404, 'Not found');

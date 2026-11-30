@@ -9,6 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
+use crate::milestones::{lock_project, lock_projects};
 
 /// Where someone stands on the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +225,12 @@ async fn has_holder(
     .await
 }
 
+/// Lock the project (see `milestones::lock_project`) before changing who is on it. `false` when
+/// the caller cannot see it.
+pub async fn lock(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+    Ok(lock_project(conn, project).await?.is_some())
+}
+
 /// Whether someone at the client can confirm the plan (`plan.confirm`), counting only active
 /// members and invited members with a live, unexpired invitation.
 pub async fn has_confirmer(
@@ -274,6 +281,8 @@ pub async fn projects_left_without_decider(
     .bind(user.as_uuid())
     .fetch_all(&mut *conn)
     .await?;
+    // Decided under the project locks, like every change of who is on a project (review S3-3).
+    lock_projects(conn, &projects).await?;
     let mut stuck = Vec::new();
     for p in projects.into_iter().map(ProjectId) {
         if !waiting_work_keeps_a_decider(conn, p, now, Some(user)).await? {
@@ -307,6 +316,10 @@ pub async fn remove(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<PersonChange, sqlx::Error> {
+    // The last-confirmer rule reads the project's people: under the project lock (review S3-3).
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(PersonChange::NotFound);
+    }
     let changed = sqlx::query(
         "update app.project_members set status = 'removed' \
          where project_id = $1 and user_id = $2 and role_id is not null and status <> 'removed'",
@@ -360,6 +373,9 @@ pub async fn set_role(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<PersonChange, sqlx::Error> {
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(PersonChange::NotFound);
+    }
     let before: Option<(Uuid, String)> = sqlx::query_as(
         "select r.id, r.name from app.project_members pm \
          join app.roles r on r.id = pm.role_id \
@@ -384,15 +400,14 @@ pub async fn set_role(
         .bind(role.as_uuid())
         .execute(&mut *conn)
         .await?;
-    sqlx::query(
-        "update app.invitations set role_id = $3 \
-         where project_id = $1 and user_id = $2 and accepted_at is null and revoked_at is null",
-    )
-    .bind(project.as_uuid())
-    .bind(user.as_uuid())
-    .bind(role.as_uuid())
-    .execute(&mut *conn)
-    .await?;
+    // Through the studio-only definer: xp_app cannot update an invitation's role directly
+    // (review S3-4).
+    sqlx::query("select app.set_pending_invitation_role($1, $2, $3)")
+        .bind(project.as_uuid())
+        .bind(user.as_uuid())
+        .bind(role.as_uuid())
+        .execute(&mut *conn)
+        .await?;
     if !waiting_work_keeps_a_decider(conn, project, now, None).await? {
         return Ok(PersonChange::LastConfirmer);
     }
@@ -471,6 +486,10 @@ pub async fn remove_studio_member(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
+    // Assignments are planning rows: changed under the project lock (review S3-5).
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(false);
+    }
     let changed = sqlx::query(
         "update app.project_members set status = 'removed' \
          where project_id = $1 and user_id = $2 and role_id is null and status = 'active'",

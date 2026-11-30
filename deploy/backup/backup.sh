@@ -4,11 +4,14 @@
 #
 #   deploy/backup/backup.sh                 # dump + upload + prune
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
+#   deploy/backup/backup.sh --safety        # a local dump that deletes no other dump (restore.sh)
 #
 # Settings come from deploy/.env (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
 # BACKUP_S3_SECRET_ACCESS_KEY, optional BACKUP_S3_PREFIX and BACKUP_RETENTION_DAYS). The upload
-# runs in a throwaway rclone container; the host needs only Docker and bash.
-# Cron (host):  15 2 * * *  /opt/xperienz/deploy/backup/backup.sh >> /var/log/xperienz-backup.log 2>&1
+# runs in a throwaway rclone container; the host needs only Docker, bash and curl.
+# Optional BACKUP_ALERT_URL (a dead-man's-switch check such as healthchecks.io): pinged after a
+# good backup and at `<url>/fail` after a failed one, so a backup that fails or stops running
+# altogether gets noticed. Cron: see README.md ("Schedule it").
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,7 +21,19 @@ compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 rclone_image="rclone/rclone:1.71"
 
 local_only=false
-[[ "${1:-}" == "--local-only" ]] && local_only=true
+prune=true
+case "${1:-}" in
+"") ;;
+--local-only) local_only=true ;;
+--safety)
+	local_only=true
+	prune=false
+	;;
+*)
+	echo "usage: $0 [--local-only | --safety]" >&2
+	exit 64
+	;;
+esac
 
 # Read only the BACKUP_* settings from deploy/.env (never source the whole file).
 setting() {
@@ -26,6 +41,22 @@ setting() {
 	v="$(grep -E "^$1=" "$env_file" | tail -n 1 | cut -d= -f2- | sed -e 's/^ *//' -e 's/ *$//' -e 's/^"\(.*\)"$/\1/')" || true
 	printf '%s' "${v:-${2:-}}"
 }
+
+alert_url="$(setting BACKUP_ALERT_URL)"
+# Tell the monitor how the run ended; an unreachable monitor never fails the backup itself.
+alert() {
+	[[ -n "$alert_url" ]] || return 0
+	curl -fsS -m 10 --retry 3 -o /dev/null "$alert_url$1" || echo "could not reach BACKUP_ALERT_URL" >&2
+}
+on_exit() {
+	local status=$?
+	# Exit 2 (bucket not configured, the local dump was kept) is a failure worth an alert too.
+	if [[ $status -ne 0 ]]; then
+		echo "[$(date -u +%FT%TZ)] backup FAILED (exit $status)" >&2
+		$local_only || alert /fail
+	fi
+}
+trap on_exit EXIT
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 out_dir="$here/local"
@@ -42,8 +73,11 @@ mv "$out_dir/$file.part" "$out_dir/$file"
 "${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$out_dir/$file"
 echo "dump ok ($(du -h "$out_dir/$file" | cut -f1))"
 
-# Keep the three newest local dumps only.
-ls -1t "$out_dir"/xperienz-*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f
+# Keep the three newest local dumps only; a safety dump deletes nothing (the dump about to be
+# restored may well be an older one).
+if $prune; then
+	ls -1t "$out_dir"/xperienz-*.dump 2>/dev/null | tail -n +4 | xargs -r rm -f
+fi
 
 if $local_only; then
 	exit 0
@@ -79,3 +113,4 @@ rclone copyto "/data/$file" "dest:$bucket/$prefix/$file" --s3-upload-cutoff 64M
 echo "pruning uploads older than ${retention} days"
 rclone delete "dest:$bucket/$prefix/" --min-age "${retention}d" --include 'xperienz-*.dump'
 echo "[$(date -u +%FT%TZ)] backup done: $prefix/$file"
+alert ""

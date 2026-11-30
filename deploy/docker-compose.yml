@@ -165,7 +165,8 @@ services:
     restart: unless-stopped
     # tini as PID 1: forwards SIGTERM to the API and reaps children. The API then stops
     # accepting connections, finishes requests in flight (each at most REQUEST_TIMEOUT_SECS)
-    # and gives background sends SHUTDOWN_GRACE_SECS: 30 + 10 < 50.
+    # and gives background sends SHUTDOWN_GRACE_SECS: 30 + 10 < 50. The API refuses to start when
+    # the two add up to more than 45 (raise stop_grace_period first if you ever need longer).
     init: true
     stop_grace_period: 50s
     logging: *logging
