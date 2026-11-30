@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite dev --port 5173",
-    "build": "vite build",
+    "dev": "node scripts/copy-vendor.mjs && vite dev --port 5173",
+    "build": "node scripts/copy-vendor.mjs && vite build",
     "preview": "vite preview --port 5173",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "gen:api": "cargo run -q -p api --bin openapi > src/lib/api/openapi.json && openapi-typescript src/lib/api/openapi.json -o src/lib/api/schema.d.ts",

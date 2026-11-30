@@ -49,7 +49,8 @@ export default defineConfig({
 			url: `${WEB}/@vite/client`,
 			timeout: 120_000,
 			reuseExistingServer: !process.env.CI,
-			env: { API_BASE_URL: API }
+			// PUBLIC_TEST_HARNESS serves the players' test page /dev/media-harness (Task 17).
+			env: { API_BASE_URL: API, PUBLIC_TEST_HARNESS: '1' }
 		}
 	]
 });
