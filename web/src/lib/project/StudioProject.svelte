@@ -5,10 +5,13 @@
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
 	import { formatDay, formatInstant } from '$lib/format';
-	import { errorText } from '$lib/admin/errors';
+	import { NOTICE_TEXT, errorText } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { fieldCopy, messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { recordDecision } from '$lib/ui/record.svelte';
+	import History from './History.svelte';
+	import { viaPhrase } from './history';
 	import MilestoneCard from './MilestoneCard.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ProjectSettings from './ProjectSettings.svelte';
@@ -16,6 +19,8 @@
 		ChangeKind,
 		DateChange,
 		DelayFlag,
+		HistoryEntryStudio,
+		OnBehalfStudio,
 		PeopleStudio,
 		Person,
 		SendResult,
@@ -33,6 +38,7 @@
 		flags,
 		people,
 		projectPeople,
+		history = [],
 		can
 	}: {
 		id: string;
@@ -43,6 +49,8 @@
 		flags: DelayFlag[];
 		people: Person[];
 		projectPeople: PeopleStudio | null;
+		/** The project's history (`GET …/history`), newest first. */
+		history?: HistoryEntryStudio[];
 		can: string[];
 	} = $props();
 
@@ -59,25 +67,33 @@
 	// ---- the plan
 	let planMessage = $state('');
 	let warnings = $state<SendResult['warnings']>([]);
-	async function sendPlan() {
-		if (busy) return;
-		// A client milestone still on its template dates cannot be sent (dates_not_set): say so
-		// now, instead of a confirm dialog the API then refuses.
+	/** Information the last send returned (`no_client_confirmer`), shown while the plan stays Sent. */
+	let notices = $state<string[]>([]);
+	/** The date the client agrees for a client-facing milestone (what the send and the record show). */
+	const due = (m: StudioMilestone) => m.agreed_date ?? m.planned_end;
+	/**
+	 * The plan's client-facing milestones, or the reason it cannot go to the client yet (said
+	 * before any dialog the API would then refuse): a client milestone still on its template dates
+	 * (`dates_not_set`), or client dates going backwards in list order (`bad_order`).
+	 */
+	async function facingOrProblem(verb: string): Promise<StudioMilestone[] | string> {
 		if (milestones.some((m) => m.kind !== 'internal' && m.dates_placeholder)) {
-			warnings = [];
-			planMessage = await errorText(
-				new Response(JSON.stringify({ error: 'dates_not_set' }), { status: 422 })
-			);
-			return;
+			return errorText(new Response(JSON.stringify({ error: 'dates_not_set' }), { status: 422 }));
 		}
 		const facing = milestones.filter((m) => m.kind !== 'internal');
-		// Client-facing dates must not go backwards in list order (bad_order on send): name the
-		// first milestone that breaks it before the person confirms anything.
-		const due = (m: (typeof facing)[number]) => m.agreed_date ?? m.planned_end;
 		const broken = facing.findIndex((m, i) => i > 0 && due(m) < due(facing[i - 1]));
 		if (broken > 0) {
+			return `${facing[broken].name} is due before ${facing[broken - 1].name}, which comes earlier in the list. Move it up, or change its dates, then ${verb}.`;
+		}
+		return facing;
+	}
+	async function sendPlan() {
+		if (busy) return;
+		const facing = await facingOrProblem('send');
+		if (typeof facing === 'string') {
 			warnings = [];
-			planMessage = `${facing[broken].name} is due before ${facing[broken - 1].name}, which comes earlier in the list. Move it up, or change its dates, then send.`;
+			notices = [];
+			planMessage = facing;
 			return;
 		}
 		const dates = facing.map((m) => `${m.name}: ${formatDay(due(m))}`);
@@ -91,14 +107,63 @@
 		if (!ok) return;
 		planMessage = '';
 		warnings = [];
+		notices = [];
 		const result = await mutator.run<SendResult>(() => sendJson(fetch, 'POST', `${api}/plan/send`), {
-			done: 'Plan ready for the client to confirm. Let them know on WhatsApp.',
+			done: (data) =>
+				data?.notices?.includes('no_client_confirmer')
+					? `Sent. ${NOTICE_TEXT.no_client_confirmer}`
+					: 'Plan ready for the client to confirm. Let them know on WhatsApp.',
 			onOk: (data) => {
 				warnings = data?.warnings ?? [];
+				notices = (data?.notices ?? []).filter((n) => n in NOTICE_TEXT);
 			}
 		});
 		planMessage = messageOf(result, { confirmed: true });
 	}
+
+	/**
+	 * Record the client's confirmation, agreed outside the portal (from Draft or Sent). The
+	 * request carries exactly the dates the dialog showed (and the Sent version): if the plan
+	 * changed meanwhile the API refuses it (`409 plan_changed`), the page reloads and says so.
+	 */
+	async function recordConfirmation() {
+		if (busy) return;
+		const facing = await facingOrProblem('record');
+		if (typeof facing === 'string') {
+			warnings = [];
+			notices = [];
+			planMessage = facing;
+			return;
+		}
+		const version = plan.plan_status === 'sent' ? plan.snapshot?.version : undefined;
+		const agreed = await recordDecision({
+			title: "Record the client's confirmation",
+			summary: 'These dates become agreed:',
+			items: facing.map((m) => `${m.name}: ${formatDay(due(m))}`),
+			confirmLabel: 'Record confirmation'
+		});
+		if (!agreed) return;
+		planMessage = '';
+		warnings = [];
+		notices = [];
+		const result = await mutator.run(
+			() =>
+				sendJson(fetch, 'POST', `${api}/plan/record-confirmation`, {
+					dates: facing.map((m) => ({ milestone_id: m.id, due_date: due(m) })),
+					version,
+					agreed
+				}),
+			{
+				messages: {
+					plan_changed: 'The plan changed while you were recording. Check the dates and record again.'
+				},
+				done: "The client's confirmation is recorded. The agreed dates are locked."
+			}
+		);
+		planMessage = messageOf(result, { confirmed: true });
+	}
+	/** "agreed on a call, Mon 30 Nov 2026": how and when a recorded decision was agreed. */
+	const agreedText = (ob: OnBehalfStudio) => `agreed ${viaPhrase(ob.via)}, ${formatDay(ob.agreed_on)}`;
 	// One notice per state: a reopened confirmed plan is described by the plan-update line at
 	// the top (with what to do), a changed sent plan by this banner; the status line stays short.
 	const planBanner = $derived(
@@ -108,6 +173,8 @@
 	);
 	// Day-off warnings are about the plan that was just sent: they go once it is back to Draft.
 	const showWarnings = $derived(warnings.length > 0 && plan.plan_status === 'sent');
+	// The no-confirmer notice goes once someone at the client can confirm (an invitation, say).
+	const showNotices = $derived(notices.length > 0 && plan.plan_status === 'sent' && !projectPeople?.has_confirmer);
 	// A refusal to send is about the plan as it was: any change to the plan clears it.
 	$effect(() => {
 		void milestones;
@@ -215,6 +282,12 @@
 	let changeTo = $state('');
 	let changeReason = $state('');
 	let changeMessage = $state('');
+	/** Ask the client in the portal, or record a change they already agreed outside it. */
+	let changeMode = $state<'ask' | 'record'>('ask');
+	// Recording a decision for the client (Plan 3B); the one-step agreed change also needs the
+	// right to ask for one.
+	const canRecord = $derived(has('client_decision.record'));
+	const canRecordChange = $derived(canRecord && has('date_change.request'));
 	let changeForm: HTMLElement | undefined = $state();
 	const pendingFor = (milestoneId: string) =>
 		dateChanges.find((c) => c.status === 'pending' && c.milestone_id === milestoneId);
@@ -244,6 +317,7 @@
 	async function submitChange(event: SubmitEvent) {
 		event.preventDefault();
 		if (busy) return;
+		if (changeMode === 'record' && canRecordChange) return recordChange();
 		if (changeKind !== 'move') {
 			const m = milestones.find((x) => x.id === changeMilestone);
 			const name = m?.name ?? 'this milestone';
@@ -283,6 +357,86 @@
 		);
 		changeMessage = messageOf(result, { confirmed });
 	}
+	/**
+	 * What a decision does, in the words the client's own dialog uses: the summary of the record
+	 * dialog for an approval or a decline.
+	 */
+	function decisionEffect(kind: ChangeKind, name: string, from: string, to: string | null | undefined, approve: boolean): string {
+		if (kind === 'remove') {
+			return approve
+				? `${name} (agreed for ${formatDay(from)}) comes off the plan. The plan reopens: you then send it to the client again to confirm.`
+				: `${name} stays in the plan on ${formatDay(from)}.`;
+		}
+		if (kind === 'make_internal') {
+			return approve
+				? `${name} becomes studio work: it no longer has a date agreed with the client (it was ${formatDay(from)}). The plan reopens: you then send it to the client again to confirm.`
+				: `${name} stays on ${formatDay(from)}, as agreed.`;
+		}
+		return approve
+			? `${name} moves from ${formatDay(from)} to ${formatDay(to)}. This becomes the agreed date.`
+			: `${name} stays on ${formatDay(from)}. The new date is not agreed.`;
+	}
+	const DECIDE_MESSAGES: Record<string, string> = {
+		dates_out_of_order:
+			'The plan changed since this was asked: the new date would now be out of order with the other dates. Record a decline, or withdraw the request.'
+	};
+	/** Record the client's approval or decline of a waiting request, agreed outside the portal. */
+	async function recordDecide(c: DateChange, approve: boolean) {
+		if (busy) return;
+		const agreed = await recordDecision({
+			title: approve ? "Record the client's approval" : "Record the client's decline",
+			summary: decisionEffect(c.kind as ChangeKind, c.milestone_name, c.from_date, c.to_date, approve),
+			confirmLabel: approve ? 'Record approval' : 'Record decline'
+		});
+		if (!agreed) return;
+		changeMessage = '';
+		changeMessage = messageOf(
+			await mutator.run(() => sendJson(fetch, 'POST', `/api/date-changes/${c.id}/record-decision`, { approve, agreed }), {
+				messages: DECIDE_MESSAGES,
+				done: approve ? "The client's approval is recorded." : "The client's decline is recorded."
+			}),
+			{ confirmed: true }
+		);
+	}
+	/** Record a change the client agreed before it was ever asked in the portal (request and approval at once). */
+	async function recordChange() {
+		const m = milestones.find((x) => x.id === changeMilestone);
+		if (!m?.agreed_date) return;
+		const kind = changeKind;
+		const to = kind === 'move' ? changeTo : undefined;
+		const agreed = await recordDecision({
+			title: 'Record a change the client agreed',
+			summary: decisionEffect(kind, m.name, m.agreed_date, to, true),
+			items: [`Reason for the client: ${changeReason.trim()}`],
+			confirmLabel: 'Record approval'
+		});
+		if (!agreed) return;
+		changeMessage = '';
+		const result = await mutator.run<{ warning?: string | null }>(
+			() =>
+				sendJson(fetch, 'POST', `${api}/date-changes/record`, {
+					milestone_id: m.id,
+					kind,
+					to_date: to,
+					reason: changeReason.trim(),
+					agreed
+				}),
+			{
+				messages: CHANGE_MESSAGES,
+				done: (body) =>
+					body?.warning && to
+						? `The agreed change is recorded. Note: ${formatDay(to)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
+						: 'The agreed change is recorded.',
+				onOk: () => {
+					changeReason = '';
+					changeTo = '';
+					changeKind = 'move';
+					changeMode = 'ask';
+				}
+			}
+		);
+		changeMessage = messageOf(result, { confirmed: true });
+	}
 	/** One line saying what a request asks for. */
 	function asked(c: DateChange): string {
 		if (c.kind === 'remove') return `remove it (agreed for ${formatDay(c.from_date)})`;
@@ -315,6 +469,12 @@
 		declined: 'Declined by the client (original date kept)',
 		withdrawn: 'Withdrawn'
 	};
+	/** The status chip: a decision the studio recorded says it was made for the client. */
+	function statusWord(c: DateChange): string {
+		if (c.on_behalf && c.status === 'approved') return 'Approved for the client';
+		if (c.on_behalf && c.status === 'declined') return 'Declined for the client (original date kept)';
+		return STATUS_WORD[c.status] ?? c.status;
+	}
 
 	// ---- delay flags
 	let flagMilestone = $state('');
@@ -394,19 +554,38 @@
 			{plan.ever_sent ? 'Draft.' : 'Draft: not shown to the client yet.'}
 		{:else if plan.plan_status === 'sent'}
 			Sent{plan.snapshot ? ` on ${formatInstant(plan.snapshot.sent_at)}` : ''}: waiting for the client to confirm.
+		{:else if plan.snapshot?.on_behalf}
+			Confirmed for the client by {plan.snapshot.on_behalf.recorded_by.name}
+			{plan.snapshot.confirmed_at ? `on ${formatInstant(plan.snapshot.confirmed_at)}` : ''}
+			· {agreedText(plan.snapshot.on_behalf)}. Agreed dates are locked.
 		{:else}
 			Confirmed{plan.snapshot?.confirmed_by ? ` by ${plan.snapshot.confirmed_by.name}` : ''}
 			{plan.snapshot?.confirmed_at ? `on ${formatInstant(plan.snapshot.confirmed_at)}` : ''}. Agreed dates are locked.
 		{/if}
 	</p>
-	{#if has('plan.send') && plan.plan_status !== 'confirmed'}
-		<p>
-			<button type="button" class="btn" disabled={!ready} aria-disabled={waiting} onclick={sendPlan}>
-				{plan.plan_status === 'sent' ? 'Send again' : 'Send plan to client'}
-			</button>
+	{#if plan.plan_status === 'confirmed' && plan.snapshot?.on_behalf}
+		<p class="muted small" data-testid="plan-record-note">Note for the record: “{plan.snapshot.on_behalf.note}”</p>
+	{/if}
+	{#if plan.plan_status !== 'confirmed' && (has('plan.send') || canRecord)}
+		<p class="plan-actions">
+			{#if has('plan.send')}
+				<button type="button" class="btn" disabled={!ready} aria-disabled={waiting} onclick={sendPlan}>
+					{plan.plan_status === 'sent' ? 'Send again' : 'Send plan to client'}
+				</button>
+			{/if}
+			{#if canRecord}
+				<button type="button" class="btn secondary" disabled={!ready} aria-disabled={waiting} onclick={recordConfirmation}>
+					Record the client's confirmation
+				</button>
+			{/if}
 		</p>
 	{/if}
 	<FormMessage message={planMessage} />
+	{#if showNotices}
+		{#each notices as n (n)}
+			<p class="banner" role="status" data-testid="send-notice">Sent. {NOTICE_TEXT[n]}</p>
+		{/each}
+	{/if}
 	{#if showWarnings}
 		<div class="banner" role="status">
 			<p>Sent. Check these dates:</p>
@@ -420,7 +599,12 @@
 </section>
 
 {#if projectPeople}
-	<ProjectPeople projectId={id} people={projectPeople} studio={true} />
+	<ProjectPeople
+		projectId={id}
+		people={projectPeople}
+		studio={true}
+		decisionWaits={plan.plan_status === 'sent' || dateChanges.some((c) => c.status === 'pending')}
+	/>
 {/if}
 
 <section class="card note" aria-label="Studio note">
@@ -464,6 +648,7 @@
 				onmove={move}
 				onrequest={askToMove}
 				onwithdraw={withdrawChange}
+				onrecord={recordDecide}
 				pending={pendingFor(m.id)}
 			/>
 		{/each}
@@ -502,8 +687,8 @@
 <section class="card" aria-label="Date changes" bind:this={changeForm}>
 	<h2>Date changes</h2>
 	<p class="muted">
-		Agreed dates only move when the client approves, and a milestone with an agreed date is removed or made internal
-		only with their approval too. Until then it stays as agreed.
+		Agreed dates only move with the client's approval, given here or recorded by the studio. A milestone with an
+		agreed date is removed or made internal only with their approval too; until then it stays as agreed.
 	</p>
 	{#if dateChanges.length === 0}
 		<p class="muted">No requests yet.</p>
@@ -513,18 +698,35 @@
 				<li data-testid="date-change">
 					<div>
 						<strong>{c.milestone_name}</strong>: {asked(c)}
-						<span class="chip chip-{c.status}">{STATUS_WORD[c.status]}</span>
+						<span class="chip chip-{c.status}">{statusWord(c)}</span>
 					</div>
 					<div class="muted small">
 						“{c.reason}” — asked {c.requested_by ? `by ${c.requested_by.name} ` : ''}on {formatInstant(c.requested_at)}
 						{#if c.decided_at}
-							· {c.status === 'withdrawn' ? 'withdrawn' : 'decided'}
-							{c.decided_by ? `by ${c.decided_by.name} ` : ''}on {formatInstant(c.decided_at)}
+							{#if c.status === 'withdrawn'}
+								· withdrawn {c.decided_by ? `by ${c.decided_by.name} ` : ''}on {formatInstant(c.decided_at)}
+							{:else if c.on_behalf}
+								· {c.status} for the client by {c.on_behalf.recorded_by.name} · {agreedText(c.on_behalf)}
+							{:else}
+								· {c.status} by the client{c.decided_by ? ` (${c.decided_by.name})` : ''} on {formatInstant(c.decided_at)}
+							{/if}
 						{/if}
 					</div>
+					{#if c.on_behalf}<div class="muted small">Note for the record: “{c.on_behalf.note}”</div>{/if}
 					{#if c.decision_note}<div class="muted small">Client's note: “{c.decision_note}”</div>{/if}
-					{#if c.status === 'pending' && has('date_change.request')}
-						<p class="withdraw"><button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} aria-label="Withdraw request for {c.milestone_name}" onclick={() => withdrawChange(c)}>Withdraw request</button></p>
+					{#if c.status === 'pending' && (has('date_change.request') || canRecord)}
+						<p class="withdraw">
+							{#if canRecord}
+								<!-- Approving waits for a sent plan to be confirmed (the API refuses it: plan_sent). -->
+								{#if !planSent}
+									<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} aria-label="Record client's approval for {c.milestone_name}" onclick={() => recordDecide(c, true)}>Record client's approval</button>
+								{/if}
+								<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} aria-label="Record client's decline for {c.milestone_name}" onclick={() => recordDecide(c, false)}>Record client's decline</button>
+							{/if}
+							{#if has('date_change.request')}
+								<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} aria-label="Withdraw request for {c.milestone_name}" onclick={() => withdrawChange(c)}>Withdraw request</button>
+							{/if}
+						</p>
 					{/if}
 				</li>
 			{/each}
@@ -537,7 +739,20 @@
 		<FormMessage message={changeMessage} />
 	{:else if has('date_change.request') && agreed.length > 0}
 		<form onsubmit={submitChange} oninput={() => (changeMessage = '')} onchange={() => (changeMessage = '')} novalidate>
-			<h3>Ask the client to approve a change</h3>
+			<h3>{canRecordChange ? 'Change an agreed date' : 'Ask the client to approve a change'}</h3>
+			{#if canRecordChange}
+				<fieldset class="mode">
+					<legend>How the client approves it</legend>
+					<label class="choice">
+						<input type="radio" name="change-mode" value="ask" bind:group={changeMode} />
+						Ask the client in the portal
+					</label>
+					<label class="choice">
+						<input type="radio" name="change-mode" value="record" bind:group={changeMode} />
+						They already agreed: record it
+					</label>
+				</fieldset>
+			{/if}
 			<div class="fields">
 				<label>What to ask
 					<select
@@ -565,14 +780,20 @@
 				{/if}
 				<label>Reason for the client <input class="field" type="text" name="reason" maxlength="500" bind:value={changeReason} /></label>
 			</div>
-			{#if changeKind !== 'move'}
+			{#if changeMode === 'record' && canRecordChange}
+				<p class="hint">
+					Records the client's approval of this change, with how and when they agreed. It takes effect at once.
+				</p>
+			{:else if changeKind !== 'move'}
 				<p class="hint">
 					The client must approve this. Until they do, the milestone stays in the plan with its agreed date.
 				</p>
 			{/if}
 			<FormMessage message={changeMessage} />
 			<p>
-				<button class="btn" type="submit" disabled={!ready || !changeReady} aria-disabled={waiting}>Send request</button>
+				<button class="btn" type="submit" disabled={!ready || !changeReady} aria-disabled={waiting}>
+					{changeMode === 'record' && canRecordChange ? 'Record agreed change' : 'Send request'}
+				</button>
 			</p>
 			{#if !changeReady}
 				<p class="hint">
@@ -583,6 +804,12 @@
 	{:else}
 		<FormMessage message={changeMessage} />
 	{/if}
+</section>
+
+<section class="card" aria-label="History">
+	<h2>History</h2>
+	<p class="muted">What the client decided, or the studio recorded for them, and the finals released or taken back.</p>
+	<History entries={history} audience="studio" />
 </section>
 
 {#if has('delay_flag.view')}
@@ -728,8 +955,34 @@
 		font-size: 1rem;
 		margin-top: var(--space-4);
 	}
-	.withdraw {
+	.withdraw,
+	.plan-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 		margin: var(--space-2) 0 0;
+	}
+	.mode {
+		border: 0;
+		padding: 0;
+		margin: 0 0 var(--space-3);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-5);
+	}
+	.mode legend {
+		font-size: 0.85rem;
+		color: var(--text-2);
+		margin-bottom: var(--space-1);
+	}
+	.choice {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 44px;
+		font-size: 0.95rem;
+		color: var(--text);
 	}
 	.add {
 		margin-top: var(--space-4);

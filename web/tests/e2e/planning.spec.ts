@@ -440,12 +440,17 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(page.getByRole('article', { name: 'Final delivery' })).toBeVisible();
 	await expect(page.getByLabel('New milestone kind')).not.toContainText('Final delivery');
 
-	// Sending without a client lead explains what is missing, right by the button.
+	// No client login yet: the plan still goes (Plan 3B D8), and the page says the studio can
+	// record the client's confirmation when they agree.
+	const people = page.getByRole('region', { name: 'Client people on this project' });
+	await expect(people.getByTestId('no-confirmer')).toBeVisible();
 	await sendPlan(page);
-	await expect(page.getByRole('region', { name: 'Plan' }).getByRole('alert')).toContainText('Invite a client lead');
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+	await expect(page.getByRole('region', { name: 'Plan' }).getByTestId('send-notice')).toContainText(
+		'Nobody at the client can confirm in the portal'
+	);
 
 	// Invite one from the project page.
-	const people = page.getByRole('region', { name: 'Client people on this project' });
 	await people.getByLabel('Name').fill('Kim Client');
 	await people.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
 	await people.getByLabel('Role').selectOption({ label: 'Client lead' });
@@ -453,8 +458,8 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
 	await expect(people.getByTestId('project-person')).toContainText('Invited');
-
-	await sendPlan(page);
+	// Someone at the client can now confirm the plan that waits for them.
+	await expect(people.getByTestId('no-confirmer')).toHaveCount(0);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 

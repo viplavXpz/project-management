@@ -28,6 +28,7 @@
 			flags={data.flags}
 			people={data.people}
 			projectPeople={data.projectPeople}
+			history={data.history}
 			can={data.can}
 		/>
 		{#if data.studioPeople}
