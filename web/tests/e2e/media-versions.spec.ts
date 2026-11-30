@@ -242,8 +242,9 @@ test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ p
 	await client.locator('html[data-hydrated]').waitFor();
 	// P-13: every milestone counts its own versions, so the milestone name comes with the number.
 	await expect(client.getByTestId('review-title')).toHaveText('Layout review · Version 1');
-	// P-6: until comments arrive, the client is told how to send feedback.
-	await expect(client.getByTestId('feedback-for-now')).toContainText('send your feedback');
+	// Plan 4: the comment panel replaced the "comments arrive soon" notes.
+	await expect(client.getByTestId('comment-panel')).toBeVisible();
+	await expect(client.getByTestId('feedback-for-now')).toHaveCount(0);
 	await expect(client.getByTestId('comments-placeholder')).toHaveCount(0);
 	const texts = [await client.locator('body').innerText()];
 	await open(client, versionsPage());
