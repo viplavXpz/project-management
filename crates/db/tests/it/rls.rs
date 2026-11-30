@@ -802,9 +802,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "release_unassigned",
         "revoke_user_sessions",
         "role_is_builtin_admin",
+        "set_pending_invitation_role",
         "soft_delete_file",
         "soft_delete_version",
-        "set_pending_invitation_role",
         "visible_project_ids",
     ];
     let mut definers = Vec::new();
