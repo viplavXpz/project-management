@@ -1975,12 +1975,12 @@ export interface components {
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
         };
         /** @description The facts of one entry, by kind. Client-safe values only; the same for both audiences. */
-        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"];
+        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"] | components["schemas"]["ReviewEventFacts"];
         /**
          * @description What happened.
          * @enum {string}
          */
-        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn";
+        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened";
         HolidayView: {
             /** Format: date */
             date: string;
@@ -2033,7 +2033,7 @@ export interface components {
             slot_name: string;
         };
         /** @enum {string} */
-        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "expire_uploads" | "gc_objects";
+        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "comment_snapshot" | "expire_uploads" | "gc_objects";
         JobView: {
             /** Format: int32 */
             attempts: number;
@@ -2516,6 +2516,32 @@ export interface components {
         ReprocessQueued: {
             /** Format: uuid */
             job_id: string;
+        };
+        /**
+         * @description A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in
+         *     `project_history.facts`; every field but the milestone is optional by kind:
+         *     `feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,
+         *     items_approved), `version_approved` (items_approved), `extra_round_requested` (round),
+         *     `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason).
+         */
+        ReviewEventFacts: {
+            /** Format: int32 */
+            comments?: number | null;
+            /** @description `approved | declined` (extra-round decisions). */
+            decision?: string | null;
+            extra?: boolean | null;
+            /** Format: int32 */
+            items_approved?: number | null;
+            milestone_name: string;
+            /** @description The decline reason or the reopen reason, as the client reads it. */
+            reason?: string | null;
+            /** Format: int32 */
+            round?: number | null;
+            /**
+             * Format: int32
+             * @description "Version N" as the client numbers it.
+             */
+            version_client_number?: number | null;
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */

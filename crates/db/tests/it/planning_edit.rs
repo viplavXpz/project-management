@@ -570,10 +570,13 @@ async fn milestone_with_tasks_cannot_be_set_done_directly(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn milestone_done_when_all_tasks_done(pool: PgPool) {
+    // Plan 4 D18: a review milestone no longer follows its tasks; an internal one does.
     let w = world(pool).await;
     let (a, b) = with_user(&w.db.app, w.lead, async |c| {
-        let a = db::tasks::create(c, w.review, "Blocking", d(12, 6), d(12, 8), None, t0()).await?;
-        let b = db::tasks::create(c, w.review, "Lighting", d(12, 8), d(12, 10), None, t0()).await?;
+        let a =
+            db::tasks::create(c, w.internal, "Blocking", d(12, 1), d(12, 3), None, t0()).await?;
+        let b =
+            db::tasks::create(c, w.internal, "Lighting", d(12, 3), d(12, 5), None, t0()).await?;
         Ok::<_, sqlx::Error>((a, b))
     })
     .await
@@ -583,7 +586,7 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
     };
     let status = async |expect: &str| {
         let got: String = sqlx::query_scalar("select status from app.milestones where id = $1")
-            .bind(w.review.as_uuid())
+            .bind(w.internal.as_uuid())
             .fetch_one(&w.db.admin)
             .await
             .unwrap();
@@ -605,14 +608,14 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
     status("done").await;
     let completed: Option<DateTime<Utc>> =
         sqlx::query_scalar("select completed_at from app.milestones where id = $1")
-            .bind(w.review.as_uuid())
+            .bind(w.internal.as_uuid())
             .fetch_one(&w.db.admin)
             .await
             .unwrap();
     assert_eq!(completed, Some(t0()));
     // A finished milestone takes no new task: it would un-finish it (review B3-2).
     let extra = with_user(&w.db.app, w.lead, async |c| {
-        db::tasks::create(c, w.review, "Extra", d(12, 9), d(12, 10), None, t0()).await
+        db::tasks::create(c, w.internal, "Extra", d(12, 4), d(12, 5), None, t0()).await
     })
     .await
     .unwrap();

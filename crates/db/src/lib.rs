@@ -8,12 +8,23 @@
 //!   seed, pre-login definer-function wrappers, the per-request principal and the runtime pool.
 //! - [`versions`], [`slots`], [`files`], [`uploads`], [`renditions`], [`briefs`], [`finals`]:
 //!   request-side media data (Plan 3).
+//! - [`review_core`]: the review helpers every Plan 4 slice builds on; the review modules
+//!   (`comments`, `conflicts`, `rounds`, `approvals`, `approval_requests`, `addresses`,
+//!   `verdicts`, `model_view`, `review_state`, `assignments`, `comment_status`) belong to
+//!   the Plan 4 slices.
 //! - [`testing`] (cargo feature `testing`): test harness with a real `xp_app` pool and fixtures.
 
+pub mod addresses;
+pub mod approval_requests;
+pub mod approvals;
+pub mod assignments;
 pub mod audit;
 pub mod briefs;
 pub mod calendar;
+pub mod comment_status;
+pub mod comments;
 pub mod companies;
+pub mod conflicts;
 pub mod date_changes;
 pub mod delay_flags;
 pub mod deliveries;
@@ -23,6 +34,7 @@ pub mod history;
 pub mod invitations;
 pub mod jobs;
 pub mod milestones;
+pub mod model_view;
 pub mod notes;
 pub mod on_behalf;
 pub mod otp;
@@ -32,7 +44,10 @@ pub mod principal_loader;
 pub mod project_people;
 pub mod projects;
 pub mod renditions;
+pub mod review_core;
+pub mod review_state;
 pub mod roles;
+pub mod rounds;
 pub mod sessions;
 pub mod slots;
 pub mod tasks;
@@ -40,6 +55,7 @@ pub mod templates;
 pub mod tx;
 pub mod uploads;
 pub mod users;
+pub mod verdicts;
 pub mod versions;
 pub mod worker_side;
 

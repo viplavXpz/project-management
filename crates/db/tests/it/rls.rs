@@ -3,20 +3,31 @@
 //! Every query "as the app" runs over a real `xp_app` login (`TestDb::app`), never `SET ROLE`.
 
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
-use db::testing::{MemberStatus, NewInvitation, NewUser, StudioFixture, TestDb, UserStatus};
+use db::testing::{
+    MemberStatus, NewComment, NewFile, NewInvitation, NewUser, NewVersion, StudioFixture, TestDb,
+    UserStatus,
+};
 use db::tx::with_user;
 use domain::capability::{Cap, studio_offerable_caps};
 use domain::ids::{ClientCompanyId, ProjectId, RoleId, UserId};
+use domain::planning::MilestoneKind;
 use domain::principal::{ProjectScope, Side};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 /// Every table the foundation migration creates.
 const ALL_TABLES: &[&str] = &[
+    "approval_requests",
+    "approvals",
     "audit_events",
     "client_companies",
     "client_delay_flags",
     "client_users",
+    "comment_addresses",
+    "comment_assignments",
+    "comment_snapshots",
+    "comments",
+    "conflict_flags",
     "date_change_requests",
     "files",
     "gc_queue",
@@ -38,6 +49,7 @@ const ALL_TABLES: &[&str] = &[
     "renditions",
     "role_capabilities",
     "roles",
+    "rounds",
     "sessions",
     "slots",
     "studio_memberships",
@@ -427,6 +439,82 @@ async fn populate_everything(w: &World) {
     })
     .await
     .unwrap();
+
+    // Plan 4 (migration 0022): one row in every review table.
+    let review =
+        w.s.milestone(
+            w.p1,
+            90,
+            "Review seed",
+            MilestoneKind::Review,
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+        )
+        .await
+        .unwrap();
+    let slot = w.s.slot(review, 0, "Seed slot", w.admin).await.unwrap();
+    let file =
+        w.s.file(NewFile::ready(w.p1, "review", "seed.mp4", w.admin))
+            .await
+            .unwrap();
+    let version =
+        w.s.version(NewVersion {
+            shared_as: Some(1),
+            items: &[(slot, file)],
+            ..NewVersion::internal(review, 1, w.admin)
+        })
+        .await
+        .unwrap();
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(version)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let round = w.s.round(version, 1, w.riya, true, None).await.unwrap();
+    let sent =
+        w.s.comment(NewComment::sent(item, w.riya, round, 1))
+            .await
+            .unwrap();
+    let other =
+        w.s.comment(NewComment::sent(item, w.riya, round, 2))
+            .await
+            .unwrap();
+    w.s.approval(item, w.riya, Some(round), None).await.unwrap();
+    w.s.extra_request(round, w.riya).await.unwrap();
+    let (a, b) = if sent < other {
+        (sent, other)
+    } else {
+        (other, sent)
+    };
+    for sql in [
+        "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, \
+         assigned_by, assigned_at) select id, studio_id, project_id, $2, $2, now() \
+         from app.comments where id = $1",
+        "insert into app.comment_addresses (comment_id, version_id, studio_id, project_id, \
+         marked_by, marked_at) select id, version_id, studio_id, project_id, $2, now() \
+         from app.comments where id = $1",
+        "insert into app.comment_snapshots (comment_id, studio_id, project_id, object_key, \
+         content_type, width, height, created_at) select id, studio_id, project_id, \
+         'seed/' || id, 'image/jpeg', 480, 270, now() from app.comments where id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(sent)
+            .bind(w.admin.as_uuid())
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "insert into app.conflict_flags (studio_id, project_id, milestone_id, comment_a, \
+         comment_b, side, flagged_by, created_at) select studio_id, project_id, milestone_id, \
+         $1, $2, 'client', $3, now() from app.comments where id = $1",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(w.riya.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -642,7 +730,8 @@ async fn no_user_context_is_zero_rows_on_every_table(pool: PgPool) {
         );
 
         let can_select: bool =
-            sqlx::query_scalar("select has_table_privilege(current_user, $1, 'SELECT')")
+            // Column-level grants count (app.comments hides the draft marks, Plan 4).
+            sqlx::query_scalar("select has_any_column_privilege(current_user, $1, 'SELECT')")
                 .bind(format!("app.{table}"))
                 .fetch_one(&w.db.app)
                 .await
@@ -809,6 +898,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_touch_session",
         "auth_verify_otp",
         "can_create_projects",
+        "client_draft_marks",
         "client_mate_user_ids",
         "create_default_calendar",
         "current_side",
@@ -816,6 +906,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "delivery_attempt",
         "delivery_start",
         "gc_rejected_original",
+        "guard_comment_insert",
         "guard_plan_confirmed",
         "guard_version_item",
         "guard_version_update",
@@ -832,13 +923,16 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "on_behalf_matches",
         "on_behalf_subject_open",
         "release_unassigned",
+        "review_complete",
         "revoke_user_sessions",
         "role_is_builtin_admin",
         "set_pending_invitation_role",
+        "soft_delete_comment",
         "soft_delete_file",
         "soft_delete_slot",
         "soft_delete_version",
         "visible_project_ids",
+        "write_review_status",
     ];
     let mut definers = Vec::new();
     for r in &rows {

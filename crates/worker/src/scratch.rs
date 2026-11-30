@@ -391,7 +391,12 @@ pub mod estimate {
             JobKind::ProcessVideo => size
                 .saturating_add(duration_ms.map_or(0, video_outputs))
                 .saturating_add(MARGIN),
-            JobKind::RenderModelPoster | JobKind::ExpireUploads | JobKind::GcObjects => MARGIN,
+            // Plan 4 F1 placeholder: Slice C sizes the snapshot job (one ranged video_720 copy or
+            // one rendition) when it builds the pipeline.
+            JobKind::RenderModelPoster
+            | JobKind::CommentSnapshot
+            | JobKind::ExpireUploads
+            | JobKind::GcObjects => MARGIN,
         }
     }
 

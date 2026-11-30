@@ -317,3 +317,67 @@ Object.assign(MESSAGES, {
 		'The reason can only contain text and line breaks. Remove tabs or other special characters.',
 	already_recorded: 'A decision is already recorded for this. Reload the page to see it.'
 });
+// ---- Plan 4 review (Foundation F4): every new refusal code, written once for all slices ----
+Object.assign(MESSAGES, {
+	// Comments and anchors
+	empty_comment: 'Write what should change before saving.',
+	comment_too_long: 'Keep a comment under 4,000 characters. Split it into two if you need more.',
+	bad_characters:
+		'The text can only contain words and line breaks. Remove tabs or other special characters.',
+	too_many_comments: 'This version already has 500 draft comments. Send or delete some first.',
+	bad_anchor: "That mark isn't inside the picture. Place it again.",
+	frame_required: 'Pause on a frame before marking the video.',
+	frame_out_of_range: "That frame isn't part of this video. Pause on a frame and mark it again.",
+	bad_range: 'The in and out points must surround the frame you marked, inside the video.',
+	pin_needs_model: 'Pins go on 3D models. On a video or a still, place a point or a rectangle.',
+	mark_needs_media: 'On a 3D model, place a pin instead of a point or a rectangle.',
+	unknown_rendition: 'The model changed while you were pinning. Reload the page and pin again.',
+	bad_pin: "That pin couldn't be placed. Reset the view and pin again.",
+	not_current_review:
+		'This is an earlier version. Comments go on the latest version shared for review.',
+	review_approved: 'This review is approved, so it takes no more comments.',
+	not_draft: 'This comment has been sent, so it can no longer be changed.',
+	not_author: 'Only the person who wrote this comment can change it.',
+	not_addressed: 'Only a change the studio marked as made can be checked or reopened.',
+	bad_transition: "This comment can't move to that status from where it is now. Reload the page.",
+	note_required: 'Add a short reason.',
+	note_too_long: 'Keep the note short: 500 characters at most (300 for a brief).',
+	// The studio's board
+	not_on_project: 'Only people working on this project can be assigned.',
+	extra_round_pending:
+		'This is an extra round waiting for a Lead to accept it. Work starts once it is accepted.',
+	comment_closed: 'This comment is closed, so it takes no assignee.',
+	not_same_review: 'Only two comments of the same review can be flagged as conflicting.',
+	already_flagged: 'These two comments are already flagged as conflicting.',
+	same_comment: 'Choose two different comments.',
+	comment_not_open: 'Only open comments from an earlier version can be marked as addressed.',
+	other_milestone: 'That comment belongs to another milestone.',
+	// Rounds, approvals and extra rounds
+	nothing_to_send: 'There is nothing to send yet. Add a comment, check a change or approve an item.',
+	cannot_send: 'Your client lead sends the feedback for your team.',
+	extra_round_needs_lead:
+		'The included review rounds are used up, and your role cannot ask for an extra round. Your client lead can send this feedback.',
+	cannot_approve:
+		'Your client lead approves, or tells the studio, who records it for you.',
+	item_not_in_version: "That item isn't part of this version. Reload the page.",
+	pending_comments: 'Send or delete your draft comments first.',
+	already_not_counted: 'This round is already marked as not counted.',
+	batch_changed: 'Your team changed the drafts. Check the list again before sending.',
+	// Review status, sharing and release
+	client_reviewing:
+		'The client has started reviewing this version, so it can no longer be taken back.',
+	review_status_automatic:
+		'This milestone follows the review: it starts when a version is shared and is done when the client approves. If they approved outside the portal, record their approval.',
+	review_not_complete: 'Only a completed review can be reopened.',
+	not_approved:
+		'The client has not approved the final review yet. If they approved outside the portal, record their approval first.',
+	no_final_review:
+		"Nothing has been shared for review yet. Share the final version, then get or record the client's approval before releasing.",
+	// Feedback logged by the studio (Plan 3B)
+	not_logged: 'This feedback has already been recorded, so it can no longer be changed.',
+	nothing_to_record: 'There is nothing to record yet. Log what the client said, or check a change.',
+	logged_feedback_pending: 'Record or discard the logged feedback first.',
+	// Never expected: the server refused a decision without its record (a bug, not a person's
+	// mistake).
+	client_decision_unrecorded: 'Something went wrong on our side. Please try again.'
+});

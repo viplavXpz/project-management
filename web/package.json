@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "hash-wasm": "4.13.0",
+    "mediabunny": "1.66.0",
     "three": "0.187.0"
   }
 }

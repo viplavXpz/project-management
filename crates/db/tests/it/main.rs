@@ -1,9 +1,11 @@
 //! All integration tests of this crate in one test binary: each separate file under tests/
 //! would be linked on its own, and linking dominates the build time.
 
+mod assignments;
 mod auth_data;
 mod client_aware_rls;
 mod client_decisions_schema;
+mod comments;
 mod deliveries;
 mod finals_withdraw;
 mod gate3;
@@ -17,7 +19,12 @@ mod planning_setup;
 mod plans;
 mod read_only;
 mod recorded_decisions;
+mod review_core;
+mod review_rls;
+mod review_status;
+mod review_worker;
 mod rls;
+mod rounds;
 mod uploads;
 mod versions;
 mod worker_gate;

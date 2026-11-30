@@ -68,5 +68,10 @@ id_type!(
     UploadId,
     JobId,
     OnBehalfId,
-    HistoryEntryId
+    HistoryEntryId,
+    CommentId,
+    RoundId,
+    ApprovalId,
+    ApprovalRequestId,
+    ConflictFlagId
 );
