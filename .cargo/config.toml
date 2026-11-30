@@ -1,0 +1,4 @@
+# Windows dev machines: LLVM's linker (ships with the toolchain) links far faster than
+# Microsoft's link.exe. Linux builds (CI, Docker) are unaffected.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

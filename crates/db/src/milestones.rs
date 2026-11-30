@@ -8,8 +8,8 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, UserId};
 use domain::planning::{
-    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, milestone_edit_effect,
-    structure_edit_effect,
+    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, client_dates_in_order,
+    milestone_edit_effect, structure_edit_effect,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -27,6 +27,9 @@ pub struct MilestoneRow {
     pub planned_end: NaiveDate,
     pub agreed_date: Option<NaiveDate>,
     pub completed_at: Option<DateTime<Utc>>,
+    /// Dated by a template, not by a person yet: a plan is not sent while a client-facing
+    /// milestone still has placeholder dates (`dates_not_set`).
+    pub dates_placeholder: bool,
 }
 
 impl MilestoneRow {
@@ -38,6 +41,7 @@ impl MilestoneRow {
             planned_start: self.planned_start,
             planned_end: self.planned_end,
             agreed_date: self.agreed_date,
+            dates_placeholder: self.dates_placeholder,
         }
     }
 }
@@ -68,16 +72,28 @@ type Raw = (
     NaiveDate,
     Option<NaiveDate>,
     Option<DateTime<Utc>>,
+    bool,
 );
 
 type ClientRaw = (Uuid, i32, String, String, String, Option<NaiveDate>, Option<NaiveDate>, bool);
 
 const SELECT: &str = "select id, project_id, position, name, kind, status, planned_start, \
-     planned_end, agreed_date, completed_at from app.milestones";
+     planned_end, agreed_date, completed_at, dates_placeholder from app.milestones";
 
 fn convert(raw: Raw) -> Option<MilestoneRow> {
-    let (id, project, position, name, kind, status, planned_start, planned_end, agreed_date, completed_at) =
-        raw;
+    let (
+        id,
+        project,
+        position,
+        name,
+        kind,
+        status,
+        planned_start,
+        planned_end,
+        agreed_date,
+        completed_at,
+        dates_placeholder,
+    ) = raw;
     Some(MilestoneRow {
         id: MilestoneId(id),
         project_id: ProjectId(project),
@@ -89,6 +105,7 @@ fn convert(raw: Raw) -> Option<MilestoneRow> {
         planned_end,
         agreed_date,
         completed_at,
+        dates_placeholder,
     })
 }
 
@@ -118,6 +135,18 @@ pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    // While a plan that was sent before is being changed (Draft), the client keeps seeing the
+    // plan they were last sent: renames, removals and new milestones stay hidden until the next
+    // send (review P-14). Work statuses and agreed dates are live: they are facts, not drafts.
+    let plan: Option<String> = sqlx::query_scalar("select plan_status from app.projects where id = $1")
+        .bind(project.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await?;
+    if plan.as_deref() == Some("draft")
+        && let Some((sent, sent_at)) = crate::plans::last_sent(conn, project).await?
+    {
+        return from_snapshot(conn, project, sent, sent_at).await;
+    }
     let rows: Vec<ClientRaw> =
         sqlx::query_as(
             // A plan that was never sent is the studio's private draft: the client sees no
@@ -155,6 +184,64 @@ pub async fn list_client(
         .collect())
 }
 
+/// The client's view of a plan being changed: the snapshot they were last sent, with live
+/// statuses and agreed dates, and with what the client approved since (review P3-1): a removal
+/// they approved is gone, a milestone they approved making internal shows as internal. Studio
+/// drafts (renames, removals, new milestones) stay hidden until the next send (review P-14).
+async fn from_snapshot(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    sent: Vec<crate::plans::PlanContentMilestone>,
+    sent_at: DateTime<Utc>,
+) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    let live: Vec<(Uuid, String, String, String, Option<NaiveDate>)> = sqlx::query_as(
+        "select id, name, kind, status, agreed_date from app.milestones where project_id = $1",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let approved: Vec<(Uuid, String)> = sqlx::query_as(
+        "select milestone_ref, kind from app.date_change_requests \
+         where project_id = $1 and status = 'approved' and kind in ('remove', 'make_internal') \
+           and milestone_ref is not null and decided_at >= $2",
+    )
+    .bind(project.as_uuid())
+    .bind(sent_at)
+    .fetch_all(&mut *conn)
+    .await?;
+    let approved_as = |id: Option<Uuid>, kind: &str| {
+        id.is_some_and(|id| approved.iter().any(|(m, k)| *m == id && k == kind))
+    };
+    Ok(sent
+        .into_iter()
+        .filter(|m| !approved_as(m.id, "remove"))
+        .map(|mut m| {
+            if approved_as(m.id, "make_internal") {
+                m.kind = MilestoneKind::Internal;
+            }
+            // Snapshots from before ids were recorded match on name and kind.
+            let found = live.iter().find(|(id, name, kind, _, _)| match m.id {
+                Some(want) => *id == want,
+                None => *name == m.name && *kind == m.kind.as_str(),
+            });
+            let client_facing = m.kind.client_facing();
+            let agreed = found.and_then(|f| f.4).filter(|_| client_facing);
+            MilestoneClientRow {
+                id: MilestoneId(found.map(|f| f.0).or(m.id).unwrap_or_else(Uuid::now_v7)),
+                position: m.position,
+                name: m.name,
+                kind: m.kind,
+                status: found
+                    .and_then(|f| WorkStatus::parse(&f.3))
+                    .unwrap_or(m.status),
+                planned_start: if client_facing { m.start } else { None },
+                due_date: if client_facing { agreed.or(m.due) } else { None },
+                agreed: agreed.is_some(),
+            }
+        })
+        .collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct MilestoneInput<'a> {
     pub name: &'a str,
@@ -185,16 +272,37 @@ pub enum EditOutcome {
 }
 
 /// Lock the project row and read its plan state; `None` when the caller cannot see the project.
+///
+/// Every planning write (milestones, tasks, assignees, statuses, templates, plans, date
+/// changes) takes this lock **first**, before it touches any milestone or task row, so writes
+/// on one project run one after another and can never lock rows in opposite orders.
+/// `for no key update` still lets rows that merely reference the project (notes, flags,
+/// audit) be inserted meanwhile.
 pub(crate) async fn lock_project(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<PlanStatus>, sqlx::Error> {
     let status: Option<String> =
-        sqlx::query_scalar("select plan_status from app.projects where id = $1 for update")
+        sqlx::query_scalar("select plan_status from app.projects where id = $1 for no key update")
             .bind(project.as_uuid())
             .fetch_optional(conn)
             .await?;
     Ok(status.map(|s| PlanStatus::parse(&s).unwrap_or(PlanStatus::Draft)))
+}
+
+/// [`lock_project`] for several projects, in id order (so two writes that lock the same
+/// projects can never wait on each other). Projects the caller cannot see are skipped.
+pub(crate) async fn lock_projects(
+    conn: &mut PgConnection,
+    projects: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let mut ids = projects.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        lock_project(conn, ProjectId(id)).await?;
+    }
+    Ok(())
 }
 
 /// Carry out what an edit does to the plan and return the plan state afterwards.
@@ -298,22 +406,39 @@ pub async fn update(
     patch: &MilestonePatch<'_>,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
+    update_returning(conn, id, patch, now).await.map(|(out, _)| out)
+}
+
+/// The milestone as it was before an edit and as it is after it (for the audit trail).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub before: MilestoneRow,
+    pub after: MilestoneRow,
+}
+
+/// [`update`], also answering the row before and after the edit when it was applied.
+pub async fn update_returning(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    patch: &MilestonePatch<'_>,
+    now: DateTime<Utc>,
+) -> Result<(EditOutcome, Option<Change>), sqlx::Error> {
     let Some(before) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     let Some(plan) = lock_project(conn, before.project_id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     // Re-read under the lock so the rule sees the row as it now is.
     let Some(before) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     // Agreed dates never change through an edit, whatever else the edit does (a kind change
     // returns before the date rules run, so refuse it here, before anything is written).
     if let Some(agreed) = patch.agreed_date
         && agreed != before.agreed_date
     {
-        return Ok(EditOutcome::Refused("date_locked"));
+        return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let mut after = before.clone();
     if let Some(name) = patch.name {
@@ -333,7 +458,25 @@ pub async fn update(
     }
     let mut effect = milestone_edit_effect(plan, &before.facts(), &after.facts());
     if let EditEffect::Refused(code) = effect {
-        return Ok(EditOutcome::Refused(code));
+        return Ok((EditOutcome::Refused(code), None));
+    }
+    // Tasks lie inside their milestone's planned dates: an edit that would leave one outside
+    // is refused (it would strand the task, which then could not be edited).
+    if (after.planned_start != before.planned_start || after.planned_end != before.planned_end)
+        && after.planned_start <= after.planned_end
+    {
+        let strands: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.tasks where milestone_id = $1 \
+                 and (planned_start < $2 or planned_end > $3))",
+        )
+        .bind(id.as_uuid())
+        .bind(after.planned_start)
+        .bind(after.planned_end)
+        .fetch_one(&mut *conn)
+        .await?;
+        if strands {
+            return Ok((EditOutcome::Refused("tasks_outside_milestone"), None));
+        }
     }
     // A client-facing milestone's name is part of what a sent plan shows.
     if effect == EditEffect::Free
@@ -343,45 +486,26 @@ pub async fn update(
     {
         effect = EditEffect::WithdrawsSentPlan;
     }
-    // A milestone that stops being client-facing loses its agreed date: that is the structural
-    // change the plan is reopened for.
-    let drops_agreed = before.kind.client_facing() && !after.kind.client_facing();
-    if drops_agreed {
-        after.agreed_date = None;
+    // A milestone with an agreed date never stops being client-facing through an edit (the rules
+    // refuse it: that takes a client-approved change request), so the agreed date is never
+    // written here. Becoming client-facing starts without an agreed date; confirmation sets it.
+    // Setting a milestone's dates (even to the same days) makes them real, not placeholders.
+    if patch.planned_start.is_some() || patch.planned_end.is_some() {
+        after.dates_placeholder = false;
     }
-    // Becoming client-facing starts without an agreed date; confirmation sets it.
-    let write = async |c: &mut PgConnection| {
-        sqlx::query(
-            "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5, \
-                    agreed_date = $6 where id = $1",
-        )
-        .bind(id.as_uuid())
-        .bind(&after.name)
-        .bind(after.kind.as_str())
-        .bind(after.planned_start)
-        .bind(after.planned_end)
-        .bind(after.agreed_date)
-        .execute(c)
-        .await
-        .map(|_| ())
-    };
-    if drops_agreed {
-        allowing_agreed_change(conn, write).await?;
-        // A request to move a date that no longer exists would be meaningless (and could not be
-        // approved): withdraw it with the date.
-        sqlx::query(
-            "update app.date_change_requests set status = 'withdrawn', decided_at = $2 \
-             where milestone_id = $1 and status = 'pending'",
-        )
-        .bind(id.as_uuid())
-        .bind(now)
-        .execute(&mut *conn)
-        .await?;
-    } else {
-        write(conn).await?;
-    }
+    sqlx::query(
+        "update app.milestones set name = $2, kind = $3, planned_start = $4, planned_end = $5,                 dates_placeholder = $6 where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(&after.name)
+    .bind(after.kind.as_str())
+    .bind(after.planned_start)
+    .bind(after.planned_end)
+    .bind(after.dates_placeholder)
+    .execute(&mut *conn)
+    .await?;
     let plan_status = apply_effect(conn, before.project_id, plan, effect, now).await?;
-    Ok(EditOutcome::Applied { plan_status })
+    Ok((EditOutcome::Applied { plan_status }, Some(Change { before, after })))
 }
 
 pub async fn delete(
@@ -389,22 +513,96 @@ pub async fn delete(
     id: MilestoneId,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
+    delete_returning(conn, id, now).await.map(|(out, _)| out)
+}
+
+/// [`delete`], also answering the row that was deleted.
+pub async fn delete_returning(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    now: DateTime<Utc>,
+) -> Result<(EditOutcome, Option<MilestoneRow>), sqlx::Error> {
     let Some(found) = get(conn, id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
     };
     let Some(plan) = lock_project(conn, found.project_id).await? else {
-        return Ok(EditOutcome::NotFound);
+        return Ok((EditOutcome::NotFound, None));
+    };
+    // Re-read under the lock so the rules see the row as it now is.
+    let Some(found) = get(conn, id).await? else {
+        return Ok((EditOutcome::NotFound, None));
     };
     if found.kind == MilestoneKind::Delivery {
-        return Ok(EditOutcome::Refused("delivery_required"));
+        return Ok((EditOutcome::Refused("delivery_required"), None));
+    }
+    // A milestone whose date the client agreed is removed only with their approval (a `remove`
+    // change request), never directly.
+    if found.agreed_date.is_some() {
+        return Ok((EditOutcome::Refused("date_locked"), None));
     }
     let effect = structure_edit_effect(plan, found.kind);
+    // Its assignees (whole-milestone and on its tasks) go with it; whoever has no assignment
+    // left on the project loses access (review S3-1).
+    let people = people_of(conn, id).await?;
     sqlx::query("delete from app.milestones where id = $1")
         .bind(id.as_uuid())
         .execute(&mut *conn)
         .await?;
+    let by: Option<Uuid> = sqlx::query_scalar("select app.current_user_id()")
+        .fetch_one(&mut *conn)
+        .await?;
+    release_people(conn, found.project_id, &people, by.map(UserId), now).await?;
     let plan_status = apply_effect(conn, found.project_id, plan, effect, now).await?;
-    Ok(EditOutcome::Applied { plan_status })
+    Ok((EditOutcome::Applied { plan_status }, Some(found)))
+}
+
+/// Everyone assigned to the milestone, as a whole-milestone assignee or on one of its tasks
+/// (through `app.milestone_people`, so it also works in the client's context while it approves
+/// a removal). The caller holds the project lock.
+pub(crate) async fn people_of(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("select app.milestone_people($1)")
+        .bind(milestone.as_uuid())
+        .fetch_all(conn)
+        .await
+}
+
+/// [`crate::project_people::release_if_unassigned`] for several people after their milestone
+/// went (through `app.release_unassigned`, which also works in the client's context while it
+/// approves a removal). Each ended membership is audited as `project_member.released`.
+pub(crate) async fn release_people(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    people: &[Uuid],
+    by: Option<UserId>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    if people.is_empty() {
+        return Ok(());
+    }
+    let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
+        .bind(project.as_uuid())
+        .bind(people)
+        .fetch_all(&mut *conn)
+        .await?;
+    for user in released {
+        crate::audit::record(
+            conn,
+            crate::audit::AuditEntry {
+                actor: by,
+                preview_of: None,
+                action: "project_member.released",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "user": user, "reason": "no_assignments_left" }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Put the milestones in the given order. `ordered` must name every milestone of the project
@@ -439,6 +637,22 @@ pub async fn reorder(
             other => effect = other,
         }
     }
+    // Once the client has a plan, its client-facing milestones stay in order of their due dates
+    // (review P3-5): a reorder that breaks it is refused, as a send would be.
+    if plan != PlanStatus::Draft {
+        let moved: Vec<MilestoneFacts> = (0_i32..)
+            .zip(ordered)
+            .filter_map(|(new_position, id)| {
+                current.iter().find(|m| m.id == *id).map(|m| MilestoneFacts {
+                    position: new_position,
+                    ..m.facts()
+                })
+            })
+            .collect();
+        if !client_dates_in_order(&moved) {
+            return Ok(EditOutcome::Refused("dates_out_of_order"));
+        }
+    }
     for (new_position, id) in (0_i32..).zip(ordered) {
         sqlx::query("update app.milestones set position = $2 where id = $1")
             .bind(id.as_uuid())
@@ -454,12 +668,16 @@ pub async fn reorder(
 pub enum StatusOutcome {
     Applied,
     NotFound,
-    /// A milestone split into tasks is done when its tasks are (`has_tasks`).
+    /// A milestone split into tasks is done when its tasks are (`has_tasks`); the delivery is
+    /// not done before the client confirmed a plan (`plan_not_confirmed`).
     Refused(&'static str),
 }
 
 /// Write a status (and `completed_at`; finishing the Delivery milestone also stamps the project
 /// as delivered). Early finishing needs no approval, so no date rule applies here.
+///
+/// Writing the status a milestone already has changes nothing: `completed_at` keeps the time
+/// it was first finished (until it is reopened). Returns whether the status changed.
 pub(crate) async fn write_status(
     conn: &mut PgConnection,
     id: MilestoneId,
@@ -468,8 +686,9 @@ pub(crate) async fn write_status(
 ) -> Result<bool, sqlx::Error> {
     let done = status == WorkStatus::Done;
     let row: Option<(Uuid, String)> = sqlx::query_as(
-        "update app.milestones set status = $2, completed_at = case when $3 then $4 end \
-         where id = $1 returning project_id, kind",
+        "update app.milestones set status = $2, \
+                completed_at = case when $3 then coalesce(completed_at, $4) end \
+         where id = $1 and status <> $2 returning project_id, kind",
     )
     .bind(id.as_uuid())
     .bind(status.as_str())
@@ -494,6 +713,18 @@ pub(crate) async fn write_status(
     Ok(true)
 }
 
+/// Whether finishing this milestone would deliver a project whose plan the client never
+/// confirmed (review B2-7: Delivered needs a plan confirmed at least once).
+pub(crate) async fn delivers_unconfirmed(
+    conn: &mut PgConnection,
+    milestone: &MilestoneRow,
+) -> Result<bool, sqlx::Error> {
+    if milestone.kind != MilestoneKind::Delivery {
+        return Ok(false);
+    }
+    Ok(!crate::plans::ever_confirmed(conn, milestone.project_id).await?)
+}
+
 pub async fn set_status(
     conn: &mut PgConnection,
     id: MilestoneId,
@@ -503,6 +734,12 @@ pub async fn set_status(
     let Some(found) = get(conn, id).await? else {
         return Ok(StatusOutcome::NotFound);
     };
+    if lock_project(conn, found.project_id).await?.is_none() {
+        return Ok(StatusOutcome::NotFound);
+    }
+    if status == WorkStatus::Done && delivers_unconfirmed(conn, &found).await? {
+        return Ok(StatusOutcome::Refused("plan_not_confirmed"));
+    }
     let tasks: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
         .bind(id.as_uuid())
         .fetch_one(&mut *conn)
@@ -510,7 +747,6 @@ pub async fn set_status(
     if tasks > 0 {
         return Ok(StatusOutcome::Refused("has_tasks"));
     }
-    let _ = found;
     write_status(conn, id, status, now).await?;
     Ok(StatusOutcome::Applied)
 }
@@ -564,23 +800,63 @@ pub(crate) async fn ensure_member(
     Ok(())
 }
 
-/// Replace the milestone's assigned artists. Each becomes a project member.
+/// Remove the milestone's whole-milestone assignees, except those in `keep`, and return who was
+/// removed. Every removal of milestone assignees goes through here (replacing the list,
+/// splitting the milestone into tasks), so whatever must follow a removed assignment (such as
+/// ending project access with the person's last assignment) has one place to hook in.
+/// The caller holds the project lock.
+pub(crate) async fn remove_milestone_assignees(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    keep: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "delete from app.milestone_assignees where milestone_id = $1 and user_id <> all($2) \
+         returning user_id",
+    )
+    .bind(milestone.as_uuid())
+    .bind(keep)
+    .fetch_all(conn)
+    .await
+}
+
+/// Replace the milestone's assigned artists. Each becomes a project member; someone taken off
+/// who has no other assignment on the project loses their membership
+/// ([`crate::project_people::release_if_unassigned`], review P-4).
+///
+/// Only people being added are checked (`today` is the studio-local date): someone already
+/// assigned stays valid in the list even if their freelancer access has since ended, so the
+/// rest of the milestone can still be edited (review F-11).
 pub async fn set_assignees(
     conn: &mut PgConnection,
     id: MilestoneId,
     users: &[UserId],
+    today: NaiveDate,
+    by: UserId,
+    now: DateTime<Utc>,
 ) -> Result<AssignOutcome, sqlx::Error> {
     let Some(found) = get(conn, id).await? else {
         return Ok(AssignOutcome::NotFound);
     };
+    // Two saves of the list at once must not merge: the later one replaces the earlier whole.
+    if lock_project(conn, found.project_id).await?.is_none() {
+        return Ok(AssignOutcome::NotFound);
+    }
     let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
-    if !all_active_studio_users(conn, &ids).await? {
+    let current: Vec<Uuid> =
+        sqlx::query_scalar("select user_id from app.milestone_assignees where milestone_id = $1")
+            .bind(id.as_uuid())
+            .fetch_all(&mut *conn)
+            .await?;
+    let added: Vec<Uuid> = ids.iter().copied().filter(|u| !current.contains(u)).collect();
+    if !crate::project_people::all_assignable(conn, &added, today).await? {
         return Ok(AssignOutcome::Refused("invalid_assignee"));
     }
-    sqlx::query("delete from app.milestone_assignees where milestone_id = $1")
-        .bind(id.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    let removed = remove_milestone_assignees(conn, id, &ids).await?;
+    for gone in removed {
+        crate::project_people::release_if_unassigned(conn, found.project_id, UserId(gone), by, now)
+            .await?;
+    }
     for user in &ids {
         sqlx::query(
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \

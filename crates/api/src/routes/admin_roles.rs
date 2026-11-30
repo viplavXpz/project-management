@@ -199,7 +199,7 @@ fn role_name(raw: &str) -> Result<String, ApiError> {
     let name = raw.trim();
     if name.is_empty()
         || name.chars().count() > NAME_MAX_CHARS
-        || name.chars().any(char::is_control)
+        || crate::scope::has_control(name)
     {
         return Err(unprocessable("invalid_name"));
     }
@@ -210,6 +210,12 @@ fn role_name(raw: &str) -> Result<String, ApiError> {
 /// (`unknown_capability`), studio-only capabilities never go to a client role
 /// (`locked_cap_for_client_role`) and client-only ones never to a studio role
 /// (`locked_cap_for_studio_role`, ruling R14). Returns the sorted, de-duplicated keys.
+/// A studio role may never be given capabilities, or a reach, beyond the editor's own (C-1).
+fn studio_caps_within(p: &Principal, caps: &[&'static str], scope: Option<ProjectScope>) -> bool {
+    let caps: Option<Vec<Cap>> = caps.iter().map(|k| Cap::from_key(k)).collect();
+    caps.is_some_and(|caps| domain::can::grant_within(p, caps, scope))
+}
+
 fn validate_caps(side: Side, keys: &[String]) -> Result<Vec<&'static str>, ApiError> {
     if keys.len() > MAX_CAP_KEYS {
         return Err(ApiError::InvalidRequest);
@@ -367,6 +373,9 @@ async fn create(
                     .unwrap_or(ProjectScope::Assigned),
             ),
         };
+        if side == Side::Studio && !studio_caps_within(&p, &caps, scope) {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
         if roles::name_taken(conn, side, &name, None).await? {
             return Err(ApiError::Conflict("name_taken"));
         }
@@ -466,6 +475,15 @@ async fn update(
                     .collect::<BTreeSet<&str>>()
         });
 
+        if before.side == Side::Studio && (scope_change.is_some() || caps_change.is_some()) {
+            let after_caps: Vec<&'static str> = match &caps_change {
+                Some(c) => c.clone(),
+                None => before.caps.iter().filter_map(|k| Cap::from_key(k)).map(Cap::key).collect(),
+            };
+            if !studio_caps_within(&p, &after_caps, scope_change.or(before.scope)) {
+                return Err(unprocessable("role_exceeds_actor"));
+            }
+        }
         if is_admin_role && (scope_change.is_some() || caps_change.is_some()) {
             return Err(unprocessable("admin_role_fixed"));
         }

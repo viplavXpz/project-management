@@ -11,17 +11,18 @@ env:
 
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
-      postgres:
-        image: postgres:18
+      # The dev/test Postgres (same version as production); reused below by anchor.
+      postgres: &postgres
+        image: postgres:18.7
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres_dev
         ports:
           - 5544:5432
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
@@ -32,69 +33,154 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Create roles and database
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
-      - name: Run migrations as xp_migrator
-        run: |
-          if ls crates/db/migrations/*.sql >/dev/null 2>&1; then
-            cargo install sqlx-cli --no-default-features --features rustls,postgres --locked
-            sqlx migrate run --source crates/db/migrations --database-url "$MIGRATOR_DATABASE_URL"
-          else
-            echo "no migrations yet; skipping"
-          fi
+      - name: Apply migrations with the embedded migrate binary
+        run: cargo run --locked -q -p api --bin migrate
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  # Migrations applied on top of a database created and seeded by the PREVIOUS release, as a
+  # deploy does (catches migrations that only work on an empty database).
+  migrations-upgrade:
+    runs-on: ubuntu-24.04
+    services:
+      postgres: *postgres
+    env:
+      GOOGLE_WORKSPACE_DOMAIN: example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Pick the previous release
+        id: prev
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            prev="${{ github.event.pull_request.base.sha }}"
+          else
+            prev="$(git rev-parse HEAD~1 2>/dev/null || true)"
+          fi
+          echo "sha=$prev" >> "$GITHUB_OUTPUT"
+          echo "previous: ${prev:-none}"
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Schema and seed data of the previous release
+        if: steps.prev.outputs.sha != ''
+        run: |
+          git worktree add ../prev "${{ steps.prev.outputs.sha }}"
+          cd ../prev
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/prev" cargo run -q -p api --bin migrate
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target/prev" cargo run -q -p api --bin bootstrap -- \
+            --studio-name "CI studio" --admin-email admin@example.com --admin-name "CI Admin"
+      - name: "Upgrade with this commit's migrate binary, twice (it must be idempotent)"
+        run: |
+          cargo run --locked -q -p api --bin migrate
+          cargo run --locked -q -p api --bin migrate
+      - name: Bootstrap again on the upgraded schema, which is safe to re-run
+        run: |
+          cargo run --locked -q -p api --bin bootstrap -- \
+            --studio-name "CI studio" --admin-email admin@example.com --admin-name "CI Admin"
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres_dev
-        ports:
-          - 5544:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+      postgres: *postgres
     defaults:
       run:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-      - id: detect
-        name: Detect web app
-        working-directory: .
-        run: |
-          if [ -f web/package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "web/ not present yet; skipping"; fi
       # The API (built with the test-only endpoints) is started by Playwright, and the types
       # are generated from its OpenAPI contract: both need the Rust toolchain.
-      - if: steps.detect.outputs.present == 'true'
-        uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.97.0
-      - if: steps.detect.outputs.present == 'true'
-        uses: Swatinem/rust-cache@v2
-      - if: steps.detect.outputs.present == 'true'
-        name: Create roles and database
+      - uses: Swatinem/rust-cache@v2
+      - name: Create roles and database
         working-directory: .
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
-      - if: steps.detect.outputs.present == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 24.22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - if: steps.detect.outputs.present == 'true'
-        run: npm ci
-      - if: steps.detect.outputs.present == 'true'
-        run: npm run check
-      - if: steps.detect.outputs.present == 'true'
-        name: API types match the OpenAPI contract
+      - run: npm ci
+      - run: npm run check
+      - name: API types match the OpenAPI contract
         run: |
           npm run gen:api
           git diff --exit-code -- src/lib/api || (echo "Generated API types are stale: run 'npm run gen:api' and commit." && exit 1)
-      - if: steps.detect.outputs.present == 'true'
-        run: npx playwright install --with-deps chromium
-      - if: steps.detect.outputs.present == 'true'
+      - run: npx playwright install --with-deps chromium
+      - name: Browser tests (dev server)
         run: npx playwright test
+      # The production build, behind its real Content-Security-Policy (the dev server sends
+      # none), so a CSP regression fails here rather than in production.
+      - run: npm run build
+      - name: Smoke tests (production build)
+        run: npx playwright test -c playwright.prod.config.ts
+
+  images:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/api.Dockerfile
+          push: false
+          tags: xperienz-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build the web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web.Dockerfile
+          push: false
+          tags: xperienz-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Compose file is valid
+        run: |
+          printf '%s\n' APP_HOST=ci.example.com POSTGRES_PASSWORD=x APP_DB_PASSWORD=x \
+            MIGRATOR_DB_PASSWORD=x OTP_HMAC_SECRET=x GOOGLE_CLIENT_ID=x GOOGLE_CLIENT_SECRET=x \
+            GOOGLE_WORKSPACE_DOMAIN=example.com > /tmp/ci.env
+          docker compose -f deploy/docker-compose.yml --env-file /tmp/ci.env config -q
+
+  # Publishing is switched on by setting the repository variable REGISTRY (e.g. ghcr.io/<owner>)
+  # and, for a registry other than GHCR, the secrets REGISTRY_USERNAME / REGISTRY_PASSWORD.
+  # Until then this job is skipped and the server keeps building its own images.
+  publish:
+    if: ${{ vars.REGISTRY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [rust, migrations-upgrade, web, images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.REGISTRY }}
+          username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
+          password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/api.Dockerfile
+          push: true
+          tags: ${{ vars.REGISTRY }}/xperienz-api:${{ github.sha }}
+          cache-from: type=gha,scope=api
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/web.Dockerfile
+          push: true
+          tags: ${{ vars.REGISTRY }}/xperienz-web:${{ github.sha }}
+          cache-from: type=gha,scope=web

@@ -21,6 +21,7 @@ const ALL_TABLES: &[&str] = &[
     "holidays",
     "invitations",
     "invite_throttle_log",
+    "message_deliveries",
     "milestone_assignees",
     "milestone_templates",
     "milestones",
@@ -254,17 +255,24 @@ async fn populate_everything(w: &World) {
     w.s.member(w.p1, dev, Some(w.client_lead_role), MemberStatus::Invited)
         .await
         .unwrap();
-    w.s.invitation(NewInvitation {
-        side: Side::Client,
-        identifier: "dev@kestrel.com",
-        user_id: dev,
-        role_id: w.client_lead_role,
-        project_id: Some(w.p1),
-        invited_by: w.riya,
-        expires_at: t0() + Duration::days(7),
-    })
-    .await
-    .unwrap();
+    let dev_invitation =
+        w.s.invitation(NewInvitation {
+            side: Side::Client,
+            identifier: "dev@kestrel.com",
+            user_id: dev,
+            role_id: w.client_lead_role,
+            project_id: Some(w.p1),
+            invited_by: w.riya,
+            expires_at: t0() + Duration::days(7),
+        })
+        .await
+        .unwrap();
+    sqlx::query("select app.delivery_start($1, 'invitation', 'email', $2)")
+        .bind(w.s.id.as_uuid())
+        .bind(dev_invitation.as_uuid())
+        .execute(&w.db.app)
+        .await
+        .unwrap();
     sqlx::query(
         "insert into app.audit_events (studio_id, actor_user_id, action, target_type, target_id, data, at) \
          values ($1, $2, 'invitation.created', 'user', $3, '{}'::jsonb, $4)",
@@ -692,6 +700,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .await
     .unwrap();
     let expected_definers = [
+        "admin_delete_invitee",
         "auth_accept_invitation",
         "auth_bind_google_sub",
         "auth_create_otp_challenge",
@@ -710,13 +719,18 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "create_default_calendar",
         "current_side",
         "current_studio_id",
+        "delivery_attempt",
+        "delivery_start",
         "invite_find_user",
         "invite_insert_user",
         "invite_reserve_delivery",
         "invite_reserve_request",
+        "milestone_people",
         "my_company_ids",
+        "release_unassigned",
         "revoke_user_sessions",
         "role_is_builtin_admin",
+        "set_pending_invitation_role",
         "visible_project_ids",
     ];
     let mut definers = Vec::new();
@@ -819,7 +833,8 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             "{table}: policy for unexpected roles {roles:?}"
         );
         for expr in [r.get::<String, _>(4), r.get::<String, _>(5)] {
-            let calls = expr.matches("app.").count();
+            // Table references (`FROM app.t`) are not function calls.
+            let calls = expr.matches("app.").count() - expr.matches("FROM app.").count();
             let wrapped = expr.matches("SELECT app.").count();
             assert_eq!(
                 calls, wrapped,
@@ -868,17 +883,24 @@ async fn studio_isolation_two_studios(pool: PgPool) {
     )
     .await
     .unwrap();
-    b.invitation(NewInvitation {
-        side: Side::Client,
-        identifier: "zed@kestrel.com",
-        user_id: b_client,
-        role_id: b_client_role,
-        project_id: Some(b_project),
-        invited_by: b_admin,
-        expires_at: t0() + Duration::days(7),
-    })
-    .await
-    .unwrap();
+    let b_invitation = b
+        .invitation(NewInvitation {
+            side: Side::Client,
+            identifier: "zed@kestrel.com",
+            user_id: b_client,
+            role_id: b_client_role,
+            project_id: Some(b_project),
+            invited_by: b_admin,
+            expires_at: t0() + Duration::days(7),
+        })
+        .await
+        .unwrap();
+    sqlx::query("select app.delivery_start($1, 'invitation', 'whatsapp', $2)")
+        .bind(b.id.as_uuid())
+        .bind(b_invitation.as_uuid())
+        .execute(&w.db.app)
+        .await
+        .unwrap();
     sqlx::query(
         "insert into app.audit_events (studio_id, actor_user_id, action, target_type, at) \
          values ($1, $2, 'role.created', 'role', $3)",

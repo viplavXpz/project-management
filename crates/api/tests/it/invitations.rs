@@ -2,7 +2,6 @@
 //! revoke/resend, delivery without any token, acceptance by normal sign-in and the audit trail.
 //! Runs under a real `xp_app` login (forced RLS) with fake providers and a `FixedClock`.
 
-mod common;
 
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use axum::{
     http::{Request, Response, StatusCode, header},
 };
 use chrono::{DateTime, Utc};
-use common::*;
+use crate::common::*;
 use db::testing::MemberStatus;
 use db::tx::with_user;
 use domain::capability::Cap;
@@ -1018,6 +1017,11 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
         .staff("Lena", "lena@xperie.nz", h.roles.lead)
         .await
         .unwrap();
+    // A studio user outside the Workspace domains (Workspace addresses are refused outright).
+    h.studio
+        .freelancer("Fred", "fred@freelance.io", h.roles.freelancer, chrono::NaiveDate::from_ymd_opt(2027, 1, 31).unwrap())
+        .await
+        .unwrap();
     let osprey = h.studio.client_company("Osprey 2").await.unwrap();
     h.studio
         .client(osprey, "Omar", "omar@osprey.com")
@@ -1053,7 +1057,7 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
     for email in [
         "neha@kestrel.com",
         "sam@kestrel.com",
-        "lena@xperie.nz",
+        "fred@freelance.io",
         "omar@osprey.com",
         "mia@kestrel.com",
     ] {
@@ -1093,11 +1097,11 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
     let _ = pending_id(h, "sam@kestrel.com").await;
     // Nothing changed for staff, the other company's client or the active member.
     assert_eq!(
-        count(h, "select count(*) from app.project_members where user_id in (select id from app.users where email in ('lena@xperie.nz','omar@osprey.com'))").await,
+        count(h, "select count(*) from app.project_members where user_id in (select id from app.users where email in ('fred@freelance.io','omar@osprey.com'))").await,
         0
     );
     assert_eq!(
-        count(h, "select count(*) from app.invitations where identifier in ('lena@xperie.nz','omar@osprey.com','mia@kestrel.com')").await,
+        count(h, "select count(*) from app.invitations where identifier in ('fred@freelance.io','omar@osprey.com','mia@kestrel.com')").await,
         0
     );
     let status: String = sqlx::query_scalar(
@@ -1410,10 +1414,13 @@ async fn invite_requests_throttled_per_inviter_counting_concealed_attempts(pool:
     let lena_s = h.session_for(lena).await;
     let uri = format!("/api/projects/{}/invitations", w.p1);
     let role = h.roles.client_reviewer;
-    // 30 requests, half of them concealed (an existing studio user): all answer 201.
+    // (Workspace addresses are refused outright; another company's client is concealed.)
+    let osprey = h.studio.client_company("Osprey 3").await.unwrap();
+    h.studio.client(osprey, "Omar", "omar@osprey.com").await.unwrap();
+    // 30 requests, half of them concealed (an existing user of another company): all answer 201.
     for i in 0..30 {
         let email = if i % 2 == 0 {
-            "lena@xperie.nz".to_string()
+            "omar@osprey.com".to_string()
         } else {
             format!("u{i}@kestrel.com")
         };
@@ -1422,7 +1429,7 @@ async fn invite_requests_throttled_per_inviter_counting_concealed_attempts(pool:
     }
     // The 31st is refused whatever the target: concealed or brand new.
     let mut seen = Vec::new();
-    for email in ["lena@xperie.nz", "fresh@kestrel.com"] {
+    for email in ["omar@osprey.com", "fresh@kestrel.com"] {
         let res = post(h, &uri, Some(&w.riya_s), project_invite("U", email, role)).await;
         seen.push(snapshot(res).await);
     }
@@ -1579,6 +1586,7 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
             user: w.asha,
             preview_of: None,
         },
+        db::invitations::InviterSide::Studio,
         w.p1,
         w.kestrel,
         &ProjectInvite {
@@ -1606,6 +1614,7 @@ async fn lost_race_does_not_leave_aborted_transaction(pool: PgPool) {
                 user: riya,
                 preview_of: None,
             },
+            db::invitations::InviterSide::Client,
             p1,
             company,
             &ProjectInvite {

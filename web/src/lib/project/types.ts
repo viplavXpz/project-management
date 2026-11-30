@@ -16,5 +16,8 @@ export type SendResult = S['SendResult'];
 
 export type WorkStatus = 'not_started' | 'in_progress' | 'done';
 export type MilestoneKind = 'review' | 'internal' | 'delivery';
+/** What a change request asks the client to approve. */
+export type ChangeKind = 'move' | 'remove' | 'make_internal';
 export type PeopleStudio = S['ProjectPeopleStudio'];
 export type PeopleClient = S['ProjectPeopleClient'];
+export type StudioProjectPerson = S['StudioProjectPerson'];

@@ -2,11 +2,10 @@
 //! computed stage/health/turn on the project reads. Runs under a real `xp_app` login with a
 //! `FixedClock` at Tue 2026-12-01 09:00 UTC (14:30 IST).
 
-mod common;
 
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
-use common::*;
+use crate::common::*;
 use db::testing::MemberStatus;
 use domain::ids::{ClientCompanyId, ProjectId, UserId};
 use domain::planning::MilestoneKind;

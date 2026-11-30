@@ -4,7 +4,9 @@
 //!   `PUT .../tasks/{tid}/status` need `task.edit`; setting or changing the assignee also needs
 //!   `task.assign`.
 //! - Refusals are `422`: `bad_dates`, `task_outside_milestone`, `invalid_assignee`,
-//!   `invalid_name`. A task's dates lie inside its milestone's planned dates.
+//!   `invalid_name`, `invalid_date`, `milestone_done` (splitting a finished milestone).
+//!   A task's dates lie inside its milestone's planned dates (re-checked when they change).
+//!   The first task of a milestone takes its status, and a sole whole-milestone assignee.
 
 use std::collections::HashMap;
 
@@ -125,6 +127,22 @@ fn outcome(out: TaskOutcome) -> Result<Option<TaskId>, ApiError> {
     }
 }
 
+/// A newly named assignee must be someone work can go to today: not deactivated, and not a
+/// freelancer whose access ended (review P-3 v2). `invalid_assignee` otherwise.
+async fn check_new_assignee(
+    c: &mut PgConnection,
+    user: Option<Uuid>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), ApiError> {
+    let Some(user) = user else { return Ok(()) };
+    let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+    if db::project_people::all_assignable(c, &[user], today).await? {
+        Ok(())
+    } else {
+        Err(ApiError::Unprocessable("invalid_assignee"))
+    }
+}
+
 /// A task of the milestone in the path (which belongs to the project in the path).
 async fn owned_task(
     c: &mut PgConnection,
@@ -192,10 +210,12 @@ async fn create(
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
+    crate::scope::check_dates(&[Some(body.planned_start), Some(body.planned_end)])?;
     let name = clean_name(&body.name)?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, milestone).await?;
+        check_new_assignee(c, body.assignee_user_id, now).await?;
         let created = outcome(
             db::tasks::create(
                 c,
@@ -250,17 +270,30 @@ async fn update(
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
+    crate::scope::check_dates(&[body.planned_start, body.planned_end])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        owned_task(c, project, milestone, task).await?;
+        let seen = owned_task(c, project, milestone, task).await?.assignee_user_id;
+        let new_assignee = body.assignee_user_id.flatten();
+        if new_assignee.map(UserId) != seen {
+            check_new_assignee(c, new_assignee, now).await?;
+        }
         let patch = TaskPatch {
             name: name.as_deref(),
             planned_start: body.planned_start,
             planned_end: body.planned_end,
             assignee: body.assignee_user_id.map(|a| a.map(UserId)),
         };
-        outcome(db::tasks::update(c, task, &patch).await?)?;
+        // The assignee before the change is the one read under the project lock (review S3-3).
+        let (out, before) = db::tasks::update_returning(c, task, &patch).await?;
+        outcome(out)?;
+        if let Some(old) = before
+            && body.assignee_user_id.is_some()
+            && new_assignee != Some(old.as_uuid())
+        {
+            db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
+        }
         record(c, audit(&p, "task.updated", task.as_uuid(), project, now)).await?;
         Ok::<_, ApiError>(())
     })
@@ -286,7 +319,11 @@ async fn remove(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         owned_task(c, project, milestone, task).await?;
-        outcome(db::tasks::delete(c, task, now).await?)?;
+        let (out, before) = db::tasks::delete_returning(c, task, now).await?;
+        outcome(out)?;
+        if let Some(old) = before {
+            db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
+        }
         record(c, audit(&p, "task.deleted", task.as_uuid(), project, now)).await?;
         Ok::<_, ApiError>(())
     })

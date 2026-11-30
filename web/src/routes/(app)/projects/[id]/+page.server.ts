@@ -11,7 +11,8 @@ import type {
 	Person,
 	StudioMilestone,
 	StudioPlan,
-	StudioProject
+	StudioProject,
+	StudioProjectPerson
 } from '$lib/project/types';
 import type { PageServerLoad } from './$types';
 
@@ -37,19 +38,23 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	const caps = new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[params.id] ?? [])]);
 	const can = [...caps];
 
+	// The project itself first: a project that does not exist (or is not theirs) is the plain
+	// not-found page before anything else is asked. The rest is independent: ask at once.
 	if (me?.side === 'studio') {
 		const project = (await get<StudioProject>(''))!;
-		const milestones = (await get<StudioMilestone[]>('/milestones')) ?? [];
-		const plan = (await get<StudioPlan>('/plan'))!;
-		const dateChanges = (await get<DateChange[]>('/date-changes')) ?? [];
-		const flags = caps.has('delay_flag.view') ? ((await get<DelayFlag[]>('/delay-flags', true)) ?? []) : [];
-		const people = caps.has('task.assign')
-			? ((await get<Person[]>('/assignable-people', true)) ?? [])
-			: [];
-		const projectPeople = caps.has('client.invite')
-			? await get<PeopleStudio>('/people', true)
-			: null;
+		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople] = await Promise.all([
+			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
+			get<StudioPlan>('/plan').then((x) => x!),
+			get<DateChange[]>('/date-changes').then((x) => x ?? []),
+			caps.has('delay_flag.view') ? get<DelayFlag[]>('/delay-flags', true).then((x) => x ?? []) : [],
+			caps.has('task.assign') ? get<Person[]>('/assignable-people', true).then((x) => x ?? []) : [],
+			caps.has('client.invite') ? get<PeopleStudio>('/people', true) : null,
+			caps.has('task.assign') && caps.has('people.view_artist_names')
+				? get<StudioProjectPerson[]>('/studio-people', true)
+				: null
+		]);
 		return {
+			studioPeople,
 			side: 'studio' as const,
 			id: params.id,
 			project,
@@ -64,11 +69,11 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	}
 
 	const project = (await get<ClientProject>(''))!;
-	const milestones = (await get<ClientMilestone[]>('/milestones')) ?? [];
-	const plan = (await get<ClientPlan>('/plan'))!;
-	const dateChanges = (await get<DateChange[]>('/date-changes')) ?? [];
-	const projectPeople = caps.has('client.invite')
-		? await get<PeopleClient>('/people', true)
-		: null;
+	const [milestones, plan, dateChanges, projectPeople] = await Promise.all([
+		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
+		get<ClientPlan>('/plan').then((x) => x!),
+		get<DateChange[]>('/date-changes').then((x) => x ?? []),
+		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null
+	]);
 	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, can };
 };

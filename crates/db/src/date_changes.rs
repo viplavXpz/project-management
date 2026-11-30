@@ -1,22 +1,64 @@
-//! Date-change requests: the only way an agreed date moves. The studio asks, the client
-//! approves or declines; until approval the old date stands.
+//! Change requests: the only way an agreed date moves, and the only way a milestone with an
+//! agreed date is removed or made internal. The studio asks, the client approves or declines;
+//! until approval nothing changes.
 //!
-//! Rules (plan D6): any change to an agreed date goes through a request, earlier or later; a
-//! request to move earlier is accepted only when the milestone is already planned to finish by
-//! then (`to_date >= planned_end`); approval changes only `agreed_date`.
+//! Rules (plan D6, review fixes C-2 / P-1 / B2-2 / P-5):
+//! - any change to an agreed date goes through a request, earlier or later; a request to move
+//!   earlier is accepted only when the milestone is already planned to finish by then
+//!   (`to_date >= planned_end`); approving a move changes only `agreed_date`;
+//! - a move must keep the client-facing milestones in order of their due dates, when asked and
+//!   again when approved (`dates_out_of_order`);
+//! - removing (or making internal) a milestone with an agreed date is a request too; approval
+//!   deletes the milestone (or makes it internal) and reopens the plan like any structural change;
+//! - while a plan is Sent, nothing is asked or approved (`plan_sent`): the client is confirming a
+//!   snapshot, and live rows must not move under it;
+//! - a decided request outlives its milestone (it keeps the milestone's name).
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{DateChangeId, MilestoneId, ProjectId, UserId};
+use domain::planning::{
+    ChangeKind, MilestoneKind, PlanStatus, due_fits_client_order, structure_edit_effect,
+};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
-use crate::milestones::{allowing_agreed_change, lock_project};
+use crate::milestones::{
+    allowing_agreed_change, apply_effect, list_studio, lock_project, people_of, release_people,
+};
+
+/// What the studio asks the client to approve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// A new agreed date.
+    Move(NaiveDate),
+    /// Remove the milestone.
+    Remove,
+    /// Make the milestone internal (its agreed date goes).
+    MakeInternal,
+}
+
+impl Asked {
+    pub fn kind(self) -> ChangeKind {
+        match self {
+            Asked::Move(_) => ChangeKind::Move,
+            Asked::Remove => ChangeKind::Remove,
+            Asked::MakeInternal => ChangeKind::MakeInternal,
+        }
+    }
+
+    fn to_date(self) -> Option<NaiveDate> {
+        match self {
+            Asked::Move(date) => Some(date),
+            Asked::Remove | Asked::MakeInternal => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct RequestInput {
     pub milestone: MilestoneId,
-    pub to_date: NaiveDate,
+    pub asked: Asked,
     pub reason: String,
 }
 
@@ -24,7 +66,8 @@ pub struct RequestInput {
 pub enum RequestOutcome {
     Created(DateChangeId),
     NotFound,
-    /// `not_agreed`, `same_date`, `earlier_than_planned_end` or `request_pending`.
+    /// `plan_sent`, `not_agreed`, `same_date`, `earlier_than_planned_end`, `dates_out_of_order`,
+    /// `delivery_required` or `request_pending`.
     Refused(&'static str),
 }
 
@@ -34,19 +77,24 @@ pub enum DecideOutcome {
     Declined,
     AlreadyDecided,
     NotFound,
-    /// The milestone's planned end moved past the requested date meanwhile
-    /// (`planned_end_after_new_date`), or the date asked about is no longer the agreed one
-    /// (`request_stale`); nothing was changed.
+    /// Nothing was changed: the plan is Sent (`plan_sent`), the milestone's planned end moved past
+    /// the requested date meanwhile (`planned_end_after_new_date`), the move would now break the
+    /// client-facing order (`dates_out_of_order`), or the date asked about is no longer the
+    /// agreed one (`request_stale`).
     Refused(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DateChangeRow {
     pub id: DateChangeId,
-    pub milestone_id: MilestoneId,
+    pub kind: ChangeKind,
+    /// `None` once the milestone is gone (an approved removal).
+    pub milestone_id: Option<MilestoneId>,
+    /// The milestone's current name, or the name it had when it was removed.
     pub milestone_name: String,
     pub from_date: NaiveDate,
-    pub to_date: NaiveDate,
+    /// Set for moves only.
+    pub to_date: Option<NaiveDate>,
     pub reason: String,
     /// `pending`, `approved`, `declined` or `withdrawn`.
     pub status: String,
@@ -75,6 +123,17 @@ fn audit(
     }
 }
 
+/// Whether moving the milestone at `position` to `new_due` keeps the client-facing order.
+async fn fits_order(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    position: i32,
+    new_due: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    let facts: Vec<_> = list_studio(conn, project).await?.iter().map(|m| m.facts()).collect();
+    Ok(due_fits_client_order(&facts, position, new_due))
+}
+
 pub async fn request(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -82,27 +141,44 @@ pub async fn request(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<RequestOutcome, sqlx::Error> {
-    if lock_project(conn, project).await?.is_none() {
+    let Some(plan) = lock_project(conn, project).await? else {
         return Ok(RequestOutcome::NotFound);
-    }
-    let milestone: Option<(Option<NaiveDate>, NaiveDate)> = sqlx::query_as(
-        "select agreed_date, planned_end from app.milestones where id = $1 and project_id = $2",
+    };
+    let milestone: Option<(String, String, i32, Option<NaiveDate>, NaiveDate)> = sqlx::query_as(
+        "select name, kind, position, agreed_date, planned_end from app.milestones \
+         where id = $1 and project_id = $2",
     )
     .bind(input.milestone.as_uuid())
     .bind(project.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((agreed, planned_end)) = milestone else {
+    let Some((name, kind, position, agreed, planned_end)) = milestone else {
         return Ok(RequestOutcome::NotFound);
     };
+    if plan == PlanStatus::Sent {
+        return Ok(RequestOutcome::Refused("plan_sent"));
+    }
     let Some(agreed) = agreed else {
         return Ok(RequestOutcome::Refused("not_agreed"));
     };
-    if input.to_date == agreed {
-        return Ok(RequestOutcome::Refused("same_date"));
-    }
-    if input.to_date < planned_end {
-        return Ok(RequestOutcome::Refused("earlier_than_planned_end"));
+    match input.asked {
+        Asked::Move(to_date) => {
+            if to_date == agreed {
+                return Ok(RequestOutcome::Refused("same_date"));
+            }
+            if to_date < planned_end {
+                return Ok(RequestOutcome::Refused("earlier_than_planned_end"));
+            }
+            if !fits_order(conn, project, position, to_date).await? {
+                return Ok(RequestOutcome::Refused("dates_out_of_order"));
+            }
+        }
+        Asked::Remove | Asked::MakeInternal => {
+            // Every plan keeps exactly one final delivery.
+            if kind == MilestoneKind::Delivery.as_str() {
+                return Ok(RequestOutcome::Refused("delivery_required"));
+            }
+        }
     }
     let pending: bool = sqlx::query_scalar(
         "select exists (select 1 from app.date_change_requests where milestone_id = $1 and status = 'pending')",
@@ -114,16 +190,20 @@ pub async fn request(
         return Ok(RequestOutcome::Refused("request_pending"));
     }
     let id = DateChangeId::new();
+    let to_date = input.asked.to_date();
     sqlx::query(
         "insert into app.date_change_requests \
-         (id, studio_id, project_id, milestone_id, from_date, to_date, reason, requested_by, requested_at) \
-         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8)",
+         (id, studio_id, project_id, milestone_id, milestone_name, kind, from_date, to_date, reason, \
+          requested_by, requested_at) \
+         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(id.as_uuid())
     .bind(project.as_uuid())
     .bind(input.milestone.as_uuid())
+    .bind(&name)
+    .bind(input.asked.kind().as_str())
     .bind(agreed)
-    .bind(input.to_date)
+    .bind(to_date)
     .bind(&input.reason)
     .bind(by.as_uuid())
     .bind(now)
@@ -135,7 +215,14 @@ pub async fn request(
             by,
             "date_change.requested",
             id.as_uuid(),
-            serde_json::json!({ "project": project, "milestone": input.milestone, "from": agreed, "to": input.to_date }),
+            serde_json::json!({
+                "project": project,
+                "milestone": input.milestone,
+                "milestone_name": name,
+                "kind": input.asked.kind(),
+                "from": agreed,
+                "to": to_date,
+            }),
             now,
         ),
     )
@@ -170,6 +257,8 @@ pub async fn decide(
         .await
 }
 
+type Pending = (String, String, Option<Uuid>, String, NaiveDate, Option<NaiveDate>);
+
 async fn decide_in_window(
     conn: &mut PgConnection,
     id: DateChangeId,
@@ -182,46 +271,79 @@ async fn decide_in_window(
         return Ok(DecideOutcome::NotFound);
     };
     // The project lock serialises two simultaneous decisions on the same request.
-    if lock_project(conn, project).await?.is_none() {
+    let Some(plan) = lock_project(conn, project).await? else {
         return Ok(DecideOutcome::NotFound);
-    }
-    let row: Option<(String, Uuid, NaiveDate, NaiveDate)> = sqlx::query_as(
-        "select status, milestone_id, from_date, to_date from app.date_change_requests \
-         where id = $1 for update",
+    };
+    let row: Option<Pending> = sqlx::query_as(
+        "select status, kind, milestone_id, milestone_name, from_date, to_date \
+         from app.date_change_requests where id = $1 for update",
     )
     .bind(id.as_uuid())
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((status, milestone, from_date, to_date)) = row else {
+    let Some((status, kind, milestone, name, from_date, to_date)) = row else {
         return Ok(DecideOutcome::NotFound);
     };
     if status != "pending" {
         return Ok(DecideOutcome::AlreadyDecided);
     }
+    let kind = ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move);
     if approve {
-        let (kind, agreed, planned_end): (String, Option<NaiveDate>, NaiveDate) = sqlx::query_as(
-            "select kind, agreed_date, planned_end from app.milestones where id = $1",
-        )
-        .bind(milestone)
-        .fetch_one(&mut *conn)
-        .await?;
+        if plan == PlanStatus::Sent {
+            return Ok(DecideOutcome::Refused("plan_sent"));
+        }
+        let Some(milestone) = milestone else {
+            return Ok(DecideOutcome::Refused("request_stale"));
+        };
+        let (m_kind, agreed, planned_end, position): (String, Option<NaiveDate>, NaiveDate, i32) =
+            sqlx::query_as(
+                "select kind, agreed_date, planned_end, position from app.milestones where id = $1",
+            )
+            .bind(milestone)
+            .fetch_one(&mut *conn)
+            .await?;
+        let m_kind = MilestoneKind::parse(&m_kind).unwrap_or(MilestoneKind::Internal);
         // The request was about a date that is still the agreed one on a client-facing
         // milestone; if that stopped being true, it cannot be approved.
-        if kind == "internal" || agreed != Some(from_date) {
+        if !m_kind.client_facing() || agreed != Some(from_date) {
             return Ok(DecideOutcome::Refused("request_stale"));
         }
-        if planned_end > to_date {
-            return Ok(DecideOutcome::Refused("planned_end_after_new_date"));
-        }
-        allowing_agreed_change(conn, async |c| {
-            sqlx::query("update app.milestones set agreed_date = $2 where id = $1")
+        match (kind, to_date) {
+            (ChangeKind::Move, Some(to_date)) => {
+                if planned_end > to_date {
+                    return Ok(DecideOutcome::Refused("planned_end_after_new_date"));
+                }
+                if !fits_order(conn, project, position, to_date).await? {
+                    return Ok(DecideOutcome::Refused("dates_out_of_order"));
+                }
+                sqlx::query("update app.milestones set agreed_date = $2 where id = $1")
+                    .bind(milestone)
+                    .bind(to_date)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            (ChangeKind::Remove, _) => {
+                // The milestone's assignees go with it; whoever has no assignment left on the
+                // project loses access, as when the studio deletes a milestone (review S3-1).
+                let people = people_of(conn, MilestoneId(milestone)).await?;
+                sqlx::query("delete from app.milestones where id = $1")
+                    .bind(milestone)
+                    .execute(&mut *conn)
+                    .await?;
+                release_people(conn, project, &people, Some(by), now).await?;
+                apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
+            }
+            (ChangeKind::MakeInternal, _) => {
+                sqlx::query(
+                    "update app.milestones set kind = 'internal', agreed_date = null where id = $1",
+                )
                 .bind(milestone)
-                .bind(to_date)
-                .execute(c)
-                .await
-                .map(|_| ())
-        })
-        .await?;
+                .execute(&mut *conn)
+                .await?;
+                apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
+            }
+            (ChangeKind::Move, None) => return Ok(DecideOutcome::Refused("request_stale")),
+        }
     }
     sqlx::query(
         "update app.date_change_requests set status = $2, decided_by = $3, decided_at = $4, decision_note = $5 \
@@ -240,7 +362,14 @@ async fn decide_in_window(
             by,
             if approve { "date_change.approved" } else { "date_change.declined" },
             id.as_uuid(),
-            serde_json::json!({ "project": project, "milestone": milestone, "to": to_date }),
+            serde_json::json!({
+                "project": project,
+                "milestone": milestone,
+                "milestone_name": name,
+                "kind": kind,
+                "from": from_date,
+                "to": to_date,
+            }),
             now,
         ),
     )
@@ -281,10 +410,11 @@ pub async fn withdraw(
 
 type Raw = (
     Uuid,
-    Uuid,
+    String,
+    Option<Uuid>,
     String,
     NaiveDate,
-    NaiveDate,
+    Option<NaiveDate>,
     String,
     String,
     Uuid,
@@ -294,26 +424,48 @@ type Raw = (
     Option<String>,
 );
 
+/// Every request of the project, newest first, named as the studio sees the milestone now.
 pub async fn list(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<DateChangeRow>, sqlx::Error> {
+    list_named(conn, project, false).await
+}
+
+/// The same for client users: each request keeps the milestone name it was asked about. A
+/// rename the studio has not sent yet stays hidden from the client (review S3-6).
+pub async fn list_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<DateChangeRow>, sqlx::Error> {
+    list_named(conn, project, true).await
+}
+
+async fn list_named(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    stored_name: bool,
+) -> Result<Vec<DateChangeRow>, sqlx::Error> {
     let rows: Vec<Raw> = sqlx::query_as(
-        "select r.id, r.milestone_id, m.name, r.from_date, r.to_date, r.reason, r.status, \
-                r.requested_by, r.requested_at, r.decided_at, r.decided_by, r.decision_note \
-         from app.date_change_requests r join app.milestones m on m.id = r.milestone_id \
+        "select r.id, r.kind, r.milestone_id, \
+                case when $2 then r.milestone_name else coalesce(m.name, r.milestone_name) end, \
+                r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
+                r.decided_at, r.decided_by, r.decision_note \
+         from app.date_change_requests r left join app.milestones m on m.id = r.milestone_id \
          where r.project_id = $1 order by r.requested_at desc, r.id desc",
     )
     .bind(project.as_uuid())
+    .bind(stored_name)
     .fetch_all(conn)
     .await?;
     Ok(rows
         .into_iter()
         .map(
-            |(id, milestone, name, from_date, to_date, reason, status, by, at, decided_at, decided_by, note)| {
+            |(id, kind, milestone, name, from_date, to_date, reason, status, by, at, decided_at, decided_by, note)| {
                 DateChangeRow {
                     id: DateChangeId(id),
-                    milestone_id: MilestoneId(milestone),
+                    kind: ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move),
+                    milestone_id: milestone.map(MilestoneId),
                     milestone_name: name,
                     from_date,
                     to_date,

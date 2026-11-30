@@ -2,7 +2,8 @@
 	let { turn }: { turn: 'studio' | 'client' } = $props();
 </script>
 
-<span class="turn {turn}">{turn === 'client' ? '◔ Client' : '◑ Studio'}</span>
+<!-- The glyph is decoration: screen readers hear only "Client" or "Studio". -->
+<span class="turn {turn}"><span aria-hidden="true">{turn === 'client' ? '◔' : '◑'}</span> {turn === 'client' ? 'Client' : 'Studio'}</span>
 
 <style>
 	.turn {

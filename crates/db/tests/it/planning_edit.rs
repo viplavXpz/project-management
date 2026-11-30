@@ -333,8 +333,9 @@ async fn removing_the_delivery_milestone_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
+    // A review milestone without an agreed date (added after the last confirmation) is removed
+    // directly, and that reopens the confirmed plan.
     let w = world(pool).await;
-    w.s.agree(w.review, d(12, 10)).await.unwrap();
     set_plan(&w, "confirmed").await;
     let out = with_user(&w.db.app, w.lead, async |c| {
         db::milestones::delete(c, w.review, t0()).await
@@ -342,13 +343,12 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(out, applied(PlanStatus::Draft));
-    // Turning a locked review milestone into an internal one drops its agreed date, reopening too.
+    // Turning one into an internal milestone reopens it too.
     let w2_review = w
         .s
         .milestone(w.project, 5, "Second review", MilestoneKind::Review, d(12, 7), d(12, 9))
         .await
         .unwrap();
-    w.s.agree(w2_review, d(12, 9)).await.unwrap();
     set_plan(&w, "confirmed").await;
     let out = update(
         &w,
@@ -357,7 +357,29 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     )
     .await;
     assert_eq!(out, applied(PlanStatus::Draft));
-    assert_eq!(agreed(&w, w2_review).await, None);
+    // With an agreed date neither is a direct edit any more (review C-2): it takes a
+    // client-approved change request.
+    let w3_review = w
+        .s
+        .milestone(w.project, 6, "Third review", MilestoneKind::Review, d(12, 7), d(12, 9))
+        .await
+        .unwrap();
+    w.s.agree(w3_review, d(12, 9)).await.unwrap();
+    set_plan(&w, "confirmed").await;
+    let out = update(
+        &w,
+        w3_review,
+        MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+    )
+    .await;
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::delete(c, w3_review, t0()).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    assert_eq!(agreed(&w, w3_review).await, Some(d(12, 9)));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -462,13 +484,14 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(completed, Some(t0()));
-    // Deleting the unfinished one leaves the milestone done; a new open task reopens it.
-    with_user(&w.db.app, w.lead, async |c| {
+    // A finished milestone takes no new task: it would un-finish it (review B3-2).
+    let extra = with_user(&w.db.app, w.lead, async |c| {
         db::tasks::create(c, w.review, "Extra", d(12, 9), d(12, 10), None, t0()).await
     })
     .await
     .unwrap();
-    status("in_progress").await;
+    assert_eq!(extra, TaskOutcome::Refused("milestone_done"));
+    status("done").await;
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -480,7 +503,7 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
         .unwrap();
     assert!(seen.is_empty());
     let out = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.artist]).await
+        db::milestones::set_assignees(c, w.review, &[w.artist], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();
@@ -493,9 +516,10 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(names, vec![(w.review, w.artist, "Arjun".to_string())]);
-    // Replacing the list empties it; membership stays.
+    // Replacing the list empties it; with their last assignment gone, the artist's access to
+    // the project goes too (review P-4).
     with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[]).await
+        db::milestones::set_assignees(c, w.review, &[], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();
@@ -506,10 +530,10 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
     let still = with_user(&w.db.app, w.artist, async |c| db::projects::list_studio(c).await)
         .await
         .unwrap();
-    assert_eq!(still.len(), 1);
+    assert!(still.is_empty(), "membership released with the last assignment");
     // Clients and unknown people are not valid assignees.
     let bad = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.riya]).await
+        db::milestones::set_assignees(c, w.review, &[w.riya], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
     })
     .await
     .unwrap();

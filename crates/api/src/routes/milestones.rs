@@ -10,9 +10,12 @@
 //!   (`task.edit`).
 //!
 //! An edit answers `{plan_status}` (the plan state after it: an edit can withdraw a sent plan or
-//! reopen a confirmed one). Refusals are `422 {"error": <code>}`: `date_locked`,
+//! reopen a confirmed one). A milestone with an agreed date is neither deleted nor made internal
+//! here (`date_locked`): that is a client-approved change request (`routes::date_changes`).
+//! Refusals are `422 {"error": <code>}`: `date_locked`,
 //! `beyond_agreed_date`, `bad_dates`, `delivery_required`, `delivery_exists`, `bad_order`,
-//! `has_tasks`, `invalid_assignee`.
+//! `has_tasks`, `invalid_assignee`, `tasks_outside_milestone` (a date edit would leave a task
+//! outside the milestone), `invalid_date` (any date outside 2000..=2100).
 
 use axum::{
     Json, Router,
@@ -81,6 +84,9 @@ pub struct MilestoneStudioView {
     pub agreed_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
+    /// The dates came from a template and nobody has set them yet: the plan cannot be sent
+    /// (`dates_not_set`) while a client-facing milestone has them.
+    pub dates_placeholder: bool,
     /// Present only for callers who may see artist names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignees: Option<Vec<PersonRef>>,
@@ -164,6 +170,17 @@ fn audit(
     }
 }
 
+/// The values an audit entry records for a milestone (review B2-3 / P-11: entries used to be `{}`).
+fn values(m: &MilestoneRow) -> serde_json::Value {
+    json!({
+        "name": m.name,
+        "kind": m.kind,
+        "planned_start": m.planned_start,
+        "planned_end": m.planned_end,
+        "agreed_date": m.agreed_date,
+    })
+}
+
 fn clean_name(text: &str) -> Result<String, ApiError> {
     let t = text.trim();
     if t.is_empty() || crate::scope::has_control(t) || t.chars().count() > NAME_MAX_CHARS {
@@ -237,6 +254,7 @@ async fn list(
                         planned_end: m.planned_end,
                         agreed_date: m.agreed_date,
                         completed_at: m.completed_at.map(instant),
+                        dates_placeholder: m.dates_placeholder,
                         assignees: see_names.then(|| {
                             assignees
                                 .iter()
@@ -275,11 +293,12 @@ async fn assignable(
 ) -> Result<Json<Vec<PersonRef>>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::TaskAssign, project)?;
+    let today = state.clock.now().with_timezone(&domain::clock::studio_tz()).date_naive();
     let rows = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
-        Ok(db::tasks::assignable_people(c).await?)
+        Ok(db::tasks::assignable_people(c, today).await?)
     })
     .await?;
     Ok(Json(
@@ -315,6 +334,7 @@ async fn create(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_dates(&[Some(body.planned_start), Some(body.planned_end)])?;
     let name = clean_name(&body.name)?;
     let now = state.clock.now();
     let id = MilestoneId::new();
@@ -335,7 +355,23 @@ async fn create(
         let plan_status = edit_result(out)?;
         record(
             c,
-            audit(&p, "milestone.created", Some(id.as_uuid()), project, json!({ "kind": body.kind }), now),
+            audit(
+                &p,
+                "milestone.created",
+                Some(id.as_uuid()),
+                project,
+                json!({
+                    "kind": body.kind,
+                    "after": {
+                        "name": name,
+                        "kind": body.kind,
+                        "planned_start": body.planned_start,
+                        "planned_end": body.planned_end,
+                        "agreed_date": null,
+                    }
+                }),
+                now,
+            ),
         )
         .await?;
         Ok::<_, ApiError>(plan_status)
@@ -389,6 +425,7 @@ async fn update(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
+    crate::scope::check_dates(&[body.planned_start, body.planned_end, body.agreed_date.flatten()])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
@@ -400,9 +437,12 @@ async fn update(
             planned_end: body.planned_end,
             agreed_date: body.agreed_date,
         };
-        let out = db::milestones::update(c, id, &patch, now).await?;
+        let (out, change) = db::milestones::update_returning(c, id, &patch, now).await?;
         let plan_status = edit_result(out)?;
-        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, json!({}), now)).await?;
+        let data = change.map_or(json!({}), |ch| {
+            json!({ "before": values(&ch.before), "after": values(&ch.after) })
+        });
+        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, data, now)).await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -426,9 +466,10 @@ async fn remove(
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
-        let out = db::milestones::delete(c, id, now).await?;
+        let (out, gone) = db::milestones::delete_returning(c, id, now).await?;
         let plan_status = edit_result(out)?;
-        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, json!({}), now)).await?;
+        let data = gone.map_or(json!({}), |m| json!({ "before": values(&m) }));
+        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, data, now)).await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -502,7 +543,8 @@ async fn assign(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
-        match db::milestones::set_assignees(c, id, &users).await? {
+        let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+        match db::milestones::set_assignees(c, id, &users, today, p.user_id, now).await? {
             AssignOutcome::Applied => {}
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),

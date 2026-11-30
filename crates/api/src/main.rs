@@ -1,6 +1,15 @@
-use std::{net::SocketAddr, process::ExitCode, sync::Arc};
+//! The API server.
+//!
+//! - `api`: serve until SIGTERM or Ctrl-C, then stop accepting connections, let requests in
+//!   flight finish (each bounded by `REQUEST_TIMEOUT_SECS`) and give background sends up to
+//!   `SHUTDOWN_GRACE_SECS` to complete.
+//! - `api healthcheck`: exit 0 when `GET /api/health` on the local server answers 200 (the
+//!   container health check; the image has no curl).
 
-use api::{AppState, Config, build_app, config::EmailProvider, config::WhatsAppProvider};
+use std::{process::ExitCode, sync::Arc, time::Duration};
+
+use api::config::{EmailProvider, LogFormat, WhatsAppProvider};
+use api::{AppState, Config, build_app, ops};
 use auth::google::{GoogleVerifier, GoogleVerifierConfig, IdTokenVerifier, UnconfiguredVerifier};
 use domain::clock::SystemClock;
 use providers::{
@@ -8,14 +17,44 @@ use providers::{
     WhatsAppSender,
 };
 
+fn bind_addr() -> String {
+    std::env::var("BIND_ADDR")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".into())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,tower_http=info".into()),
-        )
-        .init();
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return match ops::healthcheck(&ops::local_addr_for(&bind_addr())).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("healthcheck: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let format = match LogFormat::from_env() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("fatal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info,tower_http=info".into());
+    match format {
+        LogFormat::Text => tracing_subscriber::fmt().with_env_filter(filter).init(),
+        LogFormat::Json => tracing_subscriber::fmt()
+            .json()
+            .flatten_event(true)
+            .with_current_span(true)
+            .with_span_list(false)
+            .with_env_filter(filter)
+            .init(),
+    }
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -26,7 +65,8 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    // Config::from_env refuses EMAIL_PROVIDER=ses / WHATSAPP_PROVIDER=meta without their settings.
+    // Config::from_env refuses EMAIL_PROVIDER=ses / WHATSAPP_PROVIDER=meta without their
+    // settings, and the capture/fake providers on a public origin (unless ALLOW_FAKE_PROVIDERS).
     let config = Config::from_env()?;
 
     let email: Arc<dyn EmailSender> = match config.email_provider {
@@ -51,6 +91,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             token: config.whatsapp_token.clone(),
             otp_template: config.whatsapp_otp_template.clone(),
             language: config.whatsapp_otp_template_language.clone(),
+            invite_language: config.whatsapp_invite_template_language.clone(),
         })?),
     };
 
@@ -68,24 +109,34 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Runtime xp_app pool; every released connection runs `RESET app.user_id`.
-    let db = db::pool::app_pool_options(10)
+    let db = db::pool::app_pool_options(config.db_pool_size)
         .connect(&config.app_database_url)
         .await?;
+    let grace = Duration::from_secs(config.shutdown_grace_secs);
     let state = AppState {
-        db,
+        db: db.clone(),
         config: Arc::new(config),
         clock: Arc::new(SystemClock),
         email,
         whatsapp,
         google,
     };
-    let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("listening on {addr}");
-    axum::serve(
-        listener,
-        build_app(state).into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    ops::serve(listener, build_app(state), ops::shutdown_signal()).await?;
+
+    let pending = ops::background().running();
+    if pending > 0 {
+        tracing::info!(pending, "waiting for background sends");
+        if !ops::background().drain(grace).await {
+            tracing::warn!(
+                pending = ops::background().running(),
+                "background sends still running at shutdown; abandoning them"
+            );
+        }
+    }
+    db.close().await;
+    tracing::info!("stopped");
     Ok(())
 }

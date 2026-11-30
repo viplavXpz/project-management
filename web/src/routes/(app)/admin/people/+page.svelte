@@ -1,42 +1,64 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
-	import { formatDay, formatInstant } from '$lib/format';
+	import { formatDay, formatInstant, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
 
 	type User = components['schemas']['AdminUserView'];
+	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();
 
 	let message = $state('');
-	let busy = $state(false);
+	const mutator = createMutator();
+	const waiting = $derived(mutator.busy ? 'true' : undefined);
+	let ready = $state(false);
+	onMount(() => (ready = true));
+	const canPreview = $derived(data.me.studio_caps.includes('preview_as.use'));
+	// Freelancer access can end today at the earliest (studio time).
+	const today = istToday();
+
+	// Nobody manages someone whose role holds more than their own, nor gives a role beyond their
+	// own (the API refuses both: role_exceeds_actor, preview_target_stronger). The same rule as
+	// the API's: every permission of the role is one the viewer holds, and a role that reaches
+	// all projects needs a viewer who does too. Without the roles list (no roles.manage) nothing
+	// can be judged here, so nothing is hidden and the API's refusal explains.
+	const myCaps = $derived(new Set(data.me.studio_caps));
+	const myRole = $derived.by((): Role | null => {
+		const me = data.users.find((u) => u.id === data.me.user_id);
+		return data.roles.find((r) => r.id === me?.role_id) ?? null;
+	});
+	function within(roleId: string | null | undefined): boolean {
+		const role = roleId ? data.roles.find((r) => r.id === roleId) : undefined;
+		if (!role || role.side !== 'studio') return true;
+		if (role.project_scope === 'all' && myRole && myRole.project_scope !== 'all') return false;
+		return role.caps.every((cap) => myCaps.has(cap));
+	}
+	/** Whether the viewer may manage this person at all (themself always: their own role is theirs). */
+	const manageable = (u: User) => u.id === data.me.user_id || u.side !== 'studio' || within(u.role_id);
+	/** The roles the viewer may give this person (their current role stays listed, to show it). */
+	const roleOptions = (u: User) => data.roles.filter((r) => r.id === u.role_id || within(r.id));
 
 	function status(u: User): string {
 		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation cancelled';
+		if (u.status === 'active' && u.access_ended) return 'Access ended';
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
-	/** Run an API call; show its failure in plain language, or confirm and refresh on success. */
-	async function run(call: () => Promise<Response>, done = '') {
-		if (busy) return false;
-		busy = true;
+	/** Run an API call: its failure in plain language next to the table, or a toast and a reload. */
+	async function run(
+		call: () => Promise<Response>,
+		done = '',
+		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
+	) {
 		message = '';
-		try {
-			const res = await call();
-			if (res.ok) {
-				if (done) toast(done);
-				await invalidateAll();
-			} else {
-				message = await errorText(res);
-			}
-			return res.ok;
-		} finally {
-			busy = false;
-		}
+		const result = await mutator.run(call, { done, ...options });
+		message = messageOf(result, { confirmed });
+		return result;
 	}
 
 	function patch(u: User, body: Record<string, unknown>) {
@@ -48,23 +70,30 @@
 	}
 
 	async function deactivate(u: User) {
+		if (mutator.busy) return;
 		const ok = await confirmAction({
 			title: `Deactivate ${u.display_name}?`,
 			body: "They are signed out straight away and can't sign in again until you reactivate them. Their history stays.",
 			confirmLabel: 'Deactivate',
 			danger: true
 		});
-		if (ok) await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`);
+		if (ok)
+			await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`, { confirmed: true });
 	}
 
 	async function previewAs(u: User) {
+		if (mutator.busy) return;
 		message = '';
-		const res = await api(fetch, `/api/admin/preview/${u.id}`, { method: 'POST' });
-		if (res.status === 204) {
-			// The session changed: reload so everything shows what they see.
-			window.location.assign('/');
-		} else {
-			message = await errorText(res);
+		try {
+			const res = await api(fetch, `/api/admin/preview/${u.id}`, { method: 'POST' });
+			if (res.status === 204) {
+				// The session changed: reload so everything shows what they see.
+				window.location.assign('/');
+			} else {
+				message = await errorText(res);
+			}
+		} catch {
+			message = NETWORK_ERROR;
 		}
 	}
 
@@ -77,7 +106,7 @@
 	}
 
 	async function revoke(u: User) {
-		if (!u.pending_invitation_id) return;
+		if (!u.pending_invitation_id || mutator.busy) return;
 		const ok = await confirmAction({
 			title: `Cancel ${u.display_name}'s invitation?`,
 			body: 'They will not be able to sign in with it. You can invite them again later.',
@@ -88,18 +117,63 @@
 		if (!ok) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}`, { method: 'DELETE' }),
-			`${u.display_name}'s invitation was cancelled.`
+			`${u.display_name}'s invitation was cancelled.`,
+			{ confirmed: true }
 		);
 	}
 
-	async function changeRole(u: User, event: Event) {
-		// Keep the element: after an await, `event.currentTarget` is gone.
-		const select = event.currentTarget as HTMLSelectElement;
-		const role_id = select.value;
-		if (!(await run(() => patch(u, { role_id }), `${u.display_name}'s role was changed.`))) {
-			// Refused: show the role they really have.
-			select.value = u.role_id ?? '';
-		}
+	/** Someone who was invited but never got in can be deleted (for example a mistaken address). */
+	function neverGotIn(u: User): boolean {
+		return u.status === 'invited' && !u.last_active_at;
+	}
+
+	async function deleteInvitee(u: User) {
+		if (mutator.busy) return;
+		const ok = await confirmAction({
+			title: `Delete ${u.display_name}?`,
+			body: "They never accepted their invitation. Their account and invitations are deleted, and the address can be invited again. This can't be undone.",
+			confirmLabel: 'Delete',
+			cancelLabel: 'Keep them',
+			danger: true
+		});
+		if (ok)
+			await run(() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.display_name} was deleted.`, {
+				confirmed: true
+			});
+	}
+
+	/** The freelancer access end date being edited, by user id. */
+	let endDrafts: Record<string, string> = $state({});
+
+	async function saveAccessEnd(u: User) {
+		const access_ends_on = endDrafts[u.id];
+		if (!access_ends_on || access_ends_on === u.access_ends_on) return;
+		// Saved: its Save button goes, so focus goes to the date field.
+		await run(() => patch(u, { access_ends_on }), `${u.display_name}'s access end date was changed.`, {
+			fallback: () => endInputs[u.id],
+			onSettled: (r) => {
+				if (r.status === 'ok') delete endDrafts[u.id];
+			}
+		});
+	}
+	/** Each person's access end field and role select, by user id (where focus goes back to). */
+	const endInputs: Record<string, HTMLInputElement> = $state({});
+	const roleSelects: Record<string, HTMLSelectElement> = $state({});
+
+	/** The role being chosen for a person, by user id: applied with its own button, never on
+	 *  every arrow key (arrowing through the list would grant each role in turn). */
+	let roleDrafts: Record<string, string> = $state({});
+
+	async function changeRole(u: User) {
+		const role_id = roleDrafts[u.id];
+		if (!role_id || role_id === u.role_id) return;
+		const role = data.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
+		// Applied or refused: show the role they really have (its Change role button goes, so focus
+		// goes to the role select). A skip keeps the choice to retry.
+		await run(() => patch(u, { role_id }), `${u.display_name} is now ${role}.`, {
+			fallback: () => roleSelects[u.id],
+			onSettled: () => delete roleDrafts[u.id]
+		});
 	}
 </script>
 
@@ -109,7 +183,9 @@
 
 <div class="head">
 	<h1>People</h1>
-	<a class="btn" href="/admin/people/invite">Invite someone</a>
+	{#if data.canInvite}
+		<a class="btn" href="/admin/people/invite">Invite someone</a>
+	{/if}
 </div>
 
 <FormMessage {message} />
@@ -136,44 +212,93 @@
 					</th>
 					<td data-label="Side">{u.side === 'studio' ? 'Studio' : 'Client'}</td>
 					<td data-label="Role">
-						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
-							<select
-								class="field slim"
-								aria-label={`Role for ${u.display_name}`}
-								value={u.role_id ?? ''}
-								disabled={busy}
-								onchange={(e) => changeRole(u, e)}
-							>
-								{#each data.roles as r (r.id)}
-									<option value={r.id}>{r.name}</option>
-								{/each}
-							</select>
+						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated' && manageable(u)}
+							<span class="end">
+								<select
+									class="field slim"
+									aria-label={`Role for ${u.display_name}`}
+									bind:this={roleSelects[u.id]}
+									value={roleDrafts[u.id] ?? u.role_id ?? ''}
+									disabled={!ready}
+									onchange={(e) => (roleDrafts[u.id] = e.currentTarget.value)}
+								>
+									{#each roleOptions(u) as r (r.id)}
+										<option value={r.id}>{r.name}</option>
+									{/each}
+								</select>
+								{#if roleDrafts[u.id] && roleDrafts[u.id] !== u.role_id}
+									<button
+										type="button"
+										class="btn secondary slim"
+										aria-disabled={waiting}
+										aria-label={`Change role for ${u.display_name}`}
+										onclick={() => changeRole(u)}>Change role</button
+									>
+								{/if}
+							</span>
 						{:else}
 							{u.role_name ?? 'Per project'}
 						{/if}
 					</td>
-					<td data-label="Status">{status(u)}</td>
+					<td data-label="Status">
+						{status(u)}
+						{#if u.pending_invitation_id && u.invitation_delivery_failed}
+							<span class="delivery-failed">Delivery failed: use Resend</span>
+						{/if}
+					</td>
 					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
-					<td data-label="Access ends">{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}</td>
+					<td data-label="Access ends">
+						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated' && manageable(u)}
+							<span class="end">
+								<input
+									class="field slim"
+									type="date"
+									aria-label={`Access end date for ${u.display_name}`}
+									bind:this={endInputs[u.id]}
+									min={today}
+									value={endDrafts[u.id] ?? u.access_ends_on}
+									oninput={(e) => (endDrafts[u.id] = e.currentTarget.value)}
+								/>
+								{#if endDrafts[u.id] && endDrafts[u.id] !== u.access_ends_on}
+									<button
+										type="button"
+										class="btn secondary slim"
+										aria-disabled={waiting}
+										aria-label={`Save access end date for ${u.display_name}`}
+										onclick={() => saveAccessEnd(u)}>Save</button
+									>
+								{/if}
+							</span>
+						{:else}
+							{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}
+						{/if}
+					</td>
 					<td class="actions">
-						{#if u.status === 'active' && u.id !== data.me.user_id}
-							<button type="button" class="btn secondary slim" aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
+						{#if !manageable(u)}
+							<span class="muted above" data-testid="above-you">Their role has more access than yours.</span>
+						{:else}
+						{#if canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id}
+							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
 						{/if}
 						{#if u.pending_invitation_id}
-							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
-							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Cancel the invitation to {u.display_name}" onclick={() => revoke(u)}>Cancel invitation</button>
+							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
+							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Cancel invitation for {u.display_name}" onclick={() => revoke(u)}>Cancel invitation</button>
+						{/if}
+						{#if neverGotIn(u)}
+							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Delete {u.display_name}" onclick={() => deleteInvitee(u)}>Delete</button>
 						{/if}
 						{#if u.status === 'active'}
-							<button type="button" class="btn secondary slim" disabled={busy} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
+							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
 						{:else if u.status === 'deactivated'}
 							<button
 								type="button"
 								class="btn secondary slim"
-								disabled={busy}
+								aria-disabled={waiting}
 								aria-label="Reactivate {u.display_name}"
 								onclick={() => run(() => patch(u, { status: 'active' }), `${u.display_name} was reactivated.`)}
 								>Reactivate</button
 							>
+						{/if}
 						{/if}
 					</td>
 				</tr>
@@ -183,6 +308,15 @@
 </div>
 
 <style>
+	.above {
+		font-size: 0.875em;
+		white-space: normal;
+	}
+	.delivery-failed {
+		display: block;
+		color: var(--warning);
+		font-size: 0.875em;
+	}
 	.head {
 		display: flex;
 		align-items: center;
@@ -253,6 +387,11 @@
 	}
 	select.slim {
 		min-width: 8rem;
+	}
+	.end {
+		display: inline-flex;
+		gap: var(--space-2);
+		align-items: center;
 	}
 	/* Phones and narrow windows: each person becomes a card. */
 	@media (max-width: 900px) {

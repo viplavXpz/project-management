@@ -195,6 +195,10 @@ pub struct PlanFacts {
     pub plan: PlanStatus,
     pub milestones: Vec<MilestoneFacts>,
     pub pending_date_change: bool,
+    /// A plan was sent to the client at least once.
+    pub ever_sent: bool,
+    /// The client confirmed a plan at least once.
+    pub ever_confirmed: bool,
 }
 
 type MilestoneFactsRow = (
@@ -205,6 +209,7 @@ type MilestoneFactsRow = (
     chrono::NaiveDate,
     chrono::NaiveDate,
     Option<chrono::NaiveDate>,
+    bool,
 );
 
 async fn load_facts(
@@ -212,33 +217,44 @@ async fn load_facts(
     only: Option<ProjectId>,
 ) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
     let only = only.map(|p| p.as_uuid());
-    let projects: Vec<(Uuid, String)> = sqlx::query_as(
-        "select id, plan_status from app.projects where ($1::uuid is null or id = $1)",
+    let projects: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+        "select p.id, p.plan_status, \
+                p.plan_status <> 'draft' \
+                    or exists (select 1 from app.plan_snapshots s where s.project_id = p.id), \
+                p.plan_status = 'confirmed' \
+                    or exists (select 1 from app.plan_snapshots s \
+                               where s.project_id = p.id and s.confirmed_at is not null) \
+         from app.projects p where ($1::uuid is null or p.id = $1)",
     )
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
     let mut out: HashMap<Uuid, PlanFacts> = projects
         .into_iter()
-        .map(|(id, plan)| {
+        .map(|(id, plan, ever_sent, ever_confirmed)| {
             (
                 id,
                 PlanFacts {
                     plan: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
                     milestones: Vec::new(),
                     pending_date_change: false,
+                    ever_sent,
+                    ever_confirmed,
                 },
             )
         })
         .collect();
     let milestones: Vec<MilestoneFactsRow> = sqlx::query_as(
-        "select project_id, position, kind, status, planned_start, planned_end, agreed_date \
+        "select project_id, position, kind, status, planned_start, planned_end, agreed_date, \
+                dates_placeholder \
          from app.milestones where ($1::uuid is null or project_id = $1) order by project_id, position",
     )
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
-    for (project, position, kind, status, planned_start, planned_end, agreed_date) in milestones {
+    for (project, position, kind, status, planned_start, planned_end, agreed_date, dates_placeholder) in
+        milestones
+    {
         if let (Some(facts), Some(kind), Some(status)) = (
             out.get_mut(&project),
             MilestoneKind::parse(&kind),
@@ -251,6 +267,7 @@ async fn load_facts(
                 planned_start,
                 planned_end,
                 agreed_date,
+                dates_placeholder,
             });
         }
     }

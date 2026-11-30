@@ -6,9 +6,11 @@ compile_error!("the `test-endpoints` feature must never be enabled in a release 
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
+pub mod delivery;
 pub mod error;
 pub mod extract;
 pub mod openapi;
+pub mod ops;
 pub mod preview_guard;
 pub mod routes;
 pub mod scope;
@@ -19,9 +21,14 @@ pub mod test_support;
 pub use config::{Config, ConfigError};
 pub use state::AppState;
 
-use tower_http::trace::TraceLayer;
+use std::time::Duration;
 
+use tower_http::timeout::TimeoutLayer;
+
+/// The whole API. Layers, outermost first: request log, request timeout (a request running
+/// longer is answered `503` and dropped), the session/preview context.
 pub fn build_app(state: AppState) -> axum::Router {
+    let timeout = Duration::from_secs(state.config.request_timeout_secs);
     let app = routes::health::router()
         .merge(routes::auth::router())
         .merge(routes::me::router())
@@ -47,6 +54,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         state.clone(),
         preview_guard::session_context,
     ))
-    .layer(TraceLayer::new_for_http())
+    .layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
+    .layer(ops::trace_layer())
     .with_state(state)
 }

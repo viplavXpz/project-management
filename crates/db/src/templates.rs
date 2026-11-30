@@ -135,13 +135,17 @@ pub async fn delete(conn: &mut PgConnection, id: TemplateId) -> Result<bool, sql
 }
 
 /// Create the template's milestones on an empty project, in order, each dated `start..=start`
-/// (the lead sets real dates next).
+/// (placeholders: the lead sets real dates next, and the plan cannot be sent before).
 pub async fn apply_to_project(
     conn: &mut PgConnection,
     template: TemplateId,
     project: ProjectId,
     start: NaiveDate,
 ) -> Result<ApplyOutcome, sqlx::Error> {
+    // Under the project lock a double submit waits, then finds the project no longer empty.
+    if crate::milestones::lock_project(conn, project).await?.is_none() {
+        return Ok(ApplyOutcome::NotFound);
+    }
     let existing: i64 = sqlx::query_scalar("select count(*) from app.milestones where project_id = $1")
         .bind(project.as_uuid())
         .fetch_one(&mut *conn)
@@ -150,8 +154,9 @@ pub async fn apply_to_project(
         return Ok(ApplyOutcome::ProjectNotEmpty);
     }
     let created = sqlx::query(
-        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end) \
-         select app.current_studio_id(), $2, tm.position, tm.name, tm.kind, $3, $3 \
+        "insert into app.milestones (studio_id, project_id, position, name, kind, planned_start, planned_end, \
+                                     dates_placeholder) \
+         select app.current_studio_id(), $2, tm.position, tm.name, tm.kind, $3, $3, true \
          from app.template_milestones tm where tm.template_id = $1",
     )
     .bind(template.as_uuid())

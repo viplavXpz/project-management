@@ -1,13 +1,15 @@
-//! The client-side people of a project: who is on it, who is invited, and the client roles an
-//! inviter may hand out. Studio and client audiences get separate rows: the client rows carry no
+//! The people of a project: who from the client side is on it or invited, the client roles an
+//! inviter may hand out, who can confirm, and the studio people who have access because they
+//! are assigned work. Studio and client audiences get separate rows: the client rows carry no
 //! contact details and no invitation ids (ruling R21).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{InvitationId, ProjectId, RoleId, UserId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
+use crate::milestones::{lock_project, lock_projects};
 
 /// Where someone stands on the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,11 @@ impl PersonStatus {
             PersonStatus::Withdrawn => "withdrawn",
         }
     }
+
+    /// Whether the person counts as someone who can act on the project now or after signing in.
+    pub fn counts(self) -> bool {
+        matches!(self, PersonStatus::Active | PersonStatus::Invited)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +48,8 @@ pub struct StudioPersonRow {
     pub role_id: RoleId,
     pub role_name: String,
     pub status: PersonStatus,
+    /// The person's role holds `plan.confirm`.
+    pub can_confirm: bool,
     /// The live (not accepted, not revoked) invitation, when there is one.
     pub invitation: Option<(InvitationId, DateTime<Utc>)>,
 }
@@ -50,28 +59,36 @@ pub struct ClientPersonRow {
     pub name: String,
     pub role_name: String,
     pub status: PersonStatus,
+    pub can_confirm: bool,
 }
 
-type Raw = (
-    Uuid,
-    String,
-    Option<String>,
-    Option<String>,
-    Uuid,
-    String,
-    String,
-    Option<Uuid>,
-    Option<DateTime<Utc>>,
-);
+#[derive(sqlx::FromRow)]
+struct Raw {
+    user_id: Uuid,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    role_id: Uuid,
+    role_name: String,
+    member: String,
+    can_confirm: bool,
+    invitation: Option<Uuid>,
+    expires_at: Option<DateTime<Utc>>,
+    invited_by: Option<Uuid>,
+}
 
 async fn raw_rows(conn: &mut PgConnection, project: ProjectId) -> Result<Vec<Raw>, sqlx::Error> {
     sqlx::query_as(
-        "select u.id, u.display_name, u.email::text, u.phone, r.id, r.name, pm.status, i.id, i.expires_at \
+        "select u.id as user_id, u.display_name as name, u.email::text as email, u.phone, \
+                r.id as role_id, r.name as role_name, pm.status as member, \
+                exists (select 1 from app.role_capabilities rc \
+                        where rc.role_id = r.id and rc.cap_key = 'plan.confirm') as can_confirm, \
+                i.id as invitation, i.expires_at, i.invited_by \
          from app.project_members pm \
          join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
          join app.roles r on r.id = pm.role_id and r.studio_id = pm.studio_id \
          left join lateral ( \
-             select i.id, i.expires_at from app.invitations i \
+             select i.id, i.expires_at, i.invited_by from app.invitations i \
              where i.user_id = pm.user_id and i.project_id = pm.project_id \
                and i.accepted_at is null and i.revoked_at is null \
              order by i.created_at desc limit 1) i on true \
@@ -101,17 +118,18 @@ pub async fn list_studio(
     Ok(raw_rows(conn, project)
         .await?
         .into_iter()
-        .map(|(user, name, email, phone, role, role_name, member, inv, expires)| {
-            let status = status_of(&member, expires, now);
+        .map(|r| {
+            let status = status_of(&r.member, r.expires_at, now);
             StudioPersonRow {
-                user_id: UserId(user),
-                name,
-                email,
-                phone,
-                role_id: RoleId(role),
-                role_name,
+                user_id: UserId(r.user_id),
+                name: r.name,
+                email: r.email,
+                phone: r.phone,
+                role_id: RoleId(r.role_id),
+                role_name: r.role_name,
                 status,
-                invitation: match (status, inv, expires) {
+                can_confirm: r.can_confirm,
+                invitation: match (status, r.invitation, r.expires_at) {
                     (PersonStatus::Active, ..) => None,
                     (_, Some(id), Some(at)) => Some((InvitationId(id), at)),
                     _ => None,
@@ -121,21 +139,33 @@ pub async fn list_studio(
         .collect())
 }
 
-/// The same people for a client inviter: names, roles and status only.
+/// The same people for a client inviter (`viewer`): names, roles and status only.
+///
+/// Review S-2: a client-side inviter gets the same answer whether an invitation was real or
+/// concealed (R21a), so the list must not tell them apart either. People whose pending
+/// invitation the viewer sent themselves are therefore left out until they accept: a real
+/// invitation and a concealed one both leave the viewer's list unchanged. Invitations sent by
+/// the studio or by colleagues are shown as usual.
 pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
+    viewer: UserId,
     now: DateTime<Utc>,
 ) -> Result<Vec<ClientPersonRow>, sqlx::Error> {
     Ok(raw_rows(conn, project)
         .await?
         .into_iter()
-        // A withdrawn invitation is the studio's business, not the client's.
-        .filter(|row| status_of(&row.6, row.8, now) != PersonStatus::Withdrawn)
-        .map(|(_, name, _, _, _, role_name, member, _, expires)| ClientPersonRow {
-            name,
-            role_name,
-            status: status_of(&member, expires, now),
+        .filter(|r| {
+            let status = status_of(&r.member, r.expires_at, now);
+            // A withdrawn invitation is the studio's business, not the client's.
+            status != PersonStatus::Withdrawn
+                && (status == PersonStatus::Active || r.invited_by != Some(viewer.as_uuid()))
+        })
+        .map(|r| ClientPersonRow {
+            status: status_of(&r.member, r.expires_at, now),
+            name: r.name,
+            role_name: r.role_name,
+            can_confirm: r.can_confirm,
         })
         .collect())
 }
@@ -159,15 +189,137 @@ pub async fn client_roles(
         .collect())
 }
 
+// ---------------------------------------------------------------------------------------------
+// Who can confirm (review P-4 v2, F-16)
+// ---------------------------------------------------------------------------------------------
+
+/// Whether a client-side person of the project other than `excluding` holds `cap_key` through
+/// their project role and can act on it: an active member, or an invited member whose
+/// invitation is unexpired and not withdrawn. Deactivated people never count.
+async fn has_holder(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    cap_key: &str,
+    now: DateTime<Utc>,
+    excluding: Option<UserId>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists ( \
+            select 1 from app.project_members pm \
+            join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+            join app.role_capabilities rc on rc.role_id = pm.role_id and rc.cap_key = $2 \
+            where pm.project_id = $1 and pm.role_id is not null and u.status <> 'deactivated' \
+              and ($4::uuid is null or pm.user_id <> $4) \
+              and (pm.status = 'active' \
+                   or (pm.status = 'invited' and exists ( \
+                        select 1 from app.invitations i \
+                        where i.user_id = pm.user_id and i.project_id = pm.project_id \
+                          and i.accepted_at is null and i.revoked_at is null \
+                          and i.expires_at > $3))))",
+    )
+    .bind(project.as_uuid())
+    .bind(cap_key)
+    .bind(now)
+    .bind(excluding.map(|u| u.as_uuid()))
+    .fetch_one(conn)
+    .await
+}
+
+/// Lock the project (see `milestones::lock_project`) before changing who is on it. `false` when
+/// the caller cannot see it.
+pub async fn lock(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+    Ok(lock_project(conn, project).await?.is_some())
+}
+
+/// Whether someone at the client can confirm the plan (`plan.confirm`), counting only active
+/// members and invited members with a live, unexpired invitation.
+pub async fn has_confirmer(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    has_holder(conn, project, "plan.confirm", now, None).await
+}
+
+/// Whether what waits for the client still has someone to act on it once `excluding` is gone
+/// (or, with `None`, as things stand now): a sent plan needs a `plan.confirm` holder, a pending
+/// date-change request a `date_change.decide` holder. `false` means the change would leave
+/// the project stuck (`last_confirmer`).
+pub async fn waiting_work_keeps_a_decider(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+    excluding: Option<UserId>,
+) -> Result<bool, sqlx::Error> {
+    let (plan_sent, request_pending): (bool, bool) = sqlx::query_as(
+        "select exists (select 1 from app.plan_snapshots where project_id = $1 and status = 'sent'), \
+                exists (select 1 from app.date_change_requests where project_id = $1 and status = 'pending')",
+    )
+    .bind(project.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if plan_sent && !has_holder(conn, project, "plan.confirm", now, excluding).await? {
+        return Ok(false);
+    }
+    if request_pending && !has_holder(conn, project, "date_change.decide", now, excluding).await? {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// The projects where `user` is a client-side member (active or invited) and is the last one
+/// who can act on what waits there. Used before deactivating a client user.
+pub async fn projects_left_without_decider(
+    conn: &mut PgConnection,
+    user: UserId,
+    now: DateTime<Utc>,
+) -> Result<Vec<ProjectId>, sqlx::Error> {
+    let projects: Vec<Uuid> = sqlx::query_scalar(
+        "select project_id from app.project_members \
+         where user_id = $1 and role_id is not null and status in ('active', 'invited')",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    // Decided under the project locks, like every change of who is on a project (review S3-3).
+    lock_projects(conn, &projects).await?;
+    let mut stuck = Vec::new();
+    for p in projects.into_iter().map(ProjectId) {
+        if !waiting_work_keeps_a_decider(conn, p, now, Some(user)).await? {
+            stuck.push(p);
+        }
+    }
+    Ok(stuck)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Changing client people
+// ---------------------------------------------------------------------------------------------
+
+/// What happened to a change of a client person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PersonChange {
+    Applied,
+    /// Not a client-side person of this project.
+    NotFound,
+    /// Nobody would be left to confirm the sent plan or decide a pending date change.
+    LastConfirmer,
+}
+
 /// Take a client person off the project: they lose access at once, and a live invitation to it
-/// is withdrawn. `false` when they are not a client-side person of this project.
+/// is withdrawn. Refused while they are the last one who can act on a sent plan or a pending
+/// date change.
 pub async fn remove(
     conn: &mut PgConnection,
     project: ProjectId,
     user: UserId,
     by: UserId,
     now: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<PersonChange, sqlx::Error> {
+    // The last-confirmer rule reads the project's people: under the project lock (review S3-3).
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(PersonChange::NotFound);
+    }
     let changed = sqlx::query(
         "update app.project_members set status = 'removed' \
          where project_id = $1 and user_id = $2 and role_id is not null and status <> 'removed'",
@@ -178,7 +330,11 @@ pub async fn remove(
     .await?
     .rows_affected();
     if changed == 0 {
-        return Ok(false);
+        return Ok(PersonChange::NotFound);
+    }
+    if !waiting_work_keeps_a_decider(conn, project, now, Some(user)).await? {
+        // The caller rolls the transaction back.
+        return Ok(PersonChange::LastConfirmer);
     }
     sqlx::query(
         "update app.invitations set revoked_at = $3 \
@@ -202,5 +358,252 @@ pub async fn remove(
         },
     )
     .await?;
+    Ok(PersonChange::Applied)
+}
+
+/// Give a client person of the project another client role (review P-7). The live invitation
+/// of an invited person follows, since accepting applies the invitation's role. The role's side
+/// is the caller's check. Refused while the change would leave nobody to act on a sent plan or
+/// a pending date change.
+pub async fn set_role(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+    role: RoleId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<PersonChange, sqlx::Error> {
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(PersonChange::NotFound);
+    }
+    let before: Option<(Uuid, String)> = sqlx::query_as(
+        "select r.id, r.name from app.project_members pm \
+         join app.roles r on r.id = pm.role_id \
+         join app.users u on u.id = pm.user_id \
+         where pm.project_id = $1 and pm.user_id = $2 and pm.role_id is not null \
+           and pm.status <> 'removed' and u.status <> 'deactivated' \
+         for update of pm",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((old_role, old_name)) = before else {
+        return Ok(PersonChange::NotFound);
+    };
+    if old_role == role.as_uuid() {
+        return Ok(PersonChange::Applied);
+    }
+    sqlx::query("update app.project_members set role_id = $3 where project_id = $1 and user_id = $2")
+        .bind(project.as_uuid())
+        .bind(user.as_uuid())
+        .bind(role.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    // Through the studio-only definer: xp_app cannot update an invitation's role directly
+    // (review S3-4).
+    sqlx::query("select app.set_pending_invitation_role($1, $2, $3)")
+        .bind(project.as_uuid())
+        .bind(user.as_uuid())
+        .bind(role.as_uuid())
+        .execute(&mut *conn)
+        .await?;
+    if !waiting_work_keeps_a_decider(conn, project, now, None).await? {
+        return Ok(PersonChange::LastConfirmer);
+    }
+    let new_name: String = sqlx::query_scalar("select name from app.roles where id = $1")
+        .bind(role.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "project_member.role_changed",
+            target_type: "project",
+            target_id: Some(project.as_uuid()),
+            data: serde_json::json!({
+                "user": user,
+                "before": { "role_id": old_role, "role_name": old_name },
+                "after": { "role_id": role, "role_name": new_name },
+            }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(PersonChange::Applied)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Studio people on a project (review P-4)
+// ---------------------------------------------------------------------------------------------
+
+/// A studio person with access to the project because they are assigned work there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StudioMemberRow {
+    pub user_id: UserId,
+    pub name: String,
+    pub is_freelancer: bool,
+}
+
+/// Studio people whose access to the project comes from a membership (roles that reach only
+/// assigned projects). Roles reaching every project have no membership to remove.
+pub async fn list_studio_members(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<StudioMemberRow>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
+        "select u.id, u.display_name, m.is_freelancer \
+         from app.project_members pm \
+         join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+         join app.studio_memberships m on m.user_id = u.id \
+         join app.roles r on r.id = m.role_id \
+         where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
+           and u.side = 'studio' and u.status <> 'deactivated' and r.project_scope = 'assigned' \
+         order by lower(u.display_name), u.id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, is_freelancer)| StudioMemberRow {
+            user_id: UserId(id),
+            name,
+            is_freelancer,
+        })
+        .collect())
+}
+
+/// Take a studio person off the project by hand: their membership ends (and with it the access
+/// of an assigned-scope role) and their milestone and task assignments on the project go.
+/// `false` when they had no studio membership of the project.
+pub async fn remove_studio_member(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    // Assignments are planning rows: changed under the project lock (review S3-5).
+    if lock_project(conn, project).await?.is_none() {
+        return Ok(false);
+    }
+    let changed = sqlx::query(
+        "update app.project_members set status = 'removed' \
+         where project_id = $1 and user_id = $2 and role_id is null and status = 'active'",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(false);
+    }
+    let milestones = sqlx::query("delete from app.milestone_assignees where project_id = $1 and user_id = $2")
+        .bind(project.as_uuid())
+        .bind(user.as_uuid())
+        .execute(&mut *conn)
+        .await?
+        .rows_affected();
+    let tasks = sqlx::query(
+        "update app.tasks set assignee_user_id = null where project_id = $1 and assignee_user_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "project_member.removed",
+            target_type: "project",
+            target_id: Some(project.as_uuid()),
+            data: serde_json::json!({
+                "user": user,
+                "side": "studio",
+                "milestone_assignments_removed": milestones,
+                "task_assignments_removed": tasks,
+            }),
+            at: now,
+        },
+    )
+    .await?;
     Ok(true)
+}
+
+/// THE auto-removal rule (review P-4): once `user` has no milestone and no task assignment
+/// left on `project`, their studio membership of it ends, so an assigned-scope person loses
+/// access with their last assignment. Call it after any write that may remove an assignment
+/// (milestone assignees replaced, a task unassigned, reassigned or deleted, a milestone split or
+/// deleted). Does nothing while an assignment remains, and never touches a client membership.
+/// Audited as `project_member.released`. Returns whether a membership ended.
+pub async fn release_if_unassigned(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    user: UserId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let changed = sqlx::query(
+        "update app.project_members pm set status = 'removed' \
+         where pm.project_id = $1 and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' \
+           and not exists (select 1 from app.milestone_assignees a \
+                           where a.project_id = $1 and a.user_id = $2) \
+           and not exists (select 1 from app.tasks t \
+                           where t.project_id = $1 and t.assignee_user_id = $2)",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if changed == 0 {
+        return Ok(false);
+    }
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "project_member.released",
+            target_type: "project",
+            target_id: Some(project.as_uuid()),
+            data: serde_json::json!({ "user": user, "reason": "no_assignments_left" }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(true)
+}
+
+/// Whether every id is a studio user work can be assigned to on `today` (studio-local date):
+/// not deactivated, and not a freelancer whose access ended before `today` (review P-3 v2).
+pub async fn all_assignable(
+    conn: &mut PgConnection,
+    users: &[Uuid],
+    today: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    if users.is_empty() {
+        return Ok(true);
+    }
+    let found: i64 = sqlx::query_scalar(
+        "select count(distinct u.id) from app.users u \
+         join app.studio_memberships m on m.user_id = u.id \
+         where u.id = any($1) and u.side = 'studio' and u.status <> 'deactivated' \
+           and not (m.is_freelancer and m.access_ends_on < $2)",
+    )
+    .bind(users)
+    .bind(today)
+    .fetch_one(conn)
+    .await?;
+    let mut distinct = users.to_vec();
+    distinct.sort_unstable();
+    distinct.dedup();
+    Ok(usize::try_from(found).unwrap_or(0) == distinct.len())
 }

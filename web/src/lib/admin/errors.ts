@@ -26,9 +26,12 @@ const MESSAGES: Record<string, string> = {
 	never_accepted: "This person hasn't accepted their invitation yet, so they can't be reactivated.",
 	unknown_role: "That role doesn't exist.",
 	role_exceeds_inviter: "You can't give someone more access than you have.",
+	role_exceeds_actor:
+		"You can't manage someone whose role has more access than yours, or give anyone a role with more access than yours.",
+	preview_target_stronger: "You can only preview someone whose access is within your own.",
 	code_taken: 'A project with that code already exists.',
 	invalid_code: 'Enter a project code of up to 40 characters, without spaces.',
-	invalid_round_limit: 'Review cycles must be a number from 0 to 20.',
+	invalid_round_limit: 'Review rounds must be a number from 0 to 20.',
 	invalid_send_mode: 'Choose who can send feedback.',
 	unknown_company: "That client company doesn't exist.",
 	unknown_template: "That template doesn't exist.",
@@ -38,17 +41,27 @@ const MESSAGES: Record<string, string> = {
 	delivery_exists: 'This project already has a final delivery milestone.',
 	dates_out_of_order: 'Client-facing dates must not go backwards: check the order and the dates.',
 	no_client_lead: 'Invite a client lead who can confirm the plan before sending it.',
+	dates_not_set:
+		'Some client milestones still have the dates the template gave them. Set their real dates before sending the plan.',
+	plan_not_confirmed: 'The client has not confirmed a plan yet, so the final delivery cannot be marked done.',
 	already_confirmed: 'The client has already confirmed this plan.',
 	plan_changed: 'The plan changed after it was sent. Ask the studio to send it again.',
 	not_sent: 'No plan is waiting for confirmation.',
-	date_locked: 'This date is agreed with the client. Ask them to move it with a date-change request.',
+	date_locked:
+		'This date is agreed with the client. Moving it, removing the milestone or making it internal needs their approval: send them a request.',
+	plan_sent:
+		'The plan is with the client for confirmation. Wait until they confirm it (or change the plan) before asking for or approving a change.',
 	beyond_agreed_date: 'That is later than the date agreed with the client. Ask them to move it first.',
 	bad_dates: 'The start date must not be after the end date.',
 	task_outside_milestone: "A task's dates must sit inside its milestone's dates.",
 	invalid_assignee: 'Choose active studio team members only.',
 	has_tasks: "This milestone is split into tasks: it's done when its tasks are.",
-	bad_order: 'The milestone list changed. Reload and try again.',
-	request_pending: 'A date-change request for this milestone is already waiting for the client.',
+	tasks_outside_milestone:
+		"Some of this milestone's tasks fall outside those dates. Move or shorten the tasks first.",
+	milestone_done: "This milestone is already done. Reopen it before splitting it into tasks.",
+	invalid_date: 'Enter a date between the years 2000 and 2100.',
+	bad_order: 'The milestone list changed meanwhile. It now shows the latest list: try again.',
+	request_pending: 'A request for this milestone is already waiting for the client.',
 	not_agreed: "This milestone doesn't have an agreed date yet.",
 	same_date: "That's the date already agreed.",
 	earlier_than_planned_end:
@@ -66,11 +79,28 @@ const MESSAGES: Record<string, string> = {
 	invalid_weekdays: 'Choose at least one working day.',
 	invalid_hours: 'The working day must start before it ends.',
 	invalid_holidays: 'Each holiday needs a date and a name.',
+	is_staff: 'That address belongs to someone in the studio team, so they can’t be invited as a client.',
+	belongs_to_other_company:
+		'That address belongs to a person at another client company, so they can’t join this project.',
+	user_deactivated: 'That person’s account is deactivated. Reactivate them in Admin → People first.',
+	already_member: 'That person is already on this project. Use Change role to give them another role.',
+	workspace_address:
+		'That is a studio address. Studio team members are invited from Admin → People and sign in with Google.',
+	has_signed_in:
+		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
+	last_confirmer:
+		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
+	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
+	preview_needs_all_projects:
+		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again."
 };
 
 const FALLBACK = "That change isn't allowed.";
+
+/** The sentence for a lost session; `FormMessage` adds a sign-in link that comes back here. */
+export const SESSION_ENDED = 'Your session has ended. Please sign in again.';
 
 /**
  * The sentence for a failed API response. `overrides` words a code for the screen it appears on
@@ -80,8 +110,11 @@ export async function errorText(
 	res: Response,
 	overrides: Record<string, string> = {}
 ): Promise<string> {
-	if (res.status === 401) return 'Your session has ended. Please sign in again.';
+	if (res.status === 401) return SESSION_ENDED;
 	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
+	// A server-side failure is not a refusal: say so, so nobody reads it as a permission problem.
+	if (res.status >= 500)
+		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 	try {
 		const body = await res.json();
 		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;

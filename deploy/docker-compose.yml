@@ -4,22 +4,33 @@
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 #   docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm bootstrap \
 #       --studio-name "Xperienz" --admin-email you@your-domain.com
+#
+# Every required secret is guarded with `${VAR:?...}`: a half-filled .env stops `docker compose`
+# with a message instead of deploying a stack that crash-loops. Backups and updates:
+# deploy/backup/README.md.
 name: xperienz
 
 x-api-build: &api-build
   context: ..
   dockerfile: deploy/api.Dockerfile
 
+# Container logs rotate (10 MB x 5 per container) instead of filling the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 x-api-env: &api-env
   # The running API gets only the unprivileged login. The schema owner's password is given to
   # the one-shot `migrate` and `bootstrap` services alone, so a compromised API cannot bypass
   # row-level security.
-  APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD}@postgres:5432/xperienz
-  APP_ORIGIN: https://${APP_HOST}
-  OTP_HMAC_SECRET: ${OTP_HMAC_SECRET}
-  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-  GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:-}
+  APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+  APP_ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
+  OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET (openssl rand -hex 32) in deploy/.env}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in deploy/.env}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET in deploy/.env}
+  GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:?set GOOGLE_WORKSPACE_DOMAIN in deploy/.env}
   EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
   # The AWS_SES_* spellings are accepted too (the standard AWS variable names are what the SES
   # client reads; without these two lines the API container never received the credentials).
@@ -34,15 +45,31 @@ x-api-env: &api-env
   WHATSAPP_OTP_TEMPLATE: ${WHATSAPP_OTP_TEMPLATE:-}
   WHATSAPP_INVITE_TEMPLATE: ${WHATSAPP_INVITE_TEMPLATE:-xp_invitation}
   WHATSAPP_OTP_TEMPLATE_LANGUAGE: ${WHATSAPP_OTP_TEMPLATE_LANGUAGE:-en}
-  STUDIO_TIMEZONE: Asia/Kolkata
+  # Empty: the invitation template uses the OTP template's language.
+  WHATSAPP_INVITE_LANGUAGE: ${WHATSAPP_INVITE_LANGUAGE:-}
+  # The API refuses EMAIL_PROVIDER=capture / WHATSAPP_PROVIDER=fake on this public origin
+  # (they answer "sent" and deliver nothing) unless this is 1.
+  ALLOW_FAKE_PROVIDERS: ${ALLOW_FAKE_PROVIDERS:-0}
   # Caddy is the only proxy in front of the API: the rightmost X-Forwarded-For is the client.
   TRUST_PROXY: "true"
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+  REQUEST_TIMEOUT_SECS: ${REQUEST_TIMEOUT_SECS:-30}
+  SHUTDOWN_GRACE_SECS: ${SHUTDOWN_GRACE_SECS:-10}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
   RUST_LOG: ${RUST_LOG:-info,tower_http=info}
 
 services:
   postgres:
-    image: postgres:18
+    image: postgres:18.7
     restart: unless-stopped
+    init: true
+    logging: *logging
+    # Plenty of time to finish a checkpoint on `docker compose down`/`stop`.
+    stop_grace_period: 60s
+    # Under memory pressure the kernel kills anything but the database first.
+    oom_score_adj: -800
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    shm_size: 256m
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
@@ -52,18 +79,25 @@ services:
       - pgdata:/var/lib/postgresql
       - ./initdb-prod:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d xperienz"]
+      # Over TCP: during first-time initialisation the entrypoint runs a temporary server on the
+      # Unix socket only, so a socket check would report "ready" before the roles exist.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d xperienz"]
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 60s
 
   # One-shot: applies the schema migrations as the schema owner, then exits.
   migrate:
     build: *api-build
     image: xperienz-api
     command: ["migrate"]
+    init: true
+    logging: *logging
     environment:
-      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,7 +107,22 @@ services:
     build: *api-build
     image: xperienz-api
     restart: unless-stopped
+    # tini as PID 1: forwards SIGTERM to the API and reaps children. The API then stops
+    # accepting connections, finishes requests in flight (each at most REQUEST_TIMEOUT_SECS)
+    # and gives background sends SHUTDOWN_GRACE_SECS: 30 + 10 < 50. The API refuses to start when
+    # the two add up to more than 45 (raise stop_grace_period first if you ever need longer).
+    init: true
+    stop_grace_period: 50s
+    logging: *logging
+    mem_limit: ${API_MEM_LIMIT:-512m}
+    oom_score_adj: 0
     environment: *api-env
+    healthcheck:
+      test: ["CMD", "api", "healthcheck"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -84,20 +133,36 @@ services:
       dockerfile: deploy/web.Dockerfile
     image: xperienz-web
     restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    logging: *logging
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
+    oom_score_adj: 0
     environment:
       # adapter-node needs the public origin to accept form posts and build absolute URLs.
-      ORIGIN: https://${APP_HOST}
+      ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
       API_BASE_URL: http://api:8080
       PORT: "3000"
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 15s
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   caddy:
-    image: caddy:2
+    image: caddy:2.11
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${CADDY_MEM_LIMIT:-256m}
     ports:
       - "80:80"
       - "443:443"
+      # HTTP/3 (QUIC), which Caddy advertises.
+      - "443:443/udp"
     environment:
       APP_HOST: ${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
     volumes:
@@ -105,8 +170,10 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - web
-      - api
+      web:
+        condition: service_started
+      api:
+        condition: service_healthy
 
   # On demand: first-run setup (studio, built-in roles, first Admin invitation).
   bootstrap:
@@ -114,9 +181,13 @@ services:
     image: xperienz-api
     entrypoint: ["bootstrap"]
     profiles: ["tools"]
+    init: true
+    logging: *logging
     environment:
-      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
-      GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:-}
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+      GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:?set GOOGLE_WORKSPACE_DOMAIN in deploy/.env}
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy

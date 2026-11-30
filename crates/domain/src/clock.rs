@@ -39,9 +39,13 @@ pub fn studio_tz() -> chrono_tz::Tz {
     chrono_tz::Asia::Kolkata
 }
 
-/// The last instant (23:59:59.999999 IST) of `date`, as UTC.
+/// The last instant (23:59:59.999999 IST) of `date`, as UTC. The last representable date
+/// (which has no next day) ends at the last representable instant.
 pub fn end_of_day_ist(date: NaiveDate) -> DateTime<Utc> {
-    let next_midnight = (date + chrono::Days::new(1)).and_time(NaiveTime::MIN);
+    let Some(next_day) = date.checked_add_days(chrono::Days::new(1)) else {
+        return DateTime::<Utc>::MAX_UTC;
+    };
+    let next_midnight = next_day.and_time(NaiveTime::MIN);
     match studio_tz().from_local_datetime(&next_midnight).earliest() {
         Some(t) => t.with_timezone(&Utc) - chrono::Duration::microseconds(1),
         // Asia/Kolkata has a fixed +05:30 offset, so this is unreachable; fall back to the same arithmetic.
@@ -65,6 +69,11 @@ mod tests {
             .expect("valid rfc3339")
             .with_timezone(&Utc);
         assert_eq!(end_of_day_ist(d), want);
+    }
+
+    #[test]
+    fn end_of_day_ist_of_the_last_date_does_not_panic() {
+        assert_eq!(end_of_day_ist(NaiveDate::MAX), DateTime::<Utc>::MAX_UTC);
     }
 
     #[test]

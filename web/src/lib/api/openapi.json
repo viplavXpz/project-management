@@ -175,6 +175,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "role_exceeds_actor, last_confirmer"
           }
         },
         "security": [
@@ -215,6 +218,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "role_exceeds_actor"
           },
           "429": {
             "description": ""
@@ -270,6 +276,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "preview_needs_all_projects, preview_target_stronger, preview_access_ended"
           }
         },
         "security": [
@@ -474,6 +483,41 @@
       }
     },
     "/api/admin/users/{id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete someone who was invited but never got in (review S-8): for example an address a\nclient lead invited by mistake, which would otherwise block inviting that person properly.\nAnyone who ever signed in or accepted an invitation is `422 has_signed_in` (deactivate them\ninstead). Audited as `user.deleted`.",
+        "operationId": "delete_invitee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Resource id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "has_signed_in, role_exceeds_actor, last_confirmer"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "admin"
@@ -1357,7 +1401,7 @@
         },
         "responses": {
           "201": {
-            "description": "Identical for every outcome",
+            "description": "Identical for every outcome for a client-side inviter",
             "content": {
               "application/json": {
                 "schema": {
@@ -1368,6 +1412,9 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "Studio inviters only: is_staff, belongs_to_other_company, user_deactivated, already_member"
           },
           "422": {
             "description": ""
@@ -2116,6 +2163,63 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "last_confirmer"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "invitations"
+        ],
+        "operationId": "change_role",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Client person",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "unknown_role, role_side_mismatch, last_confirmer"
           }
         },
         "security": [
@@ -2251,6 +2355,92 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/studio-people": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "list_studio_people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudioProjectPerson"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/studio-people/{user_id}": {
+      "delete": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "remove_studio_person",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Studio person",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
             "description": ""
           }
         },
@@ -2467,9 +2657,15 @@
           "display_name",
           "side",
           "status",
-          "is_freelancer"
+          "is_freelancer",
+          "invitation_delivery_failed",
+          "access_ended"
         ],
         "properties": {
+          "access_ended": {
+            "type": "boolean",
+            "description": "A freelancer whose access end date has passed (studio-local date): they cannot sign\nin, be assigned work or be previewed."
+          },
           "access_ends_on": {
             "type": [
               "string",
@@ -2490,6 +2686,10 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation_delivery_failed": {
+            "type": "boolean",
+            "description": "The last delivery of the pending invitation failed (offer \"Resend\")."
           },
           "is_freelancer": {
             "type": "boolean"
@@ -2665,6 +2865,28 @@
             "format": "uuid"
           }
         }
+      },
+      "ChangeKind": {
+        "type": "string",
+        "description": "What a change request asks the client to approve: a new agreed date, removing an agreed\nmilestone, or making it internal (which drops its agreed date).",
+        "enum": [
+          "move",
+          "remove",
+          "make_internal"
+        ]
+      },
+      "ChangeRoleBody": {
+        "type": "object",
+        "required": [
+          "role_id"
+        ],
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "ChannelIn": {
         "type": "string",
@@ -2880,10 +3102,20 @@
         "type": "object",
         "required": [
           "milestone_id",
-          "to_date",
           "reason"
         ],
         "properties": {
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeKind",
+                "description": "`move` (the default) asks for a new agreed date; `remove` and `make_internal` ask to\nremove the agreed milestone or make it internal."
+              }
+            ]
+          },
           "milestone_id": {
             "type": "string",
             "format": "uuid"
@@ -2892,8 +3124,12 @@
             "type": "string"
           },
           "to_date": {
-            "type": "string",
-            "format": "date"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Required for a move; must be absent otherwise."
           }
         }
       },
@@ -3030,10 +3266,9 @@
         "type": "object",
         "required": [
           "id",
-          "milestone_id",
+          "kind",
           "milestone_name",
           "from_date",
-          "to_date",
           "reason",
           "status",
           "requested_at"
@@ -3064,15 +3299,24 @@
           },
           "from_date": {
             "type": "string",
-            "format": "date"
+            "format": "date",
+            "description": "The agreed date when the request was made."
           },
           "id": {
             "type": "string",
             "format": "uuid"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "`move`, `remove` or `make_internal`."
+          },
           "milestone_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent once the milestone is gone (an approved removal); the name stays."
           },
           "milestone_name": {
             "type": "string"
@@ -3099,8 +3343,12 @@
             "description": "`pending`, `approved`, `declined` or `withdrawn`."
           },
           "to_date": {
-            "type": "string",
-            "format": "date"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The date asked for (moves only)."
           }
         }
       },
@@ -3389,7 +3637,8 @@
           "kind",
           "status",
           "planned_start",
-          "planned_end"
+          "planned_end",
+          "dates_placeholder"
         ],
         "properties": {
           "agreed_date": {
@@ -3414,6 +3663,10 @@
               "string",
               "null"
             ]
+          },
+          "dates_placeholder": {
+            "type": "boolean",
+            "description": "The dates came from a template and nobody has set them yet: the plan cannot be sent\n(`dates_not_set`) while a client-facing milestone has them."
           },
           "id": {
             "type": "string",
@@ -3677,6 +3930,14 @@
           }
         }
       },
+      "PlanUpdate": {
+        "type": "string",
+        "description": "A plan confirmed before is being changed: the update is not sent yet, or it waits for the\nclient to confirm it. The project stays In production meanwhile.",
+        "enum": [
+          "not_sent",
+          "waiting_for_client"
+        ]
+      },
       "PreviewInfo": {
         "type": "object",
         "required": [
@@ -3797,9 +4058,14 @@
         "type": "object",
         "required": [
           "people",
-          "roles"
+          "roles",
+          "has_confirmer"
         ],
         "properties": {
+          "has_confirmer": {
+            "type": "boolean",
+            "description": "Someone at the client can confirm the plan: an active member, or an invited one with an\nunexpired invitation, whose role holds `plan.confirm`."
+          },
           "people": {
             "type": "array",
             "items": {
@@ -3819,9 +4085,13 @@
         "required": [
           "name",
           "role_name",
-          "status"
+          "status",
+          "can_confirm"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -3841,14 +4111,25 @@
           "name",
           "role_id",
           "role_name",
-          "status"
+          "status",
+          "can_confirm",
+          "invitation_delivery_failed"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "Their role holds `plan.confirm`."
+          },
           "email": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Only for callers with `people.view_client_contacts`."
+          },
+          "invitation_delivery_failed": {
+            "type": "boolean",
+            "description": "The last delivery of the live invitation failed (offer \"Resend\")."
           },
           "invitation_expires_at": {
             "type": [
@@ -3870,7 +4151,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Only for callers with `people.view_client_contacts`."
           },
           "role_id": {
             "type": "string",
@@ -3911,7 +4193,8 @@
             "format": "date"
           },
           "health": {
-            "$ref": "#/components/schemas/Health"
+            "$ref": "#/components/schemas/Health",
+            "description": "Judged on the dates the client was given only."
           },
           "id": {
             "type": "string",
@@ -3922,6 +4205,17 @@
           },
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
+          },
+          "plan_update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanUpdate",
+                "description": "The studio is changing a plan confirmed before (`not_sent`), or the change waits for the\nclient (`waiting_for_client`)."
+              }
+            ]
           },
           "round_limit": {
             "type": "integer",
@@ -4005,6 +4299,17 @@
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
           },
+          "plan_update": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanUpdate",
+                "description": "A plan confirmed before is being changed: `not_sent` or `waiting_for_client`."
+              }
+            ]
+          },
           "round_limit": {
             "type": "integer",
             "format": "int32"
@@ -4052,9 +4357,14 @@
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "can_confirm"
         ],
         "properties": {
+          "can_confirm": {
+            "type": "boolean",
+            "description": "The role holds `plan.confirm`."
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -4307,6 +4617,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "StudioProjectPerson": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "is_freelancer"
+        ],
+        "properties": {
+          "is_freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "TaskStatusBody": {
         "type": "object",

@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -18,10 +20,12 @@ pub trait WhatsAppSender: Send + Sync {
 /// A recorded template send: (to, template, params).
 pub type SentTemplate = (String, String, Vec<String>);
 
-/// Test/dev sender that records template sends.
+/// Test/dev sender that records template sends. Keeps only the newest
+/// [`CAPTURE_LIMIT`](crate::CAPTURE_LIMIT) sends, so sign-in codes do not pile up in memory.
 #[derive(Clone, Default)]
 pub struct FakeWhatsApp {
-    sent: Arc<Mutex<Vec<SentTemplate>>>,
+    sent: Arc<Mutex<VecDeque<SentTemplate>>>,
+    count: Arc<AtomicUsize>,
 }
 
 impl FakeWhatsApp {
@@ -30,7 +34,17 @@ impl FakeWhatsApp {
     }
 
     pub fn sent(&self) -> Vec<SentTemplate> {
-        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Forget every recorded send.
+    pub fn clear(&self) {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -43,8 +57,12 @@ impl WhatsAppSender for FakeWhatsApp {
         params: Vec<String>,
     ) -> Result<ProviderMessageId> {
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
-        sent.push((to_e164.to_string(), template.to_string(), params));
-        Ok(ProviderMessageId(format!("fake-wa-{}", sent.len())))
+        if sent.len() >= crate::CAPTURE_LIMIT {
+            sent.pop_front();
+        }
+        sent.push_back((to_e164.to_string(), template.to_string(), params));
+        let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        Ok(ProviderMessageId(format!("fake-wa-{n}")))
     }
 }
 
@@ -61,8 +79,11 @@ pub struct MetaConfig {
     /// Name of the approved *authentication* template used for sign-in codes. Sends of this
     /// template carry the copy-code button parameter.
     pub otp_template: String,
-    /// Template language code, e.g. `en` or `en_US` (must match the approved template).
+    /// Language code of the OTP template, e.g. `en` or `en_US` (must match the approved template).
     pub language: String,
+    /// Language code used for every other template (the invitation), which is approved
+    /// separately and may differ from the OTP template's.
+    pub invite_language: String,
 }
 
 impl std::fmt::Debug for MetaConfig {
@@ -74,6 +95,7 @@ impl std::fmt::Debug for MetaConfig {
             .field("token", &"<redacted>")
             .field("otp_template", &self.otp_template)
             .field("language", &self.language)
+            .field("invite_language", &self.invite_language)
             .finish()
     }
 }
@@ -105,9 +127,13 @@ impl MetaCloudWhatsApp {
             "type": "body",
             "parameters": params.iter().map(text).collect::<Vec<_>>(),
         })];
-        if template == self.cfg.otp_template
-            && let Some(code) = params.first()
-        {
+        let is_otp = template == self.cfg.otp_template;
+        let language = if is_otp {
+            &self.cfg.language
+        } else {
+            &self.cfg.invite_language
+        };
+        if is_otp && let Some(code) = params.first() {
             components.push(json!({
                 "type": "button",
                 "sub_type": "url",
@@ -122,11 +148,25 @@ impl MetaCloudWhatsApp {
             "type": "template",
             "template": {
                 "name": template,
-                "language": {"code": self.cfg.language},
+                "language": {"code": language},
                 "components": components,
             }
         })
     }
+}
+
+/// Whether a failed Cloud API call is worth retrying (review O3-4): any 5xx or 429, and the
+/// rate-limit and temporary-failure error codes, which Meta answers with a 400:
+/// 130429 (throughput reached), 131056 (too many messages to this number), 131048 (spam rate
+/// limit), 4 / 80007 (app or account rate limit), 1 / 2 / 131000 / 131016 (unknown or temporary
+/// service error). Everything else (an invalid number, a template problem) is final.
+pub fn meta_error_is_transient(http_status: u16, code: i64) -> bool {
+    http_status == 429
+        || http_status >= 500
+        || matches!(
+            code,
+            1 | 2 | 4 | 80007 | 130429 | 131000 | 131016 | 131048 | 131056
+        )
 }
 
 #[async_trait]
@@ -161,7 +201,7 @@ impl WhatsAppSender for MetaCloudWhatsApp {
             let code = body["error"]["code"].as_i64().unwrap_or(0);
             let sub = body["error"]["error_subcode"].as_i64().unwrap_or(0);
             let detail = format!("whatsapp http {}, meta error {code}/{sub}", status.as_u16());
-            return Err(if status.is_server_error() || status.as_u16() == 429 {
+            return Err(if meta_error_is_transient(status.as_u16(), code) {
                 ProviderError::Unavailable(detail)
             } else {
                 ProviderError::Rejected(detail)

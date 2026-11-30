@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -18,10 +21,12 @@ pub trait EmailSender: Send + Sync {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId>;
 }
 
-/// Test/dev sender that stores messages instead of sending them.
+/// Test/dev sender that stores messages instead of sending them. Keeps only the newest
+/// [`CAPTURE_LIMIT`](crate::CAPTURE_LIMIT) messages, so sign-in codes do not pile up in memory.
 #[derive(Clone, Default)]
 pub struct CaptureEmail {
-    sent: Arc<Mutex<Vec<EmailMessage>>>,
+    sent: Arc<Mutex<VecDeque<EmailMessage>>>,
+    count: Arc<AtomicUsize>,
 }
 
 impl CaptureEmail {
@@ -30,7 +35,17 @@ impl CaptureEmail {
     }
 
     pub fn sent(&self) -> Vec<EmailMessage> {
-        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Forget every stored message.
+    pub fn clear(&self) {
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -38,8 +53,12 @@ impl CaptureEmail {
 impl EmailSender for CaptureEmail {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId> {
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
-        sent.push(msg);
-        Ok(ProviderMessageId(format!("capture-{}", sent.len())))
+        if sent.len() >= crate::CAPTURE_LIMIT {
+            sent.pop_front();
+        }
+        sent.push_back(msg);
+        let n = self.count.fetch_add(1, Ordering::Relaxed) + 1;
+        Ok(ProviderMessageId(format!("capture-{n}")))
     }
 }
 
@@ -58,11 +77,21 @@ impl std::fmt::Debug for SesEmail {
     }
 }
 
+/// Time limits for SES calls: a hung connection must never hold a delivery (or shutdown) open.
+pub fn ses_timeouts() -> aws_config::timeout::TimeoutConfig {
+    aws_config::timeout::TimeoutConfig::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .operation_attempt_timeout(Duration::from_secs(10))
+        .operation_timeout(Duration::from_secs(25))
+        .build()
+}
+
 impl SesEmail {
     /// Build a sender for `region`, sending from `from`.
     pub async fn new(region: &str, from: &str) -> SesEmail {
         let conf = aws_config::defaults(aws_config::BehaviorVersion::latest())
             .region(aws_config::Region::new(region.to_string()))
+            .timeout_config(ses_timeouts())
             .load()
             .await;
         SesEmail::with_client(aws_sdk_sesv2::Client::new(&conf), from)
@@ -114,6 +143,25 @@ pub fn ses_email_content(msg: &EmailMessage) -> Result<aws_sdk_sesv2::types::Ema
     Ok(EmailContent::builder().simple(message).build())
 }
 
+/// Whether an SES service error is worth retrying (review O3-4): throttling and the service's
+/// own failures (any 5xx, a 429) are; everything else (a rejected message, an unverified
+/// sender, a paused account) is final.
+pub fn ses_error_is_transient(code: &str, http_status: Option<u16>) -> bool {
+    matches!(
+        code,
+        "Throttling"
+            | "ThrottlingException"
+            | "TooManyRequestsException"
+            | "InternalFailure"
+            | "InternalServiceError"
+            | "InternalServerError"
+            | "ServiceUnavailable"
+            | "ServiceUnavailableException"
+            | "RequestTimeout"
+            | "RequestTimeoutException"
+    ) || http_status.is_some_and(|s| s == 429 || s >= 500)
+}
+
 #[async_trait]
 impl EmailSender for SesEmail {
     async fn send(&self, msg: EmailMessage) -> Result<ProviderMessageId> {
@@ -125,7 +173,8 @@ impl EmailSender for SesEmail {
             // Keep only the error code: never the request, which contains the message body.
             .map_err(|e| {
                 let code = e.code().unwrap_or("unknown").to_string();
-                if e.as_service_error().is_some() {
+                let http = e.raw_response().map(|r| r.status().as_u16());
+                if e.as_service_error().is_some() && !ses_error_is_transient(&code, http) {
                     ProviderError::Rejected(format!("ses error {code}"))
                 } else {
                     ProviderError::Unavailable(format!("ses request failed ({code})"))

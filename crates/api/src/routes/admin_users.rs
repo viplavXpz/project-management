@@ -19,7 +19,15 @@
 //!   re-check share one transaction, so two concurrent downgrades cannot both succeed.
 //! - Each change is audited in the same transaction: `user.role_changed`,
 //!   `user.deactivated`, `user.reactivated`, `user.access_end_changed`.
-//! - A role change takes effect on the user's next request (the principal is loaded fresh).
+//! - A role change or a new access end date also ends the user's sessions (review S-12), so it
+//!   applies from a fresh sign-in.
+//! - Deactivating someone removes their milestone and task assignments (review F-11); a client
+//!   user who is the last one able to confirm a sent plan or decide a pending date change is
+//!   `422 last_confirmer`.
+//! - Every row says `access_ended` for a freelancer whose end date has passed.
+//! - `DELETE /api/admin/users/{id}` deletes an invitee who never got in (`422 has_signed_in`
+//!   for anyone else, `422 last_confirmer` for an invited client lead the project still waits on),
+//!   audited `user.deleted` (review S-8, P3-11).
 
 use axum::{
     Json, Router,
@@ -46,7 +54,70 @@ use crate::{AppState, error::ApiError, extract::Authed};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/users", get(list))
-        .route("/api/admin/users/{id}", axum::routing::patch(update))
+        .route(
+            "/api/admin/users/{id}",
+            axum::routing::patch(update).delete(delete_invitee),
+        )
+}
+
+#[utoipa::path(
+    delete, path = "/api/admin/users/{id}", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Resource id")),
+    responses((status = 204), (status = 404), (status = 422, description = "has_signed_in, role_exceeds_actor, last_confirmer"))
+)]
+/// Delete someone who was invited but never got in (review S-8): for example an address a
+/// client lead invited by mistake, which would otherwise block inviting that person properly.
+/// Anyone who ever signed in or accepted an invitation is `422 has_signed_in` (deactivate them
+/// instead). Audited as `user.deleted`.
+async fn delete_invitee(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    require_users_manage(&p)?;
+    let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |conn| {
+        let before = users::get_admin(conn, target)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if let Some(role) = before.role_id
+            && let Some(role) = roles::get_role(conn, role).await?
+            && !crate::scope::role_within_actor(&p, &role)
+        {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
+        if before.status != AccountStatus::Invited || users::ever_active(conn, target).await? {
+            return Err(unprocessable("has_signed_in"));
+        }
+        // Written first: the row it describes is gone afterwards.
+        record(
+            conn,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "user.deleted",
+                target_type: "user",
+                target_id: Some(target.as_uuid()),
+                data: json!({
+                    "display_name": before.display_name,
+                    "side": AdminUserView::from(&before).side,
+                    "reason": "never_accepted",
+                }),
+                at: now,
+            },
+        )
+        .await?;
+        match users::delete_invitee_checked(conn, target, now).await? {
+            users::InviteeDeletion::Deleted => {}
+            users::InviteeDeletion::NotDeletable => return Err(unprocessable("has_signed_in")),
+            users::InviteeDeletion::LastConfirmer => return Err(unprocessable("last_confirmer")),
+        }
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
 }
 
 fn unprocessable(code: &'static str) -> ApiError {
@@ -94,16 +165,30 @@ struct AdminUserView {
     /// The newest invitation that is neither accepted nor revoked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_invitation_id: Option<Uuid>,
+    /// The last delivery of the pending invitation failed (offer "Resend").
+    invitation_delivery_failed: bool,
     /// How to tell two people with the same name apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phone: Option<String>,
+    /// A freelancer whose access end date has passed (studio-local date): they cannot sign
+    /// in, be assigned work or be previewed.
+    access_ended: bool,
+}
+
+impl AdminUserView {
+    fn at(u: &AdminUserRow, today: NaiveDate) -> Self {
+        let mut v = Self::from(u);
+        v.access_ended = u.is_freelancer && u.access_ends_on.is_some_and(|d| d < today);
+        v
+    }
 }
 
 impl From<&AdminUserRow> for AdminUserView {
     fn from(u: &AdminUserRow) -> Self {
         Self {
+            access_ended: false,
             id: u.id.as_uuid(),
             display_name: u.display_name.clone(),
             side: match u.side {
@@ -117,6 +202,7 @@ impl From<&AdminUserRow> for AdminUserView {
             is_freelancer: u.is_freelancer,
             access_ends_on: u.access_ends_on,
             pending_invitation_id: u.pending_invitation_id.map(|i| i.as_uuid()),
+            invitation_delivery_failed: false,
             email: u.email.clone(),
             phone: u.phone.clone(),
         }
@@ -130,8 +216,26 @@ impl From<&AdminUserRow> for AdminUserView {
 )]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     require_users_manage(&p)?;
-    let rows = with_user(&state.db, p.user_id, users::list_admin).await?;
-    let out: Vec<AdminUserView> = rows.iter().map(AdminUserView::from).collect();
+    let today = state.clock.now().with_timezone(&studio_tz()).date_naive();
+    let (rows, failed) = with_user(&state.db, p.user_id, async |c| {
+        let rows = users::list_admin(&mut *c).await?;
+        let pending: Vec<_> = rows
+            .iter()
+            .filter_map(|u| u.pending_invitation_id)
+            .collect();
+        let failed = db::deliveries::failed_invitations(&mut *c, &pending).await?;
+        Ok::<_, sqlx::Error>((rows, failed))
+    })
+    .await?;
+    let out: Vec<AdminUserView> = rows
+        .iter()
+        .map(|u| AdminUserView {
+            invitation_delivery_failed: u
+                .pending_invitation_id
+                .is_some_and(|i| failed.contains(&i)),
+            ..AdminUserView::at(u, today)
+        })
+        .collect();
     Ok(Json(out).into_response())
 }
 
@@ -173,6 +277,7 @@ async fn update(
     if body.role_id.is_none() && body.status.is_none() && body.access_ends_on.is_none() {
         return Err(ApiError::InvalidRequest);
     }
+    crate::scope::check_dates(&[body.access_ends_on])?;
     let now = state.clock.now();
     let today = now.with_timezone(&studio_tz()).date_naive();
 
@@ -193,6 +298,15 @@ async fn update(
         };
 
         // Validate everything the request asks for before changing anything.
+        // Nobody manages someone whose role holds more than their own, nor grants a role beyond
+        // their own (review C-1): `users.manage` alone must never reach Admin.
+        if target != p.user_id
+            && let Some(current) = before.role_id
+            && let Some(current) = roles::get_role(conn, current).await?
+            && !crate::scope::role_within_actor(&p, &current)
+        {
+            return Err(unprocessable("role_exceeds_actor"));
+        }
         let new_role = match body.role_id {
             None => None,
             Some(role_id) => {
@@ -204,6 +318,9 @@ async fn update(
                     .ok_or_else(|| unprocessable("unknown_role"))?;
                 if role.side != Side::Studio {
                     return Err(unprocessable("side_mismatch"));
+                }
+                if !crate::scope::role_within_actor(&p, &role) {
+                    return Err(unprocessable("role_exceeds_actor"));
                 }
                 if before.is_freelancer && role.scope != Some(ProjectScope::Assigned) {
                     return Err(unprocessable("freelancer_requires_assigned_scope"));
@@ -297,15 +414,33 @@ async fn update(
         if admins_before > 0 && remaining == 0 {
             return Err(unprocessable("last_admin"));
         }
+        // Nobody may be the last one able to confirm a sent plan or decide a pending date
+        // change when they go (review P-4 v2).
+        if deactivating
+            && before.side == Side::Client
+            && !db::project_people::projects_left_without_decider(conn, target, now)
+                .await?
+                .is_empty()
+        {
+            return Err(unprocessable("last_confirmer"));
+        }
+        // A changed role or access end applies from a fresh sign-in (review S-12).
+        let role_changed = body.role_id.is_some_and(|r| before.role_id != Some(r));
+        let end_changed = body.access_ends_on.is_some_and(|d| before.access_ends_on != Some(d));
+        // (Not the actor's own session: the person making the change stays signed in.)
+        if (role_changed || end_changed) && !deactivating && target != p.user_id {
+            db::sessions::revoke_for_user(&mut *conn, target).await?;
+        }
         let mut after = users::get_admin(conn, target)
             .await?
             .ok_or(ApiError::Internal("updated user not readable"))?;
         if deactivating {
-            // Writes its own `user.deactivated` audit entry and ends the user's sessions.
+            // Writes its own `user.deactivated` audit entry, ends the user's sessions and
+            // removes their assignments.
             users::deactivate(conn, target, now).await?;
             after.status = AccountStatus::Deactivated;
         }
-        Ok::<_, ApiError>(AdminUserView::from(&after))
+        Ok::<_, ApiError>(AdminUserView::at(&after, today))
     })
     .await?;
     Ok(Json(view).into_response())
@@ -314,7 +449,7 @@ async fn update(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, update),
+    paths(list, update, delete_invitee),
     components(schemas(AdminUserView, StatusIn, UpdateBody))
 )]
 pub struct Doc;

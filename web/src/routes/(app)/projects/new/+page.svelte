@@ -2,9 +2,9 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { COMPANY_MESSAGES, errorText } from '$lib/admin/errors';
+	import { COMPANY_MESSAGES } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { toast } from '$lib/ui/toast.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
 
@@ -20,7 +20,8 @@
 	let templateId = $state('');
 	let roundLimit = $state<number | null>(3);
 	let sendMode = $state('any_member');
-	let busy = $state(false);
+	const mutator = createMutator();
+	const waiting = $derived(mutator.busy ? 'true' : undefined);
 	let message = $state('');
 	let tried = $state(false);
 	// A problem only the server can know (the code is taken): shown on the code field.
@@ -46,7 +47,17 @@
 			? 'Enter a whole number from 0 to 20.'
 			: ''
 	);
-	const companyProblem = $derived(!companyId ? 'Choose or add a client company first.' : '');
+	// While "Add a client company" is open, the project would otherwise go to the company that
+	// was selected before (which is no longer on screen): the new company is saved first.
+	const companyProblem = $derived(
+		addingCompany
+			? companies.length > 0
+				? 'Save the new company first, or choose an existing one.'
+				: 'Save the client company first.'
+			: !companyId
+				? 'Choose or add a client company first.'
+				: ''
+	);
 
 	async function openAddCompany() {
 		addingCompany = true;
@@ -56,61 +67,71 @@
 	}
 
 	async function addCompany() {
-		if (busy) return;
+		if (mutator.busy) return;
 		companyMessage = '';
 		if (!newCompany.trim()) {
 			companyMessage = 'Enter the company name.';
 			companyInput?.focus();
 			return;
 		}
-		busy = true;
-		const res = await postJson(fetch, '/api/companies', { name: newCompany.trim() });
-		busy = false;
-		if (res.status === 201) {
-			const created = await res.json();
-			companies = [...companies, created].sort((a, b) => a.name.localeCompare(b.name));
-			companyId = created.id;
-			newCompany = '';
-			addingCompany = false;
-			toast(`${created.name} added.`);
-		} else {
-			companyMessage = await errorText(res, COMPANY_MESSAGES);
-			companyInput?.focus();
-		}
+		const result = await mutator.run<{ id: string; name: string }>(
+			() => postJson(fetch, '/api/companies', { name: newCompany.trim() }),
+			{
+				messages: COMPANY_MESSAGES,
+				done: (created) => `${created?.name ?? 'The company'} added.`,
+				// The form keeps its own list: nothing on this page needs reloading.
+				invalidate: false,
+				onOk: (created) => {
+					if (!created) return;
+					companies = [...companies, created].sort((a, b) => a.name.localeCompare(b.name));
+					companyId = created.id;
+					newCompany = '';
+					addingCompany = false;
+				},
+				fallback: () => document.getElementById('company')
+			}
+		);
+		companyMessage = messageOf(result);
+		if (result.status === 'error') companyInput?.focus();
 	}
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (busy) return;
+		if (mutator.busy) return;
 		tried = true;
 		message = '';
 		if (companyProblem || codeProblem || nameProblem || roundsProblem) {
 			await tick();
-			document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+			(addingCompany ? companyInput : document.querySelector<HTMLElement>('[aria-invalid="true"]'))?.focus();
 			return;
 		}
-		busy = true;
-		const res = await postJson(fetch, '/api/projects', {
-			company_id: companyId,
-			code: code.trim(),
-			name: name.trim(),
-			job_type: jobType.trim() || undefined,
-			round_limit: roundLimit,
-			feedback_send_mode: sendMode,
-			template_id: templateId || undefined
-		});
-		busy = false;
-		if (res.status === 201) {
-			const created = await res.json();
-			toast('Project created.');
-			await invalidateAll();
-			await goto(`/projects/${created.id}`);
-		} else if (res.status === 409) {
-			codeTaken = await errorText(res);
+		const result = await mutator.run<{ id: string }>(
+			() =>
+				postJson(fetch, '/api/projects', {
+					company_id: companyId,
+					code: code.trim(),
+					name: name.trim(),
+					job_type: jobType.trim() || undefined,
+					round_limit: roundLimit,
+					feedback_send_mode: sendMode,
+					template_id: templateId || undefined
+				}),
+			{
+				done: 'Project created.',
+				invalidate: false,
+				messages: COMPANY_MESSAGES,
+				onOk: async (created) => {
+					await invalidateAll();
+					if (created) await goto(`/projects/${created.id}`);
+				}
+			}
+		);
+		if (result.status === 'error' && result.code === 'code_taken') {
+			codeTaken = result.message;
 			await tick();
 			codeInput?.focus();
 		} else {
-			message = await errorText(res, COMPANY_MESSAGES);
+			message = messageOf(result);
 		}
 	}
 </script>
@@ -148,6 +169,8 @@
 				bind:this={companyInput}
 				bind:value={newCompany}
 				autocomplete="off"
+				aria-invalid={tried && companyProblem ? 'true' : undefined}
+				aria-describedby={tried && companyProblem ? 'company-error' : undefined}
 				onkeydown={(e) => {
 					if (e.key === 'Enter') {
 						e.preventDefault();
@@ -155,7 +178,7 @@
 					}
 				}}
 			/>
-			<button type="button" class="btn secondary nowrap" disabled={!ready || busy} onclick={addCompany}>
+			<button type="button" class="btn secondary nowrap" disabled={!ready} aria-disabled={waiting} onclick={addCompany}>
 				Save company
 			</button>
 		</div>
@@ -166,7 +189,7 @@
 			</button>
 		{/if}
 	{/if}
-	{#if tried && companyProblem}<p class="error-text field-error">{companyProblem}</p>{/if}
+	{#if tried && companyProblem}<p id="company-error" class="error-text field-error">{companyProblem}</p>{/if}
 
 	<label for="code">Project code</label>
 	<input
@@ -209,7 +232,7 @@
 		{/each}
 	</select>
 
-	<label for="rounds">Review cycles included</label>
+	<label for="rounds">Review rounds included</label>
 	<input
 		id="rounds"
 		class="field"
@@ -232,7 +255,7 @@
 
 	<FormMessage {message} />
 	<p>
-		<button class="btn" type="submit" disabled={!ready || busy}>{busy ? 'Creating…' : 'Create project'}</button>
+		<button class="btn" type="submit" disabled={!ready} aria-disabled={waiting}>{mutator.busy ? 'Creating…' : 'Create project'}</button>
 	</p>
 </form>
 

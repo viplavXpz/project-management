@@ -209,6 +209,7 @@ async fn apply(
         return Err(ApiError::InvalidRequest);
     };
     let now = state.clock.now();
+    crate::scope::check_dates(&[body.start_date])?;
     let start = body.start_date.unwrap_or_else(|| today_ist(now));
     with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {

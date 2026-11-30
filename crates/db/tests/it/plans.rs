@@ -2,14 +2,14 @@
 //! login. The studio acts as a Lead; the client as a client lead who may confirm and decide.
 
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use db::date_changes::{DecideOutcome, RequestInput, RequestOutcome};
+use db::date_changes::{Asked, DecideOutcome, RequestInput, RequestOutcome};
 use db::delay_flags::{FlagOutcome, NewFlag};
 use db::plans::{ConfirmOutcome, SendOutcome};
 use db::testing::{MemberStatus, StudioFixture, TestDb};
 use db::tx::with_user;
 use domain::capability::{Cap, studio_offerable_caps};
 use domain::ids::{DateChangeId, MilestoneId, ProjectId, RoleId, UserId};
-use domain::planning::MilestoneKind;
+use domain::planning::{ChangeKind, MilestoneKind};
 use domain::principal::{ProjectScope, Side};
 use sqlx::PgPool;
 
@@ -115,11 +115,15 @@ async fn confirmed_world(pool: PgPool) -> World {
 }
 
 async fn request(w: &World, milestone: MilestoneId, to: NaiveDate) -> RequestOutcome {
+    ask(w, milestone, Asked::Move(to)).await
+}
+
+async fn ask(w: &World, milestone: MilestoneId, asked: Asked) -> RequestOutcome {
     with_user(&w.db.app, w.lead, async |c| {
         db::date_changes::request(
             c,
             w.project,
-            &RequestInput { milestone, to_date: to, reason: "Assets arrived late".into() },
+            &RequestInput { milestone, asked, reason: "Assets arrived late".into() },
             w.lead,
             t0(),
         )
@@ -191,6 +195,22 @@ async fn send_refuses_without_a_client_lead(pool: PgPool) {
 async fn resending_supersedes_the_earlier_snapshot(pool: PgPool) {
     let w = world(pool).await;
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // Unchanged: the same version stays (review P-9).
+    assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // An internal change alone keeps the version too: the client confirms the client-facing
+    // plan (review P3-6).
+    sqlx::query("update app.milestones set name = 'Modelling and rigging' where id = $1")
+        .bind(w.internal.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert!(matches!(send(&w).await, SendOutcome::Sent { version: 1, .. }));
+    // A client-facing change is a new version.
+    sqlx::query("update app.milestones set name = 'Layout check' where id = $1")
+        .bind(w.review.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     assert!(matches!(send(&w).await, SendOutcome::Sent { version: 2, .. }));
     let statuses: Vec<(i32, String)> =
         sqlx::query_as("select version, status from app.plan_snapshots order by version")
@@ -461,31 +481,195 @@ async fn approval_is_refused_when_planned_end_moved_past_the_new_date(pool: PgPo
     assert_eq!(agreed(&w, w.delivery).await, Some(d(12, 15)));
 }
 
+async fn edit(w: &World, id: MilestoneId, patch: db::milestones::MilestonePatch<'_>) -> db::milestones::EditOutcome {
+    with_user(&w.db.app, w.lead, async |c| db::milestones::update(c, id, &patch, t0()).await)
+        .await
+        .unwrap()
+}
+
+async fn delete(w: &World, id: MilestoneId) -> db::milestones::EditOutcome {
+    with_user(&w.db.app, w.lead, async |c| db::milestones::delete(c, id, t0()).await)
+        .await
+        .unwrap()
+}
+
+async fn plan_status(w: &World) -> String {
+    sqlx::query_scalar("select plan_status from app.projects where id = $1")
+        .bind(w.project.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+}
+
+async fn exists(w: &World, id: MilestoneId) -> bool {
+    sqlx::query_scalar("select exists (select 1 from app.milestones where id = $1)")
+        .bind(id.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+}
+
+async fn kind_of(w: &World, id: MilestoneId) -> String {
+    sqlx::query_scalar("select kind from app.milestones where id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_pending_request_is_withdrawn_when_its_milestone_stops_being_client_facing(pool: PgPool) {
-    // Found by the final review: the request used to survive and then fail with a 500 on approval.
+async fn an_agreed_milestone_is_not_made_internal_or_deleted_by_an_edit(pool: PgPool) {
+    // Review C-2: making it internal used to erase the agreed date silently.
+    let w = confirmed_world(pool).await;
+    let out = edit(&w, w.review, db::milestones::MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() }).await;
+    assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
+    assert_eq!(agreed(&w, w.review).await, Some(d(12, 10)));
+    assert_eq!(kind_of(&w, w.review).await, "review");
+    assert_eq!(delete(&w, w.review).await, db::milestones::EditOutcome::Refused("date_locked"));
+    assert!(exists(&w, w.review).await);
+    assert_eq!(plan_status(&w).await, "confirmed");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn without_an_agreed_date_kind_changes_and_deletes_are_direct(pool: PgPool) {
+    let w = world(pool).await;
+    let out = edit(&w, w.review, db::milestones::MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() }).await;
+    assert!(matches!(out, db::milestones::EditOutcome::Applied { .. }), "{out:?}");
+    assert!(matches!(delete(&w, w.review).await, db::milestones::EditOutcome::Applied { .. }));
+    assert!(!exists(&w, w.review).await);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_approved_removal_deletes_the_milestone_and_keeps_the_history(pool: PgPool) {
+    // Review P-1 / C-2 / B2-3: removal is a client-approved request, and the decided request
+    // survives the milestone it was about.
+    let w = confirmed_world(pool).await;
+    w.s.task(w.review, 0, "Blocking", d(12, 6), d(12, 7), Some(w.lead)).await.unwrap();
+    let RequestOutcome::Created(id) = ask(&w, w.review, Asked::Remove).await else { panic!("not created") };
+    // One pending request per milestone, whatever its kind.
+    assert_eq!(request(&w, w.review, d(12, 12)).await, RequestOutcome::Refused("request_pending"));
+    assert!(exists(&w, w.review).await, "nothing changes before the client decides");
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Approved);
+    assert!(!exists(&w, w.review).await);
+    assert_eq!(plan_status(&w).await, "draft", "removing a client milestone reopens the plan");
+    for who in [w.lead, w.riya] {
+        let rows = with_user(&w.db.app, who, async |c| db::date_changes::list(c, w.project).await)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert_eq!(
+            (r.kind, r.milestone_id, r.milestone_name.as_str(), r.status.as_str(), r.from_date, r.to_date),
+            (ChangeKind::Remove, None, "Layout review", "approved", d(12, 10), None)
+        );
+    }
+    assert_eq!(audit_count(&w, "date_change.approved").await, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_declined_removal_keeps_the_milestone(pool: PgPool) {
+    let w = confirmed_world(pool).await;
+    let RequestOutcome::Created(id) = ask(&w, w.review, Asked::Remove).await else { panic!("not created") };
+    assert_eq!(decide(&w, w.dev, id, false).await, DecideOutcome::Declined);
+    assert!(exists(&w, w.review).await);
+    assert_eq!(agreed(&w, w.review).await, Some(d(12, 10)));
+    assert_eq!(plan_status(&w).await, "confirmed");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_approved_make_internal_drops_the_agreed_date(pool: PgPool) {
+    let w = confirmed_world(pool).await;
+    let RequestOutcome::Created(id) = ask(&w, w.review, Asked::MakeInternal).await else { panic!("not created") };
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Approved);
+    assert_eq!(kind_of(&w, w.review).await, "internal");
+    assert_eq!(agreed(&w, w.review).await, None);
+    assert_eq!(plan_status(&w).await, "draft");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn removal_requests_need_an_agreed_date_and_never_touch_the_delivery(pool: PgPool) {
+    let w = world(pool).await;
+    assert_eq!(ask(&w, w.review, Asked::Remove).await, RequestOutcome::Refused("not_agreed"));
+    send(&w).await;
+    confirm(&w, w.riya, 1).await;
+    assert_eq!(ask(&w, w.delivery, Asked::Remove).await, RequestOutcome::Refused("delivery_required"));
+    assert_eq!(ask(&w, w.delivery, Asked::MakeInternal).await, RequestOutcome::Refused("delivery_required"));
+    assert_eq!(ask(&w, w.internal, Asked::Remove).await, RequestOutcome::Refused("not_agreed"));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn requests_and_approvals_wait_while_a_plan_is_sent(pool: PgPool) {
+    // Review B2-2: approving while Sent changed live dates under the snapshot the client confirms.
     let w = confirmed_world(pool).await;
     let RequestOutcome::Created(id) = request(&w, w.review, d(12, 12)).await else { panic!("not created") };
-    let out = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::update(
+    // The lead adds a client milestone (the plan reopens) and sends the plan again.
+    let added = with_user(&w.db.app, w.lead, async |c| {
+        db::milestones::create(
             c,
-            w.review,
-            &db::milestones::MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+            w.project,
+            MilestoneId::new(),
+            &db::milestones::MilestoneInput {
+                name: "Extra review",
+                kind: MilestoneKind::Review,
+                planned_start: d(12, 12),
+                planned_end: d(12, 15),
+            },
             t0(),
         )
         .await
     })
     .await
     .unwrap();
-    assert!(matches!(out, db::milestones::EditOutcome::Applied { .. }), "{out:?}");
-    let status: String = sqlx::query_scalar("select status from app.date_change_requests where id = $1")
-        .bind(id.as_uuid())
-        .fetch_one(&w.db.admin)
+    assert!(matches!(added, db::milestones::EditOutcome::Applied { .. }));
+    assert!(matches!(send(&w).await, SendOutcome::Sent { version: 2, .. }));
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Refused("plan_sent"));
+    assert_eq!(agreed(&w, w.review).await, Some(d(12, 10)));
+    assert_eq!(request(&w, w.delivery, d(12, 20)).await, RequestOutcome::Refused("plan_sent"));
+    assert_eq!(ask(&w, w.delivery, Asked::Remove).await, RequestOutcome::Refused("plan_sent"));
+    // Declining changes nothing, so it is allowed.
+    assert_eq!(decide(&w, w.riya, id, false).await, DecideOutcome::Declined);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn confirm_checks_the_sent_snapshot_against_the_live_plan(pool: PgPool) {
+    // Review B2-2: confirmation locks what the client was shown, never something else.
+    let w = world(pool).await;
+    send(&w).await;
+    // Renaming the internal milestone and status changes are not part of what the client confirms.
+    sqlx::query("update app.milestones set name = 'Sculpting', status = 'in_progress' where id = $1")
+        .bind(w.internal.as_uuid())
+        .execute(&w.db.admin)
         .await
         .unwrap();
-    assert_eq!(status, "withdrawn");
-    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::AlreadyDecided);
-    assert_eq!(agreed(&w, w.review).await, None);
+    // A client-facing change that bypassed the normal paths is.
+    sqlx::query("update app.milestones set planned_end = '2026-12-09' where id = $1")
+        .bind(w.review.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(confirm(&w, w.riya, 1).await, ConfirmOutcome::PlanChanged);
+    assert_eq!(agreed(&w, w.review).await, None, "nothing locked");
+    sqlx::query("update app.milestones set planned_end = '2026-12-10' where id = $1")
+        .bind(w.review.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert!(matches!(confirm(&w, w.riya, 1).await, ConfirmOutcome::Confirmed { .. }));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_move_must_keep_client_facing_dates_in_order(pool: PgPool) {
+    // Review P-5 / B2-4: a review could be moved past the final delivery.
+    let w = confirmed_world(pool).await;
+    assert_eq!(request(&w, w.review, d(12, 16)).await, RequestOutcome::Refused("dates_out_of_order"));
+    let RequestOutcome::Created(review_move) = request(&w, w.review, d(12, 14)).await else { panic!("not created") };
+    // Meanwhile the delivery is agreed earlier, on the 13th.
+    edit(&w, w.delivery, db::milestones::MilestonePatch { planned_end: Some(d(12, 13)), ..Default::default() }).await;
+    let RequestOutcome::Created(delivery_move) = request(&w, w.delivery, d(12, 13)).await else { panic!("not created") };
+    assert_eq!(decide(&w, w.riya, delivery_move, true).await, DecideOutcome::Approved);
+    // The review's move would now put it after the delivery.
+    assert_eq!(decide(&w, w.riya, review_move, true).await, DecideOutcome::Refused("dates_out_of_order"));
+    assert_eq!(agreed(&w, w.review).await, Some(d(12, 10)));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

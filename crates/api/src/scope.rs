@@ -44,6 +44,28 @@ pub fn parse_id<T: From<uuid::Uuid>>(raw: &str) -> Result<T, ApiError> {
         .map_err(|_| ApiError::NotFound)
 }
 
+/// Every date the API accepts lies in 2000..=2100: anything else is a typo, and dates far
+/// outside it used to reach PostgreSQL ("date out of range", a 500) or overflow date
+/// arithmetic. `422 invalid_date` otherwise.
+pub fn check_date(date: chrono::NaiveDate) -> Result<chrono::NaiveDate, ApiError> {
+    use chrono::Datelike;
+    if (2000..=2100).contains(&date.year()) {
+        Ok(date)
+    } else {
+        Err(ApiError::Unprocessable("invalid_date"))
+    }
+}
+
+/// [`check_date`] for an optional date.
+pub fn check_dates<'a>(
+    dates: impl IntoIterator<Item = &'a Option<chrono::NaiveDate>>,
+) -> Result<(), ApiError> {
+    for date in dates.into_iter().flatten() {
+        check_date(*date)?;
+    }
+    Ok(())
+}
+
 /// An instant as RFC 3339 UTC, the way the API returns every instant.
 pub fn instant(t: chrono::DateTime<chrono::Utc>) -> String {
     t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -71,9 +93,21 @@ pub async fn load_in_project<T>(
         .ok_or(ApiError::NotFound)
 }
 
-/// Whether user text contains control characters (newlines, tabs, NUL...). Names, codes and
-/// one-line notes never need them, and PostgreSQL refuses NUL outright (which used to surface
-/// as a 500).
+/// Whether user text contains control characters (newlines, tabs, NUL...), line or paragraph
+/// separators, or invisible and bidirectional controls (review S3-7). Names, codes and one-line
+/// notes never need them, and PostgreSQL refuses NUL outright (which used to surface as a 500).
 pub fn has_control(text: &str) -> bool {
-    text.chars().any(char::is_control)
+    domain::text::has_hidden_or_control(text)
+}
+
+/// Whether `actor` may hand out this role (assign it, invite into it, or preview someone holding
+/// it): a studio role must not hold any capability, or reach, beyond the actor's own. Client roles
+/// carry only client capabilities and are governed by the project-invitation rules instead.
+pub fn role_within_actor(actor: &domain::principal::Principal, role: &db::roles::RoleRecord) -> bool {
+    use domain::capability::Cap;
+    if role.side != domain::principal::Side::Studio {
+        return true;
+    }
+    let caps: Option<Vec<Cap>> = role.caps.iter().map(|k| Cap::from_key(k)).collect();
+    caps.is_some_and(|caps| domain::can::grant_within(actor, caps, role.scope))
 }

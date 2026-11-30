@@ -13,6 +13,7 @@ pub mod calendar;
 pub mod companies;
 pub mod date_changes;
 pub mod delay_flags;
+pub mod deliveries;
 pub mod invitations;
 pub mod milestones;
 pub mod notes;

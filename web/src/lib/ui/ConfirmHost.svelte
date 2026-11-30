@@ -31,7 +31,7 @@
 	bind:this={dialog}
 	class="confirm"
 	aria-labelledby="confirm-title"
-	aria-describedby="confirm-body"
+	aria-describedby={confirmState.current?.body ? 'confirm-body' : undefined}
 	oncancel={(e) => {
 		e.preventDefault();
 		finish(false);
@@ -41,6 +41,16 @@
 		<h2 id="confirm-title">{confirmState.current.title}</h2>
 		{#if confirmState.current.body}
 			<p id="confirm-body" class="muted">{confirmState.current.body}</p>
+		{/if}
+		{#if confirmState.current.items?.length}
+			<ul class="items">
+				{#each confirmState.current.items as item, i (i)}
+					<li>{item}</li>
+				{/each}
+			</ul>
+		{/if}
+		{#if confirmState.current.after}
+			<p class="muted">{confirmState.current.after}</p>
 		{/if}
 		<div class="buttons">
 			<button type="button" class="btn secondary" bind:this={cancelButton} onclick={() => finish(false)}>

@@ -43,6 +43,27 @@ pub fn can(p: &Principal, cap: Cap, project: Option<ProjectId>) -> bool {
     }
 }
 
+/// Whether a studio-side actor may hand out (assign, invite into, preview as, or edit a role to)
+/// a studio grant with these capabilities and this reach: never more than the actor holds
+/// themself. Only a studio actor with a studio role can grant anything; a grant reaching every
+/// project needs an actor whose own role reaches every project.
+pub fn grant_within(
+    actor: &Principal,
+    caps: impl IntoIterator<Item = Cap>,
+    scope: Option<ProjectScope>,
+) -> bool {
+    if actor.side != Side::Studio {
+        return false;
+    }
+    let Some(own) = &actor.studio_role else {
+        return false;
+    };
+    if scope == Some(ProjectScope::All) && own.scope != ProjectScope::All {
+        return false;
+    }
+    caps.into_iter().all(|cap| own.caps.contains(cap))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +111,20 @@ mod tests {
             grant(studio_offerable_caps(), ProjectScope::All),
             HashMap::new(),
         )
+    }
+
+    #[test]
+    fn grant_within_needs_every_cap_and_the_reach() {
+        let hr = studio_principal(
+            grant([Cap::UsersManage, Cap::ProjectView], ProjectScope::Assigned),
+            HashMap::new(),
+        );
+        assert!(grant_within(&hr, [Cap::ProjectView], Some(ProjectScope::Assigned)));
+        assert!(!grant_within(&hr, [Cap::RolesManage], Some(ProjectScope::Assigned)));
+        assert!(!grant_within(&hr, [Cap::ProjectView], Some(ProjectScope::All)));
+        let a = admin();
+        assert!(grant_within(&a, studio_offerable_caps(), Some(ProjectScope::All)));
+        assert!(!grant_within(&client_principal(HashMap::new()), [], None));
     }
 
     #[test]

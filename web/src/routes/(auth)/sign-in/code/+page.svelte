@@ -64,7 +64,8 @@
 		}
 	}
 
-	/** Digits only, at most six: works for typing, pasting and one-tap autofill. */
+	/** Digits only, at most six: works for typing, pasting and one-tap autofill. There is no
+	 *  `maxlength`: a pasted "123 456" must reach this before anything is cut off. */
 	function onInput() {
 		code = code.replace(/\D/g, '').slice(0, 6);
 		if (code.length === 6) void verify();
@@ -127,7 +128,6 @@
 		inputmode="numeric"
 		autocomplete="one-time-code"
 		pattern="[0-9]*"
-		maxlength="6"
 		aria-describedby="code-help"
 	/>
 	<p id="code-help" class="muted small">Paste it, type it, or tap the code your phone suggests.</p>

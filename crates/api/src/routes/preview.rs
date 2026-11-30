@@ -38,11 +38,18 @@ fn append(res: &mut Response, cookie: HeaderValue) {
     res.headers_mut().append(header::SET_COOKIE, cookie);
 }
 
+enum Started {
+    Yes,
+    No,
+    Stronger,
+    AccessEnded,
+}
+
 #[utoipa::path(
     post, path = "/api/admin/preview/{user_id}", tag = "admin",
     security(("session" = [])),
     params(("user_id" = uuid::Uuid, Path, description = "The person to view the app as")),
-    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404))
+    responses((status = 204, description = "Preview session started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_needs_all_projects, preview_target_stronger, preview_access_ended"))
 )]
 async fn start(
     State(state): State<AppState>,
@@ -61,6 +68,11 @@ async fn start(
     if target == p.user_id {
         return Err(ApiError::NotFound);
     }
+    // A preview shows the target's projects, whoever they are (a client's, an artist's): only
+    // someone whose own role reaches every project may see them that way (review S3-2).
+    if p.studio_role.as_ref().map(|r| r.scope) != Some(domain::principal::ProjectScope::All) {
+        return Err(ApiError::Unprocessable("preview_needs_all_projects"));
+    }
     let name = state.config.session_cookie_name.as_str();
     let admin_cookie = cookies::get(&headers, name).ok_or(ApiError::SignedOut)?;
 
@@ -76,7 +88,32 @@ async fn start(
                 .fetch_optional(&mut *c)
                 .await?;
         if active != Some(true) {
-            return Ok::<bool, sqlx::Error>(false);
+            return Ok::<Started, sqlx::Error>(Started::No);
+        }
+        // A freelancer whose access ended cannot sign in, so there is nothing to preview
+        // (review P-3 v2): the preview would only sign the previewer out.
+        let ends: Option<chrono::NaiveDate> = sqlx::query_scalar(
+            "select access_ends_on from app.studio_memberships where user_id = $1 and is_freelancer",
+        )
+        .bind(target.as_uuid())
+        .fetch_optional(&mut *c)
+        .await?
+        .flatten();
+        if ends.is_some_and(|day| now > domain::clock::end_of_day_ist(day)) {
+            return Ok(Started::AccessEnded);
+        }
+        // Never preview someone whose studio role holds more than the previewer's (C-3).
+        let target_role: Option<uuid::Uuid> = sqlx::query_scalar(
+            "select role_id from app.studio_memberships where user_id = $1",
+        )
+        .bind(target.as_uuid())
+        .fetch_optional(&mut *c)
+        .await?;
+        if let Some(role) = target_role
+            && let Some(role) = db::roles::get_role(&mut *c, domain::ids::RoleId(role)).await?
+            && !crate::scope::role_within_actor(&p, &role)
+        {
+            return Ok(Started::Stronger);
         }
         db::sessions::create(
             &mut *c,
@@ -104,11 +141,18 @@ async fn start(
             },
         )
         .await?;
-        Ok(true)
+        Ok(Started::Yes)
     })
     .await?;
-    if !started {
-        return Err(ApiError::NotFound);
+    match started {
+        Started::Yes => {}
+        Started::No => return Err(ApiError::NotFound),
+        Started::Stronger => {
+            return Err(ApiError::Unprocessable("preview_target_stronger"));
+        }
+        Started::AccessEnded => {
+            return Err(ApiError::Unprocessable("preview_access_ended"));
+        }
     }
 
     let secure = state.config.cookie_secure();

@@ -1,10 +1,9 @@
 //! The OpenAPI contract (Task 11): every route of Tasks 1-10 is documented, with per-audience
 //! schemas, and the document is served at `GET /api/openapi.json`.
 
-mod common;
 
 use axum::http::StatusCode;
-use common::*;
+use crate::common::*;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -72,6 +71,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "id",
             "name",
             "plan_status",
+            "plan_update",
             "round_limit",
             "rounds_used",
             "stage",
@@ -92,6 +92,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "job_type",
             "name",
             "plan_status",
+            "plan_update",
             "round_limit",
             "rounds_used",
             "stage",

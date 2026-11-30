@@ -8,6 +8,8 @@ const DB = 'postgres://%s:%s@127.0.0.1:5544/xperienz';
 
 export default defineConfig({
 	testDir: 'tests/e2e',
+	// Production-build smoke tests run with playwright.prod.config.ts only.
+	testIgnore: /.*\.prod\.spec\.ts/,
 	fullyParallel: false,
 	workers: 1,
 	retries: 0,
@@ -31,9 +33,12 @@ export default defineConfig({
 				APP_ORIGIN: WEB,
 				OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
 				EMAIL_PROVIDER: 'capture',
+				GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 				WHATSAPP_PROVIDER: 'fake',
 				BIND_ADDR: '127.0.0.1:8080',
-				RUST_LOG: 'warn'
+				RUST_LOG: 'warn',
+				// The shared dev Postgres can be slow while other test runs create databases.
+				REQUEST_TIMEOUT_SECS: '120'
 			}
 		},
 		{

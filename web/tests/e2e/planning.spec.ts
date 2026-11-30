@@ -127,6 +127,15 @@ async function clientConfirms(playwright: Playwright, projectId: string, email: 
 	await ctx.dispose();
 }
 
+/** Send the plan through its confirmation, which lists the dates the client will be asked to confirm. */
+async function sendPlan(page: Page) {
+	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Send the plan to the client?');
+	await dialog.getByRole('button', { name: 'Send plan' }).click();
+	await expect(dialog).toBeHidden();
+}
+
 test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
@@ -143,9 +152,22 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	const review = page.getByRole('article', { name: 'Layout review' });
 	await review.getByLabel('Arjun').check();
 	await review.getByRole('button', { name: 'Save people' }).click();
-	await expect(page.getByRole('article', { name: 'Layout review' })).toContainText('Assigned to');
+	// The "Assigned to" legend is always there: check the assignment itself, after a fresh load.
+	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Arjun')).toBeChecked();
+	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Arjun')).not.toBeChecked();
 
+	// The confirmation lists the client-facing dates only, never internal work.
 	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Send the plan to the client?');
+	await expect(dialog).toContainText('Layout review:');
+	await expect(dialog).not.toContainText('Modelling');
+	await expect(dialog).not.toContainText('Rigging');
+	await dialog.getByRole('button', { name: 'Send plan' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Plan ready for the client to confirm' })).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await expect(page.getByTestId('plan-status')).toContainText('waiting for the client');
 });
@@ -153,7 +175,7 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 test('an agreed date is locked after the client confirms', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await clientConfirms(playwright, seed.project_visible, seed.client_email);
 
@@ -170,12 +192,16 @@ test('an agreed date is locked after the client confirms', async ({ page, playwr
 test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
 	const review = page.getByRole('article', { name: 'Layout review' });
 	await review.getByLabel('Ends').fill('2030-03-13');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
+	// Saving a change the client sees warns first that it takes the plan back to Draft.
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
 	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Draft');
 });
@@ -183,7 +209,7 @@ test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 test('lead raises a date-change request', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 	await clientConfirms(playwright, seed.project_visible, seed.client_email);
 
@@ -209,10 +235,14 @@ test('the studio note saves and clears', async ({ page }) => {
 	const field = page.getByLabel('One line the client sees on their project page');
 	await field.fill('Render queue is busy this week');
 	await page.getByRole('button', { name: 'Save note' }).click();
+	// Reload only once the save has answered (a reload before that would cancel it).
+	await expect(page.getByTestId('toast').filter({ hasText: 'Note saved' })).toBeVisible();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(field).toHaveValue('Render queue is busy this week');
 	await page.getByRole('button', { name: 'Clear' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Note cleared' })).toBeVisible();
+	await expect(field).toHaveValue('');
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(field).toHaveValue('');
@@ -376,7 +406,8 @@ test('admin adds a client company', async ({ page }) => {
 	await expect(page.getByText('Kestrel Films')).toBeVisible();
 	await page.getByLabel('Add a client company').fill('Falcon Films');
 	await page.getByRole('button', { name: 'Add company' }).click();
-	await expect(page.getByText('Falcon Films')).toBeVisible();
+	// The list shows it (the success toast names it too).
+	await expect(page.getByRole('listitem').filter({ hasText: 'Falcon Films' })).toBeVisible();
 	// A duplicate (any letter case) is explained in plain words.
 	await page.getByLabel('Add a client company').fill('falcon films');
 	await page.getByRole('button', { name: 'Add company' }).click();
@@ -407,7 +438,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(page.getByLabel('New milestone kind')).not.toContainText('Final delivery');
 
 	// Sending without a client lead explains what is missing, right by the button.
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByRole('region', { name: 'Plan' }).getByRole('alert')).toContainText('Invite a client lead');
 
 	// Invite one from the project page.
@@ -420,7 +451,7 @@ test('a lead takes a project with no template all the way to the client', async 
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
 	await expect(people.getByTestId('project-person')).toContainText('Invited');
 
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 });
 
@@ -500,7 +531,7 @@ test('a lead edits project details, archives the project and brings it back', as
 	const details = page.getByRole('region', { name: 'Project details' });
 	await details.getByRole('button', { name: 'Edit details' }).click();
 	await details.getByLabel('Project name').fill('Alpha renamed');
-	await details.getByLabel('Review cycles included').fill('5');
+	await details.getByLabel('Review rounds included').fill('5');
 	await details.getByRole('button', { name: 'Save details' }).click();
 	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
 	await expect(page.getByText('Review rounds 0 of 5')).toBeVisible();
@@ -515,4 +546,122 @@ test('a lead edits project details, archives the project and brings it back', as
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('button', { name: 'Bring back from the archive' }).click();
 	await expect(page.getByText('This project is archived')).toHaveCount(0);
+});
+
+test('adding a client milestone to a sent plan warns first that it withdraws the plan', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await sendPlan(page);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByLabel('New milestone name').fill('Colour review');
+	await page.getByLabel('New milestone kind').selectOption('review');
+	await page.getByLabel('New milestone starts').fill('2030-03-10');
+	await page.getByLabel('New milestone ends').fill('2030-03-12');
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	// Cancelled: nothing is added and the plan stays with the client.
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('article', { name: 'Colour review' })).toHaveCount(0);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await dialog.getByRole('button', { name: 'Add and withdraw plan' }).click();
+	await expect(page.getByRole('article', { name: 'Colour review' })).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
+});
+
+test('moving a client milestone in a sent plan warns first that it withdraws the plan', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	await sendPlan(page);
+	await expect(page.getByTestId('plan-status')).toContainText('Sent');
+
+	await page.getByRole('button', { name: 'Move Layout review up' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Change the plan sent to the client?');
+	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Order saved' })).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByTestId('milestone').first()).toHaveAttribute('aria-label', 'Layout review');
+});
+
+/**
+ * A freelancer, Farah, who has signed in once (so her account is active): the admin invites her
+ * with the Artist role and she accepts by signing in with the emailed code. Returns her user id.
+ */
+async function activeFreelancer(playwright: Playwright): Promise<string> {
+	const email = 'farah@freelance.example';
+	const admin = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	expect((await admin.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
+	const roles: { id: string; builtin_key?: string }[] = await (await admin.get('/api/admin/roles')).json();
+	const artist = roles.find((r) => r.builtin_key === 'artist');
+	expect(artist, 'the built-in Artist role').toBeTruthy();
+	const invited = await admin.post('/api/admin/invitations/studio', {
+		data: { display_name: 'Farah', email, role_id: artist!.id, is_freelancer: true, access_ends_on: '2031-12-31' }
+	});
+	expect(invited.status()).toBe(201);
+	await admin.dispose();
+
+	// She signs in with a code, which accepts the invitation.
+	const farah = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const latest = async () => {
+		const res = await farah.get(`${API}/api/test/last-email`, { params: { to: email } });
+		return res.ok() ? (/(\d{6})/.exec((await res.json()).text)?.[1] ?? null) : null;
+	};
+	const asked = await farah.post('/api/auth/code/request', { data: { identifier: email, channel: 'email' } });
+	expect(asked.status()).toBe(202);
+	const { challenge_id } = await asked.json();
+	let code: string | null = null;
+	for (let i = 0; i < 40 && !code; i++) {
+		code = await latest();
+		if (!code) await new Promise((r) => setTimeout(r, 250));
+	}
+	expect(code, 'the sign-in code was emailed').toBeTruthy();
+	expect((await farah.post('/api/auth/code/verify', { data: { challenge_id, code } })).status()).toBe(204);
+	const me = await (await farah.get('/api/me')).json();
+	await farah.dispose();
+	return me.user_id;
+}
+
+test('someone whose access ended stays visible on their work and can be taken off it', async ({ page, playwright }) => {
+	const farahId = await activeFreelancer(playwright);
+	const lead = await leadSession(playwright);
+	const list = await (await lead.get(`/api/projects/${seed.project_visible}/milestones`)).json();
+	const modelling = list.find((m: { name: string }) => m.name === 'Modelling');
+	const review = list.find((m: { name: string }) => m.name === 'Layout review');
+	const assigned = await lead.put(`/api/projects/${seed.project_visible}/milestones/${modelling.id}/assignees`, {
+		data: { user_ids: [farahId] }
+	});
+	expect(assigned.status()).toBe(204);
+	const made = await lead.post(`/api/projects/${seed.project_visible}/milestones/${review.id}/tasks`, {
+		data: { name: 'Blocking pass', planned_start: '2030-03-09', planned_end: '2030-03-11', assignee_user_id: farahId }
+	});
+	expect(made.status()).toBe(201);
+	await lead.dispose();
+	// Farah's access ends: she can no longer be given work, but what she was given still shows.
+	const ended = await playwright.request.newContext();
+	const end = await ended.post(`${API}/api/test/end-access`, { data: { user_id: farahId, ends_on: '2026-01-01' } });
+	expect(end.status()).toBe(204);
+	await ended.dispose();
+
+	await signInAs(page, seed.lead_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	const card = page.getByRole('article', { name: 'Modelling' });
+	const endedBox = card.getByRole('checkbox', { name: /Farah.*\(access ended\)/ });
+	await expect(endedBox).toBeChecked();
+	// The task's artist select shows her too, instead of looking unassigned.
+	const task = page.getByRole('article', { name: 'Layout review' }).getByTestId('task');
+	await expect(task.getByLabel('Task artist')).toHaveValue(farahId);
+	// She is never offered for new work.
+	const delivery = page.getByRole('article', { name: 'Final delivery' });
+	await delivery.getByRole('button', { name: 'Split into tasks' }).click();
+	await expect(delivery.getByLabel('Task artist').locator('option', { hasText: 'Farah' })).toHaveCount(0);
+
+	await endedBox.uncheck();
+	await card.getByRole('button', { name: 'Save people' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
+	await expect(card.getByRole('checkbox', { name: /Farah/ })).toHaveCount(0);
 });

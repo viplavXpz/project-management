@@ -44,7 +44,7 @@
 			{#each data.clientProjects as project (project.id)}
 				<li class="card">
 					<h2><a href={`/projects/${project.id}`}>{project.name}</a></h2>
-					<StageSteps stage={project.stage} compact />
+					<StageSteps stage={project.stage} compact client />
 					<p class="row">
 						<HealthBadge health={project.health} />
 						<span class="muted">
@@ -96,7 +96,7 @@
 
 	{#if activeLabel}
 		<p class="showing" role="status">
-			Showing projects {activeLabel}.
+			Showing projects {activeLabel}{data.archived ? ' (archived projects are never counted)' : ''}.
 			<a href={href({ filter: null })}>Show all projects</a>
 		</p>
 	{/if}

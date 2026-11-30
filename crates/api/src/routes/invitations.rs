@@ -18,10 +18,14 @@
 //! - Throttling (R21d): 30 requests per inviter per hour (429 `rate_limited`), at most 3
 //!   deliveries per target identifier per day (over it: same answer, send silently skipped).
 //! - Duplicates: the studio route tells an Admin plainly (`409 already_exists` /
-//!   `already_invited`). The project route never reveals other users: for an identifier that
-//!   already belongs to a studio user, another company's client, a deactivated user or an
-//!   active member of the project it writes nothing, sends nothing and answers exactly like a
-//!   real invitation.
+//!   `already_invited`). On the project route a studio-side inviter is told plainly too (`409
+//!   is_staff`, `belongs_to_other_company`, `user_deactivated`, `already_member`; review S-8),
+//!   while a client-side inviter never learns about other users: for an identifier that
+//!   already belongs to a studio user, another company's client, a deactivated user, an active
+//!   member of the project or someone the studio took off it (S-9) it writes nothing, sends
+//!   nothing and answers exactly like a real invitation.
+//! - Project invitations refuse an address of the studio's Workspace domains
+//!   (`422 workspace_address`): staff sign in with Google and are invited on the studio route.
 
 use axum::{
     Json, Router,
@@ -32,7 +36,8 @@ use axum::{
 };
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use db::invitations::{
-    self, Actor, Delivery, ProjectInvite, ProjectOutcome, SignInKind, StudioInvite, StudioOutcome,
+    self, Actor, Concealed, Delivery, InviterSide, ProjectInvite, ProjectOutcome, SignInKind,
+    StudioInvite, StudioOutcome,
 };
 use db::tx::with_user;
 use domain::can::can;
@@ -60,8 +65,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/invitations/{id}", delete(revoke))
         .route("/api/admin/invitations/{id}/resend", post(resend))
 }
-
-const DISPLAY_NAME_MAX_CHARS: usize = 200;
 
 #[derive(Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -103,12 +106,10 @@ fn unprocessable(code: &'static str) -> ApiError {
     ApiError::Unprocessable(code)
 }
 
+/// A name other people read, also in emails: one line, no invisible or bidirectional controls,
+/// no links (review S-10).
 fn display_name(raw: &str) -> Result<String, ApiError> {
-    let name = raw.trim();
-    if name.is_empty() || name.chars().count() > DISPLAY_NAME_MAX_CHARS || name.contains('\0') {
-        return Err(unprocessable("invalid_display_name"));
-    }
-    Ok(name.to_string())
+    domain::text::clean_display_name(raw).ok_or_else(|| unprocessable("invalid_display_name"))
 }
 
 /// Exactly one of email / phone, normalised.
@@ -174,27 +175,34 @@ fn invitation_email(state: &AppState, d: &Delivery) -> EmailMessage {
     }
 }
 
-/// Send the invitation off the request path. Failures are logged without the recipient.
-fn deliver(state: &AppState, d: Delivery) {
+/// Send the invitation off the request path, with a delivery record (shown to staff as
+/// "Delivery failed" when the last one failed) and bounded retries (`crate::delivery`).
+/// Failures are logged and recorded without the recipient.
+fn deliver(state: &AppState, invitation: InvitationId, d: Delivery) {
     let email = state.email.clone();
     let whatsapp = state.whatsapp.clone();
     let message = d.is_email().then(|| invitation_email(state, &d));
     let template = state.config.whatsapp_invite_template.clone();
     let link = sign_in_link(state);
-    tokio::spawn(async move {
-        let (channel, result) = match message {
-            Some(m) => ("email", email.send(m).await),
-            None => (
-                "whatsapp",
-                whatsapp
-                    .send_template(&d.identifier, &template, vec![d.inviter_name, link])
-                    .await,
-            ),
-        };
-        if let Err(e) = result {
-            tracing::warn!(channel, error = %e, "invitation delivery failed");
+    let channel = if message.is_some() {
+        "email"
+    } else {
+        "whatsapp"
+    };
+    let send = move || {
+        let (email, whatsapp, message) = (email.clone(), whatsapp.clone(), message.clone());
+        let (to, template) = (d.identifier.clone(), template.clone());
+        let params = vec![d.inviter_name.clone(), link.clone()];
+        async move {
+            match message {
+                Some(m) => email.send(m).await,
+                None => whatsapp.send_template(&to, &template, params).await,
+            }
         }
-    });
+    };
+    let purpose = db::deliveries::Purpose::Invitation(invitation);
+    let plan = crate::delivery::Plan::for_channel(&state.config, channel);
+    crate::delivery::spawn(state.db.clone(), purpose, plan, send);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -225,6 +233,7 @@ async fn invite_studio(
         return Err(ApiError::InvalidRequest);
     };
     let now = state.clock.now();
+    crate::scope::check_dates(&[body.access_ends_on])?;
     let name = display_name(&body.display_name)?;
     let identifier = identifier(body.email.as_deref(), body.phone.as_deref())?;
 
@@ -256,6 +265,12 @@ async fn invite_studio(
         };
         if role.side != Side::Studio {
             return Ok(StudioResult::Rejected(unprocessable("role_side_mismatch")));
+        }
+        // Never invite someone into more than the inviter holds (review C-1).
+        if let Some(record) = db::roles::get_role(conn, body.role_id).await?
+            && !crate::scope::role_within_actor(&principal, &record)
+        {
+            return Ok(StudioResult::Rejected(unprocessable("role_exceeds_actor")));
         }
         // A freelancer signs in with a code, so they must not hold a role that reaches every
         // project (never Admin/Lead-like access without Google).
@@ -298,7 +313,7 @@ async fn invite_studio(
         StudioResult::Done(StudioOutcome::Created(issued), send) => {
             let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
             if send {
-                deliver(&state, issued.delivery);
+                deliver(&state, issued.id, issued.delivery);
             }
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
@@ -337,12 +352,25 @@ fn role_within_inviter(principal: &Principal, project: ProjectId, role_caps: &[S
         .all(|key| Cap::from_key(key).is_some_and(|cap| own.caps.contains(cap)))
 }
 
+/// The `409` a studio inviter gets when a project invitation wrote nothing. A lost race means
+/// a concurrent request created the invitation: that is success.
+fn studio_conflict(reason: Concealed) -> Option<&'static str> {
+    match reason {
+        Concealed::IsStaff => Some("is_staff"),
+        Concealed::OtherCompany => Some("belongs_to_other_company"),
+        Concealed::Deactivated => Some("user_deactivated"),
+        Concealed::AlreadyMember => Some("already_member"),
+        // The studio may bring back someone it removed, so this never reaches a studio inviter.
+        Concealed::Removed | Concealed::LostRace => None,
+    }
+}
+
 #[utoipa::path(
     post, path = "/api/projects/{id}/invitations", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
     request_body = ProjectBody,
-    responses((status = 201, body = ProjectInvitedResponse, description = "Identical for every outcome"), (status = 404), (status = 422), (status = 429))
+    responses((status = 201, body = ProjectInvitedResponse, description = "Identical for every outcome for a client-side inviter"), (status = 404), (status = 409, description = "Studio inviters only: is_staff, belongs_to_other_company, user_deactivated, already_member"), (status = 422), (status = 429))
 )]
 async fn invite_to_project(
     State(state): State<AppState>,
@@ -378,6 +406,15 @@ async fn invite_to_project(
                 Ok(i) => i,
                 Err(e) => return Ok(Some(ProjectResult::Rejected(e))),
             };
+            // Studio staff sign in with Google and never become a client of a project (S-8).
+            // Depends only on the address typed, so it reveals nothing about who exists.
+            if let Identifier::Email(e) = &identifier
+                && in_workspace_domain(e, &state.config.google_workspace_domain)
+            {
+                return Ok(Some(ProjectResult::Rejected(unprocessable(
+                    "workspace_address",
+                ))));
+            }
             match invitations::role_info(conn, body.role_id).await? {
                 None => return Ok(Some(ProjectResult::Rejected(unprocessable("unknown_role")))),
                 Some(r) if r.side != Side::Client => {
@@ -396,6 +433,10 @@ async fn invite_to_project(
             let outcome = invitations::create_project(
                 conn,
                 actor_of(&principal),
+                match principal.side {
+                    Side::Studio => InviterSide::Studio,
+                    Side::Client => InviterSide::Client,
+                },
                 project,
                 company,
                 &ProjectInvite {
@@ -410,7 +451,7 @@ async fn invite_to_project(
                 ProjectOutcome::Created(issued) => {
                     invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?
                 }
-                ProjectOutcome::Concealed => false,
+                ProjectOutcome::Concealed(_) => false,
             };
             Ok(Some(ProjectResult::Done(outcome, send)))
         },
@@ -419,14 +460,22 @@ async fn invite_to_project(
 
     match result {
         ProjectResult::Rejected(e) => return Err(e),
+        // The studio is told plainly what happened (review S-8); a client-side inviter never is.
+        ProjectResult::Done(ProjectOutcome::Concealed(reason), _)
+            if principal.side == Side::Studio =>
+        {
+            if let Some(code) = studio_conflict(reason) {
+                return Err(ApiError::Conflict(code));
+            }
+        }
         ProjectResult::Done(ProjectOutcome::Created(issued), true) => {
-            deliver(&state, issued.delivery);
+            deliver(&state, issued.id, issued.delivery);
         }
         // Over the per-target delivery cap, or nothing was created: no message.
         ProjectResult::Done(..) => {}
     }
-    // Same status, shape and expiry rule whatever happened (created, attached to an existing
-    // colleague, concealed, over the delivery cap).
+    // For a client-side inviter: the same status, shape and expiry rule whatever happened
+    // (created, attached to an existing colleague, concealed, over the delivery cap).
     let body = ProjectInvitedResponse {
         status: "invited",
         expires_at: (now + invitations::ttl()).to_rfc3339_opts(SecondsFormat::Millis, true),
@@ -457,11 +506,27 @@ fn may_manage(p: &Principal, inv: &invitations::Managed) -> bool {
     }
 }
 
+/// A studio invitation into a role holding more than the actor's own is not theirs to resend or
+/// withdraw (review S3-9), just as they could not have sent it: `422 role_exceeds_actor`.
+async fn within_actor(
+    conn: &mut sqlx::PgConnection,
+    principal: &domain::principal::Principal,
+    inv: &invitations::Managed,
+) -> Result<(), ApiError> {
+    if inv.side == Side::Studio
+        && let Some(role) = db::roles::get_role(conn, inv.role_id).await?
+        && !crate::scope::role_within_actor(principal, &role)
+    {
+        return Err(unprocessable("role_exceeds_actor"));
+    }
+    Ok(())
+}
+
 #[utoipa::path(
     delete, path = "/api/admin/invitations/{id}", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404))
+    responses((status = 204), (status = 404), (status = 422, description = "role_exceeds_actor, last_confirmer"))
 )]
 async fn revoke(
     State(state): State<AppState>,
@@ -471,11 +536,25 @@ async fn revoke(
     let id = parse_invitation_id(&raw)?;
     let now = state.clock.now();
     with_user(&state.db, principal.user_id, async |conn| {
+        // A project invitation changes who can act on the project: under its lock, taken
+        // before the invitation row (review S3-3).
+        let project = invitations::pending_project(conn, id).await?;
+        if let Some(project) = project {
+            db::project_people::lock(conn, project).await?;
+        }
         let inv = match invitations::find_pending(conn, id).await? {
-            Some(inv) if may_manage(&principal, &inv) => inv,
+            Some(inv) if may_manage(&principal, &inv) && inv.project_id == project => inv,
             _ => return Ok::<_, ApiError>(None),
         };
+        within_actor(conn, &principal, &inv).await?;
         invitations::revoke(conn, actor_of(&principal), inv, now).await?;
+        // An invited client lead may be the last one who could confirm the sent plan or decide
+        // the pending date change (review P3-11); returning the error rolls the revoke back.
+        if let Some(project) = project
+            && !db::project_people::waiting_work_keeps_a_decider(conn, project, now, None).await?
+        {
+            return Err(unprocessable("last_confirmer"));
+        }
         Ok(Some(()))
     })
     .await?
@@ -487,7 +566,7 @@ async fn revoke(
     post, path = "/api/admin/invitations/{id}/resend", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 200, body = InvitationResponse), (status = 404), (status = 429))
+    responses((status = 200, body = InvitationResponse), (status = 404), (status = 422, description = "role_exceeds_actor"), (status = 429))
 )]
 async fn resend(
     State(state): State<AppState>,
@@ -501,6 +580,7 @@ async fn resend(
             Some(inv) if may_manage(&principal, &inv) => inv,
             _ => return Ok::<_, ApiError>(None),
         };
+        within_actor(conn, &principal, &inv).await?;
         if !invitations::reserve_request(conn, now).await? {
             return Err(ApiError::RateLimited);
         }
@@ -515,7 +595,7 @@ async fn resend(
     let (issued, send) = issued;
     let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
     if send {
-        deliver(&state, issued.delivery);
+        deliver(&state, issued.id, issued.delivery);
     }
     Ok((StatusCode::OK, Json(body)).into_response())
 }

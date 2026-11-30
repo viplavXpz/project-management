@@ -116,6 +116,9 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm boot
 Caddy serves `https://<APP_HOST>` (certificate obtained and renewed automatically): `/api/*` goes
 to the API, everything else to the web app. Both containers run as non-root users.
 
+Backups, restore, updates, password rotation and the expand-then-contract rule for schema
+changes: [`deploy/backup/README.md`](deploy/backup/README.md).
+
 ## Known limits of this release
 
 These were **not verified** here, and need a real check before the first client is invited:
