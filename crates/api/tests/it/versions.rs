@@ -530,3 +530,149 @@ async fn reprocess_enqueues(pool: PgPool) {
     let jobs: i64 = sqlx::query_scalar("select count(*) from app.jobs").fetch_one(&w.h.db.admin).await.unwrap();
     assert_eq!(jobs, 2);
 }
+
+/// The slots of a version's items, in order, with their file ids.
+fn item_slots(v: &Value) -> Vec<(String, String)> {
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["slot_id"].as_str().unwrap().to_string(), i["file"]["id"].as_str().unwrap().to_string()))
+        .collect()
+}
+
+/// The uploader attaches a file to one slot without sending the whole item list, so two
+/// uploads into different slots of the same version never overwrite each other (the T16 risk:
+/// a GET + full-list PUT drops the item another upload added in between).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn put_one_item_keeps_the_other_items(pool: PgPool) {
+    let w = world(pool).await;
+    let hero = w.h.studio.slot(w.review, 0, "Hero 16:9", w.lena).await.unwrap();
+    let still = w.h.studio.slot(w.review, 1, "Still 07", w.lena).await.unwrap();
+    let extra = w.h.studio.slot(w.review, 2, "Extra", w.lena).await.unwrap();
+    let a = ready_file(&w, w.p1, "a.mp4").await;
+    let b = ready_file(&w, w.p1, "b.mp4").await;
+    let c = ready_file(&w, w.p1, "c.mp4").await;
+    let v1 = create_version(&w, &w.lena_s, w.review, "review").await;
+    let v1 = v1["id"].as_str().unwrap().to_string();
+    let item = |slot: &Uuid| format!("{}/{v1}/items/{slot}", versions_uri(w.p1));
+
+    // Two uploads land one after the other, each knowing only its own slot.
+    let (status, body) = call(&w, Method::PUT, &item(&hero), &w.lena_s, Some(json!({ "file_id": a }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&w, Method::PUT, &item(&still), &w.arun_s, Some(json!({ "file_id": b }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        item_slots(&body),
+        vec![(hero.to_string(), a.to_string()), (still.to_string(), b.to_string())]
+    );
+
+    // Replacing a slot keeps its place; a new slot goes last.
+    let (_, body) = call(&w, Method::PUT, &item(&hero), &w.lena_s, Some(json!({ "file_id": c }))).await;
+    assert_eq!(
+        item_slots(&body),
+        vec![(hero.to_string(), c.to_string()), (still.to_string(), b.to_string())]
+    );
+
+    // Carry one slot over from the earlier version into a new one.
+    let v2 = create_version(&w, &w.lena_s, w.review, "review").await;
+    let v2 = v2["id"].as_str().unwrap().to_string();
+    let (status, body) = call(
+        &w,
+        Method::PUT,
+        &format!("{}/{v2}/items/{still}", versions_uri(w.p1)),
+        &w.lena_s,
+        Some(json!({ "carry_from_version_id": v1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["carried_from_version_id"], json!(v1));
+    assert_eq!(body["items"][0]["file"]["id"], json!(b));
+
+    // The same refusals as the full list.
+    let res = call(&w, Method::PUT, &item(&extra), &w.lena_s, Some(json!({ "carry_from_version_id": v2 }))).await;
+    assert_eq!(res, refused("carry_source_missing"));
+    let other_slot = w.h.studio.slot(w.other, 0, "Elsewhere", w.lena).await.unwrap();
+    let res = call(&w, Method::PUT, &item(&other_slot), &w.lena_s, Some(json!({ "file_id": a }))).await;
+    assert_eq!(res, refused("slot_not_found"));
+    let (status, _) = call(
+        &w,
+        Method::PUT,
+        &item(&extra),
+        &w.lena_s,
+        Some(json!({ "file_id": a, "carry_from_version_id": v2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let other_file = ready_file(&w, w.p2, "other.mp4").await;
+    let res = call(&w, Method::PUT, &item(&extra), &w.lena_s, Some(json!({ "file_id": other_file }))).await;
+    assert_eq!(res, refused("file_not_found"));
+
+    // Removing one item keeps the rest; removing it again changes nothing.
+    let (status, body) = call(&w, Method::DELETE, &item(&hero), &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(item_slots(&body), vec![(still.to_string(), b.to_string())]);
+    let (status, body) = call(&w, Method::DELETE, &item(&hero), &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(item_slots(&body).len(), 1);
+
+    // Each change is audited (before and after); refusals and no-ops are not.
+    let audits: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'version.updated' and target_id = $1",
+    )
+    .bind(Uuid::parse_str(&v1).unwrap())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(audits, 4);
+
+    // Not for clients, people off the project, or through another project's path.
+    let res = call(&w, Method::PUT, &item(&hero), &w.riya_s, Some(json!({ "file_id": a }))).await;
+    assert_eq!(res, not_found());
+    let res = call(&w, Method::PUT, &item(&hero), &w.bea_s, Some(json!({ "file_id": a }))).await;
+    assert_eq!(res, not_found());
+    let res = call(
+        &w,
+        Method::PUT,
+        &format!("{}/{v1}/items/{hero}", versions_uri(w.p2)),
+        &w.bea_s,
+        Some(json!({ "file_id": a })),
+    )
+    .await;
+    assert_eq!(res, not_found());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn put_one_item_is_frozen_after_share(pool: PgPool) {
+    let w = world(pool).await;
+    let (shared, _, slot) = shared_and_internal(&w).await;
+    let file = ready_file(&w, w.p1, "new.mp4").await;
+    let uri = format!("{}/{shared}/items/{slot}", versions_uri(w.p1));
+    let res = call(&w, Method::PUT, &uri, &w.lena_s, Some(json!({ "file_id": file }))).await;
+    assert_eq!(res, refused("version_frozen"));
+    let res = call(&w, Method::DELETE, &uri, &w.lena_s, None).await;
+    assert_eq!(res, refused("version_frozen"));
+}
+
+/// The versions page shows the project's watermark and 4K proxy settings.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn media_settings_are_readable_by_the_studio_only(pool: PgPool) {
+    let w = world(pool).await;
+    let uri = format!("/api/projects/{}/media-settings", w.p1);
+    let (status, body) = call(&w, Method::GET, &uri, &w.lena_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({ "watermark_enabled": true, "proxy_4k": false }));
+    let (status, _) = call(
+        &w,
+        Method::PUT,
+        &format!("/api/projects/{}/watermark", w.p1),
+        &w.lena_s,
+        Some(json!({ "enabled": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&w, Method::GET, &uri, &w.arun_s, None).await;
+    assert_eq!(body, json!({ "watermark_enabled": false, "proxy_4k": false }));
+    assert_eq!(call(&w, Method::GET, &uri, &w.riya_s, None).await, not_found());
+    assert_eq!(call(&w, Method::GET, &uri, &w.bea_s, None).await, not_found());
+}

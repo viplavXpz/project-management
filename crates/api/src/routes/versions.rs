@@ -14,6 +14,10 @@
 //!   kind's upload capability): replaces the items until the first share
 //!   (`422 version_frozen | file_not_found | file_purpose_mismatch | file_not_uploaded |
 //!   slot_not_found | duplicate_slot | carry_source_missing`).
+//! - `PUT .../versions/{vid}/items/{sid} {file_id | carry_from_version_id}` and `DELETE` of the
+//!   same path: put or take out one slot's item, keeping the others (the uploader's attach step;
+//!   the read-modify-write happens under the version lock, so concurrent uploads into different
+//!   slots never overwrite each other). Same capability and refusals as the full list.
 //! - `POST /api/projects/{id}/files/{fid}/reprocess {exr_view?}` (`version.upload`): `202
 //!   {job_id}`.
 //!
@@ -61,6 +65,10 @@ pub fn router() -> Router<AppState> {
             get(get_one).patch(update).delete(remove),
         )
         .route("/api/projects/{id}/versions/{vid}/items", put(set_items))
+        .route(
+            "/api/projects/{id}/versions/{vid}/items/{sid}",
+            put(put_item).delete(remove_item),
+        )
         .route("/api/projects/{id}/files/{fid}/reprocess", post(reprocess))
 }
 
@@ -693,6 +701,81 @@ async fn set_items(
     Ok(Json(view))
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct OneItem {
+    /// A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`).
+    pub file_id: Option<Uuid>,
+    /// The same slot's file in an earlier version of the milestone, without re-uploading.
+    pub carry_from_version_id: Option<Uuid>,
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/{id}/versions/{vid}/items/{sid}", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("vid" = uuid::Uuid, Path, description = "Version id"),
+           ("sid" = uuid::Uuid, Path, description = "Slot id")),
+    request_body = OneItem,
+    responses((status = 200, body = VersionStudio), (status = 400), (status = 404), (status = 422))
+)]
+async fn put_item(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version, raw_slot)): Path<(String, String, String)>,
+    body: Result<Json<OneItem>, JsonRejection>,
+) -> Result<Json<VersionStudio>, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    any_write(&p, project)?;
+    let id: VersionId = parse_id(&raw_version)?;
+    let slot: SlotId = parse_id(&raw_slot)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let file = match (body.file_id, body.carry_from_version_id) {
+        (Some(f), None) => FileRef::Uploaded(FileId(f)),
+        (None, Some(v)) => FileRef::CarryFrom(VersionId(v)),
+        _ => return Err(ApiError::InvalidRequest),
+    };
+    let now = state.clock.now();
+    let view = with_user(&state.db, p.user_id, async |c| {
+        writable(c, &p, project, id).await?;
+        outcome_of(
+            db::versions::put_item(c, project, id, ItemInput { slot, file }, p.user_id, now)
+                .await?,
+        )?;
+        studio_version(c, &p, project, id).await
+    })
+    .await?;
+    Ok(Json(view))
+}
+
+#[utoipa::path(
+    delete, path = "/api/projects/{id}/versions/{vid}/items/{sid}", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("vid" = uuid::Uuid, Path, description = "Version id"),
+           ("sid" = uuid::Uuid, Path, description = "Slot id")),
+    responses((status = 200, body = VersionStudio), (status = 400), (status = 404), (status = 422))
+)]
+async fn remove_item(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version, raw_slot)): Path<(String, String, String)>,
+) -> Result<Json<VersionStudio>, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    any_write(&p, project)?;
+    let id: VersionId = parse_id(&raw_version)?;
+    let slot: SlotId = parse_id(&raw_slot)?;
+    let now = state.clock.now();
+    let view = with_user(&state.db, p.user_id, async |c| {
+        writable(c, &p, project, id).await?;
+        outcome_of(db::versions::remove_item(c, project, id, slot, p.user_id, now).await?)?;
+        studio_version(c, &p, project, id).await
+    })
+    .await?;
+    Ok(Json(view))
+}
+
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 pub struct Reprocess {
     /// EXR files only: `standard` (sRGB) or `aces_sdr`.
@@ -741,7 +824,7 @@ async fn reprocess(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, get_one, create, update, remove, set_items, reprocess),
+    paths(list, get_one, create, update, remove, set_items, put_item, remove_item, reprocess),
     components(schemas(
         FpsView,
         FileStudio,
@@ -756,6 +839,7 @@ async fn reprocess(
         UpdateVersion,
         ItemBody,
         SetItems,
+        OneItem,
         Reprocess,
         ReprocessQueued
     ))

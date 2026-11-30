@@ -229,12 +229,74 @@ test('prod_build_storage_media_loads_under_csp', async ({ page }) => {
 // The full product journey under the production policy: the review page's players (Task 17),
 // the uploader component (Task 16) and the review page itself (Task 18). The browser-level
 // checks above already prove each CSP entry; this re-runs them through the real UI.
-test.fixme('prod_build_media_has_no_csp_violations', async ({ page }) => {
-	// Needs Tasks 16 (Uploader.svelte), 17 (VideoPlayer, ImageViewer, ModelViewer with the
-	// vendored Basis/meshopt decoders) and 18 (the version review page). Then: sign in, seed the
-	// video, image and GLB fixtures on a version, open its review page, play the video to
-	// readyState >= 3, show the image and the GLB, upload one real 20 MiB file through the
-	// uploader, and assert zero `securitypolicyviolation` events and zero console errors.
+test('prod_build_media_has_no_csp_violations', async ({ page }) => {
+	test.setTimeout(240_000);
+	const seedRes = await page.request.post(`${API}/api/test/seed`);
+	expect(seedRes.ok(), 'the test seed must succeed').toBeTruthy();
+	const seed = (await seedRes.json()) as { admin_email: string; project_visible: string };
+	expect((await page.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).ok()).toBeTruthy();
+	const project = seed.project_visible;
+	const milestones = (await (await page.request.get(`/api/projects/${project}/milestones`)).json()) as {
+		id: string;
+		name: string;
+	}[];
+	const review = milestones.find((m) => m.name === 'Layout review')!;
+	const created = await page.request.post(`/api/projects/${project}/versions`, {
+		data: { milestone_id: review.id, kind: 'review' }
+	});
+	expect(created.status()).toBe(201);
+	const version = (await created.json()) as { id: string; number: number };
+	for (const [fixture, slot_name] of [
+		['video', 'Hero 16:9'],
+		['image', 'Still 07'],
+		['model', 'Product 3D']
+	]) {
+		const r = await page.request.post('/api/test/media-fixture', {
+			data: { project_id: project, version_id: version.id, fixture, slot_name }
+		});
+		expect(r.ok(), `fixture ${fixture}: ${await r.text()}`).toBeTruthy();
+	}
+
 	const watch = await watchViolations(page);
+	// The review page (Task 18) with the players (Task 17).
+	await page.goto(`/projects/${project}/versions/${version.id}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByRole('button', { name: 'Play' }).click();
+	await expect
+		.poll(() => page.evaluate(() => document.querySelector('video')?.readyState ?? 0), { timeout: 30_000 })
+		.toBeGreaterThanOrEqual(3);
+	await page.getByRole('button', { name: 'Pause' }).click();
+	const strip = page.getByRole('navigation', { name: /Items in/ });
+	await strip.getByRole('button', { name: /Still 07/ }).click();
+	await expect(page.getByTestId('media-stage')).toHaveAttribute('data-kind', 'image');
+	await expect
+		.poll(() => page.evaluate(() => [...document.images].some((i) => i.complete && i.naturalWidth > 0 && i.closest('[data-testid="media-stage"]'))), {
+			timeout: 30_000
+		})
+		.toBe(true);
+	await strip.getByRole('button', { name: /Product 3D/ }).click();
+	await expect(page.getByTestId('media-stage')).toHaveAttribute('data-kind', 'model');
+	await expect(page.locator('[data-testid="media-stage"] canvas')).toBeVisible({ timeout: 30_000 });
+
+	// One real 20 MiB upload through the uploader (Task 16) on the versions page.
+	const other = await page.request.post(`/api/projects/${project}/versions`, {
+		data: { milestone_id: review.id, kind: 'review' }
+	});
+	const target = (await other.json()) as { number: number };
+	await page.goto(`/projects/${project}/versions`);
+	await page.locator('html[data-hydrated]').waitFor();
+	const row = page.locator(`[data-testid="version-row"][data-version="${target.number}"]`);
+	await row.getByTestId('item-choice').selectOption({ label: 'A new item…' });
+	await row.getByTestId('new-item-name').fill('Upload check');
+	await row.getByTestId('choose-item').click();
+	const size = 20 * 1024 * 1024;
+	const buffer = Buffer.alloc(size, 5);
+	buffer.write('\0\0\0\x18ftypisom', 0, 'latin1');
+	await row.getByTestId('upload-input').setInputFiles({ name: 'csp-20mib.mp4', mimeType: 'video/mp4', buffer });
+	await expect(row.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, {
+		timeout: 120_000
+	});
+
 	expect(await watch.violations()).toEqual([]);
+	expect(watch.consoleErrors).toEqual([]);
 });

@@ -2,8 +2,9 @@
  * The page side of the uploader: one `createUploader(...)` per drop target (a version's slot, a
  * project's brief, the delivery masters). It begins each upload with the API, runs the part
  * engine in a module Web Worker (`worker.ts`), completes the upload (retrying while the store is
- * unavailable: complete is idempotent), attaches the file to its version (`PUT …/items`, which
- * the server requires after complete), and keeps resume data in IndexedDB (`store.ts`).
+ * unavailable: complete is idempotent), attaches the file to its slot of the version
+ * (`PUT …/items/{slot}`, which the server requires after complete and which leaves the other
+ * items alone), and keeps resume data in IndexedDB (`store.ts`).
  *
  * Files upload one at a time (each with four parts in flight), so a selection of twenty files
  * never holds eighty parts of memory at once.
@@ -16,7 +17,7 @@
  */
 import { invalidateAll } from '$app/navigation';
 import { api, postJson, sendJson } from '$lib/api/client';
-import { errorText } from '$lib/admin/errors';
+import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText } from '$lib/admin/errors';
 import { formatBytes } from '$lib/media/format';
 import type {
 	FilePurpose,
@@ -106,17 +107,9 @@ const NOT_ATTACHED =
 	'Uploaded, but it could not be added to the version, so add it from the version page:';
 const NO_TARGET_RESUMED = 'Uploaded. Add it to the version from the version page.';
 
-/** Plain sentences for files the server could not prepare (the job's permanent failures). */
-const FAILURE_TEXT: Record<string, string> = {
-	corrupt: 'The file was damaged on the way (its check did not match). Please upload it again.',
-	type_mismatch: 'The file’s contents do not match its name (for example a renamed file). Check the file and upload it again.',
-	unsupported_codec: 'This video uses a codec that can’t be played back here. Export it as H.264 or ProRes and upload it again.',
-	image_too_large: 'This image is larger than 250 megapixels. Make it smaller and upload it again.',
-	psd_no_composite: 'This PSD has no flattened preview. Save it with Maximize Compatibility and upload it again.',
-	model_invalid: 'This 3D model has errors. Check it in a glTF validator and upload it again.',
-	size_mismatch: 'The file that arrived is not the size that was announced. Please upload it again.'
-};
-const FAILED_FALLBACK = 'This file could not be prepared. Upload it again, or ask an Admin to check it.';
+/** Plain sentences for files the server could not prepare (shared with the versions page). */
+const FAILURE_TEXT = FILE_FAILURE_TEXT;
+const FAILED_FALLBACK = FILE_FAILED_FALLBACK;
 
 /** The sentence for a code from the worker or API, as `errorText` would give it. */
 async function sentence(status: number | null, code: string | null): Promise<string> {
@@ -434,33 +427,20 @@ export function createUploader(options: UploaderOptions) {
 		if (rt?.versionId && !rt.targetUnknown) watch(live, rt, 0);
 	}
 
-	/** Put the file into its slot of the version, keeping every other item as it is. */
+	/**
+	 * Put the file into its slot of the version. The one-item endpoint keeps every other item
+	 * as it is on the server, under the version lock, so two uploads into different slots at
+	 * once never overwrite each other (a GET + full-list PUT here would).
+	 */
 	async function attach(item: UploadItem, rt: Runtime) {
 		const project = options.project;
 		const versionId = rt.versionId;
 		if (!versionId || !rt.slotId || !item.fileId) return;
-		const path = `/api/projects/${project}/versions/${versionId}`;
+		const path = `/api/projects/${project}/versions/${versionId}/items/${rt.slotId}`;
 		for (let attempt = 0; attempt < 3; attempt++) {
 			let res: Response | null = null;
 			try {
-				const got = await api(fetch, path);
-				if (!got.ok) {
-					res = got;
-				} else {
-					const version = (await got.json()) as VersionStudio;
-					const others = version.items
-						.filter((i) => i.slot_id !== rt.slotId)
-						.map((i) =>
-							i.carried_from_version_id
-								? { slot_id: i.slot_id, carry_from_version_id: i.carried_from_version_id }
-								: { slot_id: i.slot_id, file_id: i.file.id }
-						);
-					const replaced = version.items.findIndex((i) => i.slot_id === rt.slotId);
-					const mine = { slot_id: rt.slotId, file_id: item.fileId };
-					const next = [...others];
-					next.splice(replaced >= 0 ? replaced : next.length, 0, mine);
-					res = await sendJson(fetch, 'PUT', `${path}/items`, { items: next });
-				}
+				res = await sendJson(fetch, 'PUT', path, { file_id: item.fileId });
 			} catch {
 				res = null;
 			}

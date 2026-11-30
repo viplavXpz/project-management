@@ -662,7 +662,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["read_media_settings"];
         put: operations["media_settings"];
         post?: never;
         delete?: never;
@@ -1050,6 +1050,22 @@ export interface paths {
         put: operations["set_items"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/items/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_item"];
+        post?: never;
+        delete: operations["remove_item"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1846,6 +1862,12 @@ export interface components {
             /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
             proxy_4k: boolean;
         };
+        MediaSettingsView: {
+            /** @description Whether 4K sources also get a 2160p proxy. */
+            proxy_4k: boolean;
+            /** @description The viewer watermark for this project's review media (versions may switch it off). */
+            watermark_enabled: boolean;
+        };
         MediaSource: {
             /** Format: int64 */
             bytes: number;
@@ -1932,6 +1954,18 @@ export interface components {
         NoteView: {
             body: string;
             posted_at: string;
+        };
+        OneItem: {
+            /**
+             * Format: uuid
+             * @description The same slot's file in an earlier version of the milestone, without re-uploading.
+             */
+            carry_from_version_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`).
+             */
+            file_id?: string | null;
         };
         PartsRequest: {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
@@ -4048,6 +4082,34 @@ export interface operations {
             };
         };
     };
+    read_media_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaSettingsView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     media_settings: {
         parameters: {
             query?: never;
@@ -5225,6 +5287,98 @@ export interface operations {
                 "application/json": components["schemas"]["SetItems"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OneItem"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

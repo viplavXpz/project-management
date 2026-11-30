@@ -1,0 +1,237 @@
+/**
+ * Pure rules for the versions and review pages (Plan 3, Task 18): titles, status sentences,
+ * which actions a person is offered, and carry-over candidates. The API decides; these only
+ * keep the pages from offering what the API would refuse (capabilities come from `GET /api/me`,
+ * the state rules mirror `domain::media`). No `$app` imports, so it is unit-tested in Node.
+ */
+import { FILE_FAILURE_TEXT, FILE_FAILED_FALLBACK } from '$lib/admin/errors';
+import type { FileStudio, ItemStudio, VersionClient, VersionStudio } from '$lib/media/types';
+
+export type MilestoneKind = 'review' | 'internal' | 'delivery';
+
+/** "V3" for the studio (its own numbering over every version of the milestone). */
+export function studioTitle(v: Pick<VersionStudio, 'number'>): string {
+	return `V${v.number}`;
+}
+
+/** "Version 1": the client's numbering, among the versions shown to them only. */
+export function clientTitle(v: Pick<VersionClient, 'client_number'>): string {
+	return `Version ${v.client_number}`;
+}
+
+/** "V3 (client: Version 1)" once it has a client number, otherwise "V3". */
+export function studioFullTitle(v: Pick<VersionStudio, 'number' | 'client_number'>): string {
+	return v.client_number ? `${studioTitle(v)} (client: Version ${v.client_number})` : studioTitle(v);
+}
+
+const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+
+/** "2 Dec" (in the studio's time zone, like every other date in the portal). */
+export function shortDay(instant: string): string {
+	const d = new Date(instant);
+	return Number.isNaN(d.getTime()) ? '' : DAY.format(d);
+}
+
+/** Where a version stands for the studio: "Shared 2 Dec", "Released 2 Dec", "Internal", … */
+export function visibilityText(
+	v: Pick<VersionStudio, 'kind' | 'visibility' | 'ever_shared' | 'shared_at' | 'released_at'>
+): string {
+	if (v.kind === 'final') return v.released_at ? `Released ${shortDay(v.released_at)}` : 'Not released yet';
+	if (v.visibility === 'shared') return v.shared_at ? `Shared ${shortDay(v.shared_at)}` : 'Shared';
+	return v.ever_shared ? 'Internal (was shared, now taken back)' : 'Internal';
+}
+
+export type StatusTone = 'busy' | 'ok' | 'bad';
+
+export interface FileStatusView {
+	/** One or two words, always shown as text (colour is never the only signal). */
+	label: string;
+	/** A text glyph shown next to the label, hidden from screen readers. */
+	icon: string;
+	tone: StatusTone;
+	/** A sentence for failures: what went wrong and what to do. */
+	reason?: string;
+}
+
+/** A file's processing state as words, an icon and (for failures) a reason sentence. */
+export function fileStatus(f: Pick<FileStudio, 'status' | 'failure_code'>): FileStatusView {
+	switch (f.status) {
+		case 'uploading':
+			return { label: 'Uploading', icon: '↑', tone: 'busy' };
+		case 'uploaded':
+		case 'processing':
+			return { label: 'Processing', icon: '…', tone: 'busy' };
+		case 'ready':
+			return { label: 'Ready', icon: '✓', tone: 'ok' };
+		case 'corrupt':
+			return {
+				label: 'Corrupt',
+				icon: '✕',
+				tone: 'bad',
+				reason: FILE_FAILURE_TEXT.corrupt
+			};
+		case 'rejected':
+			return {
+				label: 'Upload stopped',
+				icon: '✕',
+				tone: 'bad',
+				reason: 'This upload never finished. Upload the file again.'
+			};
+		default:
+			return {
+				label: 'Failed',
+				icon: '✕',
+				tone: 'bad',
+				reason: FILE_FAILURE_TEXT[f.failure_code ?? ''] ?? FILE_FAILED_FALLBACK
+			};
+	}
+}
+
+/** Whether a file has finished processing, one way or the other (no more polling needed). */
+export function isSettled(status: string): boolean {
+	return status === 'ready' || status === 'failed' || status === 'corrupt' || status === 'rejected';
+}
+
+/** Whether a version's items can still change: never once it was shared or released (D7). */
+export function itemsEditable(v: Pick<VersionStudio, 'ever_shared' | 'released_at'>): boolean {
+	return !v.ever_shared && !v.released_at;
+}
+
+export interface VersionContext {
+	/** The caller's capabilities on this project (studio role plus project role). */
+	caps: ReadonlySet<string>;
+	/** The milestone the version belongs to. */
+	milestoneKind: MilestoneKind;
+	archived: boolean;
+}
+
+export interface VersionActions {
+	/** Share with the client is offered (it may still be blocked, see `shareBlocked`). */
+	share: boolean;
+	/** Why Share cannot be pressed right now, as a sentence; null when it can. */
+	shareBlocked: string | null;
+	unshare: boolean;
+	/** Add, replace, carry over and remove items, and upload into slots. */
+	edit: boolean;
+	/** Delete (only for versions never shared, and only for people the API lets delete any). */
+	remove: boolean;
+	watermark: boolean;
+	reprocess: boolean;
+}
+
+/** What the caller is offered on a studio version: only what the API would allow. */
+export function versionActions(v: VersionStudio, ctx: VersionContext): VersionActions {
+	const has = (c: string) => ctx.caps.has(c);
+	const review = v.kind === 'review';
+	const writeCap = review ? 'version.upload' : 'final.upload';
+	const editable = itemsEditable(v);
+	const sharer = has('version.share');
+	const share = review && sharer && v.visibility !== 'shared' && ctx.milestoneKind !== 'internal';
+	return {
+		share,
+		shareBlocked: share ? shareBlockReason(v, ctx) : null,
+		unshare: review && sharer && v.visibility === 'shared',
+		edit: has(writeCap) && editable && !ctx.archived,
+		// The API also lets the creator delete their own version; the studio shape does not say
+		// who that is, so the page offers Delete to people who may delete any (version.share).
+		remove: sharer && editable,
+		watermark: has('watermark.manage'),
+		reprocess: has('version.upload') && !ctx.archived
+	};
+}
+
+/** Why a review version cannot be shared yet (the API's refusals, as sentences), or null. */
+export function shareBlockReason(
+	v: Pick<VersionStudio, 'items'>,
+	ctx: Pick<VersionContext, 'archived' | 'milestoneKind'>
+): string | null {
+	if (ctx.archived) return 'This project is archived, so nothing can be shared.';
+	if (ctx.milestoneKind === 'internal') return "Versions on an internal milestone can't be shared with the client.";
+	if (v.items.length === 0) return 'Add at least one file before sharing.';
+	const waiting = v.items.filter((i) => i.file.status !== 'ready');
+	if (waiting.length === 0) return null;
+	const failed = waiting.filter((i) => isSettled(i.file.status));
+	if (failed.length > 0) {
+		return `${plural(failed.length, 'file')} could not be prepared (${names(failed)}). Replace ${failed.length === 1 ? 'it' : 'them'} before sharing.`;
+	}
+	return `Wait until every file is ready: ${plural(waiting.length, 'file')} still processing (${names(waiting)}).`;
+}
+
+function names(items: Pick<ItemStudio, 'slot_name'>[]): string {
+	return items.map((i) => i.slot_name).join(', ');
+}
+
+export function plural(n: number, word: string): string {
+	return `${n} ${word}${n === 1 ? '' : 's'}`;
+}
+
+export interface CarryCandidate {
+	slotId: string;
+	slotName: string;
+	fromVersionId: string;
+	fromTitle: string;
+}
+
+/**
+ * Slots an earlier version of the same milestone holds and this one does not: each can be
+ * carried over (the same file, no re-upload), from the newest earlier version that has it.
+ */
+export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCandidate[] {
+	const have = new Set(v.items.map((i) => i.slot_id));
+	const earlier = all
+		.filter((o) => o.milestone_id === v.milestone_id && o.kind === v.kind && o.number < v.number)
+		.sort((a, b) => b.number - a.number);
+	const out: CarryCandidate[] = [];
+	for (const o of earlier) {
+		for (const item of o.items) {
+			if (have.has(item.slot_id)) continue;
+			have.add(item.slot_id);
+			out.push({ slotId: item.slot_id, slotName: item.slot_name, fromVersionId: o.id, fromTitle: studioTitle(o) });
+		}
+	}
+	return out;
+}
+
+/** The share confirmation's wording: "Share V2 with the client? They will see 3 items". */
+export function shareQuestion(v: VersionStudio): { title: string; body: string; items: string[] } {
+	const asClient = v.client_number ? `Version ${v.client_number}` : 'the next client version number';
+	return {
+		title: `Share ${studioTitle(v)} with the client?`,
+		body: `They will see ${plural(v.items.length, 'item')}, as ${asClient}, with item names only (never file names):`,
+		items: v.items.map((i) => i.slot_name)
+	};
+}
+
+/** Group versions under their milestones, in milestone order, newest version first. */
+export function groupByMilestone<M extends { id: string; position: number }, V extends { milestone_id: string }>(
+	milestones: M[],
+	versions: V[],
+	order: (a: V, b: V) => number
+): { milestone: M; versions: V[] }[] {
+	return [...milestones]
+		.sort((a, b) => a.position - b.position)
+		.map((milestone) => ({
+			milestone,
+			versions: versions.filter((v) => v.milestone_id === milestone.id).sort(order)
+		}));
+}
+
+/** The newest version shown to the client (by when it was shared), or null. */
+export function latestShared<V extends { kind: string; shared_at?: string | null }>(versions: V[]): V | null {
+	let best: V | null = null;
+	for (const v of versions) {
+		if (v.kind !== 'review' || !v.shared_at) continue;
+		if (!best || Date.parse(v.shared_at) > Date.parse(best.shared_at!)) best = v;
+	}
+	return best;
+}
+
+/** Whether a studio file is an EXR (the only kind with a colour view to choose on re-process). */
+export function isExr(f: Pick<FileStudio, 'original_name'>): boolean {
+	return /\.exr$/i.test(f.original_name);
+}
+
+/** The capability set for one project, as the project page builds it. */
+export function projectCaps(me: { studio_caps?: string[]; project_caps?: Record<string, string[]> } | null, project: string): Set<string> {
+	return new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[project] ?? [])]);
+}
