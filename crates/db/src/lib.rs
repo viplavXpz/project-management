@@ -38,8 +38,8 @@ pub mod templates;
 pub mod tx;
 pub mod uploads;
 pub mod users;
-pub mod worker_side;
 pub mod versions;
+pub mod worker_side;
 
 #[cfg(feature = "testing")]
 pub mod testing;

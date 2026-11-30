@@ -1,13 +1,12 @@
 //! Preview as (Task 10): an Admin views the app exactly as another person sees it, read-only and
 //! audited. Runs under a real `xp_app` login (forced RLS) with a `FixedClock`.
 
-
+use crate::common::*;
 use axum::{
     body::Body,
     http::{Method, Request, Response, StatusCode, header},
 };
 use chrono::Duration;
-use crate::common::*;
 use db::testing::{MemberStatus, UserStatus};
 use domain::capability::Cap;
 use domain::ids::{ProjectId, UserId};
@@ -161,7 +160,9 @@ async fn preview_sees_exactly_target_projects(pool: PgPool) {
     let mut keys: Vec<_> = items[0].as_object().unwrap().keys().cloned().collect();
     keys.sort();
     assert!(
-        !keys.iter().any(|k| ["code", "client_company_name", "job_type"].contains(&k.as_str())),
+        !keys
+            .iter()
+            .any(|k| ["code", "client_company_name", "job_type"].contains(&k.as_str())),
         "the client's shape, not the studio's: {keys:?}"
     );
     assert!(keys.contains(&"stage".to_string()) && keys.contains(&"name".to_string()));
@@ -686,8 +687,14 @@ async fn exit_without_a_preview_leaves_an_ordinary_session_alone(pool: PgPool) {
     // already ended elsewhere, and the Admin was signed out.
     let w = world(pool).await;
     let cookie = cookie_header(&w.asha_token, None);
-    let res = w.send(Method::POST, "/api/admin/preview/exit", Some(&cookie), None).await;
+    let res = w
+        .send(Method::POST, "/api/admin/preview/exit", Some(&cookie), None)
+        .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     assert!(set_cookies(&res).is_empty(), "no cookie is touched");
-    assert_eq!(w.me(&w.asha_token).await.status(), StatusCode::OK, "still signed in");
+    assert_eq!(
+        w.me(&w.asha_token).await.status(),
+        StatusCode::OK,
+        "still signed in"
+    );
 }

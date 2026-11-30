@@ -94,7 +94,10 @@ async fn create(
         crate::scope::check_date(d)?;
     }
     let reason = body.reason.trim();
-    if reason.is_empty() || crate::scope::has_control(reason) || reason.chars().count() > REASON_MAX_CHARS {
+    if reason.is_empty()
+        || crate::scope::has_control(reason)
+        || reason.chars().count() > REASON_MAX_CHARS
+    {
         return Err(ApiError::Unprocessable("invalid_reason"));
     }
     let asked = match (body.kind.unwrap_or(ChangeKind::Move), body.to_date) {
@@ -127,12 +130,21 @@ async fn create(
         match db::date_changes::request(c, project, &input, p.user_id, now).await? {
             RequestOutcome::Created(id) => Ok((id, warning)),
             RequestOutcome::NotFound => Err(ApiError::NotFound),
-            RequestOutcome::Refused("request_pending") => Err(ApiError::Conflict("request_pending")),
+            RequestOutcome::Refused("request_pending") => {
+                Err(ApiError::Conflict("request_pending"))
+            }
             RequestOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
         }
     })
     .await?;
-    Ok((StatusCode::CREATED, Json(CreatedRequest { id: id.as_uuid(), warning })).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedRequest {
+            id: id.as_uuid(),
+            warning,
+        }),
+    )
+        .into_response())
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -187,7 +199,12 @@ async fn list(
         let names = if studio {
             let ids: Vec<Uuid> = rows
                 .iter()
-                .flat_map(|r| [Some(r.requested_by.as_uuid()), r.decided_by.map(|u| u.as_uuid())])
+                .flat_map(|r| {
+                    [
+                        Some(r.requested_by.as_uuid()),
+                        r.decided_by.map(|u| u.as_uuid()),
+                    ]
+                })
                 .flatten()
                 .collect();
             db::tasks::display_names(c, &ids).await?
@@ -251,14 +268,20 @@ async fn decide(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
-    let note = body.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+    let note = body
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
     if note.is_some_and(|n| crate::scope::has_control(n) || n.chars().count() > NOTE_MAX_CHARS) {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         // The capability is checked against the request's own project, before anything changes.
-        let project = db::date_changes::project_of(c, id).await?.ok_or(ApiError::NotFound)?;
+        let project = db::date_changes::project_of(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         if !can(&p, Cap::DateChangeDecide, Some(project)) {
             return Err(ApiError::NotFound);
         }
@@ -287,7 +310,9 @@ async fn withdraw(
     let id: DateChangeId = parse_id(&raw)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let project = db::date_changes::project_of(c, id).await?.ok_or(ApiError::NotFound)?;
+        let project = db::date_changes::project_of(c, id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
         if !can(&p, Cap::DateChangeRequest, Some(project)) {
             return Err(ApiError::NotFound);
         }

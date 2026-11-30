@@ -1,15 +1,24 @@
 //! All integration tests of this crate in one test binary: each separate file under tests/
 //! would be linked on its own, and linking dominates the build time.
 
-mod common;
 mod access_lifecycle;
+mod admin_jobs;
 mod bootstrap;
+mod briefs;
+mod common;
+mod date_bounds;
 mod deliveries;
 mod escalation;
+mod finals;
+mod gate3;
+mod gate_fixes;
 mod google_sign_in;
 mod health;
 mod invitations;
 mod isolation;
+mod media_access;
+#[cfg(feature = "test-endpoints")]
+mod media_fixture;
 mod openapi;
 mod ops;
 mod otp_sign_in;
@@ -20,14 +29,5 @@ mod plan_update;
 mod planning_setup;
 mod preview_as;
 mod roles_admin;
-mod date_bounds;
 mod uploads;
 mod versions;
-mod media_access;
-mod briefs;
-mod finals;
-mod admin_jobs;
-mod gate_fixes;
-mod gate3;
-#[cfg(feature = "test-endpoints")]
-mod media_fixture;

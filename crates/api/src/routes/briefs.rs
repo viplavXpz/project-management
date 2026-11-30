@@ -43,7 +43,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/brief", get(list))
-        .route("/api/projects/{id}/brief/{fid}", patch(set_note).delete(remove))
+        .route(
+            "/api/projects/{id}/brief/{fid}",
+            patch(set_note).delete(remove),
+        )
 }
 
 /// The name shown for an uploader the viewer may not know by name.
@@ -260,8 +263,16 @@ async fn set_note(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         outcome(
-            db::briefs::set_note(c, project, file, body.note.as_deref(), edit_any, p.user_id, now)
-                .await?,
+            db::briefs::set_note(
+                c,
+                project,
+                file,
+                body.note.as_deref(),
+                edit_any,
+                p.user_id,
+                now,
+            )
+            .await?,
         )
     })
     .await?;
@@ -298,7 +309,12 @@ async fn remove(
 #[openapi(
     paths(list, set_note, remove),
     components(schemas(
-        BriefStudio, BriefClient, BriefDoc, BriefFileStudio, BriefFileClient, BriefNoteBody
+        BriefStudio,
+        BriefClient,
+        BriefDoc,
+        BriefFileStudio,
+        BriefFileClient,
+        BriefNoteBody
     ))
 )]
 pub struct Doc;

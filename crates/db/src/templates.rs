@@ -45,7 +45,9 @@ async fn items_of(conn: &mut PgConnection, id: Uuid) -> Result<Vec<TemplateItem>
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(name, kind)| MilestoneKind::parse(&kind).map(|kind| TemplateItem { name, kind }))
+        .filter_map(|(name, kind)| {
+            MilestoneKind::parse(&kind).map(|kind| TemplateItem { name, kind })
+        })
         .collect())
 }
 
@@ -126,12 +128,14 @@ pub async fn create(
 }
 
 pub async fn delete(conn: &mut PgConnection, id: TemplateId) -> Result<bool, sqlx::Error> {
-    Ok(sqlx::query("delete from app.milestone_templates where id = $1")
-        .bind(id.as_uuid())
-        .execute(conn)
-        .await?
-        .rows_affected()
-        > 0)
+    Ok(
+        sqlx::query("delete from app.milestone_templates where id = $1")
+            .bind(id.as_uuid())
+            .execute(conn)
+            .await?
+            .rows_affected()
+            > 0,
+    )
 }
 
 /// Create the template's milestones on an empty project, in order, each dated `start..=start`
@@ -143,13 +147,17 @@ pub async fn apply_to_project(
     start: NaiveDate,
 ) -> Result<ApplyOutcome, sqlx::Error> {
     // Under the project lock a double submit waits, then finds the project no longer empty.
-    if crate::milestones::lock_project(conn, project).await?.is_none() {
+    if crate::milestones::lock_project(conn, project)
+        .await?
+        .is_none()
+    {
         return Ok(ApplyOutcome::NotFound);
     }
-    let existing: i64 = sqlx::query_scalar("select count(*) from app.milestones where project_id = $1")
-        .bind(project.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
+    let existing: i64 =
+        sqlx::query_scalar("select count(*) from app.milestones where project_id = $1")
+            .bind(project.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
     if existing > 0 {
         return Ok(ApplyOutcome::ProjectNotEmpty);
     }

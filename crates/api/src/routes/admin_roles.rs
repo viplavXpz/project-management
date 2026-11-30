@@ -197,10 +197,7 @@ fn snapshot(r: &RoleRecord) -> serde_json::Value {
 
 fn role_name(raw: &str) -> Result<String, ApiError> {
     let name = raw.trim();
-    if name.is_empty()
-        || name.chars().count() > NAME_MAX_CHARS
-        || crate::scope::has_control(name)
-    {
+    if name.is_empty() || name.chars().count() > NAME_MAX_CHARS || crate::scope::has_control(name) {
         return Err(unprocessable("invalid_name"));
     }
     Ok(name.to_string())
@@ -478,7 +475,12 @@ async fn update(
         if before.side == Side::Studio && (scope_change.is_some() || caps_change.is_some()) {
             let after_caps: Vec<&'static str> = match &caps_change {
                 Some(c) => c.clone(),
-                None => before.caps.iter().filter_map(|k| Cap::from_key(k)).map(Cap::key).collect(),
+                None => before
+                    .caps
+                    .iter()
+                    .filter_map(|k| Cap::from_key(k))
+                    .map(Cap::key)
+                    .collect(),
             };
             if !studio_caps_within(&p, &after_caps, scope_change.or(before.scope)) {
                 return Err(unprocessable("role_exceeds_actor"));

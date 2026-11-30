@@ -40,9 +40,7 @@ use db::versions::Outcome;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{FileId, ProjectId, SlotId, UploadId, VersionId};
-use domain::media::{
-    FilePurpose, check_part_request, check_parts, classify, object_key_original,
-};
+use domain::media::{FilePurpose, check_part_request, check_parts, classify, object_key_original};
 use domain::principal::Principal;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::PgConnection;
@@ -156,7 +154,11 @@ async fn resolve_target(
     let Some(slot) = slot else {
         // No slot named: a new one with a neutral name, never one taken from the file name
         // (which can carry artist names or studio numbering to the client, P-1/S-1).
-        let prefix = if purpose == FilePurpose::Final { "Master" } else { "Item" };
+        let prefix = if purpose == FilePurpose::Final {
+            "Master"
+        } else {
+            "Item"
+        };
         let name = db::slots::next_default_name(c, v.milestone_id, prefix).await?;
         let id = outcome_of(
             db::slots::create(c, project, v.milestone_id, &name, p.user_id, now).await?,
@@ -247,7 +249,9 @@ async fn begin(
 
     let written = with_user(&state.db, p.user_id, async |c| {
         let slot = match body.version_id {
-            Some(v) => resolve_target(c, &p, project, VersionId(v), body.purpose, slot, now).await?,
+            Some(v) => {
+                resolve_target(c, &p, project, VersionId(v), body.purpose, slot, now).await?
+            }
             None => None,
         };
         let row = outcome_of(
@@ -377,7 +381,13 @@ async fn sign_parts(
     for number in body.parts {
         let signed = state
             .storage
-            .presign_part(&row.object_key, &row.s3_upload_id, number, PART_URL_TTL, now)
+            .presign_part(
+                &row.object_key,
+                &row.s3_upload_id,
+                number,
+                PART_URL_TTL,
+                now,
+            )
             .await?;
         parts.push(SignedPart {
             number,
@@ -420,7 +430,11 @@ async fn status(
     let row = own(&state, &p, &raw).await?;
     let parts_done = match row.status.as_str() {
         "active" | "completing" => {
-            match state.storage.list_parts(&row.object_key, &row.s3_upload_id).await {
+            match state
+                .storage
+                .list_parts(&row.object_key, &row.s3_upload_id)
+                .await
+            {
                 Ok(parts) => parts.iter().map(|part| part.number).collect(),
                 Err(StorageError::NoSuchUpload) => Vec::new(),
                 Err(e) => return Err(e.into()),
@@ -576,8 +590,12 @@ async fn complete(
                 db::uploads::fail_completing(c, id, code, now).await
             })
             .await?;
-            abort_in_storage(state.storage.as_ref(), &marked.object_key, &marked.s3_upload_id)
-                .await;
+            abort_in_storage(
+                state.storage.as_ref(),
+                &marked.object_key,
+                &marked.s3_upload_id,
+            )
+            .await;
             Err(ApiError::Unprocessable(code))
         }
     }
@@ -610,7 +628,12 @@ async fn abort(
         }
     })
     .await?;
-    abort_in_storage(state.storage.as_ref(), &aborted.object_key, &aborted.s3_upload_id).await;
+    abort_in_storage(
+        state.storage.as_ref(),
+        &aborted.object_key,
+        &aborted.s3_upload_id,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -703,6 +726,6 @@ mod tests {
         assert_eq!(parse_sha256(&"aB".repeat(32)), Some([0xab; 32]));
         assert_eq!(parse_sha256(&"a".repeat(63)), None);
         assert_eq!(parse_sha256(&"g".repeat(64)), None);
-        assert_eq!(parse_sha256(&format!("{}\u{e9}","a".repeat(62))), None);
+        assert_eq!(parse_sha256(&format!("{}\u{e9}", "a".repeat(62))), None);
     }
 }

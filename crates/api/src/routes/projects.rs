@@ -25,8 +25,8 @@ use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
 use domain::planning::{
-    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, delivery_date, health,
-    plan_update, stage, today_ist, turn,
+    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, delivery_date,
+    health, plan_update, stage, today_ist, turn,
 };
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -163,7 +163,12 @@ fn plan_status_of(text: &str) -> PlanStatus {
     PlanStatus::parse(text).unwrap_or(PlanStatus::Draft)
 }
 
-fn studio_view(row: StudioProject, facts: &PlanFacts, note: Option<&(String, DateTime<Utc>)>, today: NaiveDate) -> ProjectSummaryStudio {
+fn studio_view(
+    row: StudioProject,
+    facts: &PlanFacts,
+    note: Option<&(String, DateTime<Utc>)>,
+    today: NaiveDate,
+) -> ProjectSummaryStudio {
     let c = compute(facts, today);
     ProjectSummaryStudio {
         id: row.id,
@@ -185,7 +190,12 @@ fn studio_view(row: StudioProject, facts: &PlanFacts, note: Option<&(String, Dat
     }
 }
 
-fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, DateTime<Utc>)>, today: NaiveDate) -> ProjectSummaryClient {
+fn client_view(
+    row: ClientProject,
+    facts: &PlanFacts,
+    note: Option<&(String, DateTime<Utc>)>,
+    today: NaiveDate,
+) -> ProjectSummaryClient {
     let mut c = compute(facts, today);
     // A draft plan the client was never shown is the studio's private working copy: no
     // delivery date and no health judgement leak out of it.
@@ -294,7 +304,9 @@ async fn detail(
             })
             .await?;
             let (facts, note) = with_user(&state.db, p.user_id, async |c| {
-                let facts = db::projects::facts(c, id).await?.unwrap_or_else(empty_facts);
+                let facts = db::projects::facts(c, id)
+                    .await?
+                    .unwrap_or_else(empty_facts);
                 let note = db::notes::current(c, id).await?;
                 Ok::<_, ApiError>((facts, note))
             })
@@ -307,7 +319,9 @@ async fn detail(
             })
             .await?;
             let (facts, note) = with_user(&state.db, p.user_id, async |c| {
-                let facts = db::projects::facts(c, id).await?.unwrap_or_else(empty_facts);
+                let facts = db::projects::facts(c, id)
+                    .await?
+                    .unwrap_or_else(empty_facts);
                 let note = db::notes::current(c, id).await?;
                 Ok::<_, ApiError>((facts, note))
             })
@@ -331,7 +345,10 @@ pub struct Counters {
     security(("session" = [])),
     responses((status = 200, body = Counters), (status = 404))
 )]
-async fn counters(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<Counters>, ApiError> {
+async fn counters(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<Counters>, ApiError> {
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
@@ -354,7 +371,9 @@ async fn counters(State(state): State<AppState>, Authed(p): Authed) -> Result<Js
         if !domain::can::can(&p, Cap::ProjectView, Some(ProjectId(row.id))) {
             continue;
         }
-        let Some(f) = facts.get(&row.id) else { continue };
+        let Some(f) = facts.get(&row.id) else {
+            continue;
+        };
         let c = compute(f, today);
         if c.stage == Stage::Delivered {
             continue;
@@ -449,7 +468,12 @@ async fn create(
         return Err(ApiError::Unprocessable("invalid_code"));
     }
     let name = clean(&body.name, NAME_MAX_CHARS, "invalid_name")?;
-    let job = body.job_type.as_deref().map(job_type).transpose()?.flatten();
+    let job = body
+        .job_type
+        .as_deref()
+        .map(job_type)
+        .transpose()?
+        .flatten();
     let rounds = round_limit(body.round_limit.unwrap_or(3))?;
     let mode = send_mode(body.feedback_send_mode.as_deref().unwrap_or("any_member"))?;
     let now = state.clock.now();
@@ -499,7 +523,11 @@ async fn create(
         Ok::<_, ApiError>(())
     })
     .await?;
-    Ok((StatusCode::CREATED, Json(CreatedProject { id: id.as_uuid() })).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedProject { id: id.as_uuid() }),
+    )
+        .into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -529,10 +557,18 @@ async fn update(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
-    let name = body.name.as_deref().map(|n| clean(n, NAME_MAX_CHARS, "invalid_name")).transpose()?;
+    let name = body
+        .name
+        .as_deref()
+        .map(|n| clean(n, NAME_MAX_CHARS, "invalid_name"))
+        .transpose()?;
     let job = body.job_type.as_deref().map(job_type).transpose()?;
     let rounds = body.round_limit.map(round_limit).transpose()?;
-    let mode = body.feedback_send_mode.as_deref().map(send_mode).transpose()?;
+    let mode = body
+        .feedback_send_mode
+        .as_deref()
+        .map(send_mode)
+        .transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         let patch = ProjectPatch {
@@ -581,7 +617,11 @@ async fn set_archived(
             AuditEntry {
                 actor: Some(p.user_id),
                 preview_of: p.preview_of,
-                action: if archived { "project.archived" } else { "project.unarchived" },
+                action: if archived {
+                    "project.archived"
+                } else {
+                    "project.unarchived"
+                },
                 target_type: "project",
                 target_id: Some(id.as_uuid()),
                 data: json!({}),

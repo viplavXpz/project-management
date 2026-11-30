@@ -49,9 +49,15 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/people", get(list))
-        .route("/api/projects/{id}/people/{user_id}", delete(remove).patch(change_role))
+        .route(
+            "/api/projects/{id}/people/{user_id}",
+            delete(remove).patch(change_role),
+        )
         .route("/api/projects/{id}/studio-people", get(list_studio_people))
-        .route("/api/projects/{id}/studio-people/{user_id}", delete(remove_studio_person))
+        .route(
+            "/api/projects/{id}/studio-people/{user_id}",
+            delete(remove_studio_person),
+        )
 }
 
 const CONFIRM_CAP: &str = "plan.confirm";
@@ -202,15 +208,16 @@ async fn list(
             Ok(Json(body).into_response())
         }
         Side::Client => {
-            let (rows, roles) = load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
-                if db::projects::get_client(c, project).await?.is_none() {
-                    return Ok(None);
-                }
-                let rows = db::project_people::list_client(c, project, p.user_id, now).await?;
-                let roles = db::project_people::client_roles(c).await?;
-                Ok(Some((rows, roles)))
-            })
-            .await?;
+            let (rows, roles) =
+                load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
+                    if db::projects::get_client(c, project).await?.is_none() {
+                        return Ok(None);
+                    }
+                    let rows = db::project_people::list_client(c, project, p.user_id, now).await?;
+                    let roles = db::project_people::client_roles(c).await?;
+                    Ok(Some((rows, roles)))
+                })
+                .await?;
             let body = ProjectPeopleClient {
                 people: rows
                     .into_iter()
@@ -338,7 +345,9 @@ async fn list_studio_people(
         if db::projects::get_studio(c, project).await?.is_none() {
             return Ok(None);
         }
-        db::project_people::list_studio_members(c, project).await.map(Some)
+        db::project_people::list_studio_members(c, project)
+            .await
+            .map(Some)
     })
     .await?;
     Ok(Json(

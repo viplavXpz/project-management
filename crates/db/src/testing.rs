@@ -226,7 +226,11 @@ impl<'a> NewFile<'a> {
             media_kind: if brief { "document" } else { "video" },
             source_format: if brief { "pdf" } else { "mp4" },
             original_name,
-            content_type: if brief { "application/pdf" } else { "video/mp4" },
+            content_type: if brief {
+                "application/pdf"
+            } else {
+                "video/mp4"
+            },
             size_bytes: 1024,
             status: "ready",
             uploaded_by,

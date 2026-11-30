@@ -1,9 +1,8 @@
 //! The OpenAPI contract (Task 11): every route of Tasks 1-10 is documented, with per-audience
 //! schemas, and the document is served at `GET /api/openapi.json`.
 
-
-use axum::http::StatusCode;
 use crate::common::*;
+use axum::http::StatusCode;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -45,10 +44,19 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/uploads/{uid}/parts", &["post"]),
         ("/api/uploads/{uid}/complete", &["post"]),
         ("/api/me/uploads", &["get"]),
-        ("/api/projects/{id}/milestones/{mid}/slots", &["get", "post"]),
-        ("/api/projects/{id}/milestones/{mid}/slots/{sid}", &["patch"]),
+        (
+            "/api/projects/{id}/milestones/{mid}/slots",
+            &["get", "post"],
+        ),
+        (
+            "/api/projects/{id}/milestones/{mid}/slots/{sid}",
+            &["patch"],
+        ),
         ("/api/projects/{id}/versions", &["get", "post"]),
-        ("/api/projects/{id}/versions/{vid}", &["get", "patch", "delete"]),
+        (
+            "/api/projects/{id}/versions/{vid}",
+            &["get", "patch", "delete"],
+        ),
         ("/api/projects/{id}/versions/{vid}/items", &["put"]),
         ("/api/projects/{id}/files/{fid}/reprocess", &["post"]),
         // Plan 3: media access, sharing, downloads, briefs, finals, admin jobs (Task 13).
@@ -187,7 +195,9 @@ fn no_two_modules_define_a_schema_or_an_operation_differently() {
                     }
                     let key = (path.clone(), method.to_string());
                     if let Some(first) = operations.insert(key, module) {
-                        problems.push(format!("{method} {path}: documented by {first} and {module}"));
+                        problems.push(format!(
+                            "{method} {path}: documented by {first} and {module}"
+                        ));
                     }
                 }
             }
@@ -263,7 +273,11 @@ fn schema_type_names_are_unique_in_source() {
     }
     let dupes: Vec<_> = seen.iter().filter(|(_, at)| at.len() > 1).collect();
     assert!(dupes.is_empty(), "duplicate schema names: {dupes:#?}");
-    assert!(seen.len() > 100, "the scan found only {} schema types", seen.len());
+    assert!(
+        seen.len() > 100,
+        "the scan found only {} schema types",
+        seen.len()
+    );
 }
 
 /// `web/src/lib/api/openapi.json` (and the `schema.d.ts` generated from it) is what the web app
@@ -271,8 +285,8 @@ fn schema_type_names_are_unique_in_source() {
 /// `npm run gen:api` in `web/`.
 #[test]
 fn committed_contract_matches_the_server() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../web/src/lib/api/openapi.json");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/lib/api/openapi.json");
     let committed: Value = serde_json::from_str(
         &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
     )

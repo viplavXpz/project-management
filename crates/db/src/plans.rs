@@ -57,7 +57,10 @@ pub struct ClientSnapshotRow {
 pub enum SendOutcome {
     /// Sent. When the client-facing content equals the version the client already has (still
     /// sent, or withdrawn by an edit that was undone since), that version is kept.
-    Sent { snapshot: PlanSnapshotId, version: i32 },
+    Sent {
+        snapshot: PlanSnapshotId,
+        version: i32,
+    },
     NotFound,
     /// `empty_plan`, `delivery_required`, `dates_out_of_order`, `dates_not_set`,
     /// `no_client_lead`, `already_confirmed`.
@@ -84,7 +87,9 @@ pub fn content_of_rows(rows: &[MilestoneRow]) -> Vec<PlanContentMilestone> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmOutcome {
-    Confirmed { locked: Vec<MilestoneId> },
+    Confirmed {
+        locked: Vec<MilestoneId>,
+    },
     AlreadyConfirmed,
     /// The plan was edited (or sent again) since this version was sent.
     PlanChanged,
@@ -139,7 +144,10 @@ pub async fn send(
     if let Err(code) = check_plan_ready(&facts) {
         return Ok(SendOutcome::Refused(code));
     }
-    if rows.iter().any(|m| m.kind.client_facing() && m.dates_placeholder) {
+    if rows
+        .iter()
+        .any(|m| m.kind.client_facing() && m.dates_placeholder)
+    {
         return Ok(SendOutcome::Refused("dates_not_set"));
     }
     if !has_client_lead(conn, project, now).await? {
@@ -165,14 +173,22 @@ pub async fn send(
                 .bind(id)
                 .execute(&mut *conn)
                 .await?;
-            sqlx::query("update app.projects set plan_status = 'sent', updated_at = $2 where id = $1")
-                .bind(project.as_uuid())
-                .bind(now)
-                .execute(&mut *conn)
-                .await?;
+            sqlx::query(
+                "update app.projects set plan_status = 'sent', updated_at = $2 where id = $1",
+            )
+            .bind(project.as_uuid())
+            .bind(now)
+            .execute(&mut *conn)
+            .await?;
             record(
                 conn,
-                audit(by, "plan.sent", project, serde_json::json!({ "version": version, "unchanged": true }), now),
+                audit(
+                    by,
+                    "plan.sent",
+                    project,
+                    serde_json::json!({ "version": version, "unchanged": true }),
+                    now,
+                ),
             )
             .await?;
         }
@@ -213,7 +229,13 @@ pub async fn send(
         .await?;
     record(
         conn,
-        audit(by, "plan.sent", project, serde_json::json!({ "version": version }), now),
+        audit(
+            by,
+            "plan.sent",
+            project,
+            serde_json::json!({ "version": version }),
+            now,
+        ),
     )
     .await?;
     Ok(SendOutcome::Sent {
@@ -235,8 +257,10 @@ pub async fn confirm(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<ConfirmOutcome, sqlx::Error> {
-    allowing_agreed_change(conn, async |c| confirm_in_window(c, project, version, by, now).await)
-        .await
+    allowing_agreed_change(conn, async |c| {
+        confirm_in_window(c, project, version, by, now).await
+    })
+    .await
 }
 
 async fn confirm_in_window(
@@ -358,7 +382,10 @@ pub async fn ever_sent(conn: &mut PgConnection, project: ProjectId) -> Result<bo
 }
 
 /// Whether the client confirmed a plan for this project at least once (it may be reopened since).
-pub async fn ever_confirmed(conn: &mut PgConnection, project: ProjectId) -> Result<bool, sqlx::Error> {
+pub async fn ever_confirmed(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "select exists (select 1 from app.plan_snapshots where project_id = $1 and confirmed_at is not null) \
              or exists (select 1 from app.projects where id = $1 and plan_status = 'confirmed')",
@@ -398,7 +425,13 @@ pub async fn last_sent_content(
     Ok(content.map(content_of))
 }
 
-type ClientRaw =(i32, String, serde_json::Value, DateTime<Utc>, Option<DateTime<Utc>>);
+type ClientRaw = (
+    i32,
+    String,
+    serde_json::Value,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+);
 
 type StudioRaw = (
     Uuid,
@@ -425,15 +458,17 @@ pub async fn current_for_studio(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(id, version, status, content, sent_by, sent_at, confirmed_by, confirmed_at)| SnapshotRow {
-            id: PlanSnapshotId(id),
-            version,
-            status,
-            milestones: content_of(content),
-            sent_by: UserId(sent_by),
-            sent_at,
-            confirmed_by: confirmed_by.map(UserId),
-            confirmed_at,
+        |(id, version, status, content, sent_by, sent_at, confirmed_by, confirmed_at)| {
+            SnapshotRow {
+                id: PlanSnapshotId(id),
+                version,
+                status,
+                milestones: content_of(content),
+                sent_by: UserId(sent_by),
+                sent_at,
+                confirmed_by: confirmed_by.map(UserId),
+                confirmed_at,
+            }
         },
     ))
 }
@@ -443,20 +478,21 @@ pub async fn current_for_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<ClientSnapshotRow>, sqlx::Error> {
-    let row: Option<ClientRaw> =
-        sqlx::query_as(
-            "select version, status, content, sent_at, confirmed_at \
+    let row: Option<ClientRaw> = sqlx::query_as(
+        "select version, status, content, sent_at, confirmed_at \
              from app.plan_snapshots where project_id = $1 and status in ('sent', 'confirmed') \
              order by version desc limit 1",
-        )
-        .bind(project.as_uuid())
-        .fetch_optional(conn)
-        .await?;
-    Ok(row.map(|(version, status, content, sent_at, confirmed_at)| ClientSnapshotRow {
-        version,
-        status,
-        milestones: content_of(content),
-        sent_at,
-        confirmed_at,
-    }))
+    )
+    .bind(project.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(
+        |(version, status, content, sent_at, confirmed_at)| ClientSnapshotRow {
+            version,
+            status,
+            milestones: content_of(content),
+            sent_at,
+            confirmed_at,
+        },
+    ))
 }

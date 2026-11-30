@@ -15,7 +15,10 @@ use crate::common::*;
 use crate::people_access::{World, call, day, world};
 
 async fn scalar_i64(h: &Harness, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(&h.db.admin).await.unwrap()
+    sqlx::query_scalar(sql)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
 }
 
 struct Plan {
@@ -30,10 +33,47 @@ struct Plan {
 /// assigned to Extra only (through the API, so he becomes a project member).
 async fn plan(w: &World) -> Plan {
     let h = &w.h;
-    let review = h.studio.milestone(w.p1, 0, "Review", MilestoneKind::Review, day(2026, 12, 2), day(2026, 12, 8)).await.unwrap();
-    let extra = h.studio.milestone(w.p1, 1, "Extra", MilestoneKind::Review, day(2026, 12, 9), day(2026, 12, 10)).await.unwrap();
-    let delivery = h.studio.milestone(w.p1, 2, "Delivery", MilestoneKind::Delivery, day(2026, 12, 11), day(2026, 12, 20)).await.unwrap();
-    let arjun = h.studio.staff("Arjun", "arjun@xperie.nz", h.roles.artist).await.unwrap();
+    let review = h
+        .studio
+        .milestone(
+            w.p1,
+            0,
+            "Review",
+            MilestoneKind::Review,
+            day(2026, 12, 2),
+            day(2026, 12, 8),
+        )
+        .await
+        .unwrap();
+    let extra = h
+        .studio
+        .milestone(
+            w.p1,
+            1,
+            "Extra",
+            MilestoneKind::Review,
+            day(2026, 12, 9),
+            day(2026, 12, 10),
+        )
+        .await
+        .unwrap();
+    let delivery = h
+        .studio
+        .milestone(
+            w.p1,
+            2,
+            "Delivery",
+            MilestoneKind::Delivery,
+            day(2026, 12, 11),
+            day(2026, 12, 20),
+        )
+        .await
+        .unwrap();
+    let arjun = h
+        .studio
+        .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let arjun_s = h.session_for(arjun).await;
     let (status, _) = call(
         h,
@@ -44,11 +84,25 @@ async fn plan(w: &World) -> Plan {
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    Plan { review, extra, delivery, arjun, arjun_s }
+    Plan {
+        review,
+        extra,
+        delivery,
+        arjun,
+        arjun_s,
+    }
 }
 
 async fn sees_project(w: &World, session: &str) -> bool {
-    call(&w.h, Method::GET, &format!("/api/projects/{}", w.p1), session, None).await.0 == StatusCode::OK
+    call(
+        &w.h,
+        Method::GET,
+        &format!("/api/projects/{}", w.p1),
+        session,
+        None,
+    )
+    .await
+    .0 == StatusCode::OK
 }
 
 /// Send the plan as the studio and confirm it as the client lead.
@@ -56,7 +110,14 @@ async fn send_and_confirm(w: &World) {
     let base = format!("/api/projects/{}/plan", w.p1);
     let (status, sent) = call(&w.h, Method::POST, &format!("{base}/send"), &w.asha_s, None).await;
     assert_eq!(status, StatusCode::OK, "{sent}");
-    let (status, body) = call(&w.h, Method::POST, &format!("{base}/confirm"), &w.riya_s, Some(json!({"version": sent["version"]}))).await;
+    let (status, body) = call(
+        &w.h,
+        Method::POST,
+        &format!("{base}/confirm"),
+        &w.riya_s,
+        Some(json!({"version": sent["version"]})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
@@ -74,7 +135,10 @@ async fn approved(w: &World, milestone: MilestoneId, kind: &str) {
     let (status, body) = call(
         &w.h,
         Method::POST,
-        &format!("/api/date-changes/{}/decide", created["id"].as_str().unwrap()),
+        &format!(
+            "/api/date-changes/{}/decide",
+            created["id"].as_str().unwrap()
+        ),
         &w.riya_s,
         Some(json!({"approve": true})),
     )
@@ -83,7 +147,14 @@ async fn approved(w: &World, milestone: MilestoneId, kind: &str) {
 }
 
 async fn client_milestones(w: &World) -> Vec<Value> {
-    let (status, list) = call(&w.h, Method::GET, &format!("/api/projects/{}/milestones", w.p1), &w.riya_s, None).await;
+    let (status, list) = call(
+        &w.h,
+        Method::GET,
+        &format!("/api/projects/{}/milestones", w.p1),
+        &w.riya_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     list.as_array().unwrap().clone()
 }
@@ -98,21 +169,52 @@ async fn deleting_a_milestone_releases_people_left_without_assignments(pool: PgP
     let h = &w.h;
     let p = plan(&w).await;
     // Fred is on the project only through a task of Review.
-    let fred = h.studio.staff("Fred", "fred@xperie.nz", h.roles.artist).await.unwrap();
+    let fred = h
+        .studio
+        .staff("Fred", "fred@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let fred_s = h.session_for(fred).await;
     let tasks = format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review);
     let (status, _) = call(h, Method::POST, &tasks, &w.asha_s, Some(json!({"name": "Comp", "planned_start": "2026-12-02", "planned_end": "2026-12-03", "assignee_user_id": fred}))).await;
     assert_eq!(status, StatusCode::CREATED);
     assert!(sees_project(&w, &fred_s).await);
 
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/milestones/{}", w.p1, p.extra), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!sees_project(&w, &p.arjun_s).await, "Arjun's only assignment went with the milestone");
+    assert!(
+        !sees_project(&w, &p.arjun_s).await,
+        "Arjun's only assignment went with the milestone"
+    );
     assert!(sees_project(&w, &fred_s).await);
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/milestones/{}", w.p1, p.review), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/milestones/{}", w.p1, p.review),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!sees_project(&w, &fred_s).await, "Fred's only task went with the milestone");
-    assert_eq!(scalar_i64(h, "select count(*) from app.audit_events where action = 'project_member.released'").await, 2);
+    assert!(
+        !sees_project(&w, &fred_s).await,
+        "Fred's only task went with the milestone"
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        2
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -120,9 +222,23 @@ async fn deleting_a_milestone_keeps_people_with_other_assignments(pool: PgPool) 
     let w = world(pool).await;
     let h = &w.h;
     let p = plan(&w).await;
-    let (status, _) = call(h, Method::PUT, &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review), &w.asha_s, Some(json!({"user_ids": [p.arjun]}))).await;
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review),
+        &w.asha_s,
+        Some(json!({"user_ids": [p.arjun]})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/milestones/{}", w.p1, p.extra), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(sees_project(&w, &p.arjun_s).await);
 }
@@ -135,9 +251,29 @@ async fn an_approved_removal_releases_people_left_without_assignments(pool: PgPo
     send_and_confirm(&w).await;
     assert!(sees_project(&w, &p.arjun_s).await);
     approved(&w, p.extra, "remove").await;
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.milestones where id = '{}'", p.extra)).await, 0);
-    assert!(!sees_project(&w, &p.arjun_s).await, "the approval took Arjun's last assignment");
-    assert_eq!(scalar_i64(h, "select count(*) from app.audit_events where action = 'project_member.released'").await, 1);
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!(
+                "select count(*) from app.milestones where id = '{}'",
+                p.extra
+            )
+        )
+        .await,
+        0
+    );
+    assert!(
+        !sees_project(&w, &p.arjun_s).await,
+        "the approval took Arjun's last assignment"
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
+        1
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -150,7 +286,11 @@ async fn an_approved_removal_disappears_from_the_clients_view(pool: PgPool) {
     let p = plan(&w).await;
     send_and_confirm(&w).await;
     approved(&w, p.extra, "remove").await;
-    let names: Vec<String> = client_milestones(&w).await.iter().map(|m| m["name"].as_str().unwrap().to_string()).collect();
+    let names: Vec<String> = client_milestones(&w)
+        .await
+        .iter()
+        .map(|m| m["name"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(names, vec!["Review", "Delivery"]);
 }
 
@@ -163,7 +303,10 @@ async fn an_approved_make_internal_shows_as_internal_to_the_client(pool: PgPool)
     let list = client_milestones(&w).await;
     let extra = list.iter().find(|m| m["name"] == "Extra").unwrap();
     assert_eq!(extra["kind"], "internal", "{extra}");
-    assert!(extra.get("due_date").is_none() && extra.get("start_date").is_none(), "{extra}");
+    assert!(
+        extra.get("due_date").is_none() && extra.get("start_date").is_none(),
+        "{extra}"
+    );
     assert_eq!(extra["agreed"], false);
 }
 
@@ -174,11 +317,29 @@ async fn a_studio_draft_removal_still_stays_hidden_from_the_client(pool: PgPool)
     let w = world(pool).await;
     let h = &w.h;
     let p = plan(&w).await;
-    let (status, _) = call(h, Method::POST, &format!("/api/projects/{}/plan/send", w.p1), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &format!("/api/projects/{}/plan/send", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/milestones/{}", w.p1, p.extra), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    let names: Vec<String> = client_milestones(&w).await.iter().map(|m| m["name"].as_str().unwrap().to_string()).collect();
+    let names: Vec<String> = client_milestones(&w)
+        .await
+        .iter()
+        .map(|m| m["name"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(names, vec!["Review", "Extra", "Delivery"]);
 }
 
@@ -192,15 +353,66 @@ async fn a_task_cannot_be_added_to_a_done_milestone(pool: PgPool) {
     let h = &w.h;
     let p = plan(&w).await;
     let tasks = format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review);
-    let (status, created) = call(h, Method::POST, &tasks, &w.asha_s, Some(json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}))).await;
+    let (status, created) = call(
+        h,
+        Method::POST,
+        &tasks,
+        &w.asha_s,
+        Some(
+            json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    let (status, _) = call(h, Method::PUT, &format!("{tasks}/{}/status", created["id"].as_str().unwrap()), &w.asha_s, Some(json!({"status": "done"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &format!("{tasks}/{}/status", created["id"].as_str().unwrap()),
+        &w.asha_s,
+        Some(json!({"status": "done"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.milestones where id = '{}' and status = 'done'", p.review)).await, 1);
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!(
+                "select count(*) from app.milestones where id = '{}' and status = 'done'",
+                p.review
+            )
+        )
+        .await,
+        1
+    );
 
-    let (status, body) = call(h, Method::POST, &tasks, &w.asha_s, Some(json!({"name": "Lighting", "planned_start": "2026-12-04", "planned_end": "2026-12-05"}))).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "milestone_done"})));
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.milestones where id = '{}' and status = 'done'", p.review)).await, 1);
+    let (status, body) = call(
+        h,
+        Method::POST,
+        &tasks,
+        &w.asha_s,
+        Some(
+            json!({"name": "Lighting", "planned_start": "2026-12-04", "planned_end": "2026-12-05"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "milestone_done"})
+        )
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!(
+                "select count(*) from app.milestones where id = '{}' and status = 'done'",
+                p.review
+            )
+        )
+        .await,
+        1
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,8 +426,21 @@ async fn reordering_a_confirmed_plan_out_of_date_order_is_refused(pool: PgPool) 
     let p = plan(&w).await;
     send_and_confirm(&w).await;
     let uri = format!("/api/projects/{}/milestones/reorder", w.p1);
-    let (status, body) = call(h, Method::POST, &uri, &w.asha_s, Some(json!({"ids": [p.delivery, p.review, p.extra]}))).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "dates_out_of_order"})));
+    let (status, body) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.asha_s,
+        Some(json!({"ids": [p.delivery, p.review, p.extra]})),
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "dates_out_of_order"})
+        )
+    );
     let position: i32 = sqlx::query_scalar("select position from app.milestones where id = $1")
         .bind(p.delivery.as_uuid())
         .fetch_one(&h.db.admin)
@@ -223,8 +448,26 @@ async fn reordering_a_confirmed_plan_out_of_date_order_is_refused(pool: PgPool) 
         .unwrap();
     assert_eq!(position, 2, "nothing moved");
     // An internal milestone may still move anywhere.
-    let internal = h.studio.milestone(w.p1, 3, "Prep", MilestoneKind::Internal, day(2026, 12, 1), day(2026, 12, 2)).await.unwrap();
-    let (status, body) = call(h, Method::POST, &uri, &w.asha_s, Some(json!({"ids": [internal, p.review, p.extra, p.delivery]}))).await;
+    let internal = h
+        .studio
+        .milestone(
+            w.p1,
+            3,
+            "Prep",
+            MilestoneKind::Internal,
+            day(2026, 12, 1),
+            day(2026, 12, 2),
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.asha_s,
+        Some(json!({"ids": [internal, p.review, p.extra, p.delivery]})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
@@ -238,16 +481,42 @@ async fn previewing_needs_a_role_that_reaches_every_project(pool: PgPool) {
     let h = &w.h;
     let role = h
         .studio
-        .role(Side::Studio, "Support", Some(ProjectScope::Assigned), &[Cap::ProjectView, Cap::PreviewAsUse])
+        .role(
+            Side::Studio,
+            "Support",
+            Some(ProjectScope::Assigned),
+            &[Cap::ProjectView, Cap::PreviewAsUse],
+        )
         .await
         .unwrap();
     let sam = h.studio.staff("Sam", "sam@xperie.nz", role).await.unwrap();
     let sam_s = h.session_for(sam).await;
     for target in [w.riya, w.asha] {
-        let (status, body) = call(h, Method::POST, &format!("/api/admin/preview/{target}"), &sam_s, None).await;
-        assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "preview_needs_all_projects"})), "{target}");
+        let (status, body) = call(
+            h,
+            Method::POST,
+            &format!("/api/admin/preview/{target}"),
+            &sam_s,
+            None,
+        )
+        .await;
+        assert_eq!(
+            (status, body),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "preview_needs_all_projects"})
+            ),
+            "{target}"
+        );
     }
-    assert_eq!(scalar_i64(h, "select count(*) from app.sessions where preview_target_id is not null").await, 0);
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.sessions where preview_target_id is not null"
+        )
+        .await,
+        0
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -271,7 +540,13 @@ async fn settled_deliveries(h: &Harness) -> Vec<(String, Option<String>)> {
 
 async fn delivery_failed_shown(h: &Harness, session: &str, name: &str) -> Value {
     let (_, users) = call(h, Method::GET, "/api/admin/users", session, None).await;
-    users.as_array().unwrap().iter().find(|u| u["display_name"] == name).unwrap()["invitation_delivery_failed"].clone()
+    users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["display_name"] == name)
+        .unwrap()["invitation_delivery_failed"]
+        .clone()
 }
 
 async fn invite_sam(h: &Harness, session: &str) {
@@ -296,7 +571,10 @@ async fn a_stand_in_provider_on_a_public_origin_records_the_delivery_as_failed(p
     let asha = h.admin_user().await;
     let s = h.session_for(asha).await;
     invite_sam(&h, &s).await;
-    assert_eq!(settled_deliveries(&h).await, vec![("failed".to_string(), Some("stand_in_provider".to_string()))]);
+    assert_eq!(
+        settled_deliveries(&h).await,
+        vec![("failed".to_string(), Some("stand_in_provider".to_string()))]
+    );
     assert_eq!(delivery_failed_shown(&h, &s, "Sam").await, true);
 }
 
@@ -313,7 +591,11 @@ async fn a_delivery_stuck_in_the_queue_shows_as_failed(pool: PgPool) {
         .execute(&h.db.admin)
         .await
         .unwrap();
-    assert_eq!(delivery_failed_shown(&h, &s, "Sam").await, false, "a recent retry may still be under way");
+    assert_eq!(
+        delivery_failed_shown(&h, &s, "Sam").await,
+        false,
+        "a recent retry may still be under way"
+    );
     sqlx::query("update app.message_deliveries set updated_at = now() - interval '20 minutes'")
         .execute(&h.db.admin)
         .await
@@ -329,12 +611,28 @@ async fn a_delivery_stuck_in_the_queue_shows_as_failed(pool: PgPool) {
 async fn an_invitation_into_a_stronger_role_cannot_be_resent_or_withdrawn(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    let hr = h.studio.role(Side::Studio, "HR", Some(ProjectScope::Assigned), &[Cap::ProjectView, Cap::UsersManage]).await.unwrap();
+    let hr = h
+        .studio
+        .role(
+            Side::Studio,
+            "HR",
+            Some(ProjectScope::Assigned),
+            &[Cap::ProjectView, Cap::UsersManage],
+        )
+        .await
+        .unwrap();
     let hana = h.studio.staff("Hana", "hana@xperie.nz", hr).await.unwrap();
     let hana_s = h.session_for(hana).await;
     let user = h
         .studio
-        .user(db::testing::NewUser { side: Side::Studio, display_name: "Ola", email: Some("ola@xperie.nz"), phone: None, google_sub: None, status: db::testing::UserStatus::Invited })
+        .user(db::testing::NewUser {
+            side: Side::Studio,
+            display_name: "Ola",
+            email: Some("ola@xperie.nz"),
+            phone: None,
+            google_sub: None,
+            status: db::testing::UserStatus::Invited,
+        })
         .await
         .unwrap();
     let inv = h
@@ -350,12 +648,53 @@ async fn an_invitation_into_a_stronger_role_cannot_be_resent_or_withdrawn(pool: 
         })
         .await
         .unwrap();
-    let refused = (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "role_exceeds_actor"}));
-    assert_eq!(call(h, Method::POST, &format!("/api/admin/invitations/{inv}/resend"), &hana_s, None).await, refused);
-    assert_eq!(call(h, Method::DELETE, &format!("/api/admin/invitations/{inv}"), &hana_s, None).await, refused);
-    assert_eq!(scalar_i64(h, "select count(*) from app.invitations where revoked_at is not null").await, 0);
+    let refused = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": "role_exceeds_actor"}),
+    );
+    assert_eq!(
+        call(
+            h,
+            Method::POST,
+            &format!("/api/admin/invitations/{inv}/resend"),
+            &hana_s,
+            None
+        )
+        .await,
+        refused
+    );
+    assert_eq!(
+        call(
+            h,
+            Method::DELETE,
+            &format!("/api/admin/invitations/{inv}"),
+            &hana_s,
+            None
+        )
+        .await,
+        refused
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.invitations where revoked_at is not null"
+        )
+        .await,
+        0
+    );
     // The Admin may.
-    assert_eq!(call(h, Method::DELETE, &format!("/api/admin/invitations/{inv}"), &w.asha_s, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(
+            h,
+            Method::DELETE,
+            &format!("/api/admin/invitations/{inv}"),
+            &w.asha_s,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
 }
 
 /// An invited (never signed in) client lead on P1, with a live invitation from Asha.
@@ -363,11 +702,26 @@ async fn invited_lead(w: &World) -> (UserId, domain::ids::InvitationId) {
     let h = &w.h;
     let user = h
         .studio
-        .user(db::testing::NewUser { side: Side::Client, display_name: "Nia", email: Some("nia@kestrel.com"), phone: None, google_sub: None, status: db::testing::UserStatus::Invited })
+        .user(db::testing::NewUser {
+            side: Side::Client,
+            display_name: "Nia",
+            email: Some("nia@kestrel.com"),
+            phone: None,
+            google_sub: None,
+            status: db::testing::UserStatus::Invited,
+        })
         .await
         .unwrap();
     h.studio.link_client(user, w.kestrel).await.unwrap();
-    h.studio.member(w.p1, user, Some(h.roles.client_lead), db::testing::MemberStatus::Invited).await.unwrap();
+    h.studio
+        .member(
+            w.p1,
+            user,
+            Some(h.roles.client_lead),
+            db::testing::MemberStatus::Invited,
+        )
+        .await
+        .unwrap();
     let inv = h
         .studio
         .invitation(db::testing::NewInvitation {
@@ -385,21 +739,67 @@ async fn invited_lead(w: &World) -> (UserId, domain::ids::InvitationId) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_last_invited_confirmer_cannot_be_withdrawn_or_deleted_while_a_plan_waits(pool: PgPool) {
+async fn the_last_invited_confirmer_cannot_be_withdrawn_or_deleted_while_a_plan_waits(
+    pool: PgPool,
+) {
     let w = world(pool).await;
     let h = &w.h;
     plan(&w).await;
     let (nia, inv) = invited_lead(&w).await;
-    let (status, _) = call(h, Method::POST, &format!("/api/projects/{}/plan/send", w.p1), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &format!("/api/projects/{}/plan/send", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     // Riya leaves (Nia still counts), so Nia is now the only one who can confirm.
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/people/{}", w.p1, w.riya), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/people/{}", w.p1, w.riya),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let refused = (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "last_confirmer"}));
-    assert_eq!(call(h, Method::DELETE, &format!("/api/admin/invitations/{inv}"), &w.asha_s, None).await, refused);
-    assert_eq!(call(h, Method::DELETE, &format!("/api/admin/users/{nia}"), &w.asha_s, None).await, refused);
+    let refused = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": "last_confirmer"}),
+    );
+    assert_eq!(
+        call(
+            h,
+            Method::DELETE,
+            &format!("/api/admin/invitations/{inv}"),
+            &w.asha_s,
+            None
+        )
+        .await,
+        refused
+    );
+    assert_eq!(
+        call(
+            h,
+            Method::DELETE,
+            &format!("/api/admin/users/{nia}"),
+            &w.asha_s,
+            None
+        )
+        .await,
+        refused
+    );
     assert_eq!(scalar_i64(h, "select count(*) from app.invitations where revoked_at is null and user_id is not null and project_id is not null").await, 1);
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.users where id = '{nia}'")).await, 1);
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.users where id = '{nia}'")
+        )
+        .await,
+        1
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -407,7 +807,14 @@ async fn deactivating_someone_ends_their_studio_project_memberships(pool: PgPool
     let w = world(pool).await;
     let h = &w.h;
     let p = plan(&w).await;
-    let (status, _) = call(h, Method::PATCH, &format!("/api/admin/users/{}", p.arjun), &w.asha_s, Some(json!({"status": "deactivated"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/admin/users/{}", p.arjun),
+        &w.asha_s,
+        Some(json!({"status": "deactivated"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(scalar_i64(h, &format!("select count(*) from app.project_members where user_id = '{}' and status = 'active'", p.arjun)).await, 0);
 }
@@ -418,10 +825,24 @@ async fn the_client_sees_a_change_request_under_the_name_it_was_asked_about(pool
     let h = &w.h;
     let p = plan(&w).await;
     send_and_confirm(&w).await;
-    let (status, _) = call(h, Method::POST, &format!("/api/projects/{}/date-changes", w.p1), &w.asha_s, Some(json!({"milestone_id": p.review, "to_date": "2026-12-09", "reason": "Late assets"}))).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &format!("/api/projects/{}/date-changes", w.p1),
+        &w.asha_s,
+        Some(json!({"milestone_id": p.review, "to_date": "2026-12-09", "reason": "Late assets"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     // A rename in the reopened draft the client has not been sent.
-    let (status, _) = call(h, Method::PATCH, &format!("/api/projects/{}/milestones/{}", w.p1, p.review), &w.asha_s, Some(json!({"name": "Secret codename"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/projects/{}/milestones/{}", w.p1, p.review),
+        &w.asha_s,
+        Some(json!({"name": "Secret codename"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let uri = format!("/api/projects/{}/date-changes", w.p1);
     let (_, client) = call(h, Method::GET, &uri, &w.riya_s, None).await;
@@ -437,15 +858,49 @@ async fn an_ended_freelancer_does_not_inherit_the_first_task(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
     let p = plan(&w).await;
-    let fran = h.studio.freelancer("Fran", "fran@freelance.io", h.roles.freelancer, day(2027, 1, 31)).await.unwrap();
-    let (status, _) = call(h, Method::PUT, &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review), &w.asha_s, Some(json!({"user_ids": [fran]}))).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    sqlx::query("update app.studio_memberships set access_ends_on = '2026-11-30' where user_id = $1")
-        .bind(fran.as_uuid())
-        .execute(&h.db.admin)
+    let fran = h
+        .studio
+        .freelancer(
+            "Fran",
+            "fran@freelance.io",
+            h.roles.freelancer,
+            day(2027, 1, 31),
+        )
         .await
         .unwrap();
-    let (status, _) = call(h, Method::POST, &format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review), &w.asha_s, Some(json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review),
+        &w.asha_s,
+        Some(json!({"user_ids": [fran]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    sqlx::query(
+        "update app.studio_memberships set access_ends_on = '2026-11-30' where user_id = $1",
+    )
+    .bind(fran.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review),
+        &w.asha_s,
+        Some(
+            json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}),
+        ),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.tasks where assignee_user_id = '{fran}'")).await, 0);
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.tasks where assignee_user_id = '{fran}'")
+        )
+        .await,
+        0
+    );
 }

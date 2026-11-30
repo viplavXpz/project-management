@@ -37,7 +37,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/jobs/{id}/replay", post(replay))
 }
 
-const STATUSES: &[&str] = &["queued", "running", "succeeded", "failed", "dead", "cancelled"];
+const STATUSES: &[&str] = &[
+    "queued",
+    "running",
+    "succeeded",
+    "failed",
+    "dead",
+    "cancelled",
+];
 const LIST_LIMIT: i64 = 200;
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
@@ -122,12 +129,11 @@ async fn replay(
     let id: JobId = parse_id(&raw)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let before: Option<(String, i32, String)> = sqlx::query_as(
-            "select status, attempts, kind from app.jobs where id = $1 for update",
-        )
-        .bind(id.as_uuid())
-        .fetch_optional(&mut *c)
-        .await?;
+        let before: Option<(String, i32, String)> =
+            sqlx::query_as("select status, attempts, kind from app.jobs where id = $1 for update")
+                .bind(id.as_uuid())
+                .fetch_optional(&mut *c)
+                .await?;
         let Some((status, attempts, kind)) = before else {
             return Err(ApiError::NotFound);
         };

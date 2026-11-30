@@ -66,7 +66,10 @@ fn split_ext(name: &str) -> (&str, &str) {
 /// Undo the RFC 5987 percent-encoding of [`download_name`]'s second value (its `UTF-8''`
 /// prefix removed): `Disposition` encodes the real name itself.
 fn decode_rfc5987(encoded: &str) -> String {
-    let raw = encoded.strip_prefix("UTF-8''").unwrap_or(encoded).as_bytes();
+    let raw = encoded
+        .strip_prefix("UTF-8''")
+        .unwrap_or(encoded)
+        .as_bytes();
     let mut out = Vec::with_capacity(raw.len());
     let mut i = 0;
     while i < raw.len() {

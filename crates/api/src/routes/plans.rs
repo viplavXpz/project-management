@@ -86,7 +86,11 @@ async fn send(
                 if is_working_day(date, &calendar.weekdays, &holidays) {
                     return None;
                 }
-                let reason = if holidays.contains(&date) { "holiday" } else { "non_working_day" };
+                let reason = if holidays.contains(&date) {
+                    "holiday"
+                } else {
+                    "non_working_day"
+                };
                 Some(DateWarning {
                     milestone_id: m.id.as_uuid(),
                     name: m.name,
@@ -191,22 +195,23 @@ async fn read(
     let project = parse_project_id(&raw)?;
     match p.side {
         Side::Studio => {
-            let (plan, snapshot, ever, name) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-                let Some(row) = db::projects::get_studio(c, project).await? else {
-                    return Ok(None);
-                };
-                let snapshot = db::plans::current_for_studio(c, project).await?;
-                let ever = db::plans::ever_sent(c, project).await?;
-                let name = match snapshot.as_ref().and_then(|s| s.confirmed_by) {
-                    Some(user) => db::tasks::display_names(c, &[user.as_uuid()])
-                        .await?
-                        .remove(&user.as_uuid())
-                        .map(|name| (user, name)),
-                    None => None,
-                };
-                Ok(Some((row.plan_status, snapshot, ever, name)))
-            })
-            .await?;
+            let (plan, snapshot, ever, name) =
+                load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                    let Some(row) = db::projects::get_studio(c, project).await? else {
+                        return Ok(None);
+                    };
+                    let snapshot = db::plans::current_for_studio(c, project).await?;
+                    let ever = db::plans::ever_sent(c, project).await?;
+                    let name = match snapshot.as_ref().and_then(|s| s.confirmed_by) {
+                        Some(user) => db::tasks::display_names(c, &[user.as_uuid()])
+                            .await?
+                            .remove(&user.as_uuid())
+                            .map(|name| (user, name)),
+                        None => None,
+                    };
+                    Ok(Some((row.plan_status, snapshot, ever, name)))
+                })
+                .await?;
             let view = PlanStudioView {
                 plan_status: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
                 ever_sent: ever,
@@ -225,14 +230,15 @@ async fn read(
             Ok(Json(view).into_response())
         }
         Side::Client => {
-            let (row, snapshot) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-                let Some(row) = db::projects::get_client(c, project).await? else {
-                    return Ok(None);
-                };
-                let snapshot = db::plans::current_for_client(c, project).await?;
-                Ok(Some((row, snapshot)))
-            })
-            .await?;
+            let (row, snapshot) =
+                load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                    let Some(row) = db::projects::get_client(c, project).await? else {
+                        return Ok(None);
+                    };
+                    let snapshot = db::plans::current_for_client(c, project).await?;
+                    Ok(Some((row, snapshot)))
+                })
+                .await?;
             let view = PlanClientView {
                 plan_status: PlanStatus::parse(&row.plan_status).unwrap_or(PlanStatus::Draft),
                 snapshot: snapshot.map(|s| PlanSnapshotClient {

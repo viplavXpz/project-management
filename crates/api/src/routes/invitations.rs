@@ -620,9 +620,21 @@ mod tests {
         assert!(!in_workspace_domain("a@xperie.nz.evil.com", "xperie.nz"));
         assert!(!in_workspace_domain("a@gmail.com", ""));
         // The studio may use several domains (xperie.nz is a brand of xplorazzi.com).
-        assert!(in_workspace_domain("a@xplorazzi.com", "xperie.nz, xplorazzi.com"));
-        assert!(in_workspace_domain("a@xperie.nz", "xperie.nz, xplorazzi.com"));
-        assert!(!in_workspace_domain("a@xplorazzi.com.evil.io", "xperie.nz, xplorazzi.com"));
-        assert!(!in_workspace_domain("a@gmail.com", "xperie.nz, xplorazzi.com"));
+        assert!(in_workspace_domain(
+            "a@xplorazzi.com",
+            "xperie.nz, xplorazzi.com"
+        ));
+        assert!(in_workspace_domain(
+            "a@xperie.nz",
+            "xperie.nz, xplorazzi.com"
+        ));
+        assert!(!in_workspace_domain(
+            "a@xplorazzi.com.evil.io",
+            "xperie.nz, xplorazzi.com"
+        ));
+        assert!(!in_workspace_domain(
+            "a@gmail.com",
+            "xperie.nz, xplorazzi.com"
+        ));
     }
 }

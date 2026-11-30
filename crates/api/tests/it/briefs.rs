@@ -76,7 +76,13 @@ fn brief_uri(w: &MediaWorld) -> String {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn client_uploads_and_sees_own_project_briefs(pool: PgPool) {
     let w = world(pool).await;
-    let mine = upload_brief(&w, w.client, "Brand guide.pdf", Some("Use the 2026 palette")).await;
+    let mine = upload_brief(
+        &w,
+        w.client,
+        "Brand guide.pdf",
+        Some("Use the 2026 palette"),
+    )
+    .await;
     let theirs = studio_brief(&w).await;
 
     let (status, list) = w.get_json(&brief_uri(&w), &w.client_s).await;
@@ -91,7 +97,10 @@ async fn client_uploads_and_sees_own_project_briefs(pool: PgPool) {
     assert_eq!(own["can_delete"], true);
     assert_eq!(own["note"], "Use the 2026 palette");
     let studio = files.iter().find(|f| f["id"] == json!(theirs)).unwrap();
-    assert_eq!(studio["uploaded_by_name"], "Studio", "studio uploaders are not named to clients");
+    assert_eq!(
+        studio["uploaded_by_name"], "Studio",
+        "studio uploaders are not named to clients"
+    );
     assert_eq!(studio["can_delete"], false);
 
     // The studio sees uploader names, status and the client's note.
@@ -133,26 +142,50 @@ async fn other_client_gets_404(pool: PgPool) {
     let w = world(pool).await;
     let brief = studio_brief(&w).await;
     let unknown = snapshot(
-        w.call(Method::GET, &format!("/api/projects/{}/brief", Uuid::now_v7()), &w.other_client_s, None)
+        w.call(
+            Method::GET,
+            &format!("/api/projects/{}/brief", Uuid::now_v7()),
+            &w.other_client_s,
+            None,
+        )
+        .await,
+    )
+    .await;
+    let res = snapshot(
+        w.call(Method::GET, &brief_uri(&w), &w.other_client_s, None)
             .await,
     )
     .await;
-    let res = snapshot(w.call(Method::GET, &brief_uri(&w), &w.other_client_s, None).await).await;
     assert_eq!(res, unknown);
     let dl_unknown = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, Uuid::now_v7()), &w.other_client_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, Uuid::now_v7()),
+            &w.other_client_s,
+            None,
+        )
+        .await,
     )
     .await;
     let dl = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, brief), &w.other_client_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, brief),
+            &w.other_client_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(dl, dl_unknown);
     let del = snapshot(
-        w.call(Method::DELETE, &format!("{}/{brief}", brief_uri(&w)), &w.other_client_s, None)
-            .await,
+        w.call(
+            Method::DELETE,
+            &format!("{}/{brief}", brief_uri(&w)),
+            &w.other_client_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(del.0, StatusCode::NOT_FOUND);
@@ -167,7 +200,12 @@ async fn artist_on_project_sees_briefs(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["files"].as_array().unwrap().len(), 2);
     let res = w
-        .call(Method::POST, &w.download_uri(w.p1, client_brief), &w.artist_s, None)
+        .call(
+            Method::POST,
+            &w.download_uri(w.p1, client_brief),
+            &w.artist_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
     // Not on P2.
@@ -185,27 +223,52 @@ async fn client_deletes_own_not_others(pool: PgPool) {
     let theirs = studio_brief(&w).await;
 
     let res = w
-        .call(Method::DELETE, &format!("{}/{theirs}", brief_uri(&w)), &w.client_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{theirs}", brief_uri(&w)),
+            &w.client_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "not_own_brief");
     // The artist has no project.edit: only their own.
     let res = w
-        .call(Method::DELETE, &format!("{}/{mine}", brief_uri(&w)), &w.artist_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{mine}", brief_uri(&w)),
+            &w.artist_s,
+            None,
+        )
         .await;
     assert_eq!(body_json(res).await["error"], "not_own_brief");
 
     let res = w
-        .call(Method::DELETE, &format!("{}/{mine}", brief_uri(&w)), &w.client_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{mine}", brief_uri(&w)),
+            &w.client_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let res = w
-        .call(Method::DELETE, &format!("{}/{mine}", brief_uri(&w)), &w.client_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{mine}", brief_uri(&w)),
+            &w.client_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND, "already deleted");
     // A Lead (project.edit) deletes anyone's.
     let res = w
-        .call(Method::DELETE, &format!("{}/{second}", brief_uri(&w)), &w.lead_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{second}", brief_uri(&w)),
+            &w.lead_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
@@ -222,7 +285,12 @@ async fn client_deletes_own_not_others(pool: PgPool) {
         .await
         .unwrap();
     let res = w
-        .call(Method::DELETE, &format!("{}/{theirs}", brief_uri(&w)), &w.lead_s, None)
+        .call(
+            Method::DELETE,
+            &format!("{}/{theirs}", brief_uri(&w)),
+            &w.lead_s,
+            None,
+        )
         .await;
     assert_eq!(body_json(res).await["error"], "project_archived");
 }
@@ -231,7 +299,14 @@ async fn client_deletes_own_not_others(pool: PgPool) {
 async fn brief_downloads_are_attachments_octet_stream(pool: PgPool) {
     let w = world(pool).await;
     let brief = studio_brief(&w).await;
-    let res = w.call(Method::POST, &w.download_uri(w.p1, brief), &w.client_s, None).await;
+    let res = w
+        .call(
+            Method::POST,
+            &w.download_uri(w.p1, brief),
+            &w.client_s,
+            None,
+        )
+        .await;
     assert_eq!(res.status(), StatusCode::OK);
     let gets = w.rec.gets();
     assert_eq!(gets.len(), 1);

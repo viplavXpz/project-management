@@ -42,7 +42,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/projects/{id}/versions/{vid}/unshare", post(unshare))
         .route("/api/projects/{id}/versions/{vid}/release", post(release))
         .route("/api/projects/{id}/watermark", put(project_watermark))
-        .route("/api/projects/{id}/versions/{vid}/watermark", put(version_watermark))
+        .route(
+            "/api/projects/{id}/versions/{vid}/watermark",
+            put(version_watermark),
+        )
 }
 
 fn ids(raw_project: &str, raw_version: &str) -> Result<(ProjectId, VersionId), ApiError> {

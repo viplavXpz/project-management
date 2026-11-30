@@ -81,7 +81,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/projects/{id}/files/{fid}/reprocess", post(reprocess))
         .route("/api/projects/{id}/files/unattached", get(unattached))
-        .route("/api/projects/{id}/files/{fid}", axum::routing::delete(delete_file))
+        .route(
+            "/api/projects/{id}/files/{fid}",
+            axum::routing::delete(delete_file),
+        )
 }
 
 /// Most items one version may hold in one request.
@@ -462,8 +465,10 @@ async fn list(
                 Ok::<_, sqlx::Error>((rows, names))
             })
             .await?;
-            let out: Vec<VersionStudio> =
-                rows.into_iter().map(|v| studio_view(v, &names, p.user_id)).collect();
+            let out: Vec<VersionStudio> = rows
+                .into_iter()
+                .map(|v| studio_view(v, &names, p.user_id))
+                .collect();
             Ok(Json(out).into_response())
         }
     }
@@ -607,7 +612,12 @@ async fn update(
         return Err(ApiError::InvalidRequest);
     };
     check_label(body.label.as_ref().and_then(|l| l.as_deref()))?;
-    if body.note.as_ref().and_then(|n| n.as_deref()).is_some_and(has_control) {
+    if body
+        .note
+        .as_ref()
+        .and_then(|n| n.as_deref())
+        .is_some_and(has_control)
+    {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();
@@ -832,8 +842,15 @@ async fn reprocess(
     let now = state.clock.now();
     let job = with_user(&state.db, p.user_id, async |c| {
         file_writable(c, &p, project, file).await?;
-        match db::files::request_reprocess(c, project, file, body.exr_view.as_deref(), p.user_id, now)
-            .await?
+        match db::files::request_reprocess(
+            c,
+            project,
+            file,
+            body.exr_view.as_deref(),
+            p.user_id,
+            now,
+        )
+        .await?
         {
             db::versions::Outcome::Refused("file_processing") => {
                 Err(ApiError::Conflict("file_processing"))
@@ -977,8 +994,19 @@ async fn delete_file(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, get_one, create, update, remove, set_items, put_item, remove_item, reprocess,
-          unattached, delete_file),
+    paths(
+        list,
+        get_one,
+        create,
+        update,
+        remove,
+        set_items,
+        put_item,
+        remove_item,
+        reprocess,
+        unattached,
+        delete_file
+    ),
     components(schemas(
         FpsView,
         FileStudio,

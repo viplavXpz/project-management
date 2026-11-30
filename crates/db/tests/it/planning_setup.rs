@@ -18,7 +18,9 @@ fn d(month: u32, day: u32) -> NaiveDate {
 }
 
 fn t0() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).single().expect("valid")
+    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0)
+        .single()
+        .expect("valid")
 }
 
 struct World {
@@ -32,12 +34,22 @@ async fn world(pool: PgPool) -> World {
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
     let role = s
-        .role(Side::Studio, "Lead", Some(ProjectScope::All), &studio_offerable_caps())
+        .role(
+            Side::Studio,
+            "Lead",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
         .await
         .unwrap();
     let lead = s.staff("Lena Lead", "lena@xperie.nz", role).await.unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
-    World { db, s, lead, company }
+    World {
+        db,
+        s,
+        lead,
+        company,
+    }
 }
 
 fn new_project<'a>(w: &World, code: &'a str) -> NewProject<'a> {
@@ -55,9 +67,18 @@ fn new_project<'a>(w: &World, code: &'a str) -> NewProject<'a> {
 
 fn items() -> Vec<TemplateItem> {
     vec![
-        TemplateItem { name: "Layout".into(), kind: MilestoneKind::Review },
-        TemplateItem { name: "Lighting".into(), kind: MilestoneKind::Internal },
-        TemplateItem { name: "Final delivery".into(), kind: MilestoneKind::Delivery },
+        TemplateItem {
+            name: "Layout".into(),
+            kind: MilestoneKind::Review,
+        },
+        TemplateItem {
+            name: "Lighting".into(),
+            kind: MilestoneKind::Internal,
+        },
+        TemplateItem {
+            name: "Final delivery".into(),
+            kind: MilestoneKind::Delivery,
+        },
     ]
 }
 
@@ -75,7 +96,10 @@ async fn company_names_unique_ignoring_case(pool: PgPool) {
     assert!(first.is_some());
     assert!(dup.is_none());
     let names: Vec<_> = other.into_iter().map(|c| c.name).collect();
-    assert_eq!(names, vec!["Falcon Films".to_string(), "Kestrel".to_string()]);
+    assert_eq!(
+        names,
+        vec!["Falcon Films".to_string(), "Kestrel".to_string()]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -92,13 +116,22 @@ async fn project_code_unique_per_studio_and_insert_reads_back(pool: PgPool) {
     .unwrap();
     assert!(a && !b, "second insert with the same code is refused");
     // A later transaction can read it back, with the company name and the defaults.
-    let row = with_user(&w.db.app, w.lead, async |c| db::projects::get_studio(c, id).await)
-        .await
-        .unwrap()
-        .expect("visible to the lead");
+    let row = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::get_studio(c, id).await
+    })
+    .await
+    .unwrap()
+    .expect("visible to the lead");
     assert_eq!(row.client_company_name, "Kestrel");
     assert_eq!(row.job_type.as_deref(), Some("3D video"));
-    assert_eq!((row.round_limit, row.feedback_send_mode.as_str(), row.plan_status.as_str()), (3, "any_member", "draft"));
+    assert_eq!(
+        (
+            row.round_limit,
+            row.feedback_send_mode.as_str(),
+            row.plan_status.as_str()
+        ),
+        (3, "any_member", "draft")
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -106,31 +139,46 @@ async fn update_changes_only_given_fields(pool: PgPool) {
     let w = world(pool).await;
     let p = new_project(&w, "KES-10");
     let id = p.id;
-    with_user(&w.db.app, w.lead, async |c| db::projects::insert(c, &p).await)
-        .await
-        .unwrap();
-    let patch = ProjectPatch { name: Some("Renamed"), round_limit: Some(5), ..Default::default() };
+    with_user(&w.db.app, w.lead, async |c| {
+        db::projects::insert(c, &p).await
+    })
+    .await
+    .unwrap();
+    let patch = ProjectPatch {
+        name: Some("Renamed"),
+        round_limit: Some(5),
+        ..Default::default()
+    };
     let changed = with_user(&w.db.app, w.lead, async |c| {
         db::projects::update(c, id, &patch, t0()).await
     })
     .await
     .unwrap();
     assert!(changed);
-    let row = with_user(&w.db.app, w.lead, async |c| db::projects::get_studio(c, id).await)
-        .await
-        .unwrap()
-        .unwrap();
+    let row = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::get_studio(c, id).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!((row.name.as_str(), row.round_limit), ("Renamed", 5));
     assert_eq!(row.job_type.as_deref(), Some("3D video"), "untouched");
     // Clearing the job type.
-    let clear = ProjectPatch { job_type: Some(None), ..Default::default() };
-    with_user(&w.db.app, w.lead, async |c| db::projects::update(c, id, &clear, t0()).await)
-        .await
-        .unwrap();
-    let row = with_user(&w.db.app, w.lead, async |c| db::projects::get_studio(c, id).await)
-        .await
-        .unwrap()
-        .unwrap();
+    let clear = ProjectPatch {
+        job_type: Some(None),
+        ..Default::default()
+    };
+    with_user(&w.db.app, w.lead, async |c| {
+        db::projects::update(c, id, &clear, t0()).await
+    })
+    .await
+    .unwrap();
+    let row = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::get_studio(c, id).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(row.job_type, None);
 }
 
@@ -139,9 +187,11 @@ async fn archived_projects_stay_readable(pool: PgPool) {
     let w = world(pool).await;
     let p = new_project(&w, "KES-11");
     let id = p.id;
-    with_user(&w.db.app, w.lead, async |c| db::projects::insert(c, &p).await)
-        .await
-        .unwrap();
+    with_user(&w.db.app, w.lead, async |c| {
+        db::projects::insert(c, &p).await
+    })
+    .await
+    .unwrap();
     let (hidden, with_archived, direct) = with_user(&w.db.app, w.lead, async |c| {
         db::projects::set_archived(c, id, true, t0()).await?;
         let hidden = db::projects::list_studio(c).await?.len();
@@ -174,7 +224,10 @@ async fn template_applies_in_order_with_one_delivery(pool: PgPool) {
         let bad = db::templates::create(
             c,
             "No delivery",
-            &[TemplateItem { name: "Only".into(), kind: MilestoneKind::Review }],
+            &[TemplateItem {
+                name: "Only".into(),
+                kind: MilestoneKind::Review,
+            }],
             t0(),
         )
         .await?;
@@ -228,10 +281,19 @@ async fn calendar_put_replaces_holidays_and_weekdays(pool: PgPool) {
     assert!(!initial.weekdays.contains(&Weekday::Sun));
     assert_eq!(initial.day_start, NaiveTime::from_hms_opt(9, 0, 0).unwrap());
     let next = Calendar {
-        weekdays: vec![Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri],
+        weekdays: vec![
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ],
         day_start: NaiveTime::from_hms_opt(10, 0, 0).unwrap(),
         day_end: NaiveTime::from_hms_opt(19, 0, 0).unwrap(),
-        holidays: vec![(d(12, 25), "Christmas".into()), (d(1, 26), "Republic Day".into())],
+        holidays: vec![
+            (d(12, 25), "Christmas".into()),
+            (d(1, 26), "Republic Day".into()),
+        ],
     };
     let got = with_user(&w.db.app, w.lead, async |c| {
         db::calendar::put(c, &next).await?;
@@ -240,8 +302,17 @@ async fn calendar_put_replaces_holidays_and_weekdays(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(got.weekdays, next.weekdays);
-    assert_eq!(got.holidays, vec![(d(1, 26), "Republic Day".to_string()), (d(12, 25), "Christmas".to_string())]);
-    let replaced = Calendar { holidays: vec![], ..next };
+    assert_eq!(
+        got.holidays,
+        vec![
+            (d(1, 26), "Republic Day".to_string()),
+            (d(12, 25), "Christmas".to_string())
+        ]
+    );
+    let replaced = Calendar {
+        holidays: vec![],
+        ..next
+    };
     let got = with_user(&w.db.app, w.lead, async |c| {
         db::calendar::put(c, &replaced).await?;
         db::calendar::get(c).await
@@ -256,9 +327,11 @@ async fn note_clears_with_empty_body_and_caps_at_200_chars(pool: PgPool) {
     let w = world(pool).await;
     let p = new_project(&w, "KES-13");
     let pid = p.id;
-    with_user(&w.db.app, w.lead, async |c| db::projects::insert(c, &p).await)
-        .await
-        .unwrap();
+    with_user(&w.db.app, w.lead, async |c| {
+        db::projects::insert(c, &p).await
+    })
+    .await
+    .unwrap();
     let later = t0() + chrono::Duration::hours(1);
     let (first, cleared) = with_user(&w.db.app, w.lead, async |c| {
         db::notes::post(c, pid, "Render queue is busy", w.lead, t0()).await?;
@@ -277,23 +350,34 @@ async fn note_clears_with_empty_body_and_caps_at_200_chars(pool: PgPool) {
     })
     .await
     .unwrap_err();
-    assert_eq!(err.as_database_error().and_then(|e| e.code()).as_deref(), Some("23514"));
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.code()).as_deref(),
+        Some("23514")
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn facts_report_pending_date_change(pool: PgPool) {
     let w = world(pool).await;
     let project = w.s.project(w.company, "KES-14", "Facts").await.unwrap();
-    let m = w
-        .s
-        .milestone(project, 1, "Review", MilestoneKind::Delivery, d(12, 1), d(12, 5))
+    let m =
+        w.s.milestone(
+            project,
+            1,
+            "Review",
+            MilestoneKind::Delivery,
+            d(12, 1),
+            d(12, 5),
+        )
         .await
         .unwrap();
     w.s.agree(m, d(12, 8)).await.unwrap();
-    let before = with_user(&w.db.app, w.lead, async |c| db::projects::facts(c, project).await)
-        .await
-        .unwrap()
-        .unwrap();
+    let before = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::facts(c, project).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(before.plan, PlanStatus::Draft);
     assert!(!before.pending_date_change);
     assert_eq!(before.milestones.len(), 1);
@@ -310,8 +394,10 @@ async fn facts_report_pending_date_change(pool: PgPool) {
     .execute(&w.db.admin)
     .await
     .unwrap();
-    let all = with_user(&w.db.app, w.lead, async |c| db::projects::facts_all(c).await)
-        .await
-        .unwrap();
+    let all = with_user(&w.db.app, w.lead, async |c| {
+        db::projects::facts_all(c).await
+    })
+    .await
+    .unwrap();
     assert!(all[&project.as_uuid()].pending_date_change);
 }

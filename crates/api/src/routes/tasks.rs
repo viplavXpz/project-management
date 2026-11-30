@@ -229,7 +229,11 @@ async fn create(
             .await?,
         )?
         .ok_or(ApiError::Internal("task id"))?;
-        record(c, audit(&p, "task.created", created.as_uuid(), project, now)).await?;
+        record(
+            c,
+            audit(&p, "task.created", created.as_uuid(), project, now),
+        )
+        .await?;
         Ok::<_, ApiError>(created)
     })
     .await?;
@@ -274,7 +278,9 @@ async fn update(
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let seen = owned_task(c, project, milestone, task).await?.assignee_user_id;
+        let seen = owned_task(c, project, milestone, task)
+            .await?
+            .assignee_user_id;
         let new_assignee = body.assignee_user_id.flatten();
         if new_assignee.map(UserId) != seen {
             check_new_assignee(c, new_assignee, now).await?;

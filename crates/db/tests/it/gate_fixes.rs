@@ -14,19 +14,34 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
     let admin_role = s
-        .role(Side::Studio, "Admin", Some(ProjectScope::All), &studio_offerable_caps())
+        .role(
+            Side::Studio,
+            "Admin",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
         .await
         .unwrap();
     let lead = s
-        .role(Side::Client, "Client lead", None, &[Cap::ProjectView, Cap::PlanConfirm, Cap::ClientInvite])
+        .role(
+            Side::Client,
+            "Client lead",
+            None,
+            &[Cap::ProjectView, Cap::PlanConfirm, Cap::ClientInvite],
+        )
         .await
         .unwrap();
-    let reviewer = s.role(Side::Client, "Client reviewer", None, &[Cap::ProjectView]).await.unwrap();
+    let reviewer = s
+        .role(Side::Client, "Client reviewer", None, &[Cap::ProjectView])
+        .await
+        .unwrap();
     let admin = s.staff("Asha", "asha@xperie.nz", admin_role).await.unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let project = s.project(company, "P1", "Launch").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
-    s.member(project, riya, Some(lead), MemberStatus::Active).await.unwrap();
+    s.member(project, riya, Some(lead), MemberStatus::Active)
+        .await
+        .unwrap();
     let nia = s
         .user(NewUser {
             side: Side::Client,
@@ -39,7 +54,9 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
         .await
         .unwrap();
     s.link_client(nia, company).await.unwrap();
-    s.member(project, nia, Some(reviewer), MemberStatus::Invited).await.unwrap();
+    s.member(project, nia, Some(reviewer), MemberStatus::Invited)
+        .await
+        .unwrap();
     s.invitation(NewInvitation {
         side: Side::Client,
         identifier: "nia@kestrel.com",
@@ -109,7 +126,14 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
     // Outside the change window a client context learns nothing about assignments and
     // releases nobody.
     let m = s
-        .milestone(project, 0, "Review", domain::planning::MilestoneKind::Review, chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap())
+        .milestone(
+            project,
+            0,
+            "Review",
+            domain::planning::MilestoneKind::Review,
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+        )
         .await
         .unwrap();
     let arun = s.staff("Arun", "arun@xperie.nz", admin_role).await.unwrap();
@@ -131,7 +155,10 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
     .await
     .unwrap();
     // With the assignment gone, Arun would be released, but not by a client outside the window.
-    sqlx::query("delete from app.milestone_assignees").execute(&db.admin).await.unwrap();
+    sqlx::query("delete from app.milestone_assignees")
+        .execute(&db.admin)
+        .await
+        .unwrap();
     let released: Vec<Uuid> = with_user(&db.app, riya, async |c| {
         let released: Vec<Uuid> = sqlx::query_scalar("select app.release_unassigned($1, $2)")
             .bind(project.as_uuid())
@@ -143,10 +170,11 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
     .await
     .unwrap();
     assert!(people.is_empty() && released.is_empty());
-    let status: String = sqlx::query_scalar("select status from app.project_members where user_id = $1")
-        .bind(arun.as_uuid())
-        .fetch_one(&db.admin)
-        .await
-        .unwrap();
+    let status: String =
+        sqlx::query_scalar("select status from app.project_members where user_id = $1")
+            .bind(arun.as_uuid())
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
     assert_eq!(status, "active");
 }

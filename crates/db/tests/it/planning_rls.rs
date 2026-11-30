@@ -56,11 +56,22 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap();
     let client_role = s
-        .role(Side::Client, "Client lead", None, &[Cap::ProjectView, Cap::PlanConfirm])
+        .role(
+            Side::Client,
+            "Client lead",
+            None,
+            &[Cap::ProjectView, Cap::PlanConfirm],
+        )
         .await
         .unwrap();
-    let lead = s.staff("Lena Lead", "lena@xperie.nz", lead_role).await.unwrap();
-    let artist = s.staff("Arjun", "arjun@xperie.nz", artist_role).await.unwrap();
+    let lead = s
+        .staff("Lena Lead", "lena@xperie.nz", lead_role)
+        .await
+        .unwrap();
+    let artist = s
+        .staff("Arjun", "arjun@xperie.nz", artist_role)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let other_company = s.client_company("Falcon").await.unwrap();
@@ -78,12 +89,26 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap();
     let review = s
-        .milestone(p1, 1, "Layout review", MilestoneKind::Review, d(12, 1), d(12, 5))
+        .milestone(
+            p1,
+            1,
+            "Layout review",
+            MilestoneKind::Review,
+            d(12, 1),
+            d(12, 5),
+        )
         .await
         .unwrap();
-    s.milestone(p2, 1, "Their review", MilestoneKind::Review, d(12, 1), d(12, 5))
-        .await
-        .unwrap();
+    s.milestone(
+        p2,
+        1,
+        "Their review",
+        MilestoneKind::Review,
+        d(12, 1),
+        d(12, 5),
+    )
+    .await
+    .unwrap();
     World {
         db,
         s,
@@ -98,7 +123,12 @@ async fn world(pool: PgPool) -> World {
     }
 }
 
-async fn insert_project(w: &World, user: UserId, studio: Uuid, code: &str) -> Result<u64, sqlx::Error> {
+async fn insert_project(
+    w: &World,
+    user: UserId,
+    studio: Uuid,
+    code: &str,
+) -> Result<u64, sqlx::Error> {
     // No RETURNING: the new row is not visible to the visibility function mid-statement.
     with_user(&w.db.app, user, async |c| {
         sqlx::query(
@@ -120,7 +150,10 @@ async fn insert_project(w: &World, user: UserId, studio: Uuid, code: &str) -> Re
 async fn lead_can_insert_a_project_without_returning(pool: PgPool) {
     let w = world(pool).await;
     let studio = w.s.id.as_uuid();
-    assert_eq!(insert_project(&w, w.lead, studio, "NEW-1").await.unwrap(), 1);
+    assert_eq!(
+        insert_project(&w, w.lead, studio, "NEW-1").await.unwrap(),
+        1
+    );
     // The same transaction cannot see it, a later one can, and the lead can then edit it.
     let (seen, updated): (i64, u64) = with_user(&w.db.app, w.lead, async |c| {
         let seen = sqlx::query_scalar("select count(*) from app.projects where code = 'NEW-1'")
@@ -192,7 +225,9 @@ async fn milestone_constraints_hold(pool: PgPool) {
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"));
     // one delivery per project
     insert(6, "delivery", d(12, 1), d(12, 20)).await.unwrap();
-    let err = insert(7, "delivery", d(12, 1), d(12, 21)).await.unwrap_err();
+    let err = insert(7, "delivery", d(12, 1), d(12, 21))
+        .await
+        .unwrap_err();
     assert_eq!(sqlstate(&err).as_deref(), Some("23505"));
     // an agreed date is never earlier than the planned end, and never on an internal milestone
     let err = sqlx::query("update app.milestones set planned_end = '2026-12-10' where id = $1")
@@ -201,14 +236,28 @@ async fn milestone_constraints_hold(pool: PgPool) {
         .await;
     err.unwrap();
     let err = w.s.agree(w.review, d(12, 9)).await.unwrap_err();
-    assert_eq!(sqlstate(&err).as_deref(), Some("23514"), "agreed before planned_end");
-    let internal = w
-        .s
-        .milestone(w.p1, 9, "Internal", MilestoneKind::Internal, d(12, 1), d(12, 2))
+    assert_eq!(
+        sqlstate(&err).as_deref(),
+        Some("23514"),
+        "agreed before planned_end"
+    );
+    let internal =
+        w.s.milestone(
+            w.p1,
+            9,
+            "Internal",
+            MilestoneKind::Internal,
+            d(12, 1),
+            d(12, 2),
+        )
         .await
         .unwrap();
     let err = w.s.agree(internal, d(12, 3)).await.unwrap_err();
-    assert_eq!(sqlstate(&err).as_deref(), Some("23514"), "agreed on internal");
+    assert_eq!(
+        sqlstate(&err).as_deref(),
+        Some("23514"),
+        "agreed on internal"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -252,7 +301,12 @@ async fn studio_only_tables_are_invisible_to_clients(pool: PgPool) {
     for (sql, binds) in [
         (
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) values ($1, $2, $3, $4)",
-            vec![w.review.as_uuid(), w.artist.as_uuid(), studio, w.p1.as_uuid()],
+            vec![
+                w.review.as_uuid(),
+                w.artist.as_uuid(),
+                studio,
+                w.p1.as_uuid(),
+            ],
         ),
         (
             "insert into app.client_delay_flags (studio_id, project_id, expected_on, arrived_on, source, created_at) \
@@ -284,7 +338,13 @@ async fn studio_only_tables_are_invisible_to_clients(pool: PgPool) {
         .await
         .unwrap()
     };
-    for table in ["tasks", "milestone_assignees", "client_delay_flags", "holidays", "working_calendar"] {
+    for table in [
+        "tasks",
+        "milestone_assignees",
+        "client_delay_flags",
+        "holidays",
+        "working_calendar",
+    ] {
         assert_eq!(count(w.riya, table).await, 0, "client sees {table}");
         assert!(count(w.lead, table).await > 0, "lead sees no {table}");
     }
@@ -314,27 +374,27 @@ async fn artist_sees_only_assigned_project_rows(pool: PgPool) {
     w.s.task(w.review, 1, "Block out", d(12, 1), d(12, 3), Some(w.artist))
         .await
         .unwrap();
-    let second = sqlx::query_scalar::<_, Uuid>(
-        "select id from app.milestones where project_id = $1",
-    )
-    .bind(w.p2.as_uuid())
-    .fetch_one(&w.db.admin)
-    .await
-    .unwrap();
+    let second =
+        sqlx::query_scalar::<_, Uuid>("select id from app.milestones where project_id = $1")
+            .bind(w.p2.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
     w.s.task(MilestoneId(second), 1, "Hidden", d(12, 1), d(12, 3), None)
         .await
         .unwrap();
-    let (milestones, tasks): (Vec<String>, Vec<String>) = with_user(&w.db.app, w.artist, async |c| {
-        let m = sqlx::query_scalar("select name from app.milestones order by name")
-            .fetch_all(&mut *c)
-            .await?;
-        let t = sqlx::query_scalar("select name from app.tasks order by name")
-            .fetch_all(&mut *c)
-            .await?;
-        Ok::<_, sqlx::Error>((m, t))
-    })
-    .await
-    .unwrap();
+    let (milestones, tasks): (Vec<String>, Vec<String>) =
+        with_user(&w.db.app, w.artist, async |c| {
+            let m = sqlx::query_scalar("select name from app.milestones order by name")
+                .fetch_all(&mut *c)
+                .await?;
+            let t = sqlx::query_scalar("select name from app.tasks order by name")
+                .fetch_all(&mut *c)
+                .await?;
+            Ok::<_, sqlx::Error>((m, t))
+        })
+        .await
+        .unwrap();
     assert_eq!(milestones, vec!["Layout review".to_string()]);
     assert_eq!(tasks, vec!["Block out".to_string()]);
 }

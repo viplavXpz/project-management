@@ -19,8 +19,8 @@ use axum::{
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::planning::MilestoneKind;
 use domain::ids::{MilestoneId, ProjectId, SlotId};
+use domain::planning::MilestoneKind;
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -193,7 +193,11 @@ async fn rename(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         writable_milestone(c, &p, project, milestone).await?;
-        if !db::slots::list(c, milestone).await?.iter().any(|s| s.id == slot) {
+        if !db::slots::list(c, milestone)
+            .await?
+            .iter()
+            .any(|s| s.id == slot)
+        {
             return Err(ApiError::NotFound);
         }
         outcome_of(db::slots::rename(c, project, slot, name, p.user_id, now).await?)
@@ -222,7 +226,11 @@ async fn remove(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         writable_milestone(c, &p, project, milestone).await?;
-        if !db::slots::list(c, milestone).await?.iter().any(|s| s.id == slot) {
+        if !db::slots::list(c, milestone)
+            .await?
+            .iter()
+            .any(|s| s.id == slot)
+        {
             return Err(ApiError::NotFound);
         }
         outcome_of(db::slots::delete(c, project, slot, p.user_id, now).await?)

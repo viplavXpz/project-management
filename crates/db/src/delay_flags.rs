@@ -56,10 +56,11 @@ pub async fn create(
         note,
         by,
     } = *flag;
-    let visible: bool = sqlx::query_scalar("select exists (select 1 from app.projects where id = $1)")
-        .bind(project.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
+    let visible: bool =
+        sqlx::query_scalar("select exists (select 1 from app.projects where id = $1)")
+            .bind(project.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
     if !visible {
         return Ok(FlagOutcome::NotFound);
     }
@@ -138,17 +139,19 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(
-            |(id, milestone, name, expected_on, arrived_on, note, source, by, created_at)| DelayFlagRow {
-                id: DelayFlagId(id),
-                milestone_id: milestone.map(MilestoneId),
-                milestone_name: name,
-                expected_on,
-                arrived_on,
-                days_late: (arrived_on - expected_on).num_days(),
-                note,
-                source,
-                flagged_by: by.map(UserId),
-                created_at,
+            |(id, milestone, name, expected_on, arrived_on, note, source, by, created_at)| {
+                DelayFlagRow {
+                    id: DelayFlagId(id),
+                    milestone_id: milestone.map(MilestoneId),
+                    milestone_name: name,
+                    expected_on,
+                    arrived_on,
+                    days_late: (arrived_on - expected_on).num_days(),
+                    note,
+                    source,
+                    flagged_by: by.map(UserId),
+                    created_at,
+                }
             },
         )
         .collect())

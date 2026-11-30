@@ -143,8 +143,7 @@ pub fn client_health(f: &ProjectFacts, today: NaiveDate) -> Health {
 pub fn stage(f: &ProjectFacts) -> Stage {
     // Delivered needs a plan the client confirmed at least once (review B2-7).
     let delivered = f.ever_confirmed
-        && f
-            .milestones
+        && f.milestones
             .iter()
             .any(|m| m.kind == MilestoneKind::Delivery && m.status == WorkStatus::Done);
     if delivered {
@@ -320,7 +319,11 @@ pub fn client_dates_in_order(ms: &[MilestoneFacts]) -> bool {
 }
 
 /// Whether `date` is a working day under the studio calendar.
-pub fn is_working_day(date: NaiveDate, working_weekdays: &[Weekday], holidays: &[NaiveDate]) -> bool {
+pub fn is_working_day(
+    date: NaiveDate,
+    working_weekdays: &[Weekday],
+    holidays: &[NaiveDate],
+) -> bool {
     use chrono::Datelike;
     working_weekdays.contains(&date.weekday()) && !holidays.contains(&date)
 }
@@ -369,18 +372,33 @@ mod tests {
 
     #[test]
     fn late_flips_at_ist_midnight() {
-        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 15), Some(d(2026, 12, 15)))];
+        let m = [ms(
+            1,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 15),
+            Some(d(2026, 12, 15)),
+        )];
         let f = facts(PlanStatus::Confirmed, &m);
         // 23:59:59 IST on the 15th is 18:29:59 UTC.
-        let last_second = Utc.with_ymd_and_hms(2026, 12, 15, 18, 29, 59).single().expect("valid");
-        let first_second_next_day = Utc.with_ymd_and_hms(2026, 12, 15, 18, 30, 0).single().expect("valid");
+        let last_second = Utc
+            .with_ymd_and_hms(2026, 12, 15, 18, 29, 59)
+            .single()
+            .expect("valid");
+        let first_second_next_day = Utc
+            .with_ymd_and_hms(2026, 12, 15, 18, 30, 0)
+            .single()
+            .expect("valid");
         assert_eq!(health(&f, today_ist(last_second)), Health::OnTrack);
         assert_eq!(health(&f, today_ist(first_second_next_day)), Health::Late);
         // The same instants seen from other zones' wall clocks give the same answer.
         for hours in [-8, 0, 1, 9, 14] {
             let zone = FixedOffset::east_opt(hours * 3600).expect("valid offset");
             let a = last_second.with_timezone(&zone).with_timezone(&Utc);
-            let b = first_second_next_day.with_timezone(&zone).with_timezone(&Utc);
+            let b = first_second_next_day
+                .with_timezone(&zone)
+                .with_timezone(&Utc);
             assert_eq!(health(&f, today_ist(a)), Health::OnTrack);
             assert_eq!(health(&f, today_ist(b)), Health::Late);
         }
@@ -389,15 +407,39 @@ mod tests {
     #[test]
     fn internal_overrun_is_at_risk_not_late() {
         let m = [
-            ms(1, Internal, InProgress, d(2026, 12, 1), d(2026, 12, 5), None),
-            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 20), Some(d(2026, 12, 20))),
+            ms(
+                1,
+                Internal,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                None,
+            ),
+            ms(
+                2,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 20),
+                Some(d(2026, 12, 20)),
+            ),
         ];
-        assert_eq!(health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 8)), Health::AtRisk);
+        assert_eq!(
+            health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 8)),
+            Health::AtRisk
+        );
     }
 
     #[test]
     fn pending_date_change_is_at_risk() {
-        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+        let m = [ms(
+            1,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 20),
+            Some(d(2026, 12, 20)),
+        )];
         let mut f = facts(PlanStatus::Confirmed, &m);
         assert_eq!(health(&f, d(2026, 12, 2)), Health::OnTrack);
         f.pending_date_change = true;
@@ -407,19 +449,50 @@ mod tests {
     #[test]
     fn done_milestones_never_make_a_project_late() {
         let m = [
-            ms(1, Review, Done, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5))),
+            ms(
+                1,
+                Review,
+                Done,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                Some(d(2026, 12, 5)),
+            ),
             ms(2, Internal, Done, d(2026, 12, 1), d(2026, 12, 3), None),
-            ms(3, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 30), Some(d(2026, 12, 30))),
+            ms(
+                3,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 30),
+                Some(d(2026, 12, 30)),
+            ),
         ];
-        assert_eq!(health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 20)), Health::OnTrack);
+        assert_eq!(
+            health(&facts(PlanStatus::Confirmed, &m), d(2026, 12, 20)),
+            Health::OnTrack
+        );
     }
 
     #[test]
     fn a_delivered_project_is_never_late_or_at_risk() {
         // QA B-13: once the final delivery is done, leftover open milestones do not keep it "Late".
         let m = [
-            ms(1, Review, InProgress, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5))),
-            ms(2, Delivery, Done, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 10))),
+            ms(
+                1,
+                Review,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                Some(d(2026, 12, 5)),
+            ),
+            ms(
+                2,
+                Delivery,
+                Done,
+                d(2026, 12, 6),
+                d(2026, 12, 10),
+                Some(d(2026, 12, 10)),
+            ),
         ];
         let mut f = facts(PlanStatus::Confirmed, &m);
         f.pending_date_change = true;
@@ -428,7 +501,14 @@ mod tests {
 
     #[test]
     fn unconfirmed_client_facing_milestones_are_due_on_their_planned_end() {
-        let m = [ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None)];
+        let m = [ms(
+            1,
+            Review,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 5),
+            None,
+        )];
         let mut f = facts(PlanStatus::Draft, &m);
         f.ever_sent = true;
         assert_eq!(health(&f, d(2026, 12, 6)), Health::Late);
@@ -441,7 +521,14 @@ mod tests {
         // Review P-3: nothing was promised yet; an overrun is the studio's own signal (At risk).
         let m = [
             ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None),
-            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 8), None),
+            ms(
+                2,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 8),
+                None,
+            ),
         ];
         let f = facts(PlanStatus::Draft, &m);
         assert_eq!(health(&f, d(2026, 12, 20)), Health::AtRisk);
@@ -452,13 +539,42 @@ mod tests {
     fn client_health_uses_client_facing_dates_only() {
         // Review P-3: an internal overrun is a studio-only signal.
         let m = [
-            ms(1, Internal, InProgress, d(2026, 12, 1), d(2026, 12, 5), None),
-            ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 12))),
-            ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 20), Some(d(2026, 12, 20))),
+            ms(
+                1,
+                Internal,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                None,
+            ),
+            ms(
+                2,
+                Review,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 10),
+                Some(d(2026, 12, 12)),
+            ),
+            ms(
+                3,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 11),
+                d(2026, 12, 20),
+                Some(d(2026, 12, 20)),
+            ),
         ];
         let mut f = facts(PlanStatus::Confirmed, &m);
-        assert_eq!(health(&f, d(2026, 12, 8)), Health::AtRisk, "studio sees the internal overrun");
-        assert_eq!(client_health(&f, d(2026, 12, 8)), Health::OnTrack, "the client does not");
+        assert_eq!(
+            health(&f, d(2026, 12, 8)),
+            Health::AtRisk,
+            "studio sees the internal overrun"
+        );
+        assert_eq!(
+            client_health(&f, d(2026, 12, 8)),
+            Health::OnTrack,
+            "the client does not"
+        );
         // A planned end past but before the agreed date is not the client's concern either.
         assert_eq!(client_health(&f, d(2026, 12, 11)), Health::OnTrack);
         assert_eq!(client_health(&f, d(2026, 12, 13)), Health::Late);
@@ -471,7 +587,14 @@ mod tests {
         // A review added after confirmation is not shown to the client until the plan is sent.
         let m = [
             ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 3), None),
-            ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 20), Some(d(2026, 12, 20))),
+            ms(
+                2,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 20),
+                Some(d(2026, 12, 20)),
+            ),
         ];
         let mut f = facts(PlanStatus::Draft, &m);
         f.ever_sent = true;
@@ -483,13 +606,30 @@ mod tests {
     #[test]
     fn a_reopened_plan_stays_in_production_with_a_plan_update() {
         // Review P-2: re-opening a confirmed plan does not throw the project back to Setting up.
-        let m = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+        let m = [ms(
+            1,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 20),
+            Some(d(2026, 12, 20)),
+        )];
         let mut f = facts(PlanStatus::Draft, &m);
         f.ever_sent = true;
         f.ever_confirmed = true;
-        assert_eq!((stage(&f), turn(&f), plan_update(&f)), (Stage::InProduction, Turn::Studio, Some(PlanUpdate::NotSent)));
+        assert_eq!(
+            (stage(&f), turn(&f), plan_update(&f)),
+            (Stage::InProduction, Turn::Studio, Some(PlanUpdate::NotSent))
+        );
         f.plan = PlanStatus::Sent;
-        assert_eq!((stage(&f), turn(&f), plan_update(&f)), (Stage::InProduction, Turn::Client, Some(PlanUpdate::WaitingForClient)));
+        assert_eq!(
+            (stage(&f), turn(&f), plan_update(&f)),
+            (
+                Stage::InProduction,
+                Turn::Client,
+                Some(PlanUpdate::WaitingForClient)
+            )
+        );
         f.plan = PlanStatus::Confirmed;
         assert_eq!(plan_update(&f), None);
         // Never confirmed: still setting up, and no "update".
@@ -512,8 +652,22 @@ mod tests {
 
     #[test]
     fn stage_and_turn_table() {
-        let open = [ms(1, Delivery, NotStarted, d(2026, 12, 1), d(2026, 12, 20), None)];
-        let done = [ms(1, Delivery, Done, d(2026, 12, 1), d(2026, 12, 20), Some(d(2026, 12, 20)))];
+        let open = [ms(
+            1,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 20),
+            None,
+        )];
+        let done = [ms(
+            1,
+            Delivery,
+            Done,
+            d(2026, 12, 1),
+            d(2026, 12, 20),
+            Some(d(2026, 12, 20)),
+        )];
 
         let mut f = facts(PlanStatus::Draft, &open);
         assert_eq!((stage(&f), turn(&f)), (Stage::SettingUp, Turn::Studio));
@@ -531,7 +685,10 @@ mod tests {
         g.awaiting_client_review = true;
         assert_eq!(stage(&g), Stage::Delivered);
         assert_eq!(delivery_date(&g), Some(d(2026, 12, 20)));
-        assert_eq!(delivery_date(&facts(PlanStatus::Draft, &open)), Some(d(2026, 12, 20)));
+        assert_eq!(
+            delivery_date(&facts(PlanStatus::Draft, &open)),
+            Some(d(2026, 12, 20))
+        );
     }
 
     fn base(kind: MilestoneKind, agreed: Option<NaiveDate>) -> MilestoneFacts {
@@ -558,23 +715,38 @@ mod tests {
         let mut moved = review;
         moved.planned_end = d(2026, 12, 11);
         assert_eq!(milestone_edit_effect(Draft, &review, &moved), Free);
-        assert_eq!(milestone_edit_effect(Sent, &review, &moved), WithdrawsSentPlan);
+        assert_eq!(
+            milestone_edit_effect(Sent, &review, &moved),
+            WithdrawsSentPlan
+        );
         let mut earlier_start = review;
         earlier_start.planned_start = d(2026, 11, 28);
-        assert_eq!(milestone_edit_effect(Sent, &review, &earlier_start), WithdrawsSentPlan);
+        assert_eq!(
+            milestone_edit_effect(Sent, &review, &earlier_start),
+            WithdrawsSentPlan
+        );
         let mut reordered = review;
         reordered.position = 1;
-        assert_eq!(milestone_edit_effect(Sent, &review, &reordered), WithdrawsSentPlan);
+        assert_eq!(
+            milestone_edit_effect(Sent, &review, &reordered),
+            WithdrawsSentPlan
+        );
 
         // Agreed dates are locked in both directions.
         for target in [d(2026, 12, 5), d(2026, 12, 20)] {
             let mut after = locked;
             after.agreed_date = Some(target);
-            assert_eq!(milestone_edit_effect(Confirmed, &locked, &after), Refused("date_locked"));
+            assert_eq!(
+                milestone_edit_effect(Confirmed, &locked, &after),
+                Refused("date_locked")
+            );
         }
         let mut cleared = locked;
         cleared.agreed_date = None;
-        assert_eq!(milestone_edit_effect(Confirmed, &locked, &cleared), Refused("date_locked"));
+        assert_eq!(
+            milestone_edit_effect(Confirmed, &locked, &cleared),
+            Refused("date_locked")
+        );
 
         // Finishing earlier is free; one day past the agreed date is not.
         let mut earlier = locked;
@@ -585,29 +757,50 @@ mod tests {
         assert_eq!(milestone_edit_effect(Confirmed, &locked, &to_agreed), Free);
         let mut beyond = locked;
         beyond.planned_end = d(2026, 12, 13);
-        assert_eq!(milestone_edit_effect(Confirmed, &locked, &beyond), Refused("beyond_agreed_date"));
+        assert_eq!(
+            milestone_edit_effect(Confirmed, &locked, &beyond),
+            Refused("beyond_agreed_date")
+        );
 
         // Dates must be ordered.
         let mut backwards = review;
         backwards.planned_start = d(2026, 12, 11);
-        assert_eq!(milestone_edit_effect(Draft, &review, &backwards), Refused("bad_dates"));
+        assert_eq!(
+            milestone_edit_effect(Draft, &review, &backwards),
+            Refused("bad_dates")
+        );
 
         // Kind changes are structural; Delivery cannot be added or taken away by an edit.
         let mut to_internal = review;
         to_internal.kind = Internal;
-        assert_eq!(milestone_edit_effect(Confirmed, &review, &to_internal), ReopensPlan);
-        assert_eq!(milestone_edit_effect(Sent, &review, &to_internal), WithdrawsSentPlan);
+        assert_eq!(
+            milestone_edit_effect(Confirmed, &review, &to_internal),
+            ReopensPlan
+        );
+        assert_eq!(
+            milestone_edit_effect(Sent, &review, &to_internal),
+            WithdrawsSentPlan
+        );
         assert_eq!(milestone_edit_effect(Draft, &review, &to_internal), Free);
         let mut to_review = internal;
         to_review.kind = Review;
-        assert_eq!(milestone_edit_effect(Confirmed, &internal, &to_review), ReopensPlan);
+        assert_eq!(
+            milestone_edit_effect(Confirmed, &internal, &to_review),
+            ReopensPlan
+        );
         let delivery = base(Delivery, None);
         let mut not_delivery = delivery;
         not_delivery.kind = Review;
-        assert_eq!(milestone_edit_effect(Draft, &delivery, &not_delivery), Refused("delivery_required"));
+        assert_eq!(
+            milestone_edit_effect(Draft, &delivery, &not_delivery),
+            Refused("delivery_required")
+        );
         let mut new_delivery = review;
         new_delivery.kind = Delivery;
-        assert_eq!(milestone_edit_effect(Draft, &review, &new_delivery), Refused("delivery_required"));
+        assert_eq!(
+            milestone_edit_effect(Draft, &review, &new_delivery),
+            Refused("delivery_required")
+        );
 
         // Adding or removing milestones.
         assert_eq!(structure_edit_effect(Confirmed, Internal), Free);
@@ -624,7 +817,10 @@ mod tests {
         let mut set = review;
         set.agreed_date = Some(d(2026, 12, 12));
         for plan in [PlanStatus::Draft, PlanStatus::Sent, PlanStatus::Confirmed] {
-            assert_eq!(milestone_edit_effect(plan, &review, &set), EditEffect::Refused("date_locked"));
+            assert_eq!(
+                milestone_edit_effect(plan, &review, &set),
+                EditEffect::Refused("date_locked")
+            );
         }
     }
 
@@ -635,24 +831,67 @@ mod tests {
         let mut to_internal = locked;
         to_internal.kind = Internal;
         for plan in [PlanStatus::Draft, PlanStatus::Sent, PlanStatus::Confirmed] {
-            assert_eq!(milestone_edit_effect(plan, &locked, &to_internal), EditEffect::Refused("date_locked"));
+            assert_eq!(
+                milestone_edit_effect(plan, &locked, &to_internal),
+                EditEffect::Refused("date_locked")
+            );
         }
     }
 
     #[test]
     fn a_new_due_date_must_keep_client_facing_order() {
         // Review P-5 / B2-4: ordered on the due date (the agreed date when there is one).
-        let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 6)));
-        let internal = ms(2, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
-        let r2 = ms(3, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), Some(d(2026, 12, 10)));
-        let del = ms(4, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), Some(d(2026, 12, 15)));
+        let r1 = ms(
+            1,
+            Review,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 5),
+            Some(d(2026, 12, 6)),
+        );
+        let internal = ms(
+            2,
+            Internal,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 30),
+            None,
+        );
+        let r2 = ms(
+            3,
+            Review,
+            NotStarted,
+            d(2026, 12, 6),
+            d(2026, 12, 10),
+            Some(d(2026, 12, 10)),
+        );
+        let del = ms(
+            4,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 11),
+            d(2026, 12, 15),
+            Some(d(2026, 12, 15)),
+        );
         let all = [r1, internal, r2, del];
         assert!(due_fits_client_order(&all, 3, d(2026, 12, 12)));
-        assert!(due_fits_client_order(&all, 3, d(2026, 12, 15)), "the same day as the next is fine");
-        assert!(!due_fits_client_order(&all, 3, d(2026, 12, 16)), "after the final delivery");
+        assert!(
+            due_fits_client_order(&all, 3, d(2026, 12, 15)),
+            "the same day as the next is fine"
+        );
+        assert!(
+            !due_fits_client_order(&all, 3, d(2026, 12, 16)),
+            "after the final delivery"
+        );
         assert!(due_fits_client_order(&all, 3, d(2026, 12, 6)));
-        assert!(!due_fits_client_order(&all, 3, d(2026, 12, 5)), "before the agreed date of the review before it");
-        assert!(due_fits_client_order(&all, 4, d(2027, 1, 30)), "nothing after the delivery");
+        assert!(
+            !due_fits_client_order(&all, 3, d(2026, 12, 5)),
+            "before the agreed date of the review before it"
+        );
+        assert!(
+            due_fits_client_order(&all, 4, d(2027, 1, 30)),
+            "nothing after the delivery"
+        );
         // The internal milestone between the reviews (due Dec 30) is not a neighbour.
         assert!(due_fits_client_order(&all, 3, d(2026, 12, 7)));
     }
@@ -660,7 +899,14 @@ mod tests {
     #[test]
     fn placeholder_dates_never_make_the_studio_health_worse() {
         // Review P3-8: a template's dates are not a plan yet.
-        let mut internal = ms(0, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 3), None);
+        let mut internal = ms(
+            0,
+            Internal,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 3),
+            None,
+        );
         let mut review = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 4), None);
         internal.dates_placeholder = true;
         review.dates_placeholder = true;
@@ -671,7 +917,13 @@ mod tests {
         // Once someone sets the dates they count.
         let (mut internal_set, mut review_set) = (internal, review);
         internal_set.dates_placeholder = false;
-        assert_eq!(health(&facts(PlanStatus::Draft, &[internal_set, review]), d(2026, 12, 10)), Health::AtRisk);
+        assert_eq!(
+            health(
+                &facts(PlanStatus::Draft, &[internal_set, review]),
+                d(2026, 12, 10)
+            ),
+            Health::AtRisk
+        );
         review_set.dates_placeholder = false;
         let set = [internal, review_set];
         let mut f = facts(PlanStatus::Draft, &set);
@@ -682,9 +934,30 @@ mod tests {
     #[test]
     fn client_dates_in_order_follows_positions_and_ignores_internal_ones() {
         // Review P3-5: what a reorder of a confirmed plan must keep.
-        let r1 = ms(0, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 5)));
-        let internal = ms(1, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
-        let del = ms(2, Delivery, NotStarted, d(2026, 12, 6), d(2026, 12, 15), Some(d(2026, 12, 15)));
+        let r1 = ms(
+            0,
+            Review,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 5),
+            Some(d(2026, 12, 5)),
+        );
+        let internal = ms(
+            1,
+            Internal,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 30),
+            None,
+        );
+        let del = ms(
+            2,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 6),
+            d(2026, 12, 15),
+            Some(d(2026, 12, 15)),
+        );
         assert!(client_dates_in_order(&[r1, internal, del]));
         let (mut r1_last, mut del_first) = (r1, del);
         r1_last.position = 2;
@@ -697,7 +970,11 @@ mod tests {
 
     #[test]
     fn change_kinds_round_trip() {
-        for k in [ChangeKind::Move, ChangeKind::Remove, ChangeKind::MakeInternal] {
+        for k in [
+            ChangeKind::Move,
+            ChangeKind::Remove,
+            ChangeKind::MakeInternal,
+        ] {
             assert_eq!(ChangeKind::parse(k.as_str()), Some(k));
         }
     }
@@ -706,7 +983,14 @@ mod tests {
     fn plan_ready_rules() {
         let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), None);
         let r2 = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), None);
-        let del = ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), None);
+        let del = ms(
+            3,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 11),
+            d(2026, 12, 15),
+            None,
+        );
         assert_eq!(check_plan_ready(&[]), Err("empty_plan"));
         assert_eq!(check_plan_ready(&[r1, r2]), Err("delivery_required"));
         let mut del2 = del;
@@ -716,8 +1000,18 @@ mod tests {
         // Client-facing dates must not go backwards; internal ones are free.
         let mut late_r1 = r1;
         late_r1.planned_end = d(2026, 12, 12);
-        assert_eq!(check_plan_ready(&[late_r1, r2, del]), Err("dates_out_of_order"));
-        let mut internal = ms(0, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 30), None);
+        assert_eq!(
+            check_plan_ready(&[late_r1, r2, del]),
+            Err("dates_out_of_order")
+        );
+        let mut internal = ms(
+            0,
+            Internal,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 30),
+            None,
+        );
         internal.position = 1;
         let mut r1b = r1;
         r1b.position = 2;
@@ -731,26 +1025,66 @@ mod tests {
     #[test]
     fn plan_ready_orders_by_due_date() {
         // Review P-5 / B2-4: a milestone's due date is its agreed date when it has one.
-        let r1 = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 5), Some(d(2026, 12, 12)));
+        let r1 = ms(
+            1,
+            Review,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 5),
+            Some(d(2026, 12, 12)),
+        );
         let r2 = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 10), None);
-        let del = ms(3, Delivery, NotStarted, d(2026, 12, 11), d(2026, 12, 15), None);
+        let del = ms(
+            3,
+            Delivery,
+            NotStarted,
+            d(2026, 12, 11),
+            d(2026, 12, 15),
+            None,
+        );
         assert_eq!(check_plan_ready(&[r1, r2, del]), Err("dates_out_of_order"));
         let mut r2_agreed = r2;
         r2_agreed.agreed_date = Some(d(2026, 12, 12));
         assert_eq!(check_plan_ready(&[r1, r2_agreed, del]), Ok(()));
         // An agreed date can also put a planned-end disorder right.
         let early = ms(1, Review, NotStarted, d(2026, 12, 1), d(2026, 12, 11), None);
-        let agreed_later = ms(2, Review, NotStarted, d(2026, 12, 6), d(2026, 12, 9), Some(d(2026, 12, 11)));
+        let agreed_later = ms(
+            2,
+            Review,
+            NotStarted,
+            d(2026, 12, 6),
+            d(2026, 12, 9),
+            Some(d(2026, 12, 11)),
+        );
         assert_eq!(check_plan_ready(&[early, agreed_later, del]), Ok(()));
     }
 
     #[test]
     fn task_window_rules() {
-        let m = ms(1, Internal, NotStarted, d(2026, 12, 1), d(2026, 12, 10), None);
-        assert_eq!(check_task_window(&m, d(2026, 12, 1), d(2026, 12, 10)), Ok(()));
-        assert_eq!(check_task_window(&m, d(2026, 12, 5), d(2026, 12, 4)), Err("bad_dates"));
-        assert_eq!(check_task_window(&m, d(2026, 11, 30), d(2026, 12, 4)), Err("task_outside_milestone"));
-        assert_eq!(check_task_window(&m, d(2026, 12, 5), d(2026, 12, 11)), Err("task_outside_milestone"));
+        let m = ms(
+            1,
+            Internal,
+            NotStarted,
+            d(2026, 12, 1),
+            d(2026, 12, 10),
+            None,
+        );
+        assert_eq!(
+            check_task_window(&m, d(2026, 12, 1), d(2026, 12, 10)),
+            Ok(())
+        );
+        assert_eq!(
+            check_task_window(&m, d(2026, 12, 5), d(2026, 12, 4)),
+            Err("bad_dates")
+        );
+        assert_eq!(
+            check_task_window(&m, d(2026, 11, 30), d(2026, 12, 4)),
+            Err("task_outside_milestone")
+        );
+        assert_eq!(
+            check_task_window(&m, d(2026, 12, 5), d(2026, 12, 11)),
+            Err("task_outside_milestone")
+        );
     }
 
     #[test]

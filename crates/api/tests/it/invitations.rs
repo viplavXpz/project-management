@@ -2,15 +2,14 @@
 //! revoke/resend, delivery without any token, acceptance by normal sign-in and the audit trail.
 //! Runs under a real `xp_app` login (forced RLS) with fake providers and a `FixedClock`.
 
-
 use std::time::Duration;
 
+use crate::common::*;
 use axum::{
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
 use chrono::{DateTime, Utc};
-use crate::common::*;
 use db::testing::MemberStatus;
 use db::tx::with_user;
 use domain::capability::Cap;
@@ -1019,7 +1018,12 @@ async fn duplicate_invite_does_not_reveal_existing_user_to_client_lead(pool: PgP
         .unwrap();
     // A studio user outside the Workspace domains (Workspace addresses are refused outright).
     h.studio
-        .freelancer("Fred", "fred@freelance.io", h.roles.freelancer, chrono::NaiveDate::from_ymd_opt(2027, 1, 31).unwrap())
+        .freelancer(
+            "Fred",
+            "fred@freelance.io",
+            h.roles.freelancer,
+            chrono::NaiveDate::from_ymd_opt(2027, 1, 31).unwrap(),
+        )
         .await
         .unwrap();
     let osprey = h.studio.client_company("Osprey 2").await.unwrap();
@@ -1416,7 +1420,10 @@ async fn invite_requests_throttled_per_inviter_counting_concealed_attempts(pool:
     let role = h.roles.client_reviewer;
     // (Workspace addresses are refused outright; another company's client is concealed.)
     let osprey = h.studio.client_company("Osprey 3").await.unwrap();
-    h.studio.client(osprey, "Omar", "omar@osprey.com").await.unwrap();
+    h.studio
+        .client(osprey, "Omar", "omar@osprey.com")
+        .await
+        .unwrap();
     // 30 requests, half of them concealed (an existing user of another company): all answer 201.
     for i in 0..30 {
         let email = if i % 2 == 0 {

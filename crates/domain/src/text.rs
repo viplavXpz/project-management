@@ -24,7 +24,8 @@ fn is_invisible_or_bidi(c: char) -> bool {
 /// control characters (newlines included), line or paragraph separators, or invisible and
 /// bidirectional controls.
 pub fn has_hidden_or_control(text: &str) -> bool {
-    text.chars().any(|c| c.is_control() || is_invisible_or_bidi(c))
+    text.chars()
+        .any(|c| c.is_control() || is_invisible_or_bidi(c))
 }
 
 /// Dots that mail clients and browsers may read as `.` in a link: the ideographic and
@@ -50,7 +51,11 @@ fn looks_like_url(text: &str) -> bool {
         c == '.'
             && i > 0
             && chars[i - 1].is_alphanumeric()
-            && chars[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).count() >= 2
+            && chars[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .count()
+                >= 2
     })
 }
 
@@ -75,7 +80,14 @@ mod tests {
     #[test]
     fn ordinary_names_pass_trimmed() {
         assert_eq!(clean_display_name("  Riya Shah "), Some("Riya Shah".into()));
-        for ok in ["J. Smith", "St. John", "Anne-Marie O'Neil", "李小龙", "Dr. A. B. Rao", "José"] {
+        for ok in [
+            "J. Smith",
+            "St. John",
+            "Anne-Marie O'Neil",
+            "李小龙",
+            "Dr. A. B. Rao",
+            "José",
+        ] {
             assert!(clean_display_name(ok).is_some(), "{ok}");
         }
     }
@@ -119,7 +131,10 @@ mod tests {
     #[test]
     fn empty_and_too_long_are_refused() {
         assert_eq!(clean_display_name("   "), None);
-        assert_eq!(clean_display_name(&"a".repeat(DISPLAY_NAME_MAX_CHARS + 1)), None);
+        assert_eq!(
+            clean_display_name(&"a".repeat(DISPLAY_NAME_MAX_CHARS + 1)),
+            None
+        );
         assert!(clean_display_name(&"a".repeat(DISPLAY_NAME_MAX_CHARS)).is_some());
     }
 }

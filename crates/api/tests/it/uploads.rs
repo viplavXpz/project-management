@@ -45,19 +45,38 @@ struct World {
 
 async fn world(pool: PgPool) -> World {
     let h = harness(pool).await;
-    let lena = h.studio.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
-    let omar = h.studio.staff("Omar", "omar@xperie.nz", h.roles.lead).await.unwrap();
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let omar = h
+        .studio
+        .staff("Omar", "omar@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
     let company = h.studio.client_company("Kestrel").await.unwrap();
     let p1 = h.studio.project(company, "KES-1", "Alpha").await.unwrap();
     let p2 = h.studio.project(company, "KES-2", "Beta").await.unwrap();
-    let riya = h.studio.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let riya = h
+        .studio
+        .client(company, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
     h.studio
         .member(p1, riya, Some(h.roles.client_lead), MemberStatus::Active)
         .await
         .unwrap();
     let review = h
         .studio
-        .milestone(p1, 0, "Layout review", MilestoneKind::Review, d(12, 6), d(12, 10))
+        .milestone(
+            p1,
+            0,
+            "Layout review",
+            MilestoneKind::Review,
+            d(12, 6),
+            d(12, 10),
+        )
         .await
         .unwrap();
     World {
@@ -72,14 +91,23 @@ async fn world(pool: PgPool) -> World {
     }
 }
 
-async fn call(w: &World, method: Method, uri: &str, s: &str, body: Option<Value>) -> (StatusCode, Value) {
+async fn call(
+    w: &World,
+    method: Method,
+    uri: &str,
+    s: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let res = w.h.call(method, uri, Some(s), body).await;
     (res.status(), body_json(res).await)
 }
 
 async fn raw(res: Response<Body>) -> (StatusCode, Vec<u8>) {
     let status = res.status();
-    (status, res.into_body().collect().await.unwrap().to_bytes().to_vec())
+    (
+        status,
+        res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
 }
 
 fn refused(code: &str) -> (StatusCode, Value) {
@@ -91,7 +119,14 @@ fn not_found() -> (StatusCode, Value) {
 }
 
 async fn begin(w: &World, s: &str, body: Value) -> (StatusCode, Value) {
-    call(w, Method::POST, &format!("/api/projects/{}/uploads", w.p1), s, Some(body)).await
+    call(
+        w,
+        Method::POST,
+        &format!("/api/projects/{}/uploads", w.p1),
+        s,
+        Some(body),
+    )
+    .await
 }
 
 /// Begin a review upload of `size` bytes as Lena; returns the upload id.
@@ -122,12 +157,16 @@ async fn keys(w: &World, upload: &str) -> (String, String) {
 async fn put_parts(w: &World, upload: &str, sizes: &[(u32, u64)]) {
     let (key, s3) = keys(w, upload).await;
     for &(n, size) in sizes {
-        w.h.storage().accept_part(&key, &s3, n, &vec![7u8; size as usize]);
+        w.h.storage()
+            .accept_part(&key, &s3, n, &vec![7u8; size as usize]);
     }
 }
 
 async fn count(w: &World, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(&w.h.db.admin).await.unwrap()
+    sqlx::query_scalar(sql)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap()
 }
 
 fn sha_hex() -> String {
@@ -180,13 +219,12 @@ async fn full_upload_flow_creates_file_and_job(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{done}");
     assert_eq!(done, json!({ "file_id": file, "status": "uploaded" }));
 
-    let (file_status, claimed): (String, Option<Vec<u8>>) = sqlx::query_as(
-        "select status, sha256_claimed from app.files where id = $1::uuid",
-    )
-    .bind(file)
-    .fetch_one(&w.h.db.admin)
-    .await
-    .unwrap();
+    let (file_status, claimed): (String, Option<Vec<u8>>) =
+        sqlx::query_as("select status, sha256_claimed from app.files where id = $1::uuid")
+            .bind(file)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(file_status, "uploaded");
     assert_eq!(claimed, Some(vec![0xab; 32]));
     let jobs = count(
@@ -196,7 +234,10 @@ async fn full_upload_flow_creates_file_and_job(pool: PgPool) {
     .await;
     assert_eq!(jobs, 1);
     let (key, _) = keys(&w, upload).await;
-    assert_eq!(w.h.storage().object(&key).map(|b| b.len() as u64), Some(size));
+    assert_eq!(
+        w.h.storage().object(&key).map(|b| b.len() as u64),
+        Some(size)
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -205,7 +246,14 @@ async fn size_mismatch_aborts(pool: PgPool) {
     let upload = begin_review(&w, "hero.mov", PART + 10).await;
     // Part 1 is one byte short; the total is still the declared size.
     put_parts(&w, &upload, &[(1, PART - 1), (2, 11)]).await;
-    let res = call(&w, Method::POST, &format!("/api/uploads/{upload}/complete"), &w.lena_s, Some(json!({}))).await;
+    let res = call(
+        &w,
+        Method::POST,
+        &format!("/api/uploads/{upload}/complete"),
+        &w.lena_s,
+        Some(json!({})),
+    )
+    .await;
     assert_eq!(res, refused("size_mismatch"));
 
     let (session, file): (String, String) = sqlx::query_as(
@@ -225,7 +273,14 @@ async fn size_mismatch_aborts(pool: PgPool) {
         "the multipart upload is aborted in storage"
     );
     // A later complete keeps refusing.
-    let again = call(&w, Method::POST, &format!("/api/uploads/{upload}/complete"), &w.lena_s, Some(json!({}))).await;
+    let again = call(
+        &w,
+        Method::POST,
+        &format!("/api/uploads/{upload}/complete"),
+        &w.lena_s,
+        Some(json!({})),
+    )
+    .await;
     assert_eq!(again, refused("upload_not_active"));
 }
 
@@ -234,10 +289,21 @@ async fn missing_part_is_parts_missing(pool: PgPool) {
     let w = world(pool).await;
     let upload = begin_review(&w, "hero.mp4", PART + 10).await;
     put_parts(&w, &upload, &[(1, PART)]).await;
-    let res = call(&w, Method::POST, &format!("/api/uploads/{upload}/complete"), &w.lena_s, Some(json!({}))).await;
+    let res = call(
+        &w,
+        Method::POST,
+        &format!("/api/uploads/{upload}/complete"),
+        &w.lena_s,
+        Some(json!({})),
+    )
+    .await;
     assert_eq!(res, refused("parts_missing"));
     assert_eq!(
-        count(&w, "select count(*) from app.upload_sessions where status = 'aborted'").await,
+        count(
+            &w,
+            "select count(*) from app.upload_sessions where status = 'aborted'"
+        )
+        .await,
         1
     );
     assert_eq!(count(&w, "select count(*) from app.jobs").await, 0);
@@ -258,8 +324,16 @@ async fn someone_elses_upload_is_404(pool: PgPool) {
         let cookie = Some(session.as_str());
         let requests = [
             (Method::GET, format!("/api/uploads/{id}"), None),
-            (Method::POST, format!("/api/uploads/{id}/parts"), Some(json!({ "parts": [1] }))),
-            (Method::POST, format!("/api/uploads/{id}/complete"), Some(json!({}))),
+            (
+                Method::POST,
+                format!("/api/uploads/{id}/parts"),
+                Some(json!({ "parts": [1] })),
+            ),
+            (
+                Method::POST,
+                format!("/api/uploads/{id}/complete"),
+                Some(json!({})),
+            ),
             (Method::DELETE, format!("/api/uploads/{id}"), None),
         ];
         for (method, uri, body) in requests {
@@ -269,10 +343,17 @@ async fn someone_elses_upload_is_404(pool: PgPool) {
             bodies.push(bytes);
         }
     }
-    assert!(bodies.windows(2).all(|b| b[0] == b[1]), "byte-identical 404s");
+    assert!(
+        bodies.windows(2).all(|b| b[0] == b[1]),
+        "byte-identical 404s"
+    );
     // Nothing happened to Lena's session.
     assert_eq!(
-        count(&w, "select count(*) from app.upload_sessions where status = 'active'").await,
+        count(
+            &w,
+            "select count(*) from app.upload_sessions where status = 'active'"
+        )
+        .await,
         1
     );
 }
@@ -314,15 +395,42 @@ async fn part_batch_limits(pool: PgPool) {
     let upload = begin_review(&w, "long.mov", 60 * PART).await;
     let uri = format!("/api/uploads/{upload}/parts");
     let fifty_one: Vec<u32> = (1..=51).collect();
-    for parts in [json!(fifty_one), json!([]), json!([0]), json!([61]), json!([2, 2])] {
-        let res = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({ "parts": parts }))).await;
+    for parts in [
+        json!(fifty_one),
+        json!([]),
+        json!([0]),
+        json!([61]),
+        json!([2, 2]),
+    ] {
+        let res = call(
+            &w,
+            Method::POST,
+            &uri,
+            &w.lena_s,
+            Some(json!({ "parts": parts })),
+        )
+        .await;
         assert_eq!(res, refused("bad_part_numbers"), "{parts}");
     }
     let fifty: Vec<u32> = (11..=60).collect();
-    let (status, body) = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({ "parts": fifty }))).await;
+    let (status, body) = call(
+        &w,
+        Method::POST,
+        &uri,
+        &w.lena_s,
+        Some(json!({ "parts": fifty })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["parts"].as_array().unwrap().len(), 50);
-    let res = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({ "parts": "1" }))).await;
+    let res = call(
+        &w,
+        Method::POST,
+        &uri,
+        &w.lena_s,
+        Some(json!({ "parts": "1" })),
+    )
+    .await;
     assert_eq!(res.0, StatusCode::BAD_REQUEST);
 }
 
@@ -331,7 +439,14 @@ async fn resume_lists_done_parts(pool: PgPool) {
     let w = world(pool).await;
     let upload = begin_review(&w, "hero.mp4", 2 * PART + 5).await;
     put_parts(&w, &upload, &[(1, PART), (3, 5)]).await;
-    let (status, body) = call(&w, Method::GET, &format!("/api/uploads/{upload}"), &w.lena_s, None).await;
+    let (status, body) = call(
+        &w,
+        Method::GET,
+        &format!("/api/uploads/{upload}"),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
@@ -356,9 +471,23 @@ async fn resume_lists_done_parts(pool: PgPool) {
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0]["upload_id"], json!(upload));
     assert_eq!(mine[0]["original_name"], json!("hero.mp4"));
-    let (_, other) = call(&w, Method::GET, &format!("/api/me/uploads?project={}", w.p2), &w.lena_s, None).await;
+    let (_, other) = call(
+        &w,
+        Method::GET,
+        &format!("/api/me/uploads?project={}", w.p2),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(other, json!([]));
-    let (_, same) = call(&w, Method::GET, &format!("/api/me/uploads?project={}", w.p1), &w.lena_s, None).await;
+    let (_, same) = call(
+        &w,
+        Method::GET,
+        &format!("/api/me/uploads?project={}", w.p1),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(same.as_array().unwrap().len(), 1);
     // Someone else's list does not show it.
     let (_, omar) = call(&w, Method::GET, "/api/me/uploads", &w.omar_s, None).await;
@@ -376,24 +505,50 @@ async fn complete_twice_same_answer(pool: PgPool) {
     let upload = begin_review(&w, "still.png", 2000).await;
     put_parts(&w, &upload, &[(1, 2000)]).await;
     let uri = format!("/api/uploads/{upload}/complete");
-    let first = w.h.call(Method::POST, &uri, Some(&w.lena_s), Some(json!({}))).await;
+    let first =
+        w.h.call(Method::POST, &uri, Some(&w.lena_s), Some(json!({})))
+            .await;
     let first = raw(first).await;
-    let second = w.h.call(Method::POST, &uri, Some(&w.lena_s), Some(json!({}))).await;
+    let second =
+        w.h.call(Method::POST, &uri, Some(&w.lena_s), Some(json!({})))
+            .await;
     let second = raw(second).await;
     assert_eq!(first.0, StatusCode::OK);
     assert_eq!(first, second);
-    assert_eq!(count(&w, "select count(*) from app.jobs where kind = 'process_image'").await, 1);
     assert_eq!(
-        count(&w, "select count(*) from app.audit_events where action = 'file.uploaded'").await,
+        count(
+            &w,
+            "select count(*) from app.jobs where kind = 'process_image'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &w,
+            "select count(*) from app.audit_events where action = 'file.uploaded'"
+        )
+        .await,
         1
     );
     // The browser hash was missing: verified on the server only.
     assert_eq!(
-        count(&w, "select count(*) from app.files where 'client_hash_missing' = any(flags)").await,
+        count(
+            &w,
+            "select count(*) from app.files where 'client_hash_missing' = any(flags)"
+        )
+        .await,
         1
     );
     // Aborting a completed upload is refused.
-    let res = call(&w, Method::DELETE, &format!("/api/uploads/{upload}"), &w.lena_s, None).await;
+    let res = call(
+        &w,
+        Method::DELETE,
+        &format!("/api/uploads/{upload}"),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(res, refused("upload_not_active"));
 }
 
@@ -402,9 +557,19 @@ async fn abort_cancels_and_completing_is_409(pool: PgPool) {
     let w = world(pool).await;
     let upload = begin_review(&w, "hero.mp4", 1000).await;
     let (key, s3) = keys(&w, &upload).await;
-    let res = w.h.call(Method::DELETE, &format!("/api/uploads/{upload}"), Some(&w.lena_s), None).await;
+    let res =
+        w.h.call(
+            Method::DELETE,
+            &format!("/api/uploads/{upload}"),
+            Some(&w.lena_s),
+            None,
+        )
+        .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(w.h.storage().list_parts(&key, &s3).await, Err(StorageError::NoSuchUpload));
+    assert_eq!(
+        w.h.storage().list_parts(&key, &s3).await,
+        Err(StorageError::NoSuchUpload)
+    );
     let (_, mine) = call(&w, Method::GET, "/api/me/uploads", &w.lena_s, None).await;
     assert_eq!(mine, json!([]));
 
@@ -416,8 +581,21 @@ async fn abort_cancels_and_completing_is_409(pool: PgPool) {
     .execute(&w.h.db.admin)
     .await
     .unwrap();
-    let res = call(&w, Method::DELETE, &format!("/api/uploads/{other}"), &w.lena_s, None).await;
-    assert_eq!(res, (StatusCode::CONFLICT, json!({ "error": "upload_completing" })));
+    let res = call(
+        &w,
+        Method::DELETE,
+        &format!("/api/uploads/{other}"),
+        &w.lena_s,
+        None,
+    )
+    .await;
+    assert_eq!(
+        res,
+        (
+            StatusCode::CONFLICT,
+            json!({ "error": "upload_completing" })
+        )
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -487,7 +665,12 @@ async fn begin_validates_version_and_slot(pool: PgPool) {
         ("a.mp4", 0, "empty_file"),
         ("a.mp4", 10 * 1024 * MIB + 1, "file_too_large"),
     ] {
-        let res = begin(&w, &w.lena_s, json!({ "purpose": "review", "filename": name, "size": size })).await;
+        let res = begin(
+            &w,
+            &w.lena_s,
+            json!({ "purpose": "review", "filename": name, "size": size }),
+        )
+        .await;
         assert_eq!(res, refused(code), "{name}");
     }
     assert_eq!(count(&w, "select count(*) from app.files").await, 2);
@@ -507,11 +690,19 @@ async fn archived_project_refuses_uploads(pool: PgPool) {
         (&w.lena_s, "final", "master.mov"),
         (&w.riya_s, "brief", "brief.pdf"),
     ] {
-        let res = begin(&w, s, json!({ "purpose": purpose, "filename": name, "size": 1000 })).await;
+        let res = begin(
+            &w,
+            s,
+            json!({ "purpose": purpose, "filename": name, "size": 1000 }),
+        )
+        .await;
         assert_eq!(res, refused("project_archived"), "{purpose}");
     }
     assert_eq!(count(&w, "select count(*) from app.files").await, 0);
-    assert_eq!(count(&w, "select count(*) from app.upload_sessions").await, 0);
+    assert_eq!(
+        count(&w, "select count(*) from app.upload_sessions").await,
+        0
+    );
 }
 
 /// A store that fails every call while `down` is set, and is a `MemoryStore` otherwise.
@@ -523,7 +714,9 @@ struct Switch {
 impl Switch {
     fn check(&self) -> Result<(), StorageError> {
         if self.down.load(Ordering::SeqCst) {
-            Err(StorageError::Unavailable("X-Amz-Signature=secret connection refused".into()))
+            Err(StorageError::Unavailable(
+                "X-Amz-Signature=secret connection refused".into(),
+            ))
         } else {
             Ok(())
         }
@@ -545,13 +738,20 @@ impl ObjectStore for Switch {
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {
         self.check()?;
-        self.inner.presign_part(key, upload_id, part, ttl, now).await
+        self.inner
+            .presign_part(key, upload_id, part, ttl, now)
+            .await
     }
     async fn list_parts(&self, key: &str, upload_id: &str) -> Result<Vec<PartInfo>, StorageError> {
         self.check()?;
         self.inner.list_parts(key, upload_id).await
     }
-    async fn complete_multipart(&self, key: &str, upload_id: &str, parts: &[PartInfo]) -> Result<(), StorageError> {
+    async fn complete_multipart(
+        &self,
+        key: &str,
+        upload_id: &str,
+        parts: &[PartInfo],
+    ) -> Result<(), StorageError> {
         self.check()?;
         self.inner.complete_multipart(key, upload_id, parts).await
     }
@@ -574,7 +774,12 @@ impl ObjectStore for Switch {
         self.check()?;
         self.inner.presign_get(key, ttl, now, ct, disposition).await
     }
-    async fn get_range(&self, key: &str, start: u64, end: u64) -> Result<bytes::Bytes, StorageError> {
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end: u64,
+    ) -> Result<bytes::Bytes, StorageError> {
         self.check()?;
         self.inner.get_range(key, start, end).await
     }
@@ -591,7 +796,10 @@ impl ObjectStore for Switch {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn storage_down_is_503_and_nothing_written(pool: PgPool) {
     let mut w = world(pool).await;
-    let switch = Arc::new(Switch { inner: w.h.storage.clone(), down: AtomicBool::new(true) });
+    let switch = Arc::new(Switch {
+        inner: w.h.storage.clone(),
+        down: AtomicBool::new(true),
+    });
     w.h.app = build_app(AppState {
         db: w.h.db.app.clone(),
         config: Arc::new(api::Config::test_default()),
@@ -602,12 +810,26 @@ async fn storage_down_is_503_and_nothing_written(pool: PgPool) {
         storage: switch.clone(),
     });
     let body = json!({ "purpose": "review", "filename": "hero.mp4", "size": 1000 });
-    let res = w.h.call(Method::POST, &format!("/api/projects/{}/uploads", w.p1), Some(&w.lena_s), Some(body)).await;
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/projects/{}/uploads", w.p1),
+            Some(&w.lena_s),
+            Some(body),
+        )
+        .await;
     let (status, bytes) = raw(res).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(bytes, br#"{"error":"storage_unavailable"}"#.to_vec(), "no storage detail leaks");
+    assert_eq!(
+        bytes,
+        br#"{"error":"storage_unavailable"}"#.to_vec(),
+        "no storage detail leaks"
+    );
     assert_eq!(count(&w, "select count(*) from app.files").await, 0);
-    assert_eq!(count(&w, "select count(*) from app.upload_sessions").await, 0);
+    assert_eq!(
+        count(&w, "select count(*) from app.upload_sessions").await,
+        0
+    );
 
     // Up again: begin works; down during complete is a retryable 503 with no job.
     switch.down.store(false, Ordering::SeqCst);
@@ -616,9 +838,27 @@ async fn storage_down_is_503_and_nothing_written(pool: PgPool) {
     switch.down.store(true, Ordering::SeqCst);
     let uri = format!("/api/uploads/{upload}/complete");
     let res = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({}))).await;
-    assert_eq!(res, (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "storage_unavailable" })));
-    let res = call(&w, Method::POST, &format!("/api/uploads/{upload}/parts"), &w.lena_s, Some(json!({ "parts": [1] }))).await;
-    assert_eq!(res.0, StatusCode::UNPROCESSABLE_ENTITY, "no new parts while completing: {}", res.1);
+    assert_eq!(
+        res,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "storage_unavailable" })
+        )
+    );
+    let res = call(
+        &w,
+        Method::POST,
+        &format!("/api/uploads/{upload}/parts"),
+        &w.lena_s,
+        Some(json!({ "parts": [1] })),
+    )
+    .await;
+    assert_eq!(
+        res.0,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no new parts while completing: {}",
+        res.1
+    );
     assert_eq!(count(&w, "select count(*) from app.jobs").await, 0);
     switch.down.store(false, Ordering::SeqCst);
     let (status, _) = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({}))).await;

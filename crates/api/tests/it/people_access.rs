@@ -4,9 +4,9 @@
 //! invitations, never-accepted invitees can be deleted, who can confirm, changing a client's
 //! project role, studio people on a project, and what deactivation and access end do.
 
+use crate::common::*;
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
-use crate::common::*;
 use db::testing::{MemberStatus, UserStatus};
 use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, RoleId, UserId};
 use domain::planning::MilestoneKind;
@@ -31,21 +31,44 @@ pub async fn world(pool: PgPool) -> World {
     let asha_s = h.session_for(asha).await;
     let kestrel = h.studio.client_company("Kestrel").await.unwrap();
     let osprey = h.studio.client_company("Osprey").await.unwrap();
-    let p1 = h.studio.project(kestrel, "P1", "Launch film").await.unwrap();
-    let riya = h.studio.client(kestrel, "Riya", "riya@kestrel.com").await.unwrap();
+    let p1 = h
+        .studio
+        .project(kestrel, "P1", "Launch film")
+        .await
+        .unwrap();
+    let riya = h
+        .studio
+        .client(kestrel, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
     h.studio
         .member(p1, riya, Some(h.roles.client_lead), MemberStatus::Active)
         .await
         .unwrap();
     let riya_s = h.session_for(riya).await;
-    World { h, asha, asha_s, riya, riya_s, kestrel, osprey, p1 }
+    World {
+        h,
+        asha,
+        asha_s,
+        riya,
+        riya_s,
+        kestrel,
+        osprey,
+        p1,
+    }
 }
 
 pub fn day(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap()
 }
 
-pub async fn call(h: &Harness, method: Method, uri: &str, s: &str, body: Option<Value>) -> (StatusCode, Value) {
+pub async fn call(
+    h: &Harness,
+    method: Method,
+    uri: &str,
+    s: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let res = h.call(method, uri, Some(s), body).await;
     let status = res.status();
     (status, body_json(res).await)
@@ -56,16 +79,21 @@ fn invite(name: &str, email: &str, role: RoleId) -> Value {
 }
 
 async fn scalar_i64(h: &Harness, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(&h.db.admin).await.unwrap()
+    sqlx::query_scalar(sql)
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
 }
 
 async fn member_status(h: &Harness, project: ProjectId, user: UserId) -> Option<String> {
-    sqlx::query_scalar("select status from app.project_members where project_id = $1 and user_id = $2")
-        .bind(project.as_uuid())
-        .bind(user.as_uuid())
-        .fetch_optional(&h.db.admin)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "select status from app.project_members where project_id = $1 and user_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .fetch_optional(&h.db.admin)
+    .await
+    .unwrap()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -76,12 +104,42 @@ async fn member_status(h: &Harness, project: ProjectId, user: UserId) -> Option<
 async fn studio_inviter_gets_the_real_outcome_on_project_invitations(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    h.studio.freelancer("Fred", "fred@freelance.io", h.roles.freelancer, day(2027, 1, 31)).await.unwrap();
-    h.studio.client(w.osprey, "Omar", "omar@osprey.com").await.unwrap();
-    let gone = h.studio.client(w.kestrel, "Gita", "gita@kestrel.com").await.unwrap();
-    h.studio.set_user_status(gone, UserStatus::Deactivated).await.unwrap();
-    let mia = h.studio.client(w.kestrel, "Mia", "mia@kestrel.com").await.unwrap();
-    h.studio.member(w.p1, mia, Some(h.roles.client_reviewer), MemberStatus::Active).await.unwrap();
+    h.studio
+        .freelancer(
+            "Fred",
+            "fred@freelance.io",
+            h.roles.freelancer,
+            day(2027, 1, 31),
+        )
+        .await
+        .unwrap();
+    h.studio
+        .client(w.osprey, "Omar", "omar@osprey.com")
+        .await
+        .unwrap();
+    let gone = h
+        .studio
+        .client(w.kestrel, "Gita", "gita@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .set_user_status(gone, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    let mia = h
+        .studio
+        .client(w.kestrel, "Mia", "mia@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            w.p1,
+            mia,
+            Some(h.roles.client_reviewer),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
 
     let uri = format!("/api/projects/{}/invitations", w.p1);
     for (email, code) in [
@@ -90,14 +148,45 @@ async fn studio_inviter_gets_the_real_outcome_on_project_invitations(pool: PgPoo
         ("gita@kestrel.com", "user_deactivated"),
         ("mia@kestrel.com", "already_member"),
     ] {
-        let (status, body) = call(h, Method::POST, &uri, &w.asha_s, Some(invite("X", email, h.roles.client_reviewer))).await;
-        assert_eq!((status, body), (StatusCode::CONFLICT, json!({"error": code})), "{email}");
+        let (status, body) = call(
+            h,
+            Method::POST,
+            &uri,
+            &w.asha_s,
+            Some(invite("X", email, h.roles.client_reviewer)),
+        )
+        .await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::CONFLICT, json!({"error": code})),
+            "{email}"
+        );
     }
-    let (status, _) = call(h, Method::POST, &uri, &w.asha_s, Some(invite("Neha", "neha@kestrel.com", h.roles.client_reviewer))).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.asha_s,
+        Some(invite("Neha", "neha@kestrel.com", h.roles.client_reviewer)),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     // The client lead still gets the one identical answer for all of them (R21a).
-    for email in ["fred@freelance.io", "omar@osprey.com", "gita@kestrel.com", "mia@kestrel.com", "new@kestrel.com"] {
-        let (status, body) = call(h, Method::POST, &uri, &w.riya_s, Some(invite("X", email, h.roles.client_reviewer))).await;
+    for email in [
+        "fred@freelance.io",
+        "omar@osprey.com",
+        "gita@kestrel.com",
+        "mia@kestrel.com",
+        "new@kestrel.com",
+    ] {
+        let (status, body) = call(
+            h,
+            Method::POST,
+            &uri,
+            &w.riya_s,
+            Some(invite("X", email, h.roles.client_reviewer)),
+        )
+        .await;
         assert_eq!(status, StatusCode::CREATED, "{email}");
         assert_eq!(body["status"], "invited");
     }
@@ -110,8 +199,21 @@ async fn project_invitations_refuse_workspace_addresses(pool: PgPool) {
     let uri = format!("/api/projects/{}/invitations", w.p1);
     for s in [&w.asha_s, &w.riya_s] {
         for email in ["new.hire@xperie.nz", "Someone@XPERIE.NZ"] {
-            let (status, body) = call(h, Method::POST, &uri, s, Some(invite("New", email, h.roles.client_reviewer))).await;
-            assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "workspace_address"})));
+            let (status, body) = call(
+                h,
+                Method::POST,
+                &uri,
+                s,
+                Some(invite("New", email, h.roles.client_reviewer)),
+            )
+            .await;
+            assert_eq!(
+                (status, body),
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error": "workspace_address"})
+                )
+            );
         }
     }
     assert_eq!(scalar_i64(h, "select count(*) from app.users where email::text ilike '%@xperie.nz' and display_name = 'New'").await, 0);
@@ -131,50 +233,138 @@ async fn project_invitations_refuse_workspace_addresses(pool: PgPool) {
 async fn a_client_inviter_cannot_bring_back_someone_the_studio_removed(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    let mia = h.studio.client(w.kestrel, "Mia", "mia@kestrel.com").await.unwrap();
-    h.studio.member(w.p1, mia, Some(h.roles.client_reviewer), MemberStatus::Active).await.unwrap();
-    let (status, _) = call(h, Method::DELETE, &format!("/api/projects/{}/people/{mia}", w.p1), &w.asha_s, None).await;
+    let mia = h
+        .studio
+        .client(w.kestrel, "Mia", "mia@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            w.p1,
+            mia,
+            Some(h.roles.client_reviewer),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/projects/{}/people/{mia}", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     let uri = format!("/api/projects/{}/invitations", w.p1);
-    let (removed_status, removed_body) = call(h, Method::POST, &uri, &w.riya_s, Some(invite("Mia", "mia@kestrel.com", h.roles.client_lead))).await;
-    let (new_status, new_body) = call(h, Method::POST, &uri, &w.riya_s, Some(invite("Nia", "nia@kestrel.com", h.roles.client_lead))).await;
-    assert_eq!((removed_status, removed_body), (new_status, new_body), "identical answer (R21a)");
-    assert_eq!(member_status(h, w.p1, mia).await.as_deref(), Some("removed"), "nothing written");
-    let live = format!("select count(*) from app.invitations where user_id = '{mia}' and revoked_at is null and accepted_at is null");
+    let (removed_status, removed_body) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.riya_s,
+        Some(invite("Mia", "mia@kestrel.com", h.roles.client_lead)),
+    )
+    .await;
+    let (new_status, new_body) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.riya_s,
+        Some(invite("Nia", "nia@kestrel.com", h.roles.client_lead)),
+    )
+    .await;
+    assert_eq!(
+        (removed_status, removed_body),
+        (new_status, new_body),
+        "identical answer (R21a)"
+    );
+    assert_eq!(
+        member_status(h, w.p1, mia).await.as_deref(),
+        Some("removed"),
+        "nothing written"
+    );
+    let live = format!(
+        "select count(*) from app.invitations where user_id = '{mia}' and revoked_at is null and accepted_at is null"
+    );
     assert_eq!(scalar_i64(h, &live).await, 0);
 
     // The studio can bring them back.
-    let (status, _) = call(h, Method::POST, &uri, &w.asha_s, Some(invite("Mia", "mia@kestrel.com", h.roles.client_reviewer))).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.asha_s,
+        Some(invite("Mia", "mia@kestrel.com", h.roles.client_reviewer)),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(member_status(h, w.p1, mia).await.as_deref(), Some("invited"));
+    assert_eq!(
+        member_status(h, w.p1, mia).await.as_deref(),
+        Some("invited")
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_client_people_list_does_not_tell_real_and_concealed_invitations_apart(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    h.studio.client(w.osprey, "Omar", "omar@osprey.com").await.unwrap();
+    h.studio
+        .client(w.osprey, "Omar", "omar@osprey.com")
+        .await
+        .unwrap();
     let uri = format!("/api/projects/{}/invitations", w.p1);
     let people = format!("/api/projects/{}/people", w.p1);
     let (_, before) = call(h, Method::GET, &people, &w.riya_s, None).await;
     // A real invitation and a concealed one (another company's client) look the same afterwards.
     for email in ["neha@kestrel.com", "omar@osprey.com"] {
-        let (status, _) = call(h, Method::POST, &uri, &w.riya_s, Some(invite("Someone", email, h.roles.client_reviewer))).await;
+        let (status, _) = call(
+            h,
+            Method::POST,
+            &uri,
+            &w.riya_s,
+            Some(invite("Someone", email, h.roles.client_reviewer)),
+        )
+        .await;
         assert_eq!(status, StatusCode::CREATED);
         let (_, after) = call(h, Method::GET, &people, &w.riya_s, None).await;
         assert_eq!(after, before, "{email}: the inviter's list must not change");
     }
     // The studio sees the real invitation.
     let (_, studio) = call(h, Method::GET, &people, &w.asha_s, None).await;
-    let names: Vec<&str> = studio["people"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = studio["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
     assert!(names.contains(&"Someone"), "{studio}");
     // An invitation the studio sent is shown to the client lead as invited.
-    let (status, _) = call(h, Method::POST, &uri, &w.asha_s, Some(invite("Kiran", "kiran@kestrel.com", h.roles.client_reviewer))).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.asha_s,
+        Some(invite(
+            "Kiran",
+            "kiran@kestrel.com",
+            h.roles.client_reviewer,
+        )),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     let (_, after) = call(h, Method::GET, &people, &w.riya_s, None).await;
-    let kiran = after["people"].as_array().unwrap().iter().find(|p| p["name"] == "Kiran").cloned();
-    assert_eq!(kiran.map(|k| k["status"].clone()), Some(json!("invited")), "{after}");
+    let kiran = after["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Kiran")
+        .cloned();
+    assert_eq!(
+        kiran.map(|k| k["status"].clone()),
+        Some(json!("invited")),
+        "{after}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -184,26 +374,68 @@ async fn an_admin_can_delete_a_never_accepted_invitee(pool: PgPool) {
     // A client lead invited a new studio hire's address by mistake (before Workspace addresses
     // were refused): the address is now a client invitee, blocking the staff invitation.
     let uri = format!("/api/projects/{}/invitations", w.p1);
-    let (status, _) = call(h, Method::POST, &uri, &w.riya_s, Some(invite("Hire", "hire@freelance.io", h.roles.client_reviewer))).await;
+    let (status, _) = call(
+        h,
+        Method::POST,
+        &uri,
+        &w.riya_s,
+        Some(invite("Hire", "hire@freelance.io", h.roles.client_reviewer)),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    let invitee: uuid::Uuid = sqlx::query_scalar("select id from app.users where email = 'hire@freelance.io'")
-        .fetch_one(&h.db.admin)
-        .await
-        .unwrap();
+    let invitee: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'hire@freelance.io'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
 
     // Not for a client, not for someone who got in, not for an unknown id.
     let user_uri = format!("/api/admin/users/{invitee}");
     let (status, _) = call(h, Method::DELETE, &user_uri, &w.riya_s, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = call(h, Method::DELETE, &format!("/api/admin/users/{}", w.riya), &w.asha_s, None).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "has_signed_in"})));
-    let (status, _) = call(h, Method::DELETE, &format!("/api/admin/users/{}", uuid::Uuid::now_v7()), &w.asha_s, None).await;
+    let (status, body) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/admin/users/{}", w.riya),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "has_signed_in"})
+        )
+    );
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/admin/users/{}", uuid::Uuid::now_v7()),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (status, _) = call(h, Method::DELETE, &user_uri, &w.asha_s, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.users where id = '{invitee}'")).await, 0);
-    assert_eq!(scalar_i64(h, &format!("select count(*) from app.invitations where user_id = '{invitee}'")).await, 0);
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.users where id = '{invitee}'")
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.invitations where user_id = '{invitee}'")
+        )
+        .await,
+        0
+    );
     assert_eq!(
         scalar_i64(h, &format!("select count(*) from app.audit_events where action = 'user.deleted' and target_id = '{invitee}'")).await,
         1
@@ -229,19 +461,41 @@ async fn display_names_refuse_line_breaks_bidi_controls_and_links(pool: PgPool) 
     let w = world(pool).await;
     let h = &w.h;
     let uri = format!("/api/projects/{}/invitations", w.p1);
-    for name in ["Riya\nClick here", "Riya\u{202E}moc.evil", "Visit https://evil.example", "Riya evil.com"] {
+    for name in [
+        "Riya\nClick here",
+        "Riya\u{202E}moc.evil",
+        "Visit https://evil.example",
+        "Riya evil.com",
+    ] {
         for (route, body) in [
-            (uri.as_str(), invite(name, "x@kestrel.com", h.roles.client_reviewer)),
+            (
+                uri.as_str(),
+                invite(name, "x@kestrel.com", h.roles.client_reviewer),
+            ),
             (
                 "/api/admin/invitations/studio",
                 json!({"display_name": name, "email": "x@xperie.nz", "role_id": h.roles.lead, "is_freelancer": false}),
             ),
         ] {
             let (status, out) = call(h, Method::POST, route, &w.asha_s, Some(body)).await;
-            assert_eq!((status, out), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "invalid_display_name"})), "{name:?} {route}");
+            assert_eq!(
+                (status, out),
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    json!({"error": "invalid_display_name"})
+                ),
+                "{name:?} {route}"
+            );
         }
     }
-    assert_eq!(scalar_i64(h, "select count(*) from app.users where email in ('x@kestrel.com', 'x@xperie.nz')").await, 0);
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.users where email in ('x@kestrel.com', 'x@xperie.nz')"
+        )
+        .await,
+        0
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -256,17 +510,29 @@ async fn client_contact_details_need_view_client_contacts(pool: PgPool) {
     let h = &w.h;
     let coord = h
         .studio
-        .role(Side::Studio, "Coordinator", Some(ProjectScope::All), &[Cap::ProjectView, Cap::ClientInvite])
+        .role(
+            Side::Studio,
+            "Coordinator",
+            Some(ProjectScope::All),
+            &[Cap::ProjectView, Cap::ClientInvite],
+        )
         .await
         .unwrap();
-    let cora = h.studio.staff("Cora", "cora@xperie.nz", coord).await.unwrap();
+    let cora = h
+        .studio
+        .staff("Cora", "cora@xperie.nz", coord)
+        .await
+        .unwrap();
     let cora_s = h.session_for(cora).await;
     let people = format!("/api/projects/{}/people", w.p1);
     let (status, body) = call(h, Method::GET, &people, &cora_s, None).await;
     assert_eq!(status, StatusCode::OK);
     let riya = &body["people"][0];
     assert_eq!(riya["name"], "Riya");
-    assert!(riya.get("email").is_none() && riya.get("phone").is_none(), "{body}");
+    assert!(
+        riya.get("email").is_none() && riya.get("phone").is_none(),
+        "{body}"
+    );
     let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
     assert_eq!(body["people"][0]["email"], "riya@kestrel.com");
 }
@@ -275,7 +541,14 @@ async fn client_contact_details_need_view_client_contacts(pool: PgPool) {
 // Task 17: who can confirm
 // ---------------------------------------------------------------------------------------------
 
-async fn invited_member(w: &World, name: &str, email: &str, role: RoleId, expires: chrono::DateTime<chrono::Utc>, revoked: bool) -> UserId {
+async fn invited_member(
+    w: &World,
+    name: &str,
+    email: &str,
+    role: RoleId,
+    expires: chrono::DateTime<chrono::Utc>,
+    revoked: bool,
+) -> UserId {
     let h = &w.h;
     let user = h
         .studio
@@ -290,7 +563,10 @@ async fn invited_member(w: &World, name: &str, email: &str, role: RoleId, expire
         .await
         .unwrap();
     h.studio.link_client(user, w.kestrel).await.unwrap();
-    h.studio.member(w.p1, user, Some(role), MemberStatus::Invited).await.unwrap();
+    h.studio
+        .member(w.p1, user, Some(role), MemberStatus::Invited)
+        .await
+        .unwrap();
     let inv = h
         .studio
         .invitation(db::testing::NewInvitation {
@@ -305,11 +581,13 @@ async fn invited_member(w: &World, name: &str, email: &str, role: RoleId, expire
         .await
         .unwrap();
     if revoked {
-        sqlx::query("update app.invitations set revoked_at = expires_at - interval '1 day' where id = $1")
-            .bind(inv.as_uuid())
-            .execute(&h.db.admin)
-            .await
-            .unwrap();
+        sqlx::query(
+            "update app.invitations set revoked_at = expires_at - interval '1 day' where id = $1",
+        )
+        .bind(inv.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
     }
     user
 }
@@ -326,23 +604,82 @@ async fn has_a_confirmer_counts_only_people_who_can_still_get_in(pool: PgPool) {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| (r["name"].as_str().unwrap().to_string(), r["can_confirm"].as_bool().unwrap()))
+        .map(|r| {
+            (
+                r["name"].as_str().unwrap().to_string(),
+                r["can_confirm"].as_bool().unwrap(),
+            )
+        })
         .collect();
-    assert!(roles.contains(&("Client lead".into(), true)) && roles.contains(&("Client reviewer".into(), false)), "{roles:?}");
+    assert!(
+        roles.contains(&("Client lead".into(), true))
+            && roles.contains(&("Client reviewer".into(), false)),
+        "{roles:?}"
+    );
 
     // Riya leaves; an expired and a withdrawn invitation of client leads do not count.
-    h.studio.set_member_status(w.p1, w.riya, MemberStatus::Removed).await.unwrap();
+    h.studio
+        .set_member_status(w.p1, w.riya, MemberStatus::Removed)
+        .await
+        .unwrap();
     let now = t0();
-    invited_member(&w, "Old", "old@kestrel.com", h.roles.client_lead, now - chrono::Duration::days(1), false).await;
-    invited_member(&w, "Gone", "gone@kestrel.com", h.roles.client_lead, now + chrono::Duration::days(3), true).await;
+    invited_member(
+        &w,
+        "Old",
+        "old@kestrel.com",
+        h.roles.client_lead,
+        now - chrono::Duration::days(1),
+        false,
+    )
+    .await;
+    invited_member(
+        &w,
+        "Gone",
+        "gone@kestrel.com",
+        h.roles.client_lead,
+        now + chrono::Duration::days(3),
+        true,
+    )
+    .await;
     let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
     assert_eq!(body["has_confirmer"], false, "{body}");
     // Sending is refused for the same reason.
-    h.studio.milestone(w.p1, 0, "Delivery", MilestoneKind::Delivery, day(2026, 12, 10), day(2026, 12, 20)).await.unwrap();
-    let (status, body) = call(h, Method::POST, &format!("/api/projects/{}/plan/send", w.p1), &w.asha_s, None).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "no_client_lead"})));
+    h.studio
+        .milestone(
+            w.p1,
+            0,
+            "Delivery",
+            MilestoneKind::Delivery,
+            day(2026, 12, 10),
+            day(2026, 12, 20),
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(
+        h,
+        Method::POST,
+        &format!("/api/projects/{}/plan/send", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "no_client_lead"})
+        )
+    );
     // A live invitation counts.
-    invited_member(&w, "New", "new@kestrel.com", h.roles.client_lead, now + chrono::Duration::days(3), false).await;
+    invited_member(
+        &w,
+        "New",
+        "new@kestrel.com",
+        h.roles.client_lead,
+        now + chrono::Duration::days(3),
+        false,
+    )
+    .await;
     let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
     assert_eq!(body["has_confirmer"], true);
 }
@@ -366,26 +703,57 @@ async fn the_last_confirmer_cannot_go_while_a_plan_waits(pool: PgPool) {
     let h = &w.h;
     sent_plan(&w).await;
     let person = format!("/api/projects/{}/people/{}", w.p1, w.riya);
-    let refused = (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "last_confirmer"}));
-    assert_eq!(call(h, Method::DELETE, &person, &w.asha_s, None).await, refused);
+    let refused = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": "last_confirmer"}),
+    );
     assert_eq!(
-        call(h, Method::PATCH, &person, &w.asha_s, Some(json!({"role_id": h.roles.client_reviewer}))).await,
+        call(h, Method::DELETE, &person, &w.asha_s, None).await,
         refused
     );
     assert_eq!(
-        call(h, Method::PATCH, &format!("/api/admin/users/{}", w.riya), &w.asha_s, Some(json!({"status": "deactivated"}))).await,
+        call(
+            h,
+            Method::PATCH,
+            &person,
+            &w.asha_s,
+            Some(json!({"role_id": h.roles.client_reviewer}))
+        )
+        .await,
         refused
     );
-    assert_eq!(member_status(h, w.p1, w.riya).await.as_deref(), Some("active"));
-    let role: uuid::Uuid = sqlx::query_scalar("select role_id from app.project_members where user_id = $1")
-        .bind(w.riya.as_uuid())
-        .fetch_one(&h.db.admin)
-        .await
-        .unwrap();
+    assert_eq!(
+        call(
+            h,
+            Method::PATCH,
+            &format!("/api/admin/users/{}", w.riya),
+            &w.asha_s,
+            Some(json!({"status": "deactivated"}))
+        )
+        .await,
+        refused
+    );
+    assert_eq!(
+        member_status(h, w.p1, w.riya).await.as_deref(),
+        Some("active")
+    );
+    let role: uuid::Uuid =
+        sqlx::query_scalar("select role_id from app.project_members where user_id = $1")
+            .bind(w.riya.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(role, h.roles.client_lead.as_uuid(), "rolled back");
     // With a second client lead, Riya can go.
-    let mia = h.studio.client(w.kestrel, "Mia", "mia@kestrel.com").await.unwrap();
-    h.studio.member(w.p1, mia, Some(h.roles.client_lead), MemberStatus::Active).await.unwrap();
+    let mia = h
+        .studio
+        .client(w.kestrel, "Mia", "mia@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(w.p1, mia, Some(h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
     let (status, _) = call(h, Method::DELETE, &person, &w.asha_s, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
@@ -398,34 +766,109 @@ async fn the_last_confirmer_cannot_go_while_a_plan_waits(pool: PgPool) {
 async fn the_studio_can_change_a_client_persons_project_role(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    let mia = h.studio.client(w.kestrel, "Mia", "mia@kestrel.com").await.unwrap();
-    h.studio.member(w.p1, mia, Some(h.roles.client_reviewer), MemberStatus::Active).await.unwrap();
+    let mia = h
+        .studio
+        .client(w.kestrel, "Mia", "mia@kestrel.com")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            w.p1,
+            mia,
+            Some(h.roles.client_reviewer),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
     let uri = format!("/api/projects/{}/people/{mia}", w.p1);
     // Not for a client lead; not to a studio role.
-    let (status, _) = call(h, Method::PATCH, &uri, &w.riya_s, Some(json!({"role_id": h.roles.client_lead}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &uri,
+        &w.riya_s,
+        Some(json!({"role_id": h.roles.client_lead})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = call(h, Method::PATCH, &uri, &w.asha_s, Some(json!({"role_id": h.roles.lead}))).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "role_side_mismatch"})));
-
-    let (status, _) = call(h, Method::PATCH, &uri, &w.asha_s, Some(json!({"role_id": h.roles.client_lead}))).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (_, people) = call(h, Method::GET, &format!("/api/projects/{}/people", w.p1), &w.asha_s, None).await;
-    let row = people["people"].as_array().unwrap().iter().find(|p| p["name"] == "Mia").unwrap().clone();
-    assert_eq!((row["role_name"].clone(), row["can_confirm"].clone()), (json!("Client lead"), json!(true)));
+    let (status, body) = call(
+        h,
+        Method::PATCH,
+        &uri,
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.lead})),
+    )
+    .await;
     assert_eq!(
-        scalar_i64(h, "select count(*) from app.audit_events where action = 'project_member.role_changed'").await,
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "role_side_mismatch"})
+        )
+    );
+
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &uri,
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.client_lead})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, people) = call(
+        h,
+        Method::GET,
+        &format!("/api/projects/{}/people", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    let row = people["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "Mia")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (row["role_name"].clone(), row["can_confirm"].clone()),
+        (json!("Client lead"), json!(true))
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.role_changed'"
+        )
+        .await,
         1
     );
 
     // An invited person's pending invitation follows, so accepting keeps the new role.
-    let nia = invited_member(&w, "Nia", "nia@kestrel.com", h.roles.client_reviewer, t0() + chrono::Duration::days(3), false).await;
-    let (status, _) = call(h, Method::PATCH, &format!("/api/projects/{}/people/{nia}", w.p1), &w.asha_s, Some(json!({"role_id": h.roles.client_lead}))).await;
+    let nia = invited_member(
+        &w,
+        "Nia",
+        "nia@kestrel.com",
+        h.roles.client_reviewer,
+        t0() + chrono::Duration::days(3),
+        false,
+    )
+    .await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/projects/{}/people/{nia}", w.p1),
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.client_lead})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let inv_role: uuid::Uuid = sqlx::query_scalar("select role_id from app.invitations where user_id = $1")
-        .bind(nia.as_uuid())
-        .fetch_one(&h.db.admin)
-        .await
-        .unwrap();
+    let inv_role: uuid::Uuid =
+        sqlx::query_scalar("select role_id from app.invitations where user_id = $1")
+            .bind(nia.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(inv_role, h.roles.client_lead.as_uuid());
 }
 
@@ -443,10 +886,36 @@ struct Work {
 /// Artist Arjun (assigned scope) is a member of P1 through one milestone and one task.
 async fn work(w: &World) -> Work {
     let h = &w.h;
-    let arjun = h.studio.staff("Arjun", "arjun@xperie.nz", h.roles.artist).await.unwrap();
+    let arjun = h
+        .studio
+        .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let arjun_s = h.session_for(arjun).await;
-    let review = h.studio.milestone(w.p1, 0, "Review", MilestoneKind::Review, day(2026, 12, 2), day(2026, 12, 8)).await.unwrap();
-    let other = h.studio.milestone(w.p1, 1, "Delivery", MilestoneKind::Delivery, day(2026, 12, 9), day(2026, 12, 20)).await.unwrap();
+    let review = h
+        .studio
+        .milestone(
+            w.p1,
+            0,
+            "Review",
+            MilestoneKind::Review,
+            day(2026, 12, 2),
+            day(2026, 12, 8),
+        )
+        .await
+        .unwrap();
+    let other = h
+        .studio
+        .milestone(
+            w.p1,
+            1,
+            "Delivery",
+            MilestoneKind::Delivery,
+            day(2026, 12, 9),
+            day(2026, 12, 20),
+        )
+        .await
+        .unwrap();
     h.studio.assign(w.p1, arjun).await.unwrap();
     sqlx::query("insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) values ($1, $2, $3, $4)")
         .bind(review.as_uuid())
@@ -456,14 +925,37 @@ async fn work(w: &World) -> Work {
         .execute(&h.db.admin)
         .await
         .unwrap();
-    h.studio.task(other, 0, "Comp", day(2026, 12, 10), day(2026, 12, 12), Some(arjun)).await.unwrap();
-    Work { arjun, arjun_s, review, other }
+    h.studio
+        .task(
+            other,
+            0,
+            "Comp",
+            day(2026, 12, 10),
+            day(2026, 12, 12),
+            Some(arjun),
+        )
+        .await
+        .unwrap();
+    Work {
+        arjun,
+        arjun_s,
+        review,
+        other,
+    }
 }
 
 async fn assignments(h: &Harness, user: UserId) -> (i64, i64) {
     (
-        scalar_i64(h, &format!("select count(*) from app.milestone_assignees where user_id = '{user}'")).await,
-        scalar_i64(h, &format!("select count(*) from app.tasks where assignee_user_id = '{user}'")).await,
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.milestone_assignees where user_id = '{user}'"),
+        )
+        .await,
+        scalar_i64(
+            h,
+            &format!("select count(*) from app.tasks where assignee_user_id = '{user}'"),
+        )
+        .await,
     )
 }
 
@@ -473,18 +965,37 @@ async fn studio_people_on_a_project_can_be_listed_and_removed(pool: PgPool) {
     let h = &w.h;
     let wk = work(&w).await;
     let project = format!("/api/projects/{}", w.p1);
-    assert_eq!(call(h, Method::GET, &project, &wk.arjun_s, None).await.0, StatusCode::OK);
+    assert_eq!(
+        call(h, Method::GET, &project, &wk.arjun_s, None).await.0,
+        StatusCode::OK
+    );
     let list = format!("{project}/studio-people");
     let (status, body) = call(h, Method::GET, &list, &w.asha_s, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!([{"user_id": wk.arjun, "name": "Arjun", "is_freelancer": false}]));
+    assert_eq!(
+        body,
+        json!([{"user_id": wk.arjun, "name": "Arjun", "is_freelancer": false}])
+    );
     // Clients never see it.
-    assert_eq!(call(h, Method::GET, &list, &w.riya_s, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        call(h, Method::GET, &list, &w.riya_s, None).await.0,
+        StatusCode::NOT_FOUND
+    );
 
-    let (status, _) = call(h, Method::DELETE, &format!("{list}/{}", wk.arjun), &w.asha_s, None).await;
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("{list}/{}", wk.arjun),
+        &w.asha_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(assignments(h, wk.arjun).await, (0, 0));
-    assert_eq!(call(h, Method::GET, &project, &wk.arjun_s, None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        call(h, Method::GET, &project, &wk.arjun_s, None).await.0,
+        StatusCode::NOT_FOUND
+    );
     let (_, body) = call(h, Method::GET, &list, &w.asha_s, None).await;
     assert_eq!(body, json!([]));
 }
@@ -497,26 +1008,61 @@ async fn the_last_unassignment_ends_project_access(pool: PgPool) {
     let project = format!("/api/projects/{}", w.p1);
     let assignees = format!("{project}/milestones/{}/assignees", wk.review);
     // One assignment left (the task): access stays.
-    let (status, _) = call(h, Method::PUT, &assignees, &w.asha_s, Some(json!({"user_ids": []}))).await;
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &assignees,
+        &w.asha_s,
+        Some(json!({"user_ids": []})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(call(h, Method::GET, &project, &wk.arjun_s, None).await.0, StatusCode::OK);
-    // The task is unassigned: no assignment left, access ends.
-    let task: uuid::Uuid = sqlx::query_scalar("select id from app.tasks where assignee_user_id = $1")
-        .bind(wk.arjun.as_uuid())
-        .fetch_one(&h.db.admin)
-        .await
-        .unwrap();
-    let (status, _) = call(h, Method::PATCH, &format!("{project}/milestones/{}/tasks/{task}", wk.other), &w.asha_s, Some(json!({"assignee_user_id": null}))).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(call(h, Method::GET, &project, &wk.arjun_s, None).await.0, StatusCode::NOT_FOUND);
     assert_eq!(
-        scalar_i64(h, "select count(*) from app.audit_events where action = 'project_member.released'").await,
+        call(h, Method::GET, &project, &wk.arjun_s, None).await.0,
+        StatusCode::OK
+    );
+    // The task is unassigned: no assignment left, access ends.
+    let task: uuid::Uuid =
+        sqlx::query_scalar("select id from app.tasks where assignee_user_id = $1")
+            .bind(wk.arjun.as_uuid())
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("{project}/milestones/{}/tasks/{task}", wk.other),
+        &w.asha_s,
+        Some(json!({"assignee_user_id": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(h, Method::GET, &project, &wk.arjun_s, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'project_member.released'"
+        )
+        .await,
         1
     );
     // Assigning again brings access back.
-    let (status, _) = call(h, Method::PUT, &assignees, &w.asha_s, Some(json!({"user_ids": [wk.arjun]}))).await;
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &assignees,
+        &w.asha_s,
+        Some(json!({"user_ids": [wk.arjun]})),
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(call(h, Method::GET, &project, &wk.arjun_s, None).await.0, StatusCode::OK);
+    assert_eq!(
+        call(h, Method::GET, &project, &wk.arjun_s, None).await.0,
+        StatusCode::OK
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -524,15 +1070,30 @@ async fn deactivating_someone_removes_their_assignments(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
     let wk = work(&w).await;
-    let (status, _) = call(h, Method::PATCH, &format!("/api/admin/users/{}", wk.arjun), &w.asha_s, Some(json!({"status": "deactivated"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/admin/users/{}", wk.arjun),
+        &w.asha_s,
+        Some(json!({"status": "deactivated"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(assignments(h, wk.arjun).await, (0, 0));
     assert_eq!(
-        scalar_i64(h, "select count(*) from app.audit_events where action = 'user.assignments_removed'").await,
+        scalar_i64(
+            h,
+            "select count(*) from app.audit_events where action = 'user.assignments_removed'"
+        )
+        .await,
         1
     );
     // The milestone is not frozen: its assignees can be saved again.
-    let lena = h.studio.staff("Lena", "lena@xperie.nz", h.roles.artist).await.unwrap();
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let (status, _) = call(
         h,
         Method::PUT,
@@ -545,21 +1106,64 @@ async fn deactivating_someone_removes_their_assignments(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn a_freelancer_whose_access_ended_is_marked_not_assignable_and_not_previewable(pool: PgPool) {
+async fn a_freelancer_whose_access_ended_is_marked_not_assignable_and_not_previewable(
+    pool: PgPool,
+) {
     let w = world(pool).await;
     let h = &w.h;
     let wk = work(&w).await;
     // t0 is 1 Dec 2026: access that ended on 30 Nov is over.
-    let fran = h.studio.freelancer("Fran", "fran@freelance.io", h.roles.freelancer, day(2026, 11, 30)).await.unwrap();
-    let fern = h.studio.freelancer("Fern", "fern@freelance.io", h.roles.freelancer, day(2027, 1, 31)).await.unwrap();
+    let fran = h
+        .studio
+        .freelancer(
+            "Fran",
+            "fran@freelance.io",
+            h.roles.freelancer,
+            day(2026, 11, 30),
+        )
+        .await
+        .unwrap();
+    let fern = h
+        .studio
+        .freelancer(
+            "Fern",
+            "fern@freelance.io",
+            h.roles.freelancer,
+            day(2027, 1, 31),
+        )
+        .await
+        .unwrap();
 
     let (_, users) = call(h, Method::GET, "/api/admin/users", &w.asha_s, None).await;
-    let ended = |name: &str| users.as_array().unwrap().iter().find(|u| u["display_name"] == name).unwrap()["access_ended"].clone();
+    let ended = |name: &str| {
+        users
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["display_name"] == name)
+            .unwrap()["access_ended"]
+            .clone()
+    };
     assert_eq!((ended("Fran"), ended("Fern")), (json!(true), json!(false)));
 
-    let (_, people) = call(h, Method::GET, &format!("/api/projects/{}/assignable-people", w.p1), &w.asha_s, None).await;
-    let ids: Vec<&str> = people.as_array().unwrap().iter().map(|p| p["user_id"].as_str().unwrap()).collect();
-    assert!(!ids.contains(&fran.to_string().as_str()) && ids.contains(&fern.to_string().as_str()), "{people}");
+    let (_, people) = call(
+        h,
+        Method::GET,
+        &format!("/api/projects/{}/assignable-people", w.p1),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    let ids: Vec<&str> = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["user_id"].as_str().unwrap())
+        .collect();
+    assert!(
+        !ids.contains(&fran.to_string().as_str()) && ids.contains(&fern.to_string().as_str()),
+        "{people}"
+    );
     let (status, body) = call(
         h,
         Method::PUT,
@@ -568,17 +1172,50 @@ async fn a_freelancer_whose_access_ended_is_marked_not_assignable_and_not_previe
         Some(json!({"user_ids": [wk.arjun, fran]})),
     )
     .await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "invalid_assignee"})));
-    let (status, body) = call(h, Method::POST, &format!("/api/admin/preview/{fran}"), &w.asha_s, None).await;
-    assert_eq!((status, body), (StatusCode::UNPROCESSABLE_ENTITY, json!({"error": "preview_access_ended"})));
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "invalid_assignee"})
+        )
+    );
+    let (status, body) = call(
+        h,
+        Method::POST,
+        &format!("/api/admin/preview/{fran}"),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "preview_access_ended"})
+        )
+    );
 
     // Moving the end date (or changing the role) ends the person's sessions.
     let fern_s = h.session_for(fern).await;
     assert_eq!(h.me(&fern_s).await.status(), StatusCode::OK);
-    let (status, _) = call(h, Method::PATCH, &format!("/api/admin/users/{fern}"), &w.asha_s, Some(json!({"access_ends_on": "2027-02-28"}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/admin/users/{fern}"),
+        &w.asha_s,
+        Some(json!({"access_ends_on": "2027-02-28"})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h.me(&fern_s).await.status(), StatusCode::UNAUTHORIZED);
-    let (status, _) = call(h, Method::PATCH, &format!("/api/admin/users/{}", wk.arjun), &w.asha_s, Some(json!({"role_id": h.roles.lead}))).await;
+    let (status, _) = call(
+        h,
+        Method::PATCH,
+        &format!("/api/admin/users/{}", wk.arjun),
+        &w.asha_s,
+        Some(json!({"role_id": h.roles.lead})),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h.me(&wk.arjun_s).await.status(), StatusCode::UNAUTHORIZED);
 }

@@ -64,7 +64,10 @@ pub struct CreateTemplate {
     security(("session" = [])),
     responses((status = 200, body = Vec<TemplateView>), (status = 404))
 )]
-async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<Vec<TemplateView>>, ApiError> {
+async fn list(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<Vec<TemplateView>>, ApiError> {
     require(&p, Cap::ProjectCreate)?;
     let rows = with_user(&state.db, p.user_id, db::templates::list).await?;
     Ok(Json(
@@ -75,7 +78,10 @@ async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<V
                 items: t
                     .items
                     .into_iter()
-                    .map(|i| TemplateItemView { name: i.name, kind: i.kind })
+                    .map(|i| TemplateItemView {
+                        name: i.name,
+                        kind: i.kind,
+                    })
                     .collect(),
             })
             .collect(),
@@ -107,40 +113,46 @@ async fn create(
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     if body.items.len() > MAX_ITEMS
-        || body
-            .items
-            .iter()
-            .any(|i| i.name.trim().is_empty() || crate::scope::has_control(&i.name) || i.name.chars().count() > NAME_MAX_CHARS)
+        || body.items.iter().any(|i| {
+            i.name.trim().is_empty()
+                || crate::scope::has_control(&i.name)
+                || i.name.chars().count() > NAME_MAX_CHARS
+        })
     {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     let items: Vec<TemplateItem> = body
         .items
         .into_iter()
-        .map(|i| TemplateItem { name: i.name.trim().to_string(), kind: i.kind })
+        .map(|i| TemplateItem {
+            name: i.name.trim().to_string(),
+            kind: i.kind,
+        })
         .collect();
     let now = state.clock.now();
-    let id = with_user(&state.db, p.user_id, async |c| {
-        match db::templates::create(c, name, &items, now).await? {
-            CreateOutcome::Created(id) => {
-                record(
-                    c,
-                    AuditEntry {
-                        actor: Some(p.user_id),
-                        preview_of: p.preview_of,
-                        action: "template.created",
-                        target_type: "milestone_template",
-                        target_id: Some(id.as_uuid()),
-                        data: json!({ "name": name, "milestones": items.len() }),
-                        at: now,
-                    },
-                )
-                .await?;
-                Ok(id)
-            }
-            CreateOutcome::DuplicateName => Err(ApiError::Conflict("name_taken")),
-            CreateOutcome::Invalid(code) => Err(ApiError::Unprocessable(code)),
+    let id = with_user(&state.db, p.user_id, async |c| match db::templates::create(
+        c, name, &items, now,
+    )
+    .await?
+    {
+        CreateOutcome::Created(id) => {
+            record(
+                c,
+                AuditEntry {
+                    actor: Some(p.user_id),
+                    preview_of: p.preview_of,
+                    action: "template.created",
+                    target_type: "milestone_template",
+                    target_id: Some(id.as_uuid()),
+                    data: json!({ "name": name, "milestones": items.len() }),
+                    at: now,
+                },
+            )
+            .await?;
+            Ok(id)
         }
+        CreateOutcome::DuplicateName => Err(ApiError::Conflict("name_taken")),
+        CreateOutcome::Invalid(code) => Err(ApiError::Unprocessable(code)),
     })
     .await?;
     Ok((StatusCode::CREATED, Json(Created { id: id.as_uuid() })).into_response())

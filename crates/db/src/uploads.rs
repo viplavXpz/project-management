@@ -194,7 +194,11 @@ pub async fn begin(
         .bind(project.as_uuid())
         .fetch_one(&mut *conn)
         .await?;
-        if u64::try_from(used).unwrap_or(u64::MAX).saturating_add(u.size) > MAX_PROJECT_BRIEF_BYTES {
+        if u64::try_from(used)
+            .unwrap_or(u64::MAX)
+            .saturating_add(u.size)
+            > MAX_PROJECT_BRIEF_BYTES
+        {
             return Ok(Outcome::Refused("brief_quota"));
         }
     }
@@ -305,7 +309,9 @@ async fn lock_session(
     conn: &mut PgConnection,
     id: UploadId,
 ) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
-    Ok(lock_session_in(conn, id).await?.map(|(status, expires, _)| (status, expires)))
+    Ok(lock_session_in(conn, id)
+        .await?
+        .map(|(status, expires, _)| (status, expires)))
 }
 
 /// [`lock_session`], also answering whether the project is archived.
@@ -325,11 +331,12 @@ async fn lock_session_in(
     let Some(locked) = lock_media_project(conn, ProjectId(project)).await? else {
         return Ok(None);
     };
-    let row: Option<(String, DateTime<Utc>)> =
-        sqlx::query_as("select status, expires_at from app.upload_sessions where id = $1 for update")
-            .bind(id.as_uuid())
-            .fetch_optional(conn)
-            .await?;
+    let row: Option<(String, DateTime<Utc>)> = sqlx::query_as(
+        "select status, expires_at from app.upload_sessions where id = $1 for update",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
     Ok(row.map(|(status, expires)| (status, expires, locked.archived)))
 }
 

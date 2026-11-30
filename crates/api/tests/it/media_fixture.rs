@@ -40,12 +40,22 @@ async fn media_fixture_makes_ready_files_the_manifest_plays(pool: PgPool) {
     let url = owner_url(&pool).await;
     let h = harness_with(pool, |c| c.migrator_database_url = url).await;
     let s = h.studio.clone();
-    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
+    let lead = s
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel Films").await.unwrap();
     let project = s.project(company, "KES-1", "Spring launch").await.unwrap();
     let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
     let ms = s
-        .milestone(project, 1, "First look", MilestoneKind::Review, day(1), day(10))
+        .milestone(
+            project,
+            1,
+            "First look",
+            MilestoneKind::Review,
+            day(1),
+            day(10),
+        )
         .await
         .unwrap();
     let version = s.version(NewVersion::internal(ms, 1, lead)).await.unwrap();
@@ -63,7 +73,10 @@ async fn media_fixture_makes_ready_files_the_manifest_plays(pool: PgPool) {
             .await;
         assert_eq!(res.status(), StatusCode::OK, "{fixture}");
         let body = body_json(res).await;
-        assert!(body["slot_id"].is_string() && body["item_id"].is_string(), "{body}");
+        assert!(
+            body["slot_id"].is_string() && body["item_id"].is_string(),
+            "{body}"
+        );
         let file: Uuid = serde_json::from_value(body["file_id"].clone()).unwrap();
         files.push((fixture, file));
     }
@@ -161,12 +174,22 @@ async fn media_fixture_refuses_unknown_fixtures_and_frozen_versions(pool: PgPool
     let url = owner_url(&pool).await;
     let h = harness_with(pool, |c| c.migrator_database_url = url).await;
     let s = h.studio.clone();
-    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
+    let lead = s
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel Films").await.unwrap();
     let project = s.project(company, "KES-1", "Spring launch").await.unwrap();
     let day = |d: u32| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
     let ms = s
-        .milestone(project, 1, "First look", MilestoneKind::Review, day(1), day(10))
+        .milestone(
+            project,
+            1,
+            "First look",
+            MilestoneKind::Review,
+            day(1),
+            day(10),
+        )
         .await
         .unwrap();
     let shared = s

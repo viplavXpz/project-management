@@ -179,11 +179,10 @@ async fn visible_member_projects(conn: &mut PgConnection) -> Result<Vec<Uuid>, s
 async fn seed_planning(w: &World) {
     use domain::planning::MilestoneKind;
     let d = |day| NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
-    let review = w
-        .s
-        .milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
-        .await
-        .unwrap();
+    let review =
+        w.s.milestone(w.p1, 1, "Layout review", MilestoneKind::Review, d(1), d(5))
+            .await
+            .unwrap();
     w.s.milestone(w.p1, 2, "Delivery", MilestoneKind::Delivery, d(6), d(15))
         .await
         .unwrap();
@@ -254,11 +253,10 @@ async fn seed_planning(w: &World) {
 async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
     use db::testing::{NewFile, NewVersion};
     let slot = w.s.slot(milestone, 1, "Hero 16:9", w.admin).await.unwrap();
-    let file = w
-        .s
-        .file(NewFile::ready(w.p1, "review", "hero.mov", w.admin))
-        .await
-        .unwrap();
+    let file =
+        w.s.file(NewFile::ready(w.p1, "review", "hero.mov", w.admin))
+            .await
+            .unwrap();
     w.s.version(NewVersion {
         items: &[(slot, file)],
         shared_as: Some(1),
@@ -267,9 +265,8 @@ async fn seed_media(w: &World, milestone: domain::ids::MilestoneId) {
     .await
     .unwrap();
     w.s.rendition(file, "video_720").await.unwrap();
-    let uploading = w
-        .s
-        .file(NewFile {
+    let uploading =
+        w.s.file(NewFile {
             status: "uploading",
             ..NewFile::ready(w.p1, "review", "hero_v2.mov", w.admin)
         })

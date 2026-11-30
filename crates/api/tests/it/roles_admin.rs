@@ -3,16 +3,15 @@
 //! concurrency), the uniform 404, audit trail and "no cached permissions".
 //! Runs under a real `xp_app` login (forced RLS) with a `FixedClock`.
 
-
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use crate::common::*;
 use axum::{
     body::Body,
     http::{Method, Request, Response, StatusCode, header},
 };
 use chrono::NaiveDate;
-use crate::common::*;
 use db::testing::{MemberStatus, NewUser, UserStatus};
 use db::tx::with_user;
 use domain::capability::{Cap, Sides, client_offerable_caps, studio_offerable_caps};
@@ -1627,9 +1626,15 @@ async fn user_role_change_audited_side_checked_and_applies_next_request(pool: Pg
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
     assert_eq!(body["role_name"], json!("Artist"));
-    assert_eq!(get(h, &p1, &w.lena_s).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        get(h, &p1, &w.lena_s).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     let lena_again = h.session_for(w.lena).await;
-    assert_eq!(get(h, &p1, &lena_again).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(h, &p1, &lena_again).await.status(),
+        StatusCode::NOT_FOUND
+    );
     // Same role again: no change, no audit.
     let res = patch(h, &uri, &w.asha_s, json!({"role_id": h.roles.artist})).await;
     assert_eq!(res.status(), StatusCode::OK);

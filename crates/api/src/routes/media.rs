@@ -342,7 +342,14 @@ fn is_source(kind: Rendition) -> bool {
     use Rendition::*;
     matches!(
         kind,
-        Video720 | Video1080 | Video2160 | ImageThumb | ImageReview | ImageFull | GlbWeb | GlbMobile
+        Video720
+            | Video1080
+            | Video2160
+            | ImageThumb
+            | ImageReview
+            | ImageFull
+            | GlbWeb
+            | GlbMobile
     )
 }
 
@@ -512,8 +519,15 @@ async fn manifest(
     // The studio sees a file's media once it is ready; a client only ever reaches files of
     // shared or released versions, whose current renditions stay live through a re-process.
     let with_sources = !studio || f.status == "ready";
-    let (sources, poster, sprite) =
-        sign_media(&state, &p, project, file_id, &loaded.renditions, with_sources).await?;
+    let (sources, poster, sprite) = sign_media(
+        &state,
+        &p,
+        project,
+        file_id,
+        &loaded.renditions,
+        with_sources,
+    )
+    .await?;
     let expires_at = instant(state.clock.now() + chrono::Duration::hours(1));
     let fps = f.fps.map(|fps| FpsView {
         num: fps.num(),
@@ -692,8 +706,15 @@ async fn media_settings(
 #[openapi(
     paths(manifest, read_media_settings, media_settings),
     components(schemas(
-        MediaManifestStudio, MediaManifestClient, MediaManifestDoc, MediaSource, MediaPoster,
-        MediaSprite, WatermarkView, FpsView, MediaSettingsBody,
+        MediaManifestStudio,
+        MediaManifestClient,
+        MediaManifestDoc,
+        MediaSource,
+        MediaPoster,
+        MediaSprite,
+        WatermarkView,
+        FpsView,
+        MediaSettingsBody,
         MediaSettingsView
     ))
 )]

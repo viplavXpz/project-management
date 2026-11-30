@@ -27,19 +27,40 @@ async fn world(pool: PgPool) -> World {
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
     let lead_role = s
-        .role(Side::Studio, "Lead", Some(ProjectScope::All), &studio_offerable_caps())
+        .role(
+            Side::Studio,
+            "Lead",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
         .await
         .unwrap();
     let artist_role = s
-        .role(Side::Studio, "Artist", Some(ProjectScope::Assigned), &[Cap::ProjectView])
+        .role(
+            Side::Studio,
+            "Artist",
+            Some(ProjectScope::Assigned),
+            &[Cap::ProjectView],
+        )
         .await
         .unwrap();
     let client_role = s
-        .role(Side::Client, "Client lead", None, &[Cap::ProjectView, Cap::ClientInvite])
+        .role(
+            Side::Client,
+            "Client lead",
+            None,
+            &[Cap::ProjectView, Cap::ClientInvite],
+        )
         .await
         .unwrap();
-    let lead = s.staff("Lena Lead", "lena@xperie.nz", lead_role).await.unwrap();
-    let artist = s.staff("Arjun Artist", "arjun@xperie.nz", artist_role).await.unwrap();
+    let lead = s
+        .staff("Lena Lead", "lena@xperie.nz", lead_role)
+        .await
+        .unwrap();
+    let artist = s
+        .staff("Arjun Artist", "arjun@xperie.nz", artist_role)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let dev = s.client(company, "Dev", "dev@kestrel.com").await.unwrap();
@@ -54,7 +75,18 @@ async fn world(pool: PgPool) -> World {
             .await
             .unwrap();
     }
-    World { db, s, client_role, lead, artist, riya, dev, omar, p1, p2 }
+    World {
+        db,
+        s,
+        client_role,
+        lead,
+        artist,
+        riya,
+        dev,
+        omar,
+        p1,
+        p2,
+    }
 }
 
 async fn names(w: &World, user: UserId, sql: &str) -> Vec<String> {
@@ -99,7 +131,10 @@ async fn client_sees_no_tasks_assignees_flags_or_studio_members(pool: PgPool) {
          join app.users u on u.id = pm.user_id where u.side = 'studio'",
     )
     .await;
-    assert_eq!(staff_members, vec!["Arjun Artist".to_string(), "Arjun Artist".to_string()]);
+    assert_eq!(
+        staff_members,
+        vec!["Arjun Artist".to_string(), "Arjun Artist".to_string()]
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -115,7 +150,9 @@ async fn client_cannot_read_the_audit_log_but_can_append_to_it(pool: PgPool) {
     .await
     .unwrap();
     let seen: i64 = with_user(&w.db.app, w.riya, async |c| {
-        sqlx::query_scalar("select count(*) from app.audit_events").fetch_one(c).await
+        sqlx::query_scalar("select count(*) from app.audit_events")
+            .fetch_one(c)
+            .await
     })
     .await
     .unwrap();
@@ -134,7 +171,9 @@ async fn client_cannot_read_the_audit_log_but_can_append_to_it(pool: PgPool) {
     .unwrap();
     assert_eq!(appended, 1);
     let lead_sees: i64 = with_user(&w.db.app, w.lead, async |c| {
-        sqlx::query_scalar("select count(*) from app.audit_events").fetch_one(c).await
+        sqlx::query_scalar("select count(*) from app.audit_events")
+            .fetch_one(c)
+            .await
     })
     .await
     .unwrap();
@@ -145,10 +184,29 @@ async fn client_cannot_read_the_audit_log_but_can_append_to_it(pool: PgPool) {
 async fn client_invitations_limited_to_their_projects(pool: PgPool) {
     let w = world(pool).await;
     let expires = Utc.with_ymd_and_hms(2026, 12, 8, 9, 0, 0).unwrap();
-    let invitee = w.s.client(w.s.client_company("Third").await.unwrap(), "Neha", "neha@third.com").await.unwrap();
+    let invitee =
+        w.s.client(
+            w.s.client_company("Third").await.unwrap(),
+            "Neha",
+            "neha@third.com",
+        )
+        .await
+        .unwrap();
     for (project, user, side, identifier, role) in [
-        (Some(w.p1), invitee, Side::Client, "neha@third.com", w.client_role),
-        (Some(w.p2), w.omar, Side::Client, "omar@falcon.com", w.client_role),
+        (
+            Some(w.p1),
+            invitee,
+            Side::Client,
+            "neha@third.com",
+            w.client_role,
+        ),
+        (
+            Some(w.p2),
+            w.omar,
+            Side::Client,
+            "omar@falcon.com",
+            w.client_role,
+        ),
     ] {
         w.s.invitation(NewInvitation {
             side,
@@ -162,18 +220,31 @@ async fn client_invitations_limited_to_their_projects(pool: PgPool) {
         .await
         .unwrap();
     }
-    let riya_sees: Vec<String> = names(&w, w.riya, "select identifier from app.invitations order by 1").await;
+    let riya_sees: Vec<String> = names(
+        &w,
+        w.riya,
+        "select identifier from app.invitations order by 1",
+    )
+    .await;
     assert_eq!(riya_sees, vec!["neha@third.com".to_string()]);
-    let lead_sees = names(&w, w.lead, "select identifier from app.invitations order by 1").await;
+    let lead_sees = names(
+        &w,
+        w.lead,
+        "select identifier from app.invitations order by 1",
+    )
+    .await;
     assert_eq!(lead_sees.len(), 2);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_sees_people_they_invited_before_the_membership_exists(pool: PgPool) {
     let w = world(pool).await;
-    let invitee = w
-        .s
-        .client(w.s.client_company("Third").await.unwrap(), "Neha", "neha@third.com")
+    let invitee =
+        w.s.client(
+            w.s.client_company("Third").await.unwrap(),
+            "Neha",
+            "neha@third.com",
+        )
         .await
         .unwrap();
     w.s.invitation(NewInvitation {
@@ -188,7 +259,10 @@ async fn a_client_sees_people_they_invited_before_the_membership_exists(pool: Pg
     .await
     .unwrap();
     let people = names(&w, w.riya, "select display_name from app.users order by 1").await;
-    assert_eq!(people, vec!["Dev".to_string(), "Neha".to_string(), "Riya".to_string()]);
+    assert_eq!(
+        people,
+        vec!["Dev".to_string(), "Neha".to_string(), "Riya".to_string()]
+    );
     // The other company's client cannot see them.
     let omar_sees = names(&w, w.omar, "select display_name from app.users order by 1").await;
     assert_eq!(omar_sees, vec!["Omar".to_string()]);
@@ -211,7 +285,10 @@ async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
     use domain::planning::MilestoneKind;
     let w = world(pool).await;
     let d = |day| chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
-    let review = w.s.milestone(w.p1, 0, "Review", MilestoneKind::Review, d(1), d(5)).await.unwrap();
+    let review =
+        w.s.milestone(w.p1, 0, "Review", MilestoneKind::Review, d(1), d(5))
+            .await
+            .unwrap();
     sqlx::query(
         "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
          values ($1, $2, 1, 'sent', '[]'::jsonb, $3, now())",
@@ -250,35 +327,74 @@ async fn a_client_context_cannot_write_planning_tables_directly(pool: PgPool) {
 
     // The studio can do all of that; and a client can write while, and only while, the change
     // window is open (confirming a plan and deciding a date change declare it).
-    assert_eq!(touched(&w, w.lead, "update app.milestones set name = 'Layout review'").await.unwrap(), 1);
+    assert_eq!(
+        touched(
+            &w,
+            w.lead,
+            "update app.milestones set name = 'Layout review'"
+        )
+        .await
+        .unwrap(),
+        1
+    );
     let in_window = with_user(&w.db.app, w.riya, async |c| {
-        sqlx::query("select set_config('app.allow_agreed_change', 'on', true)").execute(&mut *c).await?;
-        sqlx::query("update app.milestones set name = 'Opened'").execute(c).await.map(|r| r.rows_affected())
+        sqlx::query("select set_config('app.allow_agreed_change', 'on', true)")
+            .execute(&mut *c)
+            .await?;
+        sqlx::query("update app.milestones set name = 'Opened'")
+            .execute(c)
+            .await
+            .map(|r| r.rows_affected())
     })
     .await
     .unwrap();
     assert_eq!(in_window, 1);
-    let after: u64 = touched(&w, w.riya, "update app.milestones set name = 'Closed again'").await.unwrap();
+    let after: u64 = touched(
+        &w,
+        w.riya,
+        "update app.milestones set name = 'Closed again'",
+    )
+    .await
+    .unwrap();
     assert_eq!(after, 0, "the window is transaction-local");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_client_sees_only_their_own_company_and_no_memberships(pool: PgPool) {
     let w = world(pool).await;
-    let companies = names(&w, w.riya, "select name from app.client_companies order by 1").await;
+    let companies = names(
+        &w,
+        w.riya,
+        "select name from app.client_companies order by 1",
+    )
+    .await;
     assert_eq!(companies, vec!["Kestrel".to_string()]);
-    let omar = names(&w, w.omar, "select name from app.client_companies order by 1").await;
+    let omar = names(
+        &w,
+        w.omar,
+        "select name from app.client_companies order by 1",
+    )
+    .await;
     assert_eq!(omar, vec!["Falcon".to_string()]);
-    let lead = names(&w, w.lead, "select name from app.client_companies order by 1").await;
+    let lead = names(
+        &w,
+        w.lead,
+        "select name from app.client_companies order by 1",
+    )
+    .await;
     assert_eq!(lead, vec!["Falcon".to_string(), "Kestrel".to_string()]);
     let memberships: Vec<i64> = with_user(&w.db.app, w.riya, async |c| {
-        sqlx::query_scalar("select count(*) from app.studio_memberships").fetch_all(c).await
+        sqlx::query_scalar("select count(*) from app.studio_memberships")
+            .fetch_all(c)
+            .await
     })
     .await
     .unwrap();
     assert_eq!(memberships, vec![0]);
     let staff: Vec<i64> = with_user(&w.db.app, w.lead, async |c| {
-        sqlx::query_scalar("select count(*) from app.studio_memberships").fetch_all(c).await
+        sqlx::query_scalar("select count(*) from app.studio_memberships")
+            .fetch_all(c)
+            .await
     })
     .await
     .unwrap();

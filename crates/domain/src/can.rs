@@ -119,11 +119,27 @@ mod tests {
             grant([Cap::UsersManage, Cap::ProjectView], ProjectScope::Assigned),
             HashMap::new(),
         );
-        assert!(grant_within(&hr, [Cap::ProjectView], Some(ProjectScope::Assigned)));
-        assert!(!grant_within(&hr, [Cap::RolesManage], Some(ProjectScope::Assigned)));
-        assert!(!grant_within(&hr, [Cap::ProjectView], Some(ProjectScope::All)));
+        assert!(grant_within(
+            &hr,
+            [Cap::ProjectView],
+            Some(ProjectScope::Assigned)
+        ));
+        assert!(!grant_within(
+            &hr,
+            [Cap::RolesManage],
+            Some(ProjectScope::Assigned)
+        ));
+        assert!(!grant_within(
+            &hr,
+            [Cap::ProjectView],
+            Some(ProjectScope::All)
+        ));
         let a = admin();
-        assert!(grant_within(&a, studio_offerable_caps(), Some(ProjectScope::All)));
+        assert!(grant_within(
+            &a,
+            studio_offerable_caps(),
+            Some(ProjectScope::All)
+        ));
         assert!(!grant_within(&client_principal(HashMap::new()), [], None));
     }
 

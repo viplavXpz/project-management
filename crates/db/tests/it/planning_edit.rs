@@ -20,7 +20,9 @@ fn d(month: u32, day: u32) -> NaiveDate {
 }
 
 fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0).single().expect("valid")
+    Utc.with_ymd_and_hms(2026, 12, 1, 9, 0, 0)
+        .single()
+        .expect("valid")
 }
 
 struct World {
@@ -40,11 +42,21 @@ async fn world(pool: PgPool) -> World {
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
     let lead_role = s
-        .role(Side::Studio, "Lead", Some(ProjectScope::All), &studio_offerable_caps())
+        .role(
+            Side::Studio,
+            "Lead",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
         .await
         .unwrap();
     let artist_role = s
-        .role(Side::Studio, "Artist", Some(ProjectScope::Assigned), &[Cap::ProjectView])
+        .role(
+            Side::Studio,
+            "Artist",
+            Some(ProjectScope::Assigned),
+            &[Cap::ProjectView],
+        )
         .await
         .unwrap();
     let client_role = s
@@ -52,7 +64,10 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap();
     let lead = s.staff("Lena", "lena@xperie.nz", lead_role).await.unwrap();
-    let artist = s.staff("Arjun", "arjun@xperie.nz", artist_role).await.unwrap();
+    let artist = s
+        .staff("Arjun", "arjun@xperie.nz", artist_role)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let project = s.project(company, "KES-1", "Alpha").await.unwrap();
@@ -60,18 +75,49 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap();
     let internal = s
-        .milestone(project, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 5))
+        .milestone(
+            project,
+            0,
+            "Modelling",
+            MilestoneKind::Internal,
+            d(12, 1),
+            d(12, 5),
+        )
         .await
         .unwrap();
     let review = s
-        .milestone(project, 1, "Layout review", MilestoneKind::Review, d(12, 6), d(12, 10))
+        .milestone(
+            project,
+            1,
+            "Layout review",
+            MilestoneKind::Review,
+            d(12, 6),
+            d(12, 10),
+        )
         .await
         .unwrap();
     let delivery = s
-        .milestone(project, 2, "Final delivery", MilestoneKind::Delivery, d(12, 11), d(12, 15))
+        .milestone(
+            project,
+            2,
+            "Final delivery",
+            MilestoneKind::Delivery,
+            d(12, 11),
+            d(12, 15),
+        )
         .await
         .unwrap();
-    World { db, s, lead, artist, riya, project, review, internal, delivery }
+    World {
+        db,
+        s,
+        lead,
+        artist,
+        riya,
+        project,
+        review,
+        internal,
+        delivery,
+    }
 }
 
 async fn set_plan(w: &World, status: &str) {
@@ -150,7 +196,10 @@ async fn draft_plan_edits_are_free(pool: PgPool) {
         .await
         .unwrap();
     let r = rows.iter().find(|m| m.id == w.review).unwrap();
-    assert_eq!((r.name.as_str(), r.planned_start, r.planned_end), ("Lighting review", d(12, 7), d(12, 12)));
+    assert_eq!(
+        (r.name.as_str(), r.planned_start, r.planned_end),
+        ("Lighting review", d(12, 7), d(12, 12))
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -162,12 +211,23 @@ async fn locked_dates_cannot_be_edited_directly(pool: PgPool) {
         let out = update(
             &w,
             w.review,
-            MilestonePatch { agreed_date: Some(Some(target)), ..Default::default() },
+            MilestonePatch {
+                agreed_date: Some(Some(target)),
+                ..Default::default()
+            },
         )
         .await;
         assert_eq!(out, EditOutcome::Refused("date_locked"));
     }
-    let out = update(&w, w.review, MilestonePatch { agreed_date: Some(None), ..Default::default() }).await;
+    let out = update(
+        &w,
+        w.review,
+        MilestonePatch {
+            agreed_date: Some(None),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(out, EditOutcome::Refused("date_locked"));
     assert_eq!(agreed(&w, w.review).await, Some(d(12, 12)), "unchanged");
     assert_eq!(plan_status(&w).await, "confirmed");
@@ -181,13 +241,24 @@ async fn planned_end_beyond_agreed_is_refused(pool: PgPool) {
     let beyond = update(
         &w,
         w.review,
-        MilestonePatch { planned_end: Some(d(12, 13)), ..Default::default() },
+        MilestonePatch {
+            planned_end: Some(d(12, 13)),
+            ..Default::default()
+        },
     )
     .await;
     assert_eq!(beyond, EditOutcome::Refused("beyond_agreed_date"));
     // Up to the agreed date, and earlier, is fine.
     for end in [d(12, 12), d(12, 8)] {
-        let ok = update(&w, w.review, MilestonePatch { planned_end: Some(end), ..Default::default() }).await;
+        let ok = update(
+            &w,
+            w.review,
+            MilestonePatch {
+                planned_end: Some(end),
+                ..Default::default()
+            },
+        )
+        .await;
         assert_eq!(ok, applied(PlanStatus::Confirmed), "end {end}");
     }
 }
@@ -210,7 +281,11 @@ async fn finishing_early_is_allowed(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(delivered, Some(t0()));
-    assert_eq!(agreed(&w, w.delivery).await, Some(d(12, 15)), "the agreed date stands");
+    assert_eq!(
+        agreed(&w, w.delivery).await,
+        Some(d(12, 15)),
+        "the agreed date stands"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -220,7 +295,10 @@ async fn editing_while_sent_withdraws_to_draft(pool: PgPool) {
     let out = update(
         &w,
         w.review,
-        MilestonePatch { planned_end: Some(d(12, 11)), ..Default::default() },
+        MilestonePatch {
+            planned_end: Some(d(12, 11)),
+            ..Default::default()
+        },
     )
     .await;
     assert_eq!(out, applied(PlanStatus::Draft));
@@ -232,7 +310,15 @@ async fn editing_while_sent_withdraws_to_draft(pool: PgPool) {
 async fn renaming_a_client_facing_milestone_withdraws_a_sent_plan(pool: PgPool) {
     let w = world(pool).await;
     set_plan(&w, "sent").await;
-    let out = update(&w, w.review, MilestonePatch { name: Some("Layout v2 review"), ..Default::default() }).await;
+    let out = update(
+        &w,
+        w.review,
+        MilestonePatch {
+            name: Some("Layout v2 review"),
+            ..Default::default()
+        },
+    )
+    .await;
     assert_eq!(out, applied(PlanStatus::Draft));
     assert_eq!(snapshot_status(&w).await, "withdrawn");
 }
@@ -244,7 +330,11 @@ async fn internal_edit_while_sent_does_not_withdraw(pool: PgPool) {
     let out = update(
         &w,
         w.internal,
-        MilestonePatch { name: Some("Modelling and rigging"), planned_end: Some(d(12, 9)), ..Default::default() },
+        MilestonePatch {
+            name: Some("Modelling and rigging"),
+            planned_end: Some(d(12, 9)),
+            ..Default::default()
+        },
     )
     .await;
     assert_eq!(out, applied(PlanStatus::Sent));
@@ -253,7 +343,9 @@ async fn internal_edit_while_sent_does_not_withdraw(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn adding_a_review_milestone_to_a_confirmed_plan_reopens_it_and_keeps_other_agreed_dates(pool: PgPool) {
+async fn adding_a_review_milestone_to_a_confirmed_plan_reopens_it_and_keeps_other_agreed_dates(
+    pool: PgPool,
+) {
     let w = world(pool).await;
     w.s.agree(w.review, d(12, 10)).await.unwrap();
     w.s.agree(w.delivery, d(12, 15)).await.unwrap();
@@ -344,24 +436,39 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     .unwrap();
     assert_eq!(out, applied(PlanStatus::Draft));
     // Turning one into an internal milestone reopens it too.
-    let w2_review = w
-        .s
-        .milestone(w.project, 5, "Second review", MilestoneKind::Review, d(12, 7), d(12, 9))
+    let w2_review =
+        w.s.milestone(
+            w.project,
+            5,
+            "Second review",
+            MilestoneKind::Review,
+            d(12, 7),
+            d(12, 9),
+        )
         .await
         .unwrap();
     set_plan(&w, "confirmed").await;
     let out = update(
         &w,
         w2_review,
-        MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+        MilestonePatch {
+            kind: Some(MilestoneKind::Internal),
+            ..Default::default()
+        },
     )
     .await;
     assert_eq!(out, applied(PlanStatus::Draft));
     // With an agreed date neither is a direct edit any more (review C-2): it takes a
     // client-approved change request.
-    let w3_review = w
-        .s
-        .milestone(w.project, 6, "Third review", MilestoneKind::Review, d(12, 7), d(12, 9))
+    let w3_review =
+        w.s.milestone(
+            w.project,
+            6,
+            "Third review",
+            MilestoneKind::Review,
+            d(12, 7),
+            d(12, 9),
+        )
         .await
         .unwrap();
     w.s.agree(w3_review, d(12, 9)).await.unwrap();
@@ -369,7 +476,10 @@ async fn removing_a_review_milestone_reopens_a_confirmed_plan(pool: PgPool) {
     let out = update(
         &w,
         w3_review,
-        MilestonePatch { kind: Some(MilestoneKind::Internal), ..Default::default() },
+        MilestonePatch {
+            kind: Some(MilestoneKind::Internal),
+            ..Default::default()
+        },
     )
     .await;
     assert_eq!(out, db::milestones::EditOutcome::Refused("date_locked"));
@@ -391,12 +501,13 @@ async fn reorder_rewrites_positions_and_checks_the_set(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(out, applied(PlanStatus::Draft));
-    let names: Vec<String> = with_user(&w.db.app, w.lead, async |c| list_studio(c, w.project).await)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|m| m.name)
-        .collect();
+    let names: Vec<String> =
+        with_user(&w.db.app, w.lead, async |c| list_studio(c, w.project).await)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
     assert_eq!(names, vec!["Layout review", "Modelling", "Final delivery"]);
     let bad = with_user(&w.db.app, w.lead, async |c| {
         db::milestones::reorder(c, w.project, &[w.review, w.internal], t0()).await
@@ -410,10 +521,13 @@ async fn reorder_rewrites_positions_and_checks_the_set(pool: PgPool) {
 async fn task_outside_milestone_is_refused(pool: PgPool) {
     let w = world(pool).await;
     let (inside, before, after, backwards) = with_user(&w.db.app, w.lead, async |c| {
-        let inside = db::tasks::create(c, w.review, "Blocking", d(12, 6), d(12, 8), None, t0()).await?;
-        let before = db::tasks::create(c, w.review, "Early", d(12, 5), d(12, 8), None, t0()).await?;
+        let inside =
+            db::tasks::create(c, w.review, "Blocking", d(12, 6), d(12, 8), None, t0()).await?;
+        let before =
+            db::tasks::create(c, w.review, "Early", d(12, 5), d(12, 8), None, t0()).await?;
         let after = db::tasks::create(c, w.review, "Late", d(12, 8), d(12, 11), None, t0()).await?;
-        let backwards = db::tasks::create(c, w.review, "Odd", d(12, 9), d(12, 8), None, t0()).await?;
+        let backwards =
+            db::tasks::create(c, w.review, "Odd", d(12, 9), d(12, 8), None, t0()).await?;
         Ok::<_, sqlx::Error>((inside, before, after, backwards))
     })
     .await
@@ -423,9 +537,19 @@ async fn task_outside_milestone_is_refused(pool: PgPool) {
     assert_eq!(after, TaskOutcome::Refused("task_outside_milestone"));
     assert_eq!(backwards, TaskOutcome::Refused("bad_dates"));
     // Updating a task is held to the same window.
-    let TaskOutcome::Created(id) = inside else { unreachable!() };
+    let TaskOutcome::Created(id) = inside else {
+        unreachable!()
+    };
     let moved = with_user(&w.db.app, w.lead, async |c| {
-        db::tasks::update(c, id, &TaskPatch { planned_end: Some(d(12, 12)), ..Default::default() }).await
+        db::tasks::update(
+            c,
+            id,
+            &TaskPatch {
+                planned_end: Some(d(12, 12)),
+                ..Default::default()
+            },
+        )
+        .await
     })
     .await
     .unwrap();
@@ -454,7 +578,9 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
     })
     .await
     .unwrap();
-    let (TaskOutcome::Created(a), TaskOutcome::Created(b)) = (a, b) else { panic!("tasks not created") };
+    let (TaskOutcome::Created(a), TaskOutcome::Created(b)) = (a, b) else {
+        panic!("tasks not created")
+    };
     let status = async |expect: &str| {
         let got: String = sqlx::query_scalar("select status from app.milestones where id = $1")
             .bind(w.review.as_uuid())
@@ -498,42 +624,79 @@ async fn milestone_done_when_all_tasks_done(pool: PgPool) {
 async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
     let w = world(pool).await;
     // Before: the Assigned-scope artist cannot see the project.
-    let seen = with_user(&w.db.app, w.artist, async |c| db::projects::list_studio(c).await)
-        .await
-        .unwrap();
+    let seen = with_user(&w.db.app, w.artist, async |c| {
+        db::projects::list_studio(c).await
+    })
+    .await
+    .unwrap();
     assert!(seen.is_empty());
     let out = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.artist], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
+        db::milestones::set_assignees(
+            c,
+            w.review,
+            &[w.artist],
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            w.lead,
+            Utc::now(),
+        )
+        .await
     })
     .await
     .unwrap();
     assert_eq!(out, AssignOutcome::Applied);
-    let seen = with_user(&w.db.app, w.artist, async |c| db::projects::list_studio(c).await)
-        .await
-        .unwrap();
+    let seen = with_user(&w.db.app, w.artist, async |c| {
+        db::projects::list_studio(c).await
+    })
+    .await
+    .unwrap();
     assert_eq!(seen.len(), 1);
-    let names = with_user(&w.db.app, w.lead, async |c| list_assignees(c, w.project).await)
-        .await
-        .unwrap();
+    let names = with_user(&w.db.app, w.lead, async |c| {
+        list_assignees(c, w.project).await
+    })
+    .await
+    .unwrap();
     assert_eq!(names, vec![(w.review, w.artist, "Arjun".to_string())]);
     // Replacing the list empties it; with their last assignment gone, the artist's access to
     // the project goes too (review P-4).
     with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
+        db::milestones::set_assignees(
+            c,
+            w.review,
+            &[],
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            w.lead,
+            Utc::now(),
+        )
+        .await
     })
     .await
     .unwrap();
-    let names = with_user(&w.db.app, w.lead, async |c| list_assignees(c, w.project).await)
-        .await
-        .unwrap();
+    let names = with_user(&w.db.app, w.lead, async |c| {
+        list_assignees(c, w.project).await
+    })
+    .await
+    .unwrap();
     assert!(names.is_empty());
-    let still = with_user(&w.db.app, w.artist, async |c| db::projects::list_studio(c).await)
-        .await
-        .unwrap();
-    assert!(still.is_empty(), "membership released with the last assignment");
+    let still = with_user(&w.db.app, w.artist, async |c| {
+        db::projects::list_studio(c).await
+    })
+    .await
+    .unwrap();
+    assert!(
+        still.is_empty(),
+        "membership released with the last assignment"
+    );
     // Clients and unknown people are not valid assignees.
     let bad = with_user(&w.db.app, w.lead, async |c| {
-        db::milestones::set_assignees(c, w.review, &[w.riya], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(), w.lead, Utc::now()).await
+        db::milestones::set_assignees(
+            c,
+            w.review,
+            &[w.riya],
+            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+            w.lead,
+            Utc::now(),
+        )
+        .await
     })
     .await
     .unwrap();
@@ -544,7 +707,9 @@ async fn assigning_an_artist_makes_them_a_project_member(pool: PgPool) {
 async fn client_milestone_rows_carry_no_internal_dates(pool: PgPool) {
     let w = world(pool).await;
     // A plan that was never sent is invisible to the client.
-    let hidden = with_user(&w.db.app, w.riya, async |c| list_client(c, w.project).await).await.unwrap();
+    let hidden = with_user(&w.db.app, w.riya, async |c| list_client(c, w.project).await)
+        .await
+        .unwrap();
     assert!(hidden.is_empty());
     set_plan(&w, "sent").await;
     w.s.agree(w.review, d(12, 12)).await.unwrap();
@@ -553,9 +718,18 @@ async fn client_milestone_rows_carry_no_internal_dates(pool: PgPool) {
         .unwrap();
     assert_eq!(rows.len(), 3);
     let internal = rows.iter().find(|r| r.id == w.internal).unwrap();
-    assert_eq!((internal.planned_start, internal.due_date, internal.agreed), (None, None, false));
+    assert_eq!(
+        (internal.planned_start, internal.due_date, internal.agreed),
+        (None, None, false)
+    );
     let review = rows.iter().find(|r| r.id == w.review).unwrap();
-    assert_eq!((review.planned_start, review.due_date, review.agreed), (Some(d(12, 6)), Some(d(12, 12)), true));
+    assert_eq!(
+        (review.planned_start, review.due_date, review.agreed),
+        (Some(d(12, 6)), Some(d(12, 12)), true)
+    );
     let delivery = rows.iter().find(|r| r.id == w.delivery).unwrap();
-    assert_eq!((delivery.due_date, delivery.agreed), (Some(d(12, 15)), false));
+    assert_eq!(
+        (delivery.due_date, delivery.agreed),
+        (Some(d(12, 15)), false)
+    );
 }

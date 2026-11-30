@@ -24,8 +24,8 @@ use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
 use crate::milestones::{
-    allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio, lock_project,
-    people_of, release_people,
+    allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio,
+    lock_project, people_of, release_people,
 };
 
 /// What the studio asks the client to approve.
@@ -131,7 +131,11 @@ async fn fits_order(
     position: i32,
     new_due: NaiveDate,
 ) -> Result<bool, sqlx::Error> {
-    let facts: Vec<_> = list_studio(conn, project).await?.iter().map(|m| m.facts()).collect();
+    let facts: Vec<_> = list_studio(conn, project)
+        .await?
+        .iter()
+        .map(|m| m.facts())
+        .collect();
     Ok(due_fits_client_order(&facts, position, new_due))
 }
 
@@ -258,11 +262,20 @@ pub async fn decide(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<DecideOutcome, sqlx::Error> {
-    allowing_agreed_change(conn, async |c| decide_in_window(c, id, approve, note, by, now).await)
-        .await
+    allowing_agreed_change(conn, async |c| {
+        decide_in_window(c, id, approve, note, by, now).await
+    })
+    .await
 }
 
-type Pending = (String, String, Option<Uuid>, String, NaiveDate, Option<NaiveDate>);
+type Pending = (
+    String,
+    String,
+    Option<Uuid>,
+    String,
+    NaiveDate,
+    Option<NaiveDate>,
+);
 
 async fn decide_in_window(
     conn: &mut PgConnection,
@@ -337,7 +350,14 @@ async fn decide_in_window(
                     return Ok(DecideOutcome::Refused("request_stale"));
                 }
                 release_people(conn, project, &people, Some(by), now).await?;
-                apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
+                apply_effect(
+                    conn,
+                    project,
+                    plan,
+                    structure_edit_effect(plan, m_kind),
+                    now,
+                )
+                .await?;
             }
             (ChangeKind::MakeInternal, _) => {
                 sqlx::query(
@@ -346,7 +366,14 @@ async fn decide_in_window(
                 .bind(milestone)
                 .execute(&mut *conn)
                 .await?;
-                apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
+                apply_effect(
+                    conn,
+                    project,
+                    plan,
+                    structure_edit_effect(plan, m_kind),
+                    now,
+                )
+                .await?;
             }
             (ChangeKind::Move, None) => return Ok(DecideOutcome::Refused("request_stale")),
         }
@@ -366,7 +393,11 @@ async fn decide_in_window(
         conn,
         audit(
             by,
-            if approve { "date_change.approved" } else { "date_change.declined" },
+            if approve {
+                "date_change.approved"
+            } else {
+                "date_change.declined"
+            },
             id.as_uuid(),
             serde_json::json!({
                 "project": project,
@@ -407,7 +438,13 @@ pub async fn withdraw(
     if changed == 1 {
         record(
             conn,
-            audit(by, "date_change.withdrawn", id.as_uuid(), serde_json::json!({}), now),
+            audit(
+                by,
+                "date_change.withdrawn",
+                id.as_uuid(),
+                serde_json::json!({}),
+                now,
+            ),
         )
         .await?;
     }
@@ -467,7 +504,21 @@ async fn list_named(
     Ok(rows
         .into_iter()
         .map(
-            |(id, kind, milestone, name, from_date, to_date, reason, status, by, at, decided_at, decided_by, note)| {
+            |(
+                id,
+                kind,
+                milestone,
+                name,
+                from_date,
+                to_date,
+                reason,
+                status,
+                by,
+                at,
+                decided_at,
+                decided_by,
+                note,
+            )| {
                 DateChangeRow {
                     id: DateChangeId(id),
                     kind: ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move),

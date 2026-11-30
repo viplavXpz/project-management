@@ -3,12 +3,11 @@
 //! the uniform `not_invited` failure. Runs under a real `xp_app` login with a fake
 //! `IdTokenVerifier` (the real token exchange is tested in `crates/auth/tests`).
 
-
+use crate::common::*;
 use auth::google::{GoogleError, IdClaims};
 use axum::{body::Body, http::Response, http::StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use crate::common::*;
 use domain::ids::UserId;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;

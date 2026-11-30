@@ -228,8 +228,14 @@ async fn delivery(
 #[openapi(
     paths(delivery),
     components(schemas(
-        DeliveryStudio, DeliveryClient, DeliveryDoc, FinalVersionStudio, FinalVersionClient,
-        FinalFileStudio, FinalFileClient, DownloadLogEntry
+        DeliveryStudio,
+        DeliveryClient,
+        DeliveryDoc,
+        FinalVersionStudio,
+        FinalVersionClient,
+        FinalFileStudio,
+        FinalFileClient,
+        DownloadLogEntry
     ))
 )]
 pub struct Doc;

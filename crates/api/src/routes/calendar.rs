@@ -97,10 +97,11 @@ fn parse(body: CalendarView) -> Result<Calendar, ApiError> {
         crate::scope::check_date(h.date)?;
     }
     if body.holidays.len() > MAX_HOLIDAYS
-        || body
-            .holidays
-            .iter()
-            .any(|h| h.name.trim().is_empty() || crate::scope::has_control(&h.name) || h.name.chars().count() > NAME_MAX_CHARS)
+        || body.holidays.iter().any(|h| {
+            h.name.trim().is_empty()
+                || crate::scope::has_control(&h.name)
+                || h.name.chars().count() > NAME_MAX_CHARS
+        })
     {
         return Err(ApiError::Unprocessable("invalid_holidays"));
     }
@@ -124,7 +125,10 @@ fn parse(body: CalendarView) -> Result<Calendar, ApiError> {
     security(("session" = [])),
     responses((status = 200, body = CalendarView), (status = 404))
 )]
-async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<CalendarView>, ApiError> {
+async fn read(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<CalendarView>, ApiError> {
     require(&p, Cap::SettingsManage)?;
     let calendar = with_user(&state.db, p.user_id, db::calendar::get).await?;
     Ok(Json(view(calendar)))

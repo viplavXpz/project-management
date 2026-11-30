@@ -37,22 +37,71 @@ struct World {
 
 async fn world(pool: PgPool) -> World {
     let h = harness(pool).await;
-    let lena = h.studio.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
-    let arun = h.studio.staff("Arun", "arun@xperie.nz", h.roles.artist).await.unwrap();
-    let bea = h.studio.staff("Bea", "bea@xperie.nz", h.roles.artist).await.unwrap();
+    let lena = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let arun = h
+        .studio
+        .staff("Arun", "arun@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
+    let bea = h
+        .studio
+        .staff("Bea", "bea@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let company = h.studio.client_company("Kestrel").await.unwrap();
     let p1 = h.studio.project(company, "KES-1", "Alpha").await.unwrap();
     let p2 = h.studio.project(company, "KES-2", "Beta").await.unwrap();
     h.studio.assign(p1, arun).await.unwrap();
     h.studio.assign(p2, bea).await.unwrap();
-    let riya = h.studio.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let riya = h
+        .studio
+        .client(company, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
     h.studio
         .member(p1, riya, Some(h.roles.client_lead), MemberStatus::Active)
         .await
         .unwrap();
-    let review = h.studio.milestone(p1, 0, "Layout review", MilestoneKind::Review, d(12, 6), d(12, 10)).await.unwrap();
-    let delivery = h.studio.milestone(p1, 1, "Final delivery", MilestoneKind::Delivery, d(12, 11), d(12, 15)).await.unwrap();
-    let other = h.studio.milestone(p2, 0, "Other review", MilestoneKind::Review, d(12, 1), d(12, 5)).await.unwrap();
+    let review = h
+        .studio
+        .milestone(
+            p1,
+            0,
+            "Layout review",
+            MilestoneKind::Review,
+            d(12, 6),
+            d(12, 10),
+        )
+        .await
+        .unwrap();
+    let delivery = h
+        .studio
+        .milestone(
+            p1,
+            1,
+            "Final delivery",
+            MilestoneKind::Delivery,
+            d(12, 11),
+            d(12, 15),
+        )
+        .await
+        .unwrap();
+    let other = h
+        .studio
+        .milestone(
+            p2,
+            0,
+            "Other review",
+            MilestoneKind::Review,
+            d(12, 1),
+            d(12, 5),
+        )
+        .await
+        .unwrap();
     World {
         lena_s: h.session_for(lena).await,
         arun_s: h.session_for(arun).await,
@@ -69,14 +118,23 @@ async fn world(pool: PgPool) -> World {
     }
 }
 
-async fn call(w: &World, method: Method, uri: &str, s: &str, body: Option<Value>) -> (StatusCode, Value) {
+async fn call(
+    w: &World,
+    method: Method,
+    uri: &str,
+    s: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
     let res = w.h.call(method, uri, Some(s), body).await;
     (res.status(), body_json(res).await)
 }
 
 async fn raw(res: Response<Body>) -> (StatusCode, Vec<u8>) {
     let status = res.status();
-    (status, res.into_body().collect().await.unwrap().to_bytes().to_vec())
+    (
+        status,
+        res.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
 }
 
 fn refused(code: &str) -> (StatusCode, Value) {
@@ -92,7 +150,10 @@ fn versions_uri(project: ProjectId) -> String {
 }
 
 async fn ready_file(w: &World, project: ProjectId, name: &str) -> Uuid {
-    w.h.studio.file(NewFile::ready(project, "review", name, w.lena)).await.unwrap()
+    w.h.studio
+        .file(NewFile::ready(project, "review", name, w.lena))
+        .await
+        .unwrap()
 }
 
 async fn create_version(w: &World, s: &str, milestone: MilestoneId, kind: &str) -> Value {
@@ -126,10 +187,31 @@ fn keys_of(v: &Value, out: &mut Vec<String>) {
 async fn lead_creates_version_and_items_with_carry_over(pool: PgPool) {
     let w = world(pool).await;
     let slots_uri = format!("/api/projects/{}/milestones/{}/slots", w.p1, w.review);
-    let (status, hero) = call(&w, Method::POST, &slots_uri, &w.lena_s, Some(json!({ "name": "Hero 16:9" }))).await;
+    let (status, hero) = call(
+        &w,
+        Method::POST,
+        &slots_uri,
+        &w.lena_s,
+        Some(json!({ "name": "Hero 16:9" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{hero}");
-    let (_, still) = call(&w, Method::POST, &slots_uri, &w.lena_s, Some(json!({ "name": "Still 07" }))).await;
-    let dup = call(&w, Method::POST, &slots_uri, &w.lena_s, Some(json!({ "name": "hero 16:9" }))).await;
+    let (_, still) = call(
+        &w,
+        Method::POST,
+        &slots_uri,
+        &w.lena_s,
+        Some(json!({ "name": "Still 07" })),
+    )
+    .await;
+    let dup = call(
+        &w,
+        Method::POST,
+        &slots_uri,
+        &w.lena_s,
+        Some(json!({ "name": "hero 16:9" })),
+    )
+    .await;
     assert_eq!(dup, refused("slot_name_taken"));
     let (s1, s2) = (hero["id"].clone(), still["id"].clone());
     let rename = call(
@@ -172,7 +254,10 @@ async fn lead_creates_version_and_items_with_carry_over(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{v1}");
     assert_eq!(v1["items"].as_array().unwrap().len(), 2);
     assert_eq!(v1["items"][0]["slot_name"], json!("Hero 16:9"));
-    assert_eq!(v1["items"][0]["file"]["original_name"], json!("hero_v1.mp4"));
+    assert_eq!(
+        v1["items"][0]["file"]["original_name"],
+        json!("hero_v1.mp4")
+    );
     assert_eq!(v1["items"][0]["file"]["status"], json!("ready"));
 
     let v2 = create_version(&w, &w.lena_s, w.review, "review").await;
@@ -195,7 +280,10 @@ async fn lead_creates_version_and_items_with_carry_over(pool: PgPool) {
     assert!(v2["items"][0].get("carried_from_version_id").is_none());
 
     // Exactly one source per item.
-    for item in [json!({ "slot_id": s1 }), json!({ "slot_id": s1, "file_id": f1, "carry_from_version_id": v1_id })] {
+    for item in [
+        json!({ "slot_id": s1 }),
+        json!({ "slot_id": s1, "file_id": f1, "carry_from_version_id": v1_id }),
+    ] {
         let res = call(
             &w,
             Method::PUT,
@@ -229,11 +317,30 @@ async fn lead_creates_version_and_items_with_carry_over(pool: PgPool) {
     assert_eq!(cleared["label"], json!("Second pass"));
     assert!(cleared.get("note").is_none());
 
-    let (status, list) = call(&w, Method::GET, &format!("{}?milestone={}", versions_uri(w.p1), w.review), &w.lena_s, None).await;
+    let (status, list) = call(
+        &w,
+        Method::GET,
+        &format!("{}?milestone={}", versions_uri(w.p1), w.review),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    let numbers: Vec<i64> = list.as_array().unwrap().iter().map(|v| v["number"].as_i64().unwrap()).collect();
+    let numbers: Vec<i64> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["number"].as_i64().unwrap())
+        .collect();
     assert_eq!(numbers, vec![1, 2]);
-    let (_, none) = call(&w, Method::GET, &format!("{}?milestone={}", versions_uri(w.p1), w.delivery), &w.lena_s, None).await;
+    let (_, none) = call(
+        &w,
+        Method::GET,
+        &format!("{}?milestone={}", versions_uri(w.p1), w.delivery),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(none, json!([]));
 
     // A final only on the Delivery milestone.
@@ -249,21 +356,31 @@ async fn lead_creates_version_and_items_with_carry_over(pool: PgPool) {
     let fin = create_version(&w, &w.lena_s, w.delivery, "final").await;
     assert_eq!(fin["kind"], json!("final"));
     // A review file is not a master.
-    let delivery_slot = w.h.studio.slot(w.delivery, 0, "Master", w.lena).await.unwrap();
+    let delivery_slot =
+        w.h.studio
+            .slot(w.delivery, 0, "Master", w.lena)
+            .await
+            .unwrap();
     let res = call(
         &w,
         Method::PUT,
-        &format!("{}/{}/items", versions_uri(w.p1), fin["id"].as_str().unwrap()),
+        &format!(
+            "{}/{}/items",
+            versions_uri(w.p1),
+            fin["id"].as_str().unwrap()
+        ),
         &w.lena_s,
         Some(json!({ "items": [{ "slot_id": delivery_slot, "file_id": f1 }] })),
     )
     .await;
     assert_eq!(res, refused("file_purpose_mismatch"));
     assert!(
-        sqlx::query_scalar::<_, i64>("select count(*) from app.audit_events where action like 'version.%'")
-            .fetch_one(&w.h.db.admin)
-            .await
-            .unwrap()
+        sqlx::query_scalar::<_, i64>(
+            "select count(*) from app.audit_events where action like 'version.%'"
+        )
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap()
             >= 6
     );
 }
@@ -273,36 +390,80 @@ async fn artist_on_unassigned_project_gets_404(pool: PgPool) {
     let w = world(pool).await;
     // Bea is assigned to P2 only.
     let slots_uri = format!("/api/projects/{}/milestones/{}/slots", w.p1, w.review);
-    assert_eq!(call(&w, Method::GET, &versions_uri(w.p1), &w.bea_s, None).await, not_found());
     assert_eq!(
-        call(&w, Method::POST, &versions_uri(w.p1), &w.bea_s, Some(json!({ "milestone_id": w.review, "kind": "review" }))).await,
+        call(&w, Method::GET, &versions_uri(w.p1), &w.bea_s, None).await,
         not_found()
     );
-    assert_eq!(call(&w, Method::GET, &slots_uri, &w.bea_s, None).await, not_found());
-    assert_eq!(call(&w, Method::POST, &slots_uri, &w.bea_s, Some(json!({ "name": "X" }))).await, not_found());
+    assert_eq!(
+        call(
+            &w,
+            Method::POST,
+            &versions_uri(w.p1),
+            &w.bea_s,
+            Some(json!({ "milestone_id": w.review, "kind": "review" }))
+        )
+        .await,
+        not_found()
+    );
+    assert_eq!(
+        call(&w, Method::GET, &slots_uri, &w.bea_s, None).await,
+        not_found()
+    );
+    assert_eq!(
+        call(
+            &w,
+            Method::POST,
+            &slots_uri,
+            &w.bea_s,
+            Some(json!({ "name": "X" }))
+        )
+        .await,
+        not_found()
+    );
     // Arun is assigned to P1.
     let (status, _) = call(&w, Method::GET, &versions_uri(w.p1), &w.arun_s, None).await;
     assert_eq!(status, StatusCode::OK);
     create_version(&w, &w.arun_s, w.review, "review").await;
     // Artists hold no final.upload.
     assert_eq!(
-        call(&w, Method::POST, &versions_uri(w.p1), &w.arun_s, Some(json!({ "milestone_id": w.delivery, "kind": "final" }))).await,
+        call(
+            &w,
+            Method::POST,
+            &versions_uri(w.p1),
+            &w.arun_s,
+            Some(json!({ "milestone_id": w.delivery, "kind": "final" }))
+        )
+        .await,
         not_found()
     );
 }
 
 /// A shared version (client number 1) with one ready item, and an internal one.
 async fn shared_and_internal(w: &World) -> (Uuid, Uuid, Uuid) {
-    let slot = w.h.studio.slot(w.review, 0, "Hero 16:9", w.lena).await.unwrap();
+    let slot =
+        w.h.studio
+            .slot(w.review, 0, "Hero 16:9", w.lena)
+            .await
+            .unwrap();
     let file = ready_file(w, w.p1, "hero_by_arun.mp4").await;
     let items = [(slot, file)];
-    let internal = w.h.studio.version(NewVersion { items: &items, ..NewVersion::internal(w.review, 1, w.lena) }).await.unwrap();
-    let shared = w
-        .h
-        .studio
-        .version(NewVersion { items: &items, shared_as: Some(1), ..NewVersion::internal(w.review, 2, w.arun) })
-        .await
-        .unwrap();
+    let internal =
+        w.h.studio
+            .version(NewVersion {
+                items: &items,
+                ..NewVersion::internal(w.review, 1, w.lena)
+            })
+            .await
+            .unwrap();
+    let shared =
+        w.h.studio
+            .version(NewVersion {
+                items: &items,
+                shared_as: Some(1),
+                ..NewVersion::internal(w.review, 2, w.arun)
+            })
+            .await
+            .unwrap();
     (shared, internal, slot)
 }
 
@@ -318,17 +479,38 @@ async fn client_list_has_only_shared_and_client_shape(pool: PgPool) {
     assert_eq!(list[0]["client_number"], json!(1));
     assert_eq!(list[0]["items"][0]["slot_name"], json!("Hero 16:9"));
     assert_eq!(list[0]["items"][0]["slot_id"], json!(slot));
-    let (status, one) = call(&w, Method::GET, &format!("{}/{shared}", versions_uri(w.p1)), &w.riya_s, None).await;
+    let (status, one) = call(
+        &w,
+        Method::GET,
+        &format!("{}/{shared}", versions_uri(w.p1)),
+        &w.riya_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     for v in [&json!(list), &one] {
         let mut keys = Vec::new();
         keys_of(v, &mut keys);
         for banned in [
-            "number", "created_by", "created_at", "original_name", "status", "failure_code", "flags",
-            "note", "visibility", "ever_shared", "size_bytes", "purpose", "carried_from_version_id",
+            "number",
+            "created_by",
+            "created_at",
+            "original_name",
+            "status",
+            "failure_code",
+            "flags",
+            "note",
+            "visibility",
+            "ever_shared",
+            "size_bytes",
+            "purpose",
+            "carried_from_version_id",
             "watermark_mode",
         ] {
-            assert!(!keys.iter().any(|k| k == banned), "client JSON has {banned}: {v}");
+            assert!(
+                !keys.iter().any(|k| k == banned),
+                "client JSON has {banned}: {v}"
+            );
         }
     }
     assert!(!one.to_string().contains("hero_by_arun"), "{one}");
@@ -340,8 +522,19 @@ async fn client_gets_identical_404_for_internal_version(pool: PgPool) {
     let w = world(pool).await;
     let (_, internal, _) = shared_and_internal(&w).await;
     let mut bodies = Vec::new();
-    for id in [internal.to_string(), Uuid::now_v7().to_string(), "nope".to_string()] {
-        let res = w.h.call(Method::GET, &format!("{}/{id}", versions_uri(w.p1)), Some(&w.riya_s), None).await;
+    for id in [
+        internal.to_string(),
+        Uuid::now_v7().to_string(),
+        "nope".to_string(),
+    ] {
+        let res =
+            w.h.call(
+                Method::GET,
+                &format!("{}/{id}", versions_uri(w.p1)),
+                Some(&w.riya_s),
+                None,
+            )
+            .await;
         let (status, bytes) = raw(res).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         bodies.push(bytes);
@@ -349,13 +542,30 @@ async fn client_gets_identical_404_for_internal_version(pool: PgPool) {
     assert!(bodies.windows(2).all(|b| b[0] == b[1]));
     // Clients have no slot list and write nothing.
     let slots_uri = format!("/api/projects/{}/milestones/{}/slots", w.p1, w.review);
-    assert_eq!(call(&w, Method::GET, &slots_uri, &w.riya_s, None).await, not_found());
     assert_eq!(
-        call(&w, Method::POST, &versions_uri(w.p1), &w.riya_s, Some(json!({ "milestone_id": w.review, "kind": "review" }))).await,
+        call(&w, Method::GET, &slots_uri, &w.riya_s, None).await,
         not_found()
     );
     assert_eq!(
-        call(&w, Method::DELETE, &format!("{}/{internal}", versions_uri(w.p1)), &w.riya_s, None).await,
+        call(
+            &w,
+            Method::POST,
+            &versions_uri(w.p1),
+            &w.riya_s,
+            Some(json!({ "milestone_id": w.review, "kind": "review" }))
+        )
+        .await,
+        not_found()
+    );
+    assert_eq!(
+        call(
+            &w,
+            Method::DELETE,
+            &format!("{}/{internal}", versions_uri(w.p1)),
+            &w.riya_s,
+            None
+        )
+        .await,
         not_found()
     );
 }
@@ -363,23 +573,64 @@ async fn client_gets_identical_404_for_internal_version(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn forged_version_from_other_project_is_404(pool: PgPool) {
     let w = world(pool).await;
-    let foreign = w.h.studio.version(NewVersion::internal(w.other, 1, w.lena)).await.unwrap();
+    let foreign =
+        w.h.studio
+            .version(NewVersion::internal(w.other, 1, w.lena))
+            .await
+            .unwrap();
     let slot = w.h.studio.slot(w.review, 0, "Hero", w.lena).await.unwrap();
     let base = format!("{}/{foreign}", versions_uri(w.p1));
-    assert_eq!(call(&w, Method::GET, &base, &w.lena_s, None).await, not_found());
-    assert_eq!(call(&w, Method::PATCH, &base, &w.lena_s, Some(json!({ "label": "x" }))).await, not_found());
     assert_eq!(
-        call(&w, Method::PUT, &format!("{base}/items"), &w.lena_s, Some(json!({ "items": [] }))).await,
+        call(&w, Method::GET, &base, &w.lena_s, None).await,
         not_found()
     );
-    assert_eq!(call(&w, Method::DELETE, &base, &w.lena_s, None).await, not_found());
+    assert_eq!(
+        call(
+            &w,
+            Method::PATCH,
+            &base,
+            &w.lena_s,
+            Some(json!({ "label": "x" }))
+        )
+        .await,
+        not_found()
+    );
+    assert_eq!(
+        call(
+            &w,
+            Method::PUT,
+            &format!("{base}/items"),
+            &w.lena_s,
+            Some(json!({ "items": [] }))
+        )
+        .await,
+        not_found()
+    );
+    assert_eq!(
+        call(&w, Method::DELETE, &base, &w.lena_s, None).await,
+        not_found()
+    );
     // A milestone of P2 through P1's path.
     assert_eq!(
-        call(&w, Method::POST, &versions_uri(w.p1), &w.lena_s, Some(json!({ "milestone_id": w.other, "kind": "review" }))).await,
+        call(
+            &w,
+            Method::POST,
+            &versions_uri(w.p1),
+            &w.lena_s,
+            Some(json!({ "milestone_id": w.other, "kind": "review" }))
+        )
+        .await,
         not_found()
     );
     assert_eq!(
-        call(&w, Method::GET, &format!("/api/projects/{}/milestones/{}/slots", w.p1, w.other), &w.lena_s, None).await,
+        call(
+            &w,
+            Method::GET,
+            &format!("/api/projects/{}/milestones/{}/slots", w.p1, w.other),
+            &w.lena_s,
+            None
+        )
+        .await,
         not_found()
     );
     // A file of P2 in a P1 version.
@@ -388,7 +639,11 @@ async fn forged_version_from_other_project_is_404(pool: PgPool) {
     let res = call(
         &w,
         Method::PUT,
-        &format!("{}/{}/items", versions_uri(w.p1), mine["id"].as_str().unwrap()),
+        &format!(
+            "{}/{}/items",
+            versions_uri(w.p1),
+            mine["id"].as_str().unwrap()
+        ),
         &w.lena_s,
         Some(json!({ "items": [{ "slot_id": slot, "file_id": theirs }] })),
     )
@@ -396,7 +651,14 @@ async fn forged_version_from_other_project_is_404(pool: PgPool) {
     assert_eq!(res, refused("file_not_found"));
     // And re-processing P2's file through P1's path.
     assert_eq!(
-        call(&w, Method::POST, &format!("/api/projects/{}/files/{theirs}/reprocess", w.p1), &w.lena_s, Some(json!({}))).await,
+        call(
+            &w,
+            Method::POST,
+            &format!("/api/projects/{}/files/{theirs}/reprocess", w.p1),
+            &w.lena_s,
+            Some(json!({}))
+        )
+        .await,
         not_found()
     );
 }
@@ -446,25 +708,61 @@ async fn frozen_after_share(pool: PgPool) {
 async fn delete_shared_is_version_shared(pool: PgPool) {
     let w = world(pool).await;
     let (shared, internal, _) = shared_and_internal(&w).await;
-    let res = call(&w, Method::DELETE, &format!("{}/{shared}", versions_uri(w.p1)), &w.lena_s, None).await;
+    let res = call(
+        &w,
+        Method::DELETE,
+        &format!("{}/{shared}", versions_uri(w.p1)),
+        &w.lena_s,
+        None,
+    )
+    .await;
     assert_eq!(res, refused("version_shared"));
     // Arun is neither the creator of Lena's version nor a sharer.
-    let res = call(&w, Method::DELETE, &format!("{}/{internal}", versions_uri(w.p1)), &w.arun_s, None).await;
+    let res = call(
+        &w,
+        Method::DELETE,
+        &format!("{}/{internal}", versions_uri(w.p1)),
+        &w.arun_s,
+        None,
+    )
+    .await;
     assert_eq!(res, not_found());
-    let res = w.h.call(Method::DELETE, &format!("{}/{internal}", versions_uri(w.p1)), Some(&w.lena_s), None).await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(call(&w, Method::GET, &format!("{}/{internal}", versions_uri(w.p1)), &w.lena_s, None).await, not_found());
-    // Arun deletes his own unshared version.
-    let own = create_version(&w, &w.arun_s, w.review, "review").await;
-    let res = w
-        .h
-        .call(Method::DELETE, &format!("{}/{}", versions_uri(w.p1), own["id"].as_str().unwrap()), Some(&w.arun_s), None)
+    let res =
+        w.h.call(
+            Method::DELETE,
+            &format!("{}/{internal}", versions_uri(w.p1)),
+            Some(&w.lena_s),
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    let deleted: i64 = sqlx::query_scalar("select count(*) from app.versions where deleted_at is not null")
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
+    assert_eq!(
+        call(
+            &w,
+            Method::GET,
+            &format!("{}/{internal}", versions_uri(w.p1)),
+            &w.lena_s,
+            None
+        )
+        .await,
+        not_found()
+    );
+    // Arun deletes his own unshared version.
+    let own = create_version(&w, &w.arun_s, w.review, "review").await;
+    let res =
+        w.h.call(
+            Method::DELETE,
+            &format!("{}/{}", versions_uri(w.p1), own["id"].as_str().unwrap()),
+            Some(&w.arun_s),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let deleted: i64 =
+        sqlx::query_scalar("select count(*) from app.versions where deleted_at is not null")
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(deleted, 2, "soft-deleted, not removed");
 }
 
@@ -472,37 +770,80 @@ async fn delete_shared_is_version_shared(pool: PgPool) {
 async fn artist_names_hidden_without_capability(pool: PgPool) {
     let w = world(pool).await;
     let (shared, internal, _) = shared_and_internal(&w).await;
-    let quiet = w
-        .h
-        .studio
-        .role(Side::Studio, "Coordinator", Some(ProjectScope::All), &[Cap::ProjectView, Cap::VersionViewInternal])
-        .await
-        .unwrap();
-    let cleo = w.h.studio.staff("Cleo", "cleo@xperie.nz", quiet).await.unwrap();
+    let quiet =
+        w.h.studio
+            .role(
+                Side::Studio,
+                "Coordinator",
+                Some(ProjectScope::All),
+                &[Cap::ProjectView, Cap::VersionViewInternal],
+            )
+            .await
+            .unwrap();
+    let cleo =
+        w.h.studio
+            .staff("Cleo", "cleo@xperie.nz", quiet)
+            .await
+            .unwrap();
     let cleo_s = w.h.session_for(cleo).await;
     let (status, list) = call(&w, Method::GET, &versions_uri(w.p1), &cleo_s, None).await;
     assert_eq!(status, StatusCode::OK);
-    let by: Vec<&Value> = list.as_array().unwrap().iter().map(|v| &v["created_by"]).collect();
+    let by: Vec<&Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| &v["created_by"])
+        .collect();
     assert_eq!(by, vec![&json!("Studio"), &json!("Studio")]);
     assert!(!list.to_string().contains("Arun") && !list.to_string().contains("Lena"));
     let (_, list) = call(&w, Method::GET, &versions_uri(w.p1), &w.lena_s, None).await;
-    let by: Vec<&Value> = list.as_array().unwrap().iter().map(|v| &v["created_by"]).collect();
+    let by: Vec<&Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| &v["created_by"])
+        .collect();
     assert_eq!(by, vec![&json!("Lena"), &json!("Arun")]);
 
     // Someone with version.view_shared only sees shared versions (studio shape).
-    let viewer = w
-        .h
-        .studio
-        .role(Side::Studio, "Viewer", Some(ProjectScope::All), &[Cap::ProjectView, Cap::VersionViewShared])
-        .await
-        .unwrap();
-    let vic = w.h.studio.staff("Vic", "vic@xperie.nz", viewer).await.unwrap();
+    let viewer =
+        w.h.studio
+            .role(
+                Side::Studio,
+                "Viewer",
+                Some(ProjectScope::All),
+                &[Cap::ProjectView, Cap::VersionViewShared],
+            )
+            .await
+            .unwrap();
+    let vic =
+        w.h.studio
+            .staff("Vic", "vic@xperie.nz", viewer)
+            .await
+            .unwrap();
     let vic_s = w.h.session_for(vic).await;
     let (_, list) = call(&w, Method::GET, &versions_uri(w.p1), &vic_s, None).await;
     let ids: Vec<&Value> = list.as_array().unwrap().iter().map(|v| &v["id"]).collect();
     assert_eq!(ids, vec![&json!(shared)]);
-    assert_eq!(call(&w, Method::GET, &format!("{}/{internal}", versions_uri(w.p1)), &vic_s, None).await, not_found());
-    let (status, _) = call(&w, Method::GET, &format!("{}/{shared}", versions_uri(w.p1)), &vic_s, None).await;
+    assert_eq!(
+        call(
+            &w,
+            Method::GET,
+            &format!("{}/{internal}", versions_uri(w.p1)),
+            &vic_s,
+            None
+        )
+        .await,
+        not_found()
+    );
+    let (status, _) = call(
+        &w,
+        Method::GET,
+        &format!("{}/{shared}", versions_uri(w.p1)),
+        &vic_s,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -514,11 +855,12 @@ async fn reprocess_enqueues(pool: PgPool) {
     let (status, body) = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({}))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let job = body["job_id"].as_str().unwrap();
-    let key: String = sqlx::query_scalar("select idempotency_key from app.jobs where id = $1::uuid")
-        .bind(job)
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
+    let key: String =
+        sqlx::query_scalar("select idempotency_key from app.jobs where id = $1::uuid")
+            .bind(job)
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(key, format!("process:{file}:2"));
     // One run at a time (gate 3, B-1): refused while that job waits.
     let res = w.h.call(Method::POST, &uri, Some(&w.lena_s), None).await;
@@ -531,10 +873,23 @@ async fn reprocess_enqueues(pool: PgPool) {
     let res = w.h.call(Method::POST, &uri, Some(&w.lena_s), None).await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
     // An EXR view on a video is refused; clients get the uniform 404.
-    let res = call(&w, Method::POST, &uri, &w.lena_s, Some(json!({ "exr_view": "aces_sdr" }))).await;
+    let res = call(
+        &w,
+        Method::POST,
+        &uri,
+        &w.lena_s,
+        Some(json!({ "exr_view": "aces_sdr" })),
+    )
+    .await;
     assert_eq!(res, refused("exr_view_not_applicable"));
-    assert_eq!(call(&w, Method::POST, &uri, &w.riya_s, Some(json!({}))).await, not_found());
-    let jobs: i64 = sqlx::query_scalar("select count(*) from app.jobs").fetch_one(&w.h.db.admin).await.unwrap();
+    assert_eq!(
+        call(&w, Method::POST, &uri, &w.riya_s, Some(json!({}))).await,
+        not_found()
+    );
+    let jobs: i64 = sqlx::query_scalar("select count(*) from app.jobs")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
     assert_eq!(jobs, 2);
 }
 
@@ -544,7 +899,12 @@ fn item_slots(v: &Value) -> Vec<(String, String)> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|i| (i["slot_id"].as_str().unwrap().to_string(), i["file"]["id"].as_str().unwrap().to_string()))
+        .map(|i| {
+            (
+                i["slot_id"].as_str().unwrap().to_string(),
+                i["file"]["id"].as_str().unwrap().to_string(),
+            )
+        })
         .collect()
 }
 
@@ -554,8 +914,16 @@ fn item_slots(v: &Value) -> Vec<(String, String)> {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn put_one_item_keeps_the_other_items(pool: PgPool) {
     let w = world(pool).await;
-    let hero = w.h.studio.slot(w.review, 0, "Hero 16:9", w.lena).await.unwrap();
-    let still = w.h.studio.slot(w.review, 1, "Still 07", w.lena).await.unwrap();
+    let hero =
+        w.h.studio
+            .slot(w.review, 0, "Hero 16:9", w.lena)
+            .await
+            .unwrap();
+    let still =
+        w.h.studio
+            .slot(w.review, 1, "Still 07", w.lena)
+            .await
+            .unwrap();
     let extra = w.h.studio.slot(w.review, 2, "Extra", w.lena).await.unwrap();
     let a = ready_file(&w, w.p1, "a.mp4").await;
     let b = ready_file(&w, w.p1, "b.mp4").await;
@@ -565,20 +933,47 @@ async fn put_one_item_keeps_the_other_items(pool: PgPool) {
     let item = |slot: &Uuid| format!("{}/{v1}/items/{slot}", versions_uri(w.p1));
 
     // Two uploads land one after the other, each knowing only its own slot.
-    let (status, body) = call(&w, Method::PUT, &item(&hero), &w.lena_s, Some(json!({ "file_id": a }))).await;
+    let (status, body) = call(
+        &w,
+        Method::PUT,
+        &item(&hero),
+        &w.lena_s,
+        Some(json!({ "file_id": a })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = call(&w, Method::PUT, &item(&still), &w.arun_s, Some(json!({ "file_id": b }))).await;
+    let (status, body) = call(
+        &w,
+        Method::PUT,
+        &item(&still),
+        &w.arun_s,
+        Some(json!({ "file_id": b })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         item_slots(&body),
-        vec![(hero.to_string(), a.to_string()), (still.to_string(), b.to_string())]
+        vec![
+            (hero.to_string(), a.to_string()),
+            (still.to_string(), b.to_string())
+        ]
     );
 
     // Replacing a slot keeps its place; a new slot goes last.
-    let (_, body) = call(&w, Method::PUT, &item(&hero), &w.lena_s, Some(json!({ "file_id": c }))).await;
+    let (_, body) = call(
+        &w,
+        Method::PUT,
+        &item(&hero),
+        &w.lena_s,
+        Some(json!({ "file_id": c })),
+    )
+    .await;
     assert_eq!(
         item_slots(&body),
-        vec![(hero.to_string(), c.to_string()), (still.to_string(), b.to_string())]
+        vec![
+            (hero.to_string(), c.to_string()),
+            (still.to_string(), b.to_string())
+        ]
     );
 
     // Carry one slot over from the earlier version into a new one.
@@ -597,10 +992,28 @@ async fn put_one_item_keeps_the_other_items(pool: PgPool) {
     assert_eq!(body["items"][0]["file"]["id"], json!(b));
 
     // The same refusals as the full list.
-    let res = call(&w, Method::PUT, &item(&extra), &w.lena_s, Some(json!({ "carry_from_version_id": v2 }))).await;
+    let res = call(
+        &w,
+        Method::PUT,
+        &item(&extra),
+        &w.lena_s,
+        Some(json!({ "carry_from_version_id": v2 })),
+    )
+    .await;
     assert_eq!(res, refused("carry_source_missing"));
-    let other_slot = w.h.studio.slot(w.other, 0, "Elsewhere", w.lena).await.unwrap();
-    let res = call(&w, Method::PUT, &item(&other_slot), &w.lena_s, Some(json!({ "file_id": a }))).await;
+    let other_slot =
+        w.h.studio
+            .slot(w.other, 0, "Elsewhere", w.lena)
+            .await
+            .unwrap();
+    let res = call(
+        &w,
+        Method::PUT,
+        &item(&other_slot),
+        &w.lena_s,
+        Some(json!({ "file_id": a })),
+    )
+    .await;
     assert_eq!(res, refused("slot_not_found"));
     let (status, _) = call(
         &w,
@@ -612,7 +1025,14 @@ async fn put_one_item_keeps_the_other_items(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let other_file = ready_file(&w, w.p2, "other.mp4").await;
-    let res = call(&w, Method::PUT, &item(&extra), &w.lena_s, Some(json!({ "file_id": other_file }))).await;
+    let res = call(
+        &w,
+        Method::PUT,
+        &item(&extra),
+        &w.lena_s,
+        Some(json!({ "file_id": other_file })),
+    )
+    .await;
     assert_eq!(res, refused("file_not_found"));
 
     // Removing one item keeps the rest; removing it again changes nothing.
@@ -634,9 +1054,23 @@ async fn put_one_item_keeps_the_other_items(pool: PgPool) {
     assert_eq!(audits, 4);
 
     // Not for clients, people off the project, or through another project's path.
-    let res = call(&w, Method::PUT, &item(&hero), &w.riya_s, Some(json!({ "file_id": a }))).await;
+    let res = call(
+        &w,
+        Method::PUT,
+        &item(&hero),
+        &w.riya_s,
+        Some(json!({ "file_id": a })),
+    )
+    .await;
     assert_eq!(res, not_found());
-    let res = call(&w, Method::PUT, &item(&hero), &w.bea_s, Some(json!({ "file_id": a }))).await;
+    let res = call(
+        &w,
+        Method::PUT,
+        &item(&hero),
+        &w.bea_s,
+        Some(json!({ "file_id": a })),
+    )
+    .await;
     assert_eq!(res, not_found());
     let res = call(
         &w,
@@ -655,7 +1089,14 @@ async fn put_one_item_is_frozen_after_share(pool: PgPool) {
     let (shared, _, slot) = shared_and_internal(&w).await;
     let file = ready_file(&w, w.p1, "new.mp4").await;
     let uri = format!("{}/{shared}/items/{slot}", versions_uri(w.p1));
-    let res = call(&w, Method::PUT, &uri, &w.lena_s, Some(json!({ "file_id": file }))).await;
+    let res = call(
+        &w,
+        Method::PUT,
+        &uri,
+        &w.lena_s,
+        Some(json!({ "file_id": file })),
+    )
+    .await;
     assert_eq!(res, refused("version_frozen"));
     let res = call(&w, Method::DELETE, &uri, &w.lena_s, None).await;
     assert_eq!(res, refused("version_frozen"));
@@ -668,7 +1109,10 @@ async fn media_settings_are_readable_by_the_studio_only(pool: PgPool) {
     let uri = format!("/api/projects/{}/media-settings", w.p1);
     let (status, body) = call(&w, Method::GET, &uri, &w.lena_s, None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({ "watermark_enabled": true, "proxy_4k": false }));
+    assert_eq!(
+        body,
+        json!({ "watermark_enabled": true, "proxy_4k": false })
+    );
     let (status, _) = call(
         &w,
         Method::PUT,
@@ -679,7 +1123,16 @@ async fn media_settings_are_readable_by_the_studio_only(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, body) = call(&w, Method::GET, &uri, &w.arun_s, None).await;
-    assert_eq!(body, json!({ "watermark_enabled": false, "proxy_4k": false }));
-    assert_eq!(call(&w, Method::GET, &uri, &w.riya_s, None).await, not_found());
-    assert_eq!(call(&w, Method::GET, &uri, &w.bea_s, None).await, not_found());
+    assert_eq!(
+        body,
+        json!({ "watermark_enabled": false, "proxy_4k": false })
+    );
+    assert_eq!(
+        call(&w, Method::GET, &uri, &w.riya_s, None).await,
+        not_found()
+    );
+    assert_eq!(
+        call(&w, Method::GET, &uri, &w.bea_s, None).await,
+        not_found()
+    );
 }

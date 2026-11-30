@@ -45,8 +45,7 @@ const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_compa
      from app.projects p \
      join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
-const CLIENT_SELECT: &str =
-    "select id, name, round_limit, plan_status, archived_at is not null as archived \
+const CLIENT_SELECT: &str = "select id, name, round_limit, plan_status, archived_at is not null as archived \
      from app.projects";
 
 /// Active projects (archived ones are left out).
@@ -257,8 +256,16 @@ async fn load_facts(
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
-    for (project, position, kind, status, planned_start, planned_end, agreed_date, dates_placeholder) in
-        milestones
+    for (
+        project,
+        position,
+        kind,
+        status,
+        planned_start,
+        planned_end,
+        agreed_date,
+        dates_placeholder,
+    ) in milestones
     {
         if let (Some(facts), Some(kind), Some(status)) = (
             out.get_mut(&project),

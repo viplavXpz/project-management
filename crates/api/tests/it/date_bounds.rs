@@ -26,7 +26,14 @@ async fn out_of_range_dates_are_invalid_date(pool: PgPool) {
     let project = h.studio.project(company, "KES-1", "Alpha").await.unwrap();
     let review = h
         .studio
-        .milestone(project, 0, "Layout", MilestoneKind::Review, d(12, 6), d(12, 10))
+        .milestone(
+            project,
+            0,
+            "Layout",
+            MilestoneKind::Review,
+            d(12, 6),
+            d(12, 10),
+        )
         .await
         .unwrap();
     let pid = project.as_uuid();
@@ -59,7 +66,9 @@ async fn out_of_range_dates_are_invalid_date(pool: PgPool) {
         ),
     ];
     for (method, uri, body) in cases {
-        let res = h.call(method.clone(), &uri, Some(&asha_s), Some(body)).await;
+        let res = h
+            .call(method.clone(), &uri, Some(&asha_s), Some(body))
+            .await;
         let status = res.status();
         assert_eq!(
             (status, body_json(res).await),

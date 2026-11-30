@@ -68,7 +68,9 @@ impl ObjectStore for RecordingStore {
         ttl: Duration,
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {
-        self.inner.presign_part(key, upload_id, part, ttl, now).await
+        self.inner
+            .presign_part(key, upload_id, part, ttl, now)
+            .await
     }
     async fn list_parts(&self, key: &str, upload_id: &str) -> Result<Vec<PartInfo>, StorageError> {
         self.inner.list_parts(key, upload_id).await
@@ -178,8 +180,14 @@ pub async fn world(pool: PgPool) -> MediaWorld {
 
     let s = h.studio.clone();
     let admin = h.admin_user().await;
-    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
-    let artist = s.staff("Arjun", "arjun@xperie.nz", h.roles.artist).await.unwrap();
+    let lead = s
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let artist = s
+        .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
+        .await
+        .unwrap();
     let viewer_role = s
         .role(
             domain::principal::Side::Studio,
@@ -199,21 +207,47 @@ pub async fn world(pool: PgPool) -> MediaWorld {
     s.member(p1, client, Some(h.roles.client_lead), MemberStatus::Active)
         .await
         .unwrap();
-    s.member(p2, other_client, Some(h.roles.client_reviewer), MemberStatus::Active)
-        .await
-        .unwrap();
+    s.member(
+        p2,
+        other_client,
+        Some(h.roles.client_reviewer),
+        MemberStatus::Active,
+    )
+    .await
+    .unwrap();
     s.assign(p1, artist).await.unwrap();
 
     let review_ms = s
-        .milestone(p1, 1, "First look", MilestoneKind::Review, d(2026, 12, 1), d(2026, 12, 10))
+        .milestone(
+            p1,
+            1,
+            "First look",
+            MilestoneKind::Review,
+            d(2026, 12, 1),
+            d(2026, 12, 10),
+        )
         .await
         .unwrap();
     let delivery_ms = s
-        .milestone(p1, 2, "Delivery", MilestoneKind::Delivery, d(2026, 12, 11), d(2026, 12, 20))
+        .milestone(
+            p1,
+            2,
+            "Delivery",
+            MilestoneKind::Delivery,
+            d(2026, 12, 11),
+            d(2026, 12, 20),
+        )
         .await
         .unwrap();
     let p2_ms = s
-        .milestone(p2, 1, "First look", MilestoneKind::Review, d(2026, 12, 1), d(2026, 12, 10))
+        .milestone(
+            p2,
+            1,
+            "First look",
+            MilestoneKind::Review,
+            d(2026, 12, 1),
+            d(2026, 12, 10),
+        )
         .await
         .unwrap();
 
@@ -223,7 +257,12 @@ pub async fn world(pool: PgPool) -> MediaWorld {
         .await
         .unwrap();
     let internal_file = s
-        .file(NewFile::ready(p1, "review", "hero_arjun_v4_wip.mp4", artist))
+        .file(NewFile::ready(
+            p1,
+            "review",
+            "hero_arjun_v4_wip.mp4",
+            artist,
+        ))
         .await
         .unwrap();
     let mut deleted = NewFile::ready(p1, "review", "old_take.mp4", artist);
@@ -305,7 +344,13 @@ pub async fn world(pool: PgPool) -> MediaWorld {
 }
 
 impl MediaWorld {
-    pub async fn call(&self, method: Method, uri: &str, s: &str, body: Option<Value>) -> Response<Body> {
+    pub async fn call(
+        &self,
+        method: Method,
+        uri: &str,
+        s: &str,
+        body: Option<Value>,
+    ) -> Response<Body> {
         self.h.call(method, uri, Some(s), body).await
     }
 
@@ -333,10 +378,12 @@ impl MediaWorld {
     }
 
     pub async fn audit_count(&self) -> i64 {
-        sqlx::query_scalar("select count(*) from app.audit_events where action not like 'preview.%'")
-            .fetch_one(&self.h.db.admin)
-            .await
-            .unwrap()
+        sqlx::query_scalar(
+            "select count(*) from app.audit_events where action not like 'preview.%'",
+        )
+        .fetch_one(&self.h.db.admin)
+        .await
+        .unwrap()
     }
 
     /// A ready review file in a new internal version on the review milestone (next number).
@@ -375,7 +422,13 @@ impl MediaWorld {
         format!("xp_session={token}; xp_session_admin={admin}")
     }
 
-    pub async fn send_cookie(&self, method: Method, uri: &str, cookie: &str, body: Option<Value>) -> Response<Body> {
+    pub async fn send_cookie(
+        &self,
+        method: Method,
+        uri: &str,
+        cookie: &str,
+        body: Option<Value>,
+    ) -> Response<Body> {
         let mut req = axum::http::Request::builder()
             .method(method)
             .uri(uri)
@@ -440,7 +493,10 @@ pub fn assert_no_internal_keys(v: &Value) {
     let mut keys = Vec::new();
     all_keys(v, &mut keys);
     for bad in CLIENT_FORBIDDEN_KEYS {
-        assert!(!keys.iter().any(|k| k == bad), "client JSON has `{bad}`: {v}");
+        assert!(
+            !keys.iter().any(|k| k == bad),
+            "client JSON has `{bad}`: {v}"
+        );
     }
 }
 
@@ -451,7 +507,9 @@ pub fn assert_no_internal_keys(v: &Value) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn client_manifest_and_version_keys_have_no_internal_fields(pool: PgPool) {
     let w = world(pool).await;
-    let (status, m) = w.get_json(&w.manifest_uri(w.p1, w.shared_file), &w.client_s).await;
+    let (status, m) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.client_s)
+        .await;
     assert_eq!(status, StatusCode::OK, "{m}");
     assert_no_internal_keys(&m);
     assert_eq!(m["file_id"], json!(w.shared_file));
@@ -460,7 +518,10 @@ async fn client_manifest_and_version_keys_have_no_internal_fields(pool: PgPool) 
     assert!(m["poster"]["url"].is_string());
     assert!(m["watermark"]["enabled"].is_boolean());
     let text = m.to_string();
-    assert!(!text.contains("hero_arjun"), "no original file name: {text}");
+    assert!(
+        !text.contains("hero_arjun"),
+        "no original file name: {text}"
+    );
     assert!(!text.contains("Arjun"), "no artist name: {text}");
 
     // The client's delivery and brief lists have the client shape too.
@@ -476,13 +537,20 @@ async fn client_manifest_and_version_keys_have_no_internal_fields(pool: PgPool) 
     assert_no_internal_keys(&brief);
 
     // The studio manifest has the studio fields.
-    let (status, m) = w.get_json(&w.manifest_uri(w.p1, w.shared_file), &w.lead_s).await;
+    let (status, m) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.lead_s)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(m["original_name"], "hero_arjun_v3.mp4");
     assert_eq!(m["status"], "ready");
     assert_eq!(m["can_download_original"], true);
     let cache = w
-        .call(Method::GET, &w.manifest_uri(w.p1, w.shared_file), &w.client_s, None)
+        .call(
+            Method::GET,
+            &w.manifest_uri(w.p1, w.shared_file),
+            &w.client_s,
+            None,
+        )
         .await;
     assert_eq!(cache.headers()[header::CACHE_CONTROL], "no-store");
 }
@@ -491,17 +559,30 @@ async fn client_manifest_and_version_keys_have_no_internal_fields(pool: PgPool) 
 async fn client_cannot_download_review_files(pool: PgPool) {
     let w = world(pool).await;
     let shared = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, w.shared_file), &w.client_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, w.shared_file),
+            &w.client_s,
+            None,
+        )
+        .await,
     )
     .await;
     let unknown = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, Uuid::now_v7()), &w.client_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, Uuid::now_v7()),
+            &w.client_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(shared.0, StatusCode::NOT_FOUND);
-    assert_eq!(shared, unknown, "a shared review file is an identical 404 for a client");
+    assert_eq!(
+        shared, unknown,
+        "a shared review file is an identical 404 for a client"
+    );
     assert!(w.rec.gets().is_empty(), "nothing was signed");
     assert!(w.audit("file.downloaded").await.is_empty());
 }
@@ -510,19 +591,52 @@ async fn client_cannot_download_review_files(pool: PgPool) {
 async fn forged_ids_are_identical_404s(pool: PgPool) {
     let w = world(pool).await;
     let unknown = snapshot(
-        w.call(Method::GET, &w.manifest_uri(w.p1, Uuid::now_v7()), &w.client_s, None)
-            .await,
+        w.call(
+            Method::GET,
+            &w.manifest_uri(w.p1, Uuid::now_v7()),
+            &w.client_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(unknown.0, StatusCode::NOT_FOUND);
     for (label, uri, session) in [
-        ("P2's file via P1", w.manifest_uri(w.p1, w.p2_file), &w.client_s),
-        ("internal file for a client", w.manifest_uri(w.p1, w.internal_file), &w.client_s),
-        ("deleted file", w.manifest_uri(w.p1, w.deleted_file), &w.client_s),
-        ("deleted file (studio)", w.manifest_uri(w.p1, w.deleted_file), &w.lead_s),
-        ("P2 file via P1 (studio)", w.manifest_uri(w.p1, w.p2_file), &w.lead_s),
-        ("unassigned project (artist)", w.manifest_uri(w.p2, w.p2_file), &w.artist_s),
-        ("other client's project", w.manifest_uri(w.p1, w.shared_file), &w.other_client_s),
+        (
+            "P2's file via P1",
+            w.manifest_uri(w.p1, w.p2_file),
+            &w.client_s,
+        ),
+        (
+            "internal file for a client",
+            w.manifest_uri(w.p1, w.internal_file),
+            &w.client_s,
+        ),
+        (
+            "deleted file",
+            w.manifest_uri(w.p1, w.deleted_file),
+            &w.client_s,
+        ),
+        (
+            "deleted file (studio)",
+            w.manifest_uri(w.p1, w.deleted_file),
+            &w.lead_s,
+        ),
+        (
+            "P2 file via P1 (studio)",
+            w.manifest_uri(w.p1, w.p2_file),
+            &w.lead_s,
+        ),
+        (
+            "unassigned project (artist)",
+            w.manifest_uri(w.p2, w.p2_file),
+            &w.artist_s,
+        ),
+        (
+            "other client's project",
+            w.manifest_uri(w.p1, w.shared_file),
+            &w.other_client_s,
+        ),
         (
             "not a uuid",
             format!("/api/projects/{}/files/nope/media", w.p1),
@@ -534,7 +648,11 @@ async fn forged_ids_are_identical_404s(pool: PgPool) {
             &w.client_s,
         ),
     ] {
-        let method = if uri.ends_with("/download") { Method::POST } else { Method::GET };
+        let method = if uri.ends_with("/download") {
+            Method::POST
+        } else {
+            Method::GET
+        };
         let got = snapshot(w.call(method, &uri, session, None).await).await;
         assert_eq!(got, unknown, "{label}");
     }
@@ -544,17 +662,25 @@ async fn forged_ids_are_identical_404s(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn manifest_urls_expire_in_one_hour_from_clock(pool: PgPool) {
     let w = world(pool).await;
-    let (status, m) = w.get_json(&w.manifest_uri(w.p1, w.shared_file), &w.client_s).await;
+    let (status, m) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.client_s)
+        .await;
     assert_eq!(status, StatusCode::OK);
-    let expected = (t0() + chrono::Duration::hours(1))
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let expected =
+        (t0() + chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     assert_eq!(m["expires_at"], expected);
     let gets = w.rec.gets();
-    assert!(gets.len() >= 3, "sources, poster and sprite are signed: {gets:?}");
+    assert!(
+        gets.len() >= 3,
+        "sources, poster and sprite are signed: {gets:?}"
+    );
     for g in &gets {
         assert_eq!(g.ttl, Duration::from_secs(3600));
         assert_eq!(g.disposition, "inline");
-        assert!(!g.key.ends_with("/original"), "playback never signs the original");
+        assert!(
+            !g.key.ends_with("/original"),
+            "playback never signs the original"
+        );
     }
 }
 
@@ -570,42 +696,81 @@ async fn watermark_lines_are_the_session_user_and_off_switch_works(pool: PgPool)
     );
     assert!(m["watermark"].get("previewing_as").is_none());
     let (_, m) = w.get_json(&uri, &w.lead_s).await;
-    assert_eq!(m["watermark"]["lines"][0], "Lena", "the studio is watermarked too");
+    assert_eq!(
+        m["watermark"]["lines"][0], "Lena",
+        "the studio is watermarked too"
+    );
 
     let project_wm = format!("/api/projects/{}/watermark", w.p1);
-    let version_wm = format!("/api/projects/{}/versions/{}/watermark", w.p1, w.shared_version);
+    let version_wm = format!(
+        "/api/projects/{}/versions/{}/watermark",
+        w.p1, w.shared_version
+    );
     // The artist lacks watermark.manage.
     let res = w
-        .call(Method::PUT, &project_wm, &w.artist_s, Some(json!({"enabled": false})))
+        .call(
+            Method::PUT,
+            &project_wm,
+            &w.artist_s,
+            Some(json!({"enabled": false})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
     let res = w
-        .call(Method::PUT, &project_wm, &w.lead_s, Some(json!({"enabled": false})))
+        .call(
+            Method::PUT,
+            &project_wm,
+            &w.lead_s,
+            Some(json!({"enabled": false})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let (_, m) = w.get_json(&uri, &w.client_s).await;
     assert_eq!(m["watermark"]["enabled"], false);
 
     let res = w
-        .call(Method::PUT, &project_wm, &w.lead_s, Some(json!({"enabled": true})))
+        .call(
+            Method::PUT,
+            &project_wm,
+            &w.lead_s,
+            Some(json!({"enabled": true})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let res = w
-        .call(Method::PUT, &version_wm, &w.lead_s, Some(json!({"mode": "off"})))
+        .call(
+            Method::PUT,
+            &version_wm,
+            &w.lead_s,
+            Some(json!({"mode": "off"})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let (_, m) = w.get_json(&uri, &w.client_s).await;
     assert_eq!(m["watermark"]["enabled"], false, "version off");
     let res = w
-        .call(Method::PUT, &version_wm, &w.lead_s, Some(json!({"mode": "inherit"})))
+        .call(
+            Method::PUT,
+            &version_wm,
+            &w.lead_s,
+            Some(json!({"mode": "inherit"})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let (_, m) = w.get_json(&uri, &w.client_s).await;
-    assert_eq!(m["watermark"]["enabled"], true, "inherit follows the project");
+    assert_eq!(
+        m["watermark"]["enabled"], true,
+        "inherit follows the project"
+    );
 
     let res = w
-        .call(Method::PUT, &version_wm, &w.lead_s, Some(json!({"mode": "loud"})))
+        .call(
+            Method::PUT,
+            &version_wm,
+            &w.lead_s,
+            Some(json!({"mode": "loud"})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
 
@@ -621,7 +786,12 @@ async fn preview_watermark_names_the_real_viewer(pool: PgPool) {
     let w = world(pool).await;
     let cookie = w.preview_cookie(w.client).await;
     let res = w
-        .send_cookie(Method::GET, &w.manifest_uri(w.p1, w.shared_file), &cookie, None)
+        .send_cookie(
+            Method::GET,
+            &w.manifest_uri(w.p1, w.shared_file),
+            &cookie,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
     let m = body_json(res).await;
@@ -641,28 +811,40 @@ async fn share_unshare_flow_and_audit(pool: PgPool) {
     let (status, _) = w.get_json(&w.manifest_uri(w.p1, file), &w.client_s).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     // The artist cannot share.
-    let res = w.call(Method::POST, &format!("{base}/share"), &w.artist_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/share"), &w.artist_s, None)
+        .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 
-    let res = w.call(Method::POST, &format!("{base}/share"), &w.lead_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/share"), &w.lead_s, None)
+        .await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(body_json(res).await, json!({"client_number": 2}));
     let (status, _) = w.get_json(&w.manifest_uri(w.p1, file), &w.client_s).await;
     assert_eq!(status, StatusCode::OK);
 
-    let res = w.call(Method::POST, &format!("{base}/share"), &w.lead_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/share"), &w.lead_s, None)
+        .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "already_shared");
 
-    let res = w.call(Method::POST, &format!("{base}/unshare"), &w.lead_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/unshare"), &w.lead_s, None)
+        .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let (status, _) = w.get_json(&w.manifest_uri(w.p1, file), &w.client_s).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let res = w.call(Method::POST, &format!("{base}/unshare"), &w.lead_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/unshare"), &w.lead_s, None)
+        .await;
     assert_eq!(body_json(res).await["error"], "not_shared");
 
     // Sharing again keeps the client number.
-    let res = w.call(Method::POST, &format!("{base}/share"), &w.lead_s, None).await;
+    let res = w
+        .call(Method::POST, &format!("{base}/share"), &w.lead_s, None)
+        .await;
     assert_eq!(body_json(res).await, json!({"client_number": 2}));
 
     let shared = w.audit("version.shared").await;
@@ -700,12 +882,11 @@ async fn share_refused_until_files_ready(pool: PgPool) {
     assert_eq!(m["status"], "processing");
     assert_eq!(m["sources"], json!([]));
 
-    let empty = w
-        .h
-        .studio
-        .version(NewVersion::internal(w.review_ms, 4, w.lead))
-        .await
-        .unwrap();
+    let empty =
+        w.h.studio
+            .version(NewVersion::internal(w.review_ms, 4, w.lead))
+            .await
+            .unwrap();
     let res = w
         .call(
             Method::POST,
@@ -725,16 +906,39 @@ async fn preview_cannot_write_or_download_media(pool: PgPool) {
     let before = w.audit_count().await;
     let v = w.internal_version;
     for (method, uri, body) in [
-        (Method::POST, format!("/api/projects/{}/versions/{v}/share", w.p1), None),
-        (Method::POST, format!("/api/projects/{}/versions/{}/unshare", w.p1, w.shared_version), None),
-        (Method::POST, format!("/api/projects/{}/versions/{v}/release", w.p1), None),
-        (Method::PUT, format!("/api/projects/{}/watermark", w.p1), Some(json!({"enabled": false}))),
+        (
+            Method::POST,
+            format!("/api/projects/{}/versions/{v}/share", w.p1),
+            None,
+        ),
+        (
+            Method::POST,
+            format!(
+                "/api/projects/{}/versions/{}/unshare",
+                w.p1, w.shared_version
+            ),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/api/projects/{}/versions/{v}/release", w.p1),
+            None,
+        ),
+        (
+            Method::PUT,
+            format!("/api/projects/{}/watermark", w.p1),
+            Some(json!({"enabled": false})),
+        ),
         (
             Method::PUT,
             format!("/api/projects/{}/versions/{v}/watermark", w.p1),
             Some(json!({"mode": "off"})),
         ),
-        (Method::PUT, format!("/api/projects/{}/media-settings", w.p1), Some(json!({"proxy_4k": true}))),
+        (
+            Method::PUT,
+            format!("/api/projects/{}/media-settings", w.p1),
+            Some(json!({"proxy_4k": true})),
+        ),
         (Method::POST, w.download_uri(w.p1, w.shared_file), None),
         (
             Method::POST,
@@ -750,7 +954,12 @@ async fn preview_cannot_write_or_download_media(pool: PgPool) {
     assert!(w.rec.gets().is_empty(), "no URL was signed");
     // Viewing still works.
     let res = w
-        .send_cookie(Method::GET, &w.manifest_uri(w.p1, w.shared_file), &cookie, None)
+        .send_cookie(
+            Method::GET,
+            &w.manifest_uri(w.p1, w.shared_file),
+            &cookie,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
 }
@@ -759,13 +968,18 @@ async fn preview_cannot_write_or_download_media(pool: PgPool) {
 async fn download_is_audited_without_url(pool: PgPool) {
     let w = world(pool).await;
     let res = w
-        .call(Method::POST, &w.download_uri(w.p1, w.shared_file), &w.lead_s, None)
+        .call(
+            Method::POST,
+            &w.download_uri(w.p1, w.shared_file),
+            &w.lead_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = body_json(res).await;
     let url = body["url"].as_str().unwrap().to_string();
-    let expected = (t0() + chrono::Duration::minutes(5))
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let expected =
+        (t0() + chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     assert_eq!(body["expires_at"], expected);
 
     let gets = w.rec.gets();
@@ -784,13 +998,17 @@ async fn download_is_audited_without_url(pool: PgPool) {
     assert_eq!(logged.len(), 1);
     assert_eq!(logged[0]["file_id"], json!(w.shared_file));
     assert_eq!(logged[0]["purpose"], "review");
-    let all: Vec<String> =
-        sqlx::query_scalar("select data::text || coalesce(target_id::text, '') from app.audit_events")
-            .fetch_all(&w.h.db.admin)
-            .await
-            .unwrap();
+    let all: Vec<String> = sqlx::query_scalar(
+        "select data::text || coalesce(target_id::text, '') from app.audit_events",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
     for row in all {
-        assert!(!row.contains(&url) && !row.contains("memory://"), "no URL in the audit: {row}");
+        assert!(
+            !row.contains(&url) && !row.contains("memory://"),
+            "no URL in the audit: {row}"
+        );
     }
 }
 
@@ -798,24 +1016,43 @@ async fn download_is_audited_without_url(pool: PgPool) {
 async fn studio_original_download_needs_files_view_internal(pool: PgPool) {
     let w = world(pool).await;
     let unknown = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, Uuid::now_v7()), &w.viewer_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, Uuid::now_v7()),
+            &w.viewer_s,
+            None,
+        )
+        .await,
     )
     .await;
     let res = snapshot(
-        w.call(Method::POST, &w.download_uri(w.p1, w.shared_file), &w.viewer_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &w.download_uri(w.p1, w.shared_file),
+            &w.viewer_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(res, unknown, "without files.view_internal: the uniform 404");
-    let (status, m) = w.get_json(&w.manifest_uri(w.p1, w.shared_file), &w.viewer_s).await;
+    let (status, m) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.viewer_s)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(m["can_download_original"], false);
 
-    let (_, m) = w.get_json(&w.manifest_uri(w.p1, w.shared_file), &w.artist_s).await;
+    let (_, m) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.artist_s)
+        .await;
     assert_eq!(m["can_download_original"], true);
     let res = w
-        .call(Method::POST, &w.download_uri(w.p1, w.internal_file), &w.artist_s, None)
+        .call(
+            Method::POST,
+            &w.download_uri(w.p1, w.internal_file),
+            &w.artist_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(w.audit("file.downloaded").await.len(), 1);
@@ -826,11 +1063,21 @@ async fn media_settings_need_project_edit_and_are_audited(pool: PgPool) {
     let w = world(pool).await;
     let uri = format!("/api/projects/{}/media-settings", w.p1);
     let res = w
-        .call(Method::PUT, &uri, &w.artist_s, Some(json!({"proxy_4k": true})))
+        .call(
+            Method::PUT,
+            &uri,
+            &w.artist_s,
+            Some(json!({"proxy_4k": true})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = w
-        .call(Method::PUT, &uri, &w.lead_s, Some(json!({"proxy_4k": true})))
+        .call(
+            Method::PUT,
+            &uri,
+            &w.lead_s,
+            Some(json!({"proxy_4k": true})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let on: bool = sqlx::query_scalar("select proxy_4k from app.projects where id = $1")
@@ -846,7 +1093,9 @@ async fn media_settings_need_project_edit_and_are_audited(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn archived_project_refuses_shares_and_watermark_changes_but_allows_unshare_and_viewing(pool: PgPool) {
+async fn archived_project_refuses_shares_and_watermark_changes_but_allows_unshare_and_viewing(
+    pool: PgPool,
+) {
     let w = world(pool).await;
     let (version, _) = w.internal_version_with(3, "ready").await;
     sqlx::query("update app.projects set archived_at = now() where id = $1")
@@ -885,16 +1134,30 @@ async fn archived_project_refuses_shares_and_watermark_changes_but_allows_unshar
     let res = w
         .call(
             Method::POST,
-            &format!("/api/projects/{}/versions/{}/unshare", w.p1, w.shared_version),
+            &format!(
+                "/api/projects/{}/versions/{}/unshare",
+                w.p1, w.shared_version
+            ),
             &w.lead_s,
             None,
         )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    let (status, _) = w.get_json(&w.manifest_uri(w.p1, w.internal_file), &w.lead_s).await;
+    let (status, _) = w
+        .get_json(&w.manifest_uri(w.p1, w.internal_file), &w.lead_s)
+        .await;
     assert_eq!(status, StatusCode::OK);
     let res = w
-        .call(Method::POST, &w.download_uri(w.p1, w.internal_file), &w.lead_s, None)
+        .call(
+            Method::POST,
+            &w.download_uri(w.p1, w.internal_file),
+            &w.lead_s,
+            None,
+        )
         .await;
-    assert_eq!(res.status(), StatusCode::OK, "downloads still work when archived");
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "downloads still work when archived"
+    );
 }

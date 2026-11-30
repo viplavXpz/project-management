@@ -75,7 +75,16 @@ type Raw = (
     bool,
 );
 
-type ClientRaw = (Uuid, i32, String, String, String, Option<NaiveDate>, Option<NaiveDate>, bool);
+type ClientRaw = (
+    Uuid,
+    i32,
+    String,
+    String,
+    String,
+    Option<NaiveDate>,
+    Option<NaiveDate>,
+    bool,
+);
 
 const SELECT: &str = "select id, project_id, position, name, kind, status, planned_start, \
      planned_end, agreed_date, completed_at, dates_placeholder from app.milestones";
@@ -113,10 +122,11 @@ pub async fn list_studio(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<MilestoneRow>, sqlx::Error> {
-    let rows: Vec<Raw> = sqlx::query_as(&format!("{SELECT} where project_id = $1 order by position"))
-        .bind(project.as_uuid())
-        .fetch_all(conn)
-        .await?;
+    let rows: Vec<Raw> =
+        sqlx::query_as(&format!("{SELECT} where project_id = $1 order by position"))
+            .bind(project.as_uuid())
+            .fetch_all(conn)
+            .await?;
     Ok(rows.into_iter().filter_map(convert).collect())
 }
 
@@ -138,10 +148,11 @@ pub async fn list_client(
     // While a plan that was sent before is being changed (Draft), the client keeps seeing the
     // plan they were last sent: renames, removals and new milestones stay hidden until the next
     // send (review P-14). Work statuses and agreed dates are live: they are facts, not drafts.
-    let plan: Option<String> = sqlx::query_scalar("select plan_status from app.projects where id = $1")
-        .bind(project.as_uuid())
-        .fetch_optional(&mut *conn)
-        .await?;
+    let plan: Option<String> =
+        sqlx::query_scalar("select plan_status from app.projects where id = $1")
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
     if plan.as_deref() == Some("draft")
         && let Some((sent, sent_at)) = crate::plans::last_sent(conn, project).await?
     {
@@ -169,18 +180,20 @@ pub async fn list_client(
         .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(id, position, name, kind, status, planned_start, due_date, agreed)| {
-            Some(MilestoneClientRow {
-                id: MilestoneId(id),
-                position,
-                name,
-                kind: MilestoneKind::parse(&kind)?,
-                status: WorkStatus::parse(&status)?,
-                planned_start,
-                due_date,
-                agreed,
-            })
-        })
+        .filter_map(
+            |(id, position, name, kind, status, planned_start, due_date, agreed)| {
+                Some(MilestoneClientRow {
+                    id: MilestoneId(id),
+                    position,
+                    name,
+                    kind: MilestoneKind::parse(&kind)?,
+                    status: WorkStatus::parse(&status)?,
+                    planned_start,
+                    due_date,
+                    agreed,
+                })
+            },
+        )
         .collect())
 }
 
@@ -235,7 +248,11 @@ async fn from_snapshot(
                     .and_then(|f| WorkStatus::parse(&f.3))
                     .unwrap_or(m.status),
                 planned_start: if client_facing { m.start } else { None },
-                due_date: if client_facing { agreed.or(m.due) } else { None },
+                due_date: if client_facing {
+                    agreed.or(m.due)
+                } else {
+                    None
+                },
                 agreed: agreed.is_some(),
             }
         })
@@ -265,7 +282,9 @@ pub struct MilestonePatch<'a> {
 pub enum EditOutcome {
     /// Done; `plan_status` is the project's plan state after the edit (an edit can send a sent
     /// or confirmed plan back to Draft).
-    Applied { plan_status: PlanStatus },
+    Applied {
+        plan_status: PlanStatus,
+    },
     /// A rule refused it; the text is the API error code. Nothing was written.
     Refused(&'static str),
     NotFound,
@@ -324,11 +343,13 @@ pub(crate) async fn apply_effect(
                 .execute(&mut *conn)
                 .await?;
             }
-            sqlx::query("update app.projects set plan_status = 'draft', updated_at = $2 where id = $1")
-                .bind(project.as_uuid())
-                .bind(now)
-                .execute(conn)
-                .await?;
+            sqlx::query(
+                "update app.projects set plan_status = 'draft', updated_at = $2 where id = $1",
+            )
+            .bind(project.as_uuid())
+            .bind(now)
+            .execute(conn)
+            .await?;
             Ok(PlanStatus::Draft)
         }
         EditEffect::Free | EditEffect::Refused(_) => Ok(plan),
@@ -406,7 +427,9 @@ pub async fn update(
     patch: &MilestonePatch<'_>,
     now: DateTime<Utc>,
 ) -> Result<EditOutcome, sqlx::Error> {
-    update_returning(conn, id, patch, now).await.map(|(out, _)| out)
+    update_returning(conn, id, patch, now)
+        .await
+        .map(|(out, _)| out)
 }
 
 /// The milestone as it was before an edit and as it is after it (for the audit trail).
@@ -505,7 +528,10 @@ pub async fn update_returning(
     .execute(&mut *conn)
     .await?;
     let plan_status = apply_effect(conn, before.project_id, plan, effect, now).await?;
-    Ok((EditOutcome::Applied { plan_status }, Some(Change { before, after })))
+    Ok((
+        EditOutcome::Applied { plan_status },
+        Some(Change { before, after }),
+    ))
 }
 
 pub async fn delete(
@@ -692,10 +718,13 @@ pub async fn reorder(
         let moved: Vec<MilestoneFacts> = (0_i32..)
             .zip(ordered)
             .filter_map(|(new_position, id)| {
-                current.iter().find(|m| m.id == *id).map(|m| MilestoneFacts {
-                    position: new_position,
-                    ..m.facts()
-                })
+                current
+                    .iter()
+                    .find(|m| m.id == *id)
+                    .map(|m| MilestoneFacts {
+                        position: new_position,
+                        ..m.facts()
+                    })
             })
             .collect();
         if !client_dates_in_order(&moved) {
@@ -897,7 +926,11 @@ pub async fn set_assignees(
             .bind(id.as_uuid())
             .fetch_all(&mut *conn)
             .await?;
-    let added: Vec<Uuid> = ids.iter().copied().filter(|u| !current.contains(u)).collect();
+    let added: Vec<Uuid> = ids
+        .iter()
+        .copied()
+        .filter(|u| !current.contains(u))
+        .collect();
     if !crate::project_people::all_assignable(conn, &added, today).await? {
         return Ok(AssignOutcome::Refused("invalid_assignee"));
     }

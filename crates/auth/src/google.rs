@@ -725,7 +725,10 @@ mod tests {
         );
         assert!(parse_domains("  ").is_empty());
         assert!(domain_listed("xperie.nz, xplorazzi.com", "XPLORAZZI.com"));
-        assert!(!domain_listed("xperie.nz, xplorazzi.com", "xplorazzi.com.evil.io"));
+        assert!(!domain_listed(
+            "xperie.nz, xplorazzi.com",
+            "xplorazzi.com.evil.io"
+        ));
         assert!(!domain_listed("xperie.nz, xplorazzi.com", "sub.xperie.nz"));
         assert!(!domain_listed("", "xperie.nz"));
     }
@@ -749,8 +752,14 @@ mod tests {
         };
         assert!(with(Some("xperie.nz"), "a@xperie.nz").is_ok());
         assert!(with(Some("Xplorazzi.com"), "b@xplorazzi.com").is_ok());
-        assert_eq!(with(Some("gmail.com"), "c@gmail.com"), Err(ClaimError::HostedDomain));
-        assert_eq!(with(Some("xperie.nz.evil.io"), "d@xperie.nz.evil.io"), Err(ClaimError::HostedDomain));
+        assert_eq!(
+            with(Some("gmail.com"), "c@gmail.com"),
+            Err(ClaimError::HostedDomain)
+        );
+        assert_eq!(
+            with(Some("xperie.nz.evil.io"), "d@xperie.nz.evil.io"),
+            Err(ClaimError::HostedDomain)
+        );
         assert_eq!(with(None, "e@xperie.nz"), Err(ClaimError::HostedDomain));
     }
 

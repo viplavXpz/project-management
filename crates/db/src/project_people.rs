@@ -101,7 +101,11 @@ async fn raw_rows(conn: &mut PgConnection, project: ProjectId) -> Result<Vec<Raw
     .await
 }
 
-fn status_of(member: &str, invitation_expiry: Option<DateTime<Utc>>, now: DateTime<Utc>) -> PersonStatus {
+fn status_of(
+    member: &str,
+    invitation_expiry: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> PersonStatus {
     match (member, invitation_expiry) {
         ("active", _) => PersonStatus::Active,
         (_, Some(expires)) if expires > now => PersonStatus::Invited,
@@ -394,12 +398,14 @@ pub async fn set_role(
     if old_role == role.as_uuid() {
         return Ok(PersonChange::Applied);
     }
-    sqlx::query("update app.project_members set role_id = $3 where project_id = $1 and user_id = $2")
-        .bind(project.as_uuid())
-        .bind(user.as_uuid())
-        .bind(role.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "update app.project_members set role_id = $3 where project_id = $1 and user_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(user.as_uuid())
+    .bind(role.as_uuid())
+    .execute(&mut *conn)
+    .await?;
     // Through the studio-only definer: xp_app cannot update an invitation's role directly
     // (review S3-4).
     sqlx::query("select app.set_pending_invitation_role($1, $2, $3)")
@@ -502,12 +508,13 @@ pub async fn remove_studio_member(
     if changed == 0 {
         return Ok(false);
     }
-    let milestones = sqlx::query("delete from app.milestone_assignees where project_id = $1 and user_id = $2")
-        .bind(project.as_uuid())
-        .bind(user.as_uuid())
-        .execute(&mut *conn)
-        .await?
-        .rows_affected();
+    let milestones =
+        sqlx::query("delete from app.milestone_assignees where project_id = $1 and user_id = $2")
+            .bind(project.as_uuid())
+            .bind(user.as_uuid())
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
     let tasks = sqlx::query(
         "update app.tasks set assignee_user_id = null where project_id = $1 and assignee_user_id = $2",
     )

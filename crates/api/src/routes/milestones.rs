@@ -58,7 +58,10 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(update).delete(remove),
         )
         .route("/api/projects/{id}/milestones/{mid}/assignees", put(assign))
-        .route("/api/projects/{id}/milestones/{mid}/status", put(set_status))
+        .route(
+            "/api/projects/{id}/milestones/{mid}/status",
+            put(set_status),
+        )
 }
 
 const NAME_MAX_CHARS: usize = 120;
@@ -225,21 +228,22 @@ async fn list(
         Side::Studio => {
             let see_tasks = can(&p, Cap::MilestoneViewInternalWork, Some(project));
             let see_names = can(&p, Cap::PeopleViewArtistNames, Some(project));
-            let (rows, assignees, tasks) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-                let rows = db::milestones::list_studio(c, project).await?;
-                let assignees = if see_names {
-                    db::milestones::list_assignees(c, project).await?
-                } else {
-                    Vec::new()
-                };
-                let tasks = if see_tasks {
-                    task_views(c, project, see_names).await?
-                } else {
-                    Vec::new()
-                };
-                Ok(Some((rows, assignees, tasks)))
-            })
-            .await?;
+            let (rows, assignees, tasks) =
+                load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                    let rows = db::milestones::list_studio(c, project).await?;
+                    let assignees = if see_names {
+                        db::milestones::list_assignees(c, project).await?
+                    } else {
+                        Vec::new()
+                    };
+                    let tasks = if see_tasks {
+                        task_views(c, project, see_names).await?
+                    } else {
+                        Vec::new()
+                    };
+                    Ok(Some((rows, assignees, tasks)))
+                })
+                .await?;
             let out: Vec<MilestoneStudioView> = rows
                 .into_iter()
                 .map(|m| {
@@ -293,7 +297,11 @@ async fn assignable(
 ) -> Result<Json<Vec<PersonRef>>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::TaskAssign, project)?;
-    let today = state.clock.now().with_timezone(&domain::clock::studio_tz()).date_naive();
+    let today = state
+        .clock
+        .now()
+        .with_timezone(&domain::clock::studio_tz())
+        .date_naive();
     let rows = with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
@@ -379,7 +387,10 @@ async fn create(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(CreatedMilestone { id: id.as_uuid(), plan_status }),
+        Json(CreatedMilestone {
+            id: id.as_uuid(),
+            plan_status,
+        }),
     )
         .into_response())
 }
@@ -425,7 +436,11 @@ async fn update(
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
-    crate::scope::check_dates(&[body.planned_start, body.planned_end, body.agreed_date.flatten()])?;
+    crate::scope::check_dates(&[
+        body.planned_start,
+        body.planned_end,
+        body.agreed_date.flatten(),
+    ])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
@@ -439,10 +454,22 @@ async fn update(
         };
         let (out, change) = db::milestones::update_returning(c, id, &patch, now).await?;
         let plan_status = edit_result(out)?;
-        let data = change.map_or(json!({}), |ch| {
-            json!({ "before": values(&ch.before), "after": values(&ch.after) })
-        });
-        record(c, audit(&p, "milestone.updated", Some(id.as_uuid()), project, data, now)).await?;
+        let data = change.map_or(
+            json!({}),
+            |ch| json!({ "before": values(&ch.before), "after": values(&ch.after) }),
+        );
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.updated",
+                Some(id.as_uuid()),
+                project,
+                data,
+                now,
+            ),
+        )
+        .await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -469,7 +496,18 @@ async fn remove(
         let (out, gone) = db::milestones::delete_returning(c, id, now).await?;
         let plan_status = edit_result(out)?;
         let data = gone.map_or(json!({}), |m| json!({ "before": values(&m) }));
-        record(c, audit(&p, "milestone.deleted", Some(id.as_uuid()), project, data, now)).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.deleted",
+                Some(id.as_uuid()),
+                project,
+                data,
+                now,
+            ),
+        )
+        .await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -505,7 +543,18 @@ async fn reorder(
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         let out = db::milestones::reorder(c, project, &ids, now).await?;
         let plan_status = edit_result(out)?;
-        record(c, audit(&p, "milestone.reordered", None, project, json!({ "count": ids.len() }), now)).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.reordered",
+                None,
+                project,
+                json!({ "count": ids.len() }),
+                now,
+            ),
+        )
+        .await?;
         Ok::<_, ApiError>(plan_status)
     })
     .await?;
@@ -549,7 +598,18 @@ async fn assign(
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
         }
-        record(c, audit(&p, "milestone.assigned", Some(id.as_uuid()), project, json!({ "count": users.len() }), now)).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.assigned",
+                Some(id.as_uuid()),
+                project,
+                json!({ "count": users.len() }),
+                now,
+            ),
+        )
+        .await?;
         Ok::<_, ApiError>(())
     })
     .await?;
@@ -588,7 +648,18 @@ async fn set_status(
             StatusOutcome::NotFound => return Err(ApiError::NotFound),
             StatusOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
         }
-        record(c, audit(&p, "milestone.status", Some(id.as_uuid()), project, json!({ "status": body.status }), now)).await?;
+        record(
+            c,
+            audit(
+                &p,
+                "milestone.status",
+                Some(id.as_uuid()),
+                project,
+                json!({ "status": body.status }),
+                now,
+            ),
+        )
+        .await?;
         Ok::<_, ApiError>(())
     })
     .await?;

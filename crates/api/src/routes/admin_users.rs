@@ -52,12 +52,10 @@ use uuid::Uuid;
 use crate::{AppState, error::ApiError, extract::Authed};
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/api/admin/users", get(list))
-        .route(
-            "/api/admin/users/{id}",
-            axum::routing::patch(update).delete(delete_invitee),
-        )
+    Router::new().route("/api/admin/users", get(list)).route(
+        "/api/admin/users/{id}",
+        axum::routing::patch(update).delete(delete_invitee),
+    )
 }
 
 #[utoipa::path(
@@ -426,7 +424,9 @@ async fn update(
         }
         // A changed role or access end applies from a fresh sign-in (review S-12).
         let role_changed = body.role_id.is_some_and(|r| before.role_id != Some(r));
-        let end_changed = body.access_ends_on.is_some_and(|d| before.access_ends_on != Some(d));
+        let end_changed = body
+            .access_ends_on
+            .is_some_and(|d| before.access_ends_on != Some(d));
         // (Not the actor's own session: the person making the change stays signed in.)
         if (role_changed || end_changed) && !deactivating && target != p.user_id {
             db::sessions::revoke_for_user(&mut *conn, target).await?;

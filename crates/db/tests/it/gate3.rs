@@ -16,15 +16,29 @@ async fn a_retried_complete_refreshes_completing_since(pool: PgPool) {
     let w = world(pool).await;
     let (lead, p1) = (w.lead, w.p1);
     let ids = (UploadId::new(), FileId::new());
-    let u = NewUpload { purpose: FilePurpose::Review, filename: "a.mp4", size: 10, note: None };
-    let Outcome::Done(row) = run(&w, lead, async |c| uploads::begin(c, p1, lead, &u, "s3", ids, now()).await).await
+    let u = NewUpload {
+        purpose: FilePurpose::Review,
+        filename: "a.mp4",
+        size: 10,
+        note: None,
+    };
+    let Outcome::Done(row) = run(&w, lead, async |c| {
+        uploads::begin(c, p1, lead, &u, "s3", ids, now()).await
+    })
+    .await
     else {
         panic!("begin");
     };
     let id = row.id;
     for at in [now(), now() + Duration::minutes(9)] {
-        let out = run(&w, lead, async |c| uploads::mark_completing(c, id, at).await).await;
-        assert!(matches!(out, Outcome::Done(ref r) if r.status == "completing"), "{out:?}");
+        let out = run(&w, lead, async |c| {
+            uploads::mark_completing(c, id, at).await
+        })
+        .await;
+        assert!(
+            matches!(out, Outcome::Done(ref r) if r.status == "completing"),
+            "{out:?}"
+        );
         let since: chrono::DateTime<chrono::Utc> =
             sqlx::query_scalar("select completing_since from app.upload_sessions where id = $1")
                 .bind(id.as_uuid())
@@ -66,15 +80,22 @@ async fn numbers_count_deleted_versions_and_deleted_slots_take_no_items(pool: Pg
     let w = world(pool).await;
     let (lead, p1, m) = (w.lead, w.p1, w.m_review);
     let create = async || -> versions::VersionRow {
-        let Outcome::Done(id) =
-            run(&w, lead, async |c| versions::create(c, p1, m, VersionKind::Review, None, lead, now()).await).await
+        let Outcome::Done(id) = run(&w, lead, async |c| {
+            versions::create(c, p1, m, VersionKind::Review, None, lead, now()).await
+        })
+        .await
         else {
             panic!("create");
         };
-        run(&w, lead, async |c| versions::get_studio(c, p1, id).await).await.unwrap()
+        run(&w, lead, async |c| versions::get_studio(c, p1, id).await)
+            .await
+            .unwrap()
     };
     let v1 = create().await;
-    let out = run(&w, lead, async |c| versions::delete(c, p1, v1.id, lead, now()).await).await;
+    let out = run(&w, lead, async |c| {
+        versions::delete(c, p1, v1.id, lead, now()).await
+    })
+    .await;
     assert_eq!(out, Outcome::Done(()));
     let v2 = create().await;
     assert_eq!(v2.number, 2, "a deleted version keeps its number");

@@ -151,7 +151,10 @@ async fn meta_rate_limits_are_retried_not_final() {
             .send_template("+919876543210", "xp_sign_in_code", vec!["123456".into()])
             .await
             .unwrap_err();
-        assert!(matches!(err, ProviderError::Unavailable(_)), "{code}: {err}");
+        assert!(
+            matches!(err, ProviderError::Unavailable(_)),
+            "{code}: {err}"
+        );
     }
     assert!(providers::whatsapp::meta_error_is_transient(503, 0));
     assert!(!providers::whatsapp::meta_error_is_transient(400, 131026));
@@ -160,12 +163,21 @@ async fn meta_rate_limits_are_retried_not_final() {
 #[test]
 fn ses_throttling_and_service_failures_are_retried() {
     use providers::email::ses_error_is_transient;
-    for code in ["Throttling", "TooManyRequestsException", "InternalFailure", "ServiceUnavailable"] {
+    for code in [
+        "Throttling",
+        "TooManyRequestsException",
+        "InternalFailure",
+        "ServiceUnavailable",
+    ] {
         assert!(ses_error_is_transient(code, Some(400)), "{code}");
     }
     assert!(ses_error_is_transient("Whatever", Some(503)));
     assert!(ses_error_is_transient("Whatever", Some(429)));
-    for code in ["MessageRejected", "MailFromDomainNotVerifiedException", "AccountSuspendedException"] {
+    for code in [
+        "MessageRejected",
+        "MailFromDomainNotVerifiedException",
+        "AccountSuspendedException",
+    ] {
         assert!(!ses_error_is_transient(code, Some(400)), "{code}");
     }
 }

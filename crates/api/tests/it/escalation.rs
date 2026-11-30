@@ -1,8 +1,8 @@
 //! Nobody can hand out more than they hold (review C-1, C-3): a narrow admin role cannot make
 //! itself or anyone else Admin, edit a role beyond its own, or preview someone stronger.
 
-use axum::http::{Method, StatusCode};
 use crate::common::*;
+use axum::http::{Method, StatusCode};
 use domain::capability::Cap;
 use domain::principal::{ProjectScope, Side};
 use serde_json::json;
@@ -17,7 +17,11 @@ async fn hr(h: &Harness, extra: &[Cap]) -> (domain::ids::UserId, String) {
         .role(Side::Studio, "HR", Some(ProjectScope::Assigned), &caps)
         .await
         .unwrap();
-    let user = h.studio.staff("Hana", "hana@xperie.nz", role).await.unwrap();
+    let user = h
+        .studio
+        .staff("Hana", "hana@xperie.nz", role)
+        .await
+        .unwrap();
     let token = h.session_for(user).await;
     (user, token)
 }
@@ -129,8 +133,10 @@ async fn a_role_manager_cannot_add_capabilities_it_lacks(pool: PgPool) {
             Method::POST,
             "/api/admin/roles",
             Some(&token),
-            Some(json!({"side": "studio", "name": "Sneaky", "project_scope": "assigned",
-                        "caps": ["users.manage"]})),
+            Some(
+                json!({"side": "studio", "name": "Sneaky", "project_scope": "assigned",
+                        "caps": ["users.manage"]}),
+            ),
         )
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);

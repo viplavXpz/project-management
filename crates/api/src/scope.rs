@@ -103,7 +103,10 @@ pub fn has_control(text: &str) -> bool {
 /// Whether `actor` may hand out this role (assign it, invite into it, or preview someone holding
 /// it): a studio role must not hold any capability, or reach, beyond the actor's own. Client roles
 /// carry only client capabilities and are governed by the project-invitation rules instead.
-pub fn role_within_actor(actor: &domain::principal::Principal, role: &db::roles::RoleRecord) -> bool {
+pub fn role_within_actor(
+    actor: &domain::principal::Principal,
+    role: &db::roles::RoleRecord,
+) -> bool {
     use domain::capability::Cap;
     if role.side != domain::principal::Side::Studio {
         return true;

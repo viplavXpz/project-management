@@ -162,14 +162,25 @@ async fn a_final_delivery_never_changes_and_a_signed_in_caller_stays_in_their_st
     let s = db.studio("Xperienz").await.unwrap();
     let other = db.studio("Other").await.unwrap();
     let role = s
-        .role(Side::Studio, "Admin", Some(ProjectScope::All), &studio_offerable_caps())
+        .role(
+            Side::Studio,
+            "Admin",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
         .await
         .unwrap();
     let admin = s.staff("Asha", "asha@xperie.nz", role).await.unwrap();
 
-    let sent = deliveries::start(&db.app, Purpose::SignInCode(s.id), "email").await.unwrap();
-    deliveries::attempt(&db.app, sent, Status::Sent, None, Some("ses-1")).await.unwrap();
-    deliveries::attempt(&db.app, sent, Status::Failed, Some("late"), None).await.unwrap();
+    let sent = deliveries::start(&db.app, Purpose::SignInCode(s.id), "email")
+        .await
+        .unwrap();
+    deliveries::attempt(&db.app, sent, Status::Sent, None, Some("ses-1"))
+        .await
+        .unwrap();
+    deliveries::attempt(&db.app, sent, Status::Failed, Some("late"), None)
+        .await
+        .unwrap();
     let row: (String, i32, Option<String>) = sqlx::query_as(
         "select status, attempts, error_code from app.message_deliveries where id = $1",
     )
@@ -180,7 +191,9 @@ async fn a_final_delivery_never_changes_and_a_signed_in_caller_stays_in_their_st
     assert_eq!(row, ("sent".to_string(), 1, None));
 
     // Under a user context, another studio's delivery can be neither started nor updated.
-    let elsewhere = deliveries::start(&db.app, Purpose::SignInCode(other.id), "email").await.unwrap();
+    let elsewhere = deliveries::start(&db.app, Purpose::SignInCode(other.id), "email")
+        .await
+        .unwrap();
     let refused = with_user(&db.app, admin, async |c| {
         deliveries::start(c, Purpose::SignInCode(other.id), "email").await
     })
@@ -191,11 +204,12 @@ async fn a_final_delivery_never_changes_and_a_signed_in_caller_stays_in_their_st
     })
     .await
     .unwrap();
-    let status: String = sqlx::query_scalar("select status from app.message_deliveries where id = $1")
-        .bind(elsewhere)
-        .fetch_one(&db.admin)
-        .await
-        .unwrap();
+    let status: String =
+        sqlx::query_scalar("select status from app.message_deliveries where id = $1")
+            .bind(elsewhere)
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
     assert_eq!(status, "queued");
 }
 

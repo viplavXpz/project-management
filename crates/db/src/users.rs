@@ -423,7 +423,10 @@ pub async fn ever_active(conn: &mut sqlx::PgConnection, id: UserId) -> Result<bo
 /// Delete an invitee who never got in (status `invited`, never signed in, no accepted
 /// invitation), with their invitations, memberships and assignments. Through
 /// `app.admin_delete_invitee` (studio contexts only). Returns whether it deleted.
-pub async fn delete_invitee(conn: &mut sqlx::PgConnection, user: UserId) -> Result<bool, sqlx::Error> {
+pub async fn delete_invitee(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("select app.admin_delete_invitee($1)")
         .bind(user.as_uuid())
         .fetch_one(conn)

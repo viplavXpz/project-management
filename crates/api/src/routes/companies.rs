@@ -41,12 +41,18 @@ pub struct CreateCompany {
     security(("session" = [])),
     responses((status = 200, body = Vec<CompanyView>), (status = 404))
 )]
-async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<Vec<CompanyView>>, ApiError> {
+async fn list(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+) -> Result<Json<Vec<CompanyView>>, ApiError> {
     require(&p, Cap::ProjectCreate)?;
     let rows = with_user(&state.db, p.user_id, db::companies::list).await?;
     Ok(Json(
         rows.into_iter()
-            .map(|c| CompanyView { id: c.id, name: c.name })
+            .map(|c| CompanyView {
+                id: c.id,
+                name: c.name,
+            })
             .collect(),
     ))
 }
@@ -93,7 +99,10 @@ async fn create(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(CompanyView { id: created.id, name: created.name }),
+        Json(CompanyView {
+            id: created.id,
+            name: created.name,
+        }),
     )
         .into_response())
 }

@@ -116,9 +116,9 @@ async fn find_user(
     // Through a definer function: a client lead must resolve (and conceal) existing accounts
     // exactly like anyone else, although client contexts cannot read other people's rows.
     sqlx::query_as("select id, side, status from app.invite_find_user($1)")
-    .bind(identifier)
-    .fetch_optional(conn)
-    .await
+        .bind(identifier)
+        .fetch_optional(conn)
+        .await
 }
 
 async fn insert_user(
@@ -131,12 +131,12 @@ async fn insert_user(
     // `on conflict do nothing`: a concurrent invite of the same identifier is not an error (and
     // never aborts the transaction); the caller then finds the other request's user.
     sqlx::query_scalar("select app.invite_insert_user($1, $2, $3, $4)")
-    .bind(side)
-    .bind(display_name)
-    .bind(email)
-    .bind(phone)
-    .fetch_one(conn)
-    .await
+        .bind(side)
+        .bind(display_name)
+        .bind(email)
+        .bind(phone)
+        .fetch_one(conn)
+        .await
 }
 
 enum Resolved {

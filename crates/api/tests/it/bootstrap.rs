@@ -148,7 +148,10 @@ async fn any_of_several_workspace_domains_is_accepted(pool: PgPool) {
     other.workspace_domain = Some("xperie.nz, xplorazzi.com");
     // The studio exists now, so use a fresh database for the refusal.
     let err = run(&pool, &other, t0()).await;
-    assert!(matches!(err, Err(BootstrapError::NotInWorkspaceDomain)), "{err:?}");
+    assert!(
+        matches!(err, Err(BootstrapError::NotInWorkspaceDomain)),
+        "{err:?}"
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

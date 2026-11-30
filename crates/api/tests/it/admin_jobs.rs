@@ -22,7 +22,11 @@ async fn job(w: &MediaWorld, status: &str, key: &str) -> Uuid {
     .bind(status)
     .bind(t0())
     .bind(if status == "queued" { 0 } else { 3 })
-    .bind(if status == "queued" { None } else { Some("unsupported_codec: bad stream") })
+    .bind(if status == "queued" {
+        None
+    } else {
+        Some("unsupported_codec: bad stream")
+    })
     .fetch_one(&w.h.db.admin)
     .await
     .unwrap()
@@ -45,8 +49,16 @@ async fn lists_dead_jobs_for_settings_manage_only(pool: PgPool) {
         .collect();
     assert!(ids.contains(&dead.to_string().as_str()));
     assert!(ids.contains(&failed.to_string().as_str()));
-    assert!(!ids.contains(&queued.to_string().as_str()), "default: dead and failed");
-    let row = list.as_array().unwrap().iter().find(|j| j["id"] == json!(dead)).unwrap();
+    assert!(
+        !ids.contains(&queued.to_string().as_str()),
+        "default: dead and failed"
+    );
+    let row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == json!(dead))
+        .unwrap();
     assert_eq!(row["kind"], "process_video");
     assert_eq!(row["status"], "dead");
     assert_eq!(row["attempts"], 3);
@@ -54,9 +66,18 @@ async fn lists_dead_jobs_for_settings_manage_only(pool: PgPool) {
 
     let (_, only_dead) = w.get_json("/api/admin/jobs?status=dead", &w.admin_s).await;
     assert_eq!(only_dead.as_array().unwrap().len(), 1);
-    let (_, q) = w.get_json("/api/admin/jobs?status=queued", &w.admin_s).await;
+    let (_, q) = w
+        .get_json("/api/admin/jobs?status=queued", &w.admin_s)
+        .await;
     assert_eq!(q[0]["id"], json!(queued));
-    let res = w.call(Method::GET, "/api/admin/jobs?status=bogus", &w.admin_s, None).await;
+    let res = w
+        .call(
+            Method::GET,
+            "/api/admin/jobs?status=bogus",
+            &w.admin_s,
+            None,
+        )
+        .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "invalid_job_status");
 
@@ -72,7 +93,12 @@ async fn replay_requeues_and_audits(pool: PgPool) {
     let dead = job(&w, "dead", "a").await;
     let queued = job(&w, "queued", "c").await;
     let res = w
-        .call(Method::POST, &format!("/api/admin/jobs/{dead}/replay"), &w.admin_s, None)
+        .call(
+            Method::POST,
+            &format!("/api/admin/jobs/{dead}/replay"),
+            &w.admin_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
     let (status, attempts): (String, i32) =
@@ -90,7 +116,12 @@ async fn replay_requeues_and_audits(pool: PgPool) {
     assert_eq!(replayed[0]["kind"], "process_video");
 
     let res = w
-        .call(Method::POST, &format!("/api/admin/jobs/{queued}/replay"), &w.admin_s, None)
+        .call(
+            Method::POST,
+            &format!("/api/admin/jobs/{queued}/replay"),
+            &w.admin_s,
+            None,
+        )
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "job_not_replayable");
@@ -113,8 +144,13 @@ async fn lead_without_settings_manage_gets_404(pool: PgPool) {
     .await;
     assert_eq!(unknown.0, StatusCode::NOT_FOUND);
     let lead = snapshot(
-        w.call(Method::POST, &format!("/api/admin/jobs/{dead}/replay"), &w.lead_s, None)
-            .await,
+        w.call(
+            Method::POST,
+            &format!("/api/admin/jobs/{dead}/replay"),
+            &w.lead_s,
+            None,
+        )
+        .await,
     )
     .await;
     assert_eq!(lead, unknown);

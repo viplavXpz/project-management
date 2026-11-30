@@ -9,8 +9,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::milestones::{
-    MilestoneRow, all_active_studio_users, delivers_unconfirmed, ensure_member, get as get_milestone,
-    lock_project, remove_milestone_assignees, write_status,
+    MilestoneRow, all_active_studio_users, delivers_unconfirmed, ensure_member,
+    get as get_milestone, lock_project, remove_milestone_assignees, write_status,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +25,16 @@ pub struct TaskRow {
     pub assignee_user_id: Option<UserId>,
 }
 
-type Raw = (Uuid, Uuid, i32, String, String, NaiveDate, NaiveDate, Option<Uuid>);
+type Raw = (
+    Uuid,
+    Uuid,
+    i32,
+    String,
+    String,
+    NaiveDate,
+    NaiveDate,
+    Option<Uuid>,
+);
 
 const SELECT: &str = "select id, milestone_id, position, name, status, planned_start, planned_end, \
      assignee_user_id from app.tasks";
@@ -48,10 +57,12 @@ pub async fn list(
     conn: &mut PgConnection,
     milestone: MilestoneId,
 ) -> Result<Vec<TaskRow>, sqlx::Error> {
-    let rows: Vec<Raw> = sqlx::query_as(&format!("{SELECT} where milestone_id = $1 order by position"))
-        .bind(milestone.as_uuid())
-        .fetch_all(conn)
-        .await?;
+    let rows: Vec<Raw> = sqlx::query_as(&format!(
+        "{SELECT} where milestone_id = $1 order by position"
+    ))
+    .bind(milestone.as_uuid())
+    .fetch_all(conn)
+    .await?;
     Ok(rows.into_iter().filter_map(convert).collect())
 }
 
@@ -92,15 +103,14 @@ pub async fn display_names(
     conn: &mut PgConnection,
     ids: &[Uuid],
 ) -> Result<std::collections::HashMap<Uuid, String>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> =
-        sqlx::query_as(
-            "select id, case when status = 'deactivated' then display_name || ' (deactivated)' \
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, case when status = 'deactivated' then display_name || ' (deactivated)' \
                              else display_name end \
              from app.users where id = any($1)",
-        )
-            .bind(ids)
-            .fetch_all(conn)
-            .await?;
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
     Ok(rows.into_iter().collect())
 }
 
@@ -229,10 +239,11 @@ pub async fn create(
     {
         return Ok(TaskOutcome::Refused("invalid_assignee"));
     }
-    let existing: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
-        .bind(milestone.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
+    let existing: i64 =
+        sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1")
+            .bind(milestone.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
     let first_split = existing == 0;
     let mut assignee = assignee;
     let mut status = WorkStatus::NotStarted;
@@ -261,7 +272,10 @@ pub async fn create(
         let by: Uuid = sqlx::query_scalar("select app.current_user_id()")
             .fetch_one(&mut *conn)
             .await?;
-        for gone in removed.iter().filter(|u| assignee.map(|a| a.as_uuid()) != Some(**u)) {
+        for gone in removed
+            .iter()
+            .filter(|u| assignee.map(|a| a.as_uuid()) != Some(**u))
+        {
             crate::project_people::release_if_unassigned(
                 conn,
                 parent.project_id,
@@ -399,11 +413,12 @@ async fn delete_locked(
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
     // Removing the last open task finishes the milestone just as completing it would.
-    let others: i64 = sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1 and id <> $2")
-        .bind(task.milestone_id.as_uuid())
-        .bind(id.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
+    let others: i64 =
+        sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1 and id <> $2")
+            .bind(task.milestone_id.as_uuid())
+            .bind(id.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
     if others > 0
         && task.status != WorkStatus::Done
         && completes_unconfirmed_delivery(conn, task.milestone_id, id).await?
@@ -427,7 +442,9 @@ pub async fn set_status(
     let Some((task, _)) = lock_task(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
-    if status == WorkStatus::Done && completes_unconfirmed_delivery(conn, task.milestone_id, id).await? {
+    if status == WorkStatus::Done
+        && completes_unconfirmed_delivery(conn, task.milestone_id, id).await?
+    {
         return Ok(TaskOutcome::Refused("plan_not_confirmed"));
     }
     sqlx::query("update app.tasks set status = $2 where id = $1")
