@@ -253,6 +253,8 @@
 										aria-disabled={replacing[rkey] && replaceBusy[rkey] ? 'true' : undefined}
 										onclick={() => {
 											if (replacing[rkey] && replaceBusy[rkey]) return;
+											// Bound to the uploader's `busy`, which can't be bound to `undefined`.
+											replaceBusy[rkey] ??= false;
 											replacing[rkey] = !replacing[rkey];
 										}}
 										data-testid="replace-master"

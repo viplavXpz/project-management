@@ -345,6 +345,8 @@
 														onclick={() => {
 															// A running replacement is never cut off (F-3).
 															if (replacing[rkey] && replaceBusy[rkey]) return;
+															// Bound to the uploader's `busy`, which can't be bound to `undefined`.
+															replaceBusy[rkey] ??= false;
 															replacing[rkey] = !replacing[rkey];
 														}}
 													>

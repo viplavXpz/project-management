@@ -93,6 +93,8 @@
 			if (!slot) return;
 			target = { key: slot.id, slot: { id: slot.id }, name: slot.name, many: false };
 		}
+		// A bound prop with a default can't be bound to `undefined` (Svelte props_invalid_value).
+		busy[target.key] ??= false;
 		const at = targets.findIndex((t) => t.key === target.key);
 		if (at >= 0) {
 			// Already open: a running uploader is never replaced (F-3); the batch name may change.
