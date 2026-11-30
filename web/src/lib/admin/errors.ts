@@ -321,5 +321,7 @@ Object.assign(MESSAGES, {
 Object.assign(MESSAGES, {
 	bad_window: 'Choose a first day that is on or before the last day.',
 	window_too_large: 'Too much to show at once: choose at most 400 days.',
-	schedule_too_large: 'Too much to show at once: choose fewer weeks.'
+	schedule_too_large: 'Too much to show at once: choose fewer weeks.',
+	status_not_here:
+		'This milestone is not finished from My work: a review milestone is done when the client approves, and delivery when the files are released.'
 });

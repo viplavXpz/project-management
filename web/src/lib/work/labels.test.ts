@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, dueLabel, startLabel } from './labels';
+
+describe('startLabel', () => {
+	it('says started for a start before today', () => {
+		expect(startLabel('2026-12-02', '2026-12-05')).toBe('started 2 Dec');
+	});
+	it('says starts today on the day', () => {
+		expect(startLabel('2026-12-05', '2026-12-05')).toBe('starts today');
+	});
+	it('says starts with the weekday for a later start', () => {
+		expect(startLabel('2026-12-08', '2026-12-05')).toBe('starts Tue 8 Dec');
+	});
+});
+
+describe('dueLabel', () => {
+	it('counts calendar days overdue', () => {
+		expect(dueLabel('2026-12-04', '2026-12-05', 0)).toBe('1 day overdue');
+		expect(dueLabel('2026-12-03', '2026-12-05', 0)).toBe('2 days overdue');
+	});
+	it('says due today on the day', () => {
+		expect(dueLabel('2026-12-05', '2026-12-05', 1)).toBe('due today');
+	});
+	it('counts working days left', () => {
+		expect(dueLabel('2026-12-09', '2026-12-05', 1)).toBe('1 working day left');
+		expect(dueLabel('2026-12-12', '2026-12-05', 5)).toBe('5 working days left');
+		expect(dueLabel('2026-12-07', '2026-12-05', 0)).toBe('no working days left');
+	});
+});
+
+describe('clientDateLabel', () => {
+	it('names the client date', () => {
+		expect(clientDateLabel('2026-12-12')).toBe('◆ client date 12 Dec');
+	});
+});
+
+describe('labels', () => {
+	it('names the four groups in order and the three statuses', () => {
+		expect(Object.values(GROUP_LABEL)).toEqual(['Overdue', 'Today', 'This week', 'Later']);
+		expect(STATUS_OPTIONS.map((s) => s.label)).toEqual(['Not started', 'In progress', 'Done']);
+	});
+});

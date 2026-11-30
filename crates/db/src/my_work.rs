@@ -1,6 +1,6 @@
 //! My work (Plan 5 S4, D15): the caller's own open bookings.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
 use domain::planning::{MilestoneKind, WorkStatus};
 use domain::schedule::{ItemRef, Span};
@@ -121,4 +121,57 @@ pub async fn is_assignee(
         }
     };
     Ok(project.map(ProjectId))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusOutcome {
+    Applied,
+    /// Not the assignee any more (or the row is gone or invisible): the uniform 404.
+    NotFound,
+    /// `status_not_here`, `has_tasks`, `milestone_done` or `plan_not_confirmed`.
+    Refused(&'static str),
+}
+
+/// Set the status of one of my own items, with the project page's rules (D16). The project is
+/// locked first and the assignment is checked again under the lock, so a reassignment that
+/// raced the caller wins. A milestone is settable only when it is internal (review milestones
+/// finish by the client's approval, delivery by release) and has no tasks.
+pub async fn set_status(
+    conn: &mut PgConnection,
+    item: ItemRef,
+    me: UserId,
+    status: WorkStatus,
+    now: DateTime<Utc>,
+) -> Result<StatusOutcome, sqlx::Error> {
+    let Some(project) = is_assignee(conn, item, me).await? else {
+        return Ok(StatusOutcome::NotFound);
+    };
+    if crate::milestones::lock_project(conn, project).await?.is_none() {
+        return Ok(StatusOutcome::NotFound);
+    }
+    if is_assignee(conn, item, me).await? != Some(project) {
+        return Ok(StatusOutcome::NotFound);
+    }
+    match item {
+        ItemRef::Task(task) => match crate::tasks::set_status(conn, task, status, now).await? {
+            crate::tasks::TaskOutcome::Applied | crate::tasks::TaskOutcome::Created(_) => {
+                Ok(StatusOutcome::Applied)
+            }
+            crate::tasks::TaskOutcome::NotFound => Ok(StatusOutcome::NotFound),
+            crate::tasks::TaskOutcome::Refused(code) => Ok(StatusOutcome::Refused(code)),
+        },
+        ItemRef::Milestone(id) => {
+            let Some(m) = crate::milestones::get(conn, id).await? else {
+                return Ok(StatusOutcome::NotFound);
+            };
+            if m.kind != MilestoneKind::Internal {
+                return Ok(StatusOutcome::Refused("status_not_here"));
+            }
+            match crate::milestones::set_status(conn, id, status, now).await? {
+                crate::milestones::StatusOutcome::Applied => Ok(StatusOutcome::Applied),
+                crate::milestones::StatusOutcome::NotFound => Ok(StatusOutcome::NotFound),
+                crate::milestones::StatusOutcome::Refused(code) => Ok(StatusOutcome::Refused(code)),
+            }
+        }
+    }
 }

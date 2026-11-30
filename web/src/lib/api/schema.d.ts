@@ -447,6 +447,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/work/milestones/{mid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_milestone_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/work/tasks/{tid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_task_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -3014,7 +3062,81 @@ export interface components {
             withdrawn_at: string;
         };
         /** @enum {string} */
+        WorkGroupKey: "overdue" | "today" | "this_week" | "later";
+        WorkGroupView: {
+            group: components["schemas"]["WorkGroupKey"];
+            items: components["schemas"]["WorkItem"][];
+        };
+        WorkItem: {
+            /** Format: date */
+            agreed_date?: string | null;
+            /**
+             * @description The caller holds `work.status_own` here and the item may be set from My work (a task,
+             *     or an internal milestone without tasks).
+             */
+            can_set_status: boolean;
+            /** Format: date */
+            end: string;
+            /**
+             * Format: uuid
+             * @description The task's or the milestone's id.
+             */
+            id: string;
+            kind: components["schemas"]["WorkItemKind"];
+            links: components["schemas"]["WorkLinks"];
+            milestone: components["schemas"]["WorkMilestone"];
+            name: string;
+            project: components["schemas"]["WorkProject"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+            /**
+             * Format: int32
+             * @description Working days from today (or the start, when later) to the end; 0 once overdue.
+             */
+            working_days_left: number;
+        };
+        /** @enum {string} */
+        WorkItemKind: "task" | "milestone";
+        /**
+         * @description Where an item leads: always its project; "Upload masters" for delivery work when the
+         *     caller may upload final files; the versions for client-review work.
+         */
+        WorkLinks: {
+            delivery?: string | null;
+            project: string;
+            versions?: string | null;
+        };
+        WorkMilestone: {
+            id: components["schemas"]["MilestoneId"];
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+        };
+        WorkProject: {
+            code: string;
+            id: components["schemas"]["ProjectId"];
+            name: string;
+        };
+        /** @enum {string} */
         WorkStatus: "not_started" | "in_progress" | "done";
+        WorkStatusBody: {
+            status: components["schemas"]["WorkStatus"];
+        };
+        WorkView: {
+            /** @description Overdue, Today, This week, Later, in that order. */
+            groups: components["schemas"]["WorkGroupView"][];
+            /**
+             * Format: date
+             * @description The studio's calendar day (IST). The web never computes "today" from the browser.
+             */
+            today: string;
+            truncated: boolean;
+            /**
+             * Format: date
+             * @description The Sunday that ends this week.
+             */
+            week_end: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -4003,6 +4125,103 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_milestone_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkStatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_task_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkStatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
