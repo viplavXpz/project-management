@@ -526,7 +526,7 @@ async fn within_actor(
     delete, path = "/api/admin/invitations/{id}", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404), (status = 422, description = "role_exceeds_actor, last_confirmer"))
+    responses((status = 204), (status = 404), (status = 422, description = "role_exceeds_actor"))
 )]
 async fn revoke(
     State(state): State<AppState>,

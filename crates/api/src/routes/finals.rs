@@ -2,13 +2,16 @@
 //!
 //! `GET /api/projects/{id}/delivery` (`project.view`):
 //! - clients: the released finals (client number, label, release time; per master the slot name,
-//!   kind and size; never the original file name);
-//! - studio: every final version with its masters (original names, statuses), plus the download
-//!   log of final masters from the audit trail (who and when). Storage keeps no access log, so
-//!   an entry means a download link was issued.
+//!   kind and size; never the original file name), and the finals the studio took back
+//!   (`withdrawn`: client number, label, when and the studio's reason, Plan 3B D11), read from
+//!   the client-safe history; never who withdrew them;
+//! - studio: every final version with its masters (original names, statuses), whether it was
+//!   ever released and its current withdrawal, plus the download log of final masters from the
+//!   audit trail (who and when). Storage keeps no access log, so an entry means a download link
+//!   was issued.
 //!
-//! Releasing is `POST …/versions/{vid}/release` (`routes::sharing`); downloading is
-//! `POST …/files/{fid}/download` (`routes::downloads`).
+//! Releasing and withdrawing are `POST …/versions/{vid}/{release,withdraw}` (`routes::sharing`);
+//! downloading is `POST …/files/{fid}/download` (`routes::downloads`).
 
 use axum::{
     Json, Router,
@@ -53,9 +56,20 @@ pub struct FinalVersionClient {
     pub items: Vec<FinalFileClient>,
 }
 
+/// A final the studio took back after releasing it (Plan 3B D11). The client reads the reason.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WithdrawnFinalClient {
+    pub client_number: i32,
+    pub label: Option<String>,
+    pub withdrawn_at: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct DeliveryClient {
     pub finals: Vec<FinalVersionClient>,
+    /// Withdrawn finals not released again, oldest withdrawal first.
+    pub withdrawn: Vec<WithdrawnFinalClient>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -79,6 +93,12 @@ pub struct FinalVersionStudio {
     pub client_number: Option<i32>,
     pub label: Option<String>,
     pub released_at: Option<String>,
+    /// Released at least once (stays true after a withdrawal: the version stays frozen).
+    pub ever_released: bool,
+    /// When the release was withdrawn (absent unless withdrawn and not released again).
+    pub withdrawn_at: Option<String>,
+    /// The reason the client reads for the withdrawal.
+    pub withdraw_reason: Option<String>,
     pub created_at: String,
     pub items: Vec<FinalFileStudio>,
 }
@@ -124,13 +144,16 @@ async fn delivery(
     let project = parse_project_id(&raw)?;
     match p.side {
         Side::Client => {
-            let rows = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-                if db::projects::get_client(c, project).await?.is_none() {
-                    return Ok(None);
-                }
-                db::finals::list_client(c, project).await.map(Some)
-            })
-            .await?;
+            let (rows, withdrawn) =
+                load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+                    if db::projects::get_client(c, project).await?.is_none() {
+                        return Ok(None);
+                    }
+                    let rows = db::finals::list_client(c, project).await?;
+                    let withdrawn = db::finals::list_client_withdrawn(c, project).await?;
+                    Ok(Some((rows, withdrawn)))
+                })
+                .await?;
             let finals = rows
                 .into_iter()
                 .map(|v| FinalVersionClient {
@@ -151,7 +174,16 @@ async fn delivery(
                         .collect(),
                 })
                 .collect();
-            Ok(Json(DeliveryClient { finals }).into_response())
+            let withdrawn = withdrawn
+                .into_iter()
+                .map(|w| WithdrawnFinalClient {
+                    client_number: w.client_number,
+                    label: w.label,
+                    withdrawn_at: instant(w.withdrawn_at),
+                    reason: w.reason,
+                })
+                .collect();
+            Ok(Json(DeliveryClient { finals, withdrawn }).into_response())
         }
         Side::Studio => {
             let see_names = can(&p, Cap::PeopleViewArtistNames, Some(project));
@@ -185,6 +217,9 @@ async fn delivery(
                     client_number: v.client_number,
                     label: v.label,
                     released_at: v.released_at.map(instant),
+                    ever_released: v.ever_released,
+                    withdrawn_at: v.withdrawn_at.map(instant),
+                    withdraw_reason: v.withdraw_reason,
                     created_at: instant(v.created_at),
                     items: v
                         .items
@@ -231,6 +266,7 @@ async fn delivery(
         DeliveryStudio,
         DeliveryClient,
         DeliveryDoc,
+        WithdrawnFinalClient,
         FinalVersionStudio,
         FinalVersionClient,
         FinalFileStudio,

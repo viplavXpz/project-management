@@ -13,7 +13,9 @@
 //! - `DELETE /api/projects/{id}/people/{user_id}` (studio, `client.invite`): take a client person
 //!   off the project; their access ends at once.
 //! - Removing, or changing the role of, the last person who can act on a sent plan
-//!   (`plan.confirm`) or a pending date change (`date_change.decide`) is `422 last_confirmer`.
+//!   (`plan.confirm`) or a pending date change (`date_change.decide`) is allowed (Plan 3B D8):
+//!   `has_confirmer` turns false, the People screen warns before it happens, and the studio
+//!   records the client's decision instead.
 //!
 //! Studio side (review P-4):
 //! - `GET /api/projects/{id}/studio-people` (`task.assign` and `people.view_artist_names`):
@@ -99,7 +101,8 @@ pub struct ProjectPeopleStudio {
     pub people: Vec<ProjectPersonStudio>,
     pub roles: Vec<RoleChoice>,
     /// Someone at the client can confirm the plan: an active member, or an invited one with an
-    /// unexpired invitation, whose role holds `plan.confirm`.
+    /// unexpired invitation, whose role holds `plan.confirm`. Information only (Plan 3B D8):
+    /// when false, the studio records the client's confirmation; nothing is refused.
     pub has_confirmer: bool,
 }
 
@@ -246,7 +249,7 @@ fn person_change(out: PersonChange) -> Result<(), ApiError> {
     delete, path = "/api/projects/{id}/people/{user_id}", tag = "invitations",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("user_id" = uuid::Uuid, Path, description = "Client person")),
-    responses((status = 204), (status = 404), (status = 422, description = "last_confirmer"))
+    responses((status = 204), (status = 404))
 )]
 async fn remove(
     State(state): State<AppState>,
@@ -282,7 +285,7 @@ pub struct ChangeRoleBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("user_id" = uuid::Uuid, Path, description = "Client person")),
     request_body = ChangeRoleBody,
-    responses((status = 204), (status = 404), (status = 422, description = "unknown_role, role_side_mismatch, last_confirmer"))
+    responses((status = 204), (status = 404), (status = 422, description = "unknown_role, role_side_mismatch"))
 )]
 async fn change_role(
     State(state): State<AppState>,

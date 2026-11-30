@@ -31,3 +31,4 @@ mod preview_as;
 mod roles_admin;
 mod uploads;
 mod versions;
+mod withdraw;
