@@ -8,6 +8,9 @@
 //!   `version.view_shared` or `final.download` once released), or a brief (`project.view`).
 //!   Everything else is the uniform 404. URLs are signed only after those checks, `inline`, for
 //!   1 h; `Cache-Control: no-store`.
+//! - `GET /api/projects/{id}/media-settings` (studio: `version.view_internal`,
+//!   `watermark.manage` or `project.edit`): `{watermark_enabled, proxy_4k}`, for the versions
+//!   page's switches.
 //! - `PUT /api/projects/{id}/media-settings {proxy_4k}` (`project.edit`): `204`;
 //!   `422 project_archived`.
 //!
@@ -21,7 +24,7 @@ use axum::{
     extract::{Path, State, rejection::JsonRejection},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, put},
+    routing::get,
 };
 use db::audit::{AuditEntry, record};
 use db::files::{FileSummary, VersionAccess};
@@ -49,7 +52,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/files/{fid}/media", get(manifest))
-        .route("/api/projects/{id}/media-settings", put(media_settings))
+        .route(
+            "/api/projects/{id}/media-settings",
+            get(read_media_settings).put(media_settings),
+        )
 }
 
 /// Playback URLs live 1 h (Timeouts table).
@@ -569,6 +575,47 @@ async fn manifest(
 // Media settings
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MediaSettingsView {
+    /// The viewer watermark for this project's review media (versions may switch it off).
+    pub watermark_enabled: bool,
+    /// Whether 4K sources also get a 2160p proxy.
+    pub proxy_4k: bool,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/media-settings", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 200, body = MediaSettingsView), (status = 404))
+)]
+async fn read_media_settings(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<MediaSettingsView>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    let allowed = p.side == Side::Studio
+        && (has(&p, Cap::VersionViewInternal, project)
+            || has(&p, Cap::WatermarkManage, project)
+            || has(&p, Cap::ProjectEdit, project));
+    if !allowed {
+        return Err(ApiError::NotFound);
+    }
+    let row: Option<(bool, bool)> = with_user(&state.db, p.user_id, async |c| {
+        sqlx::query_as("select watermark_enabled, proxy_4k from app.projects where id = $1")
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *c)
+            .await
+    })
+    .await?;
+    let (watermark_enabled, proxy_4k) = row.ok_or(ApiError::NotFound)?;
+    Ok(Json(MediaSettingsView {
+        watermark_enabled,
+        proxy_4k,
+    }))
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct MediaSettingsBody {
     /// Also make a 2160p proxy of 4K sources (applies to files processed from now on).
@@ -643,10 +690,11 @@ async fn media_settings(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(manifest, media_settings),
+    paths(manifest, read_media_settings, media_settings),
     components(schemas(
         MediaManifestStudio, MediaManifestClient, MediaManifestDoc, MediaSource, MediaPoster,
-        MediaSprite, WatermarkView, FpsView, MediaSettingsBody
+        MediaSprite, WatermarkView, FpsView, MediaSettingsBody,
+        MediaSettingsView
     ))
 )]
 pub struct Doc;

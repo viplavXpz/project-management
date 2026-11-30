@@ -754,72 +754,182 @@ pub async fn set_items(
         return Ok(Outcome::Refused(code));
     }
     let mut seen: Vec<SlotId> = Vec::with_capacity(items.len());
-    let mut resolved: Vec<(SlotId, Uuid, Option<Uuid>)> = Vec::with_capacity(items.len());
+    let mut resolved: Vec<Resolved> = Vec::with_capacity(items.len());
     for item in items {
         if seen.contains(&item.slot) {
             return Ok(Outcome::Refused("duplicate_slot"));
         }
         seen.push(item.slot);
-        let slot_ok: bool = sqlx::query_scalar(
-            "select exists (select 1 from app.slots where id = $1 and milestone_id = $2)",
-        )
-        .bind(item.slot.as_uuid())
-        .bind(v.milestone.as_uuid())
-        .fetch_one(&mut *conn)
-        .await?;
-        if !slot_ok {
-            return Ok(Outcome::Refused("slot_not_found"));
-        }
-        match item.file {
-            FileRef::Uploaded(file) => {
-                let found: Option<(String, String)> = sqlx::query_as(
-                    "select purpose, status from app.files where id = $1 and project_id = $2",
-                )
-                .bind(file.as_uuid())
-                .bind(project.as_uuid())
-                .fetch_optional(&mut *conn)
-                .await?;
-                let Some((purpose, status)) = found else {
-                    return Ok(Outcome::Refused("file_not_found"));
-                };
-                if purpose != v.kind.key() {
-                    return Ok(Outcome::Refused("file_purpose_mismatch"));
-                }
-                if status == "rejected" {
-                    return Ok(Outcome::Refused("file_not_uploaded"));
-                }
-                resolved.push((item.slot, file.as_uuid(), None));
-            }
-            FileRef::CarryFrom(source) => {
-                let file: Option<Uuid> = if source == id {
-                    None
-                } else {
-                    sqlx::query_scalar(
-                        "select vi.file_id from app.version_items vi \
-                         join app.versions v on v.id = vi.version_id \
-                         where vi.version_id = $1 and vi.slot_id = $2 \
-                           and v.project_id = $3 and v.milestone_id = $4",
-                    )
-                    .bind(source.as_uuid())
-                    .bind(item.slot.as_uuid())
-                    .bind(project.as_uuid())
-                    .bind(v.milestone.as_uuid())
-                    .fetch_optional(&mut *conn)
-                    .await?
-                };
-                let Some(file) = file else {
-                    return Ok(Outcome::Refused("carry_source_missing"));
-                };
-                resolved.push((item.slot, file, Some(source.as_uuid())));
-            }
+        match resolve_item(conn, project, id, &v, item).await? {
+            Ok(r) => resolved.push(r),
+            Err(code) => return Ok(Outcome::Refused(code)),
         }
     }
+    write_items(conn, project, id, &v, &resolved, by, now).await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Put one slot's item into the version, keeping every other item as it is. The uploader's
+/// attach step and the carry-over control use this, so two people adding files to different
+/// slots at once never overwrite each other (the read and the write happen under the version
+/// lock, not in the browser). An item already in that slot is replaced in place; a new slot
+/// goes last. The same rules and refusals as [`set_items`].
+pub async fn put_item(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    item: ItemInput,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_edit_items(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let new = match resolve_item(conn, project, id, &v, &item).await? {
+        Ok(r) => r,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    let mut current = current_items(conn, id).await?;
+    match current.iter_mut().find(|r| r.0 == new.0) {
+        Some(existing) if *existing == new => return Ok(Outcome::Done(())),
+        Some(existing) => *existing = new,
+        None => current.push(new),
+    }
+    write_items(conn, project, id, &v, &current, by, now).await?;
+    Ok(Outcome::Done(()))
+}
+
+/// Take one slot's item out of the version, keeping the others (until the first share,
+/// `version_frozen`). Removing a slot the version does not hold changes nothing.
+pub async fn remove_item(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    slot: SlotId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(v) = lock_version(conn, project, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    if let Err(code) = can_edit_items(&v.facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    let mut current = current_items(conn, id).await?;
+    let before = current.len();
+    current.retain(|r| r.0 != slot);
+    if current.len() == before {
+        return Ok(Outcome::Done(()));
+    }
+    write_items(conn, project, id, &v, &current, by, now).await?;
+    Ok(Outcome::Done(()))
+}
+
+/// One item ready to write: the slot, the file and the version it was carried from.
+type Resolved = (SlotId, Uuid, Option<Uuid>);
+
+/// The version's items as they are now, in order.
+async fn current_items(
+    conn: &mut PgConnection,
+    id: VersionId,
+) -> Result<Vec<Resolved>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+        "select slot_id, file_id, carried_from_version_id from app.version_items \
+         where version_id = $1 order by position",
+    )
+    .bind(id.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(slot, file, carried)| (SlotId(slot), file, carried))
+        .collect())
+}
+
+/// Check one item against the version (a slot of its milestone; a live file of this project
+/// with the right purpose, or a carry source holding that slot) and find its file.
+async fn resolve_item(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    v: &Locked,
+    item: &ItemInput,
+) -> Result<Result<Resolved, &'static str>, sqlx::Error> {
+    let slot_ok: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.slots where id = $1 and milestone_id = $2)",
+    )
+    .bind(item.slot.as_uuid())
+    .bind(v.milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !slot_ok {
+        return Ok(Err("slot_not_found"));
+    }
+    match item.file {
+        FileRef::Uploaded(file) => {
+            let found: Option<(String, String)> = sqlx::query_as(
+                "select purpose, status from app.files where id = $1 and project_id = $2",
+            )
+            .bind(file.as_uuid())
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((purpose, status)) = found else {
+                return Ok(Err("file_not_found"));
+            };
+            if purpose != v.kind.key() {
+                return Ok(Err("file_purpose_mismatch"));
+            }
+            if status == "rejected" {
+                return Ok(Err("file_not_uploaded"));
+            }
+            Ok(Ok((item.slot, file.as_uuid(), None)))
+        }
+        FileRef::CarryFrom(source) => {
+            let file: Option<Uuid> = if source == id {
+                None
+            } else {
+                sqlx::query_scalar(
+                    "select vi.file_id from app.version_items vi \
+                     join app.versions v on v.id = vi.version_id \
+                     where vi.version_id = $1 and vi.slot_id = $2 \
+                       and v.project_id = $3 and v.milestone_id = $4",
+                )
+                .bind(source.as_uuid())
+                .bind(item.slot.as_uuid())
+                .bind(project.as_uuid())
+                .bind(v.milestone.as_uuid())
+                .fetch_optional(&mut *conn)
+                .await?
+            };
+            let Some(file) = file else {
+                return Ok(Err("carry_source_missing"));
+            };
+            Ok(Ok((item.slot, file, Some(source.as_uuid()))))
+        }
+    }
+}
+
+/// Replace the version's items with `resolved` (in order) and audit before/after, under the
+/// locks the caller holds.
+async fn write_items(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    v: &Locked,
+    resolved: &[Resolved],
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
     let before = item_list(conn, id).await?;
     sqlx::query("delete from app.version_items where version_id = $1")
         .bind(id.as_uuid())
         .execute(&mut *conn)
         .await?;
-    for (position, (slot, file, carried)) in (0_i32..).zip(&resolved) {
+    for (position, (slot, file, carried)) in (0_i32..).zip(resolved) {
         sqlx::query(
             "insert into app.version_items \
              (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id) \
@@ -858,7 +968,7 @@ pub async fn set_items(
         ),
     )
     .await?;
-    Ok(Outcome::Done(()))
+    Ok(())
 }
 
 /// Soft-delete a version that was never shared or released (`version_shared`).

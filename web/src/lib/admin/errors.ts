@@ -152,8 +152,30 @@ const MESSAGES: Record<string, string> = {
 	version_shared: 'This version has been shown to the client, so it is kept for the record. You can unshare it instead.',
 	exr_view_not_applicable: 'Only EXR images have a colour view to choose.',
 	bad_exr_view: 'Choose the standard or the ACES colour view.',
-	not_processable: 'This kind of file isn’t processed, so there is nothing to redo.'
+	not_processable: 'This kind of file isn’t processed, so there is nothing to redo.',
+	unsupported_frame_rate:
+		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.'
 };
+
+/**
+ * Plain sentences for files the server could not prepare (the processing job's permanent
+ * failures, `failure_code` on a studio file). Studio only: clients never see failures.
+ */
+export const FILE_FAILURE_TEXT: Record<string, string> = {
+	corrupt: 'The file was damaged on the way (its check did not match). Please upload it again.',
+	type_mismatch: 'The file’s contents do not match its name (for example a renamed file). Check the file and upload it again.',
+	unsupported_codec: 'This video uses a codec that can’t be played back here. Export it as H.264 or ProRes and upload it again.',
+	unsupported_frame_rate:
+		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.',
+	image_too_large: 'This image is larger than 250 megapixels. Make it smaller and upload it again.',
+	psd_no_composite: 'This PSD has no flattened preview. Save it with Maximize Compatibility and upload it again.',
+	model_invalid: 'This 3D model has errors. Check it in a glTF validator and upload it again.',
+	size_mismatch: 'The file that arrived is not the size that was announced. Please upload it again.',
+	processing_timeout: 'Preparing this file took too long and was stopped. Re-process it, or upload a smaller file.'
+};
+
+/** For a failure without a sentence of its own. */
+export const FILE_FAILED_FALLBACK = 'This file could not be prepared. Upload it again, or ask an Admin to check it.';
 
 const FALLBACK = "That change isn't allowed.";
 
