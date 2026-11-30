@@ -239,8 +239,6 @@ fn person_change(out: PersonChange) -> Result<(), ApiError> {
     match out {
         PersonChange::Applied => Ok(()),
         PersonChange::NotFound => Err(ApiError::NotFound),
-        // Returning the error rolls the transaction back, change included.
-        PersonChange::LastConfirmer => Err(ApiError::Unprocessable("last_confirmer")),
     }
 }
 

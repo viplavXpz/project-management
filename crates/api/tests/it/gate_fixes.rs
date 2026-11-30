@@ -739,9 +739,7 @@ async fn invited_lead(w: &World) -> (UserId, domain::ids::InvitationId) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn the_last_invited_confirmer_cannot_be_withdrawn_or_deleted_while_a_plan_waits(
-    pool: PgPool,
-) {
+async fn the_last_invited_confirmer_can_be_withdrawn_and_deleted_while_a_plan_waits(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
     plan(&w).await;
@@ -765,40 +763,33 @@ async fn the_last_invited_confirmer_cannot_be_withdrawn_or_deleted_while_a_plan_
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let refused = (
-        StatusCode::UNPROCESSABLE_ENTITY,
-        json!({"error": "last_confirmer"}),
-    );
-    assert_eq!(
-        call(
-            h,
-            Method::DELETE,
-            &format!("/api/admin/invitations/{inv}"),
-            &w.asha_s,
-            None
-        )
-        .await,
-        refused
-    );
-    assert_eq!(
-        call(
-            h,
-            Method::DELETE,
-            &format!("/api/admin/users/{nia}"),
-            &w.asha_s,
-            None
-        )
-        .await,
-        refused
-    );
-    assert_eq!(scalar_i64(h, "select count(*) from app.invitations where revoked_at is null and user_id is not null and project_id is not null").await, 1);
+    // Plan 3B D8: no gate assumes a client login; the studio records the confirmation.
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/admin/invitations/{inv}"),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        h,
+        Method::DELETE,
+        &format!("/api/admin/users/{nia}"),
+        &w.asha_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(scalar_i64(h, "select count(*) from app.invitations where revoked_at is null and user_id is not null and project_id is not null").await, 0);
     assert_eq!(
         scalar_i64(
             h,
             &format!("select count(*) from app.users where id = '{nia}'")
         )
         .await,
-        1
+        0
     );
 }
 

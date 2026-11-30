@@ -1,6 +1,7 @@
 //! Final delivery (D8): final versions on the Delivery milestone hold the masters. Studio users
 //! see every final version; clients only released ones, with the slot name, kind and size of
-//! each master and never its original file name (D20). Release itself is `versions::release`;
+//! each master and never its original file name (D20). Release and withdrawal are
+//! `versions::{release, withdraw}`; withdrawn finals reach the client from the history;
 //! the download link and its audit entry are the API's (`file.downloaded`).
 
 use chrono::{DateTime, Utc};
@@ -97,4 +98,50 @@ pub async fn list_client(
         }
     }
     Ok(out)
+}
+
+/// A withdrawn final as the client reads it (D11: the client sees the reason).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithdrawnClientRow {
+    pub client_number: i32,
+    pub label: Option<String>,
+    pub withdrawn_at: DateTime<Utc>,
+    pub reason: String,
+}
+
+type WithdrawnRaw = (Option<i32>, Option<String>, DateTime<Utc>, Option<String>);
+
+/// The project's withdrawn finals, oldest withdrawal first, read from the client-safe history
+/// (the version rows are hidden from clients once withdrawn). Only each version's latest
+/// withdrawal, and only while it is not released again (a re-released version is back in
+/// [`list_client`]; the history keeps both events).
+pub async fn list_client_withdrawn(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<WithdrawnClientRow>, sqlx::Error> {
+    let rows: Vec<WithdrawnRaw> = sqlx::query_as(
+        "select (facts ->> 'client_number')::int, facts ->> 'label', at, facts ->> 'reason' \
+         from ( \
+             select distinct on (h.subject_id) h.subject_id, h.kind, h.at, h.facts \
+             from app.project_history h \
+             where h.project_id = $1 and h.kind in ('finals_released', 'finals_withdrawn') \
+             order by h.subject_id, h.at desc, h.id desc \
+         ) latest \
+         where latest.kind = 'finals_withdrawn' \
+         order by at",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(client_number, label, withdrawn_at, reason)| {
+            Some(WithdrawnClientRow {
+                client_number: client_number?,
+                label,
+                withdrawn_at,
+                reason: reason?,
+            })
+        })
+        .collect())
 }

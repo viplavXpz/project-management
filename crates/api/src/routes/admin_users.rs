@@ -110,7 +110,6 @@ async fn delete_invitee(
         match users::delete_invitee_checked(conn, target, now).await? {
             users::InviteeDeletion::Deleted => {}
             users::InviteeDeletion::NotDeletable => return Err(unprocessable("has_signed_in")),
-            users::InviteeDeletion::LastConfirmer => return Err(unprocessable("last_confirmer")),
         }
         Ok::<_, ApiError>(())
     })
@@ -412,15 +411,11 @@ async fn update(
         if admins_before > 0 && remaining == 0 {
             return Err(unprocessable("last_admin"));
         }
-        // Nobody may be the last one able to confirm a sent plan or decide a pending date
-        // change when they go (review P-4 v2).
-        if deactivating
-            && before.side == Side::Client
-            && !db::project_people::projects_left_without_decider(conn, target, now)
-                .await?
-                .is_empty()
-        {
-            return Err(unprocessable("last_confirmer"));
+        // A client person may go even when they are the last one able to confirm a sent plan
+        // or decide a pending date change (Plan 3B D8): the studio records the decision. Their
+        // projects are still locked first, like every change of who is on a project (S3-3).
+        if deactivating && before.side == Side::Client {
+            db::project_people::projects_left_without_decider(conn, target, now).await?;
         }
         // A changed role or access end applies from a fresh sign-in (review S-12).
         let role_changed = body.role_id.is_some_and(|r| before.role_id != Some(r));
