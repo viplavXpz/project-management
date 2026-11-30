@@ -14,19 +14,31 @@
 //!   snapshot, and live rows must not move under it;
 //! - a decided request outlives its milestone (it keeps the milestone's name).
 
+//!
+//! Plan 3B: a Lead may record the client's decision on their behalf (`record_decision`), or
+//! record a change agreed before it was ever raised in the portal (`record_agreed_change`:
+//! request and approval in one step). Both follow the client's rules exactly and link an
+//! on-behalf record; every decision, the client's or a recorded one, appends a client-safe
+//! history row in the same transaction.
+
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::ids::{DateChangeId, MilestoneId, ProjectId, UserId};
+use domain::ids::{DateChangeId, MilestoneId, OnBehalfId, ProjectId, UserId};
+use domain::on_behalf::{Agreement, SubjectKind};
 use domain::planning::{
-    ChangeKind, MilestoneKind, PlanStatus, due_fits_client_order, structure_edit_effect,
+    ChangeKind, MilestoneKind, PlanStatus, due_fits_client_order, structure_edit_effect, today_ist,
 };
-use sqlx::PgConnection;
+use domain::principal::Side;
+use sqlx::postgres::PgRow;
+use sqlx::{Connection, PgConnection, Row};
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
+use crate::history::{HistoryKind, NewHistory};
 use crate::milestones::{
     allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio,
     lock_project, people_of, release_people,
 };
+use crate::plans::{OnBehalfClientView, OnBehalfView, client_view, studio_view};
 
 /// What the studio asks the client to approve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +98,20 @@ pub enum DecideOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DateChangeRow {
+pub enum RecordChangeOutcome {
+    /// The request was raised and approved on the client's behalf in one step.
+    Approved(DateChangeId),
+    /// A request refusal (`plan_sent`, `not_agreed`, `same_date`, `earlier_than_planned_end`,
+    /// `dates_out_of_order`, `delivery_required`, `has_versions`, `request_pending`) or a
+    /// decision refusal. Nothing is written.
+    Refused(&'static str),
+    NotFound,
+}
+
+/// A request as studio users see it (`R = OnBehalfView`, with the recorder) or as client users
+/// see it ([`ClientDateChangeRow`]: the record without the recorder).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateChangeRow<R = OnBehalfView> {
     pub id: DateChangeId,
     pub kind: ChangeKind,
     /// `None` once the milestone is gone (an approved removal).
@@ -104,6 +129,42 @@ pub struct DateChangeRow {
     pub decided_at: Option<DateTime<Utc>>,
     pub decided_by: Option<UserId>,
     pub decision_note: Option<String>,
+    /// Set when the studio recorded the decision on the client's behalf.
+    pub on_behalf: Option<R>,
+}
+
+/// A request as client users get it: the record's how, when and note, never who recorded it.
+pub type ClientDateChangeRow = DateChangeRow<OnBehalfClientView>;
+
+impl<R> DateChangeRow<R> {
+    /// The same row without its record.
+    pub fn without_record<S>(self) -> DateChangeRow<S> {
+        DateChangeRow {
+            id: self.id,
+            kind: self.kind,
+            milestone_id: self.milestone_id,
+            milestone_name: self.milestone_name,
+            from_date: self.from_date,
+            to_date: self.to_date,
+            reason: self.reason,
+            status: self.status,
+            requested_by: self.requested_by,
+            requested_at: self.requested_at,
+            decided_at: self.decided_at,
+            decided_by: self.decided_by,
+            decision_note: self.decision_note,
+            on_behalf: None,
+        }
+    }
+}
+
+/// Who decides: the client in the portal, or the studio recording the client's decision (the
+/// record is inserted after the rules pass, or was inserted already by the one-step path).
+#[derive(Clone, Copy)]
+enum Who<'a> {
+    Client,
+    Record(&'a Agreement),
+    Recorded(OnBehalfId, &'a Agreement),
 }
 
 fn audit(
@@ -149,6 +210,24 @@ pub async fn request(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(RequestOutcome::NotFound);
     };
+    let (name, agreed) = match check_request(conn, project, plan, input).await? {
+        Ok(checked) => checked,
+        Err(outcome) => return Ok(outcome),
+    };
+    let id = DateChangeId::new();
+    insert_request(conn, project, id, input, &name, agreed, by, now, None).await?;
+    Ok(RequestOutcome::Created(id))
+}
+
+/// The request rules, under the caller's project lock. `Ok` carries the milestone's name and
+/// agreed date; `Err` the outcome to answer (`NotFound` or a refusal).
+async fn check_request(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    plan: PlanStatus,
+    input: &RequestInput,
+) -> Result<Result<(String, NaiveDate), RequestOutcome>, sqlx::Error> {
+    use RequestOutcome::{NotFound, Refused};
     let milestone: Option<(String, String, i32, Option<NaiveDate>, NaiveDate)> = sqlx::query_as(
         "select name, kind, position, agreed_date, planned_end from app.milestones \
          where id = $1 and project_id = $2",
@@ -158,34 +237,34 @@ pub async fn request(
     .fetch_optional(&mut *conn)
     .await?;
     let Some((name, kind, position, agreed, planned_end)) = milestone else {
-        return Ok(RequestOutcome::NotFound);
+        return Ok(Err(NotFound));
     };
     if plan == PlanStatus::Sent {
-        return Ok(RequestOutcome::Refused("plan_sent"));
+        return Ok(Err(Refused("plan_sent")));
     }
     let Some(agreed) = agreed else {
-        return Ok(RequestOutcome::Refused("not_agreed"));
+        return Ok(Err(Refused("not_agreed")));
     };
     match input.asked {
         Asked::Move(to_date) => {
             if to_date == agreed {
-                return Ok(RequestOutcome::Refused("same_date"));
+                return Ok(Err(Refused("same_date")));
             }
             if to_date < planned_end {
-                return Ok(RequestOutcome::Refused("earlier_than_planned_end"));
+                return Ok(Err(Refused("earlier_than_planned_end")));
             }
             if !fits_order(conn, project, position, to_date).await? {
-                return Ok(RequestOutcome::Refused("dates_out_of_order"));
+                return Ok(Err(Refused("dates_out_of_order")));
             }
         }
         Asked::Remove | Asked::MakeInternal => {
             // Every plan keeps exactly one final delivery.
             if kind == MilestoneKind::Delivery.as_str() {
-                return Ok(RequestOutcome::Refused("delivery_required"));
+                return Ok(Err(Refused("delivery_required")));
             }
             // A milestone with versions is history (D21): it is never removed.
             if input.asked == Asked::Remove && has_media(conn, input.milestone).await? {
-                return Ok(RequestOutcome::Refused("has_versions"));
+                return Ok(Err(Refused("has_versions")));
             }
         }
     }
@@ -196,9 +275,25 @@ pub async fn request(
     .fetch_one(&mut *conn)
     .await?;
     if pending {
-        return Ok(RequestOutcome::Refused("request_pending"));
+        return Ok(Err(Refused("request_pending")));
     }
-    let id = DateChangeId::new();
+    Ok(Ok((name, agreed)))
+}
+
+/// Insert a checked request and its audit entry (with the record when the studio records an
+/// agreed change in one step).
+#[allow(clippy::too_many_arguments)]
+async fn insert_request(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: DateChangeId,
+    input: &RequestInput,
+    name: &str,
+    agreed: NaiveDate,
+    by: UserId,
+    now: DateTime<Utc>,
+    on_behalf: Option<serde_json::Value>,
+) -> Result<(), sqlx::Error> {
     let to_date = input.asked.to_date();
     sqlx::query(
         "insert into app.date_change_requests \
@@ -209,7 +304,7 @@ pub async fn request(
     .bind(id.as_uuid())
     .bind(project.as_uuid())
     .bind(input.milestone.as_uuid())
-    .bind(&name)
+    .bind(name)
     .bind(input.asked.kind().as_str())
     .bind(agreed)
     .bind(to_date)
@@ -218,25 +313,98 @@ pub async fn request(
     .bind(now)
     .execute(&mut *conn)
     .await?;
+    let mut data = serde_json::json!({
+        "project": project,
+        "milestone": input.milestone,
+        "milestone_name": name,
+        "kind": input.asked.kind(),
+        "from": agreed,
+        "to": to_date,
+    });
+    if let Some(on_behalf) = on_behalf {
+        data["on_behalf"] = on_behalf;
+    }
     record(
         conn,
-        audit(
-            by,
-            "date_change.requested",
-            id.as_uuid(),
-            serde_json::json!({
-                "project": project,
-                "milestone": input.milestone,
-                "milestone_name": name,
-                "kind": input.asked.kind(),
-                "from": agreed,
-                "to": to_date,
-            }),
-            now,
-        ),
+        audit(by, "date_change.requested", id.as_uuid(), data, now),
     )
     .await?;
-    Ok(RequestOutcome::Created(id))
+    Ok(())
+}
+
+/// Record a change agreed with the client before it was ever raised in the portal (D7): the
+/// request and its approval on the client's behalf, in one transaction under one project lock.
+/// The request's rules apply first, then the decision's; any refusal writes nothing. Both audit
+/// entries carry the one record. The caller holds `date_change.request` and
+/// `client_decision.record` and validated the agreement.
+pub async fn record_agreed_change(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    input: &RequestInput,
+    recorder: UserId,
+    a: &Agreement,
+    now: DateTime<Utc>,
+) -> Result<RecordChangeOutcome, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| {
+        let Some(plan) = lock_project(c, project).await? else {
+            return Ok(RecordChangeOutcome::NotFound);
+        };
+        let (name, agreed) = match check_request(c, project, plan, input).await? {
+            Ok(checked) => checked,
+            Err(RequestOutcome::Refused(code)) => return Ok(RecordChangeOutcome::Refused(code)),
+            Err(_) => return Ok(RecordChangeOutcome::NotFound),
+        };
+        // A savepoint: should the decision refuse after the request was written, neither stays.
+        let mut sp = c.begin().await?;
+        let id = DateChangeId::new();
+        let record_id = crate::on_behalf::insert(
+            &mut sp,
+            project,
+            SubjectKind::DateChangeDecision,
+            id.as_uuid(),
+            a,
+            recorder,
+            now,
+        )
+        .await?;
+        insert_request(
+            &mut sp,
+            project,
+            id,
+            input,
+            &name,
+            agreed,
+            recorder,
+            now,
+            Some(crate::on_behalf::audit_value(record_id, a)),
+        )
+        .await?;
+        let decided = decide_in_window(
+            &mut sp,
+            id,
+            true,
+            None,
+            recorder,
+            now,
+            Who::Recorded(record_id, a),
+        )
+        .await?;
+        let outcome = match decided {
+            DecideOutcome::Approved => RecordChangeOutcome::Approved(id),
+            DecideOutcome::Refused(code) => RecordChangeOutcome::Refused(code),
+            DecideOutcome::NotFound => RecordChangeOutcome::NotFound,
+            DecideOutcome::AlreadyDecided | DecideOutcome::Declined => {
+                RecordChangeOutcome::Refused("already_decided")
+            }
+        };
+        if matches!(outcome, RecordChangeOutcome::Approved(_)) {
+            sp.commit().await?;
+        } else {
+            sp.rollback().await?;
+        }
+        Ok(outcome)
+    })
+    .await
 }
 
 /// The project a request belongs to, for routes that only have the request id.
@@ -253,7 +421,8 @@ pub async fn project_of(
 }
 
 /// Approve or decline a request. Together with confirming a plan this is what a client writes, so
-/// it runs inside the transaction-local change window the update policies require.
+/// it runs inside the transaction-local change window the update policies require. The client's
+/// history row is appended inside that window.
 pub async fn decide(
     conn: &mut PgConnection,
     id: DateChangeId,
@@ -263,7 +432,26 @@ pub async fn decide(
     now: DateTime<Utc>,
 ) -> Result<DecideOutcome, sqlx::Error> {
     allowing_agreed_change(conn, async |c| {
-        decide_in_window(c, id, approve, note, by, now).await
+        decide_in_window(c, id, approve, note, by, now, Who::Client).await
+    })
+    .await
+}
+
+/// Approve or decline a pending request on the client's behalf (D7): the client's rules
+/// exactly (`plan_sent`, `request_stale`, `planned_end_after_new_date`, `dates_out_of_order`,
+/// `already_decided`), then the record (`date_change_decision`) before the status update that
+/// links it. No decision note; the record's note says how it was agreed. The caller holds
+/// `client_decision.record` and validated the agreement.
+pub async fn record_decision(
+    conn: &mut PgConnection,
+    id: DateChangeId,
+    approve: bool,
+    recorder: UserId,
+    a: &Agreement,
+    now: DateTime<Utc>,
+) -> Result<DecideOutcome, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| {
+        decide_in_window(c, id, approve, None, recorder, now, Who::Record(a)).await
     })
     .await
 }
@@ -284,6 +472,7 @@ async fn decide_in_window(
     note: Option<&str>,
     by: UserId,
     now: DateTime<Utc>,
+    who: Who<'_>,
 ) -> Result<DecideOutcome, sqlx::Error> {
     let Some(project) = project_of(conn, id).await? else {
         return Ok(DecideOutcome::NotFound);
@@ -378,8 +567,27 @@ async fn decide_in_window(
             (ChangeKind::Move, None) => return Ok(DecideOutcome::Refused("request_stale")),
         }
     }
+    // Record before decision: the decision guard (D5) sees the record the status update links.
+    let on_behalf = match who {
+        Who::Client => None,
+        Who::Record(a) => Some((
+            crate::on_behalf::insert(
+                conn,
+                project,
+                SubjectKind::DateChangeDecision,
+                id.as_uuid(),
+                a,
+                by,
+                now,
+            )
+            .await?,
+            a,
+        )),
+        Who::Recorded(record_id, a) => Some((record_id, a)),
+    };
     sqlx::query(
-        "update app.date_change_requests set status = $2, decided_by = $3, decided_at = $4, decision_note = $5 \
+        "update app.date_change_requests \
+         set status = $2, decided_by = $3, decided_at = $4, decision_note = $5, on_behalf_id = $6 \
          where id = $1",
     )
     .bind(id.as_uuid())
@@ -387,8 +595,50 @@ async fn decide_in_window(
     .bind(by.as_uuid())
     .bind(now)
     .bind(note)
+    .bind(on_behalf.map(|(r, _)| r.as_uuid()))
     .execute(&mut *conn)
     .await?;
+    // What the client was told: the stored milestone name, the change and its dates.
+    let facts = serde_json::json!({
+        "change_kind": kind,
+        "milestone_name": name,
+        "from": from_date,
+        "to": to_date,
+    });
+    crate::history::append(
+        conn,
+        project,
+        &NewHistory {
+            kind: if approve {
+                HistoryKind::DateChangeApproved
+            } else {
+                HistoryKind::DateChangeDeclined
+            },
+            actor_side: if on_behalf.is_some() {
+                Side::Studio
+            } else {
+                Side::Client
+            },
+            actor: by,
+            on_behalf: on_behalf.map(|(r, _)| r),
+            subject: id.as_uuid(),
+            happened_on: on_behalf.map_or_else(|| today_ist(now), |(_, a)| a.agreed_on),
+            facts,
+        },
+        now,
+    )
+    .await?;
+    let mut data = serde_json::json!({
+        "project": project,
+        "milestone": milestone,
+        "milestone_name": name,
+        "kind": kind,
+        "from": from_date,
+        "to": to_date,
+    });
+    if let Some((record_id, a)) = on_behalf {
+        data["on_behalf"] = crate::on_behalf::audit_value(record_id, a);
+    }
     record(
         conn,
         audit(
@@ -399,14 +649,7 @@ async fn decide_in_window(
                 "date_change.declined"
             },
             id.as_uuid(),
-            serde_json::json!({
-                "project": project,
-                "milestone": milestone,
-                "milestone_name": name,
-                "kind": kind,
-                "from": from_date,
-                "to": to_date,
-            }),
+            data,
             now,
         ),
     )
@@ -451,90 +694,88 @@ pub async fn withdraw(
     Ok(changed == 1)
 }
 
-type Raw = (
-    Uuid,
-    String,
-    Option<Uuid>,
-    String,
-    NaiveDate,
-    Option<NaiveDate>,
-    String,
-    String,
-    Uuid,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
-    Option<Uuid>,
-    Option<String>,
-);
-
-/// Every request of the project, newest first, named as the studio sees the milestone now.
+/// Every request of the project, newest first, named as the studio sees the milestone now,
+/// with the on-behalf record and its recorder when the studio recorded the decision.
 pub async fn list(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<DateChangeRow>, sqlx::Error> {
-    list_named(conn, project, false).await
-}
-
-/// The same for client users: each request keeps the milestone name it was asked about. A
-/// rename the studio has not sent yet stays hidden from the client (review S3-6).
-pub async fn list_client(
-    conn: &mut PgConnection,
-    project: ProjectId,
-) -> Result<Vec<DateChangeRow>, sqlx::Error> {
-    list_named(conn, project, true).await
-}
-
-async fn list_named(
-    conn: &mut PgConnection,
-    project: ProjectId,
-    stored_name: bool,
-) -> Result<Vec<DateChangeRow>, sqlx::Error> {
-    let rows: Vec<Raw> = sqlx::query_as(
-        "select r.id, r.kind, r.milestone_id, \
-                case when $2 then r.milestone_name else coalesce(m.name, r.milestone_name) end, \
+    let rows = sqlx::query(
+        "select r.id, r.kind, r.milestone_id, coalesce(m.name, r.milestone_name) as milestone_name, \
                 r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
-                r.decided_at, r.decided_by, r.decision_note \
-         from app.date_change_requests r left join app.milestones m on m.id = r.milestone_id \
+                r.decided_at, r.decided_by, r.decision_note, \
+                o.via, o.agreed_on, o.note, o.recorded_by, o.recorded_at \
+         from app.date_change_requests r \
+         left join app.milestones m on m.id = r.milestone_id \
+         left join app.on_behalf_records o on o.id = r.on_behalf_id \
          where r.project_id = $1 order by r.requested_at desc, r.id desc",
     )
     .bind(project.as_uuid())
-    .bind(stored_name)
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(
-                id,
-                kind,
-                milestone,
-                name,
-                from_date,
-                to_date,
-                reason,
-                status,
-                by,
-                at,
-                decided_at,
-                decided_by,
-                note,
-            )| {
-                DateChangeRow {
-                    id: DateChangeId(id),
-                    kind: ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move),
-                    milestone_id: milestone.map(MilestoneId),
-                    milestone_name: name,
-                    from_date,
-                    to_date,
-                    reason,
-                    status,
-                    requested_by: UserId(by),
-                    requested_at: at,
-                    decided_at,
-                    decided_by: decided_by.map(UserId),
-                    decision_note: note,
-                }
-            },
-        )
-        .collect())
+    rows.iter()
+        .map(|row| {
+            let on_behalf = studio_view(
+                row.try_get("via")?,
+                row.try_get("agreed_on")?,
+                row.try_get("note")?,
+                row.try_get("recorded_by")?,
+                row.try_get("recorded_at")?,
+            )?;
+            from_row(row, on_behalf)
+        })
+        .collect()
+}
+
+/// The same for client users: each request keeps the milestone name it was asked about (a
+/// rename the studio has not sent yet stays hidden, review S3-6), and the record comes without
+/// its recorder: this query never selects `recorded_by`.
+pub async fn list_client(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<ClientDateChangeRow>, sqlx::Error> {
+    let rows = sqlx::query(
+        "select r.id, r.kind, r.milestone_id, r.milestone_name, \
+                r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
+                r.decided_at, r.decided_by, r.decision_note, \
+                o.via, o.agreed_on, o.note \
+         from app.date_change_requests r \
+         left join app.on_behalf_records o on o.id = r.on_behalf_id \
+         where r.project_id = $1 order by r.requested_at desc, r.id desc",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            let on_behalf = client_view(
+                row.try_get("via")?,
+                row.try_get("agreed_on")?,
+                row.try_get("note")?,
+            )?;
+            from_row(row, on_behalf)
+        })
+        .collect()
+}
+
+fn from_row<R>(row: &PgRow, on_behalf: Option<R>) -> Result<DateChangeRow<R>, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    Ok(DateChangeRow {
+        id: DateChangeId(row.try_get("id")?),
+        kind: ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move),
+        milestone_id: row
+            .try_get::<Option<Uuid>, _>("milestone_id")?
+            .map(MilestoneId),
+        milestone_name: row.try_get("milestone_name")?,
+        from_date: row.try_get("from_date")?,
+        to_date: row.try_get("to_date")?,
+        reason: row.try_get("reason")?,
+        status: row.try_get("status")?,
+        requested_by: UserId(row.try_get("requested_by")?),
+        requested_at: row.try_get("requested_at")?,
+        decided_at: row.try_get("decided_at")?,
+        decided_by: row.try_get::<Option<Uuid>, _>("decided_by")?.map(UserId),
+        decision_note: row.try_get("decision_note")?,
+        on_behalf,
+    })
 }

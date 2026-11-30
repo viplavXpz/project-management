@@ -643,7 +643,8 @@ async fn has_a_confirmer_counts_only_people_who_can_still_get_in(pool: PgPool) {
     .await;
     let (_, body) = call(h, Method::GET, &people, &w.asha_s, None).await;
     assert_eq!(body["has_confirmer"], false, "{body}");
-    // Sending is refused for the same reason.
+    // Sending is not refused for it (Plan 3B D8): the studio records the client's confirmation.
+    // Task 7 adds the `no_client_confirmer` notice and its own test.
     h.studio
         .milestone(
             w.p1,
@@ -663,13 +664,7 @@ async fn has_a_confirmer_counts_only_people_who_can_still_get_in(pool: PgPool) {
         None,
     )
     .await;
-    assert_eq!(
-        (status, body),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"error": "no_client_lead"})
-        )
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
     // A live invitation counts.
     invited_member(
         &w,

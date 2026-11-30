@@ -15,6 +15,7 @@ mod planning_rls;
 mod planning_setup;
 mod plans;
 mod read_only;
+mod recorded_decisions;
 mod rls;
 mod uploads;
 mod versions;
