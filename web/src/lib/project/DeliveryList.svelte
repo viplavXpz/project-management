@@ -12,7 +12,6 @@
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
-	import { tick } from 'svelte';
 	import { codeText } from '$lib/admin/errors';
 	import type {
 		DownloadLink,
@@ -22,6 +21,7 @@
 		WithdrawnFinalClient
 	} from '$lib/media/types';
 	import Uploader from '$lib/upload/Uploader.svelte';
+	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -100,31 +100,24 @@
 		messages[key] = messageOf(result, { confirmed: true });
 	}
 
-	// ---- Taking a release back (Plan 3B D11): a native modal dialog with a required reason. ----
-	let withdrawDialog: HTMLDialogElement | undefined = $state();
+	// ---- Taking a release back (Plan 3B D11): a modal dialog with a required reason. ----
 	let reasonInput: HTMLTextAreaElement | undefined = $state();
 	let withdrawing = $state<FinalVersionStudio | null>(null);
 	let reason = $state('');
 	let reasonProblem = $state<string | null>(null);
 	let withdrawTried = $state(false);
-	let withdrawReturn: HTMLElement | null = null;
 
-	async function openWithdraw(v: FinalVersionStudio, trigger: HTMLElement) {
+	/** Opens the dialog; focus goes back to the button that opened it when it closes (Dialog). */
+	function openWithdraw(v: FinalVersionStudio) {
 		messages[`release-${v.id}`] = '';
-		withdrawReturn = trigger;
 		withdrawing = v;
 		reason = '';
 		reasonProblem = null;
 		withdrawTried = false;
-		await tick();
-		withdrawDialog?.showModal();
-		reasonInput?.focus();
 	}
 
 	function closeWithdraw() {
-		withdrawDialog?.close();
 		withdrawing = null;
-		withdrawReturn?.focus();
 	}
 
 	// Once the person has tried to confirm, the message follows their edits.
@@ -416,7 +409,9 @@
 						class="btn secondary"
 						aria-disabled={busy}
 						onclick={(e) => {
-							if (!mutator.busy) openWithdraw(v, e.currentTarget);
+							// Safari does not focus a clicked button: focus it, so the dialog returns focus here.
+							e.currentTarget.focus();
+							if (!mutator.busy) openWithdraw(v);
 						}}
 					>
 						Take back from the client<span class="sr-only">{' '}final version {v.number}</span>
@@ -509,25 +504,27 @@
 {/if}
 
 {#if props.side === 'studio'}
-	<dialog
-		bind:this={withdrawDialog}
+	<Dialog
+		open={withdrawing !== null}
+		title={withdrawing ? `Take final version ${withdrawing.number} back from the client?` : ''}
 		class="withdraw-dialog"
-		aria-labelledby="withdraw-title"
-		aria-describedby="withdraw-summary"
-		oncancel={(e) => {
-			e.preventDefault();
-			closeWithdraw();
+		onOpenChange={(open) => {
+			if (!open) closeWithdraw();
 		}}
+		initialFocus={() => reasonInput}
 	>
-		{#if withdrawing}
-			{@const n = withdrawing.items.length}
-			<form onsubmit={confirmWithdraw} novalidate>
-				<h2 id="withdraw-title">Take final version {withdrawing.number} back from the client?</h2>
+		{#snippet description()}
+			{#if withdrawing}
+				{@const n = withdrawing.items.length}
 				<p id="withdraw-summary">
 					The client no longer sees {n === 1 ? 'this file' : `these ${n} files`} and cannot download {n === 1 ? 'it' : 'them'}. Anything they
 					already downloaded stays with them, and a download link issued in the last 5 minutes works until it expires. The masters stay as they
 					are: you can release this version again, or start another final version.
 				</p>
+			{/if}
+		{/snippet}
+		{#if withdrawing}
+			<form onsubmit={confirmWithdraw} novalidate>
 				<label class="field-label" for="withdraw-reason">Reason</label>
 				<textarea
 					id="withdraw-reason"
@@ -542,13 +539,13 @@
 				{#if reasonProblem}
 					<p id="withdraw-reason-error" class="error">{codeText(reasonProblem)}</p>
 				{/if}
-				<div class="buttons">
+				<div class="ui-dialog__actions">
 					<button type="button" class="btn secondary" onclick={closeWithdraw}>Cancel</button>
 					<button type="submit" class="btn">Take back from the client</button>
 				</div>
 			</form>
 		{/if}
-	</dialog>
+	</Dialog>
 {/if}
 
 <style>
@@ -689,25 +686,7 @@
 		color: var(--text-2);
 		overflow-wrap: anywhere;
 	}
-	.withdraw-dialog {
-		width: min(32rem, calc(100vw - 2 * var(--space-4)));
-		max-height: calc(100vh - 2 * var(--space-4));
-		overflow-y: auto;
-		background: var(--surface-1);
-		color: var(--text);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		padding: var(--space-5);
-		overflow-wrap: anywhere;
-	}
-	.withdraw-dialog::backdrop {
-		background: rgb(0 0 0 / 0.6);
-	}
-	.withdraw-dialog h2 {
-		margin-top: 0;
-		font-size: 1.15rem;
-	}
-	.withdraw-dialog textarea {
+	#withdraw-reason {
 		width: 100%;
 		box-sizing: border-box;
 	}
@@ -716,15 +695,8 @@
 		margin-bottom: var(--space-1);
 		font-weight: 600;
 	}
-	.withdraw-dialog .error {
+	#withdraw-reason-error {
 		color: var(--danger);
-	}
-	.withdraw-dialog .buttons {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: var(--space-2);
-		margin-top: var(--space-4);
 	}
 	@media (max-width: 480px) {
 		.version {

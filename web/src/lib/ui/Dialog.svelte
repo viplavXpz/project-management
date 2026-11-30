@@ -1,0 +1,113 @@
+<script lang="ts">
+	/**
+	 * Dialog: the one modal window of the app (Bits UI Dialog underneath).
+	 *
+	 * Use it for anything that must be answered or finished before the person goes on: a
+	 * confirmation, a form that needs a decision, a short wizard step. For a small panel that
+	 * hangs off a control and does not block the page, use `Popover`.
+	 *
+	 * Behaviour you get for free: focus is trapped inside while it is open, Tab loops, Escape
+	 * closes it, the page behind cannot be scrolled or clicked, it is announced as a modal
+	 * `dialog` named by its title, and focus goes back to the control that was focused when it
+	 * opened (even if it was opened from code, not from a trigger).
+	 *
+	 * ```svelte
+	 * <Dialog bind:open title="Delete this plan?" description="This cannot be undone.">
+	 *   <div class="ui-dialog__actions">
+	 *     <button class="btn secondary" onclick={() => (open = false)}>Cancel</button>
+	 *     <button class="btn danger" onclick={remove}>Delete</button>
+	 *   </div>
+	 * </Dialog>
+	 * ```
+	 *
+	 * Clicking the dimmed page behind does NOT close it (a stray tap must not throw away a typed
+	 * form); Escape does, unless `dismissible` is false.
+	 */
+	import { Dialog } from 'bits-ui';
+	import type { Snippet } from 'svelte';
+
+	let {
+		open = $bindable(false),
+		title,
+		description,
+		dismissible = true,
+		size = 'md',
+		class: className = '',
+		initialFocus,
+		onOpenChange,
+		children
+	}: {
+		/** Whether it is open. Bind it: `bind:open`. */
+		open?: boolean;
+		/** The dialog's name (a real `<h2>`, and its accessible name). Required. */
+		title: string;
+		/** What the dialog is about: plain text, or a snippet for richer content. Read out as its description. */
+		description?: string | Snippet;
+		/** False while work is in flight: Escape does nothing. The caller closes it when it is safe. Default true. */
+		dismissible?: boolean;
+		/** Width: `sm` 28rem (a yes/no), `md` 32rem (a short form, default), `lg` 44rem. It never exceeds the screen. */
+		size?: 'sm' | 'md' | 'lg';
+		/** Extra class for the content box (for example a hook for tests). */
+		class?: string;
+		/** The control that gets focus on open. Default: the first focusable control. */
+		initialFocus?: () => HTMLElement | null | undefined;
+		/** Called when the person closes it (Escape). Not called when the caller sets `open` itself. */
+		onOpenChange?: (open: boolean) => void;
+		/** The body: text, a form, and a `.ui-dialog__actions` row of buttons. */
+		children: Snippet;
+	} = $props();
+
+	// The focused control at the moment it opens: where focus returns on close. Captured before
+	// the DOM updates (`$effect.pre`), because Bits moves focus into the dialog as it mounts.
+	let returnTo: HTMLElement | null = null;
+	$effect.pre(() => {
+		if (open && typeof document !== 'undefined') returnTo = document.activeElement as HTMLElement | null;
+	});
+
+	function openAutoFocus(event: Event) {
+		const target = initialFocus?.();
+		if (target) {
+			event.preventDefault();
+			target.focus();
+		}
+	}
+
+	function closeAutoFocus(event: Event) {
+		if (returnTo?.isConnected) {
+			event.preventDefault();
+			returnTo.focus();
+		}
+		returnTo = null;
+	}
+</script>
+
+<Dialog.Root bind:open {onOpenChange}>
+	<Dialog.Portal>
+		<Dialog.Overlay class="ui-overlay" />
+		<Dialog.Content
+			class="ui-dialog {size} {className}"
+			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
+			interactOutsideBehavior="ignore"
+			onOpenAutoFocus={openAutoFocus}
+			onCloseAutoFocus={closeAutoFocus}
+		>
+			<Dialog.Title>
+				{#snippet child({ props })}
+					<h2 {...props} class="ui-dialog__title">{title}</h2>
+				{/snippet}
+			</Dialog.Title>
+			{#if description}
+				<Dialog.Description>
+					{#snippet child({ props })}
+						{#if typeof description === 'string'}
+							<p {...props} class="muted">{description}</p>
+						{:else}
+							<div {...props}>{@render description()}</div>
+						{/if}
+					{/snippet}
+				</Dialog.Description>
+			{/if}
+			{@render children()}
+		</Dialog.Content>
+	</Dialog.Portal>
+</Dialog.Root>

@@ -1,0 +1,82 @@
+<script lang="ts">
+	/**
+	 * Select: pick one option from a list, with a custom list that is styled and reachable by
+	 * keyboard, mouse and touch (Bits UI Select underneath).
+	 *
+	 * Use a plain native `<select class="field">` for ordinary short lists: native is accessible
+	 * and the best phone experience. Use this wrapper when the list needs something native cannot
+	 * do: option hints, long lists that must stay inside the screen, consistent styling in a
+	 * dialog or popover, or a value the page reads as it changes.
+	 *
+	 * ```svelte
+	 * <label for="role">Role</label>
+	 * <Select id="role" bind:value={role} options={[{ value: 'lead', label: 'Lead' }]} />
+	 * ```
+	 *
+	 * Name it with a `<label for={id}>` or with `label` (an `aria-label`). With `name` it also
+	 * submits in a plain `<form>`.
+	 */
+	import { Select } from 'bits-ui';
+	import Icon from './Icon.svelte';
+	import { CHECK, CHEVRON_DOWN } from './icons';
+	import type { Option } from './types';
+
+	let {
+		value = $bindable(''),
+		options,
+		id,
+		label,
+		name,
+		placeholder = 'Choose…',
+		disabled = false,
+		required = false,
+		invalid = false,
+		describedBy,
+		onValueChange
+	}: {
+		/** The chosen option's value; '' when nothing is chosen. Bind it. */
+		value?: string;
+		options: Option[];
+		/** The id of the button, so a `<label for>` can name it. */
+		id?: string;
+		/** An accessible name when there is no `<label for>`. */
+		label?: string;
+		/** Submits the value with a surrounding form. */
+		name?: string;
+		/** Shown while nothing is chosen. */
+		placeholder?: string;
+		disabled?: boolean;
+		required?: boolean;
+		/** Marks the field as having a problem (red border, `aria-invalid`). */
+		invalid?: boolean;
+		/** Id(s) of the hint or error text that describes the field. */
+		describedBy?: string;
+		onValueChange?: (value: string) => void;
+	} = $props();
+
+	const selected = $derived(options.find((o) => o.value === value));
+</script>
+
+<Select.Root type="single" bind:value {name} {disabled} {required} items={options} {onValueChange}>
+	<Select.Trigger {id} class="ui-field" aria-label={label} aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy} aria-required={required ? 'true' : undefined}>
+		<span class:ui-placeholder={!selected}>{selected ? selected.label : placeholder}</span>
+		<span class="ui-chevron"><Icon path={CHEVRON_DOWN} /></span>
+	</Select.Trigger>
+	<Select.Portal>
+		<Select.Content class="ui-panel ui-list" sideOffset={4} collisionPadding={8}>
+			<Select.Viewport>
+				{#each options as option (option.value)}
+					<Select.Item value={option.value} label={option.label} disabled={option.disabled} class="ui-item">
+						{#snippet children({ selected: isSelected })}
+							<span>
+								{option.label}
+								{#if option.hint}<span class="ui-item__hint">{option.hint}</span>{/if}
+							</span>
+							{#if isSelected}<span class="ui-item__check"><Icon path={CHECK} size={18} /></span>{/if}
+						{/snippet}
+					</Select.Item>
+				{/each}
+			</Select.Viewport>
+		</Select.Content>
+	</Select.Portal>
+</Select.Root>

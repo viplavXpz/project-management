@@ -1,0 +1,83 @@
+<script lang="ts">
+	/**
+	 * Menu: a button that opens a list of actions (Bits UI Dropdown Menu underneath). For "More
+	 * actions" on a row or card, and for any place that would otherwise have three small buttons.
+	 *
+	 * Not for choosing a value (use `Select`) and not for navigation between pages (use links).
+	 * Arrow keys move, Enter/Space chooses, Escape closes and returns focus to the button, and
+	 * typing a letter jumps to the item.
+	 *
+	 * ```svelte
+	 * <Menu label="Actions for Final 2" items={[
+	 *   { label: 'Rename', onselect: rename },
+	 *   { type: 'separator' },
+	 *   { label: 'Take back', onselect: withdraw, danger: true }
+	 * ]} />
+	 * ```
+	 *
+	 * The button shows `triggerText` (default "Actions"); `label` is its accessible name when the
+	 * visible text is not enough ("Actions for Final 2"). Pass a `trigger` snippet to draw the
+	 * button yourself (you must spread `props` onto a `<button>`).
+	 */
+	import { DropdownMenu } from 'bits-ui';
+	import type { Snippet } from 'svelte';
+	import Icon from './Icon.svelte';
+	import { CHEVRON_DOWN } from './icons';
+	import type { MenuEntry } from './types';
+
+	let {
+		items,
+		label,
+		triggerText = 'Actions',
+		open = $bindable(false),
+		align = 'start',
+		disabled = false,
+		trigger
+	}: {
+		items: MenuEntry[];
+		/** The button's accessible name, if it should say more than its text. */
+		label?: string;
+		/** The text on the default button. */
+		triggerText?: string;
+		open?: boolean;
+		/** Which edge of the button the list lines up with. */
+		align?: 'start' | 'center' | 'end';
+		disabled?: boolean;
+		/** Draws the button yourself: spread `props` onto a `<button>`. */
+		trigger?: Snippet<[{ props: Record<string, unknown> }]>;
+	} = $props();
+</script>
+
+<DropdownMenu.Root bind:open>
+	{#if trigger}
+		<DropdownMenu.Trigger {disabled}>
+			{#snippet child({ props })}
+				{@render trigger({ props: { ...props, 'aria-label': label } })}
+			{/snippet}
+		</DropdownMenu.Trigger>
+	{:else}
+		<DropdownMenu.Trigger {disabled} class="btn secondary" aria-label={label}>
+			{triggerText}
+			<Icon path={CHEVRON_DOWN} size={18} />
+		</DropdownMenu.Trigger>
+	{/if}
+	<DropdownMenu.Portal>
+		<DropdownMenu.Content class="ui-panel ui-menu" sideOffset={4} {align} collisionPadding={8}>
+			{#each items as entry, i (i)}
+				{#if entry.type === 'separator'}
+					<DropdownMenu.Separator class="ui-sep" />
+				{:else if entry.href}
+					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={entry.onselect}>
+						{#snippet child({ props })}
+							<a {...props} href={entry.href}>{entry.label}</a>
+						{/snippet}
+					</DropdownMenu.Item>
+				{:else}
+					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={entry.onselect}>
+						{entry.label}
+					</DropdownMenu.Item>
+				{/if}
+			{/each}
+		</DropdownMenu.Content>
+	</DropdownMenu.Portal>
+</DropdownMenu.Root>

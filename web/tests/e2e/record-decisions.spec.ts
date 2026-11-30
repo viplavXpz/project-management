@@ -57,7 +57,7 @@ function localDay(offsetDays = 0): string {
 
 const planRegion = (page: Page) => page.getByRole('region', { name: 'Plan' });
 const changesRegion = (page: Page) => page.getByRole('region', { name: 'Date changes' });
-const recordDialog = (page: Page) => page.locator('dialog.record');
+const recordDialog = (page: Page) => page.locator('[role="dialog"].record');
 
 /** Fill the record dialog (how, a note) and confirm it with its button. */
 async function fillAndRecord(page: Page, how: string, note: string, confirmLabel: RegExp | string) {
@@ -322,12 +322,12 @@ test('record_dialog_axe_clean', async ({ page }) => {
 	const dialog = recordDialog(page);
 	await expect(dialog).toBeVisible();
 	const tags = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
-	expect((await new AxeBuilder({ page }).include('dialog.record').withTags(tags).analyze()).violations).toEqual([]);
+	expect((await new AxeBuilder({ page }).include('[role="dialog"].record').withTags(tags).analyze()).violations).toEqual([]);
 
 	// With its validation messages showing, too.
 	await dialog.getByRole('button', { name: 'Record decline' }).click();
 	await expect(dialog).toContainText('Add a short note saying how and when the client agreed.');
-	expect((await new AxeBuilder({ page }).include('dialog.record').withTags(tags).analyze()).violations).toEqual([]);
+	expect((await new AxeBuilder({ page }).include('[role="dialog"].record').withTags(tags).analyze()).violations).toEqual([]);
 
 	// And the page with the record buttons.
 	await page.keyboard.press('Escape');

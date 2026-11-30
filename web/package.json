@@ -34,6 +34,8 @@
     "vitest": "5.1.0"
   },
   "dependencies": {
+    "@internationalized/date": "3.12.4",
+    "bits-ui": "2.21.0",
     "hash-wasm": "4.13.0",
     "three": "0.187.0"
   }
