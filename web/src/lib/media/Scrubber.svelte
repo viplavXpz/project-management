@@ -2,6 +2,8 @@
 	The video scrubber: an ARIA slider over the frames (`aria-valuetext` "Frame 120 of 2400, 5.0
 	seconds"), with a sprite thumbnail while hovering or dragging. Keys: ← → one frame, Shift+← →
 	or Page Up/Down one second, Home and End. The whole 44 px tall strip takes the pointer.
+	Comments (Plan 4): `ticks` marks the frames that have comments (decorative: the comment list is
+	the accessible path), `range` draws an in–out range, and I / O call `onrangekey`.
 -->
 <script lang="ts">
 	import { roundedFps, timecode, type Fps } from './frames';
@@ -14,7 +16,10 @@
 		fps,
 		sprite = null,
 		onseek,
-		label = 'Position'
+		label = 'Position',
+		ticks = [],
+		range = null,
+		onrangekey
 	}: {
 		frame: number;
 		frameCount: number;
@@ -23,6 +28,9 @@
 		/** A new frame was chosen (by key, click or drag). */
 		onseek: (frame: number) => void;
 		label?: string;
+		ticks?: number[];
+		range?: [number, number] | null;
+		onrangekey?: (which: 'in' | 'out') => void;
 	} = $props();
 
 	let track: HTMLDivElement | undefined = $state();
@@ -44,7 +52,15 @@
 		onseek(Math.min(last, Math.max(0, f)));
 	}
 
+	const at01 = (f: number) => (last > 0 ? (Math.min(last, Math.max(0, f)) / last) * 100 : 0);
+
 	function onkeydown(e: KeyboardEvent) {
+		if (onrangekey && !e.ctrlKey && !e.metaKey && !e.altKey && /^[ioIO]$/.test(e.key)) {
+			e.preventDefault();
+			e.stopPropagation();
+			onrangekey(e.key.toLowerCase() === 'i' ? 'in' : 'out');
+			return;
+		}
 		const second = roundedFps(fps);
 		let next: number | null = null;
 		if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = frame - (e.shiftKey ? second : 1);
@@ -98,6 +114,18 @@
 	}}
 >
 	<div class="rail"><div class="fill" style:width={`${percent}%`}></div></div>
+	{#if range}
+		<div
+			class="range"
+			data-testid="scrubber-range"
+			aria-hidden="true"
+			style:left={`${at01(range[0])}%`}
+			style:width={`${Math.max(0.5, at01(range[1]) - at01(range[0]))}%`}
+		></div>
+	{/if}
+	{#each ticks as t, i (i)}
+		<div class="tick" aria-hidden="true" data-testid="comment-tick" style:left={`${at01(t)}%`}></div>
+	{/each}
 	<div class="thumb" style:left={`${percent}%`}></div>
 	{#if preview}
 		<div class="preview" style:left={`${preview.x}px`} aria-hidden="true">
@@ -139,6 +167,26 @@
 	.fill {
 		height: 100%;
 		background: var(--accent);
+	}
+	.range {
+		position: absolute;
+		top: 50%;
+		height: 12px;
+		margin-top: -6px;
+		border-radius: 3px;
+		background: color-mix(in srgb, var(--accent) 45%, transparent);
+		outline: 2px solid var(--accent);
+		pointer-events: none;
+	}
+	.tick {
+		position: absolute;
+		top: 4px;
+		width: 3px;
+		height: 10px;
+		margin-left: -1px;
+		border-radius: 1px;
+		background: var(--warning);
+		pointer-events: none;
 	}
 	.thumb {
 		position: absolute;

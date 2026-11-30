@@ -3,9 +3,18 @@
 	`requestVideoFrameCallback` (`round(mediaTime × fps)`; a `timeupdate` fallback), seeks to frame
 	centres. Never autoplays. Keyboard while it has focus: Space or K, ← →, Shift+← →, Home, End.
 	When a URL expires (a media error), it asks for a fresh manifest and puts the same frame back.
+
+	Exact frames (Plan 4 D29): while paused, a canvas over the <video> shows frame N decoded with
+	WebCodecs (`exact-frame.ts`), so a comment is placed on exactly the frame the readout names.
+	It is hidden while playing, off below 768 px, and the native frame stays on any failure
+	(`data-exact` tells which one shows). `overlay` draws over the picture's content box (the
+	annotation and marker layers); `ticks` and `range` mark comments on the scrubber; I and O set
+	a range's in and out (`onrangekey`) while composing.
 -->
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
+	import { containBox, type ContentBox } from '$lib/review/anchors';
+	import { createExactFrames, type ExactFrames } from './exact-frame';
 	import { clampFrame, frameFromMediaTime, roundedFps, seekTime, type Fps } from './frames';
 	import {
 		frameLabel,
@@ -28,7 +37,13 @@
 		refresh,
 		fullscreen = false,
 		ontogglefullscreen,
-		label = 'Video'
+		label = 'Video',
+		exactFrames = true,
+		exact = $bindable(false),
+		overlay,
+		ticks = [],
+		range = null,
+		onrangekey
 	}: {
 		sources: MediaSource[];
 		fps: Fps;
@@ -41,6 +56,18 @@
 		fullscreen?: boolean;
 		ontogglefullscreen?: () => void;
 		label?: string;
+		/** Decode paused frames exactly with WebCodecs (forced off below 768 px, D29). */
+		exactFrames?: boolean;
+		/** Whether the shown paused frame is the exactly decoded one (readout, bindable). */
+		exact?: boolean;
+		/** Drawn over the picture, sized to its content box (the letterbox excluded). */
+		overlay?: Snippet<[ContentBox]>;
+		/** Frames with comments, marked on the scrubber. */
+		ticks?: number[];
+		/** The in–out range being shown or edited. */
+		range?: [number, number] | null;
+		/** I (in) or O (out) pressed while the player or scrubber has focus. */
+		onrangekey?: (which: 'in' | 'out') => void;
 	} = $props();
 
 	let video: HTMLVideoElement | undefined = $state();
@@ -78,6 +105,66 @@
 		return w && h ? `${w} / ${h}` : null;
 	});
 	const rate = $derived(roundedFps(fps));
+
+	// The picture's content box inside the screen, for the overlay.
+	let screenW = $state(0);
+	let screenH = $state(0);
+	const box = $derived.by(() => {
+		const sized = current?.width && current?.height ? current : sources.find((s) => s.width && s.height);
+		const w = natural?.w ?? sized?.width ?? 16;
+		const h = natural?.h ?? sized?.height ?? 9;
+		return containBox(screenW, screenH, w, h);
+	});
+
+	// Exact paused frames (D29).
+	let canvas: HTMLCanvasElement | undefined = $state();
+	let exactSource: ExactFrames | null = null;
+	let exactUrl: string | null = null;
+	let exactWanted = 0;
+	const useExact = $derived(exactFrames && !phone);
+	$effect(() => {
+		const url = srcUrl;
+		if (!useExact || !url) return;
+		if (exactSource) {
+			exactSource.setUrl(url);
+			exactUrl = url;
+			return;
+		}
+		if (exactUrl !== null) return;
+		exactUrl = url;
+		let cancelled = false;
+		void createExactFrames(url, fps, frameCount).then((x) => {
+			if (cancelled) return x?.dispose();
+			exactSource = x;
+			if (x && !playing) void paintExact(frame);
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
+	$effect(() => () => {
+		exactSource?.dispose();
+		exactSource = null;
+	});
+
+	async function paintExact(n: number) {
+		if (!exactSource || !canvas || playing) return;
+		const ticket = ++exactWanted;
+		const ok = await exactSource.draw(n, canvas);
+		if (ticket !== exactWanted || playing) return;
+		exact = ok && n === frame;
+	}
+	// Repaint whenever the paused frame changes; hide while playing.
+	$effect(() => {
+		const n = frame;
+		if (playing) {
+			exactWanted++;
+			exact = false;
+			return;
+		}
+		if (seekingTo !== null) return;
+		void paintExact(n);
+	});
 
 	onMount(() => {
 		phone = matchMedia('(max-width: 767px)').matches;
@@ -215,6 +302,11 @@
 	function onkeydown(e: KeyboardEvent) {
 		const target = e.target as HTMLElement;
 		if (target.closest('select, input, textarea, summary')) return;
+		if (onrangekey && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'i' || e.key === 'I' || e.key === 'o' || e.key === 'O')) {
+			e.preventDefault();
+			onrangekey(e.key.toLowerCase() === 'i' ? 'in' : 'out');
+			return;
+		}
 		const action = playerKey(e);
 		if (!action) return;
 		// Space on a button presses that button.
@@ -262,11 +354,12 @@
 	tabindex="0"
 	data-testid="video-player"
 	data-frame={frame}
+	data-exact={exact ? 'true' : 'false'}
 	class:shaped={!!aspect && !fullscreen}
 	style:--video-aspect={aspect}
 	{onkeydown}
 >
-	<div class="screen">
+	<div class="screen" bind:clientWidth={screenW} bind:clientHeight={screenH}>
 		<!-- svelte-ignore a11y_media_has_caption (review proxies carry no caption tracks) -->
 		<video
 			bind:this={video}
@@ -284,19 +377,32 @@
 				status = `Paused. ${frameValueText(frame, frameCount, fps)}`;
 			}}
 			onended={() => (playing = false)}
-			onseeked={() => (seekingTo = null)}
+			onseeked={() => {
+				seekingTo = null;
+				if (!playing) void paintExact(frame);
+			}}
 			{onloadedmetadata}
 			{ontimeupdate}
 			{onerror}
 			onclick={toggle}
 		></video>
+		<canvas
+			bind:this={canvas}
+			class="exact"
+			class:shown={exact && !playing}
+			aria-hidden="true"
+			data-testid="exact-frame"
+		></canvas>
+		{#if overlay}
+			<div class="overlay" data-testid="stage-overlay">{@render overlay(box)}</div>
+		{/if}
 		{#if failed}
 			<p class="failed" role="alert">{failed}</p>
 		{/if}
 	</div>
 
 	<div class="controls">
-		<Scrubber {frame} {frameCount} {fps} {sprite} onseek={(f) => {
+		<Scrubber {frame} {frameCount} {fps} {sprite} {ticks} {range} {onrangekey} onseek={(f) => {
 			pause();
 			seekFrame(f);
 		}} />
@@ -391,6 +497,26 @@
 		width: 100%;
 		height: 100%;
 		object-fit: contain;
+	}
+	/* The exactly decoded paused frame, drawn exactly where the <video> draws (object-fit: contain). */
+	.exact {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		visibility: hidden;
+		pointer-events: none;
+		z-index: 1;
+	}
+	.exact.shown {
+		visibility: visible;
+	}
+	.overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		pointer-events: none;
 	}
 	.failed {
 		position: absolute;

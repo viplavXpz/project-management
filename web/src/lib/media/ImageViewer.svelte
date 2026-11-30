@@ -3,8 +3,12 @@
 	dragging or with the arrow keys. Shows `image_review`, and loads `image_full` once zoomed above
 	fit. A checkerboard shows behind images with alpha. On an expired URL it asks for a fresh
 	manifest (the new URLs arrive as props).
+	Plan 4: `view` (the zoom and pan) is bindable, and `overlay` draws over the image's content box
+	as it is zoomed and panned, so a mark stays on the same spot of the picture at any zoom.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { applyView, type ContentBox } from '$lib/review/anchors';
 	import { clampPan, fitScale, imageKey, minZoom, needsFullRendition, zoomAround, type View } from './player';
 	import type { MediaSource } from './types';
 
@@ -16,7 +20,9 @@
 		refresh,
 		fullscreen = false,
 		ontogglefullscreen,
-		label = 'Image'
+		label = 'Image',
+		view = $bindable({ x: 0, y: 0, scale: 1 }),
+		overlay
 	}: {
 		sources: MediaSource[];
 		/** The original's size (the rendition is drawn at this size, so swaps keep the layout). */
@@ -27,6 +33,10 @@
 		fullscreen?: boolean;
 		ontogglefullscreen?: () => void;
 		label?: string;
+		/** The zoom and pan (bindable). */
+		view?: View;
+		/** Drawn over the image, sized to its zoomed and panned content box. */
+		overlay?: Snippet<[ContentBox]>;
 	} = $props();
 
 	const review = $derived(
@@ -41,7 +51,6 @@
 	let box: HTMLDivElement | undefined = $state();
 	/** Zoom relative to fit (1 = fit). */
 	let zoom = $state(1);
-	let view = $state<View>({ x: 0, y: 0, scale: 1 });
 	let wantFull = $state(false);
 	let fullReady = $state<string | null>(null);
 	let status = $state('');
@@ -53,6 +62,7 @@
 	const src = $derived(full && fullReady === full.url ? full.url : review?.url);
 	const rendition = $derived(full && fullReady === full.url ? 'image_full' : (review?.rendition ?? ''));
 	const percent = $derived(Math.round(view.scale * 100));
+	const contentBox = $derived(applyView({ left: 0, top: 0, width: imgW, height: imgH }, view));
 	// QA3-11: one button is pressed at a time. At fit, Fit is; Actual size only when it differs.
 	const atFit = $derived(zoom === 1);
 	const atActual = $derived(!atFit && Math.abs(view.scale - 1) < 1e-6);
@@ -192,6 +202,9 @@
 				{onerror}
 			/>
 		{/if}
+		{#if overlay}
+			<div class="overlay" data-testid="stage-overlay">{@render overlay(contentBox)}</div>
+		{/if}
 	</div>
 	<div class="bar">
 		<div class="group">
@@ -265,6 +278,11 @@
 		max-width: none;
 		transform-origin: 0 0;
 		image-rendering: auto;
+	}
+	.overlay {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
 	}
 	/* Alpha shows against a checkerboard, so transparent areas read as transparent. */
 	img.alpha {

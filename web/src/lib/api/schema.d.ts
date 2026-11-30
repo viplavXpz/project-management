@@ -559,6 +559,70 @@ export interface paths {
         patch: operations["set_note"];
         trace?: never;
     };
+    "/api/projects/{id}/comments/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_one"];
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["edit"];
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/held-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["held_back"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/conflicts/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/date-changes": {
         parameters: {
             query?: never;
@@ -1135,6 +1199,22 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/versions/{vid}/items": {
         parameters: {
             query?: never;
@@ -1165,6 +1245,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/logged-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_logged"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/logged-comments/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_logged"];
+        options?: never;
+        head?: never;
+        patch: operations["edit_logged"];
         trace?: never;
     };
     "/api/projects/{id}/versions/{vid}/release": {
@@ -1413,6 +1525,45 @@ export interface components {
             /** @description `call | meeting | email | whatsapp | other`. */
             via: string;
         };
+        /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
+        AnchorBody: {
+            /**
+             * Format: int64
+             * @description The frame index (video only; required there).
+             */
+            frame?: number | null;
+            /** Format: double */
+            h?: number | null;
+            kind: components["schemas"]["AnchorKind"];
+            pin?: null | components["schemas"]["Pin"];
+            /** @description An in–out range of frames, both inclusive, containing `frame` (video only). */
+            range?: number[] | null;
+            /** Format: double */
+            w?: number | null;
+            /** Format: double */
+            x?: number | null;
+            /** Format: double */
+            y?: number | null;
+        };
+        /** @enum {string} */
+        AnchorKind: "whole" | "point" | "rect" | "pin";
+        /** @description A stored mark, with the file's frame rate on video. */
+        AnchorView: {
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame?: number | null;
+            /** Format: double */
+            h?: number | null;
+            kind: components["schemas"]["AnchorKind"];
+            pin?: null | components["schemas"]["Pin"];
+            range?: number[] | null;
+            /** Format: double */
+            w?: number | null;
+            /** Format: double */
+            x?: number | null;
+            /** Format: double */
+            y?: number | null;
+        };
         ApplyBody: {
             /**
              * Format: date
@@ -1536,9 +1687,148 @@ export interface components {
         Channel: "call" | "meeting" | "email" | "whatsapp" | "other";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
+        /**
+         * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
+         *     You confirmed · Reopened · Not changing: {reason}.
+         * @enum {string}
+         */
+        ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
         CodeRequest: {
             channel: components["schemas"]["ChannelIn"];
             identifier: string;
+        };
+        /** @description Who wrote a comment, as the studio reads it. */
+        CommentAuthor: components["schemas"]["ActorRef"] & {
+            /** @description `client` or `studio`. */
+            side: components["schemas"]["CommentSide"];
+        };
+        /**
+         * @description A comment as client users read it. No assignee, studio person, round sender, snapshot,
+         *     studio version number or `logged_by`: a logged comment's author is "the studio", and
+         *     `logged` says how and when the client agreed it.
+         */
+        CommentClient: {
+            /** Format: int32 */
+            addressed_in_client_number?: number | null;
+            anchor: components["schemas"]["AnchorView"];
+            author_name: string;
+            body: string;
+            created_at: string;
+            /** @description A draft someone left out of the next send (D8). */
+            held_back_by_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            logged?: null | components["schemas"]["OnBehalfClient"];
+            /** Format: uuid */
+            milestone_id: string;
+            mine: boolean;
+            not_changing_reason?: string | null;
+            /** Format: int32 */
+            number?: number | null;
+            /** @description "Looks good" given as a draft verdict (D16), applied at the next send. */
+            pending_verdict: boolean;
+            /** Format: uuid */
+            reopens?: string | null;
+            sent_at?: string | null;
+            slot_name: string;
+            status: components["schemas"]["ClientStatus"];
+            updated_at: string;
+            /** Format: int32 */
+            version_client_number: number;
+            /** Format: uuid */
+            version_id: string;
+        };
+        CommentCreated: {
+            /** Format: uuid */
+            id: string;
+        };
+        /**
+         * @description Whose comment it is: the client's feedback (drafts, sent and logged comments) or the
+         *     studio's internal note.
+         * @enum {string}
+         */
+        CommentSide: "client" | "studio";
+        /**
+         * @description The stored status. Client comments: `pending` (a draft, client-only) → `open` →
+         *     `in_progress` → `addressed` → `verified` | `reopened`, or `not_changing`; `logged` is
+         *     client feedback the studio wrote down and has not recorded yet (studio-only, D38).
+         *     Studio comments: `open` → `resolved`.
+         * @enum {string}
+         */
+        CommentStatus: "pending" | "logged" | "open" | "in_progress" | "addressed" | "verified" | "reopened" | "not_changing" | "resolved";
+        /** @description A comment as studio users read it (never a client draft). */
+        CommentStudio: {
+            /** Format: uuid */
+            addressed_in?: string | null;
+            anchor: components["schemas"]["AnchorView"];
+            assignee?: null | components["schemas"]["ActorRef"];
+            author: components["schemas"]["CommentAuthor"];
+            body: string;
+            created_at: string;
+            /** Format: uuid */
+            file_id: string;
+            has_snapshot: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            logged_by?: null | components["schemas"]["ActorRef"];
+            /** Format: uuid */
+            milestone_id: string;
+            /** @description Whether the caller wrote it (they may edit it while open). */
+            mine: boolean;
+            not_changing_reason?: string | null;
+            /**
+             * Format: int32
+             * @description `#n`, given at send (client comments only).
+             */
+            number?: number | null;
+            /** Format: uuid */
+            reopens?: string | null;
+            /** Format: uuid */
+            round_id?: string | null;
+            sent_at?: string | null;
+            side: components["schemas"]["CommentSide"];
+            /** Format: uuid */
+            slot_id: string;
+            slot_name: string;
+            status: components["schemas"]["CommentStatus"];
+            updated_at: string;
+            /** Format: int32 */
+            version_client_number?: number | null;
+            /** Format: uuid */
+            version_id: string;
+            /** Format: int32 */
+            version_number: number;
+        };
+        CommentsClient: {
+            comments: components["schemas"]["CommentClient"][];
+            composer: components["schemas"]["Composer"];
+            conflicts: components["schemas"]["ConflictFlag"][];
+            current_version?: null | components["schemas"]["CurrentVersion"];
+            /** @description Pass as `since` on the next poll. */
+            cursor: string;
+            /** @description `true` when `comments` is the whole list (no `since`), `false` for changes only. */
+            full: boolean;
+            /** @description The caller may leave drafts out of the send (D8: they may send). */
+            may_hold_back: boolean;
+            /** @description Drafts deleted since `since` (only with `since`). */
+            removed: string[];
+        };
+        CommentsStudio: {
+            comments: components["schemas"]["CommentStudio"][];
+            composer: components["schemas"]["Composer"];
+            conflicts: components["schemas"]["ConflictFlag"][];
+            current_version?: null | components["schemas"]["CurrentVersion"];
+            cursor: string;
+            /** @description Always `true`: the studio list is whole on every poll. */
+            full: boolean;
+            /** @description Whether logging is possible on this version now (D10). */
+            log: components["schemas"]["Composer"];
+            /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
+            may_log: boolean;
         };
         CompanyView: {
             /** Format: uuid */
@@ -1552,6 +1842,12 @@ export interface components {
              */
             sha256?: string | null;
         };
+        /** @description Whether the caller may write here now, and why not. */
+        Composer: {
+            allowed: boolean;
+            /** @description `cannot_comment | project_archived | not_current_review | review_approved`. */
+            reason?: string | null;
+        };
         ConfirmBody: {
             /** Format: int32 */
             version: number;
@@ -1559,6 +1855,24 @@ export interface components {
         ConfirmResult: {
             /** @description How many milestones got an agreed date. */
             locked: number;
+        };
+        ConflictCreated: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description An active conflict flag between two comments (stored ordered: `a < b`). */
+        ConflictFlag: {
+            /** Format: uuid */
+            a: string;
+            /** Format: uuid */
+            b: string;
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Whether the caller flagged it (they may clear it). */
+            mine: boolean;
+            note?: string | null;
+            side: components["schemas"]["CommentSide"];
         };
         /** @description The numbers above the projects list. */
         Counters: {
@@ -1675,6 +1989,13 @@ export interface components {
             id: string;
         };
         CreatedTask: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description The milestone's current review version, when the one asked for is an older one. */
+        CurrentVersion: {
+            /** Format: int32 */
+            client_number: number;
             /** Format: uuid */
             id: string;
         };
@@ -1811,6 +2132,10 @@ export interface components {
             /** @description The downloader's name (studio names need `people.view_artist_names`, otherwise "Studio"). */
             who: string;
         };
+        EditCommentBody: {
+            anchor?: null | components["schemas"]["AnchorBody"];
+            body?: string | null;
+        };
         /** @description The plan state after an edit. */
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
@@ -1934,6 +2259,9 @@ export interface components {
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
+        HeldBackBody: {
+            held: boolean;
+        };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
             name: string;
@@ -2053,6 +2381,11 @@ export interface components {
             status: string;
             updated_at: string;
         };
+        /**
+         * @description The 3D lighting presets, generated in code (D36).
+         * @enum {string}
+         */
+        Lighting: "studio" | "softbox" | "daylight";
         MeResponse: {
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
@@ -2218,6 +2551,32 @@ export interface components {
             /** @description Present only for callers who may see internal work. */
             tasks?: components["schemas"]["TaskView"][] | null;
         };
+        NewCommentBody: {
+            anchor: components["schemas"]["AnchorBody"];
+            /** @description 1–4000 characters after trimming. */
+            body: string;
+            /** Format: uuid */
+            item_id: string;
+        };
+        NewConflict: {
+            /** Format: uuid */
+            a: string;
+            /** Format: uuid */
+            b: string;
+            /** @description Up to 300 characters. */
+            note?: string | null;
+        };
+        NewLoggedBody: {
+            anchor: components["schemas"]["AnchorBody"];
+            body: string;
+            /** Format: uuid */
+            item_id: string;
+            /**
+             * Format: uuid
+             * @description An addressed comment of this milestone the client said still needs work (D16).
+             */
+            reopens?: string | null;
+        };
         NoteBody: {
             body: string;
         };
@@ -2280,6 +2639,33 @@ export interface components {
             name: string;
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`. */
+        Pin: {
+            /** @description Placed on `glb_mobile` when the precise geometry could not load (D12). */
+            approximate: boolean;
+            /** Format: double */
+            exposure: number;
+            eye: number[];
+            /**
+             * Format: int32
+             * @description `None` for an approximate (phone) pin.
+             */
+            face_index?: number | null;
+            /**
+             * Format: double
+             * @description Vertical field of view, degrees (1–179).
+             */
+            fov: number;
+            lighting: components["schemas"]["Lighting"];
+            local_point: number[];
+            /** @description Node names from the root joined with `/` (indices disambiguate duplicates). */
+            mesh_path: string;
+            normal?: number[] | null;
+            render_mode: components["schemas"]["RenderMode"];
+            /** @description A `glb_web` rendition of the commented file (current or superseded), never `glb_mobile`. */
+            rendition_id: components["schemas"]["RenditionId"];
+            target: number[];
         };
         PlanClientView: {
             plan_status: components["schemas"]["PlanStatus"];
@@ -2505,6 +2891,10 @@ export interface components {
             agreed: components["schemas"]["AgreementBody"];
             approve: boolean;
         };
+        /** @enum {string} */
+        RenderMode: "shaded" | "clay" | "wireframe";
+        /** Format: uuid */
+        RenditionId: string;
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
@@ -4218,6 +4608,229 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CommentStudio for studio users, CommentClient for clients */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCommentBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    held_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldBackBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConflict"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Conflict flag id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6005,6 +6618,90 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: {
+                /** @description The cursor of the previous answer */
+                since?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CommentsStudio for studio users, CommentsClient for clients */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCommentBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     set_items: {
         parameters: {
             query?: never;
@@ -6122,6 +6819,134 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VersionStudio"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLoggedBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    edit_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCommentBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: {
                 headers: {
