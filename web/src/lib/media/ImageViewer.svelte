@@ -272,6 +272,8 @@
 	}
 	.btn.small {
 		min-height: 44px;
+		/* "Fit" is narrower than a 44 px touch target on its own. */
+		min-width: 44px;
 		padding: 0 var(--space-3);
 	}
 	.ctl {
