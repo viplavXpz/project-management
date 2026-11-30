@@ -41,6 +41,8 @@ export interface StartJob {
 	/** A saved `hash-wasm` state covering the first `hashedBytes` bytes, or null. */
 	hashState: Uint8Array | null;
 	hashedBytes: number;
+	/** The whole file's SHA-256 when an earlier run already finished it. */
+	knownSha256?: string | null;
 }
 
 export type ToWorker =
@@ -395,18 +397,23 @@ export class UploadEngine {
 
 	private async hashAll() {
 		const { file, size, partBytes } = this.job;
-		let hasher: Hasher | null = null;
-		try {
-			hasher = await this.deps.createHasher();
-		} catch {
-			hasher = null;
-		}
 		const finish = (sha256: string | null) => {
 			if (this.stopped || this.failed) return;
 			this.hashFinished = true;
 			this.deps.emit({ type: 'hash-done', sha256 });
 			this.maybeDone();
 		};
+		// A resumed upload whose whole hash was already worked out does not read the file again.
+		if (this.job.knownSha256) {
+			await Promise.resolve();
+			return finish(this.job.knownSha256);
+		}
+		let hasher: Hasher | null = null;
+		try {
+			hasher = await this.deps.createHasher();
+		} catch {
+			hasher = null;
+		}
 		if (!hasher) return finish(null);
 		try {
 			let pos = 0;
