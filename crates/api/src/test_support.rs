@@ -10,6 +10,8 @@
 //!   "access ended" freelancer who is still assigned work
 //! - `POST /api/test/media-fixture`    a `ready` file made from the committed rendition fixtures
 //!   (so UI tests can play real proxies without running the worker); see [`media_fixture`]
+//! - `POST /api/test/dead-job`         `{file_id}`: a `dead` processing job for that file (Admin →
+//!   Jobs browser tests; a real one needs the worker to fail five times)
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -75,6 +77,37 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/sign-in-as", post(sign_in_as))
         .route("/api/test/end-access", post(end_access))
         .route("/api/test/media-fixture", post(media_fixture))
+        .route("/api/test/dead-job", post(dead_job))
+}
+
+#[derive(Deserialize)]
+struct DeadJob {
+    file_id: Uuid,
+}
+
+/// A `dead` `process_image` job for an existing file, as the worker leaves one after its last
+/// attempt (Plan 3, Task 19's Admin → Jobs tests).
+async fn dead_job(
+    State(state): State<AppState>,
+    Json(body): Json<DeadJob>,
+) -> Result<Json<Value>, ApiError> {
+    let admin = owner_pool(&state, 1).await?;
+    let studio: Uuid = sqlx::query_scalar("select studio_id from app.files where id = $1")
+        .bind(body.file_id)
+        .fetch_optional(&admin)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let now = state.clock.now();
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.jobs (studio_id, kind, payload, idempotency_key, status, run_after,            attempts, max_attempts, last_error, created_at, updated_at, finished_at)          values ($1, 'process_image', $2, $3, 'dead', $4, 5, 5,            'tool_failed: vips exited with status 1', $4, $4, $4) returning id",
+    )
+    .bind(studio)
+    .bind(json!({ "file_id": body.file_id }))
+    .bind(format!("test-dead-{}", Uuid::now_v7()))
+    .bind(now)
+    .fetch_one(&admin)
+    .await?;
+    Ok(Json(json!({ "job_id": id })))
 }
 
 #[derive(Deserialize)]

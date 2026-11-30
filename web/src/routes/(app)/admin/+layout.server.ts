@@ -13,6 +13,7 @@ export const load: LayoutServerLoad = async ({ parent }) => {
 		canManageUsers: access.people,
 		canManageRoles: access.roles,
 		canManageClients: access.clients,
-		canManageCalendar: access.calendar
+		canManageCalendar: access.calendar,
+		canManageJobs: access.jobs
 	};
 };

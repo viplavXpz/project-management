@@ -17,6 +17,9 @@
 	{#if data.canManageCalendar}
 		<a href="/admin/calendar" aria-current={page.url.pathname.startsWith('/admin/calendar') ? 'page' : undefined}>Calendar</a>
 	{/if}
+	{#if data.canManageJobs}
+		<a href="/admin/jobs" aria-current={page.url.pathname.startsWith('/admin/jobs') ? 'page' : undefined}>Jobs</a>
+	{/if}
 </nav>
 
 {@render children()}
@@ -24,6 +27,7 @@
 <style>
 	.tabs {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin-bottom: var(--space-5);
 		border-bottom: 1px solid var(--border);
