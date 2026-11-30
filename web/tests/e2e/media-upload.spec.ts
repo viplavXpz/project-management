@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page, type Request, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type Request, type Response, type Route, type TestInfo } from '@playwright/test';
 
 // The uploader (Plan 3, Task 16) against real S3-compatible storage. It needs:
 //
@@ -132,29 +132,33 @@ test('retries_a_failed_part', async ({ page }, info) => {
 async function interruptAfterPartOne(page: Page, path: string) {
 	let part1Done!: () => void;
 	const part1 = new Promise<void>((r) => (part1Done = r));
+	// 'hold' until part 1 is stored, then 'drop' (the held parts and any retry fail, as when the
+	// tab closes: unrouting would send the held requests on to storage), then 'pass' after the
+	// reload.
+	let phase: 'hold' | 'drop' | 'pass' = 'hold';
+	const held: Route[] = [];
 	await page.route(`${STORAGE}/**`, async (route) => {
 		const n = partOf(route.request());
-		if (n === null) return route.continue();
-		if (n === 1) {
-			await route.continue();
-			return;
-		}
-		// Held: the reload drops these requests.
-		await new Promise(() => {});
+		if (n === null || n === 1 || phase === 'pass') return route.continue();
+		if (phase === 'drop') return route.abort('connectionaborted');
+		held.push(route);
 	});
-	page.on('response', (res) => {
+	const onPart1 = (res: Response) => {
 		if (partOf(res.request()) === 1 && res.ok()) part1Done();
-	});
+	};
+	page.on('response', onPart1);
 	await openHarness(page);
 	await page.getByTestId('upload-input').setInputFiles(path);
 	await part1;
 	// Give the page a moment to save its resume record, then close the "tab".
 	await page.waitForTimeout(500);
-	await page.unrouteAll({ behavior: 'ignoreErrors' });
-	page.removeAllListeners('response');
+	phase = 'drop';
+	for (const r of held.splice(0)) await r.abort('connectionaborted').catch(() => {});
+	page.off('response', onPart1);
 	page.once('dialog', (d) => d.accept());
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
+	phase = 'pass';
 }
 
 test('resumes_after_reload', async ({ page }, info) => {
@@ -182,13 +186,19 @@ test('different_file_cannot_resume', async ({ page }, info) => {
 });
 
 test('cancel_aborts_session', async ({ page }, info) => {
+	let partSent!: () => void;
+	const sending = new Promise<void>((r) => (partSent = r));
 	await page.route(`${STORAGE}/**`, async (route) => {
 		if (partOf(route.request()) === null) return route.continue();
+		partSent();
 		await new Promise(() => {}); // never finishes
 	});
 	await openHarness(page);
 	await page.getByTestId('upload-input').setInputFiles(fileOnDisk(info, 'hero.mp4', 40 * MIB));
 	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
+	// The session exists once parts are on their way (before that, cancelling needs no
+	// confirmation: nothing has been sent).
+	await sending;
 	await page.getByRole('button', { name: 'Cancel upload of hero.mp4' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Cancel upload' }).click();
 	await expect(page.getByTestId('upload-row')).toHaveCount(0);
@@ -199,13 +209,20 @@ test('cancel_aborts_session', async ({ page }, info) => {
 test('offline_pauses_and_recovers', async ({ page, context }, info) => {
 	let release!: () => void;
 	const released = new Promise<void>((r) => (release = r));
+	let partSent!: () => void;
+	const sending = new Promise<void>((r) => (partSent = r));
 	await page.route(`${STORAGE}/**`, async (route) => {
-		if (partOf(route.request()) !== null) await released;
+		if (partOf(route.request()) !== null) {
+			partSent();
+			await released;
+		}
 		await route.continue().catch(() => {});
 	});
 	await openHarness(page);
 	await page.getByTestId('upload-input').setInputFiles(fileOnDisk(info, 'hero.mp4', 40 * MIB));
 	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
+	// The connection drops while parts are in flight (the upload engine has loaded).
+	await sending;
 	await context.setOffline(true);
 	await expect(row(page)).toHaveAttribute('data-state', 'offline');
 	await expect(row(page)).toContainText('Paused: connection lost');
