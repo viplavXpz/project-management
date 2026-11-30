@@ -12,6 +12,8 @@
 //!   (so UI tests can play real proxies without running the worker); see [`media_fixture`]
 //! - `POST /api/test/dead-job`         `{file_id}`: a `dead` processing job for that file (Admin →
 //!   Jobs browser tests; a real one needs the worker to fail five times)
+//! - `POST /api/test/decisions-fixture` `{project_id, state}`: a project in a state the
+//!   recorded-decision browser tests start from (Plan 3B); see [`decisions_fixture`]
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -25,12 +27,18 @@ use axum::{
     routing::{get, post},
 };
 use chrono::NaiveDate;
+use db::date_changes::{Asked, RequestInput, RequestOutcome};
+use db::plans::{ConfirmOutcome, RecordConfirmOutcome, SeenDate, SendOutcome};
+use db::project_people::PersonChange;
 use db::roles::seed_builtin_roles;
 use db::sessions::NewSession;
-use db::testing::{MemberStatus, StudioFixture};
+use db::testing::{MemberStatus, NewFile, StudioFixture};
+use db::tx::with_user;
+use db::versions::{FileRef, ItemInput};
 use domain::ids::{FileId, ProjectId, RenditionId, StudioId, UserId};
-use domain::media::{object_key_original, object_key_rendition};
-use domain::planning::MilestoneKind;
+use domain::media::{VersionKind, object_key_original, object_key_rendition};
+use domain::on_behalf::{Agreement, Channel};
+use domain::planning::{MilestoneKind, today_ist};
 use providers::CaptureEmail;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -78,6 +86,292 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/end-access", post(end_access))
         .route("/api/test/media-fixture", post(media_fixture))
         .route("/api/test/dead-job", post(dead_job))
+        .route("/api/test/decisions-fixture", post(decisions_fixture))
+}
+
+#[derive(Deserialize)]
+struct DecisionsFixtureBody {
+    project_id: Uuid,
+    /// `draft_no_client | sent | request_pending | released_final`.
+    state: String,
+}
+
+/// A db function's outcome as the fixture's answer: a refusal is `422` with its code.
+fn done<T>(o: db::versions::Outcome<T>) -> Result<T, ApiError> {
+    match o {
+        db::versions::Outcome::Done(v) => Ok(v),
+        db::versions::Outcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+        db::versions::Outcome::NotFound => Err(ApiError::NotFound),
+    }
+}
+
+/// Send the plan as `lead`; answers the sent version.
+async fn fixture_send(state: &AppState, project: ProjectId, lead: UserId) -> Result<i32, ApiError> {
+    let now = state.clock.now();
+    with_user(&state.db, lead, async |c| {
+        match db::plans::send(c, project, lead, now).await? {
+            SendOutcome::Sent { version, .. } => Ok(version),
+            SendOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+            SendOutcome::NotFound => Err(ApiError::NotFound),
+        }
+    })
+    .await
+}
+
+/// The client people of `project` who can confirm in the portal (active, holding
+/// `plan.confirm`), oldest first: `(id, email)`.
+async fn fixture_confirmers(
+    admin: &sqlx::PgPool,
+    project: ProjectId,
+) -> Result<Vec<(Uuid, String)>, ApiError> {
+    Ok(sqlx::query_as(
+        "select u.id, coalesce(u.email::text, '') from app.project_members pm \
+         join app.users u on u.id = pm.user_id \
+         join app.role_capabilities rc on rc.role_id = pm.role_id and rc.cap_key = 'plan.confirm' \
+         where pm.project_id = $1 and pm.status = 'active' and u.status = 'active' \
+         order by u.created_at, u.id",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(admin)
+    .await?)
+}
+
+/// `POST /api/test/decisions-fixture {project_id, state}` (Plan 3B Task 9): bring an existing
+/// project to a state the recorded-decision browser tests start from. Every write goes through
+/// the db functions the API uses, as the studio's Lead (a studio user holding
+/// `client_decision.record`, the built-in Lead first) or the client, in their own RLS context:
+///
+/// - `draft_no_client`: every client person is taken off the project; the plan stays as it is
+///   (a Draft for a new project).
+/// - `sent`: the plan is sent to the client.
+/// - `request_pending`: the plan is sent and confirmed (by the client in the portal when
+///   someone can confirm, otherwise recorded on their behalf), then the last client-facing
+///   milestone's agreed date is asked to move a week later.
+/// - `released_final`: a final version with one ready master on the Delivery milestone,
+///   released to the client.
+///
+/// `200 {project_id, state, lead_user_id, lead_email, client_emails, milestones, plan_version,
+/// request_id, version_id, client_number}` (the last four `null` when the state has none).
+/// Local origins only, like the other destructive test endpoints.
+async fn decisions_fixture(
+    State(state): State<AppState>,
+    Json(body): Json<DecisionsFixtureBody>,
+) -> Result<Json<Value>, ApiError> {
+    if ![
+        "draft_no_client",
+        "sent",
+        "request_pending",
+        "released_final",
+    ]
+    .contains(&body.state.as_str())
+    {
+        return Err(ApiError::Unprocessable("unknown_state"));
+    }
+    let admin = owner_pool(&state, 2).await?;
+    let project = ProjectId(body.project_id);
+    let studio: Uuid = sqlx::query_scalar("select studio_id from app.projects where id = $1")
+        .bind(project.as_uuid())
+        .fetch_optional(&admin)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let (lead_id, lead_email): (Uuid, String) = sqlx::query_as(
+        "select u.id, coalesce(u.email::text, '') from app.users u \
+         join app.studio_memberships m on m.user_id = u.id \
+         join app.roles r on r.id = m.role_id \
+         join app.role_capabilities rc on rc.role_id = m.role_id \
+              and rc.cap_key = 'client_decision.record' \
+         where u.studio_id = $1 and u.side = 'studio' and u.status = 'active' \
+         order by (r.builtin_key = 'lead') desc nulls last, u.created_at, u.id limit 1",
+    )
+    .bind(studio)
+    .fetch_optional(&admin)
+    .await?
+    .ok_or(ApiError::Unprocessable("no_lead"))?;
+    let lead = UserId(lead_id);
+    let now = state.clock.now();
+
+    let (mut plan_version, mut request_id, mut version_id, mut client_number) =
+        (None::<i32>, None::<Uuid>, None::<Uuid>, None::<i32>);
+    match body.state.as_str() {
+        "draft_no_client" => {
+            let clients: Vec<Uuid> = sqlx::query_scalar(
+                "select user_id from app.project_members \
+                 where project_id = $1 and role_id is not null and status <> 'removed'",
+            )
+            .bind(project.as_uuid())
+            .fetch_all(&admin)
+            .await?;
+            for user in clients {
+                with_user(&state.db, lead, async |c| match db::project_people::remove(
+                    c,
+                    project,
+                    UserId(user),
+                    lead,
+                    now,
+                )
+                .await?
+                {
+                    PersonChange::Applied => Ok(()),
+                    PersonChange::NotFound => Err(ApiError::NotFound),
+                })
+                .await?;
+            }
+        }
+        "sent" => plan_version = Some(fixture_send(&state, project, lead).await?),
+        "request_pending" => {
+            let version = fixture_send(&state, project, lead).await?;
+            plan_version = Some(version);
+            match fixture_confirmers(&admin, project).await?.first() {
+                Some((client, _)) => {
+                    let client = UserId(*client);
+                    with_user(&state.db, client, async |c| {
+                        match db::plans::confirm(c, project, version, client, now).await? {
+                            ConfirmOutcome::Confirmed { .. } => Ok(()),
+                            ConfirmOutcome::NotFound => Err(ApiError::NotFound),
+                            _ => Err(ApiError::Conflict("not_confirmable")),
+                        }
+                    })
+                    .await?;
+                }
+                None => {
+                    with_user(&state.db, lead, async |c| {
+                        let seen: Vec<SeenDate> = db::milestones::list_studio(c, project)
+                            .await?
+                            .iter()
+                            .filter(|m| m.kind.client_facing())
+                            .map(|m| SeenDate {
+                                milestone: m.id,
+                                due: m.agreed_date.unwrap_or(m.planned_end),
+                            })
+                            .collect();
+                        let agreed = Agreement {
+                            via: Channel::Call,
+                            agreed_on: today_ist(now),
+                            note: "Agreed on the kickoff call.".to_string(),
+                        };
+                        match db::plans::record_confirmation(
+                            c,
+                            project,
+                            Some(version),
+                            &seen,
+                            lead,
+                            &agreed,
+                            now,
+                        )
+                        .await?
+                        {
+                            RecordConfirmOutcome::Confirmed { .. } => Ok(()),
+                            RecordConfirmOutcome::Refused(code) => {
+                                Err(ApiError::Unprocessable(code))
+                            }
+                            RecordConfirmOutcome::NotFound => Err(ApiError::NotFound),
+                            _ => Err(ApiError::Conflict("not_confirmable")),
+                        }
+                    })
+                    .await?;
+                }
+            }
+            let id = with_user(&state.db, lead, async |c| {
+                let last = db::milestones::list_studio(c, project)
+                    .await?
+                    .into_iter()
+                    .rfind(|m| m.kind.client_facing() && m.agreed_date.is_some())
+                    .ok_or(ApiError::Unprocessable("not_agreed"))?;
+                let to = last.agreed_date.unwrap_or(last.planned_end) + chrono::Duration::days(7);
+                let input = RequestInput {
+                    milestone: last.id,
+                    asked: Asked::Move(to),
+                    reason: "The client asked for another week of review.".to_string(),
+                };
+                match db::date_changes::request(c, project, &input, lead, now).await? {
+                    RequestOutcome::Created(id) => Ok(id.as_uuid()),
+                    RequestOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+                    RequestOutcome::NotFound => Err(ApiError::NotFound),
+                }
+            })
+            .await?;
+            request_id = Some(id);
+        }
+        _ => {
+            // released_final
+            let delivery = with_user(&state.db, lead, async |c| {
+                db::milestones::list_studio(c, project)
+                    .await?
+                    .into_iter()
+                    .find(|m| m.kind == MilestoneKind::Delivery)
+                    .map(|m| m.id)
+                    .ok_or(ApiError::Unprocessable("delivery_required"))
+            })
+            .await?;
+            // A ready master, as the worker leaves one (no object is read by this state).
+            let fixture = StudioFixture {
+                admin: admin.clone(),
+                id: StudioId(studio),
+            };
+            let file = fixture
+                .file(NewFile::ready(project, "final", "master.mp4", lead))
+                .await?;
+            let version = with_user(&state.db, lead, async |c| {
+                let slot =
+                    done(db::slots::create(c, project, delivery, "Master film", lead, now).await?)?;
+                let version = done(
+                    db::versions::create(c, project, delivery, VersionKind::Final, None, lead, now)
+                        .await?,
+                )?;
+                done(
+                    db::versions::put_item(
+                        c,
+                        project,
+                        version,
+                        ItemInput {
+                            slot,
+                            file: FileRef::Uploaded(FileId(file)),
+                        },
+                        lead,
+                        now,
+                    )
+                    .await?,
+                )?;
+                done(db::versions::release(c, project, version, lead, now).await?)?;
+                Ok::<_, ApiError>(version)
+            })
+            .await?;
+            client_number =
+                sqlx::query_scalar("select client_number from app.versions where id = $1")
+                    .bind(version.as_uuid())
+                    .fetch_one(&admin)
+                    .await?;
+            version_id = Some(version.as_uuid());
+        }
+    }
+
+    let client_emails: Vec<String> = fixture_confirmers(&admin, project)
+        .await?
+        .into_iter()
+        .map(|(_, email)| email)
+        .collect();
+    let milestones: Vec<Value> = with_user(&state.db, lead, async |c| {
+        Ok::<_, ApiError>(
+            db::milestones::list_studio(c, project)
+                .await?
+                .iter()
+                .map(|m| json!({ "id": m.id, "name": m.name, "kind": m.kind }))
+                .collect(),
+        )
+    })
+    .await?;
+    Ok(Json(json!({
+        "project_id": project,
+        "state": body.state,
+        "lead_user_id": lead,
+        "lead_email": lead_email,
+        "client_emails": client_emails,
+        "milestones": milestones,
+        "plan_version": plan_version,
+        "request_id": request_id,
+        "version_id": version_id,
+        "client_number": client_number,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -395,7 +689,7 @@ async fn media_fixture(
     let version: Option<(Uuid, Uuid, String, bool)> = match body.version_id {
         Some(v) => Some(
             sqlx::query_as(
-                "select milestone_id, created_by, kind, ever_shared or released_at is not null \
+                "select milestone_id, created_by, kind, ever_shared or ever_released \
                  from app.versions where id = $1 and project_id = $2 and deleted_at is null",
             )
             .bind(v)

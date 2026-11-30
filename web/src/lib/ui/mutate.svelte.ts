@@ -40,7 +40,7 @@ const STALE_422 = new Set([
 	'milestone_done',
 	'delivery_exists',
 	'plan_not_confirmed',
-	'last_confirmer'
+	'plan_changed'
 ]);
 
 export type MutateResult<T = unknown> =

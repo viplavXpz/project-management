@@ -7,6 +7,8 @@ mod bootstrap;
 mod briefs;
 mod common;
 mod date_bounds;
+#[cfg(feature = "test-endpoints")]
+mod decisions_fixture;
 mod deliveries;
 mod escalation;
 mod finals;
