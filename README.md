@@ -92,6 +92,29 @@ first Admin; you become active when you first **sign in with Google**. It is saf
 changes nothing once an Admin exists, except that it issues a fresh invitation if yours expired
 before you signed in.
 
+## UI kit
+
+Interactive widgets come from one small kit in `web/src/lib/ui`, built on [Bits UI](https://bits-ui.com) v2
+(headless, pinned in `web/package.json`) and styled with `web/src/lib/theme/tokens.css` and `ui-kit.css`.
+Each wrapper documents its props in its own file. **Screens must not hand-roll these widgets**: no
+`<dialog>`, no custom dropdowns, popovers, tooltips, tabs or calendars. If the kit lacks something, add it
+to the kit.
+
+| Need | Use |
+| --- | --- |
+| Something that must be answered or finished before going on (confirm, short form) | `Dialog` (a yes/no question: `confirmAction()`; recording a client decision: `recordDecision()`) |
+| A list of actions behind one button ("More") | `Menu` |
+| Choose one value from a short list | a plain native `<select class="field">` (accessible, best on phones); `Select` only when the list needs hints, custom styling or must live inside a popover |
+| Find a person or item in a long list by typing | `Combobox` (`multiple` for several) |
+| A small panel next to a control or at a point (comment pins on video frames, 3D points) | `Popover` (`anchor={{ x, y }}` for a point) |
+| A short hint on an icon button | `Tooltip` (never the only place something is said) |
+| Sibling views of one screen | `Tabs` |
+| A calendar day / a first and last day (`YYYY-MM-DD`, IST, `istToday`) | `DatePicker` / `DateRangePicker` |
+
+Every wrapper has 44px targets, a visible focus ring, no motion under `prefers-reduced-motion`, correct
+roles and labels, and works on a phone. `/dev/ui-kit` (only with `PUBLIC_TEST_HARNESS=1`) shows them all;
+`web/tests/e2e/ui-kit.spec.ts` runs axe and keyboard-only checks on each at 1280px and 375px.
+
 ## Settings
 
 `.env.example` (local) and `deploy/.env.example` (production) list every setting with comments.
