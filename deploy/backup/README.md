@@ -141,24 +141,34 @@ role. On a server that ran an earlier release, do these steps **in this order**;
 `WORKER_DB_PASSWORD` values, and migration 0016 stops when the role `xp_worker` is missing:
 the role is created by `01-roles.sh` only when the data directory is first initialised).
 
-1. **Backup** first: `deploy/backup/backup.sh --local-only`.
-2. **Bucket** (Backblaze B2, production): a private bucket for media (not the backup bucket),
-   an application key restricted to it, and its CORS rules for the app origin:
+1. **Backup** first, while the checkout is still on the previous release:
+   `deploy/backup/backup.sh --local-only`. (The script runs `docker compose` with the checked-out
+   `deploy/docker-compose.yml`; once that is the Plan 3 file, compose refuses to run until
+   step 4 is done, so a checkout that is already pulled does step 4 first, then the backup.)
+   Keep the running images for a rollback, since the build below replaces their tags:
+   `docker tag xperienz-api:latest xperienz-api:pre-plan3` and the same for `xperienz-web`.
+2. **Get the release** without building or starting it yet: `git pull --ff-only`. The next
+   steps need its files (`deploy/roles/add-worker-role.sql`, the `b2-cors` example, and the
+   compose file that hands `WORKER_DB_PASSWORD` to the postgres container).
+3. **Bucket** (Backblaze B2, production): a private bucket for media (not the backup bucket),
+   an application key restricted to it, and its CORS rules for the app origin (`cargo run`
+   needs the Rust toolchain; without it on the server, run it on a workstation checkout):
    ```sh
    cargo run -q -p storage --example b2-cors -- https://<APP_HOST> > /tmp/cors.json
    b2 bucket update --cors-rules "$(cat /tmp/cors.json)" <media bucket> allPrivate
    ```
    (or paste the same JSON in the B2 web UI, Bucket Settings, CORS Rules, custom rules).
    Then decide the bucket's file-retention setting (section 7, **decide**).
-3. **deploy/.env**: add `STORAGE_ENDPOINT`, `STORAGE_PUBLIC_ENDPOINT`, `STORAGE_REGION`,
+4. **deploy/.env**: add `STORAGE_ENDPOINT`, `STORAGE_PUBLIC_ENDPOINT`, `STORAGE_REGION`,
    `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` (see
    `deploy/.env.example`) and `WORKER_DB_PASSWORD` (`openssl rand -hex 32`). Optional:
    `XP_SCRATCH_HOST_PATH` (a separate disk for scratch, owned by uid 10001),
    `WORKER_*_MEM`/`WORKER_*_CPUS`, `SCRATCH_MAX_BYTES`/`SCRATCH_MIN_FREE_BYTES`.
    Check without printing any value: `xp config -q && echo ok`.
-4. **The role** on the existing cluster, before `migrate` runs (the postgres container reads
+5. **The role** on the existing cluster, before `migrate` runs (the postgres container reads
    `WORKER_DB_PASSWORD` from `deploy/.env` when it is recreated, so the password never appears
-   on a command line):
+   on a command line; `xp up -d postgres` recreates only the database container, and the
+   running API reconnects on its own):
    ```sh
    xp up -d postgres
    xp exec -T postgres sh -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
@@ -166,23 +176,49 @@ the role is created by `01-roles.sh` only when the data directory is first initi
    ```
    It creates `xp_worker` (or sets its password when it exists) and lets `xp_migrator` grant to
    it. It refuses to run without a password: there is no silent fallback to the dev password.
-5. **Migrations order:** on a database that already ran 0018 (the review-fixes release), the
+   It prints `CREATE ROLE` (or `ALTER ROLE`) and `GRANT ROLE`.
+6. **Migrations order:** on a database that already ran 0018 (the review-fixes release), the
    media migrations 0016 and 0017 are applied after it; that is expected and safe (they do
    not depend on 0018). Then 0019 and 0020 follow.
-6. **Build and start**: `git pull --ff-only && xp build && xp up -d`. Then `xp ps`: `migrate`
+7. **Build and start**: `xp build && xp up -d`. Then `xp ps`: `migrate`
    exited 0, `api`, `web`, `worker-video` and `worker-general` are `healthy` (the workers'
-   health check needs the database and a claim loop that makes progress).
-7. **Check**: upload a short video and a still on a test project; within a minute both show
-   as ready with a preview (`xp logs --since 5m worker-video worker-general` shows the jobs).
+   health check needs the database and a claim loop that makes progress; `caddy` has no
+   health check and shows `Up`). `xp logs migrate` prints only
+   `migrations are up to date`, also when it applied some; the applied list is in
+   `xp exec postgres psql -U postgres -d xperienz -c "select version, installed_on from
+   _sqlx_migrations order by installed_on desc limit 6"`. Within a minute the general worker
+   runs its first maintenance jobs (`expire_uploads`, `gc_objects` succeed in `app.jobs`).
+8. **Check**: `curl -fsS https://<APP_HOST>/api/health/ready` answers
+   `{"status":"ok","db":"ok","storage":"ok"}` (`storage` unavailable: endpoint, key or bucket
+   wrong, the cause is in `xp logs api`). Then upload a short video and a still on a test
+   project; within a minute both show as ready with a preview
+   (`xp logs --since 5m worker-video worker-general` shows the jobs).
 
 **A local stack on the dev Garage instead of B2** (demos, rehearsing this upgrade on a
 workstation): `deploy/docker-compose.local.yml` explains the three settings it needs (the
 endpoint pair `http://host.docker.internal:3900` for containers and `http://localhost:3900`
 for browsers, the CSP's http allowance, and Garage's CORS for `https://<APP_HOST>`, set with
 `STORAGE_CORS_ORIGINS=https://<APP_HOST>` when running `deploy/garage/init.sh` or
-`scripts/dev-storage.ps1`). `APP_HOST` must then be a `*.localhost` name: the API refuses a
-plain-http storage endpoint for any other https origin. The dev key's values are in the repo's
-`.env.example`.
+`scripts/dev-storage.ps1`). `APP_HOST` must then be `localhost` or a `*.localhost` name: the API
+refuses a plain-http storage endpoint for any other https origin. The dev key's values are in
+the repo's `.env.example`. Differences from the steps above:
+- Every `xp` command that starts or builds services adds the override:
+  `alias xpl='docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml --env-file deploy/.env'`,
+  then `xpl build && xpl up -d` in step 7 (a plain `xp up -d` later drops the override and the
+  web app's CSP then blocks the http storage origin). `backup.sh` and step 5 work with plain `xp`.
+- Step 3 is the Garage CORS instead of B2. When Garage is already running and initialised
+  (for example started from another checkout), only the CORS step is needed, and it does not
+  touch the container: `STORAGE_CORS_ORIGINS=https://<APP_HOST> cargo run -q -p storage
+  --example dev_bucket -- http://localhost:5173 http://localhost:4173` (it prints
+  `CORS for ..., https://<APP_HOST> and lifecycle set`).
+- Step 4 uses `STORAGE_ENDPOINT=http://host.docker.internal:3900`,
+  `STORAGE_PUBLIC_ENDPOINT=http://localhost:3900`, `STORAGE_REGION=garage`,
+  `STORAGE_BUCKET=xperienz-dev`. `CSP_ALLOW_HTTP_STORAGE` is set by the override, not in `.env`.
+- Rolling back to the previous release (here or on a server): `xp stop worker-video
+  worker-general`, `git checkout <previous release>`, `docker tag xperienz-api:pre-plan3
+  xperienz-api:latest` (and `xperienz-web`), then `xp up -d --no-build --remove-orphans`. The
+  extra role and `.env` keys are harmless to it; the media migrations stay applied (they add
+  tables, policies and grants), or restore the step 1 dump (section 2) for an exact return.
 
 ## 7. Media storage and backups
 

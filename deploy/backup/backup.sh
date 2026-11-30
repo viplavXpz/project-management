@@ -67,7 +67,11 @@ file="xperienz-$stamp.dump"
 echo "[$(date -u +%FT%TZ)] dumping to $out_dir/$file"
 # Custom format: compressed, restorable selectively with pg_restore. Runs as the postgres
 # superuser over the container's local socket; no password leaves the container.
-"${compose[@]}" exec -T postgres pg_dump -U postgres -d xperienz -Fc >"$out_dir/$file.part"
+# A failed dump leaves no half-written .part file behind.
+if ! "${compose[@]}" exec -T postgres pg_dump -U postgres -d xperienz -Fc >"$out_dir/$file.part"; then
+	rm -f "$out_dir/$file.part"
+	exit 1
+fi
 mv "$out_dir/$file.part" "$out_dir/$file"
 # A dump that pg_restore cannot list is no backup.
 "${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$out_dir/$file"
