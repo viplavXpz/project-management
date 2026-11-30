@@ -117,8 +117,11 @@ test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info)
 	// Both attached: neither upload dropped the other's item.
 	await expect(row(page, 1).getByTestId('version-item')).toHaveCount(2);
 
-	// Not ready yet (no worker in this suite): Share is blocked, with the reason as text.
-	await expect(row(page, 1).getByTestId('share-blocked')).toContainText('still processing');
+	// Not ready: Share is blocked, with the reason as text. Without a worker the files stay
+	// processing; with one (E2E_WORKER=1) these made-up MP4s fail and must be replaced.
+	await expect(row(page, 1).getByTestId('share-blocked')).toContainText(
+		process.env.E2E_WORKER === '1' ? /still processing|could not be prepared/ : /still processing/
+	);
 
 	// The fixture endpoint gives ready files; put them into the same items, one at a time.
 	const versions = await (await page.request.get(`${projectApi()}/versions`)).json();
@@ -126,8 +129,7 @@ test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info)
 	for (const item of v.items as { slot_id: string }[]) {
 		const ready = await (
 			await page.request.post('/api/test/media-fixture', {
-				// The fixture is the lead's own upload (without a version it would be the first studio user's).
-		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
+				data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
 			})
 		).json();
 		const put = await page.request.put(`${projectApi()}/versions/${v.id}/items/${item.slot_id}`, {
