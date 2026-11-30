@@ -16,7 +16,7 @@
 	import { modelSources } from './player';
 	import type { MediaSource } from './types';
 	import type { Viewer } from './model/core';
-	import { LIGHTINGS, LIGHTING_LABEL, clampExposure, MAX_EXPOSURE, MIN_EXPOSURE } from './model/looks';
+	import { LIGHTINGS, LIGHTING_LABEL, clampExposure, MAX_EXPOSURE, MIN_EXPOSURE } from './model/look-constants';
 	import { makePin, precisePick, validatePin, type LookSetting, type PinData, type PinMarker } from '../review/pins';
 
 	let {

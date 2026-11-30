@@ -23,22 +23,9 @@ import {
 	type WebGLRenderer
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LIGHTINGS, LIGHTING_LABEL, MIN_EXPOSURE, MAX_EXPOSURE, clampExposure, type Lighting } from './look-constants';
 
-export type Lighting = 'studio' | 'softbox' | 'daylight';
-export const LIGHTINGS: readonly Lighting[] = ['studio', 'softbox', 'daylight'];
-export const LIGHTING_LABEL: Record<Lighting, string> = {
-	studio: 'Studio',
-	softbox: 'Softbox',
-	daylight: 'Daylight'
-};
-export const MIN_EXPOSURE = 0.25;
-export const MAX_EXPOSURE = 4;
-
-/** `v` limited to the allowed exposure range (NaN is the neutral 1). */
-export function clampExposure(v: number): number {
-	if (!Number.isFinite(v)) return 1;
-	return Math.min(MAX_EXPOSURE, Math.max(MIN_EXPOSURE, v));
-}
+export { LIGHTINGS, LIGHTING_LABEL, MIN_EXPOSURE, MAX_EXPOSURE, clampExposure, type Lighting };
 
 function light(scene: Scene, size: [number, number, number], at: [number, number, number], strength: number) {
 	const m = new Mesh(new BoxGeometry(...size), new MeshBasicMaterial({ color: new Color().setScalar(strength) }));
