@@ -4,6 +4,8 @@ export interface AdminAccess {
 	roles: boolean;
 	clients: boolean;
 	calendar: boolean;
+	/** Background jobs (dead and failed media processing, with Replay). */
+	jobs: boolean;
 }
 
 export function adminAccess(studioCaps: string[]): AdminAccess {
@@ -12,7 +14,8 @@ export function adminAccess(studioCaps: string[]): AdminAccess {
 		roles: studioCaps.includes('roles.manage'),
 		// Client companies are created with projects, so whoever may create projects manages them.
 		clients: studioCaps.includes('project.create'),
-		calendar: studioCaps.includes('settings.manage')
+		calendar: studioCaps.includes('settings.manage'),
+		jobs: studioCaps.includes('settings.manage')
 	};
 }
 
@@ -22,5 +25,6 @@ export function firstAdminPage(a: AdminAccess): string | null {
 	if (a.roles) return '/admin/roles';
 	if (a.clients) return '/admin/clients';
 	if (a.calendar) return '/admin/calendar';
+	if (a.jobs) return '/admin/jobs';
 	return null;
 }
