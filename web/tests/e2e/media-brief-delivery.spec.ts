@@ -198,7 +198,10 @@ test('unreleased_master_is_renamed_removed_and_final_deleted (P-1, P-2)', async 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	const version = page.getByTestId('final-version').first();
-	const item = version.getByTestId('final-item').filter({ hasText: 'Hero still' });
+	// The one master (not filtered by its name, which this test changes).
+	const item = version.getByTestId('final-item');
+	await expect(item).toHaveCount(1);
+	await expect(item).toContainText('Hero still');
 	// Rename before release: the name is what the client's download is called.
 	await item.getByTestId('rename-item-button').click();
 	await item.getByLabel(/New name for/).fill('Hero 16:9');

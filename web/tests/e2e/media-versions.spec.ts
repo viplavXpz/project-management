@@ -24,6 +24,7 @@ test.describe.configure({ timeout: 120_000 });
 
 interface Seed {
 	lead_email: string;
+	lead_user_id: string;
 	artist_email: string;
 	client_email: string;
 	project_visible: string;
@@ -97,8 +98,10 @@ async function uploadIntoNewItem(page: Page, number: number, itemName: string, f
 	await r.getByTestId('item-choice').selectOption({ label: 'A new item…' });
 	await r.getByTestId('new-item-name').fill(itemName);
 	await r.getByTestId('choose-item').click();
-	await r.getByTestId('upload-input').setInputFiles(file);
-	await expect(r.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, { timeout: 90_000 });
+	// Every item chosen gets its own uploader (F-3): use the one for this item.
+	const up = r.getByTestId('item-uploader').filter({ has: page.getByRole('heading', { name: `Upload into ${itemName}` }) });
+	await up.getByTestId('upload-input').setInputFiles(file);
+	await expect(up.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, { timeout: 90_000 });
 }
 
 test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info) => {
@@ -123,7 +126,8 @@ test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info)
 	for (const item of v.items as { slot_id: string }[]) {
 		const ready = await (
 			await page.request.post('/api/test/media-fixture', {
-				data: { project_id: seed.project_visible, fixture: 'video', kind: 'review' }
+				// The fixture is the lead's own upload (without a version it would be the first studio user's).
+		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
 			})
 		).json();
 		const put = await page.request.put(`${projectApi()}/versions/${v.id}/items/${item.slot_id}`, {
@@ -186,7 +190,8 @@ test('artist_uploads_internal_version_cannot_share', async ({ page }) => {
 	await expect(r.getByTestId('version-editor')).toBeVisible();
 	await expect(r.getByTestId('share-button')).toHaveCount(0);
 	await expect(r.getByTestId('unshare-button')).toHaveCount(0);
-	await expect(r.getByTestId('delete-version')).toHaveCount(0);
+	// P-7: the artist made this version, so they may delete it while it was never shared.
+	await expect(r.getByTestId('delete-version')).toHaveCount(1);
 	await expect(r.getByTestId('version-watermark')).toHaveCount(0);
 	await expect(page.getByTestId('project-watermark')).toHaveCount(0);
 	// The API refuses too (uniform 404 without version.share).
@@ -217,6 +222,9 @@ test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ p
 	await fixtureItem(page.request, v3.id, 'video', 'Hero 16:9');
 	await fixtureItem(page.request, v3.id, 'image', 'Still 07');
 	await signInAs(page, seed.lead_email);
+	// The client sees milestone names once the plan has been sent (a never-sent plan is the
+	// studio's private draft), as on a real project with versions to review.
+	expect((await page.request.post(`${projectApi()}/plan/send`)).status()).toBe(200);
 	const shared = await page.request.post(`${projectApi()}/versions/${v3.id}/share`);
 	expect(shared.ok()).toBeTruthy();
 	expect((await shared.json()).client_number).toBe(1);
@@ -373,16 +381,19 @@ test('an_uploaded_file_is_added_from_the_version (P-3)', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	const v = await newVersion(page.request);
 	const loose = await page.request.post('/api/test/media-fixture', {
-		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review' }
+		// The fixture is the lead's own upload (without a version it would be the first studio user's).
+		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
 	});
 	expect(loose.ok()).toBeTruthy();
 	await open(page, versionsPage());
 	const r = row(page, v.number);
 	await r.getByTestId('attach-uploaded').click();
 	await expect(r.getByRole('group', { name: 'Your uploaded files that no version holds' })).toBeVisible();
-	await r.getByLabel('Into the item').selectOption({ label: 'A new item…' });
-	await r.getByLabel('Name of the new item').fill('Hero 16:9');
-	await r.getByRole('button', { name: `Add to V${v.number}` }).click();
+	// The version's own "add an item" form beside it has a new-item name field too.
+	const panel = r.getByTestId('attach-panel');
+	await panel.getByLabel('Into the item').selectOption({ label: 'A new item…' });
+	await panel.getByLabel('Name of the new item').fill('Hero 16:9');
+	await panel.getByRole('button', { name: `Add to V${v.number}` }).click();
 	await expect(r.getByTestId('version-item')).toHaveCount(1);
 	await expect(r.getByTestId('version-item')).toContainText('Hero 16:9');
 });

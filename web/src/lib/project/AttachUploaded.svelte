@@ -148,7 +148,7 @@
 	</button>
 	<FormMessage {message} />
 	{#if open}
-		<div id="{uid}-panel" class="panel">
+		<div id="{uid}-panel" class="panel" data-testid="attach-panel">
 			{#if loading}
 				<p class="muted" role="status">Looking for your uploaded files…</p>
 			{:else if loadProblem}
