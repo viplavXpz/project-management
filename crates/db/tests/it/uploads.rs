@@ -418,3 +418,30 @@ async fn brief_delete_own_or_with_project_edit(pool: PgPool) {
         ["studio.pdf"]
     );
 }
+
+/// Product call (d): a new EXR is shown through the ACES view, so `begin` records it; other
+/// formats have no view.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn begin_upload_sets_aces_for_exr(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let view = async |file: FileId| -> Option<String> {
+        sqlx::query_scalar("select exr_view from app.files where id = $1")
+            .bind(file.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap()
+    };
+    let exr = begun(
+        &w,
+        lead,
+        &upload(FilePurpose::Review, "Beauty.0101.EXR", 10),
+    )
+    .await;
+    assert_eq!(view(exr.file_id).await.as_deref(), Some("aces_sdr"));
+    let png = begun(&w, lead, &upload(FilePurpose::Review, "still.png", 10)).await;
+    assert_eq!(view(png.file_id).await, None);
+    // A brief EXR too: its thumbnail uses the same view.
+    let brief = begun(&w, lead, &upload(FilePurpose::Brief, "ref.exr", 10)).await;
+    assert_eq!(view(brief.file_id).await.as_deref(), Some("aces_sdr"));
+}
