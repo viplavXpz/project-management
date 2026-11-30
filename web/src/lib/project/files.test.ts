@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, flagSentences } from '$lib/admin/errors';
 import {
 	downloadPath,
 	finalStatusText,
@@ -23,6 +24,19 @@ describe('finalStatusText', () => {
 	});
 	it('gives a reason for a failure', () => {
 		expect(finalStatusText('failed', 'tool_failed')).toMatch(/^Failed/);
+	});
+	it('uses the same failure sentences as the versions page (P-12)', () => {
+		expect(finalStatusText('failed', 'psd_no_composite')).toBe(`Failed: ${FILE_FAILURE_TEXT.psd_no_composite}`);
+		expect(finalStatusText('failed', 'never_heard_of')).toBe(`Failed: ${FILE_FAILED_FALLBACK}`);
+	});
+});
+
+describe('flag sentences (P-12)', () => {
+	it('words every known flag and never shows a raw code', () => {
+		const out = flagSentences(['vfr_source', 'approximate_colour', 'thumbnail_failed', 'reprocess_failed', 'odd_new_flag']);
+		expect(out).toHaveLength(5);
+		for (const s of out) expect(s).not.toMatch(/_/);
+		expect(flagSentences(['x_one', 'x_two'])).toHaveLength(1);
 	});
 });
 
