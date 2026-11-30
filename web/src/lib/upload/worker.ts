@@ -3,7 +3,7 @@
  *
  * - **Parts:** four PUTs in flight, straight to the bucket through presigned URLs that the API
  *   signs in batches of at most 50. A failed part is retried six times (1, 2, 4, 8, 16, 32 s); a
- *   part URL that has expired answers 400 or 403 (Garage and B2 differ), which re-signs the
+ *   part URL that has expired answers 400, 401 or 403 (Garage 400, B2 401, AWS 403), which re-signs the
  *   batch without spending a retry. While the browser is offline nothing is spent: the engine
  *   waits for the connection to come back. Each PUT is aborted after 5 minutes.
  * - **SHA-256:** a separate, sequential pass with `hash-wasm` (D6). Its state is posted every
@@ -329,7 +329,7 @@ export class UploadEngine {
 				return;
 			}
 			this.check(signal);
-			if ((status === 400 || status === 403) && resigns < MAX_RESIGNS_PER_PART) {
+			if ((status === 400 || status === 401 || status === 403) && resigns < MAX_RESIGNS_PER_PART) {
 				resigns += 1;
 				this.forgetBatch(n);
 				continue;
