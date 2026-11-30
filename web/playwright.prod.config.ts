@@ -60,7 +60,9 @@ export default defineConfig({
 				API_BASE_URL: API,
 				STORAGE_ORIGINS: STORAGE_ORIGIN,
 				// The local Garage is plain http; production refuses http storage without this.
-				CSP_ALLOW_HTTP_STORAGE: '1'
+				CSP_ALLOW_HTTP_STORAGE: '1',
+				// The UI kit showcase (/dev/ui-kit) is reachable, so the floating widgets run under the CSP.
+				PUBLIC_TEST_HARNESS: '1'
 			}
 		}
 	]
