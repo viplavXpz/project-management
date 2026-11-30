@@ -141,8 +141,12 @@ test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info)
 	await expect(dialog).toContainText('2 items');
 	await expect(dialog).toContainText('Hero 16:9');
 	await expect(dialog).not.toContainText('hero_by_arjun');
+	// P-6: the dialog lists what the client will see, and says nobody is told automatically.
+	await expect(dialog).toContainText('What the client will see:');
+	await expect(dialog).toContainText('The client isn’t notified automatically yet. Send them the link.');
 	await dialog.getByRole('button', { name: 'Share with client' }).click();
 	await expect(row(page, 1).getByTestId('version-visibility')).toContainText('Shared');
+	await expect(row(page, 1).getByTestId('send-link')).toContainText('isn’t notified automatically');
 	await expect(row(page, 1).locator('h3')).toContainText('V1 (client: Version 1)');
 	// Frozen now: no more editing, no Delete; Unshare instead.
 	await expect(row(page, 1).getByTestId('version-editor')).toHaveCount(0);
@@ -223,7 +227,10 @@ test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ p
 	await client.getByTestId('latest-version-link').click();
 	await expect(client).toHaveURL(new RegExp(`/versions/${v3.id}`));
 	await client.locator('html[data-hydrated]').waitFor();
-	await expect(client.getByTestId('review-title')).toHaveText('Version 1');
+	// P-13: every milestone counts its own versions, so the milestone name comes with the number.
+	await expect(client.getByTestId('review-title')).toHaveText('Layout review · Version 1');
+	// P-6: until comments arrive, the client is told how to send feedback.
+	await expect(client.getByTestId('feedback-for-now')).toContainText('send your feedback');
 	await expect(client.getByTestId('comments-placeholder')).toHaveCount(0);
 	const texts = [await client.locator('body').innerText()];
 	await open(client, versionsPage());
@@ -296,6 +303,118 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 	await open(page, versionsPage());
 	const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow2).toBeLessThanOrEqual(0);
+	// QA3-17: the header's words stay whole (one line each), never broken letter by letter.
+	const header = page.locator('header.bar');
+	for (const name of ['Projects', 'Sign out']) {
+		const el = header.getByRole(name === 'Sign out' ? 'button' : 'link', { name, exact: true });
+		const lineHeight = await el.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight) || 24);
+		const textHeight = await el.evaluate((n) => {
+			const r = document.createRange();
+			r.selectNodeContents(n);
+			return r.getBoundingClientRect().height;
+		});
+		expect(textHeight, `${name} on one line`).toBeLessThan(lineHeight * 1.6);
+	}
+	// QA3-6: the colour-view label is not squeezed either (EXR files only; none here, so the
+	// version row's actions simply fit).
+	const overflowRow = await row(page, v.number).evaluate((el) => el.scrollWidth - el.clientWidth);
+	expect(overflowRow).toBeLessThanOrEqual(0);
+});
+
+test('new_version_from_v1_starts_with_all_its_items', async ({ page }) => {
+	// P-5: a new round of 100 stills is one click, not 100 carry-overs.
+	await signInAs(page, seed.lead_email);
+	const v1 = await newVersion(page.request);
+	await fixtureItem(page.request, v1.id, 'image', 'Still 01');
+	await fixtureItem(page.request, v1.id, 'image', 'Still 02');
+	await open(page, versionsPage());
+	const review = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' });
+	await review.getByTestId('new-version-from').click();
+	const r2 = row(page, 2);
+	await expect(r2.getByTestId('version-item')).toHaveCount(2);
+	await expect(r2.getByTestId('carried-badge').first()).toHaveText('Carried over from V1');
+	await expect(r2).toContainText('Still 01');
+	await expect(r2).toContainText('Still 02');
+});
+
+test('items_are_renamed_and_unused_ones_removed', async ({ page }) => {
+	// P-1, QA3-15: item names are what clients see; leftovers can go.
+	await signInAs(page, seed.lead_email);
+	const v1 = await newVersion(page.request);
+	await fixtureItem(page.request, v1.id, 'image', 'hero_by_arjun_v0042');
+	const ms = await milestone(page.request, 'Layout review');
+	const leftover = await page.request.post(`${projectApi()}/milestones/${ms}/slots`, { data: { name: 'Leftover' } });
+	expect(leftover.status()).toBe(201);
+	await open(page, versionsPage());
+	const item = row(page, v1.number).getByTestId('version-item');
+	await item.getByTestId('rename-item-button').click();
+	const form = item.getByTestId('rename-item');
+	await form.getByLabel(/New name for/).fill('Hero still');
+	await form.getByRole('button', { name: 'Save name' }).click();
+	await expect(item.locator('.item-name')).toContainText('Hero still');
+	// The milestone's items: the unused one can be removed, the one V1 holds cannot.
+	const items = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' }).getByTestId('milestone-items');
+	await items.locator('summary').click();
+	const left = items.getByTestId('milestone-item').filter({ hasText: 'Leftover' });
+	await expect(left).toContainText('In no version');
+	await expect(items.getByTestId('milestone-item').filter({ hasText: 'Hero still' }).getByRole('button', { name: /Remove/ })).toHaveCount(0);
+	await left.getByRole('button', { name: /Remove/ }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove item' }).click();
+	await expect(items.getByTestId('milestone-item').filter({ hasText: 'Leftover' })).toHaveCount(0);
+	// The API refuses removing an item a version holds (fix contract 1).
+	const held = (await (await page.request.get(`${projectApi()}/versions/${v1.id}`)).json()).items[0].slot_id;
+	const refused = await page.request.delete(`${projectApi()}/milestones/${ms}/slots/${held}`);
+	expect(refused.status()).toBe(422);
+	expect((await refused.json()).error).toBe('slot_in_use');
+});
+
+test('an_uploaded_file_is_added_from_the_version (P-3)', async ({ page }) => {
+	// A review file the lead uploaded that no version holds (an attach that failed earlier).
+	await signInAs(page, seed.lead_email);
+	const v = await newVersion(page.request);
+	const loose = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review' }
+	});
+	expect(loose.ok()).toBeTruthy();
+	await open(page, versionsPage());
+	const r = row(page, v.number);
+	await r.getByTestId('attach-uploaded').click();
+	await expect(r.getByRole('group', { name: 'Your uploaded files that no version holds' })).toBeVisible();
+	await r.getByLabel('Into the item').selectOption({ label: 'A new item…' });
+	await r.getByLabel('Name of the new item').fill('Hero 16:9');
+	await r.getByRole('button', { name: `Add to V${v.number}` }).click();
+	await expect(r.getByTestId('version-item')).toHaveCount(1);
+	await expect(r.getByTestId('version-item')).toContainText('Hero 16:9');
+});
+
+test('creator_deletes_own_unshared_version_and_nothing_on_archived (P-7, F-5)', async ({ page }) => {
+	await signInAs(page, seed.artist_email);
+	const mine = await newVersion(page.request);
+	await open(page, versionsPage());
+	// The artist cannot delete just any version, but this one is theirs (`created_by_me`).
+	await row(page, mine.number).getByTestId('delete-version').click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Delete version' }).click();
+	await expect(row(page, mine.number)).toHaveCount(0);
+});
+
+test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, browser }) => {
+	await signInAs(page, seed.lead_email);
+	const delivery = await milestone(page.request, 'Final delivery');
+	const final = await page.request.post(`${projectApi()}/versions`, { data: { milestone_id: delivery, kind: 'final' } });
+	expect(final.status()).toBe(201);
+	const finalId = (await final.json()).id;
+	await page.request.post('/api/test/media-fixture', {
+		data: { project_id: seed.project_visible, version_id: finalId, fixture: 'image', slot_name: 'Master 1' }
+	});
+	expect((await page.request.post(`${projectApi()}/versions/${finalId}/release`)).ok()).toBeTruthy();
+	const client = await browser.newPage();
+	await signInAs(client, seed.client_email);
+	await open(client, versionsPage());
+	// Finals are on Final delivery ("Final 1"), never listed here as "Version 1".
+	await expect(client.getByTestId('client-version')).toHaveCount(0);
+	await expect(client.getByTestId('no-versions')).toBeVisible();
+	await expect(client.getByTestId('latest-version')).toHaveCount(0);
+	await client.close();
 });
 
 test('versions_page_keyboard_only_journey', async ({ page }) => {

@@ -232,6 +232,70 @@ test('offline_pauses_and_recovers', async ({ page, context }, info) => {
 	await expect(row(page)).toHaveAttribute('data-state', 'processing', { timeout: 120_000 });
 });
 
+test('offline_then_pause_then_online_then_resume_finishes (F-4)', async ({ page, context }, info) => {
+	let release!: () => void;
+	const released = new Promise<void>((r) => (release = r));
+	let partSent!: () => void;
+	const sending = new Promise<void>((r) => (partSent = r));
+	await page.route(`${STORAGE}/**`, async (route) => {
+		if (partOf(route.request()) !== null) {
+			partSent();
+			await released;
+		}
+		await route.continue().catch(() => {});
+	});
+	await openHarness(page);
+	await page.getByTestId('upload-input').setInputFiles(fileOnDisk(info, 'hero.mp4', 40 * MIB));
+	await sending;
+	await context.setOffline(true);
+	await expect(row(page)).toHaveAttribute('data-state', 'offline');
+	await page.getByRole('button', { name: 'Pause upload of hero.mp4' }).click();
+	await expect(row(page)).toHaveAttribute('data-state', 'paused');
+	// The connection comes back while paused: the engine must hear it, or Resume waits forever.
+	release();
+	await context.setOffline(false);
+	await page.getByRole('button', { name: 'Resume upload of hero.mp4' }).click();
+	await expect(row(page)).toHaveAttribute('data-state', 'processing', { timeout: 120_000 });
+});
+
+test('in_app_link_while_uploading_asks_before_leaving (F-2)', async ({ page }, info) => {
+	await page.route(`${STORAGE}/**`, async (route) => {
+		if (partOf(route.request()) === null) return route.continue();
+		await new Promise(() => {}); // never finishes
+	});
+	await openHarness(page);
+	await page.getByTestId('upload-input').setInputFiles(fileOnDisk(info, 'hero.mp4', 40 * MIB));
+	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
+	const here = page.url();
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Leave this page while files are uploading?');
+	await dialog.getByRole('button', { name: 'Stay and keep uploading' }).click();
+	expect(page.url()).toBe(here);
+	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
+	// Choosing to leave does leave.
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Leave page' }).click();
+	await expect(page).not.toHaveURL(here);
+});
+
+test('an_item_is_never_named_after_its_file (S-1, F-1)', async ({ page }, info) => {
+	await openHarness(page);
+	await page.getByTestId('upload-input').setInputFiles([
+		fileOnDisk(info, 'hero_by_arjun.mp4', 2 * MIB),
+		fileOnDisk(info, 'other/hero_by_arjun.mp4', 2 * MIB, 11)
+	]);
+	await expect(page.getByTestId('upload-row')).toHaveCount(2);
+	for (const r of await page.getByTestId('upload-row').all()) {
+		await expect(r).toHaveAttribute('data-state', /processing|ready/, { timeout: 120_000 });
+	}
+	// Two files with the same stem became two items, both neutrally named by the server.
+	const v = await (await page.request.get(`/api/projects/${seed.project_visible}/versions/${versionId}`)).json();
+	const names: string[] = v.items.map((i: { slot_name: string }) => i.slot_name);
+	expect(names).toHaveLength(2);
+	for (const n of names) expect(n).toMatch(/^Item \d+$/);
+});
+
 test('uploader_is_keyboard_operable', async ({ page }, info) => {
 	let release!: () => void;
 	const released = new Promise<void>((r) => (release = r));
