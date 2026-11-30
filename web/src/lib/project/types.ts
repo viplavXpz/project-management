@@ -33,11 +33,9 @@ export type HistoryEntryClient = S['HistoryEntryClient'];
 export type HistoryEntryStudio = S['HistoryEntryStudio'];
 export type HistoryEntry = HistoryEntryClient | HistoryEntryStudio;
 export type PlanConfirmedFacts = S['PlanConfirmedFacts'];
-/** `reason` is the request's reason (Plan 3B fix round: both audiences read it). */
-export type DateChangeFacts = S['DateChangeFacts'] & { reason?: string | null };
+export type DateChangeFacts = S['DateChangeFacts'];
 export type FinalsFacts = S['FinalsFacts'];
-/** A client person on the studio's list; `last_decider` is the API's flag (fix round, C-11). */
-export type ProjectPersonStudio = S['ProjectPersonStudio'] & { last_decider?: boolean };
+export type ProjectPersonStudio = S['ProjectPersonStudio'];
 /** A history line that is not a decided entry (for example a request the studio withdrew). */
 export interface HistoryTrace {
 	id: string;

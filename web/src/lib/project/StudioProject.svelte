@@ -4,7 +4,7 @@
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
-	import { addYears, formatDay, formatInstant, istToday } from '$lib/format';
+	import { addYears, formatDay, formatInstant } from '$lib/format';
 	import { NOTICE_TEXT, NOTICE_TEXT_PLAIN, errorText } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
@@ -135,8 +135,7 @@
 	};
 	/** Where a recorded decision can be dated from: the project was created at most a year later (P-1). */
 	const recordMin = $derived.by(() => {
-		const p = project as { created_on?: string | null; created_at?: string | null };
-		const created = p.created_on ?? (p.created_at ? istToday(new Date(p.created_at)) : null);
+		const created = project.created_on;
 		return created ? addYears(created, -1) : undefined;
 	});
 	/**
@@ -168,7 +167,7 @@
 				const result = await mutator.run(
 					() =>
 						sendJson(fetch, 'POST', `${api}/plan/record-confirmation`, {
-							dates: facing.map((m) => ({ milestone_id: m.id, due_date: due(m) })),
+							dates: facing.map((m) => ({ milestone_id: m.id, due_date: due(m), name: m.name })),
 							version,
 							agreed
 						}),
