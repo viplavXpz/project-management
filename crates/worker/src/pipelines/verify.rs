@@ -3,8 +3,9 @@
 //! format.
 //!
 //! - Content recognised as a **different** known format is `type_mismatch` (a renamed file).
-//! - Content recognised as **nothing** we know is `corrupt` (QA3-10: random bytes named
-//!   `.mov` are a damaged file, not a file of another type).
+//! - Text (an OBJ or CSV renamed) is `type_mismatch` as well.
+//! - Binary content recognised as **nothing** we know is `corrupt` (QA3-10: random bytes
+//!   named `.mov` are a damaged file, not a file of another type).
 //!
 //! Finals and brief documents are only hashed on the way and never written to scratch (W-1):
 //! nothing processes their bytes. Everything else lands in `ctx.dir.source()`.
@@ -57,6 +58,11 @@ pub fn check_type(declared: domain::media::SourceFormat, head: &[u8]) -> Result<
                 other.key()
             ),
         ),
+        // Text (an OBJ, a CSV, a log renamed): a file of another type.
+        None if looks_like_text(head) => PipelineError::Permanent(
+            "type_mismatch",
+            format!("declared {}, content is text", declared.key()),
+        ),
         None => PipelineError::Permanent(
             "corrupt",
             format!(
@@ -65,6 +71,21 @@ pub fn check_type(declared: domain::media::SourceFormat, head: &[u8]) -> Result<
             ),
         ),
     })
+}
+
+/// Printable UTF-8 (tabs and line breaks allowed); a cut-off last character is fine.
+fn looks_like_text(head: &[u8]) -> bool {
+    let text = match std::str::from_utf8(head) {
+        Ok(t) => t,
+        Err(e) if e.error_len().is_none() => {
+            std::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or_default()
+        }
+        Err(_) => return false,
+    };
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
 }
 
 fn fetch_error(e: FetchError) -> PipelineError {
@@ -94,6 +115,13 @@ mod tests {
                 .unwrap_err()
                 .code(),
             "type_mismatch"
+        );
+        assert_eq!(
+            check_type(SourceFormat::Glb, b"# cube\nv 0 0 0\nv 1 0 0\nf 1 2 3\n")
+                .unwrap_err()
+                .code(),
+            "type_mismatch",
+            "a text file renamed is another type"
         );
         assert!(check_type(SourceFormat::Mov, b"\0\0\0\x18ftypisom\0\0\0\0").is_ok());
         assert!(check_type(SourceFormat::Other, &random).is_ok());
