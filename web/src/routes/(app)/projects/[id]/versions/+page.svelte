@@ -5,6 +5,8 @@
 	import type { VersionClient, VersionStudio } from '$lib/media/types';
 	import VersionList from '$lib/project/VersionList.svelte';
 	import {
+		clientFullTitle,
+		clientReviewVersions,
 		clientTitle,
 		groupByMilestone,
 		isSettled,
@@ -38,9 +40,12 @@
 			? groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number)
 			: []
 	);
+	// Clients: review versions only. Released finals are on Final delivery ("Final 1"), never
+	// listed here as a "Version" (QA3-1; the API leaves them out too).
+	const clientVersions = $derived(data.side === 'client' ? clientReviewVersions(data.versions as VersionClient[]) : []);
 	const clientGroups = $derived(
 		data.side === 'client'
-			? groupByMilestone(data.milestones, data.versions as VersionClient[], (a, b) => b.client_number - a.client_number).filter(
+			? groupByMilestone(data.milestones, clientVersions, (a, b) => b.client_number - a.client_number).filter(
 					(g) => g.versions.length > 0
 				)
 			: []
@@ -49,12 +54,13 @@
 	// no milestones): still listed, under one heading of their own.
 	const clientUngrouped = $derived(
 		data.side === 'client'
-			? (data.versions as VersionClient[])
+			? clientVersions
 					.filter((v) => !data.milestones.some((m) => m.id === v.milestone_id))
 					.sort((a, b) => b.client_number - a.client_number)
 			: []
 	);
-	const latest = $derived(data.side === 'client' ? latestShared(data.versions as VersionClient[]) : null);
+	const latest = $derived(data.side === 'client' ? latestShared(clientVersions) : null);
+	const latestMilestone = $derived(latest ? (data.milestones.find((m) => m.id === latest.milestone_id)?.name ?? null) : null);
 
 	let settingsMessage = $state('');
 	const archived = $derived(data.side === 'studio' ? data.project.archived : false);
@@ -168,7 +174,7 @@
 			{#if latest}
 				<p>
 					<a class="btn" href="/projects/{data.id}/versions/{latest.id}" data-testid="latest-version">
-						Open the latest version ({clientTitle(latest)})
+						Open the latest version ({clientFullTitle(latest, latestMilestone)})
 					</a>
 				</p>
 			{/if}

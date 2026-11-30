@@ -6,22 +6,36 @@
 	numbering ("Version 1"), item names only, never file names or people.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
+	import { flagSentences } from '$lib/admin/errors';
 	import Filmstrip, { type FilmstripItem } from '$lib/media/Filmstrip.svelte';
 	import MediaStage from '$lib/media/MediaStage.svelte';
 	import { formatBytes, formatDuration } from '$lib/media/format';
-	import { ManifestError, loadManifest, type ManifestHandle } from '$lib/media/manifest';
+	import { ManifestError, fetchManifest, loadManifest, type ManifestHandle } from '$lib/media/manifest';
 	import type { ItemClient, ItemStudio, MediaManifest, VersionClient, VersionStudio } from '$lib/media/types';
 	import { KIND_LABEL } from '$lib/format';
-	import { clientTitle, fileStatus, shortDay, studioFullTitle, studioTitle, type MilestoneKind } from '$lib/project/versions';
+	import {
+		clientFullTitle,
+		clientReviewVersions,
+		clientTitle,
+		fileStatus,
+		shortDay,
+		studioFullTitle,
+		studioTitle,
+		type MilestoneKind
+	} from '$lib/project/versions';
 
 	let { data } = $props();
 
 	const studio = $derived(data.side === 'studio');
 	const items = $derived<(ItemStudio | ItemClient)[]>(data.version.items);
+	// Clients: "Storyboard · Version 1", since every milestone counts its own versions (P-13).
 	const title = $derived(
-		data.side === 'studio' ? studioFullTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)
+		data.side === 'studio'
+			? studioFullTitle(data.version as VersionStudio)
+			: clientFullTitle(data.version as VersionClient, data.milestone?.name)
 	);
 	const shortTitle = $derived(
 		data.side === 'studio' ? studioTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)
@@ -34,8 +48,7 @@
 					.slice()
 					.sort((a, b) => b.number - a.number)
 					.map((v) => ({ id: v.id, label: studioFullTitle(v), note: v.visibility === 'shared' ? 'Shared' : 'Internal' }))
-			: (data.siblings as VersionClient[])
-					.slice()
+			: clientReviewVersions(data.siblings as VersionClient[])
 					.sort((a, b) => b.client_number - a.client_number)
 					.map((v) => ({ id: v.id, label: clientTitle(v), note: v.shared_at ? `Shared ${shortDay(v.shared_at)}` : '' }))
 	);
@@ -61,12 +74,32 @@
 		current = id;
 		const url = new URL(page.url.href);
 		url.searchParams.set('item', id);
-		try {
-			replaceState(url, {});
-		} catch {
+		// A shallow, replacing navigation: the address changes, nothing reloads, scroll and focus
+		// stay (`replaceState` is deprecated in SvelteKit 3, QA3-16).
+		goto(url, { shallow: true, replace: true, state: {} }).catch(() => {
 			// Before the router is ready: the item just isn't in the address.
-		}
+		});
 	}
+
+	// Thumbnails for the whole filmstrip up front (QA3-8), not only once an item has been opened:
+	// one signed manifest per ready file, fetched in the browser.
+	$effect(() => {
+		const project = data.id;
+		const known = untrack(() => new Set(Object.keys(thumbs)));
+		for (const i of items) {
+			const id = i.file.id;
+			if (known.has(id)) continue;
+			if ('status' in i.file && i.file.status !== 'ready') continue;
+			thumbs[id] = null;
+			fetchManifest(fetch, project, id)
+				.then((m) => {
+					thumbs[id] = m.sources.find((s) => s.rendition === 'image_thumb')?.url ?? m.poster?.url ?? null;
+				})
+				.catch(() => {
+					// The kind icon stays.
+				});
+		}
+	});
 
 	// The shown file's signed manifest, refreshed before its URLs expire.
 	let manifest = $state<MediaManifest | null>(null);
@@ -192,6 +225,16 @@
 									{@const from = (data.siblings as VersionStudio[]).find((v) => v.id === studioItem.carried_from_version_id)}
 									<div><dt>Carried over</dt><dd>from {from ? studioTitle(from) : 'an earlier version'}</dd></div>
 								{/if}
+								{#if studioItem.file.flags.length > 0}
+									<div>
+										<dt>Notes</dt>
+										<dd>
+											{#each flagSentences(studioItem.file.flags) as sentence (sentence)}
+												<p class="flag">{sentence}</p>
+											{/each}
+										</dd>
+									</div>
+								{/if}
 							{/if}
 						</dl>
 					</section>
@@ -201,6 +244,15 @@
 					<section class="comments-soon" aria-labelledby="comments-title" data-testid="comments-placeholder">
 						<h2 id="comments-title">Comments</h2>
 						<p class="muted">Comments arrive soon: frame and point comments, and review rounds, come in the next update.</p>
+					</section>
+				{:else}
+					<!-- P-6: until comments arrive, say how feedback reaches the studio. -->
+					<section class="comments-soon" aria-labelledby="feedback-title" data-testid="feedback-for-now">
+						<h2 id="feedback-title">Feedback</h2>
+						<p class="muted">
+							Comments on the picture arrive soon. For now, send your feedback to your contact at the studio, by email or
+							message, naming the item and the time or frame.
+						</p>
 					</section>
 				{/if}
 			</aside>
@@ -312,6 +364,9 @@
 	}
 	dd {
 		margin: 0;
+	}
+	.flag {
+		margin: 0 0 var(--space-1);
 	}
 	.tone-ok {
 		color: var(--success);
