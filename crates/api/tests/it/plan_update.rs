@@ -382,11 +382,12 @@ async fn a_reopened_plan_stays_in_production_and_the_client_keeps_the_last_sent_
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&w, Method::DELETE, &ms_uri(&w, w.internal), &w.lena_s, None).await;
     assert_eq!(status, StatusCode::OK);
-    // Work goes on meanwhile: statuses are live.
+    // Work goes on meanwhile: statuses are live (on the Delivery milestone: a review
+    // milestone's status follows the review, Plan 4 D18).
     let (status, _) = call(
         &w,
         Method::PUT,
-        &format!("{}/status", ms_uri(&w, w.review)),
+        &format!("{}/status", ms_uri(&w, w.delivery)),
         &w.lena_s,
         Some(json!({ "status": "in_progress" })),
     )
@@ -415,8 +416,8 @@ async fn a_reopened_plan_stays_in_production_and_the_client_keeps_the_last_sent_
         client_milestones(&w).await,
         vec![
             row("Modelling", "not_started", None),
-            row("Layout review", "in_progress", Some("2026-12-10")),
-            row("Final delivery", "not_started", Some("2026-12-15")),
+            row("Layout review", "not_started", Some("2026-12-10")),
+            row("Final delivery", "in_progress", Some("2026-12-15")),
         ],
         "renames, deletes and new milestones stay hidden until sent"
     );

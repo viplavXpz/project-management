@@ -351,15 +351,29 @@ async fn a_studio_draft_removal_still_stays_hidden_from_the_client(pool: PgPool)
 async fn a_task_cannot_be_added_to_a_done_milestone(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
-    let p = plan(&w).await;
-    let tasks = format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review);
+    let _plan = plan(&w).await;
+    // Plan 4 D18: a review milestone follows its review, not its tasks; the rule is shown on an
+    // internal milestone.
+    let cleanup = h
+        .studio
+        .milestone(
+            w.p1,
+            7,
+            "Cleanup",
+            domain::planning::MilestoneKind::Internal,
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap(),
+        )
+        .await
+        .unwrap();
+    let tasks = format!("/api/projects/{}/milestones/{}/tasks", w.p1, cleanup);
     let (status, created) = call(
         h,
         Method::POST,
         &tasks,
         &w.asha_s,
         Some(
-            json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}),
+            json!({"name": "Blocking", "planned_start": "2026-12-21", "planned_end": "2026-12-22"}),
         ),
     )
     .await;
@@ -378,7 +392,7 @@ async fn a_task_cannot_be_added_to_a_done_milestone(pool: PgPool) {
             h,
             &format!(
                 "select count(*) from app.milestones where id = '{}' and status = 'done'",
-                p.review
+                cleanup
             )
         )
         .await,
@@ -391,7 +405,7 @@ async fn a_task_cannot_be_added_to_a_done_milestone(pool: PgPool) {
         &tasks,
         &w.asha_s,
         Some(
-            json!({"name": "Lighting", "planned_start": "2026-12-04", "planned_end": "2026-12-05"}),
+            json!({"name": "Lighting", "planned_start": "2026-12-23", "planned_end": "2026-12-24"}),
         ),
     )
     .await;
@@ -407,7 +421,7 @@ async fn a_task_cannot_be_added_to_a_done_milestone(pool: PgPool) {
             h,
             &format!(
                 "select count(*) from app.milestones where id = '{}' and status = 'done'",
-                p.review
+                cleanup
             )
         )
         .await,
