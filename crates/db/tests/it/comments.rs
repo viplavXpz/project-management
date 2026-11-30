@@ -705,12 +705,13 @@ async fn hold_back_keeps_colleague_draft(pool: PgPool) {
         }
     };
     assert_eq!(hold(w.riya, true).await, Outcome::Done(()));
-    let row: (
+    type Held = (
         String,
         Option<Uuid>,
         Option<DateTime<Utc>>,
         Option<DateTime<Utc>>,
-    ) = sqlx::query_as(
+    );
+    let row: Held = sqlx::query_as(
         "select status, held_back_by, held_back_at, deleted_at from app.comments where id = $1",
     )
     .bind(id.as_uuid())

@@ -146,8 +146,6 @@ async fn f4_unbuilt_state_is_422(pool: sqlx::PgPool) {
     let h = harness_with(pool, |c| c.migrator_database_url = url).await;
     // Every slice's state answers 422 until its slice builds it.
     for state in [
-        "drafts",
-        "logged",
         "sent",
         "addressed",
         "approved",

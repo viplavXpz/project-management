@@ -1531,6 +1531,308 @@
         ]
       }
     },
+    "/api/projects/{id}/comments/{cid}": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CommentStudio for studio users, CommentClient for clients"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "edit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/comments/{cid}/held-back": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "held_back",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HeldBackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/conflicts": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewConflict"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/conflicts/{fid}": {
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "Conflict flag id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/date-changes": {
       "get": {
         "tags": [
@@ -4026,6 +4328,125 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/comments": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "The cursor of the previous answer",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CommentsStudio for studio users, CommentsClient for clients"
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/items": {
       "put": {
         "tags": [
@@ -4214,6 +4635,195 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/logged-comments": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "create_logged",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewLoggedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/logged-comments/{cid}": {
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "remove_logged",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "edit_logged",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditCommentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
           },
           "400": {
             "description": ""
@@ -4993,6 +5603,166 @@
           }
         }
       },
+      "AnchorBody": {
+        "type": "object",
+        "description": "A mark as the browser sends it. There is no frame rate: the server copies it from the file.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The frame index (video only; required there).",
+            "minimum": 0
+          },
+          "h": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AnchorKind"
+          },
+          "pin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Pin",
+                "description": "A 3D surface pin (`kind = pin`)."
+              }
+            ]
+          },
+          "range": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "description": "An in–out range of frames, both inclusive, containing `frame` (video only)."
+          },
+          "w": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "x": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "y": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "AnchorKind": {
+        "type": "string",
+        "enum": [
+          "whole",
+          "point",
+          "rect",
+          "pin"
+        ]
+      },
+      "AnchorView": {
+        "type": "object",
+        "description": "A stored mark, with the file's frame rate on video.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "fps": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FpsView"
+              }
+            ]
+          },
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "h": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AnchorKind"
+          },
+          "pin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Pin"
+              }
+            ]
+          },
+          "range": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          "w": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "x": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "y": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
       "ApplyBody": {
         "type": "object",
         "properties": {
@@ -5391,6 +6161,19 @@
           "whatsapp"
         ]
       },
+      "ClientStatus": {
+        "type": "string",
+        "description": "What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·\nYou confirmed · Reopened · Not changing: {reason}.",
+        "enum": [
+          "draft",
+          "with_studio",
+          "being_changed",
+          "changed",
+          "confirmed",
+          "reopened",
+          "not_changing"
+        ]
+      },
       "CodeRequest": {
         "type": "object",
         "required": [
@@ -5403,6 +6186,447 @@
           },
           "identifier": {
             "type": "string"
+          }
+        }
+      },
+      "CommentAuthor": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ActorRef"
+          },
+          {
+            "type": "object",
+            "required": [
+              "side"
+            ],
+            "properties": {
+              "side": {
+                "$ref": "#/components/schemas/CommentSide",
+                "description": "`client` or `studio`."
+              }
+            }
+          }
+        ],
+        "description": "Who wrote a comment, as the studio reads it."
+      },
+      "CommentClient": {
+        "type": "object",
+        "description": "A comment as client users read it. No assignee, studio person, round sender, snapshot,\nstudio version number or `logged_by`: a logged comment's author is \"the studio\", and\n`logged` says how and when the client agreed it.",
+        "required": [
+          "id",
+          "status",
+          "milestone_id",
+          "version_id",
+          "version_client_number",
+          "item_id",
+          "slot_name",
+          "author_name",
+          "mine",
+          "body",
+          "anchor",
+          "pending_verdict",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "addressed_in_client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/AnchorView"
+          },
+          "author_name": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "held_back_by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A draft someone left out of the next send (D8)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "logged": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient"
+              }
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "not_changing_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "pending_verdict": {
+            "type": "boolean",
+            "description": "\"Looks good\" given as a draft verdict (D16), applied at the next send."
+          },
+          "reopens": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slot_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClientStatus"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version_client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommentCreated": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommentSide": {
+        "type": "string",
+        "description": "Whose comment it is: the client's feedback (drafts, sent and logged comments) or the\nstudio's internal note.",
+        "enum": [
+          "client",
+          "studio"
+        ]
+      },
+      "CommentStatus": {
+        "type": "string",
+        "description": "The stored status. Client comments: `pending` (a draft, client-only) → `open` →\n`in_progress` → `addressed` → `verified` | `reopened`, or `not_changing`; `logged` is\nclient feedback the studio wrote down and has not recorded yet (studio-only, D38).\nStudio comments: `open` → `resolved`.",
+        "enum": [
+          "pending",
+          "logged",
+          "open",
+          "in_progress",
+          "addressed",
+          "verified",
+          "reopened",
+          "not_changing",
+          "resolved"
+        ]
+      },
+      "CommentStudio": {
+        "type": "object",
+        "description": "A comment as studio users read it (never a client draft).",
+        "required": [
+          "id",
+          "side",
+          "status",
+          "milestone_id",
+          "version_id",
+          "version_number",
+          "item_id",
+          "slot_id",
+          "slot_name",
+          "file_id",
+          "author",
+          "body",
+          "anchor",
+          "has_snapshot",
+          "mine",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "addressed_in": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/AnchorView"
+          },
+          "assignee": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActorRef"
+              }
+            ]
+          },
+          "author": {
+            "$ref": "#/components/schemas/CommentAuthor"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "has_snapshot": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "logged_by": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Logged client feedback (D38): the studio person who wrote it down."
+              }
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether the caller wrote it (they may edit it while open)."
+          },
+          "not_changing_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`#n`, given at send (client comments only)."
+          },
+          "reopens": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "round_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side": {
+            "$ref": "#/components/schemas/CommentSide"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CommentStatus"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version_client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_number": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "CommentsClient": {
+        "type": "object",
+        "required": [
+          "comments",
+          "removed",
+          "cursor",
+          "full",
+          "composer",
+          "may_hold_back",
+          "conflicts"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentClient"
+            }
+          },
+          "composer": {
+            "$ref": "#/components/schemas/Composer"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConflictFlag"
+            }
+          },
+          "current_version": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CurrentVersion"
+              }
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Pass as `since` on the next poll."
+          },
+          "full": {
+            "type": "boolean",
+            "description": "`true` when `comments` is the whole list (no `since`), `false` for changes only."
+          },
+          "may_hold_back": {
+            "type": "boolean",
+            "description": "The caller may leave drafts out of the send (D8: they may send)."
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Drafts deleted since `since` (only with `since`)."
+          }
+        }
+      },
+      "CommentsStudio": {
+        "type": "object",
+        "required": [
+          "comments",
+          "cursor",
+          "full",
+          "composer",
+          "may_log",
+          "log",
+          "conflicts"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentStudio"
+            }
+          },
+          "composer": {
+            "$ref": "#/components/schemas/Composer"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConflictFlag"
+            }
+          },
+          "current_version": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CurrentVersion"
+              }
+            ]
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "full": {
+            "type": "boolean",
+            "description": "Always `true`: the studio list is whole on every poll."
+          },
+          "log": {
+            "$ref": "#/components/schemas/Composer",
+            "description": "Whether logging is possible on this version now (D10)."
+          },
+          "may_log": {
+            "type": "boolean",
+            "description": "The caller holds `client_decision.record` (the \"Log client feedback\" mode)."
           }
         }
       },
@@ -5434,6 +6658,25 @@
           }
         }
       },
+      "Composer": {
+        "type": "object",
+        "description": "Whether the caller may write here now, and why not.",
+        "required": [
+          "allowed"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`cannot_comment | project_archived | not_current_review | review_approved`."
+          }
+        }
+      },
       "ConfirmBody": {
         "type": "object",
         "required": [
@@ -5456,6 +6699,60 @@
             "type": "integer",
             "description": "How many milestones got an agreed date.",
             "minimum": 0
+          }
+        }
+      },
+      "ConflictCreated": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ConflictFlag": {
+        "type": "object",
+        "description": "An active conflict flag between two comments (stored ordered: `a < b`).",
+        "required": [
+          "id",
+          "a",
+          "b",
+          "side",
+          "mine",
+          "created_at"
+        ],
+        "properties": {
+          "a": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "b": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether the caller flagged it (they may clear it)."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side": {
+            "$ref": "#/components/schemas/CommentSide"
           }
         }
       },
@@ -5807,6 +7104,24 @@
           "id"
         ],
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CurrentVersion": {
+        "type": "object",
+        "description": "The milestone's current review version, when the one asked for is an older one.",
+        "required": [
+          "id",
+          "client_number"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -6240,6 +7555,27 @@
           }
         }
       },
+      "EditCommentBody": {
+        "type": "object",
+        "properties": {
+          "anchor": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AnchorBody"
+              }
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "EditResult": {
         "type": "object",
         "description": "The plan state after an edit.",
@@ -6654,6 +7990,17 @@
           "late"
         ]
       },
+      "HeldBackBody": {
+        "type": "object",
+        "required": [
+          "held"
+        ],
+        "properties": {
+          "held": {
+            "type": "boolean"
+          }
+        }
+      },
       "HistoryActorClient": {
         "oneOf": [
           {
@@ -7050,6 +8397,15 @@
             "type": "string"
           }
         }
+      },
+      "Lighting": {
+        "type": "string",
+        "description": "The 3D lighting presets, generated in code (D36).",
+        "enum": [
+          "studio",
+          "softbox",
+          "daylight"
+        ]
       },
       "MeResponse": {
         "type": "object",
@@ -7637,6 +8993,79 @@
           }
         }
       },
+      "NewCommentBody": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "body",
+          "anchor"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/AnchorBody"
+          },
+          "body": {
+            "type": "string",
+            "description": "1–4000 characters after trimming."
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "NewConflict": {
+        "type": "object",
+        "required": [
+          "a",
+          "b"
+        ],
+        "properties": {
+          "a": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "b": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 300 characters."
+          }
+        }
+      },
+      "NewLoggedBody": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "body",
+          "anchor"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/AnchorBody"
+          },
+          "body": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reopens": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An addressed comment of this milestone the client said still needs work (D16)."
+          }
+        }
+      },
       "NoteBody": {
         "type": "object",
         "required": [
@@ -7802,6 +9231,91 @@
           "user_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "Pin": {
+        "type": "object",
+        "description": "A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`.",
+        "required": [
+          "rendition_id",
+          "mesh_path",
+          "local_point",
+          "eye",
+          "target",
+          "fov",
+          "render_mode",
+          "lighting",
+          "exposure",
+          "approximate"
+        ],
+        "properties": {
+          "approximate": {
+            "type": "boolean",
+            "description": "Placed on `glb_mobile` when the precise geometry could not load (D12)."
+          },
+          "exposure": {
+            "type": "number",
+            "format": "double"
+          },
+          "eye": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "face_index": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`None` for an approximate (phone) pin.",
+            "minimum": 0
+          },
+          "fov": {
+            "type": "number",
+            "format": "double",
+            "description": "Vertical field of view, degrees (1–179)."
+          },
+          "lighting": {
+            "$ref": "#/components/schemas/Lighting"
+          },
+          "local_point": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "mesh_path": {
+            "type": "string",
+            "description": "Node names from the root joined with `/` (indices disambiguate duplicates)."
+          },
+          "normal": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "render_mode": {
+            "$ref": "#/components/schemas/RenderMode"
+          },
+          "rendition_id": {
+            "$ref": "#/components/schemas/RenditionId",
+            "description": "A `glb_web` rendition of the commented file (current or superseded), never `glb_mobile`."
+          },
+          "target": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
           }
         }
       },
@@ -8556,6 +10070,18 @@
             "type": "boolean"
           }
         }
+      },
+      "RenderMode": {
+        "type": "string",
+        "enum": [
+          "shaded",
+          "clay",
+          "wireframe"
+        ]
+      },
+      "RenditionId": {
+        "type": "string",
+        "format": "uuid"
       },
       "ReorderBody": {
         "type": "object",
