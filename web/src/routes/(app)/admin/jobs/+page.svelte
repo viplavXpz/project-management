@@ -18,6 +18,14 @@
 		return typeof p?.file_id === 'string' ? p.file_id : null;
 	}
 
+	/** What a job's status means, in words (QA3-5). */
+	function statusSentence(status: string): string {
+		if (status === 'dead') return 'Stopped: it failed on every attempt. It will not run again unless you replay it.';
+		if (status === 'failed') return 'Stopped for good: trying again would not fix it. Replay it once the cause is fixed.';
+		if (status === 'queued') return 'Waiting in the queue to run again.';
+		return status;
+	}
+
 	async function replay(job: JobView) {
 		messages[job.id] = '';
 		const ok = await confirmAction({
@@ -39,8 +47,9 @@
 
 <h1>Background jobs</h1>
 <p class="muted intro">
-	Media processing that failed. <strong>Dead</strong> jobs used up their attempts or failed for good;
-	<strong>failed</strong> jobs are waiting to be retried on their own. Replay sends a job back to the queue.
+	Media processing that stopped. Neither kind runs again on its own: <strong>failed</strong> jobs hit a problem that
+	trying again would not fix (for example a damaged file), and <strong>dead</strong> jobs failed on every one of their
+	attempts. Replay sends a job back to the queue once the cause is fixed.
 </p>
 
 {#if data.jobs.length === 0}
@@ -55,6 +64,7 @@
 					{jobKindLabel(job.kind)}
 					<span class="badge" class:dead={job.status === 'dead'}>{job.status === 'dead' ? 'Dead' : 'Failed'}</span>
 				</h2>
+				<p class="state" data-testid="job-state">{statusSentence(job.status)}</p>
 				<dl class="facts">
 					{#if file}
 						<div><dt>File</dt><dd><code>{file}</code></dd></div>
@@ -62,7 +72,9 @@
 					<div><dt>Attempts</dt><dd>{job.attempts} of {job.max_attempts}</dd></div>
 					<div><dt>Error code</dt><dd>{err.code ?? 'None recorded'}</dd></div>
 					<div><dt>Last changed</dt><dd>{formatInstant(job.updated_at)}</dd></div>
-					{#if job.status === 'failed'}
+					<!-- QA3-5: a next try only exists while a job waits in the queue; failed and dead jobs
+					     never run again on their own. -->
+					{#if job.status === 'queued' && Date.parse(job.run_after) > Date.parse(job.updated_at)}
 						<div><dt>Next try</dt><dd>{formatInstant(job.run_after)}</dd></div>
 					{/if}
 				</dl>
@@ -114,6 +126,9 @@
 	.badge.dead {
 		border-color: var(--danger);
 		color: var(--danger);
+	}
+	.state {
+		margin: 0 0 var(--space-3);
 	}
 	.facts {
 		display: grid;

@@ -1,9 +1,13 @@
 <!--
 	Adding items to a version that was never shown to the client: upload a file into an item
 	(one the milestone already has, or a new one with a name of its own: clients see item names,
-	never file names), or carry an item's file over from an earlier version without uploading it
-	again. Each change touches one item only (`PUT …/items/{slot}`), so two people adding files
-	at once never overwrite each other.
+	never file names), upload several files at once as numbered items ("Still 01", "Still 02", …,
+	P-5), add a file that was uploaded but never added ("Add an uploaded file", P-3), or carry an
+	item's file over from an earlier version. Each change touches one item only
+	(`PUT …/items/{slot}`), so two people adding files at once never overwrite each other.
+
+	Every item chosen gets its own uploader, which stays while it is busy: choosing another item
+	never cuts off a running upload (F-3).
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
@@ -11,8 +15,10 @@
 	import type { FilePurpose, SlotView, VersionStudio } from '$lib/media/types';
 	import Uploader from '$lib/upload/Uploader.svelte';
 	import type { SlotTarget } from '$lib/upload/client.svelte';
+	import { itemNameProblem, MAX_ITEM_NAME } from '$lib/upload/plan';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import AttachUploaded from './AttachUploaded.svelte';
 	import { carryCandidates, studioTitle, type CarryCandidate } from './versions';
 
 	let {
@@ -40,47 +46,75 @@
 	const carry = $derived(carryCandidates(version, siblings));
 
 	const NEW = '__new__';
+	const MANY = '__many__';
 	let choice = $state<string>('');
 	let newName = $state('');
+	let base = $state('Still');
 	let nameError = $state('');
-	let target = $state<{ slot: SlotTarget; name: string; key: string } | null>(null);
+	interface Target {
+		key: string;
+		slot: SlotTarget | null;
+		name: string;
+		many: boolean;
+	}
+	let targets = $state<Target[]>([]);
+	let busy = $state<Record<string, boolean>>({});
 	let carryMessage = $state('');
-	let uploaderBox: HTMLElement | undefined = $state();
+	let uploaders: Record<string, HTMLElement | undefined> = $state({});
 
 	$effect(() => {
 		// Default to the first free item, or a new one when the milestone has none to fill.
-		if (!choice || (choice !== NEW && !free.some((s) => s.id === choice))) choice = free[0]?.id ?? NEW;
+		if (!choice || (choice !== NEW && choice !== MANY && !free.some((s) => s.id === choice))) choice = free[0]?.id ?? NEW;
 	});
 
 	async function start(e: SubmitEvent) {
 		e.preventDefault();
 		nameError = '';
-		if (choice === NEW) {
+		let target: Target;
+		if (choice === MANY) {
+			const b = base.trim();
+			nameError = itemNameProblem(b, false) ?? '';
+			if (nameError) return;
+			target = { key: 'many', slot: null, name: b, many: true };
+		} else if (choice === NEW) {
 			const name = newName.trim();
-			if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) {
-				nameError = 'Enter an item name of up to 80 characters, on one line (for example “Hero 16:9”).';
-				return;
-			}
+			nameError = itemNameProblem(name, false) ?? '';
+			if (nameError) return;
 			const existing = slots.find((s) => s.name.toLowerCase() === name.toLowerCase());
 			if (existing && have.has(existing.id)) {
 				nameError = `This version already has an item called ${existing.name}. Use Replace on it instead.`;
 				return;
 			}
 			target = existing
-				? { slot: { id: existing.id }, name: existing.name, key: existing.id }
-				: { slot: { name }, name, key: `new:${name}` };
+				? { key: existing.id, slot: { id: existing.id }, name: existing.name, many: false }
+				: { key: `new:${name.toLowerCase()}`, slot: { name }, name, many: false };
 		} else {
 			const slot = slots.find((s) => s.id === choice);
 			if (!slot) return;
-			target = { slot: { id: slot.id }, name: slot.name, key: slot.id };
+			target = { key: slot.id, slot: { id: slot.id }, name: slot.name, many: false };
+		}
+		const at = targets.findIndex((t) => t.key === target.key);
+		if (at >= 0) {
+			// Already open: a running uploader is never replaced (F-3); the batch name may change.
+			if (!busy[target.key]) targets[at] = target;
+		} else {
+			targets.push(target);
 		}
 		await tick();
 		// Straight to the file chooser of the item just picked.
-		uploaderBox?.querySelector<HTMLElement>('button')?.focus();
+		uploaders[target.key]?.querySelector<HTMLElement>('.drop button, [data-testid="name-items"] input')?.focus();
 	}
 
-	function done() {
-		newName = '';
+	async function closeTarget(t: Target) {
+		if (busy[t.key]) return;
+		targets = targets.filter((x) => x.key !== t.key);
+		delete busy[t.key];
+		await tick();
+		document.getElementById(`${uid}-choose`)?.focus();
+	}
+
+	function done(t: Target) {
+		if (!t.many && t.slot && 'name' in t.slot) newName = '';
 	}
 
 	async function carryOver(c: CarryCandidate) {
@@ -123,6 +157,7 @@
 					<option value={s.id}>{s.name}</option>
 				{/each}
 				<option value={NEW}>A new item…</option>
+				<option value={MANY}>Several new items, one per file…</option>
 			</select>
 		</div>
 		{#if choice === NEW}
@@ -132,7 +167,7 @@
 					id="{uid}-name"
 					class="field"
 					type="text"
-					maxlength="80"
+					maxlength={MAX_ITEM_NAME + 1}
 					autocomplete="off"
 					bind:value={newName}
 					aria-invalid={nameError ? 'true' : undefined}
@@ -142,25 +177,58 @@
 				<p class="hint" id="{uid}-name-hint">The client sees this name, never the file’s name.</p>
 				<FormMessage message={nameError} id="{uid}-name-error" />
 			</div>
+		{:else if choice === MANY}
+			<div class="field-row">
+				<label for="{uid}-base">Name them</label>
+				<input
+					id="{uid}-base"
+					class="field"
+					type="text"
+					maxlength={MAX_ITEM_NAME + 1}
+					autocomplete="off"
+					bind:value={base}
+					aria-invalid={nameError ? 'true' : undefined}
+					aria-describedby="{uid}-base-hint{nameError ? ` ${uid}-base-error` : ''}"
+					data-testid="many-items-base"
+				/>
+				<p class="hint" id="{uid}-base-hint">
+					Each file becomes its own item, numbered after this name (“{base.trim() || 'Still'} 01”, “{base.trim() || 'Still'} 02”, …).
+					You can change each name once the files are chosen. The client sees these names, never the files’ names.
+				</p>
+				<FormMessage message={nameError} id="{uid}-base-error" />
+			</div>
 		{/if}
-		<button type="submit" class="btn secondary" data-testid="choose-item">Upload into this item</button>
+		<button type="submit" class="btn secondary" id="{uid}-choose" data-testid="choose-item">
+			{choice === MANY ? 'Upload several files' : 'Upload into this item'}
+		</button>
 	</form>
 
-	{#if target}
-		<div class="upload" bind:this={uploaderBox}>
-			{#key target.key}
-				<Uploader
-					project={projectId}
-					{purpose}
-					versionId={version.id}
-					slot={target.slot}
-					level={4}
-					title={`Upload into ${target.name}`}
-					onuploaded={done}
-				/>
-			{/key}
+	{#each targets as t (t.key)}
+		<div class="upload" bind:this={uploaders[t.key]} data-testid="item-uploader">
+			<Uploader
+				project={projectId}
+				{purpose}
+				versionId={version.id}
+				slot={t.slot}
+				level={4}
+				title={t.many ? `Upload several items into ${studioTitle(version)}` : `Upload into ${t.name}`}
+				names={t.many
+					? { base: t.name, taken: slots.map((s) => s.name), inVersion: version.items.map((i) => i.slot_name) }
+					: null}
+				bind:busy={busy[t.key]}
+				onuploaded={() => done(t)}
+			/>
+			{#if busy[t.key]}
+				<p class="hint">This stays open until its uploads are done. Cancel an upload to stop it.</p>
+			{:else}
+				<button type="button" class="link-button" onclick={() => closeTarget(t)}>
+					Close<span class="sr-only">{' '}the uploader for {t.name}</span>
+				</button>
+			{/if}
 		</div>
-	{/if}
+	{/each}
+
+	<AttachUploaded {projectId} {version} {slots} {purpose} />
 </section>
 
 <style>
@@ -198,6 +266,13 @@
 		gap: var(--space-1);
 	}
 	.add .btn {
+		justify-self: start;
+	}
+	.upload {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.upload .link-button {
 		justify-self: start;
 	}
 	@media (max-width: 480px) {

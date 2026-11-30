@@ -7,17 +7,16 @@
 	refreshed on every whole minute. It lives inside the stage, so it stays in fullscreen.
 -->
 <script lang="ts">
-	import { msUntilNextMinute, watermarkLines, watermarkOffset, WATERMARK_MOVE_MS } from './player';
+	import { msUntilNextMinute, watermarkGrid, watermarkLines, watermarkOffset, WATERMARK_MOVE_MS } from './player';
 	import type { WatermarkView } from './types';
 
 	let { watermark }: { watermark: WatermarkView } = $props();
 
-	// Enough tiles to cover the rotated layer (220 % of the stage) at 272 × 136 px each.
+	// Tiles sized to the stage and enough of them to cover it rotated (QA3-4), at any size up to
+	// a 4K fullscreen (F-11): see `watermarkGrid`.
 	let width = $state(0);
 	let height = $state(0);
-	const tiles = $derived(
-		Math.min(800, Math.max(12, Math.ceil((width * 2.2) / 272) * Math.ceil((height * 2.2) / 136)))
-	);
+	const grid = $derived(watermarkGrid(width, height));
 	let now = $state(new Date());
 	let tick = $state(0);
 
@@ -49,8 +48,21 @@
 		bind:clientWidth={width}
 		bind:clientHeight={height}
 	>
-		<div class="tiles" style:--ox={offset.x} style:--oy={offset.y}>
-			{#each { length: tiles } as _, i (i)}
+		<div
+			class="tiles"
+			data-tiles={grid.count}
+			style:--ox={offset.x}
+			style:--oy={offset.y}
+			style:--tile-w="{grid.tileW}px"
+			style:--tile-h="{grid.tileH}px"
+			style:--cols={grid.cols}
+			style:left="{grid.left}px"
+			style:top="{grid.top}px"
+			style:width="{grid.layerW}px"
+			style:height="{grid.layerH}px"
+			style:font-size="{grid.fontPx}px"
+		>
+			{#each { length: grid.count } as _, i (i)}
 				<div class="tile">
 					{#each lines as line, j (j)}
 						<span>{line}</span>
@@ -71,15 +83,10 @@
 		z-index: 3;
 	}
 	.tiles {
-		--tile-w: 17rem;
-		--tile-h: 8.5rem;
 		position: absolute;
-		left: -60%;
-		top: -60%;
-		width: 220%;
-		height: 220%;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, var(--tile-w));		grid-auto-rows: var(--tile-h);
+		grid-template-columns: repeat(var(--cols), var(--tile-w));
+		grid-auto-rows: var(--tile-h);
 		align-content: start;
 		opacity: 0.15;
 		transform: translate(calc(var(--ox) * var(--tile-w) / 100), calc(var(--oy) * var(--tile-h) / 100))
@@ -97,7 +104,6 @@
 		justify-content: center;
 		padding: 0 var(--space-3);
 		color: #fff;
-		font-size: 0.8rem;
 		line-height: 1.3;
 		font-weight: 600;
 		text-shadow: 0 0 2px #000;

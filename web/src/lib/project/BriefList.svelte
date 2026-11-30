@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { api, sendJson } from '$lib/api/client';
+	import { flagSentences } from '$lib/admin/errors';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import MediaStage from '$lib/media/MediaStage.svelte';
@@ -48,6 +49,9 @@
 		status: string | null;
 		canDelete: boolean;
 		canEditNote: boolean;
+		/** A web preview exists: only brief images get one (a thumbnail, P-9). */
+		canPreview: boolean;
+		flags: string[];
 	}
 
 	const rows = $derived<Row[]>(
@@ -64,7 +68,11 @@
 				at: f.uploaded_at,
 				ready: studio ? studio.status === 'ready' : (f as BriefFileClient).ready,
 				status: studio ? finalStatusText(studio.status, studio.failure_code) : null,
-				canDelete: f.can_delete && !readOnly,
+				canDelete: f.can_delete && !readOnly && !archived,
+				canPreview:
+					f.media_kind === 'image' &&
+					(studio ? studio.status === 'ready' && !studio.flags.includes('thumbnail_failed') : (f as BriefFileClient).ready),
+				flags: studio?.flags ?? [],
 				// Clients' notes are fixed at upload (`brief_note_locked`); the studio edits its own
 				// or, with project.edit, anyone's.
 				canEditNote: side === 'studio' && !archived && !readOnly && (f.mine || canEditAnyNote)
@@ -199,15 +207,16 @@
 					<p class="facts muted">
 						<span>{kindLabel(row.kind)}</span> ·
 						<span>{formatBytes(row.size)}</span> ·
-						<span>
-							{row.who}{#if row.fromClient}
-								<span class="client-tag"> (client)</span>{/if}
-						</span> ·
+						<!-- QA3-9: the space before "(client)" is an expression, so Svelte keeps it. -->
+						<span>{row.who}{#if row.fromClient}<span class="client-tag">{' (client)'}</span>{/if}</span> ·
 						<span>{formatInstant(row.at)}</span>
 					</p>
 					{#if row.status && !row.ready}
 						<p class="status">{row.status}</p>
 					{/if}
+					{#each flagSentences(row.flags) as sentence (sentence)}
+						<p class="status muted">{sentence}</p>
+					{/each}
 					{#if editing === row.id}
 						<form
 							class="note-form"
@@ -238,7 +247,7 @@
 								Download <span class="sr-only">{row.name}</span>
 							</button>
 						{/if}
-						{#if row.ready && row.kind !== 'document'}
+						{#if row.canPreview}
 							<button
 								class="btn secondary small"
 								type="button"

@@ -249,6 +249,37 @@ describe('the part engine', () => {
 		expect(h.events.filter((e) => e.type === 'online')).toHaveLength(1);
 	});
 
+	it('offline, then paused, then online, then resumed: finishes, and a later loss shows again (F-4)', async () => {
+		let lose: () => void = () => {};
+		const h = harness({
+			put: async (n) => {
+				// Part 3 is sent after the resume: the connection drops once more while it is in flight.
+				if (n === 3) lose();
+				return 200;
+			}
+		});
+		const engine = new UploadEngine(h.deps);
+		const finished = engine.run(job(bytes(16 * 4), 16));
+		// The connection drops: the page tells the engine, then the person pauses.
+		h.setOnline(false);
+		engine.setOnline(false);
+		engine.pause();
+		await new Promise((r) => setTimeout(r, 10));
+		// It comes back while paused: the page now tells paused rows too.
+		h.setOnline(true);
+		engine.setOnline(true);
+		lose = () => {
+			lose = () => {};
+			engine.setOnline(false);
+			queueMicrotask(() => engine.setOnline(true));
+		};
+		engine.resume();
+		expect(await finished).toBe('done');
+		const types = h.events.map((e) => e.type);
+		// Offline was shown twice: before the pause and again for the second loss.
+		expect(types.filter((t) => t === 'offline')).toHaveLength(2);
+	});
+
 	it('still uploads when hashing is unavailable (server-side check only)', async () => {
 		const h = harness({ hasher: false });
 		expect(await new UploadEngine(h.deps).run(job(bytes(20), 16))).toBe('done');

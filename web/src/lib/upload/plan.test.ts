@@ -19,8 +19,11 @@ import {
 	precheck,
 	progressText,
 	remainingParts,
+	checkItemNames,
+	hearsConnection,
+	itemNameProblem,
 	sentBytes,
-	slotNameFor,
+	sequenceNames,
 	transition,
 	type Fingerprint,
 	type UploadEvent,
@@ -213,10 +216,43 @@ describe('checks before anything is sent', () => {
 		expect([...BRIEF_EXTENSIONS].sort()).toEqual(['pdf', ...domain].sort());
 	});
 
-	it('names a slot after the file', () => {
-		expect(slotNameFor('Hero 16x9.mov')).toBe('Hero 16x9');
-		expect(slotNameFor('.hidden')).toBe('.hidden');
-		expect(slotNameFor('a'.repeat(100) + '.mp4')).toHaveLength(80);
+});
+
+describe('item names (P-1, P-5): never from the file name', () => {
+	it('numbers a sequence after the names the milestone already has', () => {
+		expect(sequenceNames('Still', 3, [])).toEqual(['Still 01', 'Still 02', 'Still 03']);
+		expect(sequenceNames('Still', 2, ['still 07', 'Still 03', 'Hero'])).toEqual(['Still 08', 'Still 09']);
+		expect(sequenceNames('Still', 100, [])[99]).toBe('Still 100');
+		expect(sequenceNames('Still', 100, [])[0]).toBe('Still 001');
+		expect(sequenceNames('  Shot  A ', 1, ['Shot A 4'])).toEqual(['Shot A 05']);
+		// A base with regex characters is matched literally.
+		expect(sequenceNames('A+B', 1, ['A+B 02', 'AAB 09'])).toEqual(['A+B 03']);
+		expect(sequenceNames('', 3, [])).toEqual([]);
+	});
+
+	it('refuses long, multi-line, duplicate and already-held names, and allows empty when optional', () => {
+		expect(itemNameProblem('', true)).toBeNull();
+		expect(itemNameProblem('  ', false)).toMatch(/Enter a name/);
+		expect(itemNameProblem('a'.repeat(81), true)).toMatch(/80 characters/);
+		expect(itemNameProblem('a'.repeat(80), true)).toBeNull();
+		expect(itemNameProblem('two\nlines', true)).toMatch(/one line/);
+		expect(checkItemNames(['Still 01', 'still 01 ', '', 'Hero'], ['HERO'], true)).toEqual([
+			null,
+			expect.stringMatching(/Two files/),
+			null,
+			expect.stringMatching(/already has an item/)
+		]);
+		expect(checkItemNames(['', ''], [], true)).toEqual([null, null]);
+		expect(checkItemNames([''], [], false)).toEqual([expect.stringMatching(/Enter a name/)]);
+	});
+
+	it('tells paused rows about the connection too (F-4)', () => {
+		expect(hearsConnection('paused')).toBe(true);
+		expect(hearsConnection('uploading')).toBe(true);
+		expect(hearsConnection('offline')).toBe(true);
+		expect(hearsConnection('hashing')).toBe(true);
+		expect(hearsConnection('ready')).toBe(false);
+		expect(hearsConnection('queued')).toBe(false);
 	});
 });
 

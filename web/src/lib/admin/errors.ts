@@ -222,3 +222,45 @@ export const COMPANY_MESSAGES: Record<string, string> = {
 export const ROLE_MESSAGES: Record<string, string> = {
 	invalid_name: 'Enter a role name of up to 80 characters.'
 };
+
+// ---------------------------------------------------------------------------------------------
+// Plan 3 gate fixes, web side (P-12, QA3-12): more failure codes in plain words, and the flags a
+// prepared file can carry, as sentences (never a raw code). The API codes the backend adds in
+// this round (`slot_in_use`, `file_processing`, `file_not_attachable`) get their sentences in the
+// backend's own block.
+// ---------------------------------------------------------------------------------------------
+
+Object.assign(FILE_FAILURE_TEXT, {
+	// QA3-12: a random or damaged file named .mov lands here too, not only a renamed one.
+	type_mismatch:
+		'This file can’t be read as the kind of file its name says: it may be damaged, or renamed from another type. Check the file and upload it again.',
+	file_missing: 'The uploaded file is missing from storage. Please upload it again.',
+	upload_failed: 'The upload did not finish. Please upload the file again.',
+	too_large_for_scratch:
+		'This file is too large for the server to prepare. Make it smaller (shorter, or a lower resolution) and upload it again.',
+	tool_failed: 'Preparing this file failed. Re-process it, or ask an Admin to check it.'
+} satisfies Record<string, string>);
+
+/** What each flag on a prepared file means (studio only; shown under the file). */
+export const FILE_FLAG_TEXT: Record<string, string> = {
+	vfr_source:
+		'The source has a variable frame rate. The preview plays at a constant rate, so frame numbers may differ slightly from the source.',
+	approximate_colour: 'The source’s colour information was incomplete, so the preview’s colours are approximate.',
+	thumbnail_failed: 'No thumbnail could be made for this file. The file itself is fine.',
+	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.'
+};
+
+/** The sentences for a file's flags (an unknown flag gets a general sentence, never its code). */
+export function flagSentences(flags: readonly string[]): string[] {
+	const out: string[] = [];
+	for (const f of flags) {
+		const text = FILE_FLAG_TEXT[f] ?? 'There is a note on how this file was prepared. Ask an Admin for details.';
+		if (!out.includes(text)) out.push(text);
+	}
+	return out;
+}
+
+/** The plain sentence for a file's failure code. */
+export function failureSentence(code: string | null | undefined): string {
+	return FILE_FAILURE_TEXT[code ?? ''] ?? FILE_FAILED_FALLBACK;
+}

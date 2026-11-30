@@ -2,6 +2,7 @@
  * Pure helpers for the Brief and references, Final delivery and Admin → Jobs screens (Plan 3,
  * Task 19). No `$app/*` imports: unit-tested in Node.
  */
+import { failureSentence } from '$lib/admin/errors';
 
 const KIND: Record<string, string> = {
 	video: 'Video',
@@ -15,18 +16,8 @@ export function kindLabel(kind: string): string {
 	return KIND[kind] ?? 'File';
 }
 
-/** Why a file failed, in plain words (the worker's failure codes). */
-const FAILURE: Record<string, string> = {
-	corrupt: 'the file that arrived does not match what was sent',
-	unsupported_codec: 'this kind of file or codec cannot be read',
-	model_invalid: 'the 3D model is not a valid GLB',
-	psd_no_composite: 'the PSD was saved without a flattened image',
-	file_missing: 'the uploaded file is missing from storage',
-	tool_failed: 'processing failed',
-	upload_failed: 'the upload did not finish'
-};
-
-/** The status of a final master or brief file as shown to the studio. */
+/** The status of a final master or brief file as shown to the studio. Failures use the same
+ *  sentences as the versions pages (`FILE_FAILURE_TEXT`, P-12). */
 export function finalStatusText(status: string, failureCode: string | null | undefined): string {
 	switch (status) {
 		case 'ready':
@@ -37,13 +28,11 @@ export function finalStatusText(status: string, failureCode: string | null | und
 		case 'processing':
 			return 'Checking';
 		case 'corrupt':
-			return 'Corrupt: the check (SHA-256) failed. Upload it again.';
+			return `Corrupt: ${failureSentence('corrupt')}`;
 		case 'rejected':
-			return 'Rejected: this file cannot be used. Upload another one.';
-		case 'failed': {
-			const reason = (failureCode && FAILURE[failureCode]) || 'processing failed';
-			return `Failed: ${reason}.`;
-		}
+			return 'Upload stopped: this upload never finished. Upload the file again.';
+		case 'failed':
+			return `Failed: ${failureSentence(failureCode)}`;
 		default:
 			return status;
 	}

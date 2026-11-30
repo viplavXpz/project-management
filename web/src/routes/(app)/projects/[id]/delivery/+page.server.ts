@@ -1,6 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
-import type { DeliveryClient, DeliveryStudio } from '$lib/media/types';
+import type { DeliveryClient, DeliveryStudio, SlotView } from '$lib/media/types';
 import type { ClientProject, StudioMilestone, StudioProject } from '$lib/project/types';
 import type { PageServerLoad } from './$types';
 
@@ -30,7 +30,14 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			get<DeliveryStudio>('/delivery')
 		]);
 		const deliveryMilestone = milestones.find((m) => m.kind === 'delivery') ?? null;
+		// The delivery milestone's items, for numbering and checking new master names (P-1).
+		let slotNames: string[] = [];
+		if (deliveryMilestone && caps.has('version.view_internal')) {
+			const res = await api(fetch, `${base}/milestones/${encodeURIComponent(deliveryMilestone.id)}/slots`, { cookie });
+			if (res.ok) slotNames = ((await res.json()) as SlotView[]).map((s) => s.name);
+		}
 		return {
+			slotNames,
 			side: 'studio' as const,
 			id: params.id,
 			name: project.name,
@@ -42,6 +49,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			can: {
 				upload: caps.has('final.upload'),
 				release: caps.has('version.share'),
+				// Renaming and removing items is `version.upload` in the API (slots routes).
+				manageSlots: caps.has('version.upload'),
 				// Studio downloads of masters: before release with final.upload or
 				// files.view_internal; after release final.download is enough (the API's rule).
 				downloadAny: caps.has('final.upload') || caps.has('files.view_internal'),

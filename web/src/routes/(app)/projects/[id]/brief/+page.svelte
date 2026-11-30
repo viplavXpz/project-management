@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import BriefList from '$lib/project/BriefList.svelte';
+	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import Uploader from '$lib/upload/Uploader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
@@ -36,6 +37,8 @@
 {#if data.previewing}
 	<p class="muted" data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, downloaded or removed.</p>
 {:else if data.canUpload}
+	<!-- P-4: unfinished brief uploads, once, at the top. -->
+	<UnfinishedUploads project={data.id} purposes={['brief']} onuploaded={() => void invalidateAll()} />
 	<div class="card upload">
 		<div class="field note">
 			<label for="brief-note">Note for the next files (optional)</label>
@@ -48,8 +51,9 @@
 			/>
 			<p id="brief-note-hint" class="hint">
 				{data.side === 'client'
-					? 'For example "Use the blue logo". The note is saved with each file and cannot be changed later.'
-					: 'Saved with each file you add next.'}
+					? 'For example "Use the blue logo". The note is saved with the files you add next and cannot be changed later.'
+					: 'Saved with the files you add next.'}
+				The field is cleared once they start uploading, so a note never carries over to other files by mistake.
 			</p>
 		</div>
 		<Uploader
@@ -58,8 +62,16 @@
 			title="Add brief files"
 			level={2}
 			note={noteText}
+			onstarted={() => (note = '')}
 			onuploaded={() => void invalidateAll()}
 		/>
+		{#if data.side === 'studio'}
+			<!-- S-2: brief files are shared reference: the client sees them under their own names. -->
+			<p class="hint" data-testid="brief-names-hint">
+				Everyone on this project, the client included, sees these files under their own file names. Rename a file
+				before uploading it if its name shouldn’t be seen (an artist’s name or an internal number, say).
+			</p>
+		{/if}
 	</div>
 {:else if data.archived}
 	<p class="muted">This project is archived, so no new files can be added.</p>

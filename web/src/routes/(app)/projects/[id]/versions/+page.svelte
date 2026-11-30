@@ -4,13 +4,18 @@
 	import { KIND_LABEL } from '$lib/format';
 	import type { VersionClient, VersionStudio } from '$lib/media/types';
 	import VersionList from '$lib/project/VersionList.svelte';
+	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
+	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import {
+		clientFullTitle,
+		clientReviewVersions,
 		clientTitle,
 		groupByMilestone,
 		isSettled,
 		latestShared,
 		plural,
 		shortDay,
+		studioTitle,
 		type MilestoneKind
 	} from '$lib/project/versions';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -38,9 +43,12 @@
 			? groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number)
 			: []
 	);
+	// Clients: review versions only. Released finals are on Final delivery ("Final 1"), never
+	// listed here as a "Version" (QA3-1; the API leaves them out too).
+	const clientVersions = $derived(data.side === 'client' ? clientReviewVersions(data.versions as VersionClient[]) : []);
 	const clientGroups = $derived(
 		data.side === 'client'
-			? groupByMilestone(data.milestones, data.versions as VersionClient[], (a, b) => b.client_number - a.client_number).filter(
+			? groupByMilestone(data.milestones, clientVersions, (a, b) => b.client_number - a.client_number).filter(
 					(g) => g.versions.length > 0
 				)
 			: []
@@ -49,12 +57,26 @@
 	// no milestones): still listed, under one heading of their own.
 	const clientUngrouped = $derived(
 		data.side === 'client'
-			? (data.versions as VersionClient[])
+			? clientVersions
 					.filter((v) => !data.milestones.some((m) => m.id === v.milestone_id))
 					.sort((a, b) => b.client_number - a.client_number)
 			: []
 	);
-	const latest = $derived(data.side === 'client' ? latestShared(data.versions as VersionClient[]) : null);
+	const latest = $derived(data.side === 'client' ? latestShared(clientVersions) : null);
+	const latestMilestone = $derived(latest ? (data.milestones.find((m) => m.id === latest.milestone_id)?.name ?? null) : null);
+
+	/** "V3, item Hero 16:9" for an unfinished upload this browser remembers. */
+	function describeUpload(u: UnfinishedUpload): string | null {
+		if (data.side !== 'studio' || !u.versionId) return null;
+		const v = (data.versions as VersionStudio[]).find((x) => x.id === u.versionId);
+		if (!v) return null;
+		const title = v.kind === 'final' ? `final version ${v.number}` : studioTitle(v);
+		const slotName =
+			v.items.find((i) => i.slot_id === u.slotId)?.slot_name ??
+			(data.slots[v.milestone_id] ?? []).find((s) => s.id === u.slotId)?.name ??
+			null;
+		return slotName ? `${title}, item “${slotName}”` : title;
+	}
 
 	let settingsMessage = $state('');
 	const archived = $derived(data.side === 'studio' ? data.project.archived : false);
@@ -99,8 +121,14 @@
 		{#if archived}
 			<p class="banner" role="status">This project is archived: versions can be viewed and unshared, but not changed or shared.</p>
 		{/if}
+		{#if data.previewing}
+			<p class="muted" data-testid="preview-note">You're previewing, so versions can be viewed but not changed, shared or uploaded to.</p>
+		{:else if caps.has('version.upload') || caps.has('final.upload')}
+			<!-- P-4: every unfinished upload of this page, once, at the top, with what it is for. -->
+			<UnfinishedUploads project={data.id} purposes={['review', 'final']} describe={describeUpload} />
+		{/if}
 
-		{#if data.settings && (caps.has('watermark.manage') || caps.has('project.edit'))}
+		{#if !data.previewing && data.settings && (caps.has('watermark.manage') || caps.has('project.edit'))}
 			<section class="card settings" aria-labelledby="media-settings-title">
 				<h2 id="media-settings-title">Review media settings</h2>
 				{#if caps.has('watermark.manage')}
@@ -140,6 +168,7 @@
 			{caps}
 			{archived}
 			projectWatermark={data.settings?.watermark_enabled ?? null}
+			readOnly={data.previewing}
 		/>
 	{:else}
 		<div class="head">
@@ -168,7 +197,7 @@
 			{#if latest}
 				<p>
 					<a class="btn" href="/projects/{data.id}/versions/{latest.id}" data-testid="latest-version">
-						Open the latest version ({clientTitle(latest)})
+						Open the latest version ({clientFullTitle(latest, latestMilestone)})
 					</a>
 				</p>
 			{/if}

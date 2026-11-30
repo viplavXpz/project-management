@@ -15,12 +15,8 @@
 </svelte:head>
 
 <!-- Going from one project straight to another starts fresh: no field copies carried over. -->
-<!-- Plan 3, Task 19: the project's files (brief and references, final delivery). -->
-<nav class="project-files" aria-label="Project files">
-	<a href="/projects/{data.id}/brief">Brief and references</a>
-	<a href="/projects/{data.id}/delivery">Final delivery</a>
-</nav>
-
+<!-- The links to the project's versions, brief and final delivery sit under its title, in the
+     studio and client views (P-15: no longer above the back link and the heading). -->
 {#key data.id}
 	{#if data.side === 'studio'}
 		<StudioProject
@@ -50,16 +46,3 @@
 	{/if}
 {/key}
 
-<style>
-	.project-files {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2) var(--space-5);
-		margin-bottom: var(--space-4);
-	}
-	.project-files a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-	}
-</style>

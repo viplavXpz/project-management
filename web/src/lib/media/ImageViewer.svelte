@@ -191,14 +191,27 @@
 	</div>
 	<div class="bar">
 		<div class="group">
-			<button type="button" class="ctl" aria-label="Zoom out" onclick={() => setZoom(zoom * 0.8)} disabled={zoom <= 1}>
+			<!-- F-8: aria-disabled, not disabled, so focus stays on the button at the limit. -->
+			<button
+				type="button"
+				class="ctl"
+				aria-label="Zoom out"
+				aria-disabled={zoom <= 1 ? 'true' : undefined}
+				onclick={() => zoom > 1 && setZoom(zoom * 0.8)}
+			>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
 			</button>
 			<button type="button" class="btn secondary small" onclick={() => setZoom(1)} aria-pressed={zoom === 1}>Fit</button>
 			<button type="button" class="btn secondary small" onclick={() => setZoom(1 / fit)} aria-pressed={Math.abs(view.scale - 1) < 1e-6}>
 				100 %
 			</button>
-			<button type="button" class="ctl" aria-label="Zoom in" onclick={() => setZoom(zoom * 1.25)} disabled={zoom >= maxZoom}>
+			<button
+				type="button"
+				class="ctl"
+				aria-label="Zoom in"
+				aria-disabled={zoom >= maxZoom ? 'true' : undefined}
+				onclick={() => zoom < maxZoom && setZoom(zoom * 1.25)}
+			>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" /></svg>
 			</button>
 		</div>
@@ -289,7 +302,8 @@
 		color: var(--text-strong);
 		cursor: pointer;
 	}
-	.ctl:disabled {
+	.ctl:disabled,
+	.ctl[aria-disabled='true'] {
 		opacity: 0.45;
 		cursor: not-allowed;
 	}

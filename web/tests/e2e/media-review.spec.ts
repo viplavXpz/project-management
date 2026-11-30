@@ -85,7 +85,8 @@ async function shownGrey(page: Page): Promise<number> {
 }
 
 async function expectFrame(page: Page, n: number) {
-	await expect(page.getByTestId('frame-display')).toHaveText(new RegExp(`^Frame ${n} / 47 · `));
+	// `n` is the 0-based frame index; the readout counts from 1 (QA3-14).
+	await expect(page.getByTestId('frame-display')).toHaveText(new RegExp(`^Frame ${n + 1} / 47 · `));
 	await expect
 		.poll(async () => Math.abs((await shownGrey(page)) - expectedGrey(n)), { timeout: 10_000 })
 		.toBeLessThanOrEqual(6);
@@ -106,7 +107,7 @@ test('frame_step_lands_on_exact_frame', async ({ page }) => {
 	await expectFrame(page, 0);
 	await page.keyboard.press('ArrowRight');
 	await expectFrame(page, 1);
-	await expect(page.getByTestId('frame-display')).toHaveText('Frame 1 / 47 · 00:00:00:01');
+	await expect(page.getByTestId('frame-display')).toHaveText('Frame 2 / 47 · 00:00:00:01');
 	// One second at 23.976 fps is 24 frames.
 	await page.keyboard.press('Shift+ArrowRight');
 	await expectFrame(page, 25);
@@ -117,7 +118,8 @@ test('frame_step_lands_on_exact_frame', async ({ page }) => {
 	await expectFrame(page, LAST);
 	await page.keyboard.press('ArrowRight');
 	await expectFrame(page, LAST);
-	await expect(page.getByTestId('frame-display')).toHaveText('Frame 46 / 47 · 00:00:01:22');
+	// The last frame reads N / N.
+	await expect(page.getByTestId('frame-display')).toHaveText('Frame 47 / 47 · 00:00:01:22');
 	// The bound frame reaches the page too.
 	await expect(page.getByTestId('harness-frame')).toHaveText('Bound frame: 46');
 	// The buttons step as well.
@@ -133,14 +135,14 @@ test('seek_via_scrubber_keyboard', async ({ page }) => {
 	await slider.focus();
 	await page.keyboard.press('End');
 	await expect(slider).toHaveAttribute('aria-valuenow', String(LAST));
-	await expect(slider).toHaveAttribute('aria-valuetext', 'Frame 46 of 47, 1.9 seconds');
+	await expect(slider).toHaveAttribute('aria-valuetext', 'Frame 47 of 47, 1.9 seconds');
 	await page.keyboard.press('PageDown');
 	await expect(slider).toHaveAttribute('aria-valuenow', '22');
 	await page.keyboard.press('ArrowLeft');
 	await expect(slider).toHaveAttribute('aria-valuenow', '21');
 	await expectFrame(page, 21);
 	await page.keyboard.press('Home');
-	await expect(slider).toHaveAttribute('aria-valuetext', 'Frame 0 of 47, 0.0 seconds');
+	await expect(slider).toHaveAttribute('aria-valuetext', 'Frame 1 of 47, 0.0 seconds');
 	await expectFrame(page, 0);
 	// Hovering shows a sprite thumbnail with the timecode.
 	const box = (await slider.boundingBox())!;
@@ -233,6 +235,31 @@ test('watermark_visible_in_fullscreen_and_shows_viewer', async ({ page }) => {
 	expect(size!.height).toBeGreaterThanOrEqual(viewport.height - 2);
 	await page.getByRole('button', { name: 'Exit fullscreen' }).click();
 	await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+});
+
+test('watermark_covers_the_whole_stage_on_a_phone', async ({ page }) => {
+	// QA3-4: tile spacing follows the stage, so a 375 px phone is covered edge to edge.
+	await page.setViewportSize({ width: 375, height: 812 });
+	const [image] = await setup(page, ['image']);
+	await openHarness(page, [image]);
+	const mark = page.getByTestId('watermark');
+	await expect(mark).toBeAttached();
+	const uncovered = await mark.evaluate((el) => {
+		const stage = el.getBoundingClientRect();
+		const tiles = [...el.querySelectorAll('.tile span')].map((s) => s.getBoundingClientRect());
+		const misses: string[] = [];
+		// A 4 × 4 grid of points over the stage: each lies within 80 px of some watermark text.
+		for (let i = 0; i < 4; i++) {
+			for (let j = 0; j < 4; j++) {
+				const x = stage.left + ((i + 0.5) * stage.width) / 4;
+				const y = stage.top + ((j + 0.5) * stage.height) / 4;
+				const near = tiles.some((r) => x >= r.left - 80 && x <= r.right + 80 && y >= r.top - 80 && y <= r.bottom + 80);
+				if (!near) misses.push(`${Math.round(x)},${Math.round(y)}`);
+			}
+		}
+		return misses;
+	});
+	expect(uncovered).toEqual([]);
 });
 
 test('watermark_off_hides_it', async ({ page }) => {

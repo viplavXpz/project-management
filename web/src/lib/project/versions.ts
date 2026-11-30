@@ -9,6 +9,20 @@ import type { FileStudio, ItemStudio, VersionClient, VersionStudio } from '$lib/
 
 export type MilestoneKind = 'review' | 'internal' | 'delivery';
 
+/**
+ * Fields the API adds in the Plan 3 gate round (fix contract 6) that the generated contract
+ * (`schema.d.ts`) does not carry yet. NOTE: once `npm run gen:api` runs after the merge, these
+ * become plain `VersionStudio['created_by_me']` and `FileStudio['exr_view']`; drop the local
+ * types then. Optional here, so pages keep working against an API without them.
+ */
+export type VersionGateFields = { created_by_me?: boolean };
+export type FileGateFields = { exr_view?: string | null };
+
+/** The colour view an EXR was last prepared with (preselected for a re-process, P-8). */
+export function currentExrView(f: FileStudio): 'standard' | 'aces_sdr' {
+	return (f as FileStudio & FileGateFields).exr_view === 'aces_sdr' ? 'aces_sdr' : 'standard';
+}
+
 /** "V3" for the studio (its own numbering over every version of the milestone). */
 export function studioTitle(v: Pick<VersionStudio, 'number'>): string {
 	return `V${v.number}`;
@@ -17,6 +31,20 @@ export function studioTitle(v: Pick<VersionStudio, 'number'>): string {
 /** "Version 1": the client's numbering, among the versions shown to them only. */
 export function clientTitle(v: Pick<VersionClient, 'client_number'>): string {
 	return `Version ${v.client_number}`;
+}
+
+/**
+ * "Storyboard · Version 1" (P-13): client numbers count per milestone, so outside the
+ * milestone's own list the milestone name tells two "Version 1"s apart.
+ */
+export function clientFullTitle(v: Pick<VersionClient, 'client_number'>, milestoneName: string | null | undefined): string {
+	return milestoneName ? `${milestoneName} · ${clientTitle(v)}` : clientTitle(v);
+}
+
+/** The versions a client's Versions page lists: review versions only (QA3-1). Released finals
+ *  are on Final delivery as "Final N", never here. */
+export function clientReviewVersions<V extends { kind: string }>(versions: V[]): V[] {
+	return versions.filter((v) => v.kind !== 'final');
 }
 
 /** "V3 (client: Version 1)" once it has a client number, otherwise "V3". */
@@ -103,6 +131,8 @@ export interface VersionContext {
 	/** The milestone the version belongs to. */
 	milestoneKind: MilestoneKind;
 	archived: boolean;
+	/** A preview-as session: viewing only, every write is refused (P-15). */
+	readOnly?: boolean;
 }
 
 export interface VersionActions {
@@ -126,15 +156,20 @@ export function versionActions(v: VersionStudio, ctx: VersionContext): VersionAc
 	const writeCap = review ? 'version.upload' : 'final.upload';
 	const editable = itemsEditable(v);
 	const sharer = has('version.share');
+	if (ctx.readOnly) {
+		// Preview-as: the API refuses every write (`preview_read_only`), so none is offered.
+		return { share: false, shareBlocked: null, unshare: false, edit: false, remove: false, watermark: false, reprocess: false };
+	}
 	const share = review && sharer && v.visibility !== 'shared' && ctx.milestoneKind !== 'internal';
+	const mine = (v as VersionStudio & VersionGateFields).created_by_me === true;
 	return {
 		share,
 		shareBlocked: share ? shareBlockReason(v, ctx) : null,
 		unshare: review && sharer && v.visibility === 'shared',
 		edit: has(writeCap) && editable && !ctx.archived,
-		// The API also lets the creator delete their own version; the studio shape does not say
-		// who that is, so the page offers Delete to people who may delete any (version.share).
-		remove: sharer && editable,
+		// The API lets people who may share delete any never-shared version, and the creator
+		// their own (`created_by_me`, P-7); nothing on an archived project (F-5).
+		remove: editable && !ctx.archived && (sharer || (mine && has(writeCap))),
 		watermark: has('watermark.manage'),
 		reprocess: has('version.upload') && !ctx.archived
 	};

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { ItemStudio, VersionStudio } from '$lib/media/types';
 import {
 	carryCandidates,
+	clientFullTitle,
+	clientReviewVersions,
+	currentExrView,
 	fileStatus,
 	groupByMilestone,
 	latestShared,
@@ -110,6 +113,38 @@ describe('versionActions', () => {
 		const a = versionActions(version(), { ...ctx, archived: true });
 		expect(a.edit).toBe(false);
 		expect(a.shareBlocked).toMatch(/archived/);
+	});
+	it('archived_project_offers_no_delete (F-5)', () => {
+		expect(versionActions(version(), { ...ctx, archived: true }).remove).toBe(false);
+	});
+	it('creator_may_delete_own_unshared_version (P-7)', () => {
+		const mine = { ...version(), created_by_me: true } as VersionStudio;
+		expect(versionActions(mine, { ...ctx, caps: artist }).remove).toBe(true);
+		expect(versionActions(version(), { ...ctx, caps: artist }).remove).toBe(false);
+		// Their own, but shared once: kept for the record.
+		expect(versionActions({ ...mine, ever_shared: true }, { ...ctx, caps: artist }).remove).toBe(false);
+	});
+	it('preview_offers_no_writes (P-15)', () => {
+		const a = versionActions(version(), { ...ctx, readOnly: true });
+		expect(a).toMatchObject({ share: false, unshare: false, edit: false, remove: false, watermark: false, reprocess: false });
+	});
+});
+
+describe('client numbering and lists', () => {
+	it('names_the_milestone_with_the_client_number (P-13)', () => {
+		expect(clientFullTitle({ client_number: 2 }, 'Storyboard')).toBe('Storyboard · Version 2');
+		expect(clientFullTitle({ client_number: 2 }, null)).toBe('Version 2');
+	});
+	it('lists_review_versions_only_never_finals (QA3-1)', () => {
+		const list = clientReviewVersions([
+			{ id: 'a', kind: 'review' },
+			{ id: 'b', kind: 'final' }
+		]);
+		expect(list.map((v) => v.id)).toEqual(['a']);
+	});
+	it('preselects_the_current_exr_view (P-8)', () => {
+		expect(currentExrView(item('a').file)).toBe('standard');
+		expect(currentExrView({ ...item('a').file, exr_view: 'aces_sdr' } as ItemStudio['file'])).toBe('aces_sdr');
 	});
 });
 

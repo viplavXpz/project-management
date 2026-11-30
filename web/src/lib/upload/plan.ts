@@ -201,11 +201,74 @@ export function precheck(purpose: FilePurpose, name: string, size: number): stri
 	return null;
 }
 
-/** A slot name from a file name when none was given: the name without its extension, ≤ 80 characters. */
-export function slotNameFor(filename: string): string {
-	const dot = filename.lastIndexOf('.');
-	const stem = dot > 0 ? filename.slice(0, dot) : filename;
-	return [...stem.trim()].slice(0, 80).join('');
+// ---------------------------------------------------------------------------------------------
+// Item names (P-1, P-5, S-1): clients see item names, so an item is never named after its file
+// (file names carry artists' names and studio numbering). Without a name the server picks a
+// neutral one ("Item 3", for finals "Master 3").
+// ---------------------------------------------------------------------------------------------
+
+/** The longest item name the API takes (`bad_slot_name` beyond it; never cut silently). */
+export const MAX_ITEM_NAME = 80;
+
+/**
+ * `count` names in sequence after the ones the milestone already has: base "Still" with
+ * "Still 01" … "Still 07" taken gives "Still 08", "Still 09", … (two digits at least, more when
+ * the numbers need them). Matching ignores case, like the server.
+ */
+export function sequenceNames(base: string, count: number, taken: readonly string[]): string[] {
+	const stem = base.trim().replace(/\s+/g, ' ');
+	if (!stem || count <= 0) return [];
+	const pattern = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (\\d+)$`, 'i');
+	let highest = 0;
+	for (const name of taken) {
+		const m = pattern.exec(name.trim());
+		if (m) highest = Math.max(highest, Number(m[1]));
+	}
+	const width = Math.max(2, String(highest + count).length);
+	return Array.from({ length: count }, (_, i) => `${stem} ${String(highest + 1 + i).padStart(width, '0')}`);
+}
+
+/** Why an item name can't be used, as a sentence, or null. Empty is allowed when `optional`
+ *  (the server then names it). */
+export function itemNameProblem(name: string, optional: boolean): string | null {
+	const n = name.trim();
+	if (!n) return optional ? null : 'Enter a name for this item.';
+	if ([...n].length > MAX_ITEM_NAME) return `Keep the name to ${MAX_ITEM_NAME} characters.`;
+	// eslint-disable-next-line no-control-regex
+	if (/[\u0000-\u001f\u007f]/.test(n)) return 'Keep the name on one line.';
+	return null;
+}
+
+/**
+ * The problem with each name of one batch of new items (null where it is fine): too long, two
+ * files with the same name, or the name of an item this version already holds (that would
+ * replace its file: use Replace on it instead).
+ */
+export function checkItemNames(names: readonly string[], inVersion: readonly string[], optional: boolean): (string | null)[] {
+	const held = new Set(inVersion.map((n) => n.trim().toLowerCase()));
+	const seen = new Map<string, number>();
+	names.forEach((n, i) => {
+		const key = n.trim().toLowerCase();
+		if (key && !seen.has(key)) seen.set(key, i);
+	});
+	return names.map((n, i) => {
+		const problem = itemNameProblem(n, optional);
+		if (problem) return problem;
+		const key = n.trim().toLowerCase();
+		if (!key) return null;
+		if (held.has(key)) return 'This version already has an item with this name. Use Replace on that item instead.';
+		if (seen.get(key) !== i) return 'Two files have this name. Give each item its own name.';
+		return null;
+	});
+}
+
+/**
+ * Whether a row's engine must hear about the connection changing (F-4): every row that still
+ * has an engine, paused ones included. A paused row that missed "online" would otherwise wait
+ * for the connection forever after Resume.
+ */
+export function hearsConnection(state: UploadState): boolean {
+	return state === 'uploading' || state === 'hashing' || state === 'offline' || state === 'paused';
 }
 
 // ---------------------------------------------------------------------------------------------

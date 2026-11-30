@@ -17,8 +17,11 @@ import {
 	qualityLabel,
 	rovingIndex,
 	spriteTile,
+	watermarkGrid,
 	watermarkOffset,
-	zoomAround
+	zoomAround,
+	WATERMARK_ANGLE_DEG,
+	WATERMARK_MAX_TILES
 } from './player';
 
 const fps24 = { num: 24, den: 1 };
@@ -35,15 +38,16 @@ const src = (rendition: string, width: number, height: number): MediaSource => (
 
 describe('frame display', () => {
 	it('reads frame, count and timecode', () => {
-		expect(frameLabel(120, 2400, fps24)).toBe('Frame 120 / 2400 · 00:00:05:00');
-		expect(frameLabel(0, 47, fps23976)).toBe('Frame 0 / 47 · 00:00:00:00');
-		expect(frameLabel(46, 47, fps23976)).toBe('Frame 46 / 47 · 00:00:01:22');
+		// Counted from 1 for people (QA3-14): the last of 47 frames reads 47 / 47.
+		expect(frameLabel(120, 2400, fps24)).toBe('Frame 121 / 2400 · 00:00:05:00');
+		expect(frameLabel(0, 47, fps23976)).toBe('Frame 1 / 47 · 00:00:00:00');
+		expect(frameLabel(46, 47, fps23976)).toBe('Frame 47 / 47 · 00:00:01:22');
 	});
 
 	it('gives the slider a spoken value with seconds', () => {
-		expect(frameValueText(120, 2400, fps24)).toBe('Frame 120 of 2400, 5.0 seconds');
+		expect(frameValueText(120, 2400, fps24)).toBe('Frame 121 of 2400, 5.0 seconds');
 		// 24 frames at 23.976 fps is 1.001 s.
-		expect(frameValueText(24, 47, fps23976)).toBe('Frame 24 of 47, 1.0 seconds');
+		expect(frameValueText(24, 47, fps23976)).toBe('Frame 25 of 47, 1.0 seconds');
 	});
 });
 
@@ -220,6 +224,63 @@ describe('3D model choice', () => {
 		expect(useMobileModel({ narrow: false, deviceMemory: 8 })).toBe(false);
 		// Browsers without the Device Memory API (Safari, Firefox) are judged by width alone.
 		expect(useMobileModel({ narrow: false, deviceMemory: undefined })).toBe(false);
+	});
+});
+
+describe('watermark tiling (QA3-4, F-11)', () => {
+	/** Every corner of the stage, seen in the rotated layer's axes, lies inside the layer with
+	 *  room for the movement (up to one tile each way). */
+	function covers(w: number, h: number): boolean {
+		const g = watermarkGrid(w, h);
+		const a = (WATERMARK_ANGLE_DEG * Math.PI) / 180;
+		return [
+			[-w / 2, -h / 2],
+			[w / 2, -h / 2],
+			[-w / 2, h / 2],
+			[w / 2, h / 2]
+		].every(([x, y]) => {
+			// The layer is rotated by −30° about the stage centre: undo it for the corner.
+			const lx = x * Math.cos(a) - y * Math.sin(a);
+			const ly = x * Math.sin(a) + y * Math.cos(a);
+			return Math.abs(lx) <= g.layerW / 2 - g.tileW && Math.abs(ly) <= g.layerH / 2 - g.tileH;
+		});
+	}
+
+	it('covers every stage shape, from a phone to a 4K fullscreen and a wide, short strip', () => {
+		for (const [w, h] of [
+			[343, 400],
+			[375, 260],
+			[320, 640],
+			[1280, 720],
+			[1920, 1080],
+			[3840, 2160],
+			[3840, 400],
+			[400, 2000]
+		]) {
+			expect(covers(w, h), `${w}×${h}`).toBe(true);
+		}
+	});
+
+	it('keeps a phone as densely covered as a desktop: tiles scale with the stage', () => {
+		const phone = watermarkGrid(343, 400);
+		const desktop = watermarkGrid(1280, 720);
+		// At least two tiles across the stage width and three down its height, on both.
+		for (const [g, w, h] of [
+			[phone, 343, 400],
+			[desktop, 1280, 720]
+		] as const) {
+			expect(w / g.tileW).toBeGreaterThanOrEqual(2);
+			expect(h / g.tileH).toBeGreaterThanOrEqual(3);
+		}
+		expect(phone.tileW).toBeLessThan(desktop.tileW);
+		expect(phone.tileH * 2).toBe(phone.tileW);
+	});
+
+	it('never makes more tiles than the cap, growing them instead at 4K', () => {
+		const g = watermarkGrid(3840, 2160);
+		expect(g.count).toBeLessThanOrEqual(WATERMARK_MAX_TILES);
+		expect(g.count).toBe(g.cols * g.rows);
+		expect(watermarkGrid(0, 0).count).toBeGreaterThan(0);
 	});
 });
 

@@ -8,15 +8,19 @@ import type { MediaSource, MediaSprite, WatermarkView } from './types';
 
 // ---- Video --------------------------------------------------------------------------------
 
-/** "Frame 120 / 2400 · 00:00:05:00" (frames count from 0, like the timecode). */
+/**
+ * "Frame 121 / 2400 · 00:00:05:00". `frame` is the 0-based index the player and the timecode
+ * use; people count from 1, so the first frame reads "Frame 1 / N" and the last "Frame N / N"
+ * (QA3-14). The timecode still starts at 00:00:00:00.
+ */
 export function frameLabel(frame: number, frameCount: number, fps: Fps): string {
-	return `Frame ${frame} / ${frameCount} · ${timecode(frame, fps)}`;
+	return `Frame ${frame + 1} / ${frameCount} · ${timecode(frame, fps)}`;
 }
 
-/** The scrubber's spoken value: "Frame 120 of 2400, 5.0 seconds". */
+/** The scrubber's spoken value: "Frame 121 of 2400, 5.0 seconds" (1-based like the label). */
 export function frameValueText(frame: number, frameCount: number, fps: Fps): string {
 	const seconds = (frame * fps.den) / fps.num;
-	return `Frame ${frame} of ${frameCount}, ${seconds.toFixed(1)} seconds`;
+	return `Frame ${frame + 1} of ${frameCount}, ${seconds.toFixed(1)} seconds`;
 }
 
 export type PlayerAction =
@@ -204,6 +208,69 @@ const OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
 /** The tile offset (percent of one tile) at move number `tick`; four positions in turn. */
 export function watermarkOffset(tick: number): { x: number; y: number } {
 	return OFFSETS[((Math.floor(tick) % OFFSETS.length) + OFFSETS.length) % OFFSETS.length];
+}
+
+/** The rotation of the watermark layer, in degrees (anticlockwise). */
+export const WATERMARK_ANGLE_DEG = 30;
+/** More tiles than this would slow the page; the tiles grow instead (F-11). */
+export const WATERMARK_MAX_TILES = 1600;
+const TILE_MIN_W = 150;
+const TILE_MAX_W = 320;
+
+export interface WatermarkGrid {
+	/** One tile's size in CSS pixels (twice as wide as high). */
+	tileW: number;
+	tileH: number;
+	cols: number;
+	rows: number;
+	count: number;
+	/** The layer's size and its offset from the stage's top left (it is centred on the stage). */
+	layerW: number;
+	layerH: number;
+	left: number;
+	top: number;
+	/** Text size of the lines, in CSS pixels. */
+	fontPx: number;
+}
+
+/**
+ * The watermark's tiling for a stage of `width` × `height` CSS pixels (QA3-4, F-11). Tiles scale
+ * with the stage (about a fifth of its width, 150–320 px), so a phone gets as dense a cover as a
+ * desktop; the layer is large enough to cover the stage at any rotation offset, rotated by 30°
+ * plus one tile of movement each way, whatever the stage's shape (a wide, short stage needs far
+ * more height than 2.2 × its own).
+ */
+export function watermarkGrid(width: number, height: number): WatermarkGrid {
+	const w = Math.max(1, Number.isFinite(width) ? width : 1);
+	const h = Math.max(1, Number.isFinite(height) ? height : 1);
+	const a = (WATERMARK_ANGLE_DEG * Math.PI) / 180;
+	// The rotated layer must contain the stage: its bounding box in the layer's own axes.
+	const needW = w * Math.cos(a) + h * Math.sin(a);
+	const needH = w * Math.sin(a) + h * Math.cos(a);
+	let tileW = Math.round(Math.min(TILE_MAX_W, Math.max(TILE_MIN_W, w / 5)));
+	for (;;) {
+		const tileH = Math.round(tileW / 2);
+		// Two tiles of margin: the layer moves by up to most of one tile each way.
+		const cols = Math.ceil(needW / tileW) + 2;
+		const rows = Math.ceil(needH / tileH) + 2;
+		if (cols * rows <= WATERMARK_MAX_TILES || tileW >= 4000) {
+			const layerW = cols * tileW;
+			const layerH = rows * tileH;
+			return {
+				tileW,
+				tileH,
+				cols,
+				rows,
+				count: cols * rows,
+				layerW,
+				layerH,
+				left: Math.round((w - layerW) / 2),
+				top: Math.round((h - layerH) / 2),
+				fontPx: Math.max(11, Math.min(14, Math.round(tileW / 18)))
+			};
+		}
+		tileW = Math.ceil(tileW * 1.15);
+	}
 }
 
 /** Milliseconds until the next whole minute (a full minute when exactly on one). */
