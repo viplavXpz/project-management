@@ -1,19 +1,25 @@
 <script lang="ts">
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
+	import { beforeNavigate } from '$app/navigation';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
-	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { useMutator } from '$lib/ui/mutate.svelte';
+	import { formatBytes } from '$lib/media/format';
 	import type { FilePurpose } from '$lib/media/types';
-	import { acceptFor } from './plan';
-	import { createUploader, type SlotTarget, type UnfinishedUpload, type UploadItem } from './client.svelte';
-	import UploadRow from './UploadRow.svelte';
+	import { acceptFor, checkItemNames, MAX_ITEM_NAME, sequenceNames } from './plan';
+	import { createUploader, type SlotTarget, type UploadItem } from './client.svelte';
+	import { guardNavigation } from './leave';
+	import UploadList from './UploadList.svelte';
 
 	/**
 	 * The accessible uploader. A real button opens the file chooser (dropping files is only an
 	 * extra); each file gets a row with a labelled progress bar and named Pause/Resume and Cancel
 	 * buttons; a polite live region announces each start, each quarter, completion and failure;
 	 * after choosing files focus moves to the list heading; leaving the page while uploading asks
-	 * first. Unfinished uploads from a closed tab are listed with a way to continue them.
+	 * first, for a closed tab and for a link inside the app alike (F-2).
+	 *
+	 * With `names` (files for a version without a fixed item), the chosen files are named first:
+	 * one item per file, a name each (clients see item names, never file names, P-1/P-5). Unfinished
+	 * uploads from a closed tab are listed once per page by `UnfinishedUploads`, not here (P-4).
 	 */
 	let {
 		project,
@@ -23,7 +29,10 @@
 		title = 'Upload files',
 		level = 2,
 		note = null,
-		onuploaded
+		names = null,
+		busy = $bindable(false),
+		onuploaded,
+		onstarted
 	}: {
 		project: string;
 		purpose: FilePurpose;
@@ -34,7 +43,18 @@
 		level?: 2 | 3 | 4;
 		/** Briefs only: a note sent with every file. */
 		note?: string | null;
+		/**
+		 * Name each file's item before it is sent: `base` numbers them ("Still 01", …; null: empty
+		 * fields, the server names any left empty "Master 1", "Item 1", …), `taken` are the
+		 * milestone's item names (the numbering continues after them), `inVersion` the names this
+		 * version already holds (refused: that would replace a file; Replace does that).
+		 */
+		names?: { base: string | null; taken: string[]; inVersion: string[]; emptyHint?: string } | null;
+		/** Whether anything is still being sent (bindable: a parent keeps a busy uploader open). */
+		busy?: boolean;
 		onuploaded?: (fileId: string, item: UploadItem) => void;
+		/** Called with the files once they are queued (a page may clear a per-batch note, P-10). */
+		onstarted?: (files: File[]) => void;
 	} = $props();
 
 	const mutator = useMutator();
@@ -51,6 +71,7 @@
 
 	const uid = `uploader-${Math.random().toString(36).slice(2, 8)}`;
 	const multiple = $derived(!slot);
+	const naming = $derived(!!names && !slot && !!versionId);
 	const accept = $derived(acceptFor(purpose));
 	const kinds = $derived(
 		purpose === 'brief'
@@ -59,19 +80,24 @@
 	);
 
 	let input: HTMLInputElement | undefined = $state();
-	let resumeInput: HTMLInputElement | undefined = $state();
-	let listHeading: HTMLElement | undefined = $state();
-	let resumeTarget: string | null = null;
+	let chooseButton: HTMLButtonElement | undefined = $state();
+	let list: UploadList | undefined = $state();
 	let dragging = $state(false);
-	let rowErrors = $state<Record<string, string>>({});
-	let unfinishedErrors = $state<Record<string, string>>({});
 
-	onMount(() => {
-		void uploader.loadUnfinished();
+	// The naming step (P-1, P-5).
+	let staged = $state<File[]>([]);
+	let draftNames = $state<string[]>([]);
+	let base = $state('');
+	let nameErrors = $state<(string | null)[]>([]);
+	let namingHeading: HTMLElement | undefined = $state();
+
+	$effect(() => {
+		busy = uploader.busy;
 	});
+
 	onDestroy(() => uploader.destroy());
 
-	// Leaving the page while a file is still being sent asks first.
+	// Closing the tab or going to another site while a file is still being sent asks first.
 	$effect(() => {
 		if (!uploader.busy) return;
 		const warn = (e: BeforeUnloadEvent) => {
@@ -81,84 +107,63 @@
 		window.addEventListener('beforeunload', warn);
 		return () => window.removeEventListener('beforeunload', warn);
 	});
+	// A link inside the app too (F-2): SvelteKit navigations never fire `beforeunload`.
+	beforeNavigate((nav) => guardNavigation(nav, uploader.busy));
 
-	async function focusList() {
-		await tick();
-		listHeading?.focus();
+	function queue(files: File[], itemNames?: string[]) {
+		uploader.add(files, { note, names: itemNames });
+		onstarted?.(files);
 	}
 
 	async function picked(files: FileList | null | undefined) {
 		if (!files || files.length === 0) return;
 		const chosen = multiple ? [...files] : [files[0]];
-		uploader.add(chosen, { note });
 		if (input) input.value = '';
-		await focusList();
-	}
-
-	function toggle(item: UploadItem) {
-		rowErrors[item.id] = '';
-		if (item.state === 'paused' || item.state === 'failed') void uploader.resume(item.id);
-		else uploader.pause(item.id);
-	}
-
-	async function cancel(item: UploadItem) {
-		rowErrors[item.id] = '';
-		const trigger = document.activeElement as HTMLElement | null;
-		if (item.sessionId) {
-			const ok = await confirmAction({
-				title: `Cancel the upload of ${item.name}?`,
-				body: 'What has been sent so far is discarded, and the file has to be uploaded again from the start.',
-				confirmLabel: 'Cancel upload',
-				cancelLabel: 'Keep uploading',
-				danger: true
-			});
-			if (!ok) {
-				trigger?.focus();
-				return;
-			}
-		}
-		const result = await uploader.cancel(item.id);
-		if (result.status !== 'ok') {
-			rowErrors[item.id] = messageOf(result, { confirmed: !!item.sessionId });
+		if (naming && names) {
+			staged = chosen;
+			base = names.base ?? '';
+			draftNames = names.base ? sequenceNames(names.base, chosen.length, names.taken) : chosen.map(() => '');
+			nameErrors = chosen.map(() => null);
+			await tick();
+			namingHeading?.focus();
 			return;
 		}
-		if (!uploader.items.some((i) => i.id === item.id)) await focusList();
+		queue(chosen);
+		await list?.focus();
 	}
 
-	async function remove(item: UploadItem) {
-		uploader.remove(item.id);
-		await focusList();
+	function renumber() {
+		if (!names) return;
+		const b = base.trim();
+		if (!b) return;
+		draftNames = sequenceNames(b, staged.length, names.taken);
+		nameErrors = staged.map(() => null);
 	}
 
-	function chooseResume(u: UnfinishedUpload) {
-		unfinishedErrors[u.sessionId] = '';
-		resumeTarget = u.sessionId;
-		resumeInput?.click();
+	async function startNamed(e: SubmitEvent) {
+		e.preventDefault();
+		if (!names) return;
+		nameErrors = checkItemNames(draftNames, names.inVersion, true);
+		const first = nameErrors.findIndex((x) => x !== null);
+		if (first >= 0) {
+			await tick();
+			document.getElementById(`${uid}-name-${first}`)?.focus();
+			return;
+		}
+		const files = staged;
+		const itemNames = draftNames.map((n) => n.trim());
+		staged = [];
+		draftNames = [];
+		queue(files, itemNames);
+		await list?.focus();
 	}
 
-	async function resumePicked(files: FileList | null | undefined) {
-		const target = resumeTarget;
-		const file = files?.[0];
-		if (resumeInput) resumeInput.value = '';
-		if (!target || !file) return;
-		const result = await uploader.resumeWith(target, file);
-		if (result.ok) await focusList();
-		else unfinishedErrors[target] = result.message;
-	}
-
-	async function discard(u: UnfinishedUpload) {
-		unfinishedErrors[u.sessionId] = '';
-		const ok = await confirmAction({
-			title: `Discard the unfinished upload of ${u.name}?`,
-			body: 'What has been sent so far is deleted. You can’t undo this.',
-			confirmLabel: 'Discard upload',
-			cancelLabel: 'Keep it',
-			danger: true
-		});
-		if (!ok) return;
-		const result = await uploader.discard(u.sessionId);
-		const message = messageOf(result, { confirmed: true });
-		if (message) unfinishedErrors[u.sessionId] = message;
+	async function cancelNaming() {
+		staged = [];
+		draftNames = [];
+		nameErrors = [];
+		await tick();
+		chooseButton?.focus();
 	}
 
 	function onDrop(e: DragEvent) {
@@ -171,94 +176,88 @@
 <section class="uploader" aria-labelledby="{uid}-title" data-testid="uploader">
 	<svelte:element this={`h${level}`} id="{uid}-title" class="title">{title}</svelte:element>
 
-	<div
-		class="drop"
-		class:dragging
-		role="group"
-		aria-labelledby="{uid}-title"
-		aria-describedby="{uid}-hint"
-		ondragover={(e) => {
-			e.preventDefault();
-			dragging = true;
-		}}
-		ondragleave={() => (dragging = false)}
-		ondrop={onDrop}
-	>
-		<button type="button" class="btn" onclick={() => input?.click()} aria-describedby="{uid}-hint">
-			{multiple ? 'Choose files' : 'Choose a file'}
-		</button>
-		<span class="drop-hint muted" aria-hidden="true">or drop {multiple ? 'them' : 'it'} here</span>
-		<p class="hint" id="{uid}-hint">{kinds}. Up to 10 GB per file.</p>
-		<input
-			bind:this={input}
-			type="file"
-			{multiple}
-			{accept}
-			hidden
-			data-testid="upload-input"
-			onchange={(e) => picked(e.currentTarget.files)}
-		/>
-		<input
-			bind:this={resumeInput}
-			type="file"
-			{accept}
-			hidden
-			data-testid="resume-input"
-			onchange={(e) => resumePicked(e.currentTarget.files)}
-		/>
-	</div>
-
-	{#if uploader.unfinished.length > 0}
-		<div class="unfinished" data-testid="unfinished-uploads">
-			<svelte:element this={`h${level + 1}`} class="list-title">Unfinished uploads</svelte:element>
-			<ul>
-				{#each uploader.unfinished as u (u.sessionId)}
-					<li class="unfinished-row" data-testid="unfinished-row">
-						<p class="unfinished-text" id="{uid}-{u.sessionId}-text">
-							Unfinished: {u.name} ({u.percent} %). Choose the same file to continue.
-						</p>
-						<div class="actions">
-							<button
-								type="button"
-								class="btn secondary"
-								onclick={() => chooseResume(u)}
-								aria-describedby={unfinishedErrors[u.sessionId] ? `${uid}-${u.sessionId}-error` : undefined}
-							>
-								Choose file<span class="sr-only"> to continue {u.name}</span>
-							</button>
-							<button type="button" class="link-button" onclick={() => discard(u)}>
-								Discard<span class="sr-only"> unfinished upload of {u.name}</span>
-							</button>
-						</div>
-						<FormMessage message={unfinishedErrors[u.sessionId] ?? ''} id="{uid}-{u.sessionId}-error" />
+	{#if staged.length === 0}
+		<div
+			class="drop"
+			class:dragging
+			role="group"
+			aria-labelledby="{uid}-title"
+			aria-describedby="{uid}-hint"
+			ondragover={(e) => {
+				e.preventDefault();
+				dragging = true;
+			}}
+			ondragleave={() => (dragging = false)}
+			ondrop={onDrop}
+		>
+			<button type="button" class="btn" bind:this={chooseButton} onclick={() => input?.click()} aria-describedby="{uid}-hint">
+				{multiple ? 'Choose files' : 'Choose a file'}
+			</button>
+			<span class="drop-hint muted" aria-hidden="true">or drop {multiple ? 'them' : 'it'} here</span>
+			<p class="hint" id="{uid}-hint">
+				{kinds}. Up to 10 GB per file.{#if naming}{' '}Each file becomes its own item, and you name the items next: the client sees those names, never the files’ names.{/if}
+			</p>
+		</div>
+	{:else if names}
+		<form class="naming" onsubmit={startNamed} novalidate data-testid="name-items">
+			<svelte:element this={`h${level + 1}`} class="list-title" tabindex="-1" bind:this={namingHeading}>
+				Name the {staged.length === 1 ? 'item' : `${staged.length} items`}
+			</svelte:element>
+			<p class="hint" id="{uid}-naming-hint">
+				The client sees these names, never the files’ names.
+				{names.base === null
+					? (names.emptyHint ?? 'Leave a name empty and it is called “Item” with the next number.')
+					: 'Change any of them, or number them from another name.'}
+			</p>
+			{#if names.base !== null && staged.length > 1}
+				<div class="renumber">
+					<label for="{uid}-base">Number them as</label>
+					<input id="{uid}-base" class="field" type="text" maxlength={MAX_ITEM_NAME} autocomplete="off" bind:value={base} />
+					<button type="button" class="btn secondary" onclick={renumber}>Renumber</button>
+				</div>
+			{/if}
+			<ol class="names">
+				{#each staged as file, i (i)}
+					<li>
+						<label for="{uid}-name-{i}">
+							Item name for <span class="file">{file.name}</span>
+							<span class="muted">({formatBytes(file.size)})</span>
+						</label>
+						<input
+							id="{uid}-name-{i}"
+							class="field"
+							type="text"
+							maxlength={MAX_ITEM_NAME + 1}
+							autocomplete="off"
+							placeholder={names.base === null ? 'Left empty: named for you' : undefined}
+							bind:value={draftNames[i]}
+							aria-invalid={nameErrors[i] ? 'true' : undefined}
+							aria-describedby="{uid}-naming-hint{nameErrors[i] ? ` ${uid}-name-${i}-error` : ''}"
+							data-testid="item-name-input"
+						/>
+						<FormMessage message={nameErrors[i] ?? ''} id="{uid}-name-{i}-error" />
 					</li>
 				{/each}
-			</ul>
-		</div>
+			</ol>
+			<div class="actions">
+				<button type="submit" class="btn" data-testid="start-named-upload">
+					Upload {staged.length === 1 ? 'the file' : `${staged.length} files`}
+				</button>
+				<button type="button" class="btn secondary" onclick={cancelNaming}>Choose other files</button>
+			</div>
+		</form>
 	{/if}
+	<input
+		bind:this={input}
+		type="file"
+		{multiple}
+		{accept}
+		hidden
+		data-testid="upload-input"
+		onchange={(e) => picked(e.currentTarget.files)}
+	/>
 
-	{#if uploader.items.length > 0}
-		<svelte:element
-			this={`h${level + 1}`}
-			class="list-title"
-			tabindex="-1"
-			bind:this={listHeading}
-			data-testid="upload-list-heading"
-		>
-			Uploads ({uploader.items.length})
-		</svelte:element>
-		<ul class="rows">
-			{#each uploader.items as item (item.id)}
-				<UploadRow
-					{item}
-					actionError={rowErrors[item.id] ?? ''}
-					ontoggle={() => toggle(item)}
-					oncancel={() => cancel(item)}
-					onremove={() => remove(item)}
-				/>
-			{/each}
-		</ul>
-	{/if}
+	<UploadList bind:this={list} {uploader} level={(level + 1) as 3 | 4 | 5} fallback={() => chooseButton} />
 
 	<p class="sr-only" role="status" aria-live="polite" data-testid="upload-announcer">{uploader.announcement}</p>
 </section>
@@ -304,26 +303,40 @@
 			display: none;
 		}
 	}
-	ul {
-		margin: 0;
-		padding: 0;
+	.naming {
 		display: grid;
 		gap: var(--space-3);
-	}
-	.unfinished {
-		display: grid;
-		gap: var(--space-3);
-	}
-	.unfinished-row {
-		list-style: none;
 		padding: var(--space-4);
-		border: 1px solid var(--warning);
-		border-radius: var(--radius-input);
-		display: grid;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		background: var(--surface-1);
+	}
+	.naming .hint {
+		margin: 0;
+	}
+	.renumber {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--space-2);
 	}
-	.unfinished-text {
+	.renumber .field {
+		width: auto;
+		flex: 1 1 10rem;
+	}
+	.names {
 		margin: 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: var(--space-3);
+	}
+	.names li {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.file {
+		overflow-wrap: anywhere;
 	}
 	.actions {
 		display: flex;
@@ -335,7 +348,8 @@
 		.drop {
 			padding: var(--space-4);
 		}
-		.drop .btn {
+		.drop .btn,
+		.actions .btn {
 			width: 100%;
 		}
 	}

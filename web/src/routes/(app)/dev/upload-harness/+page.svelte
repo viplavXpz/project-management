@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { provideMutator } from '$lib/ui/mutate.svelte';
+	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import Uploader from '$lib/upload/Uploader.svelte';
 
 	let { data } = $props();
@@ -13,6 +14,7 @@
 
 <div class="harness">
 	<h1>Upload harness</h1>
+	<UnfinishedUploads project={data.project} purposes={[data.purpose]} />
 	<Uploader
 		project={data.project}
 		purpose={data.purpose}

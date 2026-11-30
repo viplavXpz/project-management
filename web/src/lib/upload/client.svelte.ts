@@ -31,11 +31,11 @@ import {
 	RETRY_DELAYS_MS,
 	checkResume,
 	createRate,
+	hearsConnection,
 	isBusy,
 	milestoneCrossed,
 	precheck,
 	sentBytes,
-	slotNameFor,
 	transition,
 	type UploadEvent,
 	type UploadState
@@ -69,6 +69,8 @@ export interface UploadItem {
 	canRetry?: boolean;
 	sessionId?: string;
 	fileId?: string;
+	/** The item it goes into, when named on this page (what the client will see). */
+	itemName?: string;
 }
 
 /** A session the server still holds that this page is not running (closed tab, other device). */
@@ -78,6 +80,12 @@ export interface UnfinishedUpload {
 	size: number;
 	percent: number;
 	status: string;
+	purpose: FilePurpose;
+	/** Where it goes, when this browser remembers (its IndexedDB record): the version and item. */
+	versionId: string | null;
+	slotId: string | null;
+	/** Whether this browser remembers the session at all (else it was started elsewhere). */
+	known: boolean;
 }
 
 export type SlotTarget = { id: string } | { name: string };
@@ -87,8 +95,14 @@ export interface UploaderOptions {
 	purpose: FilePurpose;
 	/** The version the files are for (review or final). Each file is attached to it after upload. */
 	versionId?: string | null;
-	/** The slot: an existing one, or a name (found or created). Without one, each file gets a slot named after it. */
+	/**
+	 * The slot: an existing one, or a name (found or created). Without one, each file gets the
+	 * name given with it (`add(files, { names })`) or, without a name, the server's neutral one
+	 * ("Item 3", "Master 3"): never the file's name, which clients would see (P-1, S-1).
+	 */
 	slot?: SlotTarget | null;
+	/** Which purposes `loadUnfinished` lists (default: `purpose` only). */
+	unfinishedPurposes?: FilePurpose[];
 	/** The page's mutator (for Cancel). */
 	mutator?: Mutator;
 	/** Called once a file is uploaded (and attached, when there is a version). */
@@ -103,9 +117,13 @@ export const PART_FAILED =
 	'Part of the file could not be sent after several tries. Check your connection, then choose Resume.';
 export const DIFFERENT_FILE = 'This is a different file';
 const WORKER_FAILED = 'The uploader could not start in this browser. Reload the page and try again.';
+// P-3: the version page really has a way to do this now ("Add an uploaded file").
 const NOT_ATTACHED =
-	'Uploaded, but it could not be added to the version, so add it from the version page:';
-const NO_TARGET_RESUMED = 'Uploaded. Add it to the version from the version page.';
+	'Uploaded, but it could not be added to the version. Use “Add an uploaded file” on the version to add it.';
+const NO_TARGET_RESUMED =
+	'Uploaded. This browser doesn’t know which version it was for: use “Add an uploaded file” on the version to add it.';
+/** How long each sentence stays in the live region before the next one (F-7). */
+const ANNOUNCE_GAP_MS = 1500;
 
 /** Plain sentences for files the server could not prepare (shared with the versions page). */
 const FAILURE_TEXT = FILE_FAILURE_TEXT;
@@ -134,6 +152,8 @@ interface Runtime {
 	fraction: number;
 	pollTimer: ReturnType<typeof setTimeout> | null;
 	note: string | null;
+	/** The item name typed for this file, or null for the server's neutral name. */
+	slotName: string | null;
 }
 
 export function createUploader(options: UploaderOptions) {
@@ -147,7 +167,28 @@ export function createUploader(options: UploaderOptions) {
 	let destroyed = false;
 	let attachChain: Promise<void> = Promise.resolve();
 
-	function say(text: string) {
+	// F-7: sentences are queued, each shown long enough to be read out, so "X uploaded." is not
+	// replaced at once by "Uploading Y started." before a screen reader speaks it. Quarter
+	// progress of the same file replaces its own older entry instead of piling up.
+	const pending: string[] = [];
+	let announceTimer: ReturnType<typeof setTimeout> | null = null;
+	function nextAnnouncement() {
+		announceTimer = null;
+		const text = pending.shift();
+		if (text === undefined || destroyed) return;
+		show(text);
+		announceTimer = setTimeout(nextAnnouncement, ANNOUNCE_GAP_MS);
+	}
+	function say(text: string, replacePrefix?: string) {
+		if (replacePrefix) {
+			const at = pending.findIndex((p) => p.startsWith(replacePrefix));
+			if (at >= 0) pending.splice(at, 1);
+		}
+		pending.push(text);
+		if (!announceTimer) nextAnnouncement();
+	}
+
+	function show(text: string) {
 		// The same sentence twice in a row is announced again thanks to the changing space.
 		announcement = announcement === text ? `${text} ` : text;
 	}
@@ -188,7 +229,8 @@ export function createUploader(options: UploaderOptions) {
 			rate: createRate(),
 			fraction: 0,
 			pollTimer: null,
-			note: null
+			note: null,
+			slotName: null
 		};
 	}
 
@@ -219,15 +261,25 @@ export function createUploader(options: UploaderOptions) {
 		if (next) void begin(next);
 	}
 
-	/** Queue files for upload. Files the server would refuse fail at once, with the reason. */
-	function add(files: Iterable<File>, extra: { note?: string | null } = {}): UploadItem[] {
+	/**
+	 * Queue files for upload. Files the server would refuse fail at once, with the reason.
+	 * `names[i]` is the item name for `files[i]` (empty or missing: the server names it).
+	 */
+	function add(
+		files: Iterable<File>,
+		extra: { note?: string | null; names?: readonly (string | null | undefined)[] } = {}
+	): UploadItem[] {
 		const added: UploadItem[] = [];
+		let index = 0;
 		for (const file of files) {
 			const item: UploadItem = { id: `${prefix}-${++seq}`, name: file.name, size: file.size, sent: 0, state: 'queued' };
 			items.push(item);
 			const live = items[items.length - 1];
 			const rt = newRuntime(file, options.versionId ?? null, null);
 			rt.note = extra.note ?? null;
+			rt.slotName = extra.names?.[index]?.trim() || null;
+			index += 1;
+			if (rt.slotName) live.itemName = rt.slotName;
 			runtimes.set(live.id, rt);
 			added.push(live);
 			const refused = precheck(options.purpose, file.name, file.size);
@@ -255,7 +307,10 @@ export function createUploader(options: UploaderOptions) {
 		if (options.versionId) {
 			body.version_id = options.versionId;
 			if (options.slot && 'id' in options.slot) body.slot_id = options.slot.id;
-			else body.slot_name = options.slot?.name ?? slotNameFor(file.name);
+			else if (options.slot) body.slot_name = options.slot.name;
+			else if (rt.slotName) body.slot_name = rt.slotName;
+			// Neither: the server makes a new item with a neutral name ("Item 3" / "Master 3",
+			// fix contract 2), never one from the file name.
 		}
 		let res: Response;
 		try {
@@ -336,7 +391,7 @@ export function createUploader(options: UploaderOptions) {
 				const fraction = item.size > 0 ? msg.sent / item.size : 1;
 				const step = milestoneCrossed(rt.fraction, fraction);
 				rt.fraction = fraction;
-				if (step !== null) say(`${item.name}: ${step} % uploaded.`);
+				if (step !== null) say(`${item.name}: ${step} % uploaded.`, `${item.name}: `);
 				break;
 			}
 			case 'parts-sent':
@@ -417,14 +472,21 @@ export function createUploader(options: UploaderOptions) {
 		move(live, 'completed');
 		say(`${live.name} uploaded.`);
 		startNext();
+		let attached = false;
 		if (rt?.targetUnknown) {
 			live.note = NO_TARGET_RESUMED;
 		} else if (rt?.versionId && rt.slotId) {
-			attachChain = attachChain.then(() => attach(live, rt));
-			await attachChain;
+			const run = attachChain.then(() => attach(live, rt));
+			attachChain = run.then(() => undefined);
+			attached = await run;
+		} else if (rt?.versionId) {
+			// The server gave no item for it (an older API, or the version changed meanwhile).
+			live.note = NOT_ATTACHED;
 		}
 		if (live.fileId) options.onUploaded?.(live.fileId, live);
-		if (rt?.versionId && !rt.targetUnknown) watch(live, rt, 0);
+		// Only a file that is in the version can be watched there (F-12: a failed attach would
+		// otherwise be polled for two hours).
+		if (attached && rt) watch(live, rt, 0);
 	}
 
 	/**
@@ -432,10 +494,10 @@ export function createUploader(options: UploaderOptions) {
 	 * as it is on the server, under the version lock, so two uploads into different slots at
 	 * once never overwrite each other (a GET + full-list PUT here would).
 	 */
-	async function attach(item: UploadItem, rt: Runtime) {
+	async function attach(item: UploadItem, rt: Runtime): Promise<boolean> {
 		const project = options.project;
 		const versionId = rt.versionId;
-		if (!versionId || !rt.slotId || !item.fileId) return;
+		if (!versionId || !rt.slotId || !item.fileId) return false;
 		const path = `/api/projects/${project}/versions/${versionId}/items/${rt.slotId}`;
 		for (let attempt = 0; attempt < 3; attempt++) {
 			let res: Response | null = null;
@@ -450,15 +512,16 @@ export function createUploader(options: UploaderOptions) {
 				} catch {
 					// The page shows the new item on its next load.
 				}
-				return;
+				return true;
 			}
 			if (res && res.status < 500 && res.status !== 429) {
 				item.note = `${NOT_ATTACHED} ${await errorText(res)}`;
-				return;
+				return false;
 			}
 			await wait(RETRY_DELAYS_MS[attempt]);
 		}
 		item.note = `${NOT_ATTACHED} ${NETWORK_ERROR}`;
+		return false;
 	}
 
 	/** Watch the file's processing on the version until it is ready or failed (up to two hours). */
@@ -479,9 +542,16 @@ export function createUploader(options: UploaderOptions) {
 						say(`${live.name} is ready.`);
 						return;
 					}
-					if (file && ['failed', 'corrupt', 'rejected'].includes(file.status)) {
+					if (!file) {
+						// No longer in the version (replaced or removed meanwhile): stop watching.
+						return;
+					}
+					if (['failed', 'corrupt', 'rejected'].includes(file.status)) {
 						move(live, 'error');
-						live.error = FAILURE_TEXT[file.failure_code ?? ''] ?? FAILED_FALLBACK;
+						live.error =
+							file.status === 'corrupt'
+								? FAILURE_TEXT.corrupt
+								: (FAILURE_TEXT[file.failure_code ?? ''] ?? FAILED_FALLBACK);
 						live.canRetry = false;
 						say(`${live.name} could not be prepared. ${live.error}`);
 						return;
@@ -520,6 +590,9 @@ export function createUploader(options: UploaderOptions) {
 				// Both finished just as it was paused: nothing is left to send.
 				await complete(item);
 			} else if (rt.worker) {
+				// F-4: tell the engine how the connection is now, before it carries on (it may
+				// have gone offline before the pause and come back while paused).
+				post(id, { type: navigator.onLine === false ? 'offline' : 'online' });
 				post(id, { type: 'resume' });
 				if (rt.partsSent) move(item, 'parts_sent');
 			}
@@ -635,9 +708,11 @@ export function createUploader(options: UploaderOptions) {
 		const all = (await res.json()) as UploadSummary[];
 		await pruneRecords(options.project, new Set(all.map((s) => s.upload_id)));
 		const mine = new Set(items.map((i) => i.sessionId).filter(Boolean));
+		const purposes = new Set<FilePurpose>(options.unfinishedPurposes ?? [options.purpose]);
 		const list: UnfinishedUpload[] = [];
 		for (const s of all) {
-			if (s.purpose !== options.purpose || mine.has(s.upload_id)) continue;
+			if (!purposes.has(s.purpose) || mine.has(s.upload_id)) continue;
+			const record = await getRecord(s.upload_id);
 			let done = 0;
 			try {
 				const st = await api(fetch, `/api/uploads/${s.upload_id}`);
@@ -653,7 +728,11 @@ export function createUploader(options: UploaderOptions) {
 				name: s.original_name,
 				size: s.size,
 				percent: s.size > 0 ? Math.floor((done / s.size) * 100) : 0,
-				status: s.status
+				status: s.status,
+				purpose: s.purpose,
+				versionId: record?.versionId ?? null,
+				slotId: record?.slotId ?? null,
+				known: !!record
 			});
 		}
 		if (!destroyed) unfinished = list;
@@ -681,8 +760,11 @@ export function createUploader(options: UploaderOptions) {
 				message: `${DIFFERENT_FILE}. Choose ${status.original_name} (${formatBytes(status.size)}) to continue.`
 			};
 		}
+		// P-4: this browser's record says where the file goes, so it is added to its original
+		// version and item, whichever uploader resumes it. Without a record (another browser,
+		// cleared storage) a review file or master is uploaded and then added by hand.
 		const rt = newRuntime(file, record?.versionId ?? null, record?.slotId ?? null);
-		rt.targetUnknown = !record && !!options.versionId;
+		rt.targetUnknown = !record && status.purpose !== 'brief';
 		if (!record) {
 			await putRecord({
 				sessionId,
@@ -734,14 +816,15 @@ export function createUploader(options: UploaderOptions) {
 	// Connection and teardown
 	// ---------------------------------------------------------------------------------------
 
+	// F-4: every row with an engine hears about the connection, paused ones included.
 	function onOffline() {
 		for (const i of items) {
-			if (i.state === 'uploading') post(i.id, { type: 'offline' });
+			if (hearsConnection(i.state)) post(i.id, { type: 'offline' });
 		}
 	}
 	function onOnline() {
 		for (const i of items) {
-			if (i.state === 'offline' || i.state === 'uploading') post(i.id, { type: 'online' });
+			if (hearsConnection(i.state)) post(i.id, { type: 'online' });
 		}
 	}
 	if (typeof window !== 'undefined') {
@@ -751,6 +834,7 @@ export function createUploader(options: UploaderOptions) {
 
 	function destroy() {
 		destroyed = true;
+		if (announceTimer) clearTimeout(announceTimer);
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('offline', onOffline);
 			window.removeEventListener('online', onOnline);

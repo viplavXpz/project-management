@@ -105,6 +105,9 @@
 			{#if item.state === 'failed'}<span aria-hidden="true">! </span>{/if}{status}
 		</span>
 	</div>
+	{#if item.itemName}
+		<p class="detail muted" data-testid="upload-item-name">Into the item “{item.itemName}”</p>
+	{/if}
 	<progress
 		id={progressId}
 		max={Math.max(1, item.size)}

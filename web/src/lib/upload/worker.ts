@@ -175,7 +175,13 @@ export class UploadEngine {
 
 	setOnline(online: boolean) {
 		this.online = online;
-		if (this.stopped || this.failed || this.paused) return;
+		if (this.stopped || this.failed) return;
+		if (this.paused) {
+			// The row shows "paused", not "offline": once the connection is back, a later loss
+			// must be shown again (F-4).
+			if (online) this.offlineShown = false;
+			return;
+		}
 		// Say so at once: parts in flight on a lost connection may only fail much later.
 		if (!online && !this.offlineShown) {
 			this.offlineShown = true;
