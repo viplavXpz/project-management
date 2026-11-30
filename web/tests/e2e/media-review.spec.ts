@@ -292,11 +292,49 @@ test('image_zoom_loads_full_rendition_and_keyboard_pans', async ({ page }) => {
 	await expect.poll(translateX).toBeLessThan(before);
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(translateX).toBeCloseTo(before, 0);
-	// 0 goes back to fit; "100 %" shows actual pixels.
+	// 0 goes back to fit; "Actual size" shows actual pixels. One button is pressed at a time,
+	// and the readout is the only "N %" on the bar (QA3-11).
+	await page.keyboard.press('0');
+	const fitButton = page.getByRole('button', { name: 'Fit' });
+	const actual = page.getByRole('button', { name: 'Actual size' });
+	await expect(fitButton).toHaveAttribute('aria-pressed', 'true');
+	await expect(actual).toHaveAttribute('aria-pressed', 'false');
+	await actual.click();
+	await expect(page.getByTestId('zoom-display')).toHaveText('100 %');
+	await expect(actual).toHaveAttribute('aria-pressed', 'true');
+	await expect(fitButton).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByTestId('image-viewer').getByText(/^\d+ %$/)).toHaveCount(1);
+});
+
+test('small_image_fits_the_stage_and_actual_size_shows_its_pixels', async ({ page }) => {
+	// QA3-11: a 48 × 40 still is scaled up to the stage at Fit, not left tiny in the middle.
+	const [image] = await setup(page, ['image_alpha']);
+	await openHarness(page, [image]);
+	const viewer = page.getByTestId('image-viewer');
+	const img = viewer.locator('img');
+	const box = viewer.getByRole('application', { name: /zoom/ });
+	await expect(img).toBeVisible();
+	const shown = async () => (await img.boundingBox())!;
+	const area = (await box.boundingBox())!;
+	await expect
+		.poll(async () => {
+			const r = await shown();
+			return Math.max(r.width / area.width, r.height / area.height);
+		})
+		.toBeCloseTo(1, 2);
+	expect(Number((await page.getByTestId('zoom-display').textContent())!.replace(/\D/g, ''))).toBeGreaterThan(100);
+	await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByRole('button', { name: 'Zoom out' })).not.toHaveAttribute('aria-disabled', 'true');
+
+	await page.getByRole('button', { name: 'Actual size' }).click();
+	await expect(page.getByTestId('zoom-display')).toHaveText('100 %');
+	await expect.poll(async () => Math.round((await shown()).width)).toBe(48);
+	expect(Math.round((await shown()).height)).toBe(40);
+	// Actual size is as far out as a small image goes.
+	await expect(page.getByRole('button', { name: 'Zoom out' })).toHaveAttribute('aria-disabled', 'true');
+	await box.focus();
 	await page.keyboard.press('0');
 	await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
-	await page.getByRole('button', { name: '100 %' }).click();
-	await expect(page.getByTestId('zoom-display')).toHaveText('100 %');
 });
 
 test('image with alpha shows a checkerboard', async ({ page }) => {
@@ -440,6 +478,51 @@ test('player_controls_usable_at_375px', async ({ page }) => {
 	await expect(page.getByTestId('image-viewer')).toBeVisible();
 	expect(await small()).toEqual([]);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+/** The <video>'s on-screen box. */
+async function videoBox(page: Page) {
+	return (await page.locator('video').boundingBox())!;
+}
+
+test('phone_video_stage_takes_the_video_shape', async ({ page }) => {
+	// QA3-15: at 375 px a 16:9 video gets a 16:9 screen across the full width, not a tall box.
+	await page.setViewportSize({ width: 375, height: 812 });
+	const [video] = await setup(page, ['video']);
+	await openHarness(page, [video]);
+	await videoReady(page);
+	const stage = (await page.getByTestId('media-stage').boundingBox())!;
+	const r = await videoBox(page);
+	expect(r.width).toBeGreaterThanOrEqual(stage.width - 4);
+	expect(r.width / r.height).toBeCloseTo(320 / 180, 1);
+	// Controls are still under the picture, inside the stage.
+	await expect(page.getByRole('button', { name: 'Play' })).toBeInViewport();
+});
+
+test('phone_vertical_video_fills_the_width_up_to_a_max_height', async ({ page }) => {
+	// QA3-15: a 9:16 video played about 145 px wide on a 375 px phone. The manifest's proxy size
+	// sets the screen's shape, so a manifest that says 1080 × 1920 gives a vertical screen.
+	await page.setViewportSize({ width: 375, height: 812 });
+	const [video] = await setup(page, ['video']);
+	await page.route(/\/api\/projects\/[^/]+\/files\/[^/]+\/media$/, async (route) => {
+		const res = await route.fetch();
+		const body = await res.json();
+		body.width = 1080;
+		body.height = 1920;
+		for (const s of body.sources) {
+			s.width = 1080;
+			s.height = 1920;
+		}
+		await route.fulfill({ response: res, json: body });
+	});
+	await openHarness(page, [video]);
+	const r = await videoBox(page);
+	const viewport = page.viewportSize()!;
+	// Far wider than the old ~145 px strip, and never taller than 75 % of the screen.
+	expect(r.width).toBeGreaterThan(300);
+	expect(r.height).toBeLessThanOrEqual(viewport.height * 0.75 + 1);
+	expect(r.height).toBeGreaterThan(r.width);
+	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
 });
 
 test('reduced_motion_no_autoplay_no_watermark_animation', async ({ page }) => {

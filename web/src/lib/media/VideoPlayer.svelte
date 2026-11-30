@@ -67,6 +67,16 @@
 		}).options
 	);
 	const current = $derived(sources.find((s) => s.rendition === rendition) ?? null);
+	/** The picture's size from the element, for a manifest that does not give the proxy's size. */
+	let natural = $state<{ w: number; h: number } | null>(null);
+	// QA3-15: on a phone the screen takes the video's own shape (up to a maximum height), so a
+	// vertical video fills the width instead of playing as a thin strip in a fixed-height box.
+	const aspect = $derived.by(() => {
+		const sized = current?.width && current?.height ? current : sources.find((s) => s.width && s.height);
+		const w = sized?.width ?? natural?.w;
+		const h = sized?.height ?? natural?.h;
+		return w && h ? `${w} / ${h}` : null;
+	});
 	const rate = $derived(roundedFps(fps));
 
 	onMount(() => {
@@ -108,6 +118,9 @@
 	}
 
 	function onloadedmetadata() {
+		if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+			natural = { w: video.videoWidth, h: video.videoHeight };
+		}
 		watchFrames();
 		failed = '';
 		const r = restore;
@@ -249,6 +262,8 @@
 	tabindex="0"
 	data-testid="video-player"
 	data-frame={frame}
+	class:shaped={!!aspect && !fullscreen}
+	style:--video-aspect={aspect}
 	{onkeydown}
 >
 	<div class="screen">
@@ -357,6 +372,17 @@
 		align-items: center;
 		justify-content: center;
 		background: #000;
+	}
+	/* Phones: the screen has the video's aspect ratio, capped so the controls stay in view. */
+	@media (max-width: 767px) {
+		.player.shaped {
+			height: auto;
+		}
+		.player.shaped .screen {
+			flex: none;
+			aspect-ratio: var(--video-aspect);
+			max-height: 75svh;
+		}
 	}
 	video {
 		display: block;

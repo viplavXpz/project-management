@@ -115,6 +115,7 @@
 	bind:this={stage}
 	data-testid="media-stage"
 	data-kind={manifest.media_kind}
+	class:shaped={manifest.media_kind === 'video' && !notReady && !fullscreen}
 >
 	{#key manifest.file_id}
 	{#if notReady}
@@ -175,6 +176,13 @@
 		border-radius: var(--radius-card);
 		background: #000;
 		border: 1px solid var(--border);
+	}
+	/* QA3-15: on a phone a video stage is as tall as the video's shape needs (VideoPlayer caps it). */
+	@media (max-width: 767px) {
+		.stage.shaped {
+			height: auto;
+			min-height: 0;
+		}
 	}
 	.stage.fullscreen {
 		border-radius: 0;

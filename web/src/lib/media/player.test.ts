@@ -3,6 +3,7 @@ import type { MediaSource, MediaSprite } from './types';
 import {
 	clampPan,
 	fitScale,
+	minZoom,
 	frameAtPosition,
 	frameLabel,
 	frameValueText,
@@ -143,9 +144,16 @@ describe('scrubber', () => {
 });
 
 describe('image viewer maths', () => {
-	it('fits the image inside the box, never above natural size', () => {
+	it('fits the image inside the box, scaling small images up to it (QA3-11)', () => {
 		expect(fitScale(1000, 500, 3000, 2000)).toBeCloseTo(0.25);
-		expect(fitScale(1000, 1000, 48, 40)).toBe(1);
+		expect(fitScale(1000, 1000, 48, 40)).toBeCloseTo(1000 / 48);
+		expect(fitScale(960, 800, 48, 40)).toBeCloseTo(20);
+	});
+
+	it('lets zoom out reach actual size when fit scales up, and no further than fit otherwise', () => {
+		expect(minZoom(0.25)).toBe(1);
+		expect(minZoom(1)).toBe(1);
+		expect(minZoom(20)).toBeCloseTo(0.05);
 	});
 
 	it('loads the full rendition only when zoomed above fit', () => {

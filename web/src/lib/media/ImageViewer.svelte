@@ -1,11 +1,11 @@
 <!--
-	The still viewer: fit, 100 %, zoom with the wheel, pinch, the + − 0 keys and buttons, pan by
+	The still viewer: fit (small images scale up to the stage), actual size, zoom with the wheel, pinch, the + − 0 keys and buttons, pan by
 	dragging or with the arrow keys. Shows `image_review`, and loads `image_full` once zoomed above
 	fit. A checkerboard shows behind images with alpha. On an expired URL it asks for a fresh
 	manifest (the new URLs arrive as props).
 -->
 <script lang="ts">
-	import { clampPan, fitScale, imageKey, needsFullRendition, zoomAround, type View } from './player';
+	import { clampPan, fitScale, imageKey, minZoom, needsFullRendition, zoomAround, type View } from './player';
 	import type { MediaSource } from './types';
 
 	let {
@@ -49,9 +49,13 @@
 
 	const fit = $derived(fitScale(boxW, boxH, imgW, imgH));
 	const maxZoom = $derived(Math.max(8, 4 / fit));
+	const lowest = $derived(minZoom(fit));
 	const src = $derived(full && fullReady === full.url ? full.url : review?.url);
 	const rendition = $derived(full && fullReady === full.url ? 'image_full' : (review?.rendition ?? ''));
 	const percent = $derived(Math.round(view.scale * 100));
+	// QA3-11: one button is pressed at a time. At fit, Fit is; Actual size only when it differs.
+	const atFit = $derived(zoom === 1);
+	const atActual = $derived(!atFit && Math.abs(view.scale - 1) < 1e-6);
 
 	// Fit (and re-fit on resize) while not zoomed in.
 	$effect(() => {
@@ -78,7 +82,7 @@
 	});
 
 	function setZoom(next: number, px = boxW / 2, py = boxH / 2) {
-		const z = Math.min(maxZoom, Math.max(1, next));
+		const z = Math.min(maxZoom, Math.max(lowest, next));
 		const v = zoomAround(view, fit * z, px, py);
 		zoom = z;
 		view = { ...clampPan(v.x, v.y, v.scale, boxW, boxH, imgW, imgH), scale: v.scale };
@@ -196,14 +200,15 @@
 				type="button"
 				class="ctl"
 				aria-label="Zoom out"
-				aria-disabled={zoom <= 1 ? 'true' : undefined}
-				onclick={() => zoom > 1 && setZoom(zoom * 0.8)}
+				aria-disabled={zoom <= lowest ? 'true' : undefined}
+				onclick={() => zoom > lowest && setZoom(zoom * 0.8)}
 			>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
 			</button>
-			<button type="button" class="btn secondary small" onclick={() => setZoom(1)} aria-pressed={zoom === 1}>Fit</button>
-			<button type="button" class="btn secondary small" onclick={() => setZoom(1 / fit)} aria-pressed={Math.abs(view.scale - 1) < 1e-6}>
-				100 %
+			<button type="button" class="btn secondary small" onclick={() => setZoom(1)} aria-pressed={atFit}>Fit</button>
+			<!-- Says what it does; the zoom readout beside the buttons is the only "N %" (QA3-11). -->
+			<button type="button" class="btn secondary small" onclick={() => setZoom(1 / fit)} aria-pressed={atActual}>
+				Actual size
 			</button>
 			<button
 				type="button"

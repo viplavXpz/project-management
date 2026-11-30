@@ -122,10 +122,18 @@ export function spriteTile(frame: number, sprite: MediaSprite): SpriteTile | nul
 
 // ---- Images -------------------------------------------------------------------------------
 
-/** The scale that fits an image inside a box, never above its natural size. */
+/**
+ * The scale that fits an image inside a box. Small images are scaled up to the box as well
+ * (QA3-11: a tiny still stayed tiny at Fit); "Actual size" shows their real pixels.
+ */
 export function fitScale(boxW: number, boxH: number, imgW: number, imgH: number): number {
 	if (!(imgW > 0) || !(imgH > 0) || !(boxW > 0) || !(boxH > 0)) return 1;
-	return Math.min(1, boxW / imgW, boxH / imgH);
+	return Math.min(boxW / imgW, boxH / imgH);
+}
+
+/** The smallest zoom (relative to fit): fit itself, or actual size when fit scales the image up. */
+export function minZoom(fit: number): number {
+	return fit > 1 ? 1 / fit : 1;
 }
 
 /** Zoom (relative to fit) above which the review rendition is too small and `image_full` loads. */
