@@ -50,6 +50,14 @@ cd web; npm install; npm run dev
 With Docker instead of the Windows script: `docker compose -f deploy/docker-compose.dev.yml up`
 starts Postgres on port 5544 with the same roles.
 
+**Migration order on an existing database.** `0018_gate_fixes` was written on `main` while
+`0016_jobs` and `0017_media` were still on the Plan 3 branch, so a database migrated from `main`
+before Plan 3 merged has 0018 applied but not 0016/0017. That is expected: `migrate` (sqlx)
+applies every version not recorded yet, lower ones included, so the next run adds 0016, 0017
+and the newer ones. 0016 stops with `role xp_worker is missing` until the worker role exists
+(`deploy/roles/add-worker-role.sql`); create it first. Never renumber or edit an applied
+migration: a changed checksum stops `migrate`.
+
 Locally, email and WhatsApp are **fakes** (`EMAIL_PROVIDER=capture`, `WHATSAPP_PROVIDER=fake`):
 nothing is ever sent. Signing in with a code is therefore tested through the test-only endpoints
 below, not by waiting for an email.

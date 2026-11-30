@@ -591,6 +591,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/files/unattached": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["unattached"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/files/{fid}/download": {
         parameters: {
             query?: never;
@@ -761,7 +793,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["remove"];
         options?: never;
         head?: never;
         patch: operations["rename"];
@@ -1486,6 +1518,12 @@ export interface components {
             name: string;
         };
         CreateVersion: {
+            /**
+             * Format: uuid
+             * @description Start with every item of this version (same milestone and kind) as carry-overs: the
+             *     same slots and files (`422 carry_source_missing` otherwise).
+             */
+            copy_items_from?: string | null;
             kind: components["schemas"]["VersionKind"];
             /** @description Up to 80 characters, one line. */
             label?: string | null;
@@ -1635,6 +1673,11 @@ export interface components {
         FileStudio: {
             /** Format: int64 */
             duration_ms?: number | null;
+            /**
+             * @description EXR files: the view transform the current renditions were made with
+             *     (`standard | aces_sdr`); absent when never chosen (the default, `standard`).
+             */
+            exr_view?: string | null;
             failure_code?: string | null;
             flags: string[];
             fps?: null | components["schemas"]["FpsView"];
@@ -2093,6 +2136,8 @@ export interface components {
         };
         /** @description What client users see of a project. No code, company, job type or members. */
         ProjectSummaryClient: {
+            /** @description Archived: still readable, nothing can be changed or uploaded. */
+            archived: boolean;
             /** Format: date */
             delivery_date?: string | null;
             /** @description Judged on the dates the client was given only. */
@@ -2286,6 +2331,21 @@ export interface components {
         };
         /** @enum {string} */
         Turn: "studio" | "client";
+        /**
+         * @description One of the caller's uploads no live version holds. No original name: like every list a
+         *     client could ever be shown, it is picked by kind, size and time (the studio item shows the
+         *     name once attached).
+         */
+        UnattachedFile: {
+            /** Format: uuid */
+            file_id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description `uploaded | processing | ready`. */
+            status: string;
+            uploaded_at: string;
+        };
         UpdateMilestone: {
             /**
              * Format: date
@@ -2432,6 +2492,8 @@ export interface components {
             created_at: string;
             /** @description The creator's name with `people.view_artist_names`, otherwise `"Studio"`. */
             created_by: string;
+            /** @description Whether the caller created it (the creator may delete it with the upload capability). */
+            created_by_me: boolean;
             ever_shared: boolean;
             /** Format: uuid */
             id: string;
@@ -3901,6 +3963,78 @@ export interface operations {
             };
         };
     };
+    unattached: {
+        parameters: {
+            query: {
+                /** @description `review` or `final` */
+                purpose: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnattachedFile"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description file_in_version | upload_in_progress | project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     download: {
         parameters: {
             query?: never;
@@ -4017,6 +4151,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description file_processing */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4433,6 +4574,43 @@ export interface operations {
                 };
                 content?: never;
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description slot_in_use | project_archived */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5548,6 +5726,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     project_watermark: {
@@ -5573,6 +5758,13 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_archived */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5783,7 +5975,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired */
+            /** @description parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired | project_archived */
             422: {
                 headers: {
                     [name: string]: unknown;
