@@ -448,6 +448,9 @@ pub async fn facts(
         ever_shared,
         shared_now,
         released,
+        // Task 6 reads the real columns; until then "ever released" means released now.
+        ever_released: released,
+        withdrawn: false,
         deleted,
         items_total: usize::try_from(total).unwrap_or(0),
         items_ready: usize::try_from(ready).unwrap_or(0),

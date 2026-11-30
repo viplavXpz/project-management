@@ -74,7 +74,7 @@ mod tests {
     use strum::IntoEnumIterator;
 
     /// Rows in the catalogue table of the brief.
-    const CATALOGUE_ROWS: usize = 42;
+    const CATALOGUE_ROWS: usize = 43;
 
     fn grant(caps: impl IntoIterator<Item = Cap>, scope: ProjectScope) -> RoleGrant {
         RoleGrant {
@@ -221,6 +221,7 @@ mod tests {
             Cap::PeopleViewArtistNames,
             Cap::ScheduleViewAll,
             Cap::ProjectCreate,
+            Cap::ClientDecisionRecord,
         ] {
             assert!(
                 !offered.contains(&locked),

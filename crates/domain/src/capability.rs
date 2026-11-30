@@ -67,6 +67,7 @@ catalogue! {
     PlanConfirm, "plan.confirm", "Planning", "Confirm the plan", ClientOnly, true, false;
     DateChangeRequest, "date_change.request", "Planning", "Request a date change", StudioOnly, true, false;
     DateChangeDecide, "date_change.decide", "Planning", "Decide on a date change", ClientOnly, true, false;
+    ClientDecisionRecord, "client_decision.record", "Client decisions", "Record client decisions made outside the portal", StudioOnly, true, false;
     DelayFlagView, "delay_flag.view", "Planning", "View delay flags", StudioOnly, false, false;
     StudioNotePost, "studio_note.post", "Planning", "Post studio notes", StudioOnly, true, false;
     ScheduleViewAll, "schedule.view_all", "Schedule", "View the whole schedule", StudioOnly, false, true;

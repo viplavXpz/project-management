@@ -66,5 +66,7 @@ id_type!(
     FileId,
     RenditionId,
     UploadId,
-    JobId
+    JobId,
+    OnBehalfId,
+    HistoryEntryId
 );

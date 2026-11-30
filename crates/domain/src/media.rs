@@ -478,7 +478,12 @@ pub struct VersionFacts {
     pub milestone_kind: MilestoneKind,
     pub ever_shared: bool,
     pub shared_now: bool,
+    /// Released to the client now (`released_at is not null`).
     pub released: bool,
+    /// Released at least once; stays true after a withdrawal (D11).
+    pub ever_released: bool,
+    /// Released once and withdrawn since (not released now).
+    pub withdrawn: bool,
     pub deleted: bool,
     pub items_total: usize,
     pub items_ready: usize,
@@ -520,29 +525,31 @@ pub fn can_unshare(v: &VersionFacts) -> Result<(), &'static str> {
     }
 }
 
-/// Items are editable until the version is first shared or released, and never again.
+/// Items are editable until the version is first shared or released, and never again (a
+/// withdrawal does not unfreeze them).
 pub fn can_edit_items(v: &VersionFacts) -> Result<(), &'static str> {
     if v.project_archived {
         Err("project_archived")
-    } else if v.ever_shared || v.released {
+    } else if v.ever_shared || v.ever_released {
         Err("version_frozen")
     } else {
         Ok(())
     }
 }
 
-/// A version the client ever saw is history and cannot be deleted, only unshared.
+/// A version the client ever saw is history and cannot be deleted, only unshared or withdrawn.
 pub fn can_delete(v: &VersionFacts) -> Result<(), &'static str> {
     if v.project_archived {
         Err("project_archived")
-    } else if v.ever_shared || v.released {
+    } else if v.ever_shared || v.ever_released {
         Err("version_shared")
     } else {
         Ok(())
     }
 }
 
-/// Release a final version's masters to the client.
+/// Release a final version's masters to the client. A withdrawn version may be released again
+/// (D11); only a version released now is `already_released`.
 pub fn can_release(v: &VersionFacts) -> Result<(), &'static str> {
     if v.project_archived {
         return Err("project_archived");
@@ -557,6 +564,33 @@ pub fn can_release(v: &VersionFacts) -> Result<(), &'static str> {
         return Err("already_released");
     }
     has_ready_files(v)
+}
+
+/// Withdraw a released final from the client (D11). Allowed on archived projects, like
+/// unsharing: taking something back from a client is always possible.
+pub fn can_withdraw(v: &VersionFacts) -> Result<(), &'static str> {
+    if v.kind != VersionKind::Final {
+        Err("not_final")
+    } else if !v.released {
+        Err("not_released")
+    } else {
+        Ok(())
+    }
+}
+
+/// The most characters a withdrawal reason may have, after trimming.
+pub const MAX_WITHDRAW_REASON: usize = 300;
+
+/// The reason the client reads for a withdrawal: 1–300 characters after trimming.
+pub fn validate_withdraw_reason(raw: &str) -> Result<String, &'static str> {
+    let reason = raw.trim();
+    if reason.is_empty() {
+        Err("withdraw_reason_required")
+    } else if reason.chars().count() > MAX_WITHDRAW_REASON {
+        Err("withdraw_reason_too_long")
+    } else {
+        Ok(reason.to_string())
+    }
 }
 
 /// Whether review media shows the overlay. A version can only switch it off, never on.
@@ -1240,6 +1274,8 @@ mod tests {
             ever_shared: false,
             shared_now: false,
             released: false,
+            ever_released: false,
+            withdrawn: false,
             deleted: false,
             items_total: 2,
             items_ready: 2,
@@ -1335,6 +1371,7 @@ mod tests {
         assert_eq!(
             can_edit_items(&VersionFacts {
                 released: true,
+                ever_released: true,
                 ..releasable()
             }),
             Err("version_frozen")
@@ -1358,6 +1395,7 @@ mod tests {
         assert_eq!(
             can_delete(&VersionFacts {
                 released: true,
+                ever_released: true,
                 ..releasable()
             }),
             Err("version_shared")
@@ -1398,6 +1436,7 @@ mod tests {
         assert_eq!(
             can_release(&VersionFacts {
                 released: true,
+                ever_released: true,
                 ..f
             }),
             Err("already_released")
@@ -1408,6 +1447,75 @@ mod tests {
                 ..f
             }),
             Err("project_archived")
+        );
+
+        // Released now: withdrawable, not releasable again.
+        let released = VersionFacts {
+            released: true,
+            ever_released: true,
+            ..f
+        };
+        assert_eq!(can_withdraw(&released), Ok(()));
+        assert_eq!(can_release(&released), Err("already_released"));
+        assert_eq!(can_edit_items(&released), Err("version_frozen"));
+        assert_eq!(can_delete(&released), Err("version_shared"));
+        // Withdrawal is allowed on archived projects, like unsharing (D11).
+        assert_eq!(
+            can_withdraw(&VersionFacts {
+                project_archived: true,
+                ..released
+            }),
+            Ok(())
+        );
+
+        // A withdrawn final: ever released, not released now. It stays frozen and
+        // undeletable, can be released again, and cannot be withdrawn twice.
+        let withdrawn = VersionFacts {
+            released: false,
+            ever_released: true,
+            withdrawn: true,
+            ..f
+        };
+        assert_eq!(can_edit_items(&withdrawn), Err("version_frozen"));
+        assert_eq!(can_delete(&withdrawn), Err("version_shared"));
+        assert_eq!(can_release(&withdrawn), Ok(()));
+        assert_eq!(can_withdraw(&withdrawn), Err("not_released"));
+
+        // A final never released.
+        assert_eq!(can_withdraw(&f), Err("not_released"));
+        // A review version.
+        assert_eq!(can_withdraw(&v), Err("not_final"));
+        assert_eq!(
+            can_withdraw(&VersionFacts {
+                ever_shared: true,
+                shared_now: true,
+                ..v
+            }),
+            Err("not_final")
+        );
+    }
+
+    #[test]
+    fn withdraw_reason_rules() {
+        assert_eq!(MAX_WITHDRAW_REASON, 300);
+        assert_eq!(
+            validate_withdraw_reason(""),
+            Err("withdraw_reason_required")
+        );
+        assert_eq!(
+            validate_withdraw_reason("  
+ "),
+            Err("withdraw_reason_required")
+        );
+        assert_eq!(
+            validate_withdraw_reason("  Wrong grade on shot 3.  "),
+            Ok("Wrong grade on shot 3.".to_string())
+        );
+        let max = "é".repeat(300);
+        assert_eq!(validate_withdraw_reason(&format!(" {max} ")), Ok(max.clone()));
+        assert_eq!(
+            validate_withdraw_reason(&format!("{max}x")),
+            Err("withdraw_reason_too_long")
         );
     }
 
