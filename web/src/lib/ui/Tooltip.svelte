@@ -43,7 +43,7 @@
 			{/snippet}
 		</Tooltip.Trigger>
 		<Tooltip.Portal>
-			<Tooltip.Content class="ui-tooltip" {side} sideOffset={6} collisionPadding={8}>
+			<Tooltip.Content class="ui-tooltip" role="tooltip" {side} sideOffset={6} collisionPadding={8}>
 				{text}
 			</Tooltip.Content>
 		</Tooltip.Portal>

@@ -70,6 +70,16 @@
 	}
 
 	let open = $state(false);
+
+	/** Focus goes to the day the arrow keys start from (chosen day, else today), not the "previous month" button. */
+	function focusDay(event: Event) {
+		event.preventDefault();
+		const content = (event.currentTarget ?? null) as HTMLElement | null;
+		requestAnimationFrame(() => {
+			const day = document.querySelector<HTMLElement>('[role="dialog"] .ui-cal__day[tabindex="0"]');
+			(day ?? content)?.focus();
+		});
+	}
 	const today = $derived(istToday());
 	const selected = $derived(toDate(value));
 	const minDate = $derived(toDate(min));
@@ -90,7 +100,7 @@
 	</Popover.Trigger>
 	{#if name}<input type="hidden" {name} {value} />{/if}
 	<Popover.Portal>
-		<Popover.Content class="ui-panel ui-popover flush" role="dialog" aria-label={label} sideOffset={4} align="start" collisionPadding={8}>
+		<Popover.Content class="ui-panel ui-popover flush" role="dialog" aria-label={label} sideOffset={4} align="start" collisionPadding={8} onOpenAutoFocus={focusDay}>
 			<Calendar.Root
 				type="single"
 				value={selected}
