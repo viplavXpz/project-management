@@ -339,12 +339,12 @@ async fn presigned_part_url_expires() {
         .send()
         .await
         .expect("PUT");
-    // B2 and AWS answer 403 (AccessDenied, "Request has expired"); Garage v2.5 answers 400
-    // (InvalidRequest, "Date is too old"). Both refuse the PUT, and browser code must treat a
-    // 400 or 403 on a presigned URL the same way: sign again. (Recorded Garage gap.)
+    // AWS answers 403 (AccessDenied, "Request has expired"), Backblaze B2 answers 401 and Garage
+    // v2.5 answers 400 (InvalidRequest, "Date is too old"). All refuse the PUT, and browser code
+    // must treat a 400, 401 or 403 on a presigned URL the same way: sign again.
     let status = res.status().as_u16();
     assert!(
-        status == 403 || status == 400,
+        status == 403 || status == 401 || status == 400,
         "expired URL must be refused: {status}"
     );
     assert!(

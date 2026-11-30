@@ -100,6 +100,8 @@ function Invoke-UseB2([string]$envPath) {
     if ([string]::IsNullOrWhiteSpace($value)) { Fail "use-b2-storage: $name is missing or empty in the env file; nothing changed" }
     $s3[$name] = $value
   }
+  # A bare host (s3.<region>.backblazeb2.com, as the B2 console shows it) means https.
+  if ($s3.S3_ENDPOINT -cnotmatch '^[a-z]+://') { $s3.S3_ENDPOINT = "https://" + $s3.S3_ENDPOINT.Trim() }
   if ($s3.S3_ENDPOINT -cnotmatch $B2EndpointPattern) {
     Fail "use-b2-storage: S3_ENDPOINT is not a B2 S3 endpoint (https://s3.<region>.backblazeb2.com); nothing changed"
   }

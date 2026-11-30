@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Record a client decision made outside the portal: how and when they agreed, and a note the
-	 * client reads in their history. A native modal `<dialog>` (focus stays inside it), focus
+	 * client reads in their history. A modal `Dialog` (focus stays inside it), focus
 	 * returns to the control that opened it. Nothing is sent until the fields pass the server's
 	 * rules. The dialog stays open while the request is on its way and when the server refuses
 	 * it, so what was typed is never lost (P-10); it closes when the record is saved.
@@ -9,6 +9,7 @@
 	import { tick } from 'svelte';
 	import { codeText } from '$lib/admin/errors';
 	import { CHANNELS, CHANNEL_LABEL } from '$lib/project/history';
+	import Dialog from './Dialog.svelte';
 	import { NETWORK_ERROR } from './mutate.svelte';
 	import {
 		MAX_NOTE,
@@ -31,9 +32,9 @@
 		onfinish: () => void;
 	} = $props();
 
-	let dialog: HTMLDialogElement | undefined = $state();
 	let firstRadio: HTMLInputElement | undefined = $state();
-	let returnFocus: HTMLElement | null = null;
+	/** Whether the fields were reset for the request that is open now. */
+	let started = false;
 
 	let via = $state('');
 	let agreedOn = $state('');
@@ -50,9 +51,8 @@
 
 	$effect(() => {
 		const current = request;
-		if (!dialog) return;
-		if (current && !dialog.open) {
-			returnFocus = document.activeElement as HTMLElement | null;
+		if (current && !started) {
+			started = true;
 			today = todayLocal();
 			via = '';
 			agreedOn = today;
@@ -61,10 +61,8 @@
 			tried = false;
 			sending = false;
 			serverMessage = '';
-			dialog.showModal();
-			tick().then(() => firstRadio?.focus());
-		} else if (!current && dialog.open) {
-			dialog.close();
+		} else if (!current) {
+			started = false;
 		}
 	});
 
@@ -75,9 +73,7 @@
 	});
 
 	function finish() {
-		dialog?.close();
 		onfinish();
-		returnFocus?.focus();
 	}
 
 	async function confirm(event: SubmitEvent) {
@@ -121,19 +117,18 @@
 	let noteInput: HTMLTextAreaElement | undefined = $state();
 </script>
 
-<dialog
-	bind:this={dialog}
+<Dialog
+	open={request !== null}
+	title={request?.title ?? ''}
 	class="record"
-	aria-labelledby="record-title"
-	aria-describedby="record-summary record-permanent"
-	oncancel={(e) => {
-		e.preventDefault();
-		cancel();
+	dismissible={!sending}
+	onOpenChange={(open) => {
+		if (!open) cancel();
 	}}
+	initialFocus={() => firstRadio}
 >
-	{#if request}
-		<form onsubmit={confirm} novalidate>
-			<h2 id="record-title">{request.title}</h2>
+	{#snippet description()}
+		{#if request}
 			<p id="record-summary">{request.summary}</p>
 			{#if request.items?.length}
 				<ul class="items">
@@ -142,10 +137,13 @@
 					{/each}
 				</ul>
 			{/if}
-
 			<p id="record-permanent" class="permanent" data-testid="record-permanent">
 				This can't be undone. To correct it, record a new decision. Both stay in the history.
 			</p>
+		{/if}
+	{/snippet}
+	{#if request}
+		<form onsubmit={confirm} novalidate>
 
 			<fieldset aria-describedby={problems.via ? 'record-via-error' : undefined}>
 				<legend>How did they agree?</legend>
@@ -208,7 +206,7 @@
 				</p>
 			{/if}
 
-			<div class="buttons">
+			<div class="ui-dialog__actions">
 				<button type="button" class="btn secondary" aria-disabled={sending ? 'true' : undefined} onclick={cancel}>
 					Cancel
 				</button>
@@ -218,26 +216,9 @@
 			</div>
 		</form>
 	{/if}
-</dialog>
+</Dialog>
 
 <style>
-	.record {
-		width: min(32rem, calc(100vw - 2 * var(--space-4)));
-		max-height: calc(100vh - 2 * var(--space-4));
-		overflow-y: auto;
-		background: var(--surface-1);
-		color: var(--text);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		padding: var(--space-5);
-		overflow-wrap: anywhere;
-	}
-	.record::backdrop {
-		background: rgb(0 0 0 / 0.6);
-	}
-	h2 {
-		font-size: 1.15rem;
-	}
 	.items {
 		margin-top: var(--space-1);
 	}
@@ -287,12 +268,5 @@
 	.over {
 		color: var(--danger);
 		font-weight: 600;
-	}
-	.buttons {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: flex-end;
-		gap: var(--space-3);
-		margin-top: var(--space-4);
 	}
 </style>

@@ -1,0 +1,108 @@
+<script lang="ts">
+	/**
+	 * Popover: a small non-modal panel that hangs off a control or off a point on the screen
+	 * (Bits UI Popover underneath). For a short form or extra detail next to what it is about:
+	 * a comment box on a video frame, a pin on a 3D model, "More info" beside a field.
+	 *
+	 * Unlike `Dialog` it does not block the page: clicking elsewhere or pressing Escape closes it.
+	 * Focus moves into it when it opens and returns to where it was when it closes. It has the
+	 * role `dialog` and is named by `label` (required).
+	 *
+	 * Anchor it ONE of three ways:
+	 *  - `trigger`: a snippet that draws the button; spread `props` onto it.
+	 *  - `anchor` as an element: it hangs off that element.
+	 *  - `anchor` as `{ x, y }`: a point in viewport (client) pixels, for pins that are not DOM
+	 *    controls. Update `anchor` when the pin moves; the panel follows it.
+	 *
+	 * ```svelte
+	 * <Popover bind:open label="Comment at 00:12" anchor={{ x: pin.clientX, y: pin.clientY }}>
+	 *   <textarea aria-label="Comment"></textarea>
+	 * </Popover>
+	 * ```
+	 */
+	import { Popover } from 'bits-ui';
+	import type { Snippet } from 'svelte';
+	import Icon from './Icon.svelte';
+	import { CLOSE } from './icons';
+
+	let {
+		open = $bindable(false),
+		label,
+		anchor,
+		trigger,
+		side = 'bottom',
+		align = 'center',
+		closable = true,
+		class: className = '',
+		onOpenChange,
+		children
+	}: {
+		open?: boolean;
+		/** The panel's accessible name. Required. */
+		label: string;
+		/** An element, or a point in viewport pixels. Not needed when `trigger` is given. */
+		anchor?: HTMLElement | { x: number; y: number } | null;
+		/** Draws the button that opens it. Spread `props` onto a `<button>`. */
+		trigger?: Snippet<[{ props: Record<string, unknown> }]>;
+		side?: 'top' | 'right' | 'bottom' | 'left';
+		align?: 'start' | 'center' | 'end';
+		/** Show a Close button (44px, top right). Keep it on: phones have no Escape key. Default true. */
+		closable?: boolean;
+		/** Extra class for the panel. */
+		class?: string;
+		onOpenChange?: (open: boolean) => void;
+		children: Snippet;
+	} = $props();
+
+	const customAnchor = $derived.by(() => {
+		if (!anchor) return null;
+		if (anchor instanceof HTMLElement) return anchor;
+		const { x, y } = anchor;
+		return { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) };
+	});
+
+	// Where focus was when it opened, for return on close (needed when there is no trigger).
+	let returnTo: HTMLElement | null = null;
+	$effect.pre(() => {
+		if (open && typeof document !== 'undefined') returnTo = document.activeElement as HTMLElement | null;
+	});
+	function closeAutoFocus(event: Event) {
+		if (!trigger && returnTo?.isConnected) {
+			event.preventDefault();
+			returnTo.focus();
+		}
+		returnTo = null;
+	}
+</script>
+
+<Popover.Root bind:open {onOpenChange}>
+	{#if trigger}
+		<Popover.Trigger>
+			{#snippet child({ props })}
+				{@render trigger({ props })}
+			{/snippet}
+		</Popover.Trigger>
+	{/if}
+	<Popover.Portal>
+		<Popover.Content
+			class="ui-panel ui-popover {className}"
+			role="dialog"
+			aria-label={label}
+			{side}
+			{align}
+			sideOffset={8}
+			collisionPadding={8}
+			{customAnchor}
+			onCloseAutoFocus={closeAutoFocus}
+		>
+			{#if closable}
+				<div class="ui-popover__bar">
+					<Popover.Close class="btn secondary small ui-popover__close" aria-label="Close">
+						<Icon path={CLOSE} size={18} />
+					</Popover.Close>
+				</div>
+			{/if}
+			{@render children()}
+		</Popover.Content>
+	</Popover.Portal>
+</Popover.Root>

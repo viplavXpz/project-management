@@ -55,6 +55,8 @@ if ($B2) {
   foreach ($name in @("S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY")) {
     if ([string]::IsNullOrWhiteSpace($file[$name])) { Fail "with-storage-env: $name is missing or empty in the env file" }
   }
+  # A bare host (s3.<region>.backblazeb2.com, as the B2 console shows it) means https.
+  if ($file.S3_ENDPOINT -cnotmatch '^[a-z]+://') { $file.S3_ENDPOINT = "https://" + $file.S3_ENDPOINT.Trim() }
   if ($file.S3_ENDPOINT -cnotmatch '^https://s3\.([a-z0-9-]+)\.backblazeb2\.com/?$') {
     Fail "with-storage-env: S3_ENDPOINT is not a B2 S3 endpoint (https://s3.<region>.backblazeb2.com)"
   }

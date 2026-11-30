@@ -225,24 +225,38 @@ the repo's `.env.example`. Differences from the steps above:
 Media (originals, renditions, final masters, briefs) lives only in the storage bucket; the
 nightly database dump does not contain it, and nothing copies the bucket elsewhere.
 
-**Decide (owner's call, not yet decided):** how long deleted media can be recovered. Given
-the backup bucket's lifecycle of section 1 ("keep only the last version": hidden, i.e. deleted
-or overwritten, versions are removed after one day), one mistaken deletion by the app, a bad
-release or a stolen key would destroy masters for good within a day. Recommendation for the
-media bucket, pick one:
-- **Keep hidden versions at least 30 days** on the media bucket (B2 lifecycle: "Keep prior
-  versions for this number of days: 30"). Costs storage for 30 days of deleted and replaced
-  files; protects against mistakes found within a month. The app itself deletes the objects of
-  deleted files only 30 days after the deletion, so the two windows add up.
-- **Or B2 Object Lock** for final masters (governance mode, e.g. 90 days): masters then cannot
-  be deleted even with the app's key. Object keys carry no user text and no `finals/` prefix
-  today (D4: `s/{studio}/p/{project}/f/{file}/original`), so a lock limited to masters needs a
-  code change (a separate prefix or bucket for finals, or the API setting a retention on
-  master uploads); a bucket-wide default retention locks every original and rendition. Costs
-  storage for the lock period; removing a locked file early needs a key with the bypass
-  capability. Object Lock must be enabled when the bucket is created.
-Until this is decided, leave the media bucket on B2's default ("keep all versions"), not on
-the backup bucket's one-day rule.
+**Decided 30 Nov 2026 (owner): hidden files are kept 30 days.** The media bucket has one
+lifecycle rule for every file, set with `scripts/b2-bucket.ps1 -Apply -Origin https://<APP_HOST>`
+(B2's S3 API cannot set B2 lifecycle rules, so the script uses B2's native API):
+`fileNamePrefix ""`, `daysFromHidingToDeleting 30` (a deleted or replaced file stays as a
+hidden version for 30 days, then B2 removes it), `daysFromUploadingToHiding null` (nothing is
+hidden by age), `daysFromStartingToCancelingUnfinishedLargeFiles 8` (abandoned multipart
+uploads are cancelled; the app expires its own after 7 days). The same call sets the only CORS
+rule, `xperienz-app`, for `https://<APP_HOST>` (GET, HEAD, PUT). `-Show` prints both; a key
+without `writeBuckets` makes the script print the JSON to paste in the B2 web UI (Buckets >
+the bucket > Lifecycle Settings > "Use custom lifecycle rules", and CORS Rules > "Use custom
+rules"). The app deletes the objects of deleted files only 30 days after the deletion, so the
+two windows add up: a file is recoverable for about 60 days after a user deletes it.
+
+**Un-hiding a file** (a mistaken deletion within 30 days of the object's deletion): in the B2
+web UI, Browse Files > the media bucket > tick "Show hidden files" > open the file's key
+(`s/{studio}/p/{project}/f/{file}/original`) > select the hidden file and use "Unhide"; or `b2 file unhide b2://<media bucket>/<key>`. The database row must exist
+too (restore it with the dump if needed, section 2).
+
+**Cost note:** hidden versions are billed as normal storage for their 30 days, so a month of
+deleted and replaced files (including superseded renditions) is stored twice at most. At B2's
+storage price this is small next to the live media; check the bucket's "current size" in the
+B2 web UI after the first month.
+
+Not chosen: **B2 Object Lock** for final masters (governance mode). Object keys carry no
+`finals/` prefix (D4), so a lock limited to masters needs a code change, and Object Lock must
+be enabled when the bucket is created. Revisit if masters ever need protection from a stolen
+key.
+
+The local stack (`deploy/.env`) runs on this bucket since 30 Nov 2026 (Plan 3B Task 13,
+`scripts/use-b2-storage.ps1`; the Garage `STORAGE_*` lines are kept in
+`deploy/.env.garage-backup`, put back with `-Restore`). B2 started empty: Garage media was not
+copied.
 
 **Restore and media.** Restoring an older dump does not change the bucket, so:
 - Files uploaded after the dump have objects but no rows: nothing references them and nothing

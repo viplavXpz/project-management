@@ -1,3 +1,7 @@
+# Garage only; the stack now runs on B2 by default (since 30 Nov 2026, Plan 3B Task 13: start it
+# with docker-compose.yml alone). Use this override only after `scripts/use-b2-storage.ps1
+# -Restore` has put the Garage STORAGE_* lines back in deploy/.env.
+#
 # Local override: the production stack (docker-compose.yml) on this machine, with media in the
 # dev Garage (container xp-test-garage, published on the host at localhost:3900) instead of B2.
 # Dev and demos only: Garage's dev key is public and the storage origin is plain http.

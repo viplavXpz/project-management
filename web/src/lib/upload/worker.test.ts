@@ -148,6 +148,18 @@ describe('the part engine', () => {
 		expect(h.signCalls.slice(1).flat()).toEqual(expect.arrayContaining([2, 3]));
 	});
 
+	it('re-signs when an expired URL answers 401 (Backblaze B2), without spending a retry', async () => {
+		const h = harness({
+			put: (n, url) => {
+				const batch = Number(url.split('/')[4]);
+				return batch === 1 && n === 2 ? 401 : 200;
+			}
+		});
+		expect(await new UploadEngine(h.deps).run(job(bytes(40), 16))).toBe('done');
+		expect(h.sleeps).toEqual([]);
+		expect(h.signCalls.slice(1).flat()).toContain(2);
+	});
+
 	it('signs again before using a URL that is about to expire', async () => {
 		const h = harness({
 			// Part 1 takes nearly an hour, so the URLs signed with it for parts 5 and 6 are stale.
