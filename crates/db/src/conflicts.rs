@@ -1,4 +1,259 @@
-//! Conflict flags between two comments of one milestone (D25).
+//! Conflict flags (D25): two comments of one milestone flagged as conflicting, stored ordered.
 //!
-//! Plan 4 Slice A fills this module (created empty by Foundation F4 so that no slice edits
-//! `lib.rs`).
+//! The side comes from the caller: client flags involve client comments (drafts included) and
+//! travel with the send; studio flags are studio-only. Row-level security decides who reads
+//! which flag (a client flag reaches the studio once both comments are sent). Client flags are
+//! not audited before the send (the audit log is studio-readable); studio flags are audited
+//! when written. Every write takes the project lock first.
+
+use chrono::{DateTime, Utc};
+use domain::ids::{CommentId, ConflictFlagId, MilestoneId, ProjectId, UserId};
+use domain::review::{CommentSide, conflict_pair};
+use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::audit::record;
+use crate::versions::{Outcome, audit_entry, lock_media_project};
+
+/// The most characters of a flag's note.
+pub const MAX_FLAG_NOTE_CHARS: usize = 300;
+
+/// An active flag as the caller may read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictRow {
+    pub id: ConflictFlagId,
+    pub milestone_id: MilestoneId,
+    pub comment_a: CommentId,
+    pub comment_b: CommentId,
+    pub side: CommentSide,
+    pub note: Option<String>,
+    pub flagged_by: UserId,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The note: trimmed, at most 300 characters, no control characters except newline; empty is
+/// none.
+fn clean_note(raw: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let text = raw.replace("\r\n", "\n");
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().any(|c| c.is_control() && c != '\n') {
+        return Err("bad_characters");
+    }
+    if text.chars().count() > MAX_FLAG_NOTE_CHARS {
+        return Err("note_too_long");
+    }
+    Ok(Some(text.to_string()))
+}
+
+fn audit_side(side: CommentSide) -> bool {
+    side == CommentSide::Studio
+}
+
+/// Flag `a` and `b` as conflicting: both visible comments of the same milestone
+/// (`not_same_review`), different (`same_comment`), still open to change (`comment_closed`),
+/// not flagged already (`already_flagged`). A client flag needs two client comments.
+#[allow(clippy::too_many_arguments)]
+pub async fn flag(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    a: CommentId,
+    b: CommentId,
+    side: CommentSide,
+    by: UserId,
+    note: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<Outcome<ConflictFlagId>, sqlx::Error> {
+    let Some(locked) = lock_media_project(conn, project).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    let (a, b) = match conflict_pair(a, b) {
+        Ok(pair) => pair,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    let rows: Vec<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "select id, milestone_id, side, status from app.comments \
+         where id = any($1) and project_id = $2 and deleted_at is null",
+    )
+    .bind([a.as_uuid(), b.as_uuid()])
+    .bind(project.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    if rows.len() != 2 {
+        return Ok(Outcome::NotFound);
+    }
+    if side == CommentSide::Client && rows.iter().any(|r| r.2 != "client") {
+        return Ok(Outcome::NotFound);
+    }
+    if rows[0].1 != rows[1].1 {
+        return Ok(Outcome::Refused("not_same_review"));
+    }
+    if rows
+        .iter()
+        .any(|r| matches!(r.3.as_str(), "verified" | "not_changing" | "resolved"))
+    {
+        return Ok(Outcome::Refused("comment_closed"));
+    }
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
+    let note = match clean_note(note) {
+        Ok(n) => n,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    let id = ConflictFlagId::new();
+    // The active pair is unique (also when the other side flagged it and this side cannot read
+    // that flag): `do nothing` keeps the transaction usable and gives the same answer.
+    let res = sqlx::query(
+        "insert into app.conflict_flags (id, studio_id, project_id, milestone_id, comment_a, \
+         comment_b, side, note, flagged_by, created_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+         on conflict (comment_a, comment_b) where cleared_at is null do nothing",
+    )
+    .bind(id.as_uuid())
+    .bind(locked.studio.as_uuid())
+    .bind(project.as_uuid())
+    .bind(rows[0].1)
+    .bind(a.as_uuid())
+    .bind(b.as_uuid())
+    .bind(side.as_str())
+    .bind(&note)
+    .bind(by.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Ok(Outcome::Refused("already_flagged"));
+    }
+    if audit_side(side) {
+        record(
+            conn,
+            audit_entry(
+                by,
+                "conflict.flagged",
+                "conflict_flag",
+                id.as_uuid(),
+                json!({ "project": project, "after": { "a": a, "b": b, "note": note } }),
+                now,
+            ),
+        )
+        .await?;
+    }
+    Ok(Outcome::Done(id))
+}
+
+/// Clear an active flag. `may_clear_any`: the caller is a client sender (client flags) or holds
+/// `comment.resolve_any`; otherwise only the flagger clears it (`NotFound` for anyone else).
+/// Clearing a cleared flag changes nothing.
+pub async fn clear(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: ConflictFlagId,
+    by: UserId,
+    may_clear_any: bool,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let row: Option<(Uuid, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "select flagged_by, side, cleared_at from app.conflict_flags \
+         where id = $1 and project_id = $2",
+    )
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((flagger, side, cleared)) = row else {
+        return Ok(Outcome::NotFound);
+    };
+    if flagger != by.as_uuid() && !may_clear_any {
+        return Ok(Outcome::NotFound);
+    }
+    if cleared.is_some() {
+        return Ok(Outcome::Done(()));
+    }
+    let n = sqlx::query(
+        "update app.conflict_flags set cleared_by = $2, cleared_at = $3 \
+         where id = $1 and cleared_at is null",
+    )
+    .bind(id.as_uuid())
+    .bind(by.as_uuid())
+    .bind(now)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if n != 1 {
+        return Ok(Outcome::NotFound);
+    }
+    // A client flag cleared by a client is draft-side; anything the studio does is audited.
+    let studio_flag = side == "studio";
+    let by_studio: bool = sqlx::query_scalar("select app.current_side() = 'studio'")
+        .fetch_one(&mut *conn)
+        .await?;
+    if studio_flag || by_studio {
+        record(
+            conn,
+            audit_entry(
+                by,
+                "conflict.cleared",
+                "conflict_flag",
+                id.as_uuid(),
+                json!({ "project": project, "side": side }),
+                now,
+            ),
+        )
+        .await?;
+    }
+    Ok(Outcome::Done(()))
+}
+
+/// The active flags of a milestone the caller may read (row-level security decides the
+/// audience).
+pub async fn list_for_milestone(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+) -> Result<Vec<ConflictRow>, sqlx::Error> {
+    type Raw = (
+        Uuid,
+        Uuid,
+        Uuid,
+        Uuid,
+        String,
+        Option<String>,
+        Uuid,
+        DateTime<Utc>,
+    );
+    let rows: Vec<Raw> = sqlx::query_as(
+        "select id, milestone_id, comment_a, comment_b, side, note, flagged_by, created_at \
+         from app.conflict_flags \
+         where project_id = $1 and milestone_id = $2 and cleared_at is null \
+         order by created_at, id",
+    )
+    .bind(project.as_uuid())
+    .bind(milestone.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, m, a, b, side, note, by, at)| {
+            Some(ConflictRow {
+                id: ConflictFlagId(id),
+                milestone_id: MilestoneId(m),
+                comment_a: CommentId(a),
+                comment_b: CommentId(b),
+                side: CommentSide::parse(&side)?,
+                note,
+                flagged_by: UserId(by),
+                created_at: at,
+            })
+        })
+        .collect())
+}
