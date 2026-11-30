@@ -3,6 +3,10 @@
 //! `deploy/garage/init.sh`; reads `STORAGE_*` from the environment or `.env`.
 //!
 //!     cargo run -p storage --example dev_bucket -- http://localhost:5173 http://localhost:4173
+//!
+//! Origins in `STORAGE_CORS_ORIGINS` (comma-separated) are added to those given: the origin
+//! of a local production-style stack using this Garage (`https://<APP_HOST>`, see
+//! `deploy/docker-compose.local.yml`) needs CORS too.
 
 use storage::{S3Config, S3Store};
 
@@ -36,6 +40,17 @@ async fn main() {
             "http://localhost:4173".into(),
         ];
     }
+    for extra in std::env::var("STORAGE_CORS_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|o| o.trim().trim_end_matches('/'))
+        .filter(|o| !o.is_empty())
+    {
+        if !origins.iter().any(|o| o == extra) {
+            origins.push(extra.to_string());
+        }
+    }
+
     let origins: Vec<&str> = origins.iter().map(String::as_str).collect();
     let result = match S3Store::new(&config).await {
         Ok(store) => store.ensure_bucket_dev(&origins).await,

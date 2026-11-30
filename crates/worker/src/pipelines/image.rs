@@ -18,6 +18,13 @@
 //!
 //! A brief image (D9) gets only `image_thumb` ([`brief_thumbnail`]); a failure there never
 //! fails the brief.
+//!
+//! Memory (W-5): OpenImageIO holds the decoded image in memory, so the EXR/PSD pixel cap is
+//! what fits in this container's memory ([`pixel_cap`]: `(memory − 512 MiB) / 24 bytes`, at
+//! most 250 MP; about 110 MP in the 3 GiB general pool), only one `oiiotool` conversion runs at
+//! a time per worker ([`OIIO_GATE`]), with `--threads` from `TOOL_THREADS` and a bounded image
+//! cache, and an `oiiotool` killed by the kernel (the OOM killer) or reporting an allocation
+//! failure is `image_too_large` (permanent) rather than a crash retried until the dead letter.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -34,6 +41,42 @@ use tokio_util::sync::CancellationToken;
 
 use super::{JobCtx, Outcome, PipelineError, Probe, Produced};
 use crate::tools::{self, STDERR_CAP, ToolError, ToolRun};
+
+/// One `oiiotool` conversion at a time per worker process (W-5).
+pub static OIIO_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+/// `oiiotool --cache` in MB: the image cache for the (tiled) input.
+pub const OIIO_CACHE_MB: u32 = 512;
+/// Memory kept for everything but the decoded image (the worker, libvips, the cache).
+const MEMORY_RESERVE: u64 = 512 * 1024 * 1024;
+/// Peak bytes per pixel of an `oiiotool` conversion: the float RGBA working image (16) and
+/// the 16-bit RGBA output (8).
+const OIIO_BYTES_PER_PIXEL: u64 = 24;
+
+/// The EXR/PSD pixel cap for a container with `memory` bytes (`None`: no limit): at most
+/// [`MAX_EXR_PSD_PIXELS`], less when the decoded image would not fit.
+pub fn pixel_cap(memory: Option<u64>) -> u64 {
+    match memory {
+        None => MAX_EXR_PSD_PIXELS,
+        Some(m) => {
+            (m.saturating_sub(MEMORY_RESERVE) / OIIO_BYTES_PER_PIXEL).min(MAX_EXR_PSD_PIXELS)
+        }
+    }
+}
+
+/// The cap in this container ([`tools::memory_limit`]).
+pub fn max_exr_psd_pixels() -> u64 {
+    pixel_cap(tools::memory_limit())
+}
+
+/// `oiiotool`'s global options: threads and the image cache size.
+pub fn oiio_global_args(threads: u32) -> Vec<OsString> {
+    vec![
+        "--threads".into(),
+        threads.max(1).to_string().into(),
+        "--cache".into(),
+        OIIO_CACHE_MB.to_string().into(),
+    ]
+}
 
 /// JPEG and WebP quality of every rendition.
 pub const QUALITY: u32 = 85;
@@ -178,16 +221,20 @@ fn output_stem(kind: Rendition) -> &'static str {
     }
 }
 
-/// `image_too_large` above [`MAX_EXR_PSD_PIXELS`].
+/// `image_too_large` above the pixel cap of this container ([`max_exr_psd_pixels`]).
 fn check_pixels(width: u64, height: u64) -> Result<(), PipelineError> {
+    check_pixels_against(width, height, max_exr_psd_pixels())
+}
+
+pub fn check_pixels_against(width: u64, height: u64, cap: u64) -> Result<(), PipelineError> {
     let pixels = width.saturating_mul(height);
-    if pixels > MAX_EXR_PSD_PIXELS {
+    if pixels > cap {
         return Err(PipelineError::Permanent(
             "image_too_large",
             format!(
-                "{width}x{height} is {} megapixels; EXR and PSD files may have at most {}",
+                "{width}x{height} is {} megapixels; EXR and PSD files may have at most {} here",
                 pixels / 1_000_000,
-                MAX_EXR_PSD_PIXELS / 1_000_000
+                cap / 1_000_000
             ),
         ));
     }
@@ -631,7 +678,10 @@ pub async fn process(
         SourceFormat::Jpeg | SourceFormat::Png | SourceFormat::Tiff => src.to_path_buf(),
         SourceFormat::Exr | SourceFormat::Psd => {
             let keep_icc = native_checks(src, format, &mut raw).await?;
-            let info = tools.run("oiiotool", oiio_info_args(src)).await?;
+            let global = oiio_global_args(tools::threads());
+            let mut info_args = global.clone();
+            info_args.extend(oiio_info_args(src));
+            let info = tools.run("oiiotool", info_args).await?;
             let channels = parse_oiio_channels(&String::from_utf8_lossy(&info))?;
             raw.insert("channels".into(), json!(channels));
             if format == SourceFormat::Exr {
@@ -643,9 +693,18 @@ pub async fn process(
                 keep_icc,
             };
             let mid = work.join("intermediate.tif");
-            tools
-                .run("oiiotool", oiio_args(src, &input, view, &mid)?)
-                .await?;
+            let mut args = global;
+            args.extend(oiio_args(src, &input, view, &mid)?);
+            // One conversion at a time: each may hold the whole decoded image in memory.
+            let _permit = tokio::select! {
+                p = OIIO_GATE.acquire() => p.map_err(|e| {
+                    PipelineError::Transient("cancelled", e.to_string())
+                })?,
+                _ = cancel.cancelled() => {
+                    return Err(PipelineError::Transient("cancelled", String::new()));
+                }
+            };
+            tools.run("oiiotool", args).await?;
             mid
         }
         other => {
@@ -785,9 +844,36 @@ impl Tools<'_> {
 }
 
 /// A tool that ran and refused the input: the file cannot be shown (`unsupported_codec`,
-/// permanent). Timeouts, crashes by signal (the OOM killer) and a missing tool may pass.
-fn tool_error(e: ToolError) -> PipelineError {
+/// permanent). Running out of memory is `image_too_large` (permanent): an `oiiotool` killed by
+/// a signal (the OOM killer; a timeout or cancellation is reported separately) or any tool
+/// reporting an allocation failure. Running out of threads or processes (`EAGAIN`), other
+/// crashes, timeouts and a missing tool may pass (transient).
+pub fn tool_error(e: ToolError) -> PipelineError {
     match e {
+        ToolError::NonZero {
+            program,
+            code,
+            stderr_tail,
+        } if tools::out_of_memory(&stderr_tail) || (program == "oiiotool" && code.is_none()) => {
+            PipelineError::Permanent(
+                "image_too_large",
+                format!(
+                    "{program} ran out of memory ({code:?}): {}",
+                    tail(&stderr_tail)
+                ),
+            )
+        }
+        ToolError::NonZero {
+            program,
+            code,
+            stderr_tail,
+        } if tools::resources_exhausted(&stderr_tail) => PipelineError::Transient(
+            "tool_resources",
+            format!(
+                "{program} could not get threads ({code:?}): {}",
+                tail(&stderr_tail)
+            ),
+        ),
         ToolError::NonZero {
             program,
             code: Some(code),
@@ -1032,5 +1118,52 @@ mod tests {
         );
         let long = "é".repeat(DETAIL_MAX);
         assert!(tail(&long).len() <= DETAIL_MAX);
+    }
+
+    #[test]
+    fn memory_errors_are_image_too_large_and_eagain_transient() {
+        let oom = tool_error(ToolError::NonZero {
+            program: "oiiotool",
+            code: None,
+            stderr_tail: String::new(),
+        });
+        assert_eq!(oom.code(), "image_too_large");
+        assert!(oom.is_permanent());
+        let alloc = tool_error(ToolError::NonZero {
+            program: "vips",
+            code: Some(1),
+            stderr_tail: "vips: out of memory".into(),
+        });
+        assert_eq!(alloc.code(), "image_too_large");
+        assert!(alloc.is_permanent());
+        let eagain = tool_error(ToolError::NonZero {
+            program: "vips",
+            code: Some(1),
+            stderr_tail: "pthread_create: Resource temporarily unavailable".into(),
+        });
+        assert_eq!(eagain.code(), "tool_resources");
+        assert!(!eagain.is_permanent());
+    }
+
+    #[test]
+    fn pixel_cap_fits_the_memory() {
+        let gib = 1024 * 1024 * 1024;
+        assert_eq!(pixel_cap(None), MAX_EXR_PSD_PIXELS);
+        assert_eq!(pixel_cap(Some(64 * gib)), MAX_EXR_PSD_PIXELS);
+        let three = pixel_cap(Some(3 * gib));
+        assert!((100_000_000..120_000_000).contains(&three), "{three}");
+        assert!(check_pixels_against(10_000, 10_000, three).is_ok());
+        assert_eq!(
+            check_pixels_against(15_000, 10_000, three)
+                .unwrap_err()
+                .code(),
+            "image_too_large"
+        );
+        assert_eq!(
+            oiio_global_args(3),
+            ["--threads", "3", "--cache", "512"]
+                .map(OsString::from)
+                .to_vec()
+        );
     }
 }

@@ -5,10 +5,18 @@
 //! directory), at nice 10, with a wall-clock timeout. On a timeout or cancellation the
 //! whole process group is killed (Unix), so helper processes a tool spawned die with it, and
 //! the child is killed again if the future is dropped. Only the tail of stderr is kept.
+//!
+//! Thread limits (W-8, O-9): [`threads`] (`TOOL_THREADS`, else the CPUs this process may use)
+//! is passed to ffmpeg (`-threads`), oiiotool (`--threads`) and the KTX encoders (`--jobs`) by
+//! their pipelines, and to libvips and OpenMP through `VIPS_CONCURRENCY` and `OMP_NUM_THREADS`
+//! here, so a container's `cpus` limit is not oversubscribed by thread pools sized to the
+//! host. A tool that could not get a thread or process (`EAGAIN`, the pids limit) failed for
+//! lack of resources, not because of the file ([`resources_exhausted`]): that is transient.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -21,6 +29,71 @@ pub const STDERR_CAP: usize = 64 * 1024;
 pub const STDOUT_CAP: usize = 32 * 1024 * 1024;
 /// Environment variables a tool may see.
 const PASS_ENV: &[&str] = &["PATH", "HOME", "OCIO"];
+
+static THREADS: OnceLock<u32> = OnceLock::new();
+
+/// Set the thread count for every tool (from `Config::tool_threads`); the first call wins.
+pub fn configure_threads(n: u32) {
+    let _ = THREADS.set(n.clamp(1, 256));
+}
+
+/// Threads per tool: the configured count, else `TOOL_THREADS`, else the CPUs available.
+pub fn threads() -> u32 {
+    *THREADS.get_or_init(|| {
+        std::env::var("TOOL_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(|n| u32::try_from(n.clamp(1, 256)).unwrap_or(1))
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| u32::try_from(n.get()).unwrap_or(1))
+                    .unwrap_or(1)
+            })
+    })
+}
+
+/// Whether a tool's error output says it ran out of threads, processes or memory to map
+/// (`EAGAIN`): a resource limit of the container, so worth retrying.
+pub fn resources_exhausted(stderr: &str) -> bool {
+    stderr.contains("Resource temporarily unavailable")
+        || stderr.contains("pthread_create")
+        || stderr.contains("EAGAIN")
+}
+
+/// Whether a tool's error output says it ran out of memory.
+pub fn out_of_memory(stderr: &str) -> bool {
+    stderr.contains("bad_alloc")
+        || stderr.contains("Out of memory")
+        || stderr.contains("out of memory")
+        || stderr.contains("Cannot allocate memory")
+}
+
+/// This container's memory limit: `WORKER_MEMORY_BYTES`, else the cgroup's (v2, then v1).
+/// `None` when there is no limit.
+pub fn memory_limit() -> Option<u64> {
+    if let Some(n) = std::env::var("WORKER_MEMORY_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+    {
+        return Some(n);
+    }
+    for path in [
+        "/sys/fs/cgroup/memory.max",
+        "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    ] {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            // "max" (v2) or a huge number (v1) means unlimited.
+            if let Ok(n) = text.trim().parse::<u64>()
+                && n < (1 << 60)
+            {
+                return Some(n);
+            }
+            return None;
+        }
+    }
+    None
+}
 
 /// One tool invocation.
 #[derive(Debug, Clone)]
@@ -80,6 +153,10 @@ pub async fn run(t: ToolRun, cancel: &CancellationToken) -> Result<ToolOutput, T
     // Temporary files go to the job's directory on the scratch volume, never to the small
     // /tmp of the read-only container.
     cmd.env("TMPDIR", &t.cwd);
+    let n = threads().to_string();
+    cmd.env("VIPS_CONCURRENCY", &n);
+    cmd.env("OMP_NUM_THREADS", &n);
+
     #[cfg(unix)]
     unix::prepare(&mut cmd);
 

@@ -28,6 +28,7 @@ sqlx.workspace = true
 storage.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "process", "sync", "time"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 tokio-util = "0.7.20"
 tracing.workspace = true
 tracing-subscriber.workspace = true

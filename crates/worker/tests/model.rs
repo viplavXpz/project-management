@@ -353,6 +353,37 @@ mod tools {
         assert_eq!(mobile.meta["triangles"], m.triangles);
     }
 
+    /// The JSON chunk of a GLB.
+    fn glb_json(path: &Path) -> serde_json::Value {
+        let b = std::fs::read(path).unwrap();
+        assert_eq!(&b[..4], b"glTF");
+        let len = u32::from_le_bytes([b[12], b[13], b[14], b[15]]) as usize;
+        assert_eq!(&b[16..20], b"JSON");
+        serde_json::from_slice(&b[20..20 + len]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn renditions_carry_no_names_extras_or_generator() {
+        // The fixture names its node "grid" and its generator "xperienz make-test-glb".
+        let before = glb_json(&fixture("model.glb"));
+        assert!(before.to_string().contains("grid"), "fixture changed?");
+        let (_dir, out) = run("model.glb").await;
+        let out = out.unwrap();
+        for r in &out.renditions {
+            let json = glb_json(&r.local);
+            let text = json.to_string();
+            assert!(!text.contains("grid"), "{text}");
+            assert!(!text.contains("make-test-glb"), "{text}");
+            assert!(!text.contains("\"extras\""), "{text}");
+            assert!(!text.contains("KHR_xmp_json_ld"), "{text}");
+            assert!(json["asset"].get("copyright").is_none());
+            for node in json["nodes"].as_array().unwrap() {
+                let name = node["name"].as_str().unwrap_or("node_");
+                assert!(name.starts_with("node_"), "{name}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn web_keeps_triangle_count_within_1_percent() {
         let (_dir, out) = run("model.glb").await;

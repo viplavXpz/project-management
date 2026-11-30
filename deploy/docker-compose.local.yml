@@ -1,0 +1,40 @@
+# Local override: the production stack (docker-compose.yml) on this machine, with media in the
+# dev Garage (container xp-test-garage, published on the host at localhost:3900) instead of B2.
+# Dev and demos only: Garage's dev key is public and the storage origin is plain http.
+#
+#   1. Start Garage with the stack's origin allowed by its CORS rules:
+#        STORAGE_CORS_ORIGINS=https://<APP_HOST> sh deploy/garage/init.sh
+#        ($env:STORAGE_CORS_ORIGINS="https://<APP_HOST>"; powershell -File scripts/dev-storage.ps1)
+#   2. In deploy/.env, the Garage values (see deploy/backup/README.md, "Plan 3 upgrade"):
+#        STORAGE_ENDPOINT=http://host.docker.internal:3900
+#        STORAGE_PUBLIC_ENDPOINT=http://localhost:3900
+#        STORAGE_REGION=garage
+#        STORAGE_BUCKET=xperienz-dev
+#        STORAGE_ACCESS_KEY_ID / STORAGE_SECRET_ACCESS_KEY = the dev key of .env.example
+#   3. docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml \
+#        --env-file deploy/.env up -d --build
+#
+# Why each line is needed (O-2):
+# - Containers reach Garage through the host (`host.docker.internal`, mapped to the host
+#   gateway below; the `garage` name exists only on the dev compose network), while browsers
+#   are sent to http://localhost:3900. A browser accepts that plain-http origin from an https
+#   page only because it is localhost.
+# - The production web server refuses plain-http storage origins in its
+#   Content-Security-Policy unless CSP_ALLOW_HTTP_STORAGE=1.
+# - Garage's CORS rules must list https://<APP_HOST> (step 1), or the browser blocks uploads
+#   and range requests.
+x-host-gateway: &host-gateway
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+services:
+  api:
+    <<: *host-gateway
+  worker-video:
+    <<: *host-gateway
+  worker-general:
+    <<: *host-gateway
+  web:
+    environment:
+      CSP_ALLOW_HTTP_STORAGE: "1"
+      STORAGE_ORIGINS: ${STORAGE_PUBLIC_ENDPOINT:-http://localhost:3900}

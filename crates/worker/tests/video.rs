@@ -11,11 +11,11 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use domain::media::{Fps, Rendition, video_ladder};
-use worker::pipelines::PipelineError;
 use worker::pipelines::video::{
-    VideoProbe, ffprobe_args, parse_probe, poster_args, proxy_args, proxy_size, sprite_args,
-    sprite_manifest, tile_height,
+    VideoProbe, count_packets_args, ffprobe_args, parse_probe, poster_args, proxy_args, proxy_size,
+    sprite_args, sprite_manifest, tile_height,
 };
+use worker::pipelines::{PipelineError, video};
 
 fn sample(name: &str) -> String {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -187,7 +187,12 @@ fn proxy_args_match_spec() {
     assert_eq!(value_of(&a, "-movflags"), "+faststart");
     assert_eq!(value_of(&a, "-map_metadata"), "-1");
     assert_eq!(value_of(&a, "-map_chapters"), "-1");
-    assert_eq!(value_of(&a, "-f"), "mp4");
+    // Input: the MOV demuxer, local files only, no data references (S-5); output MP4.
+    assert_eq!(values_of(&a, "-f"), vec!["mov", "mp4"]);
+    assert_eq!(value_of(&a, "-protocol_whitelist"), "file,pipe");
+    assert_eq!(value_of(&a, "-enable_drefs"), "0");
+    let input = a.iter().position(|x| x == "-i").unwrap();
+    assert!(a.iter().position(|x| x == "-protocol_whitelist").unwrap() < input);
     // Colour.
     assert_eq!(value_of(&a, "-color_primaries"), "bt709");
     assert_eq!(value_of(&a, "-color_trc"), "bt709");
@@ -285,6 +290,23 @@ fn sprite_and_poster_args() {
     let plan = domain::media::sprite_plan(2 * 3600 * 24, fps);
     assert_eq!(tile_height(&plan, 1920, 1080), 90);
     assert_eq!(tile_height(&plan, 720, 1280), 284);
+    // W-15: a very tall source is squeezed so 60 rows stay under the JPEG limit.
+    let th = tile_height(&plan, 200, 4000);
+    assert!(th * 60 <= video::SPRITE_MAX_HEIGHT, "{th}");
+    assert_eq!(th % 2, 0);
+    // Every input is read with the safe options (S-5).
+    for args in [
+        ffprobe_args(Path::new("s")),
+        count_packets_args(Path::new("s")),
+        poster_args(1, 640, 1, Path::new("s"), Path::new("o.jpg")),
+    ] {
+        let a = strings(&args);
+        assert_eq!(value_of(&a, "-f"), "mov", "{a:?}");
+        assert_eq!(value_of(&a, "-enable_drefs"), "0", "{a:?}");
+    }
+    assert_eq!(video::preset(2160), "fast");
+    assert_eq!(video::preset(1080), "medium");
+
     let a = strings(&sprite_args(
         &plan,
         1920,
@@ -420,6 +442,7 @@ mod media {
             store: &store,
             cancel: CancellationToken::new(),
             clock: &clock,
+            scratch: None,
         };
         video::run(&ctx).await
     }

@@ -18,3 +18,4 @@ mod versions;
 mod uploads;
 mod gate_fixes;
 mod gate3;
+mod worker_gate;

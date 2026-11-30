@@ -8,11 +8,22 @@
 //!   that crashes, is fenced out or finds its file deleted therefore never leaks objects.
 //! - **Graceful stop:** on shutdown the running pipeline is cancelled (its tools are killed)
 //!   and the lease is released without counting an attempt.
-//! - **Scratch:** a job whose `size × 2.5 + 2 GiB` does not fit is deferred for 5 minutes
-//!   without counting an attempt, and a warning is logged.
+//! - **Scratch:** each job reserves its kind's estimate (`scratch::estimate`). One that does
+//!   not fit now is deferred for 5 minutes without counting an attempt (a warning is logged);
+//!   one that can never fit fails permanently (`too_large_for_scratch`, W-1). A video's
+//!   pipeline grows the reservation after its probe; when that cannot happen now the job is
+//!   deferred the same way.
+//! - **Newer runs (B-1, W-13):** a job whose file has a newer `process:{file}:N` job is
+//!   cancelled before it does any work, and its commit is a no-op if the newer one appears
+//!   while it runs.
+//! - **Wall clock (W-3):** downloading the original is not part of the job's time limit (its
+//!   ranges have stall timeouts instead); the limit covers the processing that follows.
+//! - **Retries:** a failure that repeats the previous run's code for a code that is usually
+//!   deterministic ([`RETRY_ONCE`]) is permanent on its second occurrence (W-9, O-12).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+
 use std::time::Duration;
 
 use chrono::Utc;
@@ -21,7 +32,7 @@ use db::worker_side::{self, CommitResult, FileForJob, NewRendition, ProbeRow};
 use domain::clock::Clock;
 use domain::ids::{FileId, RenditionId};
 use domain::media::{
-    FailureClass, JobKind, Pool, SourceFormat, object_key_rendition, scratch_needed, tool_timeout,
+    FailureClass, JobKind, Pool, SourceFormat, object_key_rendition, tool_timeout,
 };
 use sqlx::PgPool;
 use storage::ObjectStore;
@@ -30,14 +41,25 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::maintenance;
-use crate::pipelines::{Finished, JobCtx, PipelineError, Processor, run_pipeline};
-use crate::scratch::Scratch;
+use crate::pipelines::{Finished, JobCtx, PipelineError, Processor, SCRATCH_FULL, image, verify};
+use crate::scratch::{Scratch, estimate};
 
 /// Rendition keys stay out of garbage collection this long while their run commits.
 const WRITE_AHEAD_GRACE: chrono::Duration = chrono::Duration::hours(6);
 /// Backstop for a first video run, whose duration (and so its tool budget) is not known yet;
 /// the video pipeline applies the per-tool limits once it has probed the source.
 const VIDEO_BACKSTOP: Duration = Duration::from_secs(24 * 3600);
+/// After verification there is nothing to do for a final; this only bounds a hang.
+const FINAL_BACKSTOP: Duration = Duration::from_secs(5 * 60);
+/// Failure codes that a repeat makes permanent: the second run in a row failing the same way
+/// would fail the same way again (W-9). `processing_timeout`: the second timeout (O-12).
+pub const RETRY_ONCE: &[&str] = &[
+    "processing_timeout",
+    "tool_failed",
+    "tool_crashed",
+    "proxy_frame_mismatch",
+    "proxy_invalid",
+];
 
 #[derive(Debug, Clone)]
 pub struct RunnerOptions {
@@ -91,6 +113,8 @@ pub enum Report {
     LeaseLost,
     /// The file was deleted: the job is cancelled.
     FileDeleted,
+    /// A newer run of the same file exists: cancelled, nothing written to the file.
+    Superseded,
     Failed {
         code: &'static str,
         job: JobOutcome,
@@ -146,6 +170,9 @@ pub struct Runner {
     processor: Arc<dyn Processor>,
     opts: RunnerOptions,
     shutdown: CancellationToken,
+    /// Unix seconds of the last sign of life of the claim loop or a running job's lease
+    /// renewal; the heartbeat file follows it (O-11).
+    alive: Arc<AtomicI64>,
 }
 
 impl Runner {
@@ -166,12 +193,25 @@ impl Runner {
             processor,
             opts,
             shutdown,
+            alive: Arc::new(AtomicI64::new(Utc::now().timestamp())),
         }
+    }
+
+    /// When the claim loop or a running job's lease renewal last made progress (Unix
+    /// seconds). `xp-worker` touches its heartbeat file only while this is recent, so a stuck
+    /// loop makes the container unhealthy even though the database answers.
+    pub fn last_alive(&self) -> i64 {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    fn mark_alive(&self) {
+        self.alive.store(Utc::now().timestamp(), Ordering::SeqCst);
     }
 
     /// Claim and run jobs until shutdown.
     pub async fn run_loop(&self) {
         while !self.shutdown.is_cancelled() {
+            self.mark_alive();
             let idle = match self.run_once().await {
                 Ok(Some(report)) => {
                     tracing::debug!(?report, "job finished");
@@ -246,24 +286,35 @@ impl Runner {
                 },
             ));
         }
+        // A newer run of this file owns its result: do no work (W-13).
+        if worker_side::superseded(&self.db, &job).await? {
+            return Ok(Step::Done(
+                if worker_side::cancel_superseded(&self.db, &job, self.clock.now()).await? {
+                    Report::Superseded
+                } else {
+                    Report::LeaseLost
+                },
+            ));
+        }
 
-        let needed = scratch_needed(file.size_bytes);
-        let Some(_reservation) = self.scratch.admit(job.id, needed)? else {
-            tracing::warn!(
-                job = %job.id,
-                needed,
-                available = self.scratch.available().unwrap_or(0),
-                "not enough scratch space; job deferred"
+        let needed = estimate::needed(
+            job.kind,
+            file.media_kind,
+            file.source_format,
+            file.size_bytes,
+            file.duration_ms,
+            image::max_exr_psd_pixels(),
+        );
+        let total = self.scratch.total()?;
+        if needed > total {
+            let err = PipelineError::Permanent(
+                "too_large_for_scratch",
+                format!("needs {needed} bytes of scratch; this worker has {total}"),
             );
-            jobs::defer(
-                &self.db,
-                job.id,
-                job.lease_token,
-                self.opts.defer_by,
-                self.clock.now(),
-            )
-            .await?;
-            return Ok(Step::Done(Report::Deferred));
+            return Ok(Step::Done(self.fail_job(&job, err).await?));
+        }
+        let Some(reservation) = self.scratch.admit(job.id, needed)? else {
+            return Ok(Step::Done(self.defer(&job, needed).await?));
         };
         worker_side::mark_processing(&self.db, file.id, self.clock.now()).await?;
 
@@ -277,16 +328,26 @@ impl Runner {
             store: self.store.as_ref(),
             cancel: cancel.clone(),
             clock: self.clock.as_ref(),
+            scratch: Some(&reservation),
         };
-        let limit = job_timeout(job.kind, &file);
-        let result = tokio::select! {
-            r = run_pipeline(&ctx, self.processor.as_ref()) => r,
-            _ = tokio::time::sleep(limit) => {
-                cancel.cancel();
-                Err(PipelineError::Transient(
-                    "processing_timeout",
-                    format!("no result after {} s", limit.as_secs()),
-                ))
+        // The download has stall timeouts of its own; the wall clock starts after it (W-3).
+        let result = match verify::verify(&ctx).await {
+            Err(e) => Err(e),
+            Ok(_) if cancel.is_cancelled() => {
+                Err(PipelineError::Transient("cancelled", String::new()))
+            }
+            Ok(sha256) => {
+                let limit = job_timeout(job.kind, &file);
+                tokio::select! {
+                    r = self.processor.process(&ctx) => r.map(|outcome| Finished { sha256, outcome }),
+                    _ = tokio::time::sleep(limit) => {
+                        cancel.cancel();
+                        Err(PipelineError::Transient(
+                            "processing_timeout",
+                            format!("no result after {} s", limit.as_secs()),
+                        ))
+                    }
+                }
             }
         };
 
@@ -301,6 +362,10 @@ impl Runner {
         }
         let finished = match result {
             Ok(f) => f,
+            Err(e) if e.code() == SCRATCH_FULL => {
+                drop(heartbeat);
+                return Ok(Step::Done(self.defer(&job, reservation.reserved()).await?));
+            }
             Err(e) => {
                 drop(heartbeat);
                 return Ok(Step::Done(self.fail_job(&job, e).await?));
@@ -326,6 +391,25 @@ impl Runner {
         }
     }
 
+    /// Not enough scratch now: back in the queue in `defer_by`, attempt not counted.
+    async fn defer(&self, job: &Claimed, needed: u64) -> Result<Report, RunnerError> {
+        tracing::warn!(
+            job = %job.id,
+            needed,
+            available = self.scratch.available().unwrap_or(0),
+            "not enough scratch space; job deferred"
+        );
+        jobs::defer(
+            &self.db,
+            job.id,
+            job.lease_token,
+            self.opts.defer_by,
+            self.clock.now(),
+        )
+        .await?;
+        Ok(Report::Deferred)
+    }
+
     /// Write the result of a processed job (fenced).
     pub async fn commit(&self, ready: ReadyToCommit) -> Result<Report, RunnerError> {
         let ReadyToCommit {
@@ -345,6 +429,7 @@ impl Runner {
         Ok(match got {
             CommitResult::Committed => Report::Committed,
             CommitResult::FileDeleted => Report::FileDeleted,
+            CommitResult::Superseded => Report::Superseded,
             CommitResult::LeaseLost => {
                 worker_side::queue_gc(&self.db, file.studio_id, &keys, "fenced_out", now).await?;
                 Report::LeaseLost
@@ -446,10 +531,12 @@ impl Runner {
     /// Record a failed run: permanent failures mark the file (fenced, with the job); transient
     /// ones back off, and a job that went to the dead letter fails its file.
     async fn fail_job(&self, job: &Claimed, err: PipelineError) -> Result<Report, RunnerError> {
-        // A timeout is retried once, then permanent.
+        // A usually deterministic failure is retried once: the second in a row is permanent.
         let err = match err {
-            PipelineError::Transient("processing_timeout", d) if job.attempt >= 2 => {
-                PipelineError::Permanent("processing_timeout", d)
+            PipelineError::Transient(code, d)
+                if RETRY_ONCE.contains(&code) && self.previous_code(job).await? == Some(code) =>
+            {
+                PipelineError::Permanent(code, d)
             }
             other => other,
         };
@@ -474,6 +561,7 @@ impl Runner {
                 },
                 CommitResult::LeaseLost => Report::LeaseLost,
                 CommitResult::FileDeleted => Report::FileDeleted,
+                CommitResult::Superseded => Report::Superseded,
             });
         }
         let class = if err.is_permanent() {
@@ -499,6 +587,20 @@ impl Runner {
             JobOutcome::LeaseLost => Report::LeaseLost,
             other => Report::Failed { code, job: other },
         })
+    }
+
+    /// The failure code the job's previous run recorded (`last_error` is `code: detail`).
+    async fn previous_code(&self, job: &Claimed) -> Result<Option<&'static str>, RunnerError> {
+        let last: Option<String> =
+            sqlx::query_scalar("select last_error from app.jobs where id = $1")
+                .bind(job.id.as_uuid())
+                .fetch_optional(&self.db)
+                .await?
+                .flatten();
+        Ok(last.and_then(|l| {
+            let code = l.split(':').next().unwrap_or("").trim().to_string();
+            RETRY_ONCE.iter().copied().find(|c| *c == code)
+        }))
     }
 
     async fn maintenance(&self, job: Claimed) -> Result<Report, RunnerError> {
@@ -555,13 +657,14 @@ impl Runner {
             let db = self.db.clone();
             let clock = self.clock.clone();
             let lost = lost.clone();
+            let alive = self.alive.clone();
             let (id, token) = (job.id, job.lease_token);
             let (every, lease) = (self.opts.heartbeat_every, self.opts.lease);
             async move {
                 loop {
                     tokio::time::sleep(every).await;
                     match jobs::heartbeat(&db, id, token, lease, clock.now()).await {
-                        Ok(true) => {}
+                        Ok(true) => alive.store(Utc::now().timestamp(), Ordering::SeqCst),
                         Ok(false) => {
                             tracing::warn!(job = %id, "lease lost; stopping the job");
                             lost.store(true, Ordering::SeqCst);
@@ -604,18 +707,19 @@ fn file_id_of(job: &Claimed) -> Option<FileId> {
         .map(FileId)
 }
 
-/// The wall-clock limit of a whole pipeline run: hashing the original plus the kind's tool
-/// budget (Timeouts table).
+/// The wall-clock limit of a pipeline's processing, after the original is downloaded and
+/// verified (W-3): the kind's tool budget (Timeouts table). A brief's thumbnail has its own
+/// budget; a final has nothing left to do.
 pub fn job_timeout(kind: JobKind, file: &FileForJob) -> Duration {
     let fmt: SourceFormat = file.source_format;
-    let hashing = tool_timeout(JobKind::ProcessFinal, fmt, file.size_bytes, None, 0);
     match kind {
         JobKind::ProcessVideo => match file.duration_ms {
-            Some(ms) => hashing + tool_timeout(kind, fmt, file.size_bytes, Some(ms), 3),
+            Some(ms) => tool_timeout(kind, fmt, file.size_bytes, Some(ms), 3),
             None => VIDEO_BACKSTOP,
         },
-        JobKind::ProcessFinal | JobKind::ProcessBrief => hashing,
-        _ => hashing + tool_timeout(kind, fmt, file.size_bytes, None, 1),
+        JobKind::ProcessFinal => FINAL_BACKSTOP,
+        JobKind::ProcessBrief => image::BRIEF_THUMB_BUDGET + Duration::from_secs(60),
+        _ => tool_timeout(kind, fmt, file.size_bytes, None, 1),
     }
 }
 

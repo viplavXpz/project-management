@@ -9,15 +9,30 @@
 //! | `WORKER_POOL` | `video` or `general` | required |
 //! | `WORKER_CONCURRENCY` | jobs at a time | 1 (video), 2 (general) |
 //! | `SCRATCH_DIR` | this pool's scratch root | `/scratch/{pool}` |
-//! | `SCRATCH_MAX_BYTES` | cap on scratch use | none |
+//! | `SCRATCH_MAX_BYTES` | cap on scratch use by jobs (`0`: no cap, the disk is the limit) | 40 GiB |
+//! | `SCRATCH_MIN_FREE_BYTES` | disk space jobs never use (Postgres and its WAL may share the disk) | 4 GiB |
+//! | `WORKER_MEMORY_BYTES` | memory of this container (sizes the EXR/PSD pixel cap) | the cgroup limit |
+//! | `LOG_FORMAT` | `json` or `text` | `json` |
 //! | `WORKER_ID` | lease owner | `HOSTNAME`, else `xp-worker` |
-//! | `TOOL_THREADS` | threads per media tool | CPUs available |
+//! | `TOOL_THREADS` | threads per media tool (ffmpeg, vips, oiiotool, KTX encoders) | CPUs available |
 //! | `WORKER_HEARTBEAT_FILE` | liveness file for `xp-worker healthcheck` | `{SCRATCH_DIR}/.heartbeat` |
 
 use std::path::PathBuf;
 
 use domain::media::Pool;
 use storage::S3Config;
+
+/// The default `SCRATCH_MAX_BYTES`: a 10 GiB original, its proxies and margin fit twice.
+pub const DEFAULT_SCRATCH_MAX_BYTES: u64 = 40 * 1024 * 1024 * 1024;
+/// The default `SCRATCH_MIN_FREE_BYTES`.
+pub const DEFAULT_SCRATCH_MIN_FREE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// How log lines are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogFormat {
+    Json,
+    Text,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
@@ -34,6 +49,9 @@ pub struct Config {
     pub concurrency: usize,
     pub scratch_dir: PathBuf,
     pub scratch_max_bytes: Option<u64>,
+    pub scratch_min_free_bytes: u64,
+    pub memory_bytes: Option<u64>,
+    pub log_format: LogFormat,
     pub worker_id: String,
     pub tool_threads: u32,
     pub heartbeat_file: PathBuf,
@@ -49,6 +67,9 @@ impl std::fmt::Debug for Config {
             .field("concurrency", &self.concurrency)
             .field("scratch_dir", &self.scratch_dir)
             .field("scratch_max_bytes", &self.scratch_max_bytes)
+            .field("scratch_min_free_bytes", &self.scratch_min_free_bytes)
+            .field("memory_bytes", &self.memory_bytes)
+            .field("log_format", &self.log_format)
             .field("worker_id", &self.worker_id)
             .field("tool_threads", &self.tool_threads)
             .finish_non_exhaustive()
@@ -118,6 +139,21 @@ impl Config {
                 .map(|n| u32::try_from(n.get()).unwrap_or(1))
                 .unwrap_or(1),
         };
+        let log_format = match opt("LOG_FORMAT").as_deref() {
+            None | Some("json") => LogFormat::Json,
+            Some("text") => LogFormat::Text,
+            Some(other) => {
+                return Err(ConfigError::Invalid(
+                    "LOG_FORMAT",
+                    format!("{other:?} (use json or text)"),
+                ));
+            }
+        };
+        let scratch_max_bytes = match number("SCRATCH_MAX_BYTES")? {
+            None => Some(DEFAULT_SCRATCH_MAX_BYTES),
+            Some(0) => None,
+            Some(n) => Some(n),
+        };
         Ok(Config {
             database_url: req("WORKER_DATABASE_URL")?,
             storage: S3Config {
@@ -135,7 +171,11 @@ impl Config {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| scratch_dir.join(".heartbeat")),
             scratch_dir,
-            scratch_max_bytes: number("SCRATCH_MAX_BYTES")?,
+            scratch_max_bytes,
+            scratch_min_free_bytes: number("SCRATCH_MIN_FREE_BYTES")?
+                .unwrap_or(DEFAULT_SCRATCH_MIN_FREE_BYTES),
+            memory_bytes: number("WORKER_MEMORY_BYTES")?.filter(|n| *n > 0),
+            log_format,
             worker_id: opt("WORKER_ID")
                 .or_else(|| opt("HOSTNAME"))
                 .unwrap_or_else(|| "xp-worker".into()),
@@ -176,6 +216,10 @@ mod tests {
         assert_eq!(c.heartbeat_file, PathBuf::from("/scratch/video/.heartbeat"));
         assert_eq!(c.storage.public_endpoint, "http://garage:3900");
         assert!(c.storage.path_style);
+        assert_eq!(c.scratch_max_bytes, Some(DEFAULT_SCRATCH_MAX_BYTES));
+        assert_eq!(c.scratch_min_free_bytes, DEFAULT_SCRATCH_MIN_FREE_BYTES);
+        assert_eq!(c.log_format, LogFormat::Json);
+        assert_eq!(c.memory_bytes, None);
         let dbg = format!("{c:?}");
         assert!(
             !dbg.contains("secret-value") && !dbg.contains(":pw@"),
@@ -210,5 +254,27 @@ mod tests {
             Config::from_lookup(env(&pairs)),
             Err(ConfigError::Invalid("WORKER_POOL", _))
         ));
+        let mut pairs = BASE.to_vec();
+        pairs.push(("LOG_FORMAT", "xml"));
+        assert!(matches!(
+            Config::from_lookup(env(&pairs)),
+            Err(ConfigError::Invalid("LOG_FORMAT", _))
+        ));
+    }
+
+    #[test]
+    fn scratch_limits_and_log_format() {
+        let mut pairs = BASE.to_vec();
+        pairs.extend([
+            ("SCRATCH_MAX_BYTES", "0"),
+            ("SCRATCH_MIN_FREE_BYTES", "1000"),
+            ("LOG_FORMAT", "text"),
+            ("WORKER_MEMORY_BYTES", "3221225472"),
+        ]);
+        let c = Config::from_lookup(env(&pairs)).unwrap();
+        assert_eq!(c.scratch_max_bytes, None, "0 means no cap");
+        assert_eq!(c.scratch_min_free_bytes, 1000);
+        assert_eq!(c.log_format, LogFormat::Text);
+        assert_eq!(c.memory_bytes, Some(3 * 1024 * 1024 * 1024));
     }
 }

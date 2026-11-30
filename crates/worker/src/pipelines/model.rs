@@ -20,6 +20,12 @@
 //! 3. `gltf-transform inspect --format csv` gives the statistics (triangles, textures, extensions)
 //!    of the original and of both renditions; with the byte sizes they go into the probe and the
 //!    renditions' `meta`.
+//!
+//! Before each rendition's `meshopt` step, `glb-clean` (deploy/worker-tools) rewrites the
+//! stage in place without names, `extras`, XMP, generator or copyright (W-6): renditions reach
+//! clients, and DCC tools put artist, client and job names there. A GLB larger than
+//! [`MAX_MODEL_BYTES`] is `model_too_large` before any tool runs (W-10: the validator and
+//! glTF-Transform hold the whole file in memory, and Node cannot read 2 GiB at once).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -40,6 +46,15 @@ const ERRORS_REPORTED: usize = 5;
 const WARNINGS_KEPT: usize = 20;
 /// Upper bound for the parallel KTX encoders `gltf-transform` starts.
 const MAX_KTX_JOBS: usize = 4;
+/// Largest GLB the pipeline takes (W-10).
+pub const MAX_MODEL_BYTES: u64 = 1024 * 1024 * 1024;
+/// The cleaning tool (deploy/worker-tools/glb-clean.mjs).
+pub const CLEAN_PROGRAM: &str = "glb-clean";
+
+/// `glb-clean <file>`: strips names, extras, XMP and the generator, in place.
+pub fn clean_args(file: &Path) -> Vec<OsString> {
+    vec![file.as_os_str().to_owned()]
+}
 
 /// One rendition's settings (D17).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,10 +423,9 @@ pub fn parse_inspect(text: &str) -> Result<ModelStats, PipelineError> {
     Ok(stats)
 }
 
-/// Parallel KTX encoders: the CPUs this container may use, at most four.
+/// Parallel KTX encoders: `TOOL_THREADS` (the CPUs this container may use), at most four.
 fn ktx_jobs() -> usize {
-    std::thread::available_parallelism()
-        .map(|n| n.get())
+    usize::try_from(tools::threads())
         .unwrap_or(1)
         .clamp(1, MAX_KTX_JOBS)
 }
@@ -462,6 +476,17 @@ fn tool_error(step: &str, e: ToolError) -> PipelineError {
         ToolError::Spawn { program, message } => PipelineError::Transient(
             "tool_failed",
             format!("{program} ({step}) could not start: {message}"),
+        ),
+        ToolError::NonZero {
+            program,
+            code,
+            stderr_tail,
+        } if tools::resources_exhausted(&stderr_tail) => PipelineError::Transient(
+            "tool_resources",
+            format!(
+                "{program} ({step}) could not get threads ({code:?}): {}",
+                tail(&stderr_tail)
+            ),
         ),
         ToolError::NonZero {
             program,
@@ -543,6 +568,15 @@ async fn build(
             .map(|a| a.to_string_lossy().into_owned())
             .unwrap_or_default();
         let input = args.get(1).map(PathBuf::from);
+        if step == "meshopt"
+            && let Some(stage) = &input
+        {
+            // The last stage before compression: names and metadata go (W-6).
+            deadline.remaining()?;
+            tool(CLEAN_PROGRAM, clean_args(stage), dir, deadline, cancel)
+                .await
+                .map_err(|e| tool_error(&format!("{} clean", v.kind.key()), e))?;
+        }
         tool("gltf-transform", args, dir, deadline, cancel)
             .await
             .map_err(|e| tool_error(&format!("{} {step}", v.kind.key()), e))?;
@@ -564,6 +598,13 @@ pub async fn process(
 ) -> Result<Outcome, PipelineError> {
     let limit = tool_timeout(JobKind::ProcessModel, SourceFormat::Glb, 0, None, 0);
     let deadline = Deadline(Instant::now() + limit);
+    let bytes = file_size(src).await?;
+    if bytes > MAX_MODEL_BYTES {
+        return Err(PipelineError::Permanent(
+            "model_too_large",
+            format!("the GLB has {bytes} bytes; at most {MAX_MODEL_BYTES} can be prepared"),
+        ));
+    }
 
     let report = validate(src, dir, &deadline, cancel).await?;
     let source = inspect(src, dir, &deadline, cancel).await?;

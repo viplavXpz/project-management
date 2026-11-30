@@ -39,6 +39,31 @@ pub const STUCK_COMPLETING_AFTER: Duration = Duration::minutes(10);
 pub const OBJECTS_PURGED_FLAG: &str = "objects_purged";
 /// File flags set at upload time; processing replaces all others.
 const UPLOAD_FLAGS: &[&str] = &["client_hash_missing"];
+/// Flag of a `ready` file whose re-process failed for good: it stays `ready` with its current
+/// renditions (W-4), and the next successful run clears the flag.
+pub const REPROCESS_FAILED_FLAG: &str = "reprocess_failed";
+/// Finished jobs are deleted this long after they ended: succeeded and cancelled ones...
+pub const JOB_RETENTION_DONE: Duration = Duration::days(30);
+/// ... and failed and dead ones (kept longer for the admin jobs page).
+pub const JOB_RETENTION_FAILED: Duration = Duration::days(90);
+
+/// Whether a later run of the same file's pipeline (`process:{file}:M` with `M > N`, in any
+/// state) exists for the job `j` (`process:{file}:N`). Such a run owns the file's result: the
+/// older run must neither commit nor fail the file (B-1).
+const NEWER_RUN_EXISTS: &str = "exists (select 1 from app.jobs n \
+     where n.studio_id = j.studio_id and n.id <> j.id \
+       and n.idempotency_key like 'process:' || split_part(j.idempotency_key, ':', 2) || ':%' \
+       and (case when n.idempotency_key ~ '^process:[^:]+:[0-9]{1,18}$' \
+                 then split_part(n.idempotency_key, ':', 3)::bigint end) \
+           > (case when j.idempotency_key ~ '^process:[^:]+:[0-9]{1,18}$' \
+                   then split_part(j.idempotency_key, ':', 3)::bigint end))";
+
+/// Renditions whose objects stay even when superseded (B-2/S-4): every `glb_web` (Plan 4 pins
+/// annotations to it) and every rendition of a file that an ever-shared or released version
+/// item holds (what the client saw stays available). `r` is the rendition row.
+const KEEP_SUPERSEDED: &str = "(r.kind = 'glb_web' or exists ( \
+     select 1 from app.version_items vi join app.versions v on v.id = vi.version_id \
+     where vi.file_id = r.file_id and (v.ever_shared or v.released_at is not null)))";
 
 /// The file a pipeline job works on.
 #[derive(Debug, Clone)]
@@ -101,6 +126,9 @@ pub enum CommitResult {
     /// The file was deleted while processing: nothing was written to it and the job is
     /// `cancelled`.
     FileDeleted,
+    /// A newer run of the file's pipeline exists: nothing was written to the file, the job is
+    /// `cancelled` (`superseded`) and its new objects are due for collection at once.
+    Superseded,
 }
 
 fn decode_err(what: &str, text: &str) -> sqlx::Error {
@@ -201,9 +229,9 @@ async fn lock_file_and_job(
     conn: &mut PgConnection,
     job: &Claimed,
     file: FileId,
-) -> Result<Option<(bool, StudioId)>, sqlx::Error> {
-    let row: Option<(bool, Uuid)> = sqlx::query_as(
-        "select deleted_at is not null, studio_id from app.files where id = $1 for update",
+) -> Result<Option<Locked>, sqlx::Error> {
+    let row: Option<(bool, Uuid, String)> = sqlx::query_as(
+        "select deleted_at is not null, studio_id, status from app.files where id = $1 for update",
     )
     .bind(file.as_uuid())
     .fetch_optional(&mut *conn)
@@ -211,11 +239,61 @@ async fn lock_file_and_job(
     if !jobs::lock_fenced(&mut *conn, job.id, job.lease_token).await? {
         return Ok(None);
     }
+    let superseded = newer_run_exists(&mut *conn, job).await?;
     // A missing file row counts as deleted: there is nothing to write the result to.
     Ok(Some(match row {
-        Some((deleted, studio)) => (deleted, StudioId(studio)),
-        None => (true, StudioId(Uuid::nil())),
+        Some((deleted, studio, status)) => Locked {
+            deleted,
+            studio: StudioId(studio),
+            status,
+            superseded,
+        },
+        None => Locked {
+            deleted: true,
+            studio: StudioId(Uuid::nil()),
+            status: String::new(),
+            superseded,
+        },
     }))
+}
+
+/// The file row (locked) and the job, as a commit sees them.
+struct Locked {
+    deleted: bool,
+    studio: StudioId,
+    status: String,
+    superseded: bool,
+}
+
+async fn newer_run_exists(conn: &mut PgConnection, job: &Claimed) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "select coalesce((select {NEWER_RUN_EXISTS} from app.jobs j where j.id = $1), false)"
+    ))
+    .bind(job.id.as_uuid())
+    .fetch_one(conn)
+    .await
+}
+
+/// Whether a newer run of the job's file pipeline exists (see [`CommitResult::Superseded`]).
+/// The runner asks before processing, so an older queued run never does the work (W-13).
+pub async fn superseded(pool: &PgPool, job: &Claimed) -> Result<bool, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    newer_run_exists(&mut conn, job).await
+}
+
+/// End a claimed job that a newer run of its file supersedes (fenced). `false`: lease lost.
+pub async fn cancel_superseded(
+    pool: &PgPool,
+    job: &Claimed,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if !jobs::lock_fenced(&mut tx, job.id, job.lease_token).await? {
+        return Ok(false);
+    }
+    end_locked(&mut tx, job, "superseded", now).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// End a job whose file is gone (fenced; the caller holds the job lock).
@@ -224,16 +302,27 @@ async fn cancel_locked(
     job: &Claimed,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    end_locked(conn, job, "file_deleted", now).await
+}
+
+/// Cancel the job with `reason` as its last error (fenced; the caller holds the job lock).
+async fn end_locked(
+    conn: &mut PgConnection,
+    job: &Claimed,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "update app.jobs \
          set status = 'cancelled', lease_token = null, lease_owner = null, \
-             lease_expires_at = null, last_error = 'file_deleted', finished_at = $3, \
+             lease_expires_at = null, last_error = $4, finished_at = $3, \
              updated_at = $3 \
          where id = $1 and lease_token = $2 and status = 'running'",
     )
     .bind(job.id.as_uuid())
     .bind(job.lease_token)
     .bind(now)
+    .bind(reason)
     .execute(conn)
     .await?;
     Ok(())
@@ -250,11 +339,12 @@ pub async fn commit_success(
     now: DateTime<Utc>,
 ) -> Result<CommitResult, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let Some((deleted, studio)) = lock_file_and_job(&mut tx, job, file).await? else {
+    let Some(locked) = lock_file_and_job(&mut tx, job, file).await? else {
         return Ok(CommitResult::LeaseLost);
     };
+    let studio = locked.studio;
     let new_keys: Vec<String> = renditions.iter().map(|r| r.object_key.clone()).collect();
-    if deleted {
+    if locked.deleted {
         cancel_locked(&mut tx, job, now).await?;
         if studio.as_uuid() != Uuid::nil() {
             upsert_gc(&mut tx, studio, &new_keys, "file_deleted", now).await?;
@@ -262,16 +352,35 @@ pub async fn commit_success(
         tx.commit().await?;
         return Ok(CommitResult::FileDeleted);
     }
+    if locked.superseded {
+        end_locked(&mut tx, job, "superseded", now).await?;
+        upsert_gc(&mut tx, studio, &new_keys, "superseded_run", now).await?;
+        tx.commit().await?;
+        return Ok(CommitResult::Superseded);
+    }
+    // A file an ever-shared or released version holds keeps the facts the client reviewed
+    // against (size, frame rate and count, duration) when they are known (S-4).
+    let frozen: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.version_items vi \
+                        join app.versions v on v.id = vi.version_id \
+                        where vi.file_id = $1 and (v.ever_shared or v.released_at is not null))",
+    )
+    .bind(file.as_uuid())
+    .fetch_one(&mut *tx)
+    .await?;
 
     // Supersede and insert in one transaction: readers see either the old or the new set.
-    let old_keys: Vec<String> = sqlx::query_scalar(
-        "update app.renditions set superseded_at = $2 \
-         where file_id = $1 and superseded_at is null returning object_key",
-    )
+    // Superseded objects that must stay (KEEP_SUPERSEDED) are not queued for collection.
+    let old_keys: Vec<Option<String>> = sqlx::query_scalar(&format!(
+        "update app.renditions r set superseded_at = $2 \
+         where r.file_id = $1 and r.superseded_at is null \
+         returning case when {KEEP_SUPERSEDED} then null else r.object_key end"
+    ))
     .bind(file.as_uuid())
     .bind(now)
     .fetch_all(&mut *tx)
     .await?;
+    let old_keys: Vec<String> = old_keys.into_iter().flatten().collect();
     for r in renditions {
         sqlx::query(
             "insert into app.renditions (id, studio_id, project_id, file_id, kind, object_key, \
@@ -296,8 +405,15 @@ pub async fn commit_success(
     sqlx::query(
         "update app.files set \
              status = 'ready', failure_code = null, sha256_verified = $2, \
-             width = $3, height = $4, fps_num = $5, fps_den = $6, frame_count = $7, \
-             duration_ms = $8, has_alpha = $9, probe = $10, ready_at = $11, \
+             width = case when $14 and width is not null then width else $3 end, \
+             height = case when $14 and height is not null then height else $4 end, \
+             fps_num = case when $14 and fps_num is not null then fps_num else $5 end, \
+             fps_den = case when $14 and fps_num is not null then fps_den else $6 end, \
+             frame_count = case when $14 and frame_count is not null then frame_count \
+                                else $7 end, \
+             duration_ms = case when $14 and duration_ms is not null then duration_ms \
+                                else $8 end, \
+             has_alpha = $9, probe = $10, ready_at = $11, \
              flags = array(select distinct x from unnest( \
                  array(select f from unnest(flags) f where f = any($12)) || $13::text[]) x \
                  order by x) \
@@ -316,6 +432,7 @@ pub async fn commit_success(
     .bind(now)
     .bind(&upload_flags)
     .bind(&probe.flags)
+    .bind(frozen)
     .execute(&mut *tx)
     .await?;
     // The kept objects leave the write-ahead GC queue; the superseded ones join it.
@@ -341,6 +458,10 @@ pub async fn commit_success(
 
 /// Commit a permanent failure: the file gets `status` (`failed` | `corrupt` | `rejected`) and
 /// `code`, and the job becomes `failed` with the scrubbed `code: detail` as its last error.
+///
+/// A file that is `ready` (a re-process failed) stays `ready` with its current renditions and
+/// gets the flag [`REPROCESS_FAILED_FLAG`] (W-4). A job a newer run supersedes writes nothing
+/// to the file ([`CommitResult::Superseded`]).
 #[allow(clippy::too_many_arguments)]
 pub async fn commit_failure(
     pool: &PgPool,
@@ -357,20 +478,37 @@ pub async fn commit_failure(
         )));
     }
     let mut tx = pool.begin().await?;
-    let Some((deleted, _)) = lock_file_and_job(&mut tx, job, file).await? else {
+    let Some(locked) = lock_file_and_job(&mut tx, job, file).await? else {
         return Ok(CommitResult::LeaseLost);
     };
-    if deleted {
+    if locked.deleted {
         cancel_locked(&mut tx, job, now).await?;
         tx.commit().await?;
         return Ok(CommitResult::FileDeleted);
     }
-    sqlx::query("update app.files set status = $2, failure_code = $3 where id = $1")
+    if locked.superseded {
+        end_locked(&mut tx, job, "superseded", now).await?;
+        tx.commit().await?;
+        return Ok(CommitResult::Superseded);
+    }
+    if locked.status == "ready" {
+        sqlx::query(
+            "update app.files \
+             set flags = array(select distinct x from unnest(flags || $2::text) x order by x) \
+             where id = $1",
+        )
         .bind(file.as_uuid())
-        .bind(status)
-        .bind(code)
+        .bind(REPROCESS_FAILED_FLAG)
         .execute(&mut *tx)
         .await?;
+    } else {
+        sqlx::query("update app.files set status = $2, failure_code = $3 where id = $1")
+            .bind(file.as_uuid())
+            .bind(status)
+            .bind(code)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "update app.jobs \
          set status = 'failed', attempts = attempts + 1, last_error = $3, lease_token = null, \
@@ -441,24 +579,26 @@ pub async fn queue_gc(
 }
 
 /// Up to `limit` keys of `studio` due for deletion. Keys still in use (the original of a live,
-/// not rejected file, or a current rendition of one) are dropped from the queue instead of
-/// returned: the collector can never delete a live object, whoever queued it.
+/// not rejected file, a current rendition of one, or a superseded rendition that must stay:
+/// every `glb_web` and those of files an ever-shared or released version holds) are dropped
+/// from the queue instead of returned: the collector can never delete a live object, whoever
+/// queued it.
 pub async fn take_gc_batch(
     pool: &PgPool,
     studio: StudioId,
     now: DateTime<Utc>,
     limit: i64,
 ) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query(
+    sqlx::query(&format!(
         "delete from app.gc_queue q \
          where q.studio_id = $1 and q.not_before <= $2 and ( \
              exists (select 1 from app.files f \
                      where f.object_key = q.object_key and f.deleted_at is null \
                        and f.status <> 'rejected') \
              or exists (select 1 from app.renditions r join app.files f on f.id = r.file_id \
-                        where r.object_key = q.object_key and r.superseded_at is null \
-                          and f.deleted_at is null))",
-    )
+                        where r.object_key = q.object_key and f.deleted_at is null \
+                          and (r.superseded_at is null or {KEEP_SUPERSEDED})))"
+    ))
     .bind(studio.as_uuid())
     .bind(now)
     .execute(pool)
@@ -541,10 +681,46 @@ pub async fn fail_stranded_files(pool: &PgPool) -> Result<u64, sqlx::Error> {
     .execute(pool)
     .await?
     .rows_affected();
+    // A ready file whose re-process went to the dead letter stays ready (W-4), flagged.
+    let flagged = sqlx::query(
+        "update app.files f \
+         set flags = array(select distinct x from unnest(f.flags || $1::text) x order by x) \
+         where f.status = 'ready' and f.deleted_at is null and not ($1 = any(f.flags)) \
+           and exists (select 1 from app.jobs j \
+                       where j.studio_id = f.studio_id and j.status = 'dead' \
+                         and j.payload->>'file_id' = f.id::text \
+                         and j.finished_at > coalesce(f.ready_at, '-infinity')) \
+           and not exists (select 1 from app.jobs j \
+                           where j.studio_id = f.studio_id \
+                             and j.status in ('queued', 'running') \
+                             and j.payload->>'file_id' = f.id::text)",
+    )
+    .bind(REPROCESS_FAILED_FLAG)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(n + flagged)
+}
+
+/// Delete finished jobs older than the retention (W-11/O-13): succeeded and cancelled ones
+/// [`JOB_RETENTION_DONE`] after they ended, failed and dead ones [`JOB_RETENTION_FAILED`].
+/// Queued and running jobs are never deleted. Returns how many were deleted.
+pub async fn purge_old_jobs(pool: &PgPool, now: DateTime<Utc>) -> Result<u64, sqlx::Error> {
+    let n = sqlx::query(
+        "delete from app.jobs \
+         where (status in ('succeeded', 'cancelled') and finished_at < $1) \
+            or (status in ('failed', 'dead') and finished_at < $2)",
+    )
+    .bind(now - JOB_RETENTION_DONE)
+    .bind(now - JOB_RETENTION_FAILED)
+    .execute(pool)
+    .await?
+    .rows_affected();
     Ok(n)
 }
 
 /// Why [`expire_uploads`] asks about an upload.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadCheckKind {
     /// Past `expires_at`: the check must also abort the multipart upload in storage.

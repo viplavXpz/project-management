@@ -35,6 +35,8 @@ enum Behaviour {
     BlockUntilCancelled(Arc<Notify>),
     /// Fails transiently with this code and detail.
     FailTransient(&'static str, &'static str),
+    /// Records whether the original was stored in scratch, then succeeds with no renditions.
+    CheckSource(Arc<std::sync::Mutex<Option<bool>>>),
 }
 
 struct StubProcessor(Behaviour);
@@ -81,6 +83,10 @@ impl Processor for StubProcessor {
             }
             Behaviour::FailTransient(code, detail) => {
                 Err(PipelineError::Transient(code, (*detail).to_string()))
+            }
+            Behaviour::CheckSource(seen) => {
+                *seen.lock().unwrap() = Some(ctx.dir.source().exists());
+                Ok(Outcome::default())
             }
         }
     }
@@ -153,12 +159,24 @@ impl World {
     /// An uploaded MP4 review file whose object holds `bytes`, with the browser's hash `claimed`
     /// (the real hash when `None`), and a queued `process_video` job for it.
     async fn uploaded(&self, bytes: &[u8], claimed: Option<[u8; 32]>) -> (FileId, JobId) {
+        self.uploaded_as("review", "process_video", bytes, claimed)
+            .await
+    }
+
+    /// Like [`World::uploaded`], for `purpose` with a `kind` job.
+    async fn uploaded_as(
+        &self,
+        purpose: &str,
+        kind: &str,
+        bytes: &[u8],
+        claimed: Option<[u8; 32]>,
+    ) -> (FileId, JobId) {
         let id = self
             .s
             .file(NewFile {
                 status: "uploaded",
                 size_bytes: bytes.len() as i64,
-                ..NewFile::ready(self.project, "review", "hero.mp4", self.lead)
+                ..NewFile::ready(self.project, purpose, "hero.mp4", self.lead)
             })
             .await
             .unwrap();
@@ -173,18 +191,25 @@ impl World {
         .await
         .unwrap();
         self.store.put_object(&key, bytes);
+        let job = self.job_for(FileId(id), kind, 1).await;
+        (FileId(id), job)
+    }
+
+    /// A queued `kind` job, run `run` of `file`.
+    async fn job_for(&self, file: FileId, kind: &str, run: u32) -> JobId {
         let job: uuid::Uuid = sqlx::query_scalar(
             "insert into app.jobs (studio_id, kind, payload, idempotency_key, run_after, \
-             max_attempts) values ($1, 'process_video', $2, $3, $4, 3) returning id",
+             max_attempts) values ($1, $5, $2, $3, $4, 3) returning id",
         )
         .bind(self.s.id.as_uuid())
-        .bind(serde_json::json!({ "file_id": id }))
-        .bind(format!("process:{id}:1"))
+        .bind(serde_json::json!({ "file_id": file.as_uuid() }))
+        .bind(format!("process:{}:{run}", file.as_uuid()))
         .bind(t0())
+        .bind(kind)
         .fetch_one(&self.db.admin)
         .await
         .unwrap();
-        (FileId(id), JobId(job))
+        JobId(job)
     }
 
     async fn file(&self, id: FileId) -> (String, Option<String>) {
@@ -350,12 +375,20 @@ async fn crash_mid_job_reruns_and_commits_once(pool: PgPool) {
 async fn insufficient_scratch_defers_without_attempt(pool: PgPool) {
     let w = world(pool).await;
     let (file, job) = w.uploaded(VIDEO_HEAD, None).await;
-    // 1 GiB of scratch cannot hold `size × 2.5 + 2 GiB`.
+    // 1 GiB of scratch, 900 MiB of it held by a job of the other pool: the 512 MiB a first
+    // video run reserves does not fit now (but would fit an empty scratch).
+    let gib = 1024 * 1024 * 1024;
+    let other = Scratch::new(&w.scratch_root.path().join("general"), Some(gib)).unwrap();
+    let held = other
+        .admit(JobId::new(), 900 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
     let report = w
-        .runner(Behaviour::Produce, Some(1024 * 1024 * 1024))
+        .runner(Behaviour::Produce, Some(gib))
         .run_once()
         .await
         .unwrap();
+    drop(held);
     assert!(matches!(report, Some(Report::Deferred)), "{report:?}");
     let j = w.job(job).await;
     assert_eq!(j.status, "queued");
@@ -366,6 +399,163 @@ async fn insufficient_scratch_defers_without_attempt(pool: PgPool) {
     // Nothing else is due before then.
     let again = w.runner(Behaviour::Produce, None).run_once().await.unwrap();
     assert!(again.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn job_that_can_never_fit_fails_too_large_for_scratch(pool: PgPool) {
+    let w = world(pool).await;
+    let (file, job) = w.uploaded(VIDEO_HEAD, None).await;
+    // 100 MiB of scratch can never hold the 512 MiB margin of a video run.
+    let report = w
+        .runner(Behaviour::Produce, Some(100 * 1024 * 1024))
+        .run_once()
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            report,
+            Some(Report::Failed {
+                code: "too_large_for_scratch",
+                job: JobOutcome::Failed
+            })
+        ),
+        "{report:?}"
+    );
+    assert_eq!(
+        w.file(file).await,
+        ("failed".into(), Some("too_large_for_scratch".into()))
+    );
+    assert_eq!(w.job(job).await.status, "failed");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn older_queued_run_is_cancelled_without_work(pool: PgPool) {
+    let w = world(pool).await;
+    let (file, first) = w.uploaded(VIDEO_HEAD, None).await;
+    let second = w.job_for(file, "process_video", 2).await;
+    let runner = w.runner(Behaviour::Produce, None);
+    let report = runner.run_once().await.unwrap();
+    assert!(matches!(report, Some(Report::Superseded)), "{report:?}");
+    let j = w.job(first).await;
+    assert_eq!(
+        (j.status.as_str(), j.last_error.as_deref()),
+        ("cancelled", Some("superseded"))
+    );
+    assert_eq!(w.file(file).await.0, "uploaded", "the old run did nothing");
+    let report = runner.run_once().await.unwrap();
+    assert!(matches!(report, Some(Report::Committed)), "{report:?}");
+    assert_eq!(w.job(second).await.status, "succeeded");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn repeated_deterministic_failure_is_permanent(pool: PgPool) {
+    let w = world(pool).await;
+    let (file, job) = w.uploaded(VIDEO_HEAD, None).await;
+    let fail = || w.runner(Behaviour::FailTransient("tool_failed", "exit 1"), None);
+    let report = fail().run_once().await.unwrap();
+    assert!(
+        matches!(
+            report,
+            Some(Report::Failed {
+                job: JobOutcome::Retrying { .. },
+                ..
+            })
+        ),
+        "the first one is retried: {report:?}"
+    );
+    w.clock.set(t0() + Duration::hours(1));
+    let report = fail().run_once().await.unwrap();
+    assert!(
+        matches!(
+            report,
+            Some(Report::Failed {
+                code: "tool_failed",
+                job: JobOutcome::Failed
+            })
+        ),
+        "the same failure again is permanent: {report:?}"
+    );
+    assert_eq!(
+        w.file(file).await,
+        ("failed".into(), Some("tool_failed".into()))
+    );
+    assert_eq!(w.job(job).await.attempts, 2);
+
+    // A timeout after a different failure is still retried (O-12: the *second timeout*).
+    let (_, other) = w.uploaded(VIDEO_HEAD, None).await;
+    let report = w
+        .runner(Behaviour::FailTransient("storage_unavailable", ""), None)
+        .run_once()
+        .await
+        .unwrap();
+    assert!(matches!(report, Some(Report::Failed { .. })), "{report:?}");
+    w.clock.set(t0() + Duration::hours(2));
+    let report = w
+        .runner(Behaviour::FailTransient("processing_timeout", ""), None)
+        .run_once()
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            report,
+            Some(Report::Failed {
+                code: "processing_timeout",
+                job: JobOutcome::Retrying { .. }
+            })
+        ),
+        "{report:?}"
+    );
+    assert_eq!(w.job(other).await.status, "queued");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unrecognised_bytes_are_corrupt(pool: PgPool) {
+    let w = world(pool).await;
+    let random: Vec<u8> = (0..4096u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+        .collect();
+    let (file, _) = w.uploaded(&random, None).await;
+    let report = w.runner(Behaviour::Produce, None).run_once().await.unwrap();
+    assert!(
+        matches!(
+            report,
+            Some(Report::Failed {
+                code: "corrupt",
+                ..
+            })
+        ),
+        "{report:?}"
+    );
+    assert_eq!(
+        w.file(file).await,
+        ("corrupt".into(), Some("corrupt".into()))
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn finals_are_hashed_without_a_scratch_copy(pool: PgPool) {
+    let w = world(pool).await;
+    let (file, job) = w
+        .uploaded_as("final", "process_final", VIDEO_HEAD, None)
+        .await;
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let scratch = Scratch::new(&w.scratch_root.path().join("general"), None).unwrap();
+    let store: Arc<dyn ObjectStore> = w.store.clone();
+    let clock: Arc<dyn Clock> = w.clock.clone();
+    let runner = Runner::new(
+        w.worker.clone(),
+        store,
+        Arc::new(scratch),
+        clock,
+        Arc::new(StubProcessor(Behaviour::CheckSource(seen.clone()))),
+        RunnerOptions::for_pool(Pool::General, "test-worker"),
+        CancellationToken::new(),
+    );
+    let report = runner.run_once().await.unwrap();
+    assert!(matches!(report, Some(Report::Committed)), "{report:?}");
+    assert_eq!(*seen.lock().unwrap(), Some(false), "no copy in scratch");
+    assert_eq!(w.file(file).await.0, "ready");
+    assert_eq!(w.job(job).await.status, "succeeded");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

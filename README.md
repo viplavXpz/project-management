@@ -47,6 +47,23 @@ cargo run -p api
 cd web; npm install; npm run dev
 ```
 
+Media (uploads, previews) needs the local object storage and, to process files, the media
+worker:
+
+```powershell
+# Garage on localhost:3900 with the bucket xperienz-dev (Docker); .env.example points at it.
+powershell -File scripts/dev-storage.ps1
+# The worker in its tool image (ffmpeg, libvips, OpenImageIO, glTF tools): the general pool
+# (stills, models, finals, briefs) and the video pool.
+docker compose -f deploy/docker-compose.dev.yml --profile worker up -d worker-dev worker-dev-video
+```
+
+`cargo run -p worker --bin xp-worker` works too (with `WORKER_DATABASE_URL`, `WORKER_POOL` and
+`SCRATCH_DIR` from `.env.example`), but only processes files when ffmpeg, vips, oiiotool,
+gltf-transform, gltf-validator, glb-clean and ktx are on the `PATH`; the container has them.
+Worker tests that need the tools run in the test image:
+`docker compose -f deploy/docker-compose.dev.yml --profile worker run --rm --no-deps worker-test`.
+
 With Docker instead of the Windows script: `docker compose -f deploy/docker-compose.dev.yml up`
 starts Postgres on port 5544 with the same roles.
 
@@ -130,7 +147,9 @@ Caddy serves `https://<APP_HOST>` (certificate obtained and renewed automaticall
 to the API, everything else to the web app. Both containers run as non-root users.
 
 Backups, restore, updates, password rotation and the expand-then-contract rule for schema
-changes: [`deploy/backup/README.md`](deploy/backup/README.md).
+changes: [`deploy/backup/README.md`](deploy/backup/README.md). **Upgrading a server from a
+release without media** needs the steps of its section 6 ("Plan 3 upgrade") first.
+
 
 ## Known limits of this release
 

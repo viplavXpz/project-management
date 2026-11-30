@@ -18,6 +18,12 @@
 //!
 //! Every tool gets what is left of the video budget `10 min + 4 × duration × ladder_steps`
 //! (`domain::media::tool_timeout`). Input ffmpeg cannot read is `unsupported_codec` (permanent).
+//!
+//! Every ffmpeg and ffprobe run reads its input with [`INPUT_OPTIONS`] (S-5): only the `file`
+//! and `pipe` protocols, the QuickTime/MP4 demuxer named explicitly (the verified sniff says
+//! the file is one), and data references (`dref` atoms pointing at other files or URLs)
+//! ignored. After the probe the job's scratch reservation grows to what the proxies of a video
+//! that long need (W-2).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -29,7 +35,20 @@ use domain::media::{
 use serde_json::{Value, json};
 
 use super::{JobCtx, Outcome, PipelineError, Probe, Produced};
+use crate::scratch::estimate;
 use crate::tools::{self, STDERR_CAP, ToolError, ToolRun};
+
+/// Input options of every ffmpeg and ffprobe run (S-5).
+pub const INPUT_OPTIONS: &[&str] = &[
+    "-protocol_whitelist",
+    "file,pipe",
+    "-f",
+    "mov",
+    "-enable_drefs",
+    "0",
+];
+/// The tallest sprite sheet (JPEG's limit is 65 535 px).
+pub const SPRITE_MAX_HEIGHT: u32 = 65_000;
 
 /// Width of the poster JPEG (never wider than the proxy it is cut from).
 pub const POSTER_WIDTH: u32 = 1280;
@@ -78,6 +97,7 @@ pub fn ffprobe_args(src: &Path) -> Vec<OsString> {
         "-show_format",
         "-show_streams",
     ]);
+    a.extend(os(INPUT_OPTIONS));
     a.push(src.as_os_str().to_owned());
     a
 }
@@ -95,6 +115,7 @@ pub fn count_packets_args(src: &Path) -> Vec<OsString> {
         "-print_format",
         "json",
     ]);
+    a.extend(os(INPUT_OPTIONS));
     a.push(src.as_os_str().to_owned());
     a
 }
@@ -326,6 +347,12 @@ pub fn proxy_size(probe: &VideoProbe, short_edge: u32) -> (u32, u32) {
 }
 
 /// Encoder rate control per step: (crf, maxrate, bufsize).
+/// x264 preset: `medium`, and `fast` for the 2160 p step (O-12: a 4K proxy at `medium` is the
+/// step that runs out of time; `fast` costs a little size at the same CRF and cap).
+pub fn preset(short_edge: u32) -> &'static str {
+    if short_edge >= 2160 { "fast" } else { "medium" }
+}
+
 fn rate_control(short_edge: u32) -> (&'static str, &'static str, &'static str) {
     if short_edge >= 2160 {
         ("21", "20M", "40M")
@@ -379,7 +406,9 @@ pub fn proxy_args(
         "-nostats",
         "-y",
     ]);
-    a.extend(os(&["-threads", &threads, "-i"]));
+    a.extend(os(&["-threads", &threads]));
+    a.extend(os(INPUT_OPTIONS));
+    a.push("-i".into());
     a.push(src.as_os_str().to_owned());
     a.extend(os(&["-map", "0:v:0"]));
     if probe.has_audio {
@@ -405,7 +434,7 @@ pub fn proxy_args(
         "-pix_fmt",
         "yuv420p",
         "-preset",
-        "medium",
+        preset(short_edge),
         "-crf",
         crf,
         "-maxrate",
@@ -468,8 +497,14 @@ pub fn proxy_args(
 }
 
 /// The sprite's tile height for a proxy of `width × height` (tiles are 160 px wide).
+/// A tile's height for a `width × height` proxy, clamped so the sheet stays under
+/// [`SPRITE_MAX_HEIGHT`] (W-15: a very tall source would otherwise make an image no decoder
+/// accepts; such tiles are squeezed instead).
 pub fn tile_height(plan: &SpritePlan, width: u32, height: u32) -> u32 {
-    even(f64::from(plan.tile_width) * f64::from(height) / f64::from(width.max(1)))
+    let natural = even(f64::from(plan.tile_width) * f64::from(height) / f64::from(width.max(1)));
+    let rows = sprite_rows(plan).max(1);
+    let cap = (SPRITE_MAX_HEIGHT / rows) & !1;
+    natural.min(cap.max(2))
 }
 
 /// Rows of the single sprite image: all sheets stacked top to bottom.
@@ -508,7 +543,9 @@ pub fn sprite_args(
         "-nostats",
         "-y",
     ]);
-    a.extend(os(&["-threads", &threads, "-i"]));
+    a.extend(os(&["-threads", &threads]));
+    a.extend(os(INPUT_OPTIONS));
+    a.push("-i".into());
     a.push(src.as_os_str().to_owned());
     a.extend(os(&[
         "-map",
@@ -547,7 +584,9 @@ pub fn poster_args(frame: u64, width: u32, threads: u32, src: &Path, out: &Path)
         "-nostats",
         "-y",
     ]);
-    a.extend(os(&["-threads", &threads, "-i"]));
+    a.extend(os(&["-threads", &threads]));
+    a.extend(os(INPUT_OPTIONS));
+    a.push("-i".into());
     a.push(src.as_os_str().to_owned());
     a.extend(os(&[
         "-map",
@@ -581,15 +620,7 @@ fn os(items: &[&str]) -> Vec<OsString> {
 /// Threads per tool: `TOOL_THREADS` (1-256), else the CPUs available. Same rule as
 /// `Config::tool_threads`, read here because pipelines get no configuration.
 pub fn tool_threads() -> u32 {
-    std::env::var("TOOL_THREADS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(|n| u32::try_from(n.clamp(1, 256)).unwrap_or(1))
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|n| u32::try_from(n.get()).unwrap_or(1))
-                .unwrap_or(1)
-        })
+    tools::threads()
 }
 
 /// The tail of `s`, at most [`DETAIL_CAP`] bytes, on a character boundary.
@@ -631,6 +662,8 @@ fn tool_error(step: &str, e: ToolError) -> PipelineError {
             );
             if stderr_tail.contains("No space left on device") {
                 PipelineError::Transient("scratch_io", detail)
+            } else if tools::resources_exhausted(&stderr_tail) {
+                PipelineError::Transient("tool_resources", detail)
             } else if code.is_none() {
                 // Killed by a signal (out of memory, for example): may work next time.
                 PipelineError::Transient("tool_crashed", detail)
@@ -715,7 +748,17 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
             probe.width, probe.height
         )));
     }
+    // The proxies of a video this long must fit in scratch too (W-2).
+    if let Some(ms) = probe.duration_ms {
+        ctx.grow_scratch(
+            ctx.file
+                .size_bytes
+                .saturating_add(estimate::video_outputs(ms))
+                .saturating_add(estimate::MARGIN),
+        )?;
+    }
     let steps = u32::try_from(ladder.len()).unwrap_or(3);
+
     let budget = tool_timeout(
         JobKind::ProcessVideo,
         ctx.file.source_format,
