@@ -38,3 +38,18 @@ export function authorName(c: Comment): string {
 export function isUnsent(c: Comment): boolean {
 	return isStudioComment(c) ? c.status === 'logged' : c.status === 'draft';
 }
+
+// Slice B: rounds, approvals, extra-round requests, addressed marks.
+export type {
+	AddressesView,
+	ListedComment,
+	ListedItem,
+	RequestClient,
+	RequestStudio,
+	RoundClient,
+	RoundPanel,
+	RoundPanelClient,
+	RoundPanelStudio,
+	RoundStudio,
+	SentAnswer
+} from './dialogs';

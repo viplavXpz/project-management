@@ -19,6 +19,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import AttachUploaded from './AttachUploaded.svelte';
+	import AddressesPicker from '$lib/review/AddressesPicker.svelte';
 	import { carryCandidates, studioTitle, type CarryCandidate } from './versions';
 
 	let {
@@ -232,6 +233,10 @@
 	{/each}
 
 	<AttachUploaded {projectId} {version} {slots} {purpose} />
+
+	{#if version.kind === 'review'}
+		<AddressesPicker {projectId} versionId={version.id} />
+	{/if}
 </section>
 
 <style>

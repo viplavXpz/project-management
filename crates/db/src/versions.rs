@@ -1133,6 +1133,8 @@ pub async fn share(
     .bind(by.as_uuid())
     .execute(&mut *conn)
     .await?;
+    // D15 (Plan 4 Slice B): the "addressed in" ticks reach the client with the share.
+    crate::addresses::apply_on_share(conn, id, now).await?;
     record(
         conn,
         audit_entry(

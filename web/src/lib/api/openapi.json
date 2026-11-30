@@ -1734,6 +1734,131 @@
         ]
       }
     },
+    "/api/projects/{id}/comments/{cid}/reopen": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "reopen",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "The addressed comment",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReopenedDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/comments/{cid}/verdict": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "verdict",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerdictBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/conflicts": {
       "post": {
         "tags": [
@@ -3829,6 +3954,207 @@
         ]
       }
     },
+    "/api/projects/{id}/requests": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestsDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/requests/{rqid}/decide": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "decide",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rqid",
+            "in": "path",
+            "description": "Request id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtraRoundDecideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/rounds": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundsDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/rounds/{rid}/not-counted": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "not_counted",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "rid",
+            "in": "path",
+            "description": "Round id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotCountedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/studio-people": {
       "get": {
         "tags": [
@@ -4313,6 +4639,219 @@
           },
           "400": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/addresses": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressesView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/addresses/{cid}": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "mark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "unmark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/approve": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "approve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovedAnswer"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -4842,6 +5381,151 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/record-approval": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "record_approval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordApprovalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordedApprovalAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/record-feedback": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "record_feedback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordFeedbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchChanged"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/release": {
       "post": {
         "tags": [
@@ -4876,6 +5560,132 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/round": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "panel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundPanelDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/send-feedback": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "send_feedback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchChanged"
+                }
+              }
+            }
           },
           "422": {
             "description": ""
@@ -5477,6 +6287,76 @@
           }
         }
       },
+      "AddressCandidate": {
+        "type": "object",
+        "required": [
+          "comment_id",
+          "status",
+          "body",
+          "version_number",
+          "slot_name",
+          "assigned_to_me",
+          "ticked"
+        ],
+        "properties": {
+          "assigned_to_me": {
+            "type": "boolean"
+          },
+          "body": {
+            "type": "string"
+          },
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "slot_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "ticked": {
+            "type": "boolean"
+          },
+          "version_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The studio number of the version the comment was made on."
+          }
+        }
+      },
+      "AddressesView": {
+        "type": "object",
+        "required": [
+          "editable",
+          "candidates"
+        ],
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressCandidate"
+            }
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why ticks cannot change: `version_frozen` | `project_archived`."
+          }
+        }
+      },
       "AdminUserView": {
         "type": "object",
         "description": "One user for the Admin. Absent (not null) when it does not apply.",
@@ -5776,6 +6656,72 @@
           }
         }
       },
+      "ApprovalStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "declined",
+          "withdrawn"
+        ]
+      },
+      "ApprovedAnswer": {
+        "type": "object",
+        "required": [
+          "milestone_done"
+        ],
+        "properties": {
+          "milestone_done": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApprovedClient": {
+        "type": "object",
+        "description": "The approval of the version's review, when complete.",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient",
+                "description": "Set when the studio recorded the approval on the client's behalf."
+              }
+            ]
+          }
+        }
+      },
+      "ApprovedStudio": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio"
+              }
+            ]
+          }
+        }
+      },
       "AssigneesBody": {
         "type": "object",
         "required": [
@@ -5788,6 +6734,50 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "BatchChanged": {
+        "type": "object",
+        "description": "`409 batch_changed` with the current lists (D9).",
+        "required": [
+          "error",
+          "verdicts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Client sends: the sendable drafts now."
+          },
+          "error": {
+            "type": "string",
+            "description": "Always `batch_changed`."
+          },
+          "logged": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Recorded rounds: the logged comments now."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The checks now (client sends) or the checkable addressed comments (recorded rounds)."
           }
         }
       },
@@ -6160,6 +7150,30 @@
           "email",
           "whatsapp"
         ]
+      },
+      "ClientPowers": {
+        "type": "object",
+        "description": "What a client person may do in the review of a project.",
+        "required": [
+          "comment",
+          "send",
+          "approve",
+          "request_extra"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "comment": {
+            "type": "boolean"
+          },
+          "request_extra": {
+            "type": "boolean"
+          },
+          "send": {
+            "type": "boolean"
+          }
+        }
       },
       "ClientStatus": {
         "type": "string",
@@ -7406,6 +8420,13 @@
           }
         }
       },
+      "Decision": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "decline"
+        ]
+      },
       "DelayFlagView": {
         "type": "object",
         "required": [
@@ -7585,6 +8606,24 @@
         "properties": {
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
+          }
+        }
+      },
+      "ExtraRoundDecideBody": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required to decline (the client reads it); 1–500 characters."
           }
         }
       },
@@ -9066,6 +10105,18 @@
           }
         }
       },
+      "NotCountedBody": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "1–500 characters."
+          }
+        }
+      },
       "NoteBody": {
         "type": "object",
         "required": [
@@ -9971,6 +11022,17 @@
           }
         }
       },
+      "RecordApprovalBody": {
+        "type": "object",
+        "required": [
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/AgreementBody"
+          }
+        }
+      },
       "RecordChangeBody": {
         "type": "object",
         "required": [
@@ -10071,6 +11133,80 @@
           }
         }
       },
+      "RecordFeedbackBody": {
+        "type": "object",
+        "required": [
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/AgreementBody"
+          },
+          "approve_items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "checkable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The checkable addressed comments the dialog listed."
+          },
+          "logged": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The logged comments the dialog showed (D9)."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordedVerdict"
+            }
+          }
+        }
+      },
+      "RecordedApprovalAnswer": {
+        "type": "object",
+        "required": [
+          "milestone_done",
+          "client_started"
+        ],
+        "properties": {
+          "client_started": {
+            "type": "boolean",
+            "description": "The client had sent or approved something on this version in the portal. Client drafts\nare invisible to the studio, so they never count here."
+          },
+          "milestone_done": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecordedVerdict": {
+        "type": "object",
+        "description": "A check recorded for the client.",
+        "required": [
+          "comment_id",
+          "verified"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "verified": {
+            "type": "boolean",
+            "description": "`true`: \"looks good\" (D16). `false` records nothing; \"still needs work\" is a logged\ncomment that reopens the original."
+          }
+        }
+      },
       "RenderMode": {
         "type": "string",
         "enum": [
@@ -10082,6 +11218,108 @@
       "RenditionId": {
         "type": "string",
         "format": "uuid"
+      },
+      "ReopenAnchorBody": {
+        "type": "object",
+        "description": "An anchor as the browser sends it (D11). No frame rate: the server copies it from the file.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "h": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AnchorKind"
+          },
+          "pin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Pin"
+              }
+            ]
+          },
+          "range": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "description": "`[in, out]`, both inclusive."
+          },
+          "w": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "x": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "y": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "ReopenBody": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "body",
+          "anchor"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/ReopenAnchorBody"
+          },
+          "body": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ReopenedDraft": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "ReorderBody": {
         "type": "object",
@@ -10122,6 +11360,105 @@
             "format": "uuid"
           }
         }
+      },
+      "RequestClient": {
+        "type": "object",
+        "description": "An open request as clients read it.",
+        "required": [
+          "id",
+          "kind",
+          "decider_side",
+          "requested_at",
+          "label"
+        ],
+        "properties": {
+          "decider_side": {
+            "type": "string",
+            "description": "`client` (date changes) or `studio` (extra rounds)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RequestKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestKind": {
+        "type": "string",
+        "description": "What a request asks for. The date kinds live in `date_change_requests`; extra rounds in\n`approval_requests`; `app.open_requests` shows both.",
+        "enum": [
+          "date_move",
+          "milestone_remove",
+          "make_internal",
+          "extra_round"
+        ]
+      },
+      "RequestStudio": {
+        "type": "object",
+        "description": "An open request as studio users read it.",
+        "required": [
+          "id",
+          "kind",
+          "decider_side",
+          "requested_at",
+          "label"
+        ],
+        "properties": {
+          "decider_side": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RequestKind"
+          },
+          "label": {
+            "type": "string"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "round_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "round_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "RequestsDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestStudio"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestClient"
+            }
+          }
+        ]
       },
       "ReviewEventFacts": {
         "type": "object",
@@ -10183,6 +11520,16 @@
             "description": "\"Version N\" as the client numbers it."
           }
         }
+      },
+      "ReviewState": {
+        "type": "string",
+        "enum": [
+          "not_shared",
+          "with_client",
+          "with_studio",
+          "extra_pending",
+          "approved"
+        ]
       },
       "RoleChoice": {
         "type": "object",
@@ -10350,6 +11697,469 @@
           }
         }
       },
+      "RoundClient": {
+        "type": "object",
+        "description": "A round as client users read it: never who recorded it, never studio ids.",
+        "required": [
+          "id",
+          "number",
+          "milestone_id",
+          "milestone_name",
+          "version_id",
+          "version_client_number",
+          "extra",
+          "counted",
+          "sent_by",
+          "sent_at",
+          "arrived_on",
+          "comment_count",
+          "approved_count"
+        ],
+        "properties": {
+          "approved_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "arrived_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "comment_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "counted": {
+            "type": "boolean"
+          },
+          "extra": {
+            "type": "boolean"
+          },
+          "extra_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalStatus"
+              }
+            ]
+          },
+          "feedback_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "not_counted_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient"
+              }
+            ]
+          },
+          "sent_at": {
+            "type": "string"
+          },
+          "sent_by": {
+            "$ref": "#/components/schemas/RoundSenderClient"
+          },
+          "version_client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "RoundNext": {
+        "type": "object",
+        "description": "The next round as people read it before sending: \"Round 2 of 3\", or an extra round.",
+        "required": [
+          "number",
+          "limit",
+          "extra"
+        ],
+        "properties": {
+          "extra": {
+            "type": "boolean",
+            "description": "The next send becomes an extra-round request (D6; every send with a limit of 0)."
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "RoundPanelClient": {
+        "type": "object",
+        "description": "The review action bar as a client reads it.",
+        "required": [
+          "state",
+          "is_current",
+          "archived",
+          "powers",
+          "round_next",
+          "drafts",
+          "verdicts",
+          "addressed_total",
+          "extra_pending"
+        ],
+        "properties": {
+          "addressed_total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Addressed comments of this version, to check (D16).",
+            "minimum": 0
+          },
+          "approved": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovedClient"
+              }
+            ]
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The sendable drafts of the batch (held-back ones excluded), in creation order."
+          },
+          "extra_pending": {
+            "type": "boolean"
+          },
+          "is_current": {
+            "type": "boolean",
+            "description": "The milestone's current review version (only it takes feedback)."
+          },
+          "powers": {
+            "$ref": "#/components/schemas/ClientPowers"
+          },
+          "round_next": {
+            "$ref": "#/components/schemas/RoundNext"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Addressed comments checked \"looks good\" (unsent)."
+          }
+        }
+      },
+      "RoundPanelDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RoundPanelStudio"
+          },
+          {
+            "$ref": "#/components/schemas/RoundPanelClient"
+          }
+        ],
+        "description": "Documentation-only: the studio or the client shape, by audience."
+      },
+      "RoundPanelStudio": {
+        "type": "object",
+        "description": "The review action bar as the studio reads it.",
+        "required": [
+          "state",
+          "is_current",
+          "archived",
+          "round_next",
+          "may_record",
+          "logged",
+          "checkable",
+          "client_started",
+          "nobody_can_send",
+          "nobody_can_approve",
+          "extra_pending"
+        ],
+        "properties": {
+          "approved": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovedStudio"
+              }
+            ]
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "checkable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Addressed comments of this version still unchecked (a recorded \"looks good\" applies to\nthem)."
+          },
+          "client_started": {
+            "type": "boolean",
+            "description": "The client sent or approved something on this version in the portal (D24 signal)."
+          },
+          "extra_pending": {
+            "type": "boolean"
+          },
+          "is_current": {
+            "type": "boolean"
+          },
+          "logged": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Logged comments not recorded yet, in creation order (D38)."
+          },
+          "may_record": {
+            "type": "boolean",
+            "description": "The caller holds `client_decision.record` on the project."
+          },
+          "nobody_can_approve": {
+            "type": "boolean",
+            "description": "Nobody at the client can approve in the portal (D40: information only)."
+          },
+          "nobody_can_send": {
+            "type": "boolean",
+            "description": "Nobody at the client can send feedback in the portal (D40: information only)."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pending extra-round request of this version."
+          },
+          "round_next": {
+            "$ref": "#/components/schemas/RoundNext"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          }
+        }
+      },
+      "RoundSenderClient": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A client person, by name.",
+            "required": [
+              "name",
+              "side"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "client"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The studio on the client's behalf (D41): `on_behalf` says how and when.",
+            "required": [
+              "side"
+            ],
+            "properties": {
+              "side": {
+                "type": "string",
+                "enum": [
+                  "studio"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who sent a round, as the client reads it."
+      },
+      "RoundStudio": {
+        "type": "object",
+        "description": "A round as studio users read it.",
+        "required": [
+          "id",
+          "number",
+          "milestone_id",
+          "milestone_name",
+          "version_id",
+          "version_number",
+          "version_client_number",
+          "extra",
+          "counted",
+          "sent_by_side",
+          "sent_by",
+          "sent_at",
+          "arrived_on",
+          "comment_count",
+          "approved_count"
+        ],
+        "properties": {
+          "approved_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "arrived_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "comment_count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "counted": {
+            "type": "boolean"
+          },
+          "extra": {
+            "type": "boolean"
+          },
+          "extra_request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "extra_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalStatus"
+              }
+            ]
+          },
+          "feedback_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "not_counted_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio"
+              }
+            ]
+          },
+          "sent_at": {
+            "type": "string"
+          },
+          "sent_by": {
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Client senders by name; a recorder by name with `people.view_artist_names`, otherwise\n\"Studio\" with no id."
+          },
+          "sent_by_side": {
+            "type": "string",
+            "description": "`client` or `studio` (recorded for the client)."
+          },
+          "version_client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version_number": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "RoundsDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundStudio"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundClient"
+            }
+          }
+        ]
+      },
       "ScopeIn": {
         "type": "string",
         "enum": [
@@ -10382,6 +12192,35 @@
           }
         }
       },
+      "SendBody": {
+        "type": "object",
+        "properties": {
+          "approve_items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Items approved with this send (`version.approve`)."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The ids of the drafts the dialog showed (D9)."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The ids of the \"looks good\" checks the dialog showed."
+          }
+        }
+      },
       "SendResult": {
         "type": "object",
         "required": [
@@ -10406,6 +12245,42 @@
             "items": {
               "$ref": "#/components/schemas/DateWarning"
             }
+          }
+        }
+      },
+      "SentAnswer": {
+        "type": "object",
+        "required": [
+          "extra",
+          "rounds_used",
+          "milestone_done"
+        ],
+        "properties": {
+          "extra": {
+            "type": "boolean"
+          },
+          "milestone_done": {
+            "type": "boolean"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "round_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent for a send without comments (not a round, D4)."
+          },
+          "rounds_used": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -11076,6 +12951,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "VerdictBody": {
+        "type": "object",
+        "required": [
+          "verified"
+        ],
+        "properties": {
+          "verified": {
+            "type": "boolean"
+          }
+        }
       },
       "VerifyRequest": {
         "type": "object",
