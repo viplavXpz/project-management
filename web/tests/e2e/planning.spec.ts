@@ -406,7 +406,8 @@ test('admin adds a client company', async ({ page }) => {
 	await expect(page.getByText('Kestrel Films')).toBeVisible();
 	await page.getByLabel('Add a client company').fill('Falcon Films');
 	await page.getByRole('button', { name: 'Add company' }).click();
-	await expect(page.getByText('Falcon Films')).toBeVisible();
+	// The list shows it (the success toast names it too).
+	await expect(page.getByRole('listitem').filter({ hasText: 'Falcon Films' })).toBeVisible();
 	// A duplicate (any letter case) is explained in plain words.
 	await page.getByLabel('Add a client company').fill('falcon films');
 	await page.getByRole('button', { name: 'Add company' }).click();
