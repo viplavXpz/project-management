@@ -194,7 +194,12 @@ async fn list(
         let rows = if studio {
             db::date_changes::list(c, project).await?
         } else {
-            db::date_changes::list_client(c, project).await?
+            // Plan 3B Task 7 shows the client its record; until then this view has no field for it.
+            db::date_changes::list_client(c, project)
+                .await?
+                .into_iter()
+                .map(|r| r.without_record())
+                .collect()
         };
         let names = if studio {
             let ids: Vec<Uuid> = rows
