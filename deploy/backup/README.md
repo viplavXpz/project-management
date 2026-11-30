@@ -209,7 +209,7 @@ the repo's `.env.example`. Differences from the steps above:
 - Step 3 is the Garage CORS instead of B2. When Garage is already running and initialised
   (for example started from another checkout), only the CORS step is needed, and it does not
   touch the container: `STORAGE_CORS_ORIGINS=https://<APP_HOST> cargo run -q -p storage
-  --example dev_bucket -- http://localhost:5173 http://localhost:4173` (it prints
+  --example dev_bucket` (it keeps the dev and browser-test origins and prints
   `CORS for ..., https://<APP_HOST> and lifecycle set`).
 - Step 4 uses `STORAGE_ENDPOINT=http://host.docker.internal:3900`,
   `STORAGE_PUBLIC_ENDPOINT=http://localhost:3900`, `STORAGE_REGION=garage`,

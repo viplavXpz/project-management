@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PROD_API } from './stack';
 
 // Task 15 (D22): the production build's Content-Security-Policy lets media come from exactly the
 // configured storage origin, WebAssembly compile and blob: workers start, and nothing else.
 // Runs only with playwright.prod.config.ts (STORAGE_ORIGINS=http://localhost:3900, the Garage
-// container; the API on 8081 stores media there).
+// container; the production smoke API, 8081 + E2E_PORT_OFFSET, stores media there).
 
-const API = 'http://127.0.0.1:8081';
+const API = PROD_API;
 const STORAGE = 'http://localhost:3900';
 /** The same Garage under another origin string: the policy must refuse it. */
 const OTHER = 'http://127.0.0.1:3900';

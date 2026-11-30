@@ -16,13 +16,15 @@
 //!   recorded-decision browser tests start from (Plan 3B); see [`decisions_fixture`]
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
+use std::time::Duration;
 
 use auth::session::{SESSION_MAX_AGE_SECS, SessionToken, session_ttl};
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Query, Request, State},
     http::{StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -48,6 +50,31 @@ use uuid::Uuid;
 use crate::{AppState, cookies, error::ApiError};
 
 static CAPTURE: OnceLock<CaptureEmail> = OnceLock::new();
+
+/// The seed's `truncate … cascade` takes an exclusive lock on every table, one table after
+/// another. A request still running from the previous browser test (a page's server-side load
+/// the test did not wait for) holds shared locks on some of those tables and asks for more, so
+/// the two deadlock and Postgres aborts one of them — often the seed. Every other request holds
+/// this gate for reading while it runs ([`seed_gate`]); the seed takes it for writing, so it
+/// starts once the requests in flight have finished, and requests that arrive meanwhile wait
+/// for the new data.
+static SEED_GATE: LazyLock<tokio::sync::RwLock<()>> =
+    LazyLock::new(|| tokio::sync::RwLock::new(()));
+
+/// How long the seed waits for the requests and message deliveries in flight to finish.
+const SEED_QUIET_WAIT: Duration = Duration::from_secs(30);
+
+/// Middleware (outside the session context, which reads the database too): every request but
+/// the seed itself runs while holding [`SEED_GATE`] for reading.
+pub async fn seed_gate(request: Request, next: Next) -> Response {
+    if request.uri().path() == SEED_PATH {
+        return next.run(request).await;
+    }
+    let _running = SEED_GATE.read().await;
+    next.run(request).await
+}
+
+const SEED_PATH: &str = "/api/test/seed";
 
 /// Called at startup with the capture mailbox the API sends through.
 pub fn install(capture: &CaptureEmail) {
@@ -81,7 +108,7 @@ async fn owner_pool(state: &AppState, max_connections: u32) -> Result<sqlx::PgPo
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/test/last-email", get(last_email))
-        .route("/api/test/seed", post(seed))
+        .route(SEED_PATH, post(seed))
         .route("/api/test/sign-in-as", post(sign_in_as))
         .route("/api/test/end-access", post(end_access))
         .route("/api/test/media-fixture", post(media_fixture))
@@ -425,6 +452,18 @@ async fn last_email(Query(q): Query<ToQuery>) -> Result<Json<Value>, ApiError> {
 /// Riya (riya@kestrel.com) who is on project KES-1 only, and project KES-2 she cannot see.
 async fn seed(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let admin = owner_pool(&state, 2).await?;
+    // No request of the previous test may still be reading or writing (see SEED_GATE), and no
+    // message delivery it started may still be recording its attempts.
+    let _quiet = tokio::time::timeout(SEED_QUIET_WAIT, SEED_GATE.write())
+        .await
+        .map_err(|_| {
+            ApiError::Internal("requests still running after 30 s; the seed did not start")
+        })?;
+    if !crate::ops::background().drain(SEED_QUIET_WAIT).await {
+        return Err(ApiError::Internal(
+            "message deliveries still running after 30 s; the seed did not start",
+        ));
+    }
     // The send logs are not tied to a studio by a foreign key: clear them too, or repeated test
     // runs exhaust the per-address sign-in limits.
     sqlx::query("truncate app.studios, app.otp_send_log, app.otp_challenges, app.invite_throttle_log cascade")

@@ -159,9 +159,9 @@ async fn resolve_target(
         } else {
             "Item"
         };
-        let name = db::slots::next_default_name(c, v.milestone_id, prefix).await?;
+        // The number is chosen under the project lock, so two uploads at once never collide.
         let id = outcome_of(
-            db::slots::create(c, project, v.milestone_id, &name, p.user_id, now).await?,
+            db::slots::create_neutral(c, project, v.milestone_id, prefix, p.user_id, now).await?,
         )?;
         return Ok(Some(id));
     };

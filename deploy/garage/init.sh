@@ -2,7 +2,8 @@
 # Starts and initialises the local S3-compatible storage (Garage, container xp-test-garage) on
 # localhost:3900 for Linux/macOS and CI; scripts/dev-storage.ps1 is the Windows equivalent.
 # Idempotent: single-node layout, the dev key from .env.example, the bucket xperienz-dev, then
-# the bucket's CORS (http://localhost:5173 and :4173) and lifecycle. Dev and tests only.
+# the bucket's CORS (storage::dev_app_origins: web ports 5173-5176 and 4173 at the browser-test
+# E2E_PORT_OFFSETs 0, 200 and 400) and lifecycle. Dev and tests only.
 # Run from anywhere: sh deploy/garage/init.sh
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -36,5 +37,5 @@ garage bucket allow --read --write --owner "$bucket" --key "$key_id"
 # STORAGE_CORS_ORIGINS (comma-separated, from the environment or .env) adds origins, e.g. the
 # https origin of a local stack on this Garage (deploy/docker-compose.local.yml).
 cd "$root"
-cargo run -q -p storage --example dev_bucket -- http://localhost:5173 http://localhost:4173
+cargo run -q -p storage --example dev_bucket
 echo "Garage is up on http://localhost:3900 (bucket $bucket, region garage)"

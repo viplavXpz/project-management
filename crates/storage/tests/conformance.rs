@@ -11,19 +11,10 @@ use std::time::Duration;
 use chrono::Utc;
 use storage::{
     Disposition, MemoryStore, ObjectStore, PartInfo, S3Config, S3Store, StorageError,
-    is_local_endpoint,
+    dev_app_origins, is_local_endpoint,
 };
 
 const MIB: usize = 1024 * 1024;
-/// The dev bucket's app origins, as `scripts/dev-storage.ps1` sets them (one dev server per
-/// parallel browser-test worker, and the preview port), so this suite never narrows them.
-const DEV_ORIGINS: [&str; 5] = [
-    "http://localhost:5173",
-    "http://localhost:5174",
-    "http://localhost:5175",
-    "http://localhost:5176",
-    "http://localhost:4173",
-];
 
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name)
@@ -465,7 +456,8 @@ fn test_origin() -> String {
         .to_string()
 }
 
-/// On a local store (Garage) the test sets the bucket's rules itself: the dev origins, the
+/// On a local store (Garage) the test sets the bucket's rules itself: the dev origins
+/// (`storage::dev_app_origins`, as `scripts/dev-storage.ps1` sets them, so it never narrows them), the
 /// test origin and `STORAGE_CORS_ORIGINS` (a local stack's https origin), so the shared dev
 /// bucket keeps every origin it had. On a remote store (B2) `ensure_bucket_dev` is refused and
 /// the test checks the bucket's existing rules instead.
@@ -474,7 +466,7 @@ async fn cors_preflight_allows_app_origin_put_and_get() {
     let (store, cfg) = s3().await;
     let origin = test_origin();
     if is_local_endpoint(&cfg.endpoint) {
-        let mut origins: Vec<String> = DEV_ORIGINS.iter().map(|o| o.to_string()).collect();
+        let mut origins = dev_app_origins();
         for extra in env_or("STORAGE_CORS_ORIGINS", "")
             .split(',')
             .map(|o| o.trim().trim_end_matches('/'))
