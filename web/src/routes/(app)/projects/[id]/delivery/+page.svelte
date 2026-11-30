@@ -1,11 +1,22 @@
 <script lang="ts">
 	import DeliveryList from '$lib/project/DeliveryList.svelte';
+	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
+	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
 
 	// One save at a time for the whole page.
 	provideMutator();
+
+	/** "final version 2, item “Master 1”" for an unfinished upload this browser remembers. */
+	function describeUpload(u: UnfinishedUpload): string | null {
+		if (data.side !== 'studio' || !u.versionId) return null;
+		const v = data.finals.find((x) => x.id === u.versionId);
+		if (!v) return null;
+		const slot = v.items.find((i) => i.slot_id === u.slotId)?.slot_name;
+		return slot ? `final version ${v.number}, item “${slot}”` : `final version ${v.number}`;
+	}
 </script>
 
 <svelte:head>
@@ -32,7 +43,12 @@
 
 {#key data.id}
 	{#if data.side === 'studio'}
+		{#if !data.previewing && data.can.upload && !data.archived}
+			<!-- P-4: unfinished master uploads, once, at the top, with what each is for. -->
+			<UnfinishedUploads project={data.id} purposes={['final']} describe={describeUpload} />
+		{/if}
 		<DeliveryList
+			slotNames={data.slotNames}
 			side="studio"
 			project={data.id}
 			finals={data.finals}

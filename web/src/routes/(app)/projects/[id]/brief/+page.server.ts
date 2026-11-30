@@ -36,15 +36,18 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			previewing: !!me?.preview_of
 		};
 	}
-	const project = await get<ClientProject>('');
+	// P-11/F-6: the client shape now says whether the project is archived (fix contract 6).
+	// NOTE: switch to `ClientProject['archived']` once `npm run gen:api` regenerates the contract.
+	const project = await get<ClientProject & { archived?: boolean }>('');
 	const brief = await get<BriefClient>('/brief');
+	const archived = project.archived === true;
 	return {
 		side: 'client' as const,
 		id: params.id,
 		name: project.name,
-		archived: false,
+		archived,
 		files: brief.files,
-		canUpload: caps.has('brief.upload'),
+		canUpload: caps.has('brief.upload') && !archived,
 		canEditAnyNote: false,
 		previewing: !!me?.preview_of
 	};
