@@ -76,8 +76,7 @@
 
 	function finish() {
 		dialog?.close();
-		const done = onfinish;
-		done();
+		onfinish();
 		returnFocus?.focus();
 	}
 
