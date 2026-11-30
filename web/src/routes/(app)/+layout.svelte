@@ -11,6 +11,7 @@
 	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
 	const inAdmin = $derived(page.url.pathname.startsWith('/admin'));
 	const inSchedule = $derived(page.url.pathname.startsWith('/schedule'));
+	const inMyWork = $derived(page.url.pathname.startsWith('/my-work'));
 	// Plan 5: the studio schedule, for people who may see the whole of it.
 	const canSchedule = $derived(data.me.studio_caps.includes('schedule.view_all'));
 
@@ -44,7 +45,10 @@
 		<div class="bar-inner">
 			<a class="brand" href="/">Xperienz</a>
 			<nav aria-label="Main">
-				<a href="/" aria-current={!inAdmin && !inSchedule ? 'page' : undefined}>Projects</a>
+				<a href="/" aria-current={!inAdmin && !inSchedule && !inMyWork ? 'page' : undefined}>Projects</a>
+				{#if data.me.side === 'studio'}
+					<a href="/my-work" aria-current={inMyWork ? 'page' : undefined}>My work</a>
+				{/if}
 				{#if canSchedule}
 					<a href="/schedule" aria-current={inSchedule ? 'page' : undefined}>Schedule</a>
 				{/if}

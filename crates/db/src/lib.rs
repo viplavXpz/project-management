@@ -23,6 +23,7 @@ pub mod history;
 pub mod invitations;
 pub mod jobs;
 pub mod milestones;
+pub mod my_work;
 pub mod notes;
 pub mod on_behalf;
 pub mod otp;

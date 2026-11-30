@@ -1119,6 +1119,126 @@
         ]
       }
     },
+    "/api/me/work": {
+      "get": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/work/milestones/{mid}/status": {
+      "put": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "set_milestone_status",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/work/tasks/{tid}/status": {
+      "put": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "set_task_status",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "description": "Task id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
@@ -10682,6 +10802,168 @@
           }
         }
       },
+      "WorkGroupKey": {
+        "type": "string",
+        "enum": [
+          "overdue",
+          "today",
+          "this_week",
+          "later"
+        ]
+      },
+      "WorkGroupView": {
+        "type": "object",
+        "required": [
+          "group",
+          "items"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/WorkGroupKey"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItem"
+            }
+          }
+        }
+      },
+      "WorkItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "project",
+          "milestone",
+          "name",
+          "status",
+          "start",
+          "end",
+          "working_days_left",
+          "can_set_status",
+          "links"
+        ],
+        "properties": {
+          "agreed_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "can_set_status": {
+            "type": "boolean",
+            "description": "The caller holds `work.status_own` here and the item may be set from My work (a task,\nor an internal milestone without tasks)."
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task's or the milestone's id."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkItemKind"
+          },
+          "links": {
+            "$ref": "#/components/schemas/WorkLinks"
+          },
+          "milestone": {
+            "$ref": "#/components/schemas/WorkMilestone"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/WorkProject"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "working_days_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days from today (or the start, when later) to the end; 0 once overdue.",
+            "minimum": 0
+          }
+        }
+      },
+      "WorkItemKind": {
+        "type": "string",
+        "enum": [
+          "task",
+          "milestone"
+        ]
+      },
+      "WorkLinks": {
+        "type": "object",
+        "description": "Where an item leads: always its project; \"Upload masters\" for delivery work when the\ncaller may upload final files; the versions for client-review work.",
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "versions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WorkMilestone": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MilestoneId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "WorkStatus": {
         "type": "string",
         "enum": [
@@ -10689,6 +10971,48 @@
           "in_progress",
           "done"
         ]
+      },
+      "WorkStatusBody": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
+      "WorkView": {
+        "type": "object",
+        "required": [
+          "today",
+          "week_end",
+          "truncated",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupView"
+            },
+            "description": "Overdue, Today, This week, Later, in that order."
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The studio's calendar day (IST). The web never computes \"today\" from the browser."
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "week_end": {
+            "type": "string",
+            "format": "date",
+            "description": "The Sunday that ends this week."
+          }
+        }
       }
     },
     "securitySchemes": {

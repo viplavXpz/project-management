@@ -16,6 +16,7 @@ pub mod invitations;
 pub mod me;
 pub mod media;
 pub mod milestones;
+pub mod my_work;
 pub mod notes;
 pub mod plans;
 pub mod preview;
