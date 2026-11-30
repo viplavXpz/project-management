@@ -21,3 +21,17 @@ export type ChangeKind = 'move' | 'remove' | 'make_internal';
 export type PeopleStudio = S['ProjectPeopleStudio'];
 export type PeopleClient = S['ProjectPeopleClient'];
 export type StudioProjectPerson = S['StudioProjectPerson'];
+
+// Client decisions recorded by the studio, and the project history (Plan 3B).
+/** How the client agreed outside the portal. */
+export type Channel = S['Channel'];
+export type AgreementBody = S['AgreementBody'];
+export type OnBehalfClient = S['OnBehalfClient'];
+export type OnBehalfStudio = S['OnBehalfStudio'];
+export type HistoryKind = S['HistoryKind'];
+export type HistoryEntryClient = S['HistoryEntryClient'];
+export type HistoryEntryStudio = S['HistoryEntryStudio'];
+export type HistoryEntry = HistoryEntryClient | HistoryEntryStudio;
+export type PlanConfirmedFacts = S['PlanConfirmedFacts'];
+export type DateChangeFacts = S['DateChangeFacts'];
+export type FinalsFacts = S['FinalsFacts'];

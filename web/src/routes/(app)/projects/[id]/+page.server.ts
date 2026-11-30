@@ -6,6 +6,8 @@ import type {
 	ClientProject,
 	DateChange,
 	DelayFlag,
+	HistoryEntryClient,
+	HistoryEntryStudio,
 	PeopleClient,
 	PeopleStudio,
 	Person,
@@ -42,7 +44,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	// not-found page before anything else is asked. The rest is independent: ask at once.
 	if (me?.side === 'studio') {
 		const project = (await get<StudioProject>(''))!;
-		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople] = await Promise.all([
+		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history] = await Promise.all([
 			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
 			get<StudioPlan>('/plan').then((x) => x!),
 			get<DateChange[]>('/date-changes').then((x) => x ?? []),
@@ -51,7 +53,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			caps.has('client.invite') ? get<PeopleStudio>('/people', true) : null,
 			caps.has('task.assign') && caps.has('people.view_artist_names')
 				? get<StudioProjectPerson[]>('/studio-people', true)
-				: null
+				: null,
+			get<HistoryEntryStudio[]>('/history').then((x) => x ?? [])
 		]);
 		return {
 			studioPeople,
@@ -64,16 +67,18 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			flags,
 			people,
 			projectPeople,
+			history,
 			can
 		};
 	}
 
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, plan, dateChanges, projectPeople] = await Promise.all([
+	const [milestones, plan, dateChanges, projectPeople, history] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<ClientPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
-		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null
+		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null,
+		get<HistoryEntryClient[]>('/history').then((x) => x ?? [])
 	]);
-	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, can };
+	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, history, can };
 };

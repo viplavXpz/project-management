@@ -40,7 +40,6 @@ const MESSAGES: Record<string, string> = {
 	delivery_required: 'A plan needs exactly one final delivery milestone.',
 	delivery_exists: 'This project already has a final delivery milestone.',
 	dates_out_of_order: 'Client-facing dates must not go backwards: check the order and the dates.',
-	no_client_lead: 'Invite a client lead who can confirm the plan before sending it.',
 	dates_not_set:
 		'Some client milestones still have the dates the template gave them. Set their real dates before sending the plan.',
 	plan_not_confirmed: 'The client has not confirmed a plan yet, so the final delivery cannot be marked done.',
@@ -105,8 +104,6 @@ const MESSAGES: Record<string, string> = {
 		'That is a studio address. Studio team members are invited from Admin → People and sign in with Google.',
 	has_signed_in:
 		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
-	last_confirmer:
-		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	preview_needs_all_projects:
 		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',
@@ -163,8 +160,30 @@ const MESSAGES: Record<string, string> = {
 	file_processing: 'This file is already being prepared. Wait until that finishes, then try again.',
 	brief_quota:
 		'Brief files can be up to 2 GB each, and up to 20 GB for the whole project. Remove an old brief file or send a smaller one.',
-	upload_in_progress: 'This file is still uploading. Cancel the upload instead.'
+	upload_in_progress: 'This file is still uploading. Cancel the upload instead.',
+
+	// Client decisions recorded by the studio, withdrawing finals (Plan 3B).
+	bad_channel: 'Choose how the client agreed: a call, a meeting, email, WhatsApp or other.',
+	agreement_note_required: 'Add a short note saying how and when the client agreed.',
+	agreement_note_too_long: 'Keep the note to 300 characters.',
+	agreement_bad_characters: 'The note can only contain text and line breaks. Remove tabs or other special characters.',
+	agreed_in_future: "The date they agreed can't be later than today.",
+	agreed_before_project: "The date they agreed can't be before the project was created.",
+	not_released: "This final isn't released to the client, so there is nothing to withdraw.",
+	withdraw_reason_required: 'Tell the client why these files are being taken back.',
+	withdraw_reason_too_long: 'Keep the reason to 300 characters.'
 };
+
+/** Sentences for information the API returns with a successful change (never a refusal). */
+export const NOTICE_TEXT: Record<string, string> = {
+	no_client_confirmer:
+		'Nobody at the client can confirm in the portal. Record their confirmation here when they agree.'
+};
+
+/** The sentence for an error code (or the general one), for checks made before anything is sent. */
+export function codeText(code: string): string {
+	return MESSAGES[code] ?? FALLBACK;
+}
 
 /**
  * Plain sentences for files the server could not prepare (the processing job's permanent
@@ -247,7 +266,8 @@ export const FILE_FLAG_TEXT: Record<string, string> = {
 		'The source has a variable frame rate. The preview plays at a constant rate, so frame numbers may differ slightly from the source.',
 	approximate_colour: 'The source’s colour information was incomplete, so the preview’s colours are approximate.',
 	thumbnail_failed: 'No thumbnail could be made for this file. The file itself is fine.',
-	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.'
+	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.',
+	assumed_acescg: 'No colour space in the file; read as ACEScg'
 };
 
 /** The sentences for a file's flags (an unknown flag gets a general sentence, never its code). */
