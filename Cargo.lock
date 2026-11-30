@@ -38,6 +38,7 @@ dependencies = [
  "chrono",
  "db",
  "domain",
+ "dotenvy",
  "http-body-util",
  "providers",
  "serde",

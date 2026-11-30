@@ -28,3 +28,5 @@ mod briefs;
 mod finals;
 mod admin_jobs;
 mod gate_fixes;
+#[cfg(feature = "test-endpoints")]
+mod media_fixture;

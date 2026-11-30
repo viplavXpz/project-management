@@ -11,39 +11,50 @@ use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 
 use crate::{AppState, routes};
 
+/// Each route module's slice of the document, by module name. `build` merges them in this
+/// order; the contract tests check that no two slices define the same schema name or operation
+/// differently, because `OpenApi::merge` silently keeps the first one.
+pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
+    vec![
+        ("health", routes::health::Doc::openapi()),
+        ("auth", routes::auth::Doc::openapi()),
+        ("google", routes::google::Doc::openapi()),
+        ("me", routes::me::Doc::openapi()),
+        ("projects", routes::projects::Doc::openapi()),
+        ("companies", routes::companies::Doc::openapi()),
+        ("templates", routes::templates::Doc::openapi()),
+        ("calendar", routes::calendar::Doc::openapi()),
+        ("milestones", routes::milestones::Doc::openapi()),
+        ("tasks", routes::tasks::Doc::openapi()),
+        ("plans", routes::plans::Doc::openapi()),
+        ("date_changes", routes::date_changes::Doc::openapi()),
+        ("delay_flags", routes::delay_flags::Doc::openapi()),
+        ("notes", routes::notes::Doc::openapi()),
+        ("project_people", routes::project_people::Doc::openapi()),
+        ("invitations", routes::invitations::Doc::openapi()),
+        ("admin_roles", routes::admin_roles::Doc::openapi()),
+        ("admin_users", routes::admin_users::Doc::openapi()),
+        ("preview", routes::preview::Doc::openapi()),
+        ("uploads", routes::uploads::Doc::openapi()),
+        ("slots", routes::slots::Doc::openapi()),
+        ("versions", routes::versions::Doc::openapi()),
+        ("media", routes::media::Doc::openapi()),
+        ("sharing", routes::sharing::Doc::openapi()),
+        ("downloads", routes::downloads::Doc::openapi()),
+        ("briefs", routes::briefs::Doc::openapi()),
+        ("finals", routes::finals::Doc::openapi()),
+        ("admin_jobs", routes::admin_jobs::Doc::openapi()),
+    ]
+}
+
 /// The complete document.
 pub fn build() -> utoipa::openapi::OpenApi {
+    // The first slice (health) is the base: it carries the derived `openapi` version and info.
     let mut doc = routes::health::Doc::openapi();
-    for part in [
-        routes::auth::Doc::openapi(),
-        routes::google::Doc::openapi(),
-        routes::me::Doc::openapi(),
-        routes::projects::Doc::openapi(),
-        routes::companies::Doc::openapi(),
-        routes::templates::Doc::openapi(),
-        routes::calendar::Doc::openapi(),
-        routes::milestones::Doc::openapi(),
-        routes::tasks::Doc::openapi(),
-        routes::plans::Doc::openapi(),
-        routes::date_changes::Doc::openapi(),
-        routes::delay_flags::Doc::openapi(),
-        routes::notes::Doc::openapi(),
-        routes::project_people::Doc::openapi(),
-        routes::invitations::Doc::openapi(),
-        routes::admin_roles::Doc::openapi(),
-        routes::admin_users::Doc::openapi(),
-        routes::preview::Doc::openapi(),
-        routes::uploads::Doc::openapi(),
-        routes::slots::Doc::openapi(),
-        routes::versions::Doc::openapi(),
-        routes::media::Doc::openapi(),
-        routes::sharing::Doc::openapi(),
-        routes::downloads::Doc::openapi(),
-        routes::briefs::Doc::openapi(),
-        routes::finals::Doc::openapi(),
-        routes::admin_jobs::Doc::openapi(),
-    ] {
-        doc.merge(part);
+    for (name, part) in parts() {
+        if name != "health" {
+            doc.merge(part);
+        }
     }
     doc.info.title = "Xperienz studio portal API".to_string();
     doc.info.version = env!("CARGO_PKG_VERSION").to_string();

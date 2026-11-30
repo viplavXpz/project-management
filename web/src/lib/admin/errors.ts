@@ -110,6 +110,8 @@ const MESSAGES: Record<string, string> = {
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	preview_needs_all_projects:
 		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',
+	has_versions:
+		'This milestone already has versions, so it is kept for the record and cannot be removed.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again.",
 
