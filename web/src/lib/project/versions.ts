@@ -18,9 +18,25 @@ export type MilestoneKind = 'review' | 'internal' | 'delivery';
 export type VersionGateFields = { created_by_me?: boolean };
 export type FileGateFields = { exr_view?: string | null };
 
-/** The colour view an EXR was last prepared with (preselected for a re-process, P-8). */
+/** The colour view an EXR was last prepared with (preselected for a re-process, P-8). ACES is
+ *  the default (Plan 3B D14): a file with no view recorded is read with ACES, like the worker. */
 export function currentExrView(f: FileStudio): 'standard' | 'aces_sdr' {
-	return (f as FileStudio & FileGateFields).exr_view === 'aces_sdr' ? 'aces_sdr' : 'standard';
+	return (f as FileStudio & FileGateFields).exr_view === 'standard' ? 'standard' : 'aces_sdr';
+}
+
+/** The EXR colour views in the order offered, with their labels (Plan 3B D14). */
+export const EXR_VIEWS = [
+	{ value: 'aces_sdr', label: 'ACES (default)' },
+	{ value: 'standard', label: 'Standard (no tone curve)' }
+] as const;
+
+/**
+ * Whether a final version is still open for masters: never released. A withdrawn final (released
+ * once, then taken back, Plan 3B D11) stays frozen, so it does not count and another final
+ * version can be started beside it.
+ */
+export function hasOpenFinal(finals: { released_at?: string | null; ever_released: boolean }[]): boolean {
+	return finals.some((v) => !v.released_at && !v.ever_released);
 }
 
 /** "V3" for the studio (its own numbering over every version of the milestone). */

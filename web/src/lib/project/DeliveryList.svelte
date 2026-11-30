@@ -4,22 +4,37 @@
 	Release to client behind a confirm, and the download log. Client: the released masters with
 	Download buttons (a logged POST, then the 5-minute attachment URL) and their size and type;
 	before any release, "Your final files will appear here". Only actions the API allows are shown.
+	Plan 3B D11: a released final can be taken back with a reason the client reads ("Taken back on
+	4 Dec: …", then Release again); a taken-back final stays frozen, and the client sees "Final 1
+	was taken back by the studio on 4 Dec: …" under their released finals.
 -->
 <script lang="ts">
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
+	import { tick } from 'svelte';
+	import { codeText } from '$lib/admin/errors';
 	import type {
 		DownloadLink,
 		DownloadLogEntry,
 		FinalVersionClient,
-		FinalVersionStudio
+		FinalVersionStudio,
+		WithdrawnFinalClient
 	} from '$lib/media/types';
 	import Uploader from '$lib/upload/Uploader.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
-	import { downloadPath, finalStatusText, kindLabel, releaseBlocker } from './files';
+	import {
+		MAX_WITHDRAW_REASON,
+		downloadPath,
+		finalStatusText,
+		kindLabel,
+		releaseBlocker,
+		takenBackDay,
+		withdrawReasonProblem
+	} from './files';
+	import { hasOpenFinal } from './versions';
 	import SlotNameEditor from './SlotNameEditor.svelte';
 
 	type StudioProps = {
@@ -38,6 +53,8 @@
 		side: 'client';
 		project: string;
 		finals: FinalVersionClient[];
+		/** Finals the studio took back and has not released again (with the reason). */
+		withdrawn: WithdrawnFinalClient[];
 		readOnly: boolean;
 		canDownload: boolean;
 	};
@@ -66,18 +83,75 @@
 
 	async function release(v: FinalVersionStudio, key: string) {
 		messages[key] = '';
+		const again = !!v.withdrawn_at;
 		const ok = await confirmAction({
-			title: 'Release these masters to the client?',
+			title: again ? 'Release these masters to the client again?' : 'Release these masters to the client?',
 			body: `The client can then download the unwatermarked originals of ${v.items.length === 1 ? 'this file' : `these ${v.items.length} files`}, under these names (never the files’ own names):`,
 			items: v.items.map((i) => i.slot_name),
 			itemsLabel: 'What the client will see:',
-			after: `A release cannot be taken back, and released masters cannot be changed. Each download is logged. ${NOT_NOTIFIED}`,
-			confirmLabel: 'Release to client'
+			after: `You can take a release back later; anything the client already downloaded stays with them. Released masters cannot be changed. Each download is logged. ${NOT_NOTIFIED}`,
+			confirmLabel: again ? 'Release again' : 'Release to client'
 		});
 		if (!ok) return;
 		const result = await mutator.run(
 			() => api(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}/release`, { method: 'POST' }),
-			{ done: `Released to the client. ${NOT_NOTIFIED}` }
+			{ done: `${again ? 'Released to the client again' : 'Released to the client'}. ${NOT_NOTIFIED}` }
+		);
+		messages[key] = messageOf(result, { confirmed: true });
+	}
+
+	// ---- Taking a release back (Plan 3B D11): a native modal dialog with a required reason. ----
+	let withdrawDialog: HTMLDialogElement | undefined = $state();
+	let reasonInput: HTMLTextAreaElement | undefined = $state();
+	let withdrawing = $state<FinalVersionStudio | null>(null);
+	let reason = $state('');
+	let reasonProblem = $state<string | null>(null);
+	let withdrawTried = $state(false);
+	let withdrawReturn: HTMLElement | null = null;
+
+	async function openWithdraw(v: FinalVersionStudio, trigger: HTMLElement) {
+		messages[`release-${v.id}`] = '';
+		withdrawReturn = trigger;
+		withdrawing = v;
+		reason = '';
+		reasonProblem = null;
+		withdrawTried = false;
+		await tick();
+		withdrawDialog?.showModal();
+		reasonInput?.focus();
+	}
+
+	function closeWithdraw() {
+		withdrawDialog?.close();
+		withdrawing = null;
+		withdrawReturn?.focus();
+	}
+
+	// Once the person has tried to confirm, the message follows their edits.
+	$effect(() => {
+		const text = reason;
+		if (withdrawTried) reasonProblem = withdrawReasonProblem(text);
+	});
+
+	async function confirmWithdraw(event: SubmitEvent) {
+		event.preventDefault();
+		const v = withdrawing;
+		if (!v) return;
+		withdrawTried = true;
+		reasonProblem = withdrawReasonProblem(reason);
+		if (reasonProblem) {
+			reasonInput?.focus();
+			return;
+		}
+		const text = reason.trim();
+		const key = `release-${v.id}`;
+		closeWithdraw();
+		const result = await mutator.run(
+			() =>
+				postJson(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}/withdraw`, {
+					reason: text
+				}),
+			{ done: `Final version ${v.number} taken back from the client.` }
 		);
 		messages[key] = messageOf(result, { confirmed: true });
 	}
@@ -175,7 +249,8 @@
 
 {#if props.side === 'studio'}
 	{@const s = props}
-	{@const open = s.finals.some((v) => !v.released_at)}
+	<!-- A taken-back final stays frozen, so it does not keep another one from being started. -->
+	{@const open = hasOpenFinal(s.finals)}
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
@@ -197,7 +272,8 @@
 	{#each s.finals as v (v.id)}
 		{@const blocker = releaseBlocker(v.items)}
 		{@const mayDownload = s.can.downloadAny || (!!v.released_at && s.can.downloadReleased)}
-		{@const editable = !v.released_at && s.can.upload && !s.archived && !s.readOnly}
+		<!-- Released once (even if taken back since): frozen, never changed or deleted. -->
+		{@const editable = !v.ever_released && s.can.upload && !s.archived && !s.readOnly}
 		<article class="card version" data-testid="final-version" aria-labelledby="v-{v.id}">
 			<header class="head">
 				<h2 id="v-{v.id}" data-focus-title>
@@ -207,6 +283,13 @@
 					{#if v.released_at}
 						<span aria-hidden="true">✓</span> Released to the client {formatInstant(v.released_at)}
 						{#if v.client_number}(the client sees "Final {v.client_number}"){/if}
+					{:else if v.withdrawn_at}
+						<span data-testid="withdrawn-line">
+							<span aria-hidden="true">↩</span> Taken back on {takenBackDay(v.withdrawn_at)}{#if v.withdraw_reason}: {v.withdraw_reason}{/if}
+						</span>
+						<span class="block muted"
+							>The client no longer sees these files{#if v.client_number}{' '}(they were "Final {v.client_number}"){/if}.</span
+						>
 					{:else}
 						<span aria-hidden="true">○</span> Not released yet: the client cannot see these files.
 					{/if}
@@ -313,12 +396,30 @@
 						<p class="hint" data-testid="release-blocked">{blocker}</p>
 					{:else}
 						<button class="btn" type="button" aria-disabled={busy} onclick={() => release(v, `release-${v.id}`)}>
-							Release to client
+							{v.withdrawn_at ? 'Release again' : 'Release to client'}
 						</button>
 					{/if}
-					<!-- P-2: a mistaken final version (empty, or with the wrong masters) can go. -->
-					<button type="button" class="link-button danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
-						Delete final version {v.number}
+					{#if !v.ever_released}
+						<!-- P-2: a mistaken final version (empty, or with the wrong masters) can go. -->
+						<button type="button" class="link-button danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
+							Delete final version {v.number}
+						</button>
+					{/if}
+					<FormMessage message={messages[`release-${v.id}`] ?? ''} />
+				</div>
+			{/if}
+			{#if v.released_at && s.can.release && !s.readOnly}
+				<!-- D11: taking a release back is always possible, on archived projects too. -->
+				<div class="release">
+					<button
+						type="button"
+						class="btn secondary"
+						aria-disabled={busy}
+						onclick={(e) => {
+							if (!mutator.busy) openWithdraw(v, e.currentTarget);
+						}}
+					>
+						Take back from the client<span class="sr-only">{' '}final version {v.number}</span>
 					</button>
 					<FormMessage message={messages[`release-${v.id}`] ?? ''} />
 				</div>
@@ -396,6 +497,58 @@
 			</article>
 		{/each}
 	{/if}
+	{#if c.withdrawn.length > 0}
+		<ul class="withdrawn" aria-label="Finals taken back">
+			{#each c.withdrawn as w (`${w.client_number}-${w.withdrawn_at}`)}
+				<li data-testid="withdrawn-final">
+					Final {w.client_number}{#if w.label}{' '}({w.label}){/if} was taken back by the studio on {takenBackDay(w.withdrawn_at)}: {w.reason}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+{/if}
+
+{#if props.side === 'studio'}
+	<dialog
+		bind:this={withdrawDialog}
+		class="withdraw-dialog"
+		aria-labelledby="withdraw-title"
+		aria-describedby="withdraw-summary"
+		oncancel={(e) => {
+			e.preventDefault();
+			closeWithdraw();
+		}}
+	>
+		{#if withdrawing}
+			{@const n = withdrawing.items.length}
+			<form onsubmit={confirmWithdraw} novalidate>
+				<h2 id="withdraw-title">Take final version {withdrawing.number} back from the client?</h2>
+				<p id="withdraw-summary">
+					The client no longer sees {n === 1 ? 'this file' : `these ${n} files`} and cannot download {n === 1 ? 'it' : 'them'}. Anything they
+					already downloaded stays with them, and a download link issued in the last 5 minutes works until it expires. The masters stay as they
+					are: you can release this version again, or start another final version.
+				</p>
+				<label class="field-label" for="withdraw-reason">Reason</label>
+				<textarea
+					id="withdraw-reason"
+					class="field"
+					rows="3"
+					bind:value={reason}
+					bind:this={reasonInput}
+					aria-invalid={reasonProblem ? 'true' : undefined}
+					aria-describedby={['withdraw-reason-hint', reasonProblem ? 'withdraw-reason-error' : ''].filter(Boolean).join(' ')}
+				></textarea>
+				<p id="withdraw-reason-hint" class="muted">The client sees this reason. Up to {MAX_WITHDRAW_REASON} characters.</p>
+				{#if reasonProblem}
+					<p id="withdraw-reason-error" class="error">{codeText(reasonProblem)}</p>
+				{/if}
+				<div class="buttons">
+					<button type="button" class="btn secondary" onclick={closeWithdraw}>Cancel</button>
+					<button type="submit" class="btn">Take back from the client</button>
+				</div>
+			</form>
+		{/if}
+	</dialog>
 {/if}
 
 <style>
@@ -520,6 +673,58 @@
 	}
 	.empty h2 {
 		font-size: 1.15rem;
+	}
+	.state {
+		overflow-wrap: anywhere;
+	}
+	.block {
+		display: block;
+	}
+	.withdrawn {
+		list-style: none;
+		margin: var(--space-4) 0 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-2);
+		color: var(--text-2);
+		overflow-wrap: anywhere;
+	}
+	.withdraw-dialog {
+		width: min(32rem, calc(100vw - 2 * var(--space-4)));
+		max-height: calc(100vh - 2 * var(--space-4));
+		overflow-y: auto;
+		background: var(--surface-1);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		padding: var(--space-5);
+		overflow-wrap: anywhere;
+	}
+	.withdraw-dialog::backdrop {
+		background: rgb(0 0 0 / 0.6);
+	}
+	.withdraw-dialog h2 {
+		margin-top: 0;
+		font-size: 1.15rem;
+	}
+	.withdraw-dialog textarea {
+		width: 100%;
+		box-sizing: border-box;
+	}
+	.field-label {
+		display: block;
+		margin-bottom: var(--space-1);
+		font-weight: 600;
+	}
+	.withdraw-dialog .error {
+		color: var(--danger);
+	}
+	.withdraw-dialog .buttons {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: var(--space-2);
+		margin-top: var(--space-4);
 	}
 	@media (max-width: 480px) {
 		.version {
