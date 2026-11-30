@@ -14,8 +14,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page, type TestInfo } from '@playwright/test';
+import { API, WEB } from './stack';
 
-const API = 'http://127.0.0.1:8080';
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
+
 const MIB = 1024 * 1024;
 const garage = process.env.E2E_STORAGE === 'garage';
 

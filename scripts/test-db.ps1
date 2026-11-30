@@ -10,7 +10,8 @@
 # The dev app keeps using the native Postgres on 5544.
 param(
   [Parameter(Mandatory = $true)][int]$Port,
-  [switch]$Stop
+  [switch]$Stop,
+  [switch]$Rebuilt  # internal: set on the one automatic rebuild after a failed template migration
 )
 $name = "xp-test-pg-$Port"
 $root = Split-Path $PSScriptRoot -Parent
@@ -38,6 +39,25 @@ if (-not $running) {
   Get-Content (Join-Path $root "deploy/initdb/01-roles.sql") -Raw |
     docker exec -i $name psql -q -v ON_ERROR_STOP=1 -U postgres | Out-Null
   if ($LASTEXITCODE -ne 0) { Write-Error "loading roles failed"; exit 1 }
+}
+
+# Migrate template1: Postgres copies it for every CREATE DATABASE, so each #[sqlx::test] database
+# starts with the schema and the `_sqlx_migrations` record already in place, and sqlx applies only
+# migrations newer than the template (~0.1 s per test instead of ~0.4 s for all of them).
+# Re-running this script brings the template up to date; it is safe while no test run is creating
+# databases. A changed (not added) migration fails the checksum check: the container is rebuilt.
+$env:MIGRATOR_DATABASE_URL = "postgres://xp_migrator:xp_migrator_dev@127.0.0.1:$Port/template1"
+docker exec $name psql -q -U postgres -c "alter database template1 owner to xp_migrator" | Out-Null
+Push-Location $root
+cargo run -q -p api --bin migrate | Out-Null
+$migrated = $LASTEXITCODE -eq 0
+Pop-Location
+if (-not $migrated) {
+  if ($Rebuilt) { Write-Error "migrating template1 failed"; exit 1 }
+  Write-Output "template1 is out of date with the migrations; rebuilding $name"
+  docker rm -f $name 2>$null | Out-Null
+  & $PSCommandPath -Port $Port -Rebuilt
+  exit $LASTEXITCODE
 }
 
 Write-Output "DATABASE_URL=postgres://xp_migrator:xp_migrator_dev@127.0.0.1:$Port/xperienz"

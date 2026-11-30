@@ -2,6 +2,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page, type Request, type Response, type Route, type TestInfo } from '@playwright/test';
+import { API, WEB } from './stack';
+
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
 
 // The uploader (Plan 3, Task 16) against real S3-compatible storage. It needs:
 //
@@ -16,7 +20,6 @@ import { expect, test, type Page, type Request, type Response, type Route, type 
 // E2E_STORAGE=memory the suite is skipped, because the in-memory store's part URLs cannot be
 // PUT to from a browser.
 
-const API = 'http://127.0.0.1:8080';
 const STORAGE = process.env.E2E_STORAGE_ORIGIN ?? 'http://localhost:3900';
 const MIB = 1024 * 1024;
 

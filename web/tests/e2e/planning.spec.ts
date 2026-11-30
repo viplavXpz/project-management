@@ -1,8 +1,11 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
+import { API, WEB } from './stack';
+
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
 
 type Playwright = PlaywrightWorkerArgs['playwright'];
 
-const API = 'http://127.0.0.1:8080';
 
 interface Seed {
 	admin_email: string;
@@ -119,7 +122,7 @@ test.describe('on a 375px phone', () => {
 
 /** The client lead confirms the plan through the API, in their own browser session. */
 async function clientConfirms(playwright: Playwright, projectId: string, email: string, version = 1) {
-	const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const ctx = await playwright.request.newContext({ baseURL: WEB });
 	const signedIn = await ctx.post('/api/test/sign-in-as', { data: { email } });
 	expect(signedIn.status()).toBe(204);
 	const res = await ctx.post(`/api/projects/${projectId}/plan/confirm`, { data: { version } });
@@ -275,7 +278,7 @@ test('an artist sees the project but cannot change the plan', async ({ page }) =
 
 /** A browser-less session for the lead, to set the scene through the API. */
 async function leadSession(playwright: Playwright) {
-	const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const ctx = await playwright.request.newContext({ baseURL: WEB });
 	const res = await ctx.post('/api/test/sign-in-as', { data: { email: seed.lead_email } });
 	expect(res.status()).toBe(204);
 	return ctx;
@@ -594,7 +597,7 @@ test('moving a client milestone in a sent plan warns first that it withdraws the
  */
 async function activeFreelancer(playwright: Playwright): Promise<string> {
 	const email = 'farah@freelance.example';
-	const admin = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const admin = await playwright.request.newContext({ baseURL: WEB });
 	expect((await admin.post('/api/test/sign-in-as', { data: { email: seed.admin_email } })).status()).toBe(204);
 	const roles: { id: string; builtin_key?: string }[] = await (await admin.get('/api/admin/roles')).json();
 	const artist = roles.find((r) => r.builtin_key === 'artist');
@@ -606,7 +609,7 @@ async function activeFreelancer(playwright: Playwright): Promise<string> {
 	await admin.dispose();
 
 	// She signs in with a code, which accepts the invitation.
-	const farah = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const farah = await playwright.request.newContext({ baseURL: WEB });
 	const latest = async () => {
 		const res = await farah.get(`${API}/api/test/last-email`, { params: { to: email } });
 		return res.ok() ? (/(\d{6})/.exec((await res.json()).text)?.[1] ?? null) : null;

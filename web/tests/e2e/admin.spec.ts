@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
 
-const API = 'http://127.0.0.1:8080';
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
+
 
 let seed: { admin_email: string; client_email: string };
 

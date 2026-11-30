@@ -14,8 +14,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
 
-const API = 'http://127.0.0.1:8080';
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
+
 const FIXTURE_ORIGINAL = fileURLToPath(new URL('../fixtures/media/renditions/image/image_full.jpg', import.meta.url));
 
 test.use({ channel: 'chrome' });

@@ -129,12 +129,18 @@ Fast, isolated test databases: `powershell -File scripts/test-db.ps1 -Port 5550`
 Docker (durability off) and prints `DATABASE_URL`, `APP_DATABASE_URL` and `MIGRATOR_DATABASE_URL`; export them
 in the shell before `cargo test`. Use one port per parallel run (5550, 5551, …) so runs never clash; `-Stop`
 removes it. Prefer `cargo test -p api --test it <module>::`; avoid `cargo test -p db` on its own (it resolves
-different features and recompiles many crates).
+different features and recompiles many crates). The script also migrates the container's `template1`, so every
+test database starts already migrated (about 0.3 s saved per test); re-run it after adding a migration.
 
+`bacon` (`cargo install --locked bacon`, once) rebuilds the tests on every save (`bacon.toml`): leave it running
+and a `cargo test …` starts at once instead of waiting 20–60 s for the build. `bacon clippy` runs clippy instead.
 
 The browser tests run the real API built with the `test-endpoints` feature, which adds
 `/api/test/seed`, `/api/test/sign-in-as` and `/api/test/last-email`. **That feature is never part
-of a normal or release build.** Running the tests wipes the `xperienz` development database.
+of a normal or release build.** They run on 3 workers in parallel (`E2E_WORKERS` changes it; up to 4 can
+upload media), each with its own API (`:8080`, then `:8091`, `:8092`, …; 8081 is the production smoke tests'), web server (`:5173 + n`) and database: worker 0 wipes the
+`xperienz` development database, worker n the `xperienz_e2e_<n>` database. `E2E_DB_PORT=5550` puts them on a
+`scripts/test-db.ps1` container instead of the dev Postgres.
 
 ### The API contract
 

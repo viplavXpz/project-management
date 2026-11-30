@@ -1,6 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
 
-const API = 'http://127.0.0.1:8080';
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
+
 const ACCENT = 'rgb(226, 111, 38)';
 
 let seed: {
@@ -68,7 +71,7 @@ test.describe('on a 375px phone', () => {
 	test('an unknown identifier looks exactly like a known one', async ({ page, playwright }) => {
 		/** What the API answers, and what the next page says, for one address. */
 		async function attempt(identifier: string) {
-			const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+			const ctx = await playwright.request.newContext({ baseURL: WEB });
 			const res = await ctx.post('/api/auth/code/request', { data: { identifier, channel: 'email' } });
 			const body = await res.json().catch(() => null);
 			await ctx.dispose();
@@ -176,7 +179,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 test('return_to can never leave the site', async ({ page, request }) => {
 	await open(page, '/sign-in?return_to=//evil.example');
 	await signIn(page, request, seed.client_email);
-	await expect(page).toHaveURL('http://localhost:5173/');
+	await expect(page).toHaveURL(`${WEB}/`);
 });
 
 test('signing out returns to the sign-in page', async ({ page, request }) => {

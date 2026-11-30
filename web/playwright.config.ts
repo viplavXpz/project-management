@@ -1,10 +1,21 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
+import { apiPort, webPort } from './tests/e2e/stack';
 
 // Browser tests run against the real API (built with the `test-endpoints` feature, capture
-// mailbox, fake WhatsApp) on the project-local dev Postgres, and the real SvelteKit dev server.
-const API = 'http://127.0.0.1:8080';
-const WEB = 'http://localhost:5173';
-const DB = 'postgres://%s:%s@127.0.0.1:5544/xperienz';
+// mailbox, fake WhatsApp) and the real SvelteKit dev server.
+//
+// They run in parallel: each Playwright worker gets its own API (worker 0 :8080, worker n :8090 + n;
+// 8081 is the production smoke tests'), web dev server (:5173 + n) and database, because every test's seed wipes the database it uses. Worker 0 keeps
+// the classic addresses and the `xperienz` database; worker n uses `xperienz_e2e_<n>`, created on
+// first use. E2E_WORKERS sets the count (default 3; 1 with E2E_WORKER, whose media worker reads
+// one database). E2E_DB_PORT picks the Postgres (default the dev one on 5544; a
+// `scripts/test-db.ps1` container is faster). The Garage bucket CORS allows web ports 5173-5176
+// (`scripts/dev-storage.ps1`), so up to 4 workers can upload media.
+type ServerList = Extract<PlaywrightTestConfig['webServer'], unknown[]>;
+const WORKERS = Number(process.env.E2E_WORKERS ?? (process.env.E2E_WORKER ? 1 : 3));
+const DB_PORT = process.env.E2E_DB_PORT ?? '5544';
+const dbUrl = (user: string, password: string, n: number) =>
+	`postgres://${user}:${password}@127.0.0.1:${DB_PORT}/${n === 0 ? 'xperienz' : `xperienz_e2e_${n}`}`;
 
 // Media is stored in the local Garage container (`powershell -File scripts/dev-storage.ps1`,
 // bucket xperienz-dev, whose CORS allows http://localhost:5173), so the media specs upload and
@@ -34,45 +45,56 @@ export default defineConfig({
 	testDir: 'tests/e2e',
 	// Production-build smoke tests run with playwright.prod.config.ts only.
 	testIgnore: /.*\.prod\.spec\.ts/,
-	fullyParallel: false,
-	workers: 1,
+	// Tests (not just files) are spread over the workers: every test seeds its own data.
+	fullyParallel: true,
+	workers: WORKERS,
 	retries: 0,
 	timeout: 60_000,
 	expect: { timeout: 10_000 },
 	reporter: [['list']],
-	use: { baseURL: WEB, trace: 'retain-on-failure' },
+	// Each spec sets its worker's baseURL with `test.use({ baseURL: WEB })` (tests/e2e/stack.ts).
+	use: { trace: 'retain-on-failure' },
 	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-	webServer: [
-		{
-			// Migrate, then serve the API with the test-only endpoints.
-			command:
-				'cargo run -q -p api --bin migrate && cargo run -q -p api --features test-endpoints --bin api',
-			cwd: '..',
-			url: `${API}/api/health`,
-			timeout: 600_000,
-			reuseExistingServer: !process.env.CI,
-			env: {
-				APP_DATABASE_URL: DB.replace('%s', 'xp_app').replace('%s', 'xp_app_dev'),
-				MIGRATOR_DATABASE_URL: DB.replace('%s', 'xp_migrator').replace('%s', 'xp_migrator_dev'),
-				APP_ORIGIN: WEB,
-				OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
-				EMAIL_PROVIDER: 'capture',
-				GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
-				WHATSAPP_PROVIDER: 'fake',
-				...storageEnv,
-				BIND_ADDR: '127.0.0.1:8080',
-				RUST_LOG: 'warn',
-				// The shared dev Postgres can be slow while other test runs create databases.
-				REQUEST_TIMEOUT_SECS: '120'
+	webServer: Array.from({ length: WORKERS }, (_, n): ServerList => {
+		const api = `http://127.0.0.1:${apiPort(n)}`;
+		const web = `http://localhost:${webPort(n)}`;
+		return [
+			{
+				// Create (worker n > 0) and migrate this worker's database, then serve the API with
+				// the test-only endpoints.
+				command:
+					'cargo run -q -p api --bin migrate && cargo run -q -p api --features test-endpoints --bin api',
+				cwd: '..',
+				url: `${api}/api/health`,
+				timeout: 600_000,
+				reuseExistingServer: !process.env.CI,
+				env: {
+					APP_DATABASE_URL: dbUrl('xp_app', 'xp_app_dev', n),
+					MIGRATOR_DATABASE_URL: dbUrl('xp_migrator', 'xp_migrator_dev', n),
+					MIGRATE_CREATE_DATABASE: '1',
+					APP_ORIGIN: web,
+					OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
+					EMAIL_PROVIDER: 'capture',
+					GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
+					WHATSAPP_PROVIDER: 'fake',
+					...storageEnv,
+					BIND_ADDR: `127.0.0.1:${apiPort(n)}`,
+					RUST_LOG: 'warn',
+					// The shared dev Postgres can be slow while other test runs create databases.
+					REQUEST_TIMEOUT_SECS: '120'
+				}
+			},
+			{
+				// Worker 0 also copies the vendored 3D transcoder (as `npm run dev` does); the others skip
+				// it so the copies never race (tests start once every server is up). `--bypass-lock` lets
+				// several Vite dev servers run for one project, which Vite refuses by default.
+				command: `${n === 0 ? 'node scripts/copy-vendor.mjs && ' : ''}npx vite dev --port ${webPort(n)} --strictPort --bypass-lock`,
+				url: `${web}/@vite/client`,
+				timeout: 120_000,
+				reuseExistingServer: !process.env.CI,
+				// PUBLIC_TEST_HARNESS serves the players' test page /dev/media-harness (Task 17).
+				env: { API_BASE_URL: api, PUBLIC_TEST_HARNESS: '1' }
 			}
-		},
-		{
-			command: 'npm run dev',
-			url: `${WEB}/@vite/client`,
-			timeout: 120_000,
-			reuseExistingServer: !process.env.CI,
-			// PUBLIC_TEST_HARNESS serves the players' test page /dev/media-harness (Task 17).
-			env: { API_BASE_URL: API, PUBLIC_TEST_HARNESS: '1' }
-		}
-	]
+		];
+	}).flat()
 });

@@ -1,4 +1,8 @@
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
+import { API, WEB } from './stack';
+
+// This worker's own web server (see stack.ts and playwright.config.ts).
+test.use({ baseURL: WEB });
 
 // How every screen saves (the shared mutate helper, review fixes F-1..F-23): a second click while
 // a save runs does nothing, a lost connection says so, a stale page reloads itself, focus stays
@@ -7,7 +11,6 @@ import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerA
 
 type Playwright = PlaywrightWorkerArgs['playwright'];
 
-const API = 'http://127.0.0.1:8080';
 
 interface Seed {
 	admin_email: string;
@@ -38,7 +41,7 @@ async function open(page: Page, url: string) {
 
 /** A second, browser-less session (another producer working at the same time). */
 async function session(playwright: Playwright, email: string): Promise<APIRequestContext> {
-	const ctx = await playwright.request.newContext({ baseURL: 'http://localhost:5173' });
+	const ctx = await playwright.request.newContext({ baseURL: WEB });
 	const res = await ctx.post('/api/test/sign-in-as', { data: { email } });
 	expect(res.status()).toBe(204);
 	return ctx;

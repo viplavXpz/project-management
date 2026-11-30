@@ -1,0 +1,24 @@
+# bacon (https://dystroy.org/bacon/) reruns a cargo command on every save, so the build is done
+# by the time you run a test. Install once: `cargo install --locked bacon`.
+#
+#   bacon            # keeps the test programs built (`cargo test --no-run`): run a test any time,
+#                    # e.g. `cargo test -p api --test it roles_admin::`, and it starts at once
+#   bacon clippy     # clippy on every save, as CI runs it
+#   bacon check      # fastest feedback: type errors only
+#
+# Export the URLs from `scripts/test-db.ps1` in the shell you run the tests from, not here:
+# building needs no database.
+
+default_job = "test-build"
+
+[jobs.test-build]
+command = ["cargo", "test", "--workspace", "--no-run"]
+need_stdout = false
+
+[jobs.clippy]
+command = ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+need_stdout = false
+
+[jobs.check]
+command = ["cargo", "check", "--workspace", "--all-targets"]
+need_stdout = false
