@@ -46,6 +46,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
+    routes::model_view::ModelViewBody,
     scope::{instant, parse_id, parse_project_id, require_in},
 };
 
@@ -239,6 +240,9 @@ pub struct MediaManifestClient {
     pub poster: Option<MediaPoster>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sprite: Option<MediaSprite>,
+    /// Models only: the lighting and exposure the studio chose for clients (D36).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelViewBody>,
     pub expires_at: String,
     pub watermark: WatermarkView,
 }
@@ -260,6 +264,9 @@ pub struct MediaManifestStudio {
     pub poster: Option<MediaPoster>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sprite: Option<MediaSprite>,
+    /// Models only: the lighting and exposure the studio chose for clients (D36).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelViewBody>,
     pub expires_at: String,
     pub watermark: WatermarkView,
     pub purpose: FilePurpose,
@@ -334,6 +341,7 @@ struct Loaded {
     renditions: Vec<RenditionRow>,
     access: VersionAccess,
     probe: Option<Value>,
+    model_view: Option<ModelViewBody>,
     label: String,
     me: Option<Identity>,
 }
@@ -481,6 +489,11 @@ async fn manifest(
         } else {
             None
         };
+        let model_view = if file.media_kind == MediaKind::Model {
+            db::model_view::get(c, file_id).await?.map(ModelViewBody::from)
+        } else {
+            None
+        };
         let label = project_label(c, project).await?;
         let me = identity(c, p.user_id).await?;
         Ok(Some(Loaded {
@@ -488,6 +501,7 @@ async fn manifest(
             renditions,
             access,
             probe,
+            model_view,
             label,
             me,
         }))
@@ -549,6 +563,7 @@ async fn manifest(
             sources,
             poster,
             sprite,
+            model_view: loaded.model_view,
             expires_at,
             watermark,
             purpose: f.purpose,
@@ -574,6 +589,7 @@ async fn manifest(
             sources,
             poster,
             sprite,
+            model_view: loaded.model_view,
             expires_at,
             watermark,
         })

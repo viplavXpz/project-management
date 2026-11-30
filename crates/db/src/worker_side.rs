@@ -20,8 +20,8 @@
 use std::future::Future;
 
 use chrono::{DateTime, Duration, Utc};
-use domain::ids::{FileId, ProjectId, RenditionId, StudioId, UploadId};
-use domain::media::{FilePurpose, MediaKind, Rendition, SourceFormat};
+use domain::ids::{CommentId, FileId, ProjectId, RenditionId, StudioId, UploadId};
+use domain::media::{FilePurpose, Fps, MediaKind, Rendition, SourceFormat};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -449,6 +449,7 @@ pub async fn commit_success(
         now + SUPERSEDED_GRACE,
     )
     .await?;
+    enqueue_poster_in_tx(&mut tx, job, file, now).await?;
     if !jobs::succeed(&mut tx, job.id, job.lease_token, now).await? {
         // Unreachable while the job row is locked, but never commit without the lease.
         return Ok(CommitResult::LeaseLost);
@@ -865,4 +866,289 @@ pub async fn studios(pool: &PgPool) -> Result<Vec<StudioId>, sqlx::Error> {
         .fetch_all(pool)
         .await?;
     Ok(ids.into_iter().map(StudioId).collect())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan 4 Slice C: the 3D poster and comment snapshots (D30)
+// ---------------------------------------------------------------------------------------------
+
+/// Content type of a stored comment snapshot.
+pub const SNAPSHOT_CONTENT_TYPE: &str = "image/jpeg";
+/// Content type of a model poster.
+pub const POSTER_CONTENT_TYPE: &str = "image/png";
+
+/// In the commit of a model's process run: queue its poster, `poster:{file}:{n}` with `n` the
+/// run's number (`process:{file}:{n}`; 1 when the key has none), once per run. Not a model: no
+/// job. A repeat of the process run queues the same key again, which is a no-op.
+async fn enqueue_poster_in_tx(
+    conn: &mut PgConnection,
+    job: &Claimed,
+    file: FileId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.jobs (id, studio_id, kind, payload, idempotency_key, priority, status, \
+             run_after, attempts, max_attempts, created_at, updated_at) \
+         select uuidv7(), f.studio_id, 'render_model_poster', \
+                jsonb_build_object('file_id', f.id), \
+                'poster:' || f.id || ':' || coalesce( \
+                    substring(j.idempotency_key from '^process:[^:]+:([0-9]{1,18})$'), '1'), \
+                100, 'queued', $3, 0, $4, $3, $3 \
+         from app.files f, app.jobs j \
+         where f.id = $1 and j.id = $2 and f.media_kind = 'model' \
+         on conflict (studio_id, idempotency_key) do nothing",
+    )
+    .bind(file.as_uuid())
+    .bind(job.id.as_uuid())
+    .bind(now)
+    .bind(i32::try_from(domain::media::JobKind::RenderModelPoster.max_attempts()).unwrap_or(3))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// What the snapshot job needs to know about a sent or recorded comment.
+#[derive(Debug, Clone)]
+pub struct CommentForSnapshot {
+    pub comment: CommentId,
+    pub studio: StudioId,
+    pub project: ProjectId,
+    pub file: FileId,
+    pub kind: MediaKind,
+    /// The frame (video).
+    pub frame: Option<u64>,
+    pub fps: Option<Fps>,
+    /// The rendition the snapshot is made from: `video_720`, `image_review` or `glb_web` (for
+    /// a pin: the very rendition the pin was placed on, current or superseded).
+    pub source_rendition: Rendition,
+    /// Its object key.
+    pub source_key: String,
+    pub pin: Option<Value>,
+}
+
+/// The comment to snapshot, or `None` when it must not be: deleted, a draft (`pending`: the
+/// client's private batch) or logged feedback that is not recorded yet (`logged`). The check is
+/// repeated by [`commit_snapshot`], so a draft is never snapshotted even if the job was queued
+/// by mistake. The worker reads the anchor only, never the words.
+pub async fn comment_for_snapshot(
+    pool: &PgPool,
+    comment: CommentId,
+) -> Result<Option<CommentForSnapshot>, sqlx::Error> {
+    type Row = (
+        Uuid,
+        Uuid,
+        Uuid,
+        String,
+        Option<i64>,
+        Option<i32>,
+        Option<i32>,
+        Option<Value>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "select c.studio_id, c.project_id, c.file_id, f.media_kind, c.frame_index, c.fps_num, \
+                c.fps_den, c.pin \
+         from app.comments c join app.files f on f.id = c.file_id \
+         where c.id = $1 and c.deleted_at is null and c.status not in ('pending', 'logged') \
+           and f.deleted_at is null",
+    )
+    .bind(comment.as_uuid())
+    .fetch_optional(pool)
+    .await?;
+    let Some((studio, project, file, kind, frame, fps_num, fps_den, pin)) = row else {
+        return Ok(None);
+    };
+    let kind = MediaKind::from_key(&kind).ok_or_else(|| decode_err("media kind", &kind))?;
+    let source_rendition = match kind {
+        MediaKind::Video => Rendition::Video720,
+        MediaKind::Image => Rendition::ImageReview,
+        MediaKind::Model => Rendition::GlbWeb,
+        MediaKind::Document => return Ok(None),
+    };
+    // A pin is rendered on the geometry it was placed on, even when that rendition has been
+    // superseded since; otherwise the file's current rendition.
+    let pinned: Option<Uuid> = pin
+        .as_ref()
+        .and_then(|p| p.get("rendition_id"))
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let source_key: Option<String> = sqlx::query_scalar(
+        "select object_key from app.renditions \
+         where file_id = $1 and kind = $2 and ($3::uuid is null or id = $3) \
+         order by (superseded_at is null) desc, created_at desc limit 1",
+    )
+    .bind(file)
+    .bind(source_rendition.key())
+    .bind(pinned)
+    .fetch_optional(pool)
+    .await?;
+    let Some(source_key) = source_key else {
+        return Ok(None);
+    };
+    let fps = match (fps_num, fps_den) {
+        (Some(n), Some(d)) => match (u32::try_from(n), u32::try_from(d)) {
+            (Ok(n), Ok(d)) => Fps::new(n, d).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    Ok(Some(CommentForSnapshot {
+        comment,
+        studio: StudioId(studio),
+        project: ProjectId(project),
+        file: FileId(file),
+        kind,
+        frame: to_u64(frame),
+        fps,
+        source_rendition,
+        source_key,
+        pin,
+    }))
+}
+
+/// Commit a snapshot (fenced). The comment is checked again under the job's lock: one that was
+/// deleted, or is (still) a draft or unrecorded logged feedback, gets nothing (`FileDeleted`:
+/// the job is cancelled, the new object is due for collection now). An existing snapshot is
+/// replaced and its object queued for collection.
+pub async fn commit_snapshot(
+    pool: &PgPool,
+    job: &Claimed,
+    comment: CommentId,
+    key: &str,
+    width: i32,
+    height: i32,
+    now: DateTime<Utc>,
+) -> Result<CommitResult, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if !jobs::lock_fenced(&mut tx, job.id, job.lease_token).await? {
+        return Ok(CommitResult::LeaseLost);
+    }
+    let live: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "select studio_id, project_id from app.comments \
+         where id = $1 and deleted_at is null and status not in ('pending', 'logged')",
+    )
+    .bind(comment.as_uuid())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((studio, project)) = live else {
+        // Gone, or never to be shown: no row, and the new object is collected at once.
+        let studio: Option<Uuid> =
+            sqlx::query_scalar("select studio_id from app.comments where id = $1")
+                .bind(comment.as_uuid())
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(s) = studio {
+            upsert_gc(&mut tx, StudioId(s), &[key.to_string()], "snapshot_gone", now).await?;
+        }
+        end_locked(&mut tx, job, "comment_not_snapshotable", now).await?;
+        tx.commit().await?;
+        return Ok(CommitResult::FileDeleted);
+    };
+    let old: Option<String> =
+        sqlx::query_scalar("select object_key from app.comment_snapshots where comment_id = $1")
+            .bind(comment.as_uuid())
+            .fetch_optional(&mut *tx)
+            .await?;
+    sqlx::query(
+        "insert into app.comment_snapshots \
+             (comment_id, studio_id, project_id, object_key, content_type, width, height, \
+              created_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8) \
+         on conflict (comment_id) do update set object_key = excluded.object_key, \
+             content_type = excluded.content_type, width = excluded.width, \
+             height = excluded.height, created_at = excluded.created_at",
+    )
+    .bind(comment.as_uuid())
+    .bind(studio)
+    .bind(project)
+    .bind(key)
+    .bind(SNAPSHOT_CONTENT_TYPE)
+    .bind(width)
+    .bind(height)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("delete from app.gc_queue where object_key = $1")
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(old) = old.filter(|o| o != key) {
+        upsert_gc(
+            &mut tx,
+            StudioId(studio),
+            &[old],
+            "superseded_snapshot",
+            now + SUPERSEDED_GRACE,
+        )
+        .await?;
+    }
+    if !jobs::succeed(&mut tx, job.id, job.lease_token, now).await? {
+        return Ok(CommitResult::LeaseLost);
+    }
+    tx.commit().await?;
+    Ok(CommitResult::Committed)
+}
+
+/// Commit a model's poster (fenced): a `model_poster` rendition `rendition` at `key`. The
+/// file's other renditions stay current; an earlier poster is superseded and its object queued
+/// for collection. A deleted file gets nothing (the job is cancelled).
+#[allow(clippy::too_many_arguments)]
+pub async fn commit_poster(
+    pool: &PgPool,
+    job: &Claimed,
+    file: FileId,
+    rendition: RenditionId,
+    key: &str,
+    size_bytes: u64,
+    width: i32,
+    height: i32,
+    now: DateTime<Utc>,
+) -> Result<CommitResult, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let Some(locked) = lock_file_and_job(&mut tx, job, file).await? else {
+        return Ok(CommitResult::LeaseLost);
+    };
+    let studio = locked.studio;
+    if locked.deleted {
+        cancel_locked(&mut tx, job, now).await?;
+        if studio.as_uuid() != Uuid::nil() {
+            upsert_gc(&mut tx, studio, &[key.to_string()], "file_deleted", now).await?;
+        }
+        tx.commit().await?;
+        return Ok(CommitResult::FileDeleted);
+    }
+    let old: Vec<String> = sqlx::query_scalar(
+        "update app.renditions set superseded_at = $2 \
+         where file_id = $1 and kind = 'model_poster' and superseded_at is null \
+         returning object_key",
+    )
+    .bind(file.as_uuid())
+    .bind(now)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query(
+        "insert into app.renditions (id, studio_id, project_id, file_id, kind, object_key, \
+         content_type, size_bytes, width, height, meta, created_at) \
+         select $1, f.studio_id, f.project_id, f.id, 'model_poster', $3, $4, $5, $6, $7, '{}', $8 \
+         from app.files f where f.id = $2",
+    )
+    .bind(rendition.as_uuid())
+    .bind(file.as_uuid())
+    .bind(key)
+    .bind(POSTER_CONTENT_TYPE)
+    .bind(i64::try_from(size_bytes).unwrap_or(i64::MAX))
+    .bind(width)
+    .bind(height)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("delete from app.gc_queue where object_key = $1")
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    upsert_gc(&mut tx, studio, &old, "superseded", now + SUPERSEDED_GRACE).await?;
+    if !jobs::succeed(&mut tx, job.id, job.lease_token, now).await? {
+        return Ok(CommitResult::LeaseLost);
+    }
+    tx.commit().await?;
+    Ok(CommitResult::Committed)
 }
