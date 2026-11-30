@@ -8,12 +8,17 @@
  */
 import {
 	Box3,
+	Group,
+	Mesh,
+	MeshBasicMaterial,
+	MeshStandardMaterial,
 	NeutralToneMapping,
 	PerspectiveCamera,
-	PMREMGenerator,
+	Raycaster,
 	SRGBColorSpace,
 	Scene,
 	Spherical,
+	Vector2,
 	Vector3,
 	WebGLRenderer,
 	type Material,
@@ -24,8 +29,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { useMobileModel } from '../player';
+import { findNode, meshPath, resolvePinPosition } from '../../review/pins';
+import type { CameraView, LookSetting, PickResult, PinMarker, Vec3 } from '../../review/pins';
+import { buildEnvironment, clampExposure, type Lighting } from './looks';
 
 export const TRANSCODER_PATH = '/vendor/basis/';
 
@@ -39,6 +46,13 @@ export interface ViewerOptions {
 	/** Override the phone/low-memory choice (the poster renderer always wants `glb_web`). */
 	preferMobile?: boolean;
 	transcoderPath?: string;
+	/** The look to start with (default: shaded, studio lighting, exposure 1). */
+	look?: Partial<LookSetting>;
+	/** Where the numbered pin badges go (an element over the canvas; clicks reach `onpinselect`). */
+	overlay?: HTMLElement;
+	onpinselect?: (id: string) => void;
+	/** The renderer's pixel ratio (default: the device's, at most 2; the render service uses 1). */
+	pixelRatio?: number;
 }
 
 export interface Viewer {
@@ -54,6 +68,27 @@ export interface Viewer {
 	resize(): void;
 	/** Draw one frame now. */
 	render(): void;
+	/** The camera as a pin stores it. */
+	view(): CameraView;
+	/** Move the camera to `view`, animated unless `instant` (reduced motion, snapshots). */
+	flyTo(view: CameraView, opts?: { instant?: boolean }): Promise<void>;
+	/**
+	 * The surface under a screen point (raycast against the loaded meshes), or null. With
+	 * `proxy` the ray is cast against the precise geometry loaded by {@link loadPickProxy}.
+	 */
+	pick(clientX: number, clientY: number, opts?: { proxy?: boolean }): PickResult | null;
+	/** The centre of the canvas, for keyboard picking. */
+	pickCentre(opts?: { proxy?: boolean }): PickResult | null;
+	/** The numbered badges on the model (drawn in screen space, dimmed when hidden behind it). */
+	setPins(pins: PinMarker[]): void;
+	/** Shaded, clay or wireframe; the lighting preset; the exposure. */
+	setLook(look: Partial<LookSetting>): void;
+	readonly look: LookSetting;
+	/**
+	 * Phones (D12): load the `glb_web` geometry only, without textures, for precise picking
+	 * while the lighter `glb_mobile` model is shown.
+	 */
+	loadPickProxy(src: string): Promise<void>;
 	/** Free the GPU and every listener. */
 	dispose(): void;
 }
@@ -97,6 +132,42 @@ function disposeObject(root: Object3D) {
 	});
 }
 
+const DEFAULT_LOOK: LookSetting = { mode: 'shaded', lighting: 'studio', exposure: 1 };
+const FLY_MS = 350;
+
+/** A pin badge: a numbered round button over the canvas, placed in screen space each frame. */
+function makeBadge(onselect?: (id: string) => void): HTMLButtonElement {
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.className = 'pin-badge';
+	Object.assign(b.style, {
+		position: 'absolute',
+		left: '0',
+		top: '0',
+		width: '28px',
+		height: '28px',
+		marginLeft: '-14px',
+		marginTop: '-14px',
+		borderRadius: '50%',
+		border: '2px solid #fff',
+		background: '#d6336c',
+		color: '#fff',
+		font: '600 12px/1 system-ui, sans-serif',
+		padding: '0',
+		cursor: 'pointer',
+		pointerEvents: 'auto',
+		display: 'none',
+		boxShadow: '0 1px 4px rgba(0,0,0,.6)'
+	});
+	b.addEventListener('click', (e) => {
+		e.stopPropagation();
+		if (b.dataset.pinId) onselect?.(b.dataset.pinId);
+	});
+	// A badge never starts an orbit or a pick under it.
+	b.addEventListener('pointerdown', (e) => e.stopPropagation());
+	return b;
+}
+
 /** Create the viewer on `canvas` and load the model. Rejects if WebGL2 is missing or loading fails. */
 export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOptions): Promise<Viewer> {
 	// WebGLRenderer (since r163) only creates WebGL2 contexts and throws when it cannot.
@@ -106,17 +177,17 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	} catch {
 		throw new Error('webgl2_unavailable');
 	}
-	renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+	renderer.setPixelRatio(opts.pixelRatio ?? Math.min(2, window.devicePixelRatio || 1));
 	renderer.toneMapping = NeutralToneMapping;
 	renderer.outputColorSpace = SRGBColorSpace;
 	renderer.setClearColor(0x262626, 1);
 
+	let look: LookSetting = { ...DEFAULT_LOOK, ...opts.look, exposure: clampExposure(opts.look?.exposure ?? 1) };
+	renderer.toneMappingExposure = look.exposure;
+
 	const scene = new Scene();
-	const pmrem = new PMREMGenerator(renderer);
-	const room = new RoomEnvironment();
-	const envMap = pmrem.fromScene(room, 0.04).texture;
+	let envMap: Texture = buildEnvironment(renderer, look.lighting as Lighting);
 	scene.environment = envMap;
-	room.dispose?.();
 
 	const camera = new PerspectiveCamera(40, 1, 0.01, 1000);
 	const controls = new OrbitControls(camera, canvas);
@@ -128,8 +199,16 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 
 	let disposed = false;
 	let model: Object3D | null = null;
+	let proxy: Object3D | null = null;
+	let pins: PinMarker[] = [];
+	const badges = new Map<string, HTMLButtonElement>();
+	const raycaster = new Raycaster();
+	let flight = 0;
+
 	const render = () => {
-		if (!disposed) renderer.render(scene, camera);
+		if (disposed) return;
+		renderer.render(scene, camera);
+		placeBadges();
 	};
 	const resize = () => {
 		const w = canvas.clientWidth || 1;
@@ -141,16 +220,108 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	};
 	controls.addEventListener('change', render);
 
+	// --- pins ---------------------------------------------------------------------------------
+	const toScreen = new Vector3();
+	const toCamera = new Vector3();
+	function placeBadges() {
+		if (!opts.overlay || !model) return;
+		const w = canvas.clientWidth || 1;
+		const h = canvas.clientHeight || 1;
+		for (const m of pins) {
+			const el = badges.get(m.id);
+			if (!el) continue;
+			const at = resolvePinPosition(m.pin, model as never);
+			const world = new Vector3(...at.point);
+			toScreen.copy(world).project(camera);
+			const visible = toScreen.z > -1 && toScreen.z < 1 && Math.abs(toScreen.x) <= 1.1 && Math.abs(toScreen.y) <= 1.1;
+			el.style.display = visible ? 'block' : 'none';
+			el.style.transform = `translate(${((toScreen.x + 1) / 2) * w}px, ${((1 - toScreen.y) / 2) * h}px)`;
+			// Dimmed when the model itself is between the camera and the point.
+			toCamera.copy(world).sub(camera.position);
+			const dist = toCamera.length();
+			raycaster.set(camera.position, toCamera.normalize());
+			const hit = raycaster.intersectObject(model, true)[0];
+			const hidden = !at.missing && !!hit && hit.distance < dist - Math.max(1e-3, dist * 0.01);
+			el.dataset.occluded = hidden ? 'true' : 'false';
+			el.style.opacity = hidden ? '0.35' : '1';
+			el.dataset.missing = at.missing ? 'true' : 'false';
+			el.style.outline = m.selected ? '3px solid #ffd43b' : 'none';
+			el.style.outlineOffset = '2px';
+		}
+	}
+	function setPins(next: PinMarker[]) {
+		pins = next;
+		if (!opts.overlay) return;
+		const keep = new Set(next.map((p) => p.id));
+		for (const [id, el] of badges) {
+			if (!keep.has(id)) {
+				el.remove();
+				badges.delete(id);
+			}
+		}
+		for (const m of next) {
+			let el = badges.get(m.id);
+			if (!el) {
+				el = makeBadge(opts.onpinselect);
+				opts.overlay.appendChild(el);
+				badges.set(m.id, el);
+			}
+			el.dataset.pinId = m.id;
+			el.textContent = m.number != null ? String(m.number) : '+';
+			const missing = model ? resolvePinPosition(m.pin, model as never).missing : false;
+			el.setAttribute('aria-label', missing ? `${m.label}. Model changed since this comment.` : m.label);
+			el.setAttribute('aria-pressed', m.selected ? 'true' : 'false');
+			el.dataset.selected = m.selected ? 'true' : 'false';
+			el.dataset.draft = m.number == null ? 'true' : 'false';
+		}
+		render();
+	}
+
+	// --- look ---------------------------------------------------------------------------------
+	const originals = new WeakMap<Mesh, Material | Material[]>();
+	const clay = new MeshStandardMaterial({ color: 0xb8b8b8, roughness: 0.9, metalness: 0 });
+	const wire = new MeshBasicMaterial({ color: 0xe8e8e8, wireframe: true });
+	function applyMode(mode: LookSetting['mode']) {
+		model?.traverse((o) => {
+			const mesh = o as Mesh;
+			if (!mesh.isMesh) return;
+			if (!originals.has(mesh)) originals.set(mesh, mesh.material);
+			mesh.material = mode === 'clay' ? clay : mode === 'wireframe' ? wire : (originals.get(mesh) as Material | Material[]);
+		});
+	}
+	function setLook(next: Partial<LookSetting>) {
+		const merged: LookSetting = { ...look, ...next, exposure: clampExposure(next.exposure ?? look.exposure) };
+		if (merged.lighting !== look.lighting) {
+			const old = envMap;
+			envMap = buildEnvironment(renderer, merged.lighting as Lighting);
+			scene.environment = envMap;
+			old.dispose();
+		}
+		if (merged.mode !== look.mode) applyMode(merged.mode);
+		renderer.toneMappingExposure = merged.exposure;
+		look = merged;
+		render();
+	}
+
 	const cleanup = () => {
 		disposed = true;
+		cancelAnimationFrame(flight);
 		controls.removeEventListener('change', render);
 		controls.dispose();
+		for (const el of badges.values()) el.remove();
+		badges.clear();
 		if (model) {
+			applyMode('shaded');
 			scene.remove(model);
 			disposeObject(model);
 		}
+		if (proxy) {
+			scene.remove(proxy);
+			disposeObject(proxy);
+		}
+		clay.dispose();
+		wire.dispose();
 		envMap.dispose();
-		pmrem.dispose();
 		ktx2.dispose();
 		renderer.dispose();
 		renderer.forceContextLoss();
@@ -165,6 +336,7 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 		throw e;
 	}
 	scene.add(model);
+	if (look.mode !== 'shaded') applyMode(look.mode);
 
 	// Frame the model: look at its centre from the front, a little above, at a distance that fits
 	// its bounding sphere in the vertical field of view.
@@ -183,11 +355,37 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	controls.saveState();
 	resize();
 
+	// --- picking ------------------------------------------------------------------------------
+	const ndc = new Vector2();
+	function pick(clientX: number, clientY: number, o?: { proxy?: boolean }): PickResult | null {
+		const root = o?.proxy ? proxy : model;
+		if (!root) return null;
+		const r = canvas.getBoundingClientRect();
+		if (!(r.width > 0 && r.height > 0)) return null;
+		ndc.set(((clientX - r.left) / r.width) * 2 - 1, -(((clientY - r.top) / r.height) * 2 - 1));
+		raycaster.setFromCamera(ndc, camera);
+		// The proxy is never drawn (`visible = false`), but a ray does not care.
+		const hit = raycaster.intersectObject(root, true).find((h) => (h.object as Mesh).isMesh);
+		if (!hit) return null;
+		const local = hit.object.worldToLocal(hit.point.clone());
+		const n = hit.face?.normal;
+		return {
+			meshPath: meshPath(hit.object as never, root as never),
+			faceIndex: hit.faceIndex ?? null,
+			localPoint: [local.x, local.y, local.z],
+			normal: n ? [n.x, n.y, n.z] : null
+		};
+	}
+
 	const offset = new Vector3();
 	const spherical = new Spherical();
 	const viewer: Viewer = {
 		loadedSrc,
+		get look() {
+			return look;
+		},
 		resetView() {
+			cancelAnimationFrame(flight);
 			controls.reset();
 			render();
 		},
@@ -209,6 +407,98 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 			controls.update();
 			render();
 		},
+		view(): CameraView {
+			return {
+				eye: [camera.position.x, camera.position.y, camera.position.z],
+				target: [controls.target.x, controls.target.y, controls.target.z],
+				fov: camera.fov
+			};
+		},
+		flyTo(to, o) {
+			cancelAnimationFrame(flight);
+			const from = viewer.view();
+			const set = (eye: Vec3, target: Vec3, fov: number) => {
+				camera.position.set(...eye);
+				controls.target.set(...target);
+				camera.fov = fov;
+				camera.updateProjectionMatrix();
+				controls.update();
+				render();
+			};
+			if (o?.instant) {
+				set(to.eye, to.target, to.fov);
+				return Promise.resolve();
+			}
+			return new Promise<void>((done) => {
+				const t0 = performance.now();
+				const lerp = (a: Vec3, b: Vec3, k: number): Vec3 => [
+					a[0] + (b[0] - a[0]) * k,
+					a[1] + (b[1] - a[1]) * k,
+					a[2] + (b[2] - a[2]) * k
+				];
+				const tick = (now: number) => {
+					const k = Math.min(1, (now - t0) / FLY_MS);
+					if (k >= 1) {
+						set(to.eye, to.target, to.fov);
+						done();
+						return;
+					}
+					const e = k * k * (3 - 2 * k);
+					set(lerp(from.eye, to.eye, e), lerp(from.target, to.target, e), from.fov + (to.fov - from.fov) * e);
+					flight = requestAnimationFrame(tick);
+				};
+				flight = requestAnimationFrame(tick);
+			});
+		},
+		pick,
+		pickCentre(o) {
+			const r = canvas.getBoundingClientRect();
+			return pick(r.left + r.width / 2, r.top + r.height / 2, o);
+		},
+		setPins,
+		setLook,
+		async loadPickProxy(src) {
+			if (proxy) return;
+			// Geometry only: the textures of every material are dropped before they are fetched.
+			const geometryOnly = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+			geometryOnly.register(
+				(parser) =>
+					({
+						name: 'XP_skip_textures',
+						beforeRoot() {
+							const json = parser.json as {
+								textures?: unknown;
+								images?: unknown;
+								samplers?: unknown;
+								materials?: unknown[];
+							};
+							const strip = (o: unknown) => {
+								if (!o || typeof o !== 'object') return;
+								for (const [k, v] of Object.entries(o)) {
+									if (k.endsWith('Texture')) delete (o as Record<string, unknown>)[k];
+									else strip(v);
+								}
+							};
+							json.materials?.forEach(strip);
+							delete json.textures;
+							delete json.images;
+							delete json.samplers;
+							return null;
+						}
+					}) as never
+			);
+			const gltf = await geometryOnly.loadAsync(src);
+			if (disposed) {
+				disposeObject(gltf.scene);
+				return;
+			}
+			const holder = new Group();
+			holder.add(gltf.scene);
+			holder.visible = false;
+			scene.add(holder);
+			holder.updateMatrixWorld(true);
+			proxy = holder;
+		},
 		resize,
 		render,
 		dispose: cleanup
@@ -216,3 +506,5 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	opts.onReady?.();
 	return viewer;
 }
+
+export { findNode };

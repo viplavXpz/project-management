@@ -125,6 +125,14 @@ async fn studio_look_is_in_both_manifests(pool: sqlx::PgPool) {
     assert_eq!(code, StatusCode::OK);
     assert_eq!(studio["model_view"], want);
     assert_eq!(client["model_view"], want);
+    // The `glb_web` source names its rendition (a pin is placed on it); other sources do not.
+    let sources = client["sources"].as_array().unwrap();
+    let web = sources.iter().find(|s| s["rendition"] == "glb_web").unwrap();
+    assert_eq!(web["rendition_id"], json!(m.glb_web));
+    assert!(sources
+        .iter()
+        .filter(|s| s["rendition"] != "glb_web")
+        .all(|s| s.get("rendition_id").is_none()));
     // Other media kinds carry no look.
     let (_, video) = m
         .w

@@ -3,12 +3,21 @@
 	ships it in its initial JavaScript. Needs WebGL2; without it (or if the model fails to load)
 	it shows the poster, or a neutral 3D card. Orbit with drag, zoom with the wheel or pinch;
 	keys: arrows orbit, + − zoom, R resets the view.
+
+	Plan 4 Slice C: pins and the studio look. In Pin mode a click (or Enter, at the centre of
+	the picture) picks the surface point and calls `onpin(pin)` with the point, the mesh, the
+	camera and the look it was placed under; on a phone the precise `glb_web` geometry is
+	loaded first (D12). `pins` are drawn as numbered badges; `selected` flies the camera to that
+	pin's view (instantly under reduced motion). The studio gets an extra toolbar (clay,
+	wireframe, lighting, exposure and a save button for what clients see); clients never do.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { modelSources } from './player';
 	import type { MediaSource } from './types';
 	import type { Viewer } from './model/core';
+	import { LIGHTINGS, LIGHTING_LABEL, clampExposure, MAX_EXPOSURE, MIN_EXPOSURE } from './model/looks';
+	import { makePin, precisePick, validatePin, type LookSetting, type PinData, type PinMarker } from '../review/pins';
 
 	let {
 		sources,
@@ -16,7 +25,15 @@
 		refresh,
 		fullscreen = false,
 		ontogglefullscreen,
-		label = '3D model'
+		label = '3D model',
+		pins = [],
+		pinMode = false,
+		onpin,
+		onselectpin,
+		selected = null,
+		look = null,
+		studioTools = false,
+		onsavelook
 	}: {
 		sources: MediaSource[];
 		poster?: string | null;
@@ -24,6 +41,19 @@
 		fullscreen?: boolean;
 		ontogglefullscreen?: () => void;
 		label?: string;
+		pins?: PinMarker[];
+		/** The next click (or Enter) places a pin. */
+		pinMode?: boolean;
+		onpin?: (pin: PinData) => void;
+		onselectpin?: (id: string) => void;
+		/** The id of the pin to fly to. */
+		selected?: string | null;
+		/** The look the studio chose for clients (the manifest model_view). */
+		look?: { lighting: string; exposure: number } | null;
+		/** Studio only: clay, wireframe, lighting, exposure and saving the client view. */
+		studioTools?: boolean;
+		/** Save the lighting and exposure as what clients see. */
+		onsavelook?: (look: { lighting: LookSetting['lighting']; exposure: number }) => Promise<unknown> | unknown;
 	} = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
@@ -37,6 +67,21 @@
 	/** Whether the fallback offers to try again (after a lost context). */
 	let canRetry = $state(false);
 	let restart: (() => void) | null = null;
+	let overlay: HTMLDivElement | undefined = $state();
+	let urls: { src: string; mobileSrc: string | null } | null = null;
+	/** The `glb_web` rendition id pins are stored against (the manifest names it). */
+	const webRendition = $derived(sources.find((x) => x.rendition === 'glb_web')?.rendition_id ?? null);
+	let mode = $state<LookSetting['mode']>('shaded');
+	let lighting = $state<LookSetting['lighting']>('studio');
+	let exposure = $state(1);
+	let savingLook = $state(false);
+	// The studio controls start from what clients see.
+	$effect(() => {
+		if (!look) return;
+		lighting = (LIGHTINGS as readonly string[]).includes(look.lighting) ? (look.lighting as LookSetting['lighting']) : 'studio';
+		exposure = clampExposure(look.exposure);
+	});
+	const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 	const STEP = Math.PI / 24;
 
@@ -86,7 +131,7 @@
 		const start = async () => {
 			unwatch?.();
 			unwatch = canvas ? watchContext(canvas) : undefined;
-			const urls = modelSources(sources);
+			urls = modelSources(sources);
 			if (!urls) {
 				fallback('This model has no web preview yet.');
 				return;
@@ -98,13 +143,24 @@
 				return;
 			}
 			try {
-				const v = await core.createViewer(canvas!, { src: urls.src, mobileSrc: urls.mobileSrc });
+				const v = await core.createViewer(canvas!, {
+					src: urls.src,
+					mobileSrc: urls.mobileSrc,
+					overlay,
+					onpinselect: (id) => onselectpin?.(id),
+					look: {
+						mode,
+						lighting: studioTools ? lighting : ((look?.lighting as LookSetting['lighting']) ?? 'studio'),
+						exposure: studioTools ? exposure : (look?.exposure ?? 1)
+					}
+				});
 				if (cancelled) {
 					v.dispose();
 					return;
 				}
 				viewer = v;
 				phase = 'ready';
+				viewer.setPins(pins);
 				status = 'The 3D model is ready. Drag or use the arrow keys to orbit.';
 				observer = new ResizeObserver(() => viewer?.resize());
 				observer.observe(canvas!);
@@ -137,6 +193,82 @@
 		};
 	});
 
+	// The badges follow the comments.
+	$effect(() => {
+		const list = pins.map((p) => ({ ...p, selected: p.id === selected }));
+		if (phase === 'ready') viewer?.setPins(list);
+	});
+
+	// A selected pin flies the camera to the view it was placed from.
+	let flownTo: string | null = null;
+	$effect(() => {
+		const id = selected;
+		if (phase !== 'ready' || !viewer) return;
+		if (id === flownTo) return;
+		flownTo = id;
+		const m = pins.find((p) => p.id === id);
+		if (!m) return;
+		void viewer.flyTo({ eye: m.pin.eye, target: m.pin.target, fov: m.pin.fov }, { instant: reduceMotion() });
+		status = `Showing ${m.label}.`;
+	});
+
+	// The look follows the controls (studio) or the saved look arriving (everyone).
+	$effect(() => {
+		if (phase !== 'ready') return;
+		if (studioTools) viewer?.setLook({ mode, lighting, exposure });
+		else if (look) viewer?.setLook({ lighting: look.lighting as LookSetting['lighting'], exposure: look.exposure });
+	});
+
+	async function place(clientX: number, clientY: number, centre = false) {
+		if (!viewer || !pinMode) return;
+		const v = viewer;
+		if (!webRendition) {
+			status = 'This model cannot be pinned yet.';
+			return;
+		}
+		const phone = !!urls?.mobileSrc && v.loadedSrc === urls.mobileSrc;
+		if (phone) status = 'Getting the precise surface…';
+		const at = (proxy: boolean) => (centre ? v.pickCentre({ proxy }) : v.pick(clientX, clientY, { proxy }));
+		const { pick, approximate } = await precisePick({
+			phone,
+			loadProxy: () => v.loadPickProxy(urls!.src),
+			pickProxy: () => at(true),
+			pickDisplayed: () => at(false)
+		});
+		if (!pick) {
+			status = 'Nothing to pin there. Click on the model.';
+			return;
+		}
+		const pin = makePin(pick, v.view(), webRendition, v.look, approximate);
+		if (validatePin(pin) !== 'ok') {
+			status = 'That point cannot be pinned.';
+			return;
+		}
+		status = approximate ? 'Pin placed (approximate on this device).' : 'Pin placed.';
+		onpin?.(pin);
+	}
+
+	let down: { x: number; y: number } | null = null;
+	function onpointerdown(e: PointerEvent) {
+		down = pinMode ? { x: e.clientX, y: e.clientY } : null;
+	}
+	function onpointerup(e: PointerEvent) {
+		const d = down;
+		down = null;
+		// A click, not an orbit: the pointer barely moved.
+		if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) void place(e.clientX, e.clientY);
+	}
+
+	async function saveLook() {
+		if (!onsavelook || savingLook) return;
+		savingLook = true;
+		try {
+			await onsavelook({ lighting, exposure });
+		} finally {
+			savingLook = false;
+		}
+	}
+
 	function fallback(text: string) {
 		phase = 'fallback';
 		reason = text;
@@ -147,6 +279,10 @@
 		if (!viewer) return;
 		let handled = true;
 		switch (e.key) {
+			case 'Enter':
+				if (pinMode) void place(0, 0, true);
+				else handled = false;
+				break;
 			case 'ArrowLeft':
 				viewer.orbit(STEP, 0);
 				break;
@@ -192,12 +328,16 @@
 				class="surface"
 				tabindex="0"
 				role="application"
-				aria-label={`${label}. Arrow keys orbit, plus and minus zoom, R resets the view.`}
+				aria-label={`${label}. Arrow keys orbit, plus and minus zoom, R resets the view.${pinMode ? ' Pin mode: press Enter to pin the centre of the picture.' : ''}`}
+				class:pinning={pinMode}
 				{onkeydown}
+				{onpointerdown}
+				{onpointerup}
 			>
 				{#key generation}
 					<canvas bind:this={canvas} aria-hidden="true"></canvas>
 				{/key}
+				<div class="pins" bind:this={overlay} data-testid="pin-layer"></div>
 			</div>
 			{#if phase === 'loading'}
 				<p class="note" aria-hidden="true">Loading the 3D model…</p>
@@ -228,6 +368,52 @@
 			</button>
 			<button type="button" class="btn secondary small" disabled={phase !== 'ready'} onclick={reset}>Reset view</button>
 		</div>
+		{#if studioTools}
+			<div class="group tools" role="group" aria-label="Studio look" data-testid="studio-tools">
+				<button
+					type="button"
+					class="btn secondary small"
+					aria-pressed={mode === 'clay'}
+					disabled={phase !== 'ready'}
+					onclick={() => (mode = mode === 'clay' ? 'shaded' : 'clay')}>Clay</button
+				>
+				<button
+					type="button"
+					class="btn secondary small"
+					aria-pressed={mode === 'wireframe'}
+					disabled={phase !== 'ready'}
+					onclick={() => (mode = mode === 'wireframe' ? 'shaded' : 'wireframe')}>Wireframe</button
+				>
+				<label class="inline">
+					<span class="sr-only">Lighting</span>
+					<select class="field" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
+						{#each LIGHTINGS as l (l)}<option value={l}>{LIGHTING_LABEL[l]}</option>{/each}
+					</select>
+				</label>
+				<label class="inline">
+					<span>Exposure</span>
+					<input
+						type="range"
+						min={MIN_EXPOSURE}
+						max={MAX_EXPOSURE}
+						step="0.05"
+						bind:value={exposure}
+						disabled={phase !== 'ready'}
+						data-testid="exposure-slider"
+					/>
+				</label>
+				{#if onsavelook}
+					<button
+						type="button"
+						class="btn small"
+						aria-disabled={savingLook ? 'true' : undefined}
+						disabled={phase !== 'ready'}
+						onclick={saveLook}
+						data-testid="save-look">Save as the client's view</button
+					>
+				{/if}
+			</div>
+		{/if}
 		{#if ontogglefullscreen}
 			<button
 				type="button"
@@ -259,8 +445,27 @@
 		background: #262626;
 	}
 	.surface {
+		position: relative;
 		width: 100%;
 		height: 100%;
+	}
+	.surface.pinning canvas {
+		cursor: crosshair;
+	}
+	.pins {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+		pointer-events: none;
+	}
+	.tools {
+		flex-wrap: wrap;
+	}
+	.inline {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		color: var(--text-2);
 	}
 	canvas {
 		display: block;

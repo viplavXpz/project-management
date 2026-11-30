@@ -591,6 +591,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/comments/{cid}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/conflicts": {
         parameters: {
             query?: never;
@@ -744,6 +760,22 @@ export interface paths {
         };
         get: operations["manifest"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}/model-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_look"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2417,6 +2449,7 @@ export interface components {
             /** Format: int32 */
             height?: number | null;
             media_kind: components["schemas"]["MediaKind"];
+            model_view?: null | components["schemas"]["ModelViewBody"];
             poster?: null | components["schemas"]["MediaPoster"];
             sources: components["schemas"]["MediaSource"][];
             sprite?: null | components["schemas"]["MediaSprite"];
@@ -2443,6 +2476,7 @@ export interface components {
             /** Format: int32 */
             height?: number | null;
             media_kind: components["schemas"]["MediaKind"];
+            model_view?: null | components["schemas"]["ModelViewBody"];
             original_name: string;
             poster?: null | components["schemas"]["MediaPoster"];
             /** @description Scalar facts from processing (codec, colour, statistics); `null` before processing. */
@@ -2480,6 +2514,11 @@ export interface components {
             height?: number | null;
             /** @description `video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`. */
             rendition: string;
+            /**
+             * Format: uuid
+             * @description The rendition's id, for `glb_web` only: a 3D pin names the geometry it was placed on.
+             */
+            rendition_id?: string | null;
             url: string;
             /** Format: int32 */
             width?: number | null;
@@ -2550,6 +2589,16 @@ export interface components {
             status: components["schemas"]["WorkStatus"];
             /** @description Present only for callers who may see internal work. */
             tasks?: components["schemas"]["TaskView"][] | null;
+        };
+        /** @description The look of a model as the manifest carries it. */
+        ModelViewBody: {
+            /**
+             * Format: double
+             * @description 0.25 to 4.
+             */
+            exposure: number;
+            /** @description `studio` | `softbox` | `daylight`. */
+            lighting: components["schemas"]["Lighting"];
         };
         NewCommentBody: {
             anchor: components["schemas"]["AnchorBody"];
@@ -3031,6 +3080,10 @@ export interface components {
             name: string;
             /** Format: int32 */
             position: number;
+        };
+        SnapshotUrl: {
+            expires_at: string;
+            url: string;
         };
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
@@ -4766,6 +4819,44 @@ export interface operations {
             };
         };
     };
+    snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotUrl"];
+                };
+            };
+            /** @description Not found, not yet rendered, or not the studio */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     create: {
         parameters: {
             query?: never;
@@ -5201,6 +5292,45 @@ export interface operations {
             };
             /** @description storage_unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_look: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelViewBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bad_exposure | not_a_model | project_archived */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

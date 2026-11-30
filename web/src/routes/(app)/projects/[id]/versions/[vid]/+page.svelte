@@ -25,6 +25,8 @@
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import { markSummary } from '$lib/review/vocabulary';
 	import type { AnchorBody, Comment } from '$lib/review/types';
+	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
+	import { sendJson } from '$lib/api/client';
 	import type { ContentBox } from '$lib/review/anchors';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -195,7 +197,9 @@
 	let composeError = $state('');
 	let pendingSeek = $state<number | null>(null);
 
+
 	const kind = $derived(shown?.file.media_kind ?? null);
+	const authorLabel = (c: Comment) => ('author' in c ? c.author.name : c.author_name);
 	const markable = $derived(kind === 'video' || kind === 'image');
 	const writeAs = $derived<'draft' | 'studio' | 'log'>(data.side === 'client' ? 'draft' : logMode ? 'log' : 'studio');
 	const gate = $derived(writeAs === 'log' ? store.log : store.composer);
@@ -212,6 +216,45 @@
 	);
 	const panelItems = $derived(items.map((i) => ({ id: i.id, name: i.slot_name, fps: i.file.fps ?? null })));
 	const frameWhere = $derived(kind === 'video' ? `, frame ${frame + 1}` : '');
+
+	// 3D pins (Slice C): the pin button, the badges, the studio look tools.
+	let pinMode = $state(false);
+	let pinButton: HTMLButtonElement | undefined = $state();
+	const pinnable = $derived(
+		kind === 'model' && !!manifest?.sources.some((s) => s.rendition === 'glb_web' && s.rendition_id)
+	);
+	const pinMarkers = $derived<PinMarker[]>(
+		kind === 'model'
+			? shownComments
+					.filter((c) => c.anchor.kind === 'pin' && c.anchor.pin)
+					.map((c) => ({
+						id: c.id,
+						number: c.number ?? null,
+						pin: c.anchor.pin as unknown as PinData,
+						label: `${c.number != null ? `Comment #${c.number}` : 'Draft pin'} by ${authorLabel(c)}`
+					}))
+			: []
+	);
+	const selectedPin = $derived(
+		store.selected && pinMarkers.some((m) => m.id === store.selected) ? store.selected : null
+	);
+	const studioTools = $derived(data.side === 'studio' && data.can.includes('version.upload'));
+
+	function onpin(pin: PinData) {
+		pinMode = false;
+		startCompose({ kind: 'pin', pin } as unknown as AnchorBody, pinButton ?? { x: 24, y: 120 });
+	}
+
+	async function saveLook(look: { lighting: LookSetting['lighting']; exposure: number }) {
+		const file = shown?.file.id;
+		if (!file) return;
+		const url = `/api/projects/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}/model-view`;
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', url, look), {
+			done: 'Clients now see the model with this lighting.',
+			invalidate: false
+		});
+		if (result.status === 'ok') await handle?.refresh();
+	}
 
 	function startCompose(anchor: AnchorBody, at: { x: number; y: number } | HTMLElement) {
 		composeError = '';
@@ -294,6 +337,7 @@
 		untrack(() => {
 			if (composing) cancel();
 			markMode = 'off';
+			pinMode = false;
 		});
 	});
 
@@ -340,8 +384,15 @@
 					{#if problem}
 						<p class="card error-text" role="alert">{problem}</p>
 					{:else if manifest && manifest.file_id === current}
-						<!-- slice C: stage -->
+						<!-- slice C: stage: pins, pin mode and the studio look reach the 3D viewer -->
 						<MediaStage
+							pins={pinMarkers}
+							pinMode={pinMode && !composing}
+							{onpin}
+							onselectpin={(id) => store.select(id)}
+							{selectedPin}
+							{studioTools}
+							onsavelook={saveLook}
 							bind:this={stageRef}
 							{manifest}
 							refresh={() => handle?.refresh() ?? Promise.resolve()}
@@ -386,6 +437,18 @@
 								{markMode === 'off' ? 'Mark on the picture' : 'Stop marking'}
 							</button>
 						{/if}
+						{#if pinnable}
+							<button
+								type="button"
+								class="btn"
+								bind:this={pinButton}
+								aria-pressed={pinMode}
+								data-testid="pin-mode"
+								onclick={() => (pinMode = !pinMode)}
+							>
+								{pinMode ? 'Stop pinning' : 'Pin on the model'}
+							</button>
+						{/if}
 						<button type="button" class="btn secondary" data-testid="comment-whole" onclick={commentWhole}>
 							{kind === 'video' ? 'Comment on this frame' : 'Comment on this item'}
 						</button>
@@ -393,6 +456,11 @@
 							<span class="muted small" data-testid="exact-readout">{exact ? 'Exact frame' : 'Frame from the player'}</span>
 						{/if}
 					</div>
+					{#if pinMode}
+						<p class="muted small" role="status" data-testid="pin-hint">
+							Click the spot on the model to pin your comment there. With the keyboard, focus the model and press Enter to pin the centre of the picture.
+						</p>
+					{/if}
 					{#if markMode !== 'off'}
 						<p class="muted small" role="status">
 							Click the picture to place a point, or drag for a rectangle. With the keyboard, focus the picture and press Enter.

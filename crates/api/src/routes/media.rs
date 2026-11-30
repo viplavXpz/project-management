@@ -189,6 +189,9 @@ pub use super::versions::FpsView;
 pub struct MediaSource {
     /// `video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`.
     pub rendition: String,
+    /// The rendition's id, for `glb_web` only: a 3D pin names the geometry it was placed on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rendition_id: Option<Uuid>,
     pub url: String,
     pub content_type: String,
     pub width: Option<i32>,
@@ -391,6 +394,7 @@ async fn sign_media(
     for r in renditions.iter().filter(|r| is_source(r.kind)) {
         sources.push(MediaSource {
             rendition: r.kind.key().to_string(),
+            rendition_id: (r.kind == Rendition::GlbWeb).then(|| r.id.as_uuid()),
             url: sign(&r.object_key, &r.content_type).await?,
             content_type: r.content_type.clone(),
             width: r.width,
