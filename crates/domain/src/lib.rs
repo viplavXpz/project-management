@@ -4,8 +4,12 @@ pub mod clock;
 pub mod identifier;
 pub mod ids;
 pub mod media;
+pub mod on_behalf;
 pub mod planning;
 pub mod principal;
 pub mod text;
 
-pub use ids::{FileId, JobId, RenditionId, SlotId, UploadId, VersionId, VersionItemId};
+pub use ids::{
+    FileId, HistoryEntryId, JobId, OnBehalfId, RenditionId, SlotId, UploadId, VersionId,
+    VersionItemId,
+};
