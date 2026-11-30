@@ -7,8 +7,10 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import History from './History.svelte';
+	import { dayText, viaPhrase } from './history';
 	import ProjectPeople from './ProjectPeople.svelte';
-	import type { ClientMilestone, ClientPlan, ClientProject, DateChange, PeopleClient } from './types';
+	import type { ClientMilestone, ClientPlan, ClientProject, DateChange, HistoryEntryClient, PeopleClient } from './types';
 
 	let {
 		id,
@@ -17,6 +19,7 @@
 		plan,
 		dateChanges,
 		projectPeople,
+		history,
 		can
 	}: {
 		id: string;
@@ -25,6 +28,8 @@
 		plan: ClientPlan;
 		dateChanges: DateChange[];
 		projectPeople: PeopleClient | null;
+		/** What was decided on this project, newest first (`GET …/history`). */
+		history: HistoryEntryClient[];
 		can: string[];
 	} = $props();
 
@@ -38,13 +43,14 @@
 
 	const awaitingPlan = $derived(plan.plan_status === 'sent' && !!plan.snapshot);
 	const pending = $derived(dateChanges.filter((c) => c.status === 'pending'));
-	const decided = $derived(dateChanges.filter((c) => c.status !== 'pending'));
 	const needsYou = $derived(awaitingPlan || pending.length > 0);
 	// Whether anything waiting is something this person can do themself.
 	const canActOnSomething = $derived((awaitingPlan && can.includes('plan.confirm')) || (pending.length > 0 && can.includes('date_change.decide')));
 	let working = $state('');
 	const canConfirm = $derived(can.includes('plan.confirm'));
 	const canDecide = $derived(can.includes('date_change.decide'));
+	// A plan the studio confirmed for the client: how and when they agreed, and the note (verbatim).
+	const recorded = $derived(plan.plan_status === 'confirmed' ? (plan.snapshot?.on_behalf ?? null) : null);
 	const planDates = $derived((plan.snapshot?.milestones ?? []).filter((m) => m.kind !== 'internal'));
 	// "Now": the first milestone that is not finished.
 	const currentId = $derived(milestones.find((m) => m.status !== 'done')?.id);
@@ -153,11 +159,6 @@
 		return 'The studio asks to move a date';
 	}
 
-	function outcome(c: DateChange): string {
-		if (c.kind === 'remove') return c.status === 'approved' ? 'Removal approved' : 'Kept in the plan';
-		if (c.kind === 'make_internal') return c.status === 'approved' ? 'Made internal' : 'Kept as agreed';
-		return c.status === 'approved' ? 'New date agreed' : 'Kept the original date';
-	}
 </script>
 
 <p><a class="back" href="/">← All projects</a></p>
@@ -204,7 +205,7 @@
 			{#if canConfirm}
 				<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={confirmPlan}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
 			{:else}
-				<p class="muted">A client lead on this project needs to confirm the plan.</p>
+				<p class="muted">A client lead confirms the plan here, or tells the studio, who records it for you.</p>
 			{/if}
 		</div>
 	{/if}
@@ -247,7 +248,7 @@
 					<button type="button" class="btn big secondary" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, false)}>Decline</button>
 				</div>
 			{:else}
-				<p class="muted">A client lead on this project decides this.</p>
+				<p class="muted">A client lead decides this here, or tells the studio, who records it for you.</p>
 			{/if}
 		</div>
 	{/each}
@@ -260,6 +261,12 @@
 
 <section aria-label="Progress">
 	<h2>Where things stand</h2>
+	{#if recorded}
+		<div class="studio-note recorded" data-testid="plan-confirmed">
+			<p>Confirmed by the studio on your behalf · agreed {viaPhrase(recorded.via)}, {dayText(recorded.agreed_on)}</p>
+			<p class="muted note">“{recorded.note}”</p>
+		</div>
+	{/if}
 	{#if milestones.length === 0}
 		<p class="muted">The studio is still planning this project.</p>
 	{:else}
@@ -284,24 +291,10 @@
 	<ProjectPeople projectId={id} people={projectPeople} studio={false} />
 {/if}
 
-{#if decided.length > 0}
-	<section aria-label="Date changes">
-		<h2>Date changes</h2>
-		<ul class="plain">
-			{#each decided as c (c.id)}
-				<li>
-					<strong>{c.milestone_name}</strong>:
-					{c.kind === 'move'
-						? `${formatDay(c.from_date)} → ${formatDay(c.to_date)}`
-						: c.kind === 'remove'
-							? `remove (agreed for ${formatDay(c.from_date)})`
-							: `make internal (agreed for ${formatDay(c.from_date)})`}
-					<span class="muted">· {outcome(c)}{c.decided_at ? ` on ${formatInstant(c.decided_at)}` : ''}</span>
-				</li>
-			{/each}
-		</ul>
-	</section>
-{/if}
+<section aria-labelledby="history-title">
+	<h2 id="history-title">History</h2>
+	<History entries={history} audience="client" />
+</section>
 
 <style>
 	.media-links {
@@ -421,11 +414,16 @@
 		color: var(--client);
 		font-size: 0.9rem;
 	}
-	.plain {
-		list-style: none;
-		padding: 0;
-		margin: 0;
+	.recorded {
 		display: grid;
-		gap: var(--space-2);
+		gap: var(--space-1);
+		margin-bottom: var(--space-4);
+	}
+	.recorded p {
+		margin: 0;
+	}
+	.note {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 </style>

@@ -38,6 +38,7 @@
 			id={data.id}
 			projectPeople={data.projectPeople}
 			project={data.project}
+			history={data.history}
 			milestones={data.milestones}
 			plan={data.plan}
 			dateChanges={data.dateChanges}

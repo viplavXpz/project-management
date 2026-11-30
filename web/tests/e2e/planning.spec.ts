@@ -351,7 +351,8 @@ test('a client declines a date change and the old date stands', async ({ page, p
 	await expect(action).toContainText('Nothing is waiting for you');
 	const progress = page.getByRole('region', { name: 'Progress' });
 	await expect(progress).toContainText('Thu, 14 Mar 2030');
-	await expect(page.getByRole('region', { name: 'Date changes' })).toContainText('Kept the original date');
+	// Decisions are in the client's History (Plan 3B): the 'Date changes' list is gone.
+	await expect(page.getByRole('region', { name: 'History' })).toContainText('New date for Layout review declined: 14 Mar → 18 Mar · by Riya');
 });
 
 test('a client never sees artist names, tasks or the dates of internal work', async ({ page, playwright }) => {
