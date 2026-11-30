@@ -398,6 +398,24 @@ test('an_uploaded_file_is_added_from_the_version (P-3)', async ({ page }) => {
 	await expect(r.getByTestId('version-item')).toContainText('Hero 16:9');
 });
 
+test('replace_file_opens_its_uploader_and_closes', async ({ page }) => {
+	// The uploader's bound `busy` once started as undefined, which Svelte refuses: opening
+	// Replace (or choosing an item) crashed the page to "Something went wrong".
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await signInAs(page, seed.lead_email);
+	const v = await newVersion(page.request);
+	await fixtureItem(page.request, v.id, 'image', 'Still 07');
+	await open(page, versionsPage());
+	const item = row(page, v.number).getByTestId('version-item');
+	await item.getByRole('button', { name: 'Replace file of Still 07' }).click();
+	await expect(item.getByTestId('upload-input')).toBeAttached();
+	await item.getByRole('button', { name: 'Close of Still 07' }).click();
+	await expect(item.getByTestId('upload-input')).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Something went wrong' })).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
 test('creator_deletes_own_unshared_version_and_nothing_on_archived (P-7, F-5)', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	const mine = await newVersion(page.request);

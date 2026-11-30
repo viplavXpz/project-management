@@ -193,6 +193,20 @@ test('admin_replays_a_dead_job', async ({ page }) => {
 	await expect(page.getByTestId('jobs-empty')).toBeVisible();
 });
 
+test('replace_master_opens_its_uploader', async ({ page }) => {
+	// Opening Replace once crashed the page (the uploader's `busy` was bound to undefined).
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await finalWithMaster(page);
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	const item = page.getByTestId('final-version').first().getByTestId('final-item');
+	await item.getByTestId('replace-master').click();
+	await expect(item.getByTestId('upload-input')).toBeAttached();
+	await expect(page.getByRole('heading', { name: 'Something went wrong' })).toHaveCount(0);
+	expect(errors).toEqual([]);
+});
+
 test('unreleased_master_is_renamed_removed_and_final_deleted (P-1, P-2)', async ({ page }) => {
 	await finalWithMaster(page);
 	await page.reload();
