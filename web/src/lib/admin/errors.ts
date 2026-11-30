@@ -105,6 +105,9 @@ const MESSAGES: Record<string, string> = {
 	last_confirmer:
 		'This is the last person who can confirm the plan or decide the date change waiting for the client. Invite or promote someone else first.',
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
+	preview_target_stronger: "You can only preview someone whose access is no greater than yours.",
+	has_versions:
+		'This milestone already has versions, so it is kept for the record and cannot be removed.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
 	invalid_request: "Some of what you entered isn't valid. Please check it and try again.",
 

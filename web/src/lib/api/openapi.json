@@ -227,6 +227,90 @@
         ]
       }
     },
+    "/api/admin/jobs": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "path",
+            "description": "Comma-separated statuses (`queued, running, succeeded, failed, dead, cancelled`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/jobs/{id}/replay": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "replay",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "job_not_replayable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/preview/exit": {
       "post": {
         "tags": [
@@ -866,10 +950,28 @@
         "tags": [
           "ops"
         ],
+        "summary": "Liveness: the API and its database. Deliberately storage-independent, so a storage outage\ndoes not get the container restarted.",
         "operationId": "health",
         "responses": {
           "200": {
             "description": "The API and its database are up"
+          }
+        }
+      }
+    },
+    "/api/health/ready": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Readiness: the database and the object store, each probed with a 2 s limit. A failure\nsays only which dependency is down; the cause goes to the log.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "description": "The database and the object store answer"
+          },
+          "503": {
+            "description": "The database or the object store is unavailable"
           }
         }
       }
@@ -893,6 +995,49 @@
           },
           "401": {
             "description": "signed_out"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/uploads": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "mine",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's sessions",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UploadSummary"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
           }
         },
         "security": [
@@ -1174,6 +1319,146 @@
         ]
       }
     },
+    "/api/projects/{id}/brief": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BriefDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/brief/{fid}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "Brief file id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "set_note",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "Brief file id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefNoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/date-changes": {
       "get": {
         "tags": [
@@ -1365,6 +1650,222 @@
         ]
       }
     },
+    "/api/projects/{id}/delivery": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "delivery",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/files/{fid}/download": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "final_not_released | file_not_uploaded"
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/files/{fid}/media": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "manifest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Studio or client shape by side",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaManifestDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/files/{fid}/reprocess": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "reprocess",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reprocess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReprocessQueued"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/invitations": {
       "post": {
         "tags": [
@@ -1415,6 +1916,52 @@
           },
           "429": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/media-settings": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "media_settings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "project_archived"
           }
         },
         "security": [
@@ -1722,6 +2269,192 @@
         },
         "responses": {
           "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/milestones/{mid}/slots": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SlotView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedSlot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/milestones/{mid}/slots/{sid}": {
+      "patch": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "rename",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "sid",
+            "in": "path",
+            "description": "Slot id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
             "description": ""
           },
           "404": {
@@ -2534,6 +3267,640 @@
         ]
       }
     },
+    "/api/projects/{id}/uploads": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "begin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "Only this milestone's versions",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionListDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "create",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionStudio"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "get_one",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionDoc"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "version_shared | project_archived"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "update",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionStudio"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/items": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "set_items",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetItems"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionStudio"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/release": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "release",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Final version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/share": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "share",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shared"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/unshare": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "unshare",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/watermark": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "version_watermark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionWatermarkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/watermark": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "project_watermark",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectWatermarkBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/templates": {
       "get": {
         "tags": [
@@ -2631,6 +3998,204 @@
           },
           "404": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/uploads/{uid}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "status",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "Upload id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "abort",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "Upload id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "upload_completing"
+          },
+          "422": {
+            "description": "upload_not_active"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/uploads/{uid}/complete": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "complete",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "Upload id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadCompleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired"
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/uploads/{uid}/parts": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "sign_parts",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "Upload id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          },
+          "503": {
+            "description": "storage_unavailable"
           }
         },
         "security": [
@@ -2755,6 +4320,235 @@
             "items": {
               "type": "string",
               "format": "uuid"
+            }
+          }
+        }
+      },
+      "BeginUpload": {
+        "type": "object",
+        "required": [
+          "purpose",
+          "filename",
+          "size"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Briefs only, up to 300 characters."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/FilePurpose"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, at most 10 GiB.",
+            "minimum": 0
+          },
+          "slot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An existing slot of that version's milestone..."
+          },
+          "slot_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "...or a slot name, found ignoring case or created."
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The version the file is meant for (review or final): checked to be editable now."
+          }
+        }
+      },
+      "BriefClient": {
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefFileClient"
+            }
+          }
+        }
+      },
+      "BriefDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/BriefStudio"
+          },
+          {
+            "$ref": "#/components/schemas/BriefClient"
+          }
+        ],
+        "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
+      },
+      "BriefFileClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "media_kind",
+          "size_bytes",
+          "uploaded_by_name",
+          "uploaded_at",
+          "mine",
+          "can_delete",
+          "ready"
+        ],
+        "properties": {
+          "can_delete": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Processing finished (a thumbnail may exist for images)."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "uploaded_at": {
+            "type": "string"
+          },
+          "uploaded_by_name": {
+            "type": "string"
+          }
+        }
+      },
+      "BriefFileStudio": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "media_kind",
+          "content_type",
+          "size_bytes",
+          "status",
+          "flags",
+          "uploaded_by_name",
+          "from_client",
+          "uploaded_at",
+          "mine",
+          "can_delete"
+        ],
+        "properties": {
+          "can_delete": {
+            "type": "boolean"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from_client": {
+            "type": "boolean",
+            "description": "The uploader is on the client side."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploaded | processing | ready | failed | corrupt`."
+          },
+          "uploaded_at": {
+            "type": "string"
+          },
+          "uploaded_by_name": {
+            "type": "string"
+          }
+        }
+      },
+      "BriefNoteBody": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 300 characters; empty clears it."
+          }
+        }
+      },
+      "BriefStudio": {
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefFileStudio"
             }
           }
         }
@@ -2917,6 +4711,18 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "CompleteUpload": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The browser's SHA-256 of the whole file, 64 hex digits. Without it the file is verified\non the server only (flag `client_hash_missing`)."
           }
         }
       },
@@ -3173,6 +4979,29 @@
           }
         }
       },
+      "CreateVersion": {
+        "type": "object",
+        "required": [
+          "milestone_id",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Up to 80 characters, one line."
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Created": {
         "type": "object",
         "required": [
@@ -3241,6 +5070,18 @@
               "null"
             ],
             "description": "`non_working_day` or `holiday` when the new date is a day off (shown, never blocking)."
+          }
+        }
+      },
+      "CreatedSlot": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -3442,6 +5283,94 @@
           }
         }
       },
+      "DeliveryClient": {
+        "type": "object",
+        "required": [
+          "finals"
+        ],
+        "properties": {
+          "finals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinalVersionClient"
+            }
+          }
+        }
+      },
+      "DeliveryDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeliveryStudio"
+          },
+          {
+            "$ref": "#/components/schemas/DeliveryClient"
+          }
+        ],
+        "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
+      },
+      "DeliveryStudio": {
+        "type": "object",
+        "required": [
+          "finals",
+          "downloads"
+        ],
+        "properties": {
+          "downloads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DownloadLogEntry"
+            }
+          },
+          "finals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinalVersionStudio"
+            }
+          }
+        }
+      },
+      "DownloadLink": {
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "description": "Use it at once; never store or share it."
+          }
+        }
+      },
+      "DownloadLogEntry": {
+        "type": "object",
+        "description": "One issued download link of a final master.",
+        "required": [
+          "file_id",
+          "who",
+          "side",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "side": {
+            "type": "string"
+          },
+          "who": {
+            "type": "string",
+            "description": "The downloader's name (studio names need `people.view_artist_names`, otherwise \"Studio\")."
+          }
+        }
+      },
       "EditResult": {
         "type": "object",
         "description": "The plan state after an edit.",
@@ -3451,6 +5380,348 @@
         "properties": {
           "plan_status": {
             "$ref": "#/components/schemas/PlanStatus"
+          }
+        }
+      },
+      "FileClient": {
+        "type": "object",
+        "description": "A file as clients see it: what a player needs and nothing else (D20).",
+        "required": [
+          "id",
+          "media_kind"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "fps": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FpsView"
+              }
+            ]
+          },
+          "frame_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "has_alpha": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "FilePurpose": {
+        "type": "string",
+        "description": "Why a file was uploaded.",
+        "enum": [
+          "review",
+          "final",
+          "brief"
+        ]
+      },
+      "FileStudio": {
+        "type": "object",
+        "description": "A file as studio users see it on an item.",
+        "required": [
+          "id",
+          "purpose",
+          "media_kind",
+          "status",
+          "original_name",
+          "size_bytes",
+          "flags"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fps": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FpsView"
+              }
+            ]
+          },
+          "frame_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "has_alpha": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/FilePurpose"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploading | uploaded | processing | ready | failed | corrupt | rejected`."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "FinalFileClient": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "slot_id",
+          "slot_name",
+          "media_kind",
+          "size_bytes"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string"
+          }
+        }
+      },
+      "FinalFileStudio": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "slot_id",
+          "slot_name",
+          "media_kind",
+          "size_bytes",
+          "original_name",
+          "status"
+        ],
+        "properties": {
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploading | uploaded | processing | ready | failed | corrupt | rejected`."
+          }
+        }
+      },
+      "FinalVersionClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_number",
+          "released_at",
+          "items"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinalFileClient"
+            }
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "released_at": {
+            "type": "string"
+          }
+        }
+      },
+      "FinalVersionStudio": {
+        "type": "object",
+        "required": [
+          "id",
+          "milestone_id",
+          "number",
+          "created_at",
+          "items"
+        ],
+        "properties": {
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinalFileStudio"
+            }
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "FpsView": {
+        "type": "object",
+        "required": [
+          "num",
+          "den"
+        ],
+        "properties": {
+          "den": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "num": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -3492,6 +5763,180 @@
           "id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ItemBody": {
+        "type": "object",
+        "required": [
+          "slot_id"
+        ],
+        "properties": {
+          "carry_from_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The same slot's file in an earlier version of the milestone, without re-uploading."
+          },
+          "file_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`)."
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ItemClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "slot_id",
+          "slot_name",
+          "position",
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileClient"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string",
+            "description": "The slot's name: clients never see original file names."
+          }
+        }
+      },
+      "ItemStudio": {
+        "type": "object",
+        "required": [
+          "id",
+          "slot_id",
+          "slot_name",
+          "position",
+          "file"
+        ],
+        "properties": {
+          "carried_from_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The earlier version this item's file was carried over from."
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileStudio"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string"
+          }
+        }
+      },
+      "JobKind": {
+        "type": "string",
+        "enum": [
+          "process_video",
+          "process_image",
+          "process_model",
+          "process_final",
+          "process_brief",
+          "render_model_poster",
+          "expire_uploads",
+          "gc_objects"
+        ]
+      },
+      "JobView": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "priority",
+          "attempts",
+          "max_attempts",
+          "run_after",
+          "payload",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "payload": {
+            "type": "object",
+            "description": "For pipeline jobs `{file_id}`."
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "run_after": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
           }
         }
       },
@@ -3544,6 +5989,371 @@
           },
           "user_id": {
             "$ref": "#/components/schemas/UserId"
+          }
+        }
+      },
+      "MediaKind": {
+        "type": "string",
+        "description": "What kind of media a file is; decides its pipeline and player.",
+        "enum": [
+          "video",
+          "image",
+          "model",
+          "document"
+        ]
+      },
+      "MediaManifestClient": {
+        "type": "object",
+        "description": "The playback manifest as client users see it.",
+        "required": [
+          "file_id",
+          "media_kind",
+          "sources",
+          "expires_at",
+          "watermark"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fps": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FpsView"
+              }
+            ]
+          },
+          "frame_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "has_alpha": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "poster": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaPoster"
+              }
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaSource"
+            }
+          },
+          "sprite": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaSprite"
+              }
+            ]
+          },
+          "watermark": {
+            "$ref": "#/components/schemas/WatermarkView"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MediaManifestDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MediaManifestStudio"
+          },
+          {
+            "$ref": "#/components/schemas/MediaManifestClient"
+          }
+        ],
+        "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
+      },
+      "MediaManifestStudio": {
+        "type": "object",
+        "description": "The playback manifest as studio users see it: the client fields plus status and file facts.",
+        "required": [
+          "file_id",
+          "media_kind",
+          "sources",
+          "expires_at",
+          "watermark",
+          "purpose",
+          "status",
+          "flags",
+          "original_name",
+          "size_bytes",
+          "can_download_original"
+        ],
+        "properties": {
+          "can_download_original": {
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fps": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FpsView"
+              }
+            ]
+          },
+          "frame_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "has_alpha": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "poster": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaPoster"
+              }
+            ]
+          },
+          "probe_summary": {
+            "description": "Scalar facts from processing (codec, colour, statistics); `null` before processing."
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/FilePurpose"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaSource"
+            },
+            "description": "Empty until the file is `ready`."
+          },
+          "sprite": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaSprite"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploading | uploaded | processing | ready | failed | corrupt | rejected`."
+          },
+          "watermark": {
+            "$ref": "#/components/schemas/WatermarkView"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MediaPoster": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "MediaSettingsBody": {
+        "type": "object",
+        "required": [
+          "proxy_4k"
+        ],
+        "properties": {
+          "proxy_4k": {
+            "type": "boolean",
+            "description": "Also make a 2160p proxy of 4K sources (applies to files processed from now on)."
+          }
+        }
+      },
+      "MediaSource": {
+        "type": "object",
+        "required": [
+          "rendition",
+          "url",
+          "content_type",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "rendition": {
+            "type": "string",
+            "description": "`video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`."
+          },
+          "url": {
+            "type": "string"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "MediaSprite": {
+        "type": "object",
+        "description": "The sprite strip of a video: one thumbnail every `every_frames` frames, in sheets of\n`columns` x `rows` tiles.",
+        "required": [
+          "every_frames",
+          "tile_width",
+          "tile_height",
+          "columns",
+          "rows",
+          "count",
+          "sheets"
+        ],
+        "properties": {
+          "columns": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "every_frames": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sheets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tile_height": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "tile_width": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -3723,6 +6533,23 @@
           },
           "posted_at": {
             "type": "string"
+          }
+        }
+      },
+      "PartsRequest": {
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Part numbers (1-based), 1 to 50 distinct ones."
           }
         }
       },
@@ -4331,6 +7158,17 @@
           }
         }
       },
+      "ProjectWatermarkBody": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
       "ReorderBody": {
         "type": "object",
         "required": [
@@ -4344,6 +7182,30 @@
               "format": "uuid"
             },
             "description": "Every milestone of the project, in the new order."
+          }
+        }
+      },
+      "Reprocess": {
+        "type": "object",
+        "properties": {
+          "exr_view": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "EXR files only: `standard` (sRGB) or `aces_sdr`."
+          }
+        }
+      },
+      "ReprocessQueued": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -4539,12 +7401,109 @@
           }
         }
       },
+      "SetItems": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemBody"
+            },
+            "description": "The version's items, in order."
+          }
+        }
+      },
+      "Shared": {
+        "type": "object",
+        "required": [
+          "client_number"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number the client knows this version by (kept across unshare and share)."
+          }
+        }
+      },
       "SideIn": {
         "type": "string",
         "enum": [
           "studio",
           "client"
         ]
+      },
+      "SignedPart": {
+        "type": "object",
+        "required": [
+          "number",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string",
+            "description": "PUT the part's bytes here. A bearer credential: never log it. When it has expired the\nstore answers 400 or 403 (Garage and B2 differ); ask for the batch again either way."
+          }
+        }
+      },
+      "SignedParts": {
+        "type": "object",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignedPart"
+            }
+          }
+        }
+      },
+      "SlotName": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters, one line, unique on the milestone ignoring case."
+          }
+        }
+      },
+      "SlotView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "Stage": {
         "type": "string",
@@ -4841,6 +7800,207 @@
           }
         }
       },
+      "UpdateVersion": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent: unchanged; `null` or blank: cleared."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent: unchanged; `null` or blank: cleared. Up to 500 characters."
+          }
+        }
+      },
+      "UploadCompleted": {
+        "type": "object",
+        "required": [
+          "file_id",
+          "status"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "description": "Always `uploaded`: the upload is done; processing status is on the file."
+          }
+        }
+      },
+      "UploadStarted": {
+        "type": "object",
+        "required": [
+          "upload_id",
+          "file_id",
+          "part_bytes",
+          "parts",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "part_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "slot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The slot the file is for, when a version target was given with a slot."
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "UploadStatus": {
+        "type": "object",
+        "required": [
+          "upload_id",
+          "file_id",
+          "project_id",
+          "purpose",
+          "status",
+          "parts_done",
+          "parts",
+          "part_bytes",
+          "size",
+          "original_name",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "part_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "parts_done": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Parts storage holds already (from `ListParts`): resume sends only the others."
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/FilePurpose"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "`active | completing | completed | aborted | expired`."
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "UploadSummary": {
+        "type": "object",
+        "required": [
+          "upload_id",
+          "file_id",
+          "project_id",
+          "purpose",
+          "status",
+          "parts",
+          "part_bytes",
+          "size",
+          "original_name",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_name": {
+            "type": "string"
+          },
+          "part_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/FilePurpose"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "`active | completing`."
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "UserId": {
         "type": "string",
         "format": "uuid"
@@ -4891,6 +8051,227 @@
           },
           "code": {
             "type": "string"
+          }
+        }
+      },
+      "VersionClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "milestone_id",
+          "kind",
+          "client_number",
+          "items"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemClient"
+            }
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shared_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "VersionDoc": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/VersionStudio"
+          },
+          {
+            "$ref": "#/components/schemas/VersionClient"
+          }
+        ],
+        "description": "Documentation-only union of one version."
+      },
+      "VersionKind": {
+        "type": "string",
+        "description": "A review version is shared for review; a final version holds masters and is released.",
+        "enum": [
+          "review",
+          "final"
+        ]
+      },
+      "VersionListDoc": {
+        "oneOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionStudio"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionClient"
+            }
+          }
+        ],
+        "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
+      },
+      "VersionStudio": {
+        "type": "object",
+        "required": [
+          "id",
+          "milestone_id",
+          "kind",
+          "number",
+          "visibility",
+          "ever_shared",
+          "watermark_mode",
+          "created_by",
+          "created_at",
+          "items"
+        ],
+        "properties": {
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Assigned at the first share or the release."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The creator's name with `people.view_artist_names`, otherwise `\"Studio\"`."
+          },
+          "ever_shared": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemStudio"
+            }
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Per milestone, counting every version."
+          },
+          "released_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shared_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "description": "`internal | shared`."
+          },
+          "watermark_mode": {
+            "$ref": "#/components/schemas/WatermarkMode"
+          }
+        }
+      },
+      "VersionWatermarkBody": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/WatermarkMode",
+            "description": "`inherit` follows the project's setting; `off` switches the overlay off for this version."
+          }
+        }
+      },
+      "WatermarkMode": {
+        "type": "string",
+        "description": "A version either follows the project's watermark setting or switches it off.",
+        "enum": [
+          "inherit",
+          "off"
+        ]
+      },
+      "WatermarkView": {
+        "type": "object",
+        "description": "The overlay text, built by the server from the real viewer (D10). The page adds the time.",
+        "required": [
+          "enabled",
+          "lines"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previewing_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person being previewed, in a preview-as session."
           }
         }
       },

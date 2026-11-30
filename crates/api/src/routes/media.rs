@@ -174,11 +174,9 @@ fn may_view_any(p: &Principal, project: ProjectId) -> bool {
 // The manifest
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
-pub struct FpsView {
-    pub num: u32,
-    pub den: u32,
-}
+/// One `FpsView` schema for items and manifests (a second type of the same name would silently
+/// replace this one in the contract).
+pub use super::versions::FpsView;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct MediaSource {

@@ -39,6 +39,32 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/admin/users/{id}", &["patch"]),
         ("/api/admin/preview/{user_id}", &["post"]),
         ("/api/admin/preview/exit", &["post"]),
+        // Plan 3: uploads, versions, slots (Task 12).
+        ("/api/projects/{id}/uploads", &["post"]),
+        ("/api/uploads/{uid}", &["get", "delete"]),
+        ("/api/uploads/{uid}/parts", &["post"]),
+        ("/api/uploads/{uid}/complete", &["post"]),
+        ("/api/me/uploads", &["get"]),
+        ("/api/projects/{id}/milestones/{mid}/slots", &["get", "post"]),
+        ("/api/projects/{id}/milestones/{mid}/slots/{sid}", &["patch"]),
+        ("/api/projects/{id}/versions", &["get", "post"]),
+        ("/api/projects/{id}/versions/{vid}", &["get", "patch", "delete"]),
+        ("/api/projects/{id}/versions/{vid}/items", &["put"]),
+        ("/api/projects/{id}/files/{fid}/reprocess", &["post"]),
+        // Plan 3: media access, sharing, downloads, briefs, finals, admin jobs (Task 13).
+        ("/api/projects/{id}/files/{fid}/media", &["get"]),
+        ("/api/projects/{id}/media-settings", &["put"]),
+        ("/api/projects/{id}/versions/{vid}/share", &["post"]),
+        ("/api/projects/{id}/versions/{vid}/unshare", &["post"]),
+        ("/api/projects/{id}/versions/{vid}/release", &["post"]),
+        ("/api/projects/{id}/watermark", &["put"]),
+        ("/api/projects/{id}/versions/{vid}/watermark", &["put"]),
+        ("/api/projects/{id}/files/{fid}/download", &["post"]),
+        ("/api/projects/{id}/brief", &["get"]),
+        ("/api/projects/{id}/brief/{fid}", &["patch", "delete"]),
+        ("/api/projects/{id}/delivery", &["get"]),
+        ("/api/admin/jobs", &["get"]),
+        ("/api/admin/jobs/{id}/replay", &["post"]),
     ] {
         let item = paths
             .get(path)
@@ -125,5 +151,134 @@ async fn authenticated_routes_declare_the_session_cookie(pool: PgPool) {
             .get("security")
             .is_none(),
         "sign-in routes need no session"
+    );
+}
+
+/// `OpenApi::merge` keeps the first schema of a name and the first operation of a path and
+/// method, silently. Two modules must therefore never register the same name with a different
+/// shape, nor document the same operation.
+#[test]
+fn no_two_modules_define_a_schema_or_an_operation_differently() {
+    use std::collections::BTreeMap;
+    let mut schemas: BTreeMap<String, (&str, Value)> = BTreeMap::new();
+    let mut operations: BTreeMap<(String, String), &str> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for (module, part) in api::openapi::parts() {
+        let part = serde_json::to_value(&part).expect("part serialises");
+        if let Some(found) = part["components"]["schemas"].as_object() {
+            for (name, schema) in found {
+                match schemas.get(name) {
+                    Some((first, seen)) if seen != schema => problems.push(format!(
+                        "schema {name}: {first} and {module} define it differently"
+                    )),
+                    Some(_) => {}
+                    None => {
+                        schemas.insert(name.clone(), (module, schema.clone()));
+                    }
+                }
+            }
+        }
+        if let Some(paths) = part["paths"].as_object() {
+            for (path, item) in paths {
+                for method in ["get", "put", "post", "delete", "patch", "head", "options"] {
+                    if item.get(method).is_none() {
+                        continue;
+                    }
+                    let key = (path.clone(), method.to_string());
+                    if let Some(first) = operations.insert(key, module) {
+                        problems.push(format!("{method} {path}: documented by {first} and {module}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// The generated schema name is the Rust type name (or its `#[schema(as = ...)]`). Two
+/// `ToSchema` types of one name in different modules end up as one schema, so names are unique
+/// across the crates whose types reach the contract, even when the shapes happen to agree today.
+#[test]
+fn schema_type_names_are_unique_in_source() {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("readable source dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    rust_files(&root.join("../domain/src"), &mut files);
+    let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("readable source file");
+        let mut pending = false;
+        let mut alias: Option<String> = None;
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.starts_with("#[derive") && line.contains("ToSchema") {
+                pending = true;
+            }
+            if pending
+                && line.starts_with("#[schema(")
+                && let Some(rest) = line.split("as = ").nth(1)
+            {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':')
+                    .collect();
+                alias = name.rsplit("::").next().map(str::to_string);
+            }
+            let decl = line
+                .trim_start_matches("pub(crate) ")
+                .trim_start_matches("pub ")
+                .split_whitespace()
+                .collect::<Vec<_>>();
+            if let [kind, name, ..] = decl.as_slice()
+                && (*kind == "struct" || *kind == "enum")
+            {
+                // Types declared inside `macro_rules!` (`$name`) are the domain's id and key
+                // enums, whose names are listed in the macro calls and are unique by construction.
+                if pending && !name.starts_with('$') {
+                    let name: String = name
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    seen.entry(alias.take().unwrap_or(name))
+                        .or_default()
+                        .push(format!("{}:{}", file.display(), n + 1));
+                }
+                pending = false;
+                alias = None;
+            }
+        }
+    }
+    let dupes: Vec<_> = seen.iter().filter(|(_, at)| at.len() > 1).collect();
+    assert!(dupes.is_empty(), "duplicate schema names: {dupes:#?}");
+    assert!(seen.len() > 100, "the scan found only {} schema types", seen.len());
+}
+
+/// `web/src/lib/api/openapi.json` (and the `schema.d.ts` generated from it) is what the web app
+/// is typed against: it must be exactly what the server documents. Regenerate with
+/// `npm run gen:api` in `web/`.
+#[test]
+fn committed_contract_matches_the_server() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/src/lib/api/openapi.json");
+    let committed: Value = serde_json::from_str(
+        &std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+    )
+    .expect("committed openapi.json is JSON");
+    let live = serde_json::to_value(api::openapi::build()).expect("document serialises");
+    assert!(
+        committed == live,
+        "web/src/lib/api/openapi.json is out of date: run `npm run gen:api` in web/"
     );
 }
