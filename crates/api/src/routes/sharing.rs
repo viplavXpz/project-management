@@ -137,7 +137,7 @@ pub struct ProjectWatermarkBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id")),
     request_body = ProjectWatermarkBody,
-    responses((status = 204), (status = 404))
+    responses((status = 204), (status = 404), (status = 422, description = "project_archived"))
 )]
 async fn project_watermark(
     State(state): State<AppState>,
@@ -174,7 +174,7 @@ pub struct VersionWatermarkBody {
         ("vid" = uuid::Uuid, Path, description = "Version id"),
     ),
     request_body = VersionWatermarkBody,
-    responses((status = 204), (status = 400), (status = 404))
+    responses((status = 204), (status = 400), (status = 404), (status = 422, description = "project_archived"))
 )]
 async fn version_watermark(
     State(state): State<AppState>,

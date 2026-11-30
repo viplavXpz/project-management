@@ -96,6 +96,8 @@ pub struct ProjectSummaryClient {
     pub round_limit: i32,
     pub rounds_used: i32,
     pub plan_status: PlanStatus,
+    /// Archived: still readable, nothing can be changed or uploaded.
+    pub archived: bool,
     pub stage: Stage,
     /// Judged on the dates the client was given only.
     pub health: Health,
@@ -200,6 +202,7 @@ fn client_view(row: ClientProject, facts: &PlanFacts, note: Option<&(String, Dat
         round_limit: row.round_limit,
         rounds_used: 0,
         plan_status: plan_status_of(&row.plan_status),
+        archived: row.archived,
         stage: c.stage,
         health: c.client_health,
         turn: c.turn,

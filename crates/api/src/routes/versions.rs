@@ -12,14 +12,24 @@
 //!   (`422 version_shared` once ever shared or released).
 //! - `PUT .../versions/{vid}/items {items:[{slot_id, file_id | carry_from_version_id}]}` (the
 //!   kind's upload capability): replaces the items until the first share
-//!   (`422 version_frozen | file_not_found | file_purpose_mismatch | file_not_uploaded |
+//!   (`422 version_frozen | file_not_found | file_purpose_mismatch | file_not_attachable |
 //!   slot_not_found | duplicate_slot | carry_source_missing`).
 //! - `PUT .../versions/{vid}/items/{sid} {file_id | carry_from_version_id}` and `DELETE` of the
 //!   same path: put or take out one slot's item, keeping the others (the uploader's attach step;
 //!   the read-modify-write happens under the version lock, so concurrent uploads into different
 //!   slots never overwrite each other). Same capability and refusals as the full list.
-//! - `POST /api/projects/{id}/files/{fid}/reprocess {exr_view?}` (`version.upload`): `202
-//!   {job_id}`.
+//! - `POST /api/projects/{id}/files/{fid}/reprocess {exr_view?}` (the upload capability of the
+//!   file's purpose: `version.upload`, `final.upload`, `brief.upload`; studio only): `202
+//!   {job_id}`; `409 file_processing` while a run of the file is queued or running.
+//! - `GET /api/projects/{id}/files/unattached?purpose=review|final` (the purpose's upload
+//!   capability, studio only): the caller's own finished uploads no live version holds, to add
+//!   to a version with `PUT .../items/{sid} {file_id}`.
+//! - `DELETE /api/projects/{id}/files/{fid}` (the purpose's upload capability, studio only;
+//!   briefs have their own route): soft-deletes a file no live version holds, audited
+//!   (`422 file_in_version | upload_in_progress | project_archived`).
+//!
+//! `POST .../versions` takes `copy_items_from` (a version of the same milestone and kind): the
+//! new version starts with every item of it as a carry-over.
 //!
 //! The creator's name appears only with `people.view_artist_names`, otherwise `"Studio"`.
 //! Anything the caller may not see (another project's version, an internal version for a
@@ -41,7 +51,7 @@ use db::tx::with_user;
 use db::versions::{FileRef, ItemInput, VersionClientRow, VersionRow};
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{FileId, MilestoneId, ProjectId, SlotId, VersionId};
+use domain::ids::{FileId, MilestoneId, ProjectId, SlotId, UserId, VersionId};
 use domain::media::{FilePurpose, Fps, MediaKind, VersionKind, WatermarkMode};
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -70,6 +80,8 @@ pub fn router() -> Router<AppState> {
             put(put_item).delete(remove_item),
         )
         .route("/api/projects/{id}/files/{fid}/reprocess", post(reprocess))
+        .route("/api/projects/{id}/files/unattached", get(unattached))
+        .route("/api/projects/{id}/files/{fid}", axum::routing::delete(delete_file))
 }
 
 /// Most items one version may hold in one request.
@@ -125,6 +137,10 @@ pub struct FileStudio {
     pub original_name: String,
     pub size_bytes: i64,
     pub flags: Vec<String>,
+    /// EXR files: the view transform the current renditions were made with
+    /// (`standard | aces_sdr`); absent when never chosen (the default, `standard`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exr_view: Option<String>,
 }
 
 impl From<FileSummary> for FileStudio {
@@ -144,6 +160,7 @@ impl From<FileSummary> for FileStudio {
             original_name: f.original_name,
             size_bytes: f.size_bytes,
             flags: f.flags,
+            exr_view: f.exr_view,
         }
     }
 }
@@ -228,6 +245,8 @@ pub struct VersionStudio {
     pub released_at: Option<String>,
     /// The creator's name with `people.view_artist_names`, otherwise `"Studio"`.
     pub created_by: String,
+    /// Whether the caller created it (the creator may delete it with the upload capability).
+    pub created_by_me: bool,
     pub created_at: String,
     pub items: Vec<ItemStudio>,
 }
@@ -269,8 +288,9 @@ fn opt_instant(t: Option<DateTime<Utc>>) -> Option<String> {
     t.map(instant)
 }
 
-fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>) -> VersionStudio {
+fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>, me: UserId) -> VersionStudio {
     VersionStudio {
+        created_by_me: v.created_by == me,
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
         kind: v.kind,
@@ -362,7 +382,7 @@ async fn studio_version(
         .await?
         .ok_or(ApiError::NotFound)?;
     let names = creator_names(c, p, project, std::slice::from_ref(&v)).await?;
-    Ok(studio_view(v, &names))
+    Ok(studio_view(v, &names, p.user_id))
 }
 
 /// The version a write targets, with the write capability for its kind; otherwise `404`.
@@ -443,7 +463,7 @@ async fn list(
             })
             .await?;
             let out: Vec<VersionStudio> =
-                rows.into_iter().map(|v| studio_view(v, &names)).collect();
+                rows.into_iter().map(|v| studio_view(v, &names, p.user_id)).collect();
             Ok(Json(out).into_response())
         }
     }
@@ -483,7 +503,7 @@ async fn get_one(
                     .filter(|v| studio_may_view(&p, project, v))
                     .ok_or(ApiError::NotFound)?;
                 let names = creator_names(c, &p, project, std::slice::from_ref(&v)).await?;
-                Ok::<_, ApiError>(studio_view(v, &names))
+                Ok::<_, ApiError>(studio_view(v, &names, p.user_id))
             })
             .await?;
             Ok(Json(v).into_response())
@@ -501,6 +521,9 @@ pub struct CreateVersion {
     pub kind: VersionKind,
     /// Up to 80 characters, one line.
     pub label: Option<String>,
+    /// Start with every item of this version (same milestone and kind) as carry-overs: the
+    /// same slots and files (`422 carry_source_missing` otherwise).
+    pub copy_items_from: Option<Uuid>,
 }
 
 fn check_label(label: Option<&str>) -> Result<(), ApiError> {
@@ -534,12 +557,13 @@ async fn create(
     let now = state.clock.now();
     let view = with_user(&state.db, p.user_id, async |c| {
         let id = outcome_of(
-            db::versions::create(
+            db::versions::create_from(
                 c,
                 project,
                 MilestoneId(body.milestone_id),
                 body.kind,
                 body.label.as_deref(),
+                body.copy_items_from.map(VersionId),
                 p.user_id,
                 now,
             )
@@ -792,7 +816,8 @@ pub struct ReprocessQueued {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("fid" = uuid::Uuid, Path, description = "File id")),
     request_body(content = Reprocess, description = "Optional"),
-    responses((status = 202, body = ReprocessQueued), (status = 400), (status = 404), (status = 422))
+    responses((status = 202, body = ReprocessQueued), (status = 400), (status = 404),
+              (status = 409, description = "file_processing"), (status = 422))
 )]
 async fn reprocess(
     State(state): State<AppState>,
@@ -801,15 +826,20 @@ async fn reprocess(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
-    require_in(&p, Cap::VersionUpload, project)?;
+    any_file_write(&p, project)?;
     let file: FileId = parse_id(&raw_file)?;
     let body: Reprocess = optional_json(&body)?;
     let now = state.clock.now();
     let job = with_user(&state.db, p.user_id, async |c| {
-        outcome_of(
-            db::files::request_reprocess(c, project, file, body.exr_view.as_deref(), p.user_id, now)
-                .await?,
-        )
+        file_writable(c, &p, project, file).await?;
+        match db::files::request_reprocess(c, project, file, body.exr_view.as_deref(), p.user_id, now)
+            .await?
+        {
+            db::versions::Outcome::Refused("file_processing") => {
+                Err(ApiError::Conflict("file_processing"))
+            }
+            other => outcome_of(other),
+        }
     })
     .await?;
     Ok((
@@ -821,10 +851,134 @@ async fn reprocess(
         .into_response())
 }
 
+/// The cheap gate of the file writes: a studio user with some upload capability.
+fn any_file_write(p: &Principal, project: ProjectId) -> Result<(), ApiError> {
+    if p.side == Side::Studio
+        && [Cap::VersionUpload, Cap::FinalUpload, Cap::BriefUpload]
+            .into_iter()
+            .any(|cap| can(p, cap, Some(project)))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// The file a write targets, with the upload capability of its purpose (B-9); otherwise `404`.
+async fn file_writable(
+    c: &mut PgConnection,
+    p: &Principal,
+    project: ProjectId,
+    file: FileId,
+) -> Result<FilePurpose, ApiError> {
+    let purpose: Option<String> =
+        sqlx::query_scalar("select purpose from app.files where id = $1 and project_id = $2")
+            .bind(file.as_uuid())
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?;
+    let purpose = purpose
+        .as_deref()
+        .and_then(FilePurpose::from_key)
+        .ok_or(ApiError::NotFound)?;
+    require_in(p, crate::routes::uploads::purpose_cap(purpose), project)?;
+    Ok(purpose)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnattachedQuery {
+    pub purpose: Option<String>,
+}
+
+/// One of the caller's uploads no live version holds. No original name: like every list a
+/// client could ever be shown, it is picked by kind, size and time (the studio item shows the
+/// name once attached).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UnattachedFile {
+    pub file_id: Uuid,
+    pub uploaded_at: String,
+    pub size_bytes: i64,
+    pub media_kind: MediaKind,
+    /// `uploaded | processing | ready`.
+    pub status: String,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/files/unattached", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("purpose" = String, Query, description = "`review` or `final`")),
+    responses((status = 200, body = Vec<UnattachedFile>), (status = 400), (status = 404))
+)]
+async fn unattached(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    query: Result<Query<UnattachedQuery>, QueryRejection>,
+) -> Result<Json<Vec<UnattachedFile>>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    any_write(&p, project)?;
+    if p.side != Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let Ok(Query(query)) = query else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let purpose = match query.purpose.as_deref() {
+        Some("review") => FilePurpose::Review,
+        Some("final") => FilePurpose::Final,
+        _ => return Err(ApiError::InvalidRequest),
+    };
+    require_in(&p, crate::routes::uploads::purpose_cap(purpose), project)?;
+    let rows = with_user(&state.db, p.user_id, async |c| {
+        db::files::list_unattached(c, project, purpose).await
+    })
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| UnattachedFile {
+                file_id: r.id.as_uuid(),
+                uploaded_at: instant(r.uploaded_at),
+                size_bytes: r.size_bytes,
+                media_kind: r.media_kind,
+                status: r.status,
+            })
+            .collect(),
+    ))
+}
+
+#[utoipa::path(
+    delete, path = "/api/projects/{id}/files/{fid}", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("fid" = uuid::Uuid, Path, description = "File id")),
+    responses((status = 204), (status = 404),
+              (status = 422, description = "file_in_version | upload_in_progress | project_archived"))
+)]
+async fn delete_file(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    any_file_write(&p, project)?;
+    let file: FileId = parse_id(&raw_file)?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        // Briefs are deleted through their own route (uploader or project.edit).
+        if file_writable(c, &p, project, file).await? == FilePurpose::Brief {
+            return Err(ApiError::NotFound);
+        }
+        outcome_of(db::files::soft_delete(c, project, file, p.user_id, now).await?)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, get_one, create, update, remove, set_items, put_item, remove_item, reprocess),
+    paths(list, get_one, create, update, remove, set_items, put_item, remove_item, reprocess,
+          unattached, delete_file),
     components(schemas(
         FpsView,
         FileStudio,
@@ -841,7 +995,8 @@ async fn reprocess(
         SetItems,
         OneItem,
         Reprocess,
-        ReprocessQueued
+        ReprocessQueued,
+        UnattachedFile
     ))
 )]
 pub struct Doc;

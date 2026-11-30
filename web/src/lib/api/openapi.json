@@ -1696,6 +1696,107 @@
         ]
       }
     },
+    "/api/projects/{id}/files/unattached": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "unattached",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "description": "`review` or `final`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UnattachedFile"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/files/{fid}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "delete_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "file_in_version | upload_in_progress | project_archived"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/files/{fid}/download": {
       "post": {
         "tags": [
@@ -1860,6 +1961,9 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "file_processing"
           },
           "422": {
             "description": ""
@@ -2447,6 +2551,60 @@
       }
     },
     "/api/projects/{id}/milestones/{mid}/slots/{sid}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "sid",
+            "in": "path",
+            "description": "Slot id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "slot_in_use | project_archived"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "media"
@@ -4033,6 +4191,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "project_archived"
           }
         },
         "security": [
@@ -4076,6 +4237,9 @@
           },
           "404": {
             "description": ""
+          },
+          "422": {
+            "description": "project_archived"
           }
         },
         "security": [
@@ -4317,7 +4481,7 @@
             "description": ""
           },
           "422": {
-            "description": "parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired"
+            "description": "parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired | project_archived"
           },
           "503": {
             "description": "storage_unavailable"
@@ -5170,6 +5334,14 @@
           "kind"
         ],
         "properties": {
+          "copy_items_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Start with every item of this version (same milestone and kind) as carry-overs: the\nsame slots and files (`422 carry_source_missing` otherwise)."
+          },
           "kind": {
             "$ref": "#/components/schemas/VersionKind"
           },
@@ -5656,6 +5828,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "exr_view": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "EXR files: the view transform the current renditions were made with\n(`standard | aces_sdr`); absent when never chosen (the default, `standard`)."
           },
           "failure_code": {
             "type": [
@@ -7223,11 +7402,16 @@
           "round_limit",
           "rounds_used",
           "plan_status",
+          "archived",
           "stage",
           "health",
           "turn"
         ],
         "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Archived: still readable, nothing can be changed or uploaded."
+          },
           "delivery_date": {
             "type": [
               "string",
@@ -7915,6 +8099,37 @@
           "client"
         ]
       },
+      "UnattachedFile": {
+        "type": "object",
+        "description": "One of the caller's uploads no live version holds. No original name: like every list a\nclient could ever be shown, it is picked by kind, size and time (the studio item shows the\nname once attached).",
+        "required": [
+          "file_id",
+          "uploaded_at",
+          "size_bytes",
+          "media_kind",
+          "status"
+        ],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status": {
+            "type": "string",
+            "description": "`uploaded | processing | ready`."
+          },
+          "uploaded_at": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateMilestone": {
         "type": "object",
         "properties": {
@@ -8374,6 +8589,7 @@
           "ever_shared",
           "watermark_mode",
           "created_by",
+          "created_by_me",
           "created_at",
           "items"
         ],
@@ -8392,6 +8608,10 @@
           "created_by": {
             "type": "string",
             "description": "The creator's name with `people.view_artist_names`, otherwise `\"Studio\"`."
+          },
+          "created_by_me": {
+            "type": "boolean",
+            "description": "Whether the caller created it (the creator may delete it with the upload capability)."
           },
           "ever_shared": {
             "type": "boolean"

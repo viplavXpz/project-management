@@ -846,7 +846,7 @@ async fn media_settings_need_project_edit_and_are_audited(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn archived_project_refuses_shares_but_allows_unshare_watermark_and_viewing(pool: PgPool) {
+async fn archived_project_refuses_shares_and_watermark_changes_but_allows_unshare_and_viewing(pool: PgPool) {
     let w = world(pool).await;
     let (version, _) = w.internal_version_with(3, "ready").await;
     sqlx::query("update app.projects set archived_at = now() where id = $1")
@@ -880,7 +880,8 @@ async fn archived_project_refuses_shares_but_allows_unshare_watermark_and_viewin
             Some(json!({"enabled": false})),
         )
         .await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    // Gate 3 (B-9): an archived project changes nothing, its watermark included.
+    assert_eq!(body_json(res).await["error"], "project_archived");
     let res = w
         .call(
             Method::POST,

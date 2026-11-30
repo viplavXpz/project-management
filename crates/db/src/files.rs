@@ -38,6 +38,9 @@ pub struct FileSummary {
     pub original_name: String,
     pub size_bytes: i64,
     pub flags: Vec<String>,
+    /// EXR files: the view transform of the current renditions (`standard | aces_sdr`);
+    /// `None` for other files and for EXRs processed with the default.
+    pub exr_view: Option<String>,
 }
 
 /// A file as client users see it: what the player needs, never the original name, size,
@@ -59,7 +62,8 @@ pub(crate) const FILE_COLS: &str = "f.id as f_id, f.purpose as f_purpose, \
      f.media_kind as f_media_kind, f.status as f_status, f.failure_code as f_failure_code, \
      f.width as f_width, f.height as f_height, f.fps_num as f_fps_num, f.fps_den as f_fps_den, \
      f.frame_count as f_frame_count, f.duration_ms as f_duration_ms, f.has_alpha as f_has_alpha, \
-     f.original_name as f_original_name, f.size_bytes as f_size_bytes, f.flags as f_flags";
+     f.original_name as f_original_name, f.size_bytes as f_size_bytes, f.flags as f_flags, \
+     f.exr_view as f_exr_view";
 
 /// Client columns of `app.files f` (a strict subset of [`FILE_COLS`]).
 pub(crate) const FILE_CLIENT_COLS: &str = "f.id as f_id, f.media_kind as f_media_kind, \
@@ -100,6 +104,7 @@ pub(crate) fn summary_from(row: &PgRow) -> Result<FileSummary, sqlx::Error> {
         original_name: row.try_get("f_original_name")?,
         size_bytes: row.try_get("f_size_bytes")?,
         flags: row.try_get("f_flags")?,
+        exr_view: row.try_get("f_exr_view")?,
     })
 }
 
@@ -177,8 +182,55 @@ pub async fn get_for_media(
     Ok(Some((file, renditions, access)))
 }
 
+/// One of the caller's uploads that no live version holds (P-3: "add an uploaded file").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnattachedRow {
+    pub id: FileId,
+    pub media_kind: MediaKind,
+    pub size_bytes: i64,
+    /// `uploaded | processing | ready`: the statuses an item accepts.
+    pub status: String,
+    pub uploaded_at: DateTime<Utc>,
+}
+
+/// The context user's own files of `purpose` on the project, finished uploading and not
+/// failed, that no live version holds, newest first (studio side; row-level security hides
+/// deleted files and deleted versions).
+pub async fn list_unattached(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    purpose: FilePurpose,
+) -> Result<Vec<UnattachedRow>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, i64, String, DateTime<Utc>)> = sqlx::query_as(
+        "select f.id, f.media_kind, f.size_bytes, f.status, f.created_at from app.files f \
+         where f.project_id = $1 and f.purpose = $2 \
+           and f.uploaded_by = app.current_user_id() \
+           and f.status in ('uploaded', 'processing', 'ready') \
+           and not exists (select 1 from app.version_items vi \
+                           join app.versions v on v.id = vi.version_id where vi.file_id = f.id) \
+         order by f.created_at desc, f.id desc",
+    )
+    .bind(project.as_uuid())
+    .bind(purpose.key())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, kind, size_bytes, status, uploaded_at)| {
+            Some(UnattachedRow {
+                id: FileId(id),
+                media_kind: MediaKind::from_key(&kind)?,
+                size_bytes,
+                status,
+                uploaded_at,
+            })
+        })
+        .collect())
+}
+
 /// Soft-delete a file (studio side; clients delete their briefs through `briefs::delete`).
-/// Refused while a live version holds it (`file_in_version`) and on archived projects.
+/// Refused while a live version holds it (`file_in_version`), mid-upload
+/// (`upload_in_progress`) and on archived projects.
 pub async fn soft_delete(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -217,6 +269,10 @@ pub(crate) async fn delete_found(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<Outcome<()>, sqlx::Error> {
+    // Mid-upload the session still points at the file (B-5): abort the upload instead.
+    if status == "uploading" {
+        return Ok(Outcome::Refused("upload_in_progress"));
+    }
     // The same rule app.soft_delete_file applies, checked first for the error code.
     let held: bool = sqlx::query_scalar(
         "select exists (select 1 from app.version_items vi \
@@ -306,6 +362,20 @@ pub async fn request_reprocess(
     let Some(job_kind) = job_kind else {
         return Ok(Outcome::Refused("not_processable"));
     };
+    // Studio users read their studio's jobs; the project lock serialises two requests. One
+    // processing run of a file at a time (B-1): a newer run committing before an older one
+    // would leave the file with the older run's results. The API answers `409`.
+    let busy: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.jobs where studio_id = $1 and idempotency_key like $2 \
+         and status in ('queued', 'running'))",
+    )
+    .bind(locked.studio.as_uuid())
+    .bind(format!("process:{id}:%"))
+    .fetch_one(&mut *conn)
+    .await?;
+    if busy {
+        return Ok(Outcome::Refused("file_processing"));
+    }
     if let Some(view) = exr_view {
         sqlx::query("update app.files set exr_view = $2 where id = $1")
             .bind(id.as_uuid())
@@ -313,9 +383,9 @@ pub async fn request_reprocess(
             .execute(&mut *conn)
             .await?;
     }
-    // Studio users read their studio's jobs; the project lock serialises two requests.
     let last: Option<i64> = sqlx::query_scalar(
-        "select max(split_part(idempotency_key, ':', 3)::bigint) from app.jobs          where studio_id = $1 and idempotency_key like $2",
+        "select max(split_part(idempotency_key, ':', 3)::bigint) from app.jobs \
+         where studio_id = $1 and idempotency_key like $2",
     )
     .bind(locked.studio.as_uuid())
     .bind(format!("process:{id}:%"))

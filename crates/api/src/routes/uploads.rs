@@ -6,8 +6,10 @@
 //!   transaction refuses or fails, the multipart upload is aborted again (`expire_uploads` and the
 //!   bucket lifecycle are the backstops). An optional `version_id` with `slot_id` or `slot_name`
 //!   checks the target up front (the version is editable and of the file's kind; a new slot name
-//!   creates the slot), so nobody uploads 10 GB into a frozen version; the browser attaches the
-//!   file with `PUT .../versions/{vid}/items` after completing.
+//!   creates the slot; with neither, a new slot named `Item N`, or `Master N` for a final, is
+//!   made: never a name from the file), so nobody uploads 10 GB into a frozen version; the
+//!   browser attaches the file with `PUT .../versions/{vid}/items/{sid}` after completing.
+//!   Briefs: at most 2 GiB each and 20 GiB per project (`422 brief_quota`).
 //! - `POST /api/uploads/{uid}/parts`: presigned part URLs (1 h), at most 50 per call.
 //! - `GET /api/uploads/{uid}`: the session with the parts storage already holds (`ListParts`).
 //! - `POST /api/uploads/{uid}/complete`: transaction A (`completing`), storage outside any
@@ -148,8 +150,18 @@ async fn resolve_target(
         .await?
         .ok_or(ApiError::NotFound)?;
     domain::media::can_edit_items(&facts).map_err(ApiError::Unprocessable)?;
+    // Creating a slot is a slot write, with the capability of the file's purpose (a final
+    // master's slot needs `final.upload`, not `version.upload`).
+    require_in(p, purpose_cap(purpose), project)?;
     let Some(slot) = slot else {
-        return Ok(None);
+        // No slot named: a new one with a neutral name, never one taken from the file name
+        // (which can carry artist names or studio numbering to the client, P-1/S-1).
+        let prefix = if purpose == FilePurpose::Final { "Master" } else { "Item" };
+        let name = db::slots::next_default_name(c, v.milestone_id, prefix).await?;
+        let id = outcome_of(
+            db::slots::create(c, project, v.milestone_id, &name, p.user_id, now).await?,
+        )?;
+        return Ok(Some(id));
     };
     let slots = db::slots::list(c, v.milestone_id).await?;
     match slot {
@@ -165,8 +177,6 @@ async fn resolve_target(
             if let Some(found) = slots.iter().find(|s| s.name.to_lowercase() == wanted) {
                 return Ok(Some(found.id));
             }
-            // Creating a slot is a slot write.
-            require_in(p, Cap::VersionUpload, project)?;
             let id = outcome_of(
                 db::slots::create(c, project, v.milestone_id, &name, p.user_id, now).await?,
             )?;
@@ -350,6 +360,19 @@ async fn sign_parts(
         return Err(ApiError::Unprocessable("upload_expired"));
     }
     check_part_request(row.plan, &body.parts).map_err(ApiError::Unprocessable)?;
+    // No new bytes for an archived project (S-7).
+    let archived: Option<bool> = with_user(&state.db, p.user_id, async |c| {
+        sqlx::query_scalar("select archived_at is not null from app.projects where id = $1")
+            .bind(row.project_id.as_uuid())
+            .fetch_optional(&mut *c)
+            .await
+    })
+    .await?;
+    match archived {
+        None => return Err(ApiError::NotFound),
+        Some(true) => return Err(ApiError::Unprocessable("project_archived")),
+        Some(false) => {}
+    }
     let mut parts = Vec::with_capacity(body.parts.len());
     for number in body.parts {
         let signed = state
@@ -477,10 +500,15 @@ async fn complete_in_storage(
         // Another request completed it in the meantime.
         Err(StorageError::NoSuchUpload) => already_complete(store, row).await,
         // The parts changed between listing and completing (a part sent again).
-        Err(StorageError::Rejected(cause)) => {
-            tracing::warn!(error = %cause, "storage refused to complete an upload");
-            Ok(Err("size_mismatch"))
-        }
+        // Either the parts changed between listing and completing (a part sent again), or a
+        // concurrent complete already finished it: the object decides (B-3).
+        Err(StorageError::Rejected(cause)) => match store.head(&row.object_key).await? {
+            Some(meta) if meta.size == row.size => Ok(Ok(())),
+            _ => {
+                tracing::warn!(error = %cause, "storage refused to complete an upload");
+                Ok(Err("size_mismatch"))
+            }
+        },
         Err(e) => Err(e.into()),
     }
 }
@@ -502,7 +530,7 @@ async fn already_complete(
     params(("uid" = uuid::Uuid, Path, description = "Upload id")),
     request_body = CompleteUpload,
     responses((status = 200, body = UploadCompleted), (status = 400), (status = 404),
-              (status = 422, description = "parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired"),
+              (status = 422, description = "parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired | project_archived"),
               (status = 503, description = "storage_unavailable"))
 )]
 async fn complete(

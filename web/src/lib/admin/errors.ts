@@ -154,7 +154,16 @@ const MESSAGES: Record<string, string> = {
 	bad_exr_view: 'Choose the standard or the ACES colour view.',
 	not_processable: 'This kind of file isn’t processed, so there is nothing to redo.',
 	unsupported_frame_rate:
-		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.'
+		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.',
+	// Plan 3 gate fixes (backend).
+	slot_in_use:
+		'This item is still used by a version, or by one the client has seen, so it can’t be removed. Take it out of the version first.',
+	file_not_attachable:
+		'That file can’t be added: it hasn’t finished uploading, or it couldn’t be prepared. Upload it again.',
+	file_processing: 'This file is already being prepared. Wait until that finishes, then try again.',
+	brief_quota:
+		'Brief files can be up to 2 GB each, and up to 20 GB for the whole project. Remove an old brief file or send a smaller one.',
+	upload_in_progress: 'This file is still uploading. Cancel the upload instead.'
 };
 
 /**

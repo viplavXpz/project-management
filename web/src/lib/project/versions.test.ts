@@ -41,6 +41,7 @@ function version(over: Partial<VersionStudio> = {}): VersionStudio {
 		ever_shared: false,
 		watermark_mode: 'inherit',
 		created_by: 'Studio',
+		created_by_me: false,
 		created_at: '2026-12-01T10:00:00Z',
 		items: [item('a')],
 		...over
