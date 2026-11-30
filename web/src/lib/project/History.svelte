@@ -5,24 +5,34 @@
 	 * client (never colour alone).
 	 */
 	import { dayText, historyLine } from './history';
-	import type { HistoryEntryClient, HistoryEntryStudio } from './types';
+	import type { HistoryEntryClient, HistoryEntryStudio, HistoryTrace } from './types';
 
 	let {
 		entries,
-		audience
+		audience,
+		traces = []
 	}: {
 		entries: (HistoryEntryClient | HistoryEntryStudio)[];
 		audience: 'client' | 'studio';
+		traces?: HistoryTrace[];
 	} = $props();
 
-	const rows = $derived(
-		entries.map((entry) => ({
-			id: entry.id,
-			day: entry.happened_on,
-			recorded: !!entry.on_behalf,
-			...historyLine(entry, audience)
-		}))
-	);
+	const rows = $derived.by(() => {
+		const out: { id: string; day: string; recorded: boolean; text: string; detail?: string }[] = entries.map(
+			(entry) => ({
+				id: entry.id,
+				day: entry.happened_on,
+				recorded: !!entry.on_behalf,
+				...historyLine(entry, audience)
+			})
+		);
+		// A trace goes in front of the first entry that is not newer than it: the API's order holds.
+		for (const t of traces) {
+			const at = out.findIndex((r) => r.day <= t.day);
+			out.splice(at < 0 ? out.length : at, 0, { id: t.id, day: t.day, recorded: false, text: t.text });
+		}
+		return out;
+	});
 	const badge = $derived(audience === 'client' ? 'On your behalf' : 'Recorded for the client');
 </script>
 
@@ -59,7 +69,7 @@
 	}
 	li {
 		display: grid;
-		grid-template-columns: 4.5rem minmax(0, 1fr);
+		grid-template-columns: 6rem minmax(0, 1fr);
 		gap: var(--space-3);
 		overflow-wrap: anywhere;
 	}
