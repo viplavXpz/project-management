@@ -8,12 +8,23 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
 
-	type User = components['schemas']['AdminUserView'];
+	/** What a change of a client person can tell the Admin (Plan 3B D8): never a refusal. */
+	interface Notice {
+		code: string;
+		/** The projects left with nobody at the client who can confirm or decide. */
+		projects?: string[];
+	}
+	type User = components['schemas']['AdminUserView'] & {
+		/** Pre-check: the projects this person is the last decider on (names), when the API says. */
+		projects_left_without_decider?: (string | { name: string })[] | null;
+	};
 	type Role = components['schemas']['RoleView'];
 
 	let { data } = $props();
 
 	let message = $state('');
+	/** Said after a change that left projects without anyone to decide (the studio then records for them). */
+	let notice = $state('');
 	const mutator = createMutator();
 	const waiting = $derived(mutator.busy ? 'true' : undefined);
 	let ready = $state(false);
@@ -56,9 +67,36 @@
 		{ confirmed = false, ...options }: { confirmed?: boolean } & MutateOptions<unknown> = {}
 	) {
 		message = '';
-		const result = await mutator.run(call, { done, ...options });
+		notice = '';
+		const result = await mutator.run<{ notices?: Notice[] }>(call, {
+			done,
+			...options,
+			onOk: (data) => {
+				notice = noticeSentence(data?.notices);
+			}
+		});
 		message = messageOf(result, { confirmed });
 		return result;
+	}
+
+	const nameOf = (p: string | { name: string }) => (typeof p === 'string' ? p : p.name);
+	/** The projects where this person is the last one who can confirm or decide (the pre-check). */
+	const stuckProjects = (u: User): string[] => (u.projects_left_without_decider ?? []).map(nameOf);
+	const list = (names: string[]) =>
+		names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+	/** Said before the change: the projects that will have nobody who can confirm or decide. */
+	const stuckSentence = (u: User): string | undefined => {
+		const names = stuckProjects(u);
+		return names.length
+			? `${u.display_name} is the last person who can confirm or decide for ${list(names)}. Nobody at the client will be able to do that in the portal there, so the studio records their decisions instead.`
+			: undefined;
+	};
+	/** Said after: what the API reported (it may know projects the page did not). */
+	function noticeSentence(notices: Notice[] | undefined): string {
+		const names = (notices ?? []).filter((n) => n.code === 'no_client_confirmer').flatMap((n) => n.projects ?? []);
+		return names.length
+			? `Nobody at the client can confirm or decide in the portal now on ${list([...new Set(names)])}. Record their decisions in each project.`
+			: '';
 	}
 
 	function patch(u: User, body: Record<string, unknown>) {
@@ -74,6 +112,7 @@
 		const ok = await confirmAction({
 			title: `Deactivate ${u.display_name}?`,
 			body: "They are signed out straight away and can't sign in again until you reactivate them. Their history stays.",
+			after: stuckSentence(u),
 			confirmLabel: 'Deactivate',
 			danger: true
 		});
@@ -111,6 +150,7 @@
 			title: `Cancel ${u.display_name}'s invitation?`,
 			body: 'They will not be able to sign in with it. You can invite them again later.',
 			confirmLabel: 'Cancel invitation',
+			after: stuckSentence(u),
 			cancelLabel: 'Keep invitation',
 			danger: true
 		});
@@ -132,6 +172,7 @@
 		const ok = await confirmAction({
 			title: `Delete ${u.display_name}?`,
 			body: "They never accepted their invitation. Their account and invitations are deleted, and the address can be invited again. This can't be undone.",
+			after: stuckSentence(u),
 			confirmLabel: 'Delete',
 			cancelLabel: 'Keep them',
 			danger: true
@@ -189,6 +230,9 @@
 </div>
 
 <FormMessage {message} />
+{#if notice}
+	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
+{/if}
 
 <div class="table">
 	<table>
@@ -308,6 +352,12 @@
 </div>
 
 <style>
+	.notice {
+		border: 1px solid var(--warning);
+		color: var(--warning);
+		border-radius: var(--radius-input);
+		padding: var(--space-3) var(--space-4);
+	}
 	.above {
 		font-size: 0.875em;
 		white-space: normal;

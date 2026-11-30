@@ -254,6 +254,8 @@
 						aria-label="Record client's approval for {milestone.name}"
 						onclick={() => pending && onrecord?.(pending, true)}>Record client's approval</button
 					>
+				{:else}
+					<span class="muted">Approval can be recorded once the client confirms the plan.</span>
 				{/if}
 				<button
 					type="button"
@@ -326,6 +328,9 @@
 					</label>
 				{/if}
 			</div>
+			{#if f.kind === 'internal'}
+				<p class="hint" data-testid="internal-hint">Clients see this name and its status.</p>
+			{/if}
 			{#if milestone.dates_placeholder}
 				<p class="note placeholder" data-testid="dates-placeholder">
 					These dates came from the template. Set the real dates{f.kind !== 'internal' ? ' before sending the plan' : ''}, or keep these.
