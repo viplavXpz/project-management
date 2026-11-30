@@ -12,8 +12,9 @@ import { expect, test, type Page, type Request, type Response, type Route, type 
 // - The web dev server with PUBLIC_TEST_HARNESS=1, which serves `/dev/upload-harness`.
 // - Playwright's `chrome` channel (D28): `npx playwright install chrome`.
 //
-// Set E2E_STORAGE=garage once that is in place; without it the suite is skipped, because the
-// default e2e API uses the in-memory store, whose part URLs a browser cannot PUT to.
+// playwright.config.ts sets all of this up (E2E_STORAGE=garage by default); with
+// E2E_STORAGE=memory the suite is skipped, because the in-memory store's part URLs cannot be
+// PUT to from a browser.
 
 const API = 'http://127.0.0.1:8080';
 const STORAGE = process.env.E2E_STORAGE_ORIGIN ?? 'http://localhost:3900';
