@@ -367,6 +367,9 @@
 	</div>
 </div>
 <StageSteps stage={project.stage} />
+{#if has('version.view_internal') || has('version.view_shared')}
+	<p class="media-link"><a href="/projects/{id}/versions" data-testid="versions-link">Versions and review</a></p>
+{/if}
 {#if project.plan_update}
 	<p class="plan-update" data-testid="plan-update">
 		{project.plan_update === 'not_sent'
@@ -620,6 +623,13 @@
 {/if}
 
 <style>
+	.media-link a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+		font-weight: 600;
+	}
 	.head {
 		display: flex;
 		flex-wrap: wrap;

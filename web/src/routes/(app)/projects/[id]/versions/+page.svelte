@@ -1,0 +1,241 @@
+<script lang="ts">
+	import { invalidate } from '$app/navigation';
+	import { sendJson } from '$lib/api/client';
+	import { KIND_LABEL } from '$lib/format';
+	import type { VersionClient, VersionStudio } from '$lib/media/types';
+	import VersionList from '$lib/project/VersionList.svelte';
+	import {
+		clientTitle,
+		groupByMilestone,
+		isSettled,
+		latestShared,
+		plural,
+		shortDay,
+		type MilestoneKind
+	} from '$lib/project/versions';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
+
+	let { data } = $props();
+
+	// One save at a time for the whole page: every part saves through this.
+	const mutator = provideMutator();
+	const waiting = $derived(mutator.busy ? 'true' : undefined);
+	const caps = $derived(new Set(data.can));
+
+	// Studio: while any file is still uploading or processing, look again every 10 seconds.
+	const pending = $derived(
+		data.side === 'studio' && data.versions.some((v) => v.items.some((i) => !isSettled(i.file.status)))
+	);
+	$effect(() => {
+		if (!pending) return;
+		const timer = setInterval(() => void invalidate('app:versions').catch(() => {}), 10_000);
+		return () => clearInterval(timer);
+	});
+
+	const studioGroups = $derived(
+		data.side === 'studio'
+			? groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number)
+			: []
+	);
+	const clientGroups = $derived(
+		data.side === 'client'
+			? groupByMilestone(data.milestones, data.versions as VersionClient[], (a, b) => b.client_number - a.client_number).filter(
+					(g) => g.versions.length > 0
+				)
+			: []
+	);
+	const latest = $derived(data.side === 'client' ? latestShared(data.versions as VersionClient[]) : null);
+
+	let settingsMessage = $state('');
+	const archived = $derived(data.side === 'studio' ? data.project.archived : false);
+
+	async function setProjectWatermark(e: Event) {
+		settingsMessage = '';
+		const box = e.currentTarget as HTMLInputElement;
+		const enabled = box.checked;
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${data.id}/watermark`, { enabled }), {
+			done: enabled ? 'Watermark on for this project.' : 'Watermark off for this project.',
+			trigger: box
+		});
+		if (result.status !== 'ok') box.checked = !enabled;
+		settingsMessage = messageOf(result);
+	}
+
+	async function setProxy4k(e: Event) {
+		settingsMessage = '';
+		const box = e.currentTarget as HTMLInputElement;
+		const proxy_4k = box.checked;
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${data.id}/media-settings`, { proxy_4k }), {
+			done: proxy_4k ? '4K previews on for files processed from now on.' : '4K previews off for files processed from now on.',
+			trigger: box
+		});
+		if (result.status !== 'ok') box.checked = !proxy_4k;
+		settingsMessage = messageOf(result);
+	}
+</script>
+
+<svelte:head>
+	<title>Versions · {data.project.name} · Xperienz</title>
+</svelte:head>
+
+<p><a class="back" href="/projects/{data.id}">← {data.project.name}</a></p>
+
+{#key data.id}
+	{#if data.side === 'studio'}
+		<div class="head">
+			<h1>Versions</h1>
+			<p class="muted">{data.project.name} · {data.project.code}</p>
+		</div>
+		{#if archived}
+			<p class="banner" role="status">This project is archived: versions can be viewed and unshared, but not changed or shared.</p>
+		{/if}
+
+		{#if data.settings && (caps.has('watermark.manage') || caps.has('project.edit'))}
+			<section class="card settings" aria-labelledby="media-settings-title">
+				<h2 id="media-settings-title">Review media settings</h2>
+				{#if caps.has('watermark.manage')}
+					<label class="switch">
+						<input type="checkbox" checked={data.settings.watermark_enabled} onchange={setProjectWatermark} aria-disabled={waiting} data-testid="project-watermark" />
+						<span>
+							Watermark on review media
+							<span class="hint">Shows each viewer’s own name, email and the time over every review file. Versions can switch it off one by one.</span>
+						</span>
+					</label>
+				{/if}
+				{#if caps.has('project.edit')}
+					<label class="switch">
+						<input
+							type="checkbox"
+							checked={data.settings.proxy_4k}
+							disabled={archived}
+							onchange={setProxy4k}
+							aria-disabled={waiting}
+							data-testid="project-4k"
+						/>
+						<span>
+							4K previews
+							<span class="hint">Also make a 2160p preview of 4K videos, for files processed from now on.</span>
+						</span>
+					</label>
+				{/if}
+				<FormMessage message={settingsMessage} />
+			</section>
+		{/if}
+
+		<VersionList
+			projectId={data.id}
+			groups={studioGroups}
+			versions={data.versions as VersionStudio[]}
+			slots={data.slots}
+			{caps}
+			{archived}
+			projectWatermark={data.settings?.watermark_enabled ?? null}
+		/>
+	{:else}
+		<div class="head">
+			<h1>Versions to review</h1>
+			<p class="muted">{data.project.name}</p>
+		</div>
+		{#if clientGroups.length === 0}
+			<p class="card" data-testid="no-versions">The studio hasn’t shared a version with you yet. It will appear here when they do.</p>
+		{:else}
+			{#if latest}
+				<p>
+					<a class="btn" href="/projects/{data.id}/versions/{latest.id}" data-testid="latest-version">
+						Open the latest version ({clientTitle(latest)})
+					</a>
+				</p>
+			{/if}
+			{#each clientGroups as g (g.milestone.id)}
+				<section class="card milestone" aria-labelledby="ms-{g.milestone.id}">
+					<h2 id="ms-{g.milestone.id}">{g.milestone.name}</h2>
+					<p class="muted">{KIND_LABEL[g.milestone.kind as MilestoneKind]}</p>
+					<ul class="client-versions">
+						{#each g.versions as v (v.id)}
+							<li data-testid="client-version">
+								<a href="/projects/{data.id}/versions/{v.id}">
+									<strong>{clientTitle(v)}{v.label ? ` · ${v.label}` : ''}</strong>
+								</a>
+								<span class="muted">
+									{v.shared_at ? `Shared ${shortDay(v.shared_at)} · ` : ''}{plural(v.items.length, 'item')}: {v.items
+										.map((i) => i.slot_name)
+										.join(', ')}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
+		{/if}
+	{/if}
+{/key}
+
+<style>
+	.back {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+	}
+	.head {
+		margin-bottom: var(--space-4);
+	}
+	.head h1 {
+		margin-bottom: var(--space-1);
+	}
+	.head p {
+		margin: 0;
+	}
+	.banner {
+		padding: var(--space-3) var(--space-4);
+		border: 1px solid var(--warning);
+		border-radius: var(--radius-input);
+	}
+	.settings {
+		display: grid;
+		gap: var(--space-3);
+		margin-bottom: var(--space-5);
+	}
+	.settings h2 {
+		margin: 0;
+	}
+	.switch {
+		display: flex;
+		gap: var(--space-3);
+		align-items: flex-start;
+		min-height: 44px;
+	}
+	.switch input {
+		margin-top: 3px;
+		width: 22px;
+		height: 22px;
+		flex: none;
+	}
+	.switch .hint {
+		display: block;
+	}
+	.milestone {
+		margin-bottom: var(--space-4);
+	}
+	.milestone h2 {
+		margin-bottom: 0;
+	}
+	.client-versions {
+		list-style: none;
+		margin: var(--space-3) 0 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-2);
+	}
+	.client-versions li {
+		display: grid;
+		gap: 2px;
+	}
+	.client-versions a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+	}
+</style>
