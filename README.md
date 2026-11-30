@@ -125,6 +125,13 @@ Integration tests live in `crates/<crate>/tests/it/`; list a new file in that fo
 share the dev Postgres at the same moment can clash on test-database names (`pg_database_datname_index`):
 rerun once the other run finishes.
 
+Fast, isolated test databases: `powershell -File scripts/test-db.ps1 -Port 5550` starts a throwaway Postgres in
+Docker (durability off) and prints `DATABASE_URL`, `APP_DATABASE_URL` and `MIGRATOR_DATABASE_URL`; export them
+in the shell before `cargo test`. Use one port per parallel run (5550, 5551, …) so runs never clash; `-Stop`
+removes it. Prefer `cargo test -p api --test it <module>::`; avoid `cargo test -p db` on its own (it resolves
+different features and recompiles many crates).
+
+
 The browser tests run the real API built with the `test-endpoints` feature, which adds
 `/api/test/seed`, `/api/test/sign-in-as` and `/api/test/last-email`. **That feature is never part
 of a normal or release build.** Running the tests wipes the `xperienz` development database.
