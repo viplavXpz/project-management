@@ -92,6 +92,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
     assert_eq!(
         keys("ProjectSummaryClient"),
         [
+            "archived",
             "delivery_date",
             "health",
             "id",

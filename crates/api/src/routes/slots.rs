@@ -2,8 +2,10 @@
 //! Studio only.
 //!
 //! - `GET /api/projects/{id}/milestones/{mid}/slots` (`version.view_internal`).
-//! - `POST .../slots {name}`, `PATCH .../slots/{sid} {name}` (`version.upload`). Refusals:
-//!   `422 bad_slot_name | slot_name_taken | project_archived`.
+//! - `POST .../slots {name}`, `PATCH .../slots/{sid} {name}`, `DELETE .../slots/{sid}`
+//!   (`version.upload`; on the Delivery milestone `final.upload` too, so whoever uploads the
+//!   masters names them). Refusals: `422 bad_slot_name | slot_name_taken | project_archived`;
+//!   a delete `422 slot_in_use` while a live (or ever-shared or released) version holds it.
 //!
 //! A milestone or slot of another project is the uniform `404`.
 
@@ -15,7 +17,9 @@ use axum::{
     routing::get,
 };
 use db::tx::with_user;
+use domain::can::can;
 use domain::capability::Cap;
+use domain::planning::MilestoneKind;
 use domain::ids::{MilestoneId, ProjectId, SlotId};
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -38,7 +42,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/projects/{id}/milestones/{mid}/slots/{sid}",
-            axum::routing::patch(rename),
+            axum::routing::patch(rename).delete(remove),
         )
 }
 
@@ -66,6 +70,35 @@ fn gate(p: &Principal, cap: Cap, project: ProjectId) -> Result<(), ApiError> {
         return Err(ApiError::NotFound);
     }
     require_in(p, cap, project)
+}
+
+/// The slot-write gate on `milestone`: `version.upload`, or `final.upload` on the Delivery
+/// milestone (where the final masters' slots live). Uniform 404 otherwise.
+async fn writable_milestone(
+    c: &mut sqlx::PgConnection,
+    p: &Principal,
+    project: ProjectId,
+    milestone: MilestoneId,
+) -> Result<(), ApiError> {
+    let m = owned(c, project, milestone).await?;
+    if can(p, Cap::VersionUpload, Some(project))
+        || (m.kind == MilestoneKind::Delivery && can(p, Cap::FinalUpload, Some(project)))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+/// The cheap gate before any query: a studio user who may write some slot.
+fn any_slot_write(p: &Principal, project: ProjectId) -> Result<(), ApiError> {
+    if p.side == Side::Studio
+        && (can(p, Cap::VersionUpload, Some(project)) || can(p, Cap::FinalUpload, Some(project)))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound)
+    }
 }
 
 fn clean(name: &str) -> Result<&str, ApiError> {
@@ -120,7 +153,7 @@ async fn create(
     body: Result<Json<SlotName>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
-    gate(&p, Cap::VersionUpload, project)?;
+    any_slot_write(&p, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
@@ -128,7 +161,7 @@ async fn create(
     let name = clean(&body.name)?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
-        owned(c, project, milestone).await?;
+        writable_milestone(c, &p, project, milestone).await?;
         outcome_of(db::slots::create(c, project, milestone, name, p.user_id, now).await?)
     })
     .await?;
@@ -150,7 +183,7 @@ async fn rename(
     body: Result<Json<SlotName>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
-    gate(&p, Cap::VersionUpload, project)?;
+    any_slot_write(&p, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
     let slot: SlotId = parse_id(&raw_slot)?;
     let Ok(Json(body)) = body else {
@@ -159,7 +192,7 @@ async fn rename(
     let name = clean(&body.name)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        owned(c, project, milestone).await?;
+        writable_milestone(c, &p, project, milestone).await?;
         if !db::slots::list(c, milestone).await?.iter().any(|s| s.id == slot) {
             return Err(ApiError::NotFound);
         }
@@ -169,10 +202,39 @@ async fn rename(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[utoipa::path(
+    delete, path = "/api/projects/{id}/milestones/{mid}/slots/{sid}", tag = "media",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id"),
+           ("sid" = uuid::Uuid, Path, description = "Slot id")),
+    responses((status = 204), (status = 404),
+              (status = 422, description = "slot_in_use | project_archived"))
+)]
+async fn remove(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_milestone, raw_slot)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    any_slot_write(&p, project)?;
+    let milestone: MilestoneId = parse_id(&raw_milestone)?;
+    let slot: SlotId = parse_id(&raw_slot)?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        writable_milestone(c, &p, project, milestone).await?;
+        if !db::slots::list(c, milestone).await?.iter().any(|s| s.id == slot) {
+            return Err(ApiError::NotFound);
+        }
+        outcome_of(db::slots::delete(c, project, slot, p.user_id, now).await?)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list, create, rename),
+    paths(list, create, rename, remove),
     components(schemas(SlotView, CreatedSlot, SlotName))
 )]
 pub struct Doc;

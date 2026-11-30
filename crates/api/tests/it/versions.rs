@@ -520,6 +520,13 @@ async fn reprocess_enqueues(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(key, format!("process:{file}:2"));
+    // One run at a time (gate 3, B-1): refused while that job waits.
+    let res = w.h.call(Method::POST, &uri, Some(&w.lena_s), None).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    sqlx::query("update app.jobs set status = 'succeeded'")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
     // No body at all is fine too; the next run gets the next key.
     let res = w.h.call(Method::POST, &uri, Some(&w.lena_s), None).await;
     assert_eq!(res.status(), StatusCode::ACCEPTED);
