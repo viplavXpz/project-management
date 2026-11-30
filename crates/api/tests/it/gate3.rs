@@ -197,6 +197,29 @@ async fn upload_without_a_slot_gets_a_neutral_name_never_the_file_name(pool: PgP
     assert_eq!(slot_names(&w, w.delivery).await, ["Master 1"]);
 }
 
+/// Two uploads begun at the same moment (two people, or two tabs) each get their own new item:
+/// the neutral name is chosen under the project lock, so neither is refused `slot_name_taken`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn uploads_begun_at_once_get_two_neutral_items(pool: PgPool) {
+    let w = world(pool).await;
+    let v = new_version(&w, &w.lena_s, w.review, "review").await;
+    for round in 0..5 {
+        let body = |name: &str| {
+            json!({ "purpose": "review", "filename": name, "size": 10, "version_id": v })
+        };
+        let (a, b) = tokio::join!(
+            begin(&w, &w.lena_s, body("a.mp4")),
+            begin(&w, &w.lena_s, body("b.mp4"))
+        );
+        assert_eq!(a.0, StatusCode::CREATED, "round {round}: {}", a.1);
+        assert_eq!(b.0, StatusCode::CREATED, "round {round}: {}", b.1);
+        assert_ne!(a.1["slot_id"], b.1["slot_id"], "round {round}");
+    }
+    let names = slot_names(&w, w.review).await;
+    let expected: Vec<String> = (1..=10).map(|n| format!("Item {n}")).collect();
+    assert_eq!(names, expected);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_final_only_uploader_names_and_renames_masters(pool: PgPool) {
     let w = world(pool).await;
