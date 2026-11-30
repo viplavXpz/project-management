@@ -489,3 +489,72 @@ async fn client_context_reads_nothing(pool: PgPool) {
     );
     assert!(got.holidays.is_empty() && got.weekdays.is_empty(), "the calendar is studio-only");
 }
+
+/// 0024: the date-range indexes exist, and the grant section gives `work.status_own` to the
+/// built-in studio roles of existing studios, never to custom roles (re-run here on roles made
+/// after the migration, as on a database that had them before it).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn migration_0024_indexes_and_grant(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "select indexname::text from pg_indexes where schemaname = 'app' \
+         and indexname in ('milestones_dates_gist', 'tasks_dates_gist') order by 1",
+    )
+    .fetch_all(&db.admin)
+    .await
+    .unwrap();
+    assert_eq!(indexes, vec!["milestones_dates_gist", "tasks_dates_gist"]);
+
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut builtin = Vec::new();
+    for (key, side, scope) in [
+        ("admin", Side::Studio, Some(ProjectScope::All)),
+        ("lead", Side::Studio, Some(ProjectScope::All)),
+        ("artist", Side::Studio, Some(ProjectScope::Assigned)),
+        ("freelancer", Side::Studio, Some(ProjectScope::Assigned)),
+        ("client_lead", Side::Client, None),
+    ] {
+        builtin.push((
+            key,
+            s.builtin_role(key, side, key, scope, &[Cap::ProjectView])
+                .await
+                .unwrap(),
+        ));
+    }
+    let custom = s
+        .role(Side::Studio, "Custom", Some(ProjectScope::Assigned), &[Cap::ProjectView])
+        .await
+        .unwrap();
+    let migration = include_str!("../../migrations/0024_schedule.sql");
+    let grant = migration
+        .split("-- 2. work.status_own for the built-in studio roles")
+        .nth(1)
+        .expect("the grant section");
+    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap();
+    sqlx::raw_sql(grant).execute(&db.admin).await.unwrap(); // idempotent
+    for (key, role) in builtin {
+        let has: bool = sqlx::query_scalar(
+            "select exists (select 1 from app.role_capabilities where role_id = $1 and cap_key = 'work.status_own')",
+        )
+        .bind(role.as_uuid())
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+        assert_eq!(has, key != "client_lead", "{key}");
+    }
+    let custom_has: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.role_capabilities where role_id = $1 and cap_key = 'work.status_own')",
+    )
+    .bind(custom.as_uuid())
+    .fetch_one(&db.admin)
+    .await
+    .unwrap();
+    assert!(!custom_has, "custom roles are not touched");
+    assert!(
+        db::roles::BUILTIN_ROLES
+            .iter()
+            .filter(|r| ["artist", "freelancer", "lead", "admin"].contains(&r.key))
+            .all(|r| r.caps().contains(&Cap::WorkStatusOwn)),
+        "freshly seeded studio roles hold it too"
+    );
+}

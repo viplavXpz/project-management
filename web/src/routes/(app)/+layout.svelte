@@ -10,6 +10,9 @@
 	// The Admin link leads to the first admin screen this person may open (none: no link).
 	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
 	const inAdmin = $derived(page.url.pathname.startsWith('/admin'));
+	const inSchedule = $derived(page.url.pathname.startsWith('/schedule'));
+	// Plan 5: the studio schedule, for people who may see the whole of it.
+	const canSchedule = $derived(data.me.studio_caps.includes('schedule.view_all'));
 
 	async function signOut() {
 		await api(fetch, '/api/auth/sign-out', { method: 'POST' });
@@ -41,7 +44,10 @@
 		<div class="bar-inner">
 			<a class="brand" href="/">Xperienz</a>
 			<nav aria-label="Main">
-				<a href="/" aria-current={!inAdmin ? 'page' : undefined}>Projects</a>
+				<a href="/" aria-current={!inAdmin && !inSchedule ? 'page' : undefined}>Projects</a>
+				{#if canSchedule}
+					<a href="/schedule" aria-current={inSchedule ? 'page' : undefined}>Schedule</a>
+				{/if}
 				{#if adminHref}
 					<a href={adminHref} aria-current={inAdmin ? 'page' : undefined}>Admin</a>
 				{/if}

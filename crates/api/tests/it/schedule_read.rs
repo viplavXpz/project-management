@@ -4,7 +4,7 @@
 //! `--features test-endpoints`).
 
 use axum::http::{Method, StatusCode};
-use chrono::{Duration, NaiveDate, TimeZone, Utc};
+use chrono::{NaiveDate, TimeZone, Utc};
 use db::testing::MemberStatus;
 use domain::capability::{Cap, studio_offerable_caps};
 use domain::ids::{MilestoneId, ProjectId, UserId};
@@ -386,8 +386,8 @@ async fn year_window_within_budget(pool: PgPool) {
     let session = h.session_for(lead).await;
     let today = chrono::NaiveDate::parse_from_str(seeded["today"].as_str().unwrap(), "%Y-%m-%d")
         .unwrap();
-    let from = today - Duration::days(30);
-    let to = from + Duration::days(364);
+    let from = today - chrono::Duration::days(30);
+    let to = from + chrono::Duration::days(364);
     let uri = format!("/api/schedule?from={from}&to={to}");
     let mut times: Vec<std::time::Duration> = Vec::new();
     let mut size = 0;
@@ -455,8 +455,8 @@ async fn small_fixture_reads_back(pool: PgPool) {
     let fx = body_json(res).await;
     assert_eq!(status, StatusCode::OK, "{fx}");
     let today = NaiveDate::parse_from_str(fx["today"].as_str().unwrap(), "%Y-%m-%d").unwrap();
-    let from = today - Duration::days(7);
-    let to = today + Duration::days(27);
+    let from = today - chrono::Duration::days(7);
+    let to = today + chrono::Duration::days(27);
     let (status, body) = schedule(
         &h,
         &h.session_for(lead).await,

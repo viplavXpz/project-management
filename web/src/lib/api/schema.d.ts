@@ -1263,6 +1263,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/templates": {
         parameters: {
             query?: never;
@@ -2185,6 +2201,8 @@ export interface components {
             start_date?: string | null;
             status: components["schemas"]["WorkStatus"];
         };
+        /** Format: uuid */
+        MilestoneId: string;
         /**
          * @description What a milestone is for. Review and Delivery are what the client sees dates for.
          * @enum {string}
@@ -2350,6 +2368,8 @@ export interface components {
         };
         /** @description Documentation-only: see [`ProjectListDoc`]. */
         ProjectDetailDoc: components["schemas"]["ProjectSummaryStudio"] | components["schemas"]["ProjectSummaryClient"];
+        /** Format: uuid */
+        ProjectId: string;
         /** @description The same body for every outcome and every inviter: no id of any kind (R21a). */
         ProjectInvitedResponse: {
             expires_at: string;
@@ -2558,6 +2578,117 @@ export interface components {
             scope_fixed: boolean;
             side: string;
         };
+        /**
+         * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
+         *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
+         */
+        ScheduleAgreedHow: {
+            /** Format: date */
+            on: string;
+            recorded: boolean;
+            via?: null | components["schemas"]["Channel"];
+        };
+        ScheduleHoliday: {
+            /** Format: date */
+            date: string;
+            name: string;
+        };
+        /** @enum {string} */
+        ScheduleItemKind: "milestone" | "task";
+        ScheduleItemRef: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ScheduleItemKind"];
+        };
+        ScheduleMilestone: {
+            /** Format: date */
+            agreed_date?: string | null;
+            agreed_how?: null | components["schemas"]["ScheduleAgreedHow"];
+            /** @description Whole-milestone assignees. */
+            assignees: components["schemas"]["UserId"][];
+            dates_placeholder: boolean;
+            editable: boolean;
+            /** Format: date */
+            end: string;
+            id: components["schemas"]["MilestoneId"];
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            pending_change?: null | components["schemas"]["SchedulePendingChange"];
+            project_id: components["schemas"]["ProjectId"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+            /** Format: int32 */
+            task_count: number;
+        };
+        /** @description One person double-booked from `start` to `end` (both working days, inside the window). */
+        ScheduleOverbooked: {
+            /** Format: date */
+            end: string;
+            items: components["schemas"]["ScheduleItemRef"][];
+            person: components["schemas"]["UserId"];
+            /** Format: date */
+            start: string;
+        };
+        /** @description A change waiting for the client on this milestone. */
+        SchedulePendingChange: {
+            kind: components["schemas"]["ChangeKind"];
+            requested_at: string;
+            /** Format: date */
+            to_date?: string | null;
+        };
+        SchedulePerson: {
+            /** Format: date */
+            access_ends_on?: string | null;
+            id: components["schemas"]["UserId"];
+            is_freelancer: boolean;
+            /** @description `null` without `people.view_artist_names`. */
+            name?: string | null;
+        };
+        ScheduleProject: {
+            code: string;
+            id: components["schemas"]["ProjectId"];
+            name: string;
+            plan_status: components["schemas"]["PlanStatus"];
+        };
+        ScheduleTask: {
+            assignee?: null | components["schemas"]["UserId"];
+            editable: boolean;
+            /** Format: date */
+            end: string;
+            id: components["schemas"]["TaskId"];
+            milestone_id: components["schemas"]["MilestoneId"];
+            name: string;
+            project_id: components["schemas"]["ProjectId"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+        };
+        /** @description The schedule of one window, as studio people with `schedule.view_all` read it. */
+        ScheduleView: {
+            /** @description `schedule.edit`. */
+            can_edit: boolean;
+            /** Format: date */
+            from: string;
+            /** @description Holidays inside the window. */
+            holidays: components["schemas"]["ScheduleHoliday"][];
+            milestones: components["schemas"]["ScheduleMilestone"][];
+            /** @description `people.view_artist_names`: without it every `name` is `null`. */
+            names_visible: boolean;
+            overbooked: components["schemas"]["ScheduleOverbooked"][];
+            people: components["schemas"]["SchedulePerson"][];
+            projects: components["schemas"]["ScheduleProject"][];
+            tasks: components["schemas"]["ScheduleTask"][];
+            /** Format: date */
+            to: string;
+            /**
+             * Format: date
+             * @description The studio's calendar day (IST). The web never computes "today" from the browser.
+             */
+            today: string;
+            /** @description Working weekdays, ISO numbers (1 = Monday ... 7 = Sunday). */
+            weekdays: number[];
+        };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
         /** @description A client-facing milestone as the Lead saw it when recording, in plan order. */
@@ -2638,6 +2769,8 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** Format: uuid */
+        TaskId: string;
         TaskStatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
@@ -6340,6 +6473,42 @@ export interface operations {
                 content?: never;
             };
             /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day, `YYYY-MM-DD`. */
+                from: string | null;
+                /** @description Last day, `YYYY-MM-DD`. */
+                to: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -317,3 +317,9 @@ Object.assign(MESSAGES, {
 		'The reason can only contain text and line breaks. Remove tabs or other special characters.',
 	already_recorded: 'A decision is already recorded for this. Reload the page to see it.'
 });
+// Plan 5: schedule and My work
+Object.assign(MESSAGES, {
+	bad_window: 'Choose a first day that is on or before the last day.',
+	window_too_large: 'Too much to show at once: choose at most 400 days.',
+	schedule_too_large: 'Too much to show at once: choose fewer weeks.'
+});
