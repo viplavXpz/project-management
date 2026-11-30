@@ -674,6 +674,7 @@ pub async fn fail_stranded_files(pool: &PgPool) -> Result<u64, sqlx::Error> {
          where f.status in ('uploaded', 'processing') and f.deleted_at is null \
            and exists (select 1 from app.jobs j \
                        where j.studio_id = f.studio_id and j.status = 'dead' \
+                         and j.kind not in ('render_model_poster', 'comment_snapshot') \
                          and j.payload->>'file_id' = f.id::text) \
            and not exists (select 1 from app.jobs j \
                            where j.studio_id = f.studio_id \
@@ -690,6 +691,7 @@ pub async fn fail_stranded_files(pool: &PgPool) -> Result<u64, sqlx::Error> {
          where f.status = 'ready' and f.deleted_at is null and not ($1 = any(f.flags)) \
            and exists (select 1 from app.jobs j \
                        where j.studio_id = f.studio_id and j.status = 'dead' \
+                         and j.kind not in ('render_model_poster', 'comment_snapshot') \
                          and j.payload->>'file_id' = f.id::text \
                          and j.finished_at > coalesce(f.ready_at, '-infinity')) \
            and not exists (select 1 from app.jobs j \
@@ -1151,4 +1153,37 @@ pub async fn commit_poster(
     }
     tx.commit().await?;
     Ok(CommitResult::Committed)
+}
+
+/// The object key of the current `kind` rendition of `file`, if it has one.
+pub async fn current_rendition_key(
+    pool: &PgPool,
+    file: FileId,
+    kind: Rendition,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select object_key from app.renditions \
+         where file_id = $1 and kind = $2 and superseded_at is null",
+    )
+    .bind(file.as_uuid())
+    .bind(kind.key())
+    .fetch_optional(pool)
+    .await
+}
+
+/// End a claimed job that has nothing to do (fenced), with `reason` as its last error.
+/// `false`: lease lost.
+pub async fn cancel_job_for(
+    pool: &PgPool,
+    job: &Claimed,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    if !jobs::lock_fenced(&mut tx, job.id, job.lease_token).await? {
+        return Ok(false);
+    }
+    end_locked(&mut tx, job, reason, now).await?;
+    tx.commit().await?;
+    Ok(true)
 }
