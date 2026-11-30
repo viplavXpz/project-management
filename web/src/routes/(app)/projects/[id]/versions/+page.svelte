@@ -136,7 +136,7 @@
 						<input type="checkbox" checked={data.settings.watermark_enabled} onchange={setProjectWatermark} aria-disabled={waiting} data-testid="project-watermark" />
 						<span>
 							Watermark on review media
-							<span class="hint">Shows each viewer’s own name, email and the time over every review file. Versions can switch it off one by one.</span>
+							<span class="hint" data-testid="watermark-help">Artists and clients see the same watermark, each with their own name. It shows the viewer’s name, email and the time over every review file, internal ones included. Versions can switch it off one by one.</span>
 						</span>
 					</label>
 				{/if}

@@ -147,6 +147,9 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await expect(dialog).toContainText('Hero still');
 	await expect(dialog).not.toContainText('grid_3000x2000');
 	await expect(dialog).toContainText('The client isn’t notified automatically yet. Send them the link.');
+	// Plan 3B D11: a release can be taken back, so the dialog no longer says it cannot.
+	await expect(dialog).toContainText('You can take a release back later; anything the client already downloaded stays with them.');
+	await expect(dialog).not.toContainText('cannot be taken back');
 	await dialog.getByRole('button', { name: 'Release to client' }).click();
 	await expect(version).toContainText('Released to the client');
 	await expect(version.getByRole('button', { name: 'Release to client' })).toHaveCount(0);

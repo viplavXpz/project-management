@@ -22,6 +22,7 @@
 	import VersionEditor from './VersionEditor.svelte';
 	import {
 		currentExrView,
+		EXR_VIEWS,
 		fileStatus,
 		isExr,
 		studioFullTitle,
@@ -371,8 +372,9 @@
 														<label class="exr">
 															<span>Colour view</span>
 															<select class="field" value={exrView[item.id] ?? currentExrView(item.file)} onchange={(e) => (exrView[item.id] = e.currentTarget.value)} data-testid="exr-view">
-																<option value="standard">Standard (sRGB)</option>
-																<option value="aces_sdr">ACES (SDR)</option>
+																{#each EXR_VIEWS as view (view.value)}
+																	<option value={view.value}>{view.label}</option>
+																{/each}
 															</select>
 														</label>
 													{/if}
