@@ -89,7 +89,13 @@ function Invoke-Scan([string[]]$paths, [string]$envPath, [string]$root) {
   foreach ($file in (Get-ScanFiles $paths)) {
     # Latin-1 maps every byte to one char, so binary files and any text encoding of ASCII
     # secrets are searched alike.
-    $text = [IO.File]::ReadAllText($file, [Text.Encoding]::GetEncoding(28591))
+    # Opened with FileShare.ReadWrite so a log another process still writes (e.g. a running
+    # Postgres's pg.log) is scanned instead of stopping the whole scan.
+    $stream = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)
+    try {
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::GetEncoding(28591), $false)
+      $text = $reader.ReadToEnd()
+    } finally { $stream.Dispose() }
     $hits = @($secrets.Keys | Where-Object { $text.Contains($secrets[$_]) })
     if ($hits.Count -gt 0) {
       $found++

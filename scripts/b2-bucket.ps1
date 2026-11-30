@@ -88,15 +88,21 @@ function Write-PasteInstructions([string]$o) {
 function Get-FailureText($err) {
   $status = $null
   $code = $null
+  $message = $null
   try { $status = [int]$err.Exception.Response.StatusCode } catch { }
   try {
     if ($err.ErrorDetails -and $err.ErrorDetails.Message) {
-      $code = ($err.ErrorDetails.Message | ConvertFrom-Json).code
+      $body = $err.ErrorDetails.Message | ConvertFrom-Json
+      $code = $body.code
+      # B2's message describes the rejected field (it never echoes the key or the token).
+      $message = [string]$body.message
+      if ($message.Length -gt 300) { $message = $message.Substring(0, 300) }
     }
   } catch { }
   $parts = @()
   if ($status) { $parts += "HTTP $status" }
   if ($code) { $parts += "B2 code '$code'" }
+  if ($message) { $parts += "B2 message '$message'" }
   if ($parts.Count -eq 0) { $parts += $err.Exception.GetType().Name }
   return @{ Status = $status; Text = ($parts -join ", ") }
 }
@@ -183,7 +189,8 @@ try {
       bucketId        = $bucket.bucketId
       lifecycleRules  = (Get-LifecycleRules)
       corsRules       = (Get-CorsRules $Origin)
-      ifRevisionMatch = $bucket.revision
+      # No ifRevisionMatch: the v2 b2_update_bucket refuses it ("unknown field"). The update
+      # replaces both rule sets whole, so a concurrent change is overwritten, never merged.
     })
   $updated = Invoke-RestMethod -Method Post -Uri "$apiUrl/b2_update_bucket" -Headers $headers -TimeoutSec $TimeoutSec `
     -ContentType "application/json" -Body $updateBody
