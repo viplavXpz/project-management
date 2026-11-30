@@ -163,7 +163,8 @@ test('share_disabled_until_ready_with_reason_text', async ({ page }) => {
 	// The reason is the button's description, and pressing it opens no dialog.
 	const describedBy = await share.getAttribute('aria-describedby');
 	expect(describedBy).toBe(await why.getAttribute('id'));
-	await share.click();
+	// Playwright treats aria-disabled as disabled and would wait for it to enable: force the click.
+	await share.click({ force: true });
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	// The API agrees.
 	const res = await page.request.post(`${projectApi()}/versions/${(v as { id: string }).id}/share`);
@@ -349,9 +350,11 @@ test('versions_axe_clean', async ({ page, browser }) => {
 	};
 	await scan(page, versionsPage());
 	await scan(page, `${versionsPage()}/${v.id}`);
-	const client = await browser.newPage();
+	// axe needs a page from a context it can open its own frames in (not browser.newPage()).
+	const ctx = await browser.newContext();
+	const client = await ctx.newPage();
 	await signInAs(client, seed.client_email);
 	await scan(client, versionsPage());
 	await scan(client, `${versionsPage()}/${v.id}`);
-	await client.close();
+	await ctx.close();
 });
