@@ -213,3 +213,22 @@ export const COMPANY_MESSAGES: Record<string, string> = {
 export const ROLE_MESSAGES: Record<string, string> = {
 	invalid_name: 'Enter a role name of up to 80 characters.'
 };
+
+// ---- Plan 3 gate fixes, worker side (failure codes and flags the media worker sets) ----
+Object.assign(FILE_FAILURE_TEXT, {
+	too_large_for_scratch:
+		'This file needs more working space than the server has to prepare it. Upload a shorter or smaller file, or ask an Admin to raise the limit.',
+	model_too_large: 'This 3D model is larger than 1 GB. Reduce it (fewer polygons, smaller textures) and upload it again.',
+	image_too_large:
+		'This image has too many pixels to prepare here (the limit depends on the server, at most 250 megapixels). Make it smaller and upload it again.',
+	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
+	tool_crashed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
+	proxy_frame_mismatch: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.',
+	proxy_invalid: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.'
+});
+
+/** Studio-only file flags the worker sets (shown next to a ready file). */
+export const WORKER_FLAG_TEXT: Record<string, string> = {
+	reprocess_failed:
+		'Re-processing this file failed, so it still shows the previous preview. Try again, or ask an Admin to check the job.'
+};
