@@ -5,7 +5,10 @@
 //! - `POST /api/test/seed`             wipe the database and create a small demo studio
 //! - `POST /api/test/sign-in-as`       start a session for a seeded user (replaces Google sign-in,
 //!   which a browser test cannot perform)
+//! - `POST /api/test/media-fixture`    a `ready` file made from the committed rendition fixtures
+//!   (so UI tests can play real proxies without running the worker); see [`media_fixture`]
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use auth::session::{SESSION_MAX_AGE_SECS, SessionToken, session_ttl};
@@ -20,7 +23,8 @@ use db::roles::seed_builtin_roles;
 use db::sessions::NewSession;
 use db::testing::{MemberStatus, StudioFixture};
 use chrono::NaiveDate;
-use domain::ids::{StudioId, UserId};
+use domain::ids::{FileId, ProjectId, RenditionId, StudioId, UserId};
+use domain::media::{object_key_original, object_key_rendition};
 use domain::planning::MilestoneKind;
 use providers::CaptureEmail;
 use serde::Deserialize;
@@ -66,6 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/last-email", get(last_email))
         .route("/api/test/seed", post(seed))
         .route("/api/test/sign-in-as", post(sign_in_as))
+        .route("/api/test/media-fixture", post(media_fixture))
 }
 
 #[derive(Deserialize)]
@@ -206,6 +211,253 @@ async fn sign_in_as(
         state.config.cookie_secure(),
     )?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+}
+
+/// Where the committed fixtures live: `MEDIA_FIXTURES_DIR`, or the repository's
+/// `web/tests/fixtures/media` (the renditions are under `renditions/{fixture}/`).
+fn fixtures_dir() -> PathBuf {
+    std::env::var_os("MEDIA_FIXTURES_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/tests/fixtures/media"))
+        })
+}
+
+/// The committed fixtures (made by `crates/worker/tests/web_fixtures.rs`).
+pub const MEDIA_FIXTURES: &[&str] = &["video", "image", "image_alpha", "model"];
+
+#[derive(Deserialize)]
+struct MediaFixtureBody {
+    project_id: Uuid,
+    /// Adds the file to this version (of the project) as a new slot's item. The version must not
+    /// be frozen yet (never shared or released).
+    version_id: Option<Uuid>,
+    /// The file's purpose: `review | final | brief`. Default: `final` on a final version,
+    /// otherwise `review`.
+    kind: Option<String>,
+    /// `video | image | image_alpha | model`.
+    fixture: String,
+    /// The new slot's name (default: the fixture's name and a number).
+    slot_name: Option<String>,
+    /// The uploader (default: the version's creator, else the studio's first studio user).
+    uploaded_by: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct FixtureManifest {
+    media_kind: String,
+    source_format: String,
+    content_type: String,
+    original_name: String,
+    /// Relative to the fixtures directory.
+    original: String,
+    width: Option<i32>,
+    height: Option<i32>,
+    fps: Option<FixtureFps>,
+    frame_count: Option<i64>,
+    duration_ms: Option<i64>,
+    has_alpha: Option<bool>,
+    flags: Vec<String>,
+    renditions: Vec<FixtureRendition>,
+}
+
+#[derive(Deserialize)]
+struct FixtureFps {
+    num: i32,
+    den: i32,
+}
+
+#[derive(Deserialize)]
+struct FixtureRendition {
+    kind: String,
+    file: String,
+    content_type: String,
+    width: Option<i32>,
+    height: Option<i32>,
+    meta: Value,
+}
+
+/// `POST /api/test/media-fixture {project_id, version_id?, kind?, fixture, slot_name?,
+/// uploaded_by?}`: stores a committed fixture's original and renditions in the object store
+/// and creates a `ready` file with its rendition rows, exactly as a worker commit leaves them
+/// (D4 keys, the pipeline's metadata). With `version_id` the file also becomes the item of a new
+/// slot on that version's milestone. `200 {file_id, slot_id, item_id}` (the last two `null`
+/// without a version). Local origins only, like the other destructive test endpoints.
+async fn media_fixture(
+    State(state): State<AppState>,
+    Json(body): Json<MediaFixtureBody>,
+) -> Result<Json<Value>, ApiError> {
+    let admin = owner_pool(&state, 2).await?;
+    if !MEDIA_FIXTURES.contains(&body.fixture.as_str()) {
+        return Err(ApiError::Unprocessable("unknown_fixture"));
+    }
+    let root = fixtures_dir();
+    let dir = root.join("renditions").join(&body.fixture);
+    let text = std::fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|_| ApiError::Internal("fixture manifest missing"))?;
+    let m: FixtureManifest =
+        serde_json::from_str(&text).map_err(|_| ApiError::Internal("fixture manifest invalid"))?;
+
+    let studio: Uuid = sqlx::query_scalar("select studio_id from app.projects where id = $1")
+        .bind(body.project_id)
+        .fetch_optional(&admin)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // The version, its milestone, creator, kind and whether its items are frozen.
+    let version: Option<(Uuid, Uuid, String, bool)> = match body.version_id {
+        Some(v) => Some(
+            sqlx::query_as(
+                "select milestone_id, created_by, kind, ever_shared or released_at is not null \
+                 from app.versions where id = $1 and project_id = $2 and deleted_at is null",
+            )
+            .bind(v)
+            .bind(body.project_id)
+            .fetch_optional(&admin)
+            .await?
+            .ok_or(ApiError::NotFound)?,
+        ),
+        None => None,
+    };
+    if version.as_ref().is_some_and(|v| v.3) {
+        return Err(ApiError::Unprocessable("version_frozen"));
+    }
+    let purpose = match (body.kind.as_deref(), &version) {
+        (Some(k @ ("review" | "final" | "brief")), _) => k.to_string(),
+        (Some(_), _) => return Err(ApiError::Unprocessable("purpose_not_allowed")),
+        (None, Some((_, _, kind, _))) if kind == "final" => "final".to_string(),
+        (None, _) => "review".to_string(),
+    };
+    let uploaded_by: Uuid = match (body.uploaded_by, &version) {
+        (Some(u), _) => u,
+        (None, Some((_, created_by, _, _))) => *created_by,
+        (None, None) => sqlx::query_scalar(
+            "select id from app.users where studio_id = $1 and side = 'studio' \
+             order by created_at, id limit 1",
+        )
+        .bind(studio)
+        .fetch_optional(&admin)
+        .await?
+        .ok_or(ApiError::NotFound)?,
+    };
+
+    let ids = |id: Uuid| (StudioId(studio), ProjectId(body.project_id), FileId(id));
+    let file = Uuid::now_v7();
+    let (s, p, f) = ids(file);
+    let original_key = object_key_original(s, p, f);
+    let original = root.join(&m.original);
+    let size = std::fs::metadata(&original)
+        .map_err(|_| ApiError::Internal("fixture original missing"))?
+        .len();
+    state
+        .storage
+        .put_file(&original_key, &original, &m.content_type)
+        .await?;
+    let mut renditions = Vec::with_capacity(m.renditions.len());
+    for r in &m.renditions {
+        let id = RenditionId::new();
+        let key = object_key_rendition(s, p, f, id, &r.file);
+        let path = dir.join(&r.file);
+        let bytes = std::fs::metadata(&path)
+            .map_err(|_| ApiError::Internal("fixture rendition missing"))?
+            .len();
+        state.storage.put_file(&key, &path, &r.content_type).await?;
+        renditions.push((id, key, r, bytes));
+    }
+
+    let now = state.clock.now();
+    let mut tx = admin.begin().await?;
+    sqlx::query(
+        "insert into app.files (id, studio_id, project_id, purpose, media_kind, source_format, \
+         original_name, content_type, size_bytes, object_key, status, flags, width, height, \
+         fps_num, fps_den, frame_count, duration_ms, has_alpha, probe, uploaded_by, created_at, \
+         ready_at) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ready', $11, $12, $13, $14, $15, $16, \
+         $17, $18, $19, $20, $21, $21)",
+    )
+    .bind(file)
+    .bind(studio)
+    .bind(body.project_id)
+    .bind(&purpose)
+    .bind(&m.media_kind)
+    .bind(&m.source_format)
+    .bind(&m.original_name)
+    .bind(&m.content_type)
+    .bind(i64::try_from(size).unwrap_or(i64::MAX))
+    .bind(&original_key)
+    .bind(&m.flags)
+    .bind(m.width)
+    .bind(m.height)
+    .bind(m.fps.as_ref().map(|f| f.num))
+    .bind(m.fps.as_ref().map(|f| f.den))
+    .bind(m.frame_count)
+    .bind(m.duration_ms)
+    .bind(m.has_alpha)
+    .bind(json!({ "fixture": body.fixture }))
+    .bind(uploaded_by)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    for (id, key, r, bytes) in &renditions {
+        sqlx::query(
+            "insert into app.renditions (id, studio_id, project_id, file_id, kind, object_key, \
+             content_type, size_bytes, width, height, meta, created_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(id.as_uuid())
+        .bind(studio)
+        .bind(body.project_id)
+        .bind(file)
+        .bind(&r.kind)
+        .bind(key)
+        .bind(&r.content_type)
+        .bind(i64::try_from(*bytes).unwrap_or(i64::MAX))
+        .bind(r.width)
+        .bind(r.height)
+        .bind(&r.meta)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let (mut slot, mut item) = (None::<Uuid>, None::<Uuid>);
+    if let (Some(version_id), Some((milestone, created_by, _, _))) = (body.version_id, &version) {
+        let position: i32 = sqlx::query_scalar(
+            "select coalesce(max(position), -1) + 1 from app.slots where milestone_id = $1",
+        )
+        .bind(milestone)
+        .fetch_one(&mut *tx)
+        .await?;
+        let name = body
+            .slot_name
+            .clone()
+            .unwrap_or_else(|| format!("{} {}", body.fixture, position + 1));
+        let slot_id: Uuid = sqlx::query_scalar(
+            "insert into app.slots (studio_id, project_id, milestone_id, name, position, created_by) \
+             values ($1, $2, $3, $4, $5, $6) returning id",
+        )
+        .bind(studio)
+        .bind(body.project_id)
+        .bind(milestone)
+        .bind(&name)
+        .bind(position)
+        .bind(created_by)
+        .fetch_one(&mut *tx)
+        .await?;
+        let item_id: Uuid = sqlx::query_scalar(
+            "insert into app.version_items (studio_id, project_id, version_id, slot_id, file_id, position) \
+             select $1, $2, $3, $4, $5, coalesce(max(position), 0) + 1 \
+             from app.version_items where version_id = $3 returning id",
+        )
+        .bind(studio)
+        .bind(body.project_id)
+        .bind(version_id)
+        .bind(slot_id)
+        .bind(file)
+        .fetch_one(&mut *tx)
+        .await?;
+        (slot, item) = (Some(slot_id), Some(item_id));
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "file_id": file, "slot_id": slot, "item_id": item })))
 }
 
 #[cfg(test)]
