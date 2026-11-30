@@ -21,6 +21,10 @@ export default defineConfig({
 	...base,
 	testMatch: /.*\.prod\.spec\.ts/,
 	testIgnore: [],
+	// One API and one database serve every production test, and each test's seed wipes it: run them
+	// one at a time (the base config's parallel workers each have their own, this one has a single set).
+	workers: 1,
+	fullyParallel: false,
 	use: { baseURL: WEB, trace: 'retain-on-failure' },
 	// Branded Chrome (D28): Playwright's bundled Chromium cannot decode H.264 proxies.
 	projects: [{ name: 'chrome', use: { ...devices['Desktop Chrome'], channel: 'chrome' } }],
