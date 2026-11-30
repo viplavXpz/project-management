@@ -15,20 +15,53 @@
 #   test     tools + the Rust toolchain (deploy/docker-compose.dev.yml `worker-test`)
 #   runtime  tools + the binary, non-root (the default target)
 #
-# Every version is pinned. The apt pins are Debian 13.8's current versions: when Debian ships a
-# security update the old version leaves the mirror and the build fails at apt-get, which is the
-# signal to bump the pin here deliberately (apt-cache policy <package> in debian:13.8-slim).
+# Every version is pinned (O-8, W-14):
+# - base images by digest (`docker buildx imagetools inspect <image>` gives the index digest);
+# - apt packages by version, installed from a **dated snapshot** of the Debian archive
+#   (snapshot.debian.org, `DEBIAN_SNAPSHOT`), so a security update that leaves the live mirror
+#   never breaks the build; the image changes only when the snapshot date and the pins are
+#   bumped together, deliberately. To bump: pick a new date, then for each pin
+#   `apt-cache policy <package>` in a container whose sources point at that snapshot.
+#   `--build-arg DEBIAN_SNAPSHOT=` (empty) builds from the live mirrors instead (the pins must
+#   then still be current there).
 
-ARG DEBIAN_IMAGE=debian:13.8-slim
+ARG DEBIAN_IMAGE=debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG RUST_IMAGE=rust:1.97.0-trixie@sha256:b92b8c8574f8f3b207fcb0912fb3e2de4041580b5934d90312d53938c9a038a9
+ARG DEBIAN_SNAPSHOT=20261130T000000Z
 
-FROM rust:1.97.0-trixie AS build
+FROM ${RUST_IMAGE} AS rust
+
+FROM ${RUST_IMAGE} AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 # --locked: exactly the dependency versions in Cargo.lock.
 RUN cargo build --release --locked -p worker --bin xp-worker
 
-FROM ${DEBIAN_IMAGE} AS fetch
+FROM ${DEBIAN_IMAGE} AS debian
+ARG DEBIAN_SNAPSHOT
+# The dated archive snapshot (plain http: there are no CA certificates yet; apt checks the
+# Release signatures with the image's keyring either way).
+RUN if [ -n "${DEBIAN_SNAPSHOT}" ]; then \
+        printf '%s\n' \
+          'Types: deb' \
+          "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
+          'Suites: trixie trixie-updates' \
+          'Components: main' \
+          'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+          'Check-Valid-Until: no' \
+          '' \
+          'Types: deb' \
+          "URIs: http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}" \
+          'Suites: trixie-security' \
+          'Components: main' \
+          'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
+          'Check-Valid-Until: no' \
+          > /etc/apt/sources.list.d/debian.sources; \
+        printf 'Acquire::Retries "5";\nAcquire::http::Timeout "60";\n' > /etc/apt/apt.conf.d/80snapshot; \
+    fi
+
+FROM debian AS fetch
 ARG NODE_VERSION=24.22.3
 ARG NODE_SHA256=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
 ARG KTX_VERSION=4.4.2
@@ -62,8 +95,9 @@ COPY deploy/worker-tools/package.json deploy/worker-tools/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund \
     && npm cache clean --force
 COPY deploy/worker-tools/gltf-validator.mjs ./gltf-validator.mjs
+COPY deploy/worker-tools/glb-clean.mjs ./glb-clean.mjs
 
-FROM ${DEBIAN_IMAGE} AS tools
+FROM debian AS tools
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates=20250419+deb13u1 \
@@ -82,7 +116,8 @@ COPY --from=fetch /opt/ocio /opt/ocio
 COPY --from=fetch /opt/worker-tools /opt/worker-tools
 RUN ln -s /opt/worker-tools/node_modules/.bin/gltf-transform /usr/local/bin/gltf-transform \
     && printf '#!/bin/sh\nexec /opt/node/bin/node /opt/worker-tools/gltf-validator.mjs "$@"\n' > /usr/local/bin/gltf-validator \
-    && chmod 0755 /usr/local/bin/gltf-validator
+    && printf '#!/bin/sh\nexec /opt/node/bin/node /opt/worker-tools/glb-clean.mjs "$@"\n' > /usr/local/bin/glb-clean \
+    && chmod 0755 /usr/local/bin/gltf-validator /usr/local/bin/glb-clean
 ENV PATH=/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     # The root filesystem is read-only in production; HOME points at the /tmp tmpfs so tools that
     # touch a cache directory do not fail. Large temporaries belong in the job's scratch dir.
@@ -95,6 +130,7 @@ RUN ffmpeg -hide_banner -encoders | grep -q libx264 && ffmpeg -hide_banner -vers
     && oiiotool --version     && oiiotool --colorconfiginfo | grep -q "ACEScg" \
     && gltf-transform --version \
     && gltf-validator --version \
+    && glb-clean --version \
     && ktx --version
 # The worker's unprivileged user; /scratch is owned by it so a fresh named volume inherits that.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin xperienz \
@@ -104,8 +140,9 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin xper
 FROM tools AS test
 # The Rust toolchain from the official image (same version as rust-toolchain.toml) plus a C
 # toolchain for crates with build scripts. Dev only: never shipped.
-COPY --from=rust:1.97.0-trixie /usr/local/rustup /usr/local/rustup
-COPY --from=rust:1.97.0-trixie /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         gcc=4:14.2.0-1 g++=4:14.2.0-1 libc6-dev=2.41-12+deb13u5 make=4.4.1-2 cmake=3.31.6-2 \
