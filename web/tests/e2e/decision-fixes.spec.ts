@@ -258,7 +258,8 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 
 test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ page, browser }) => {
 	await signInAs(page, seed.lead_email);
-	await fixture(page, 'draft_no_client');
+	// Sent, so Riya is still on the project: a client taken off it gets a 404, never the history.
+	await fixture(page, 'sent');
 	await open(page);
 	const agreed = istDay(-3);
 	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
