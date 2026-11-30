@@ -707,6 +707,95 @@ impl StudioFixture {
         Ok(id)
     }
 
+    /// A final version on `milestone` (the Delivery milestone), released with client number
+    /// `client_number`, no items. Written the way a release writes it (Plan 3B migration 0021
+    /// marks it `ever_released`), so it also works on a schema before 0021. Returns its id.
+    pub async fn released_final(
+        &self,
+        milestone: MilestoneId,
+        number: i32,
+        client_number: i32,
+        created_by: UserId,
+    ) -> sqlx::Result<Uuid> {
+        let id = self
+            .version(NewVersion {
+                kind: "final",
+                ..NewVersion::internal(milestone, number, created_by)
+            })
+            .await?;
+        sqlx::query(
+            "update app.versions set client_number = $2, released_at = now(), \
+             released_by = created_by where id = $1",
+        )
+        .bind(id)
+        .bind(client_number)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// An on-behalf record (Plan 3B) of `project`: `kind` is `'plan_confirmation'` or
+    /// `'date_change_decision'`, `via` a channel key. Written by the owner. Returns its id.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn on_behalf(
+        &self,
+        project: ProjectId,
+        kind: &str,
+        subject: Uuid,
+        via: &str,
+        agreed_on: NaiveDate,
+        note: &str,
+        recorded_by: UserId,
+    ) -> sqlx::Result<Uuid> {
+        sqlx::query_scalar(
+            "insert into app.on_behalf_records \
+             (studio_id, project_id, subject_kind, subject_id, via, agreed_on, note, recorded_by, recorded_at) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, now()) returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(project.as_uuid())
+        .bind(kind)
+        .bind(subject)
+        .bind(via)
+        .bind(agreed_on)
+        .bind(note)
+        .bind(recorded_by.as_uuid())
+        .fetch_one(&self.admin)
+        .await
+    }
+
+    /// A project history row (Plan 3B): `kind` e.g. `'plan_confirmed'`, `actor_side`
+    /// `'client' | 'studio'`. Written by the owner. Returns its id.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn history_row(
+        &self,
+        project: ProjectId,
+        kind: &str,
+        actor_side: &str,
+        actor: Option<UserId>,
+        on_behalf: Option<Uuid>,
+        subject: Uuid,
+        happened_on: NaiveDate,
+        facts: serde_json::Value,
+    ) -> sqlx::Result<Uuid> {
+        sqlx::query_scalar(
+            "insert into app.project_history \
+             (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
+             values ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9) returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(project.as_uuid())
+        .bind(kind)
+        .bind(happened_on)
+        .bind(actor_side)
+        .bind(actor.map(|u| u.as_uuid()))
+        .bind(on_behalf)
+        .bind(subject)
+        .bind(facts)
+        .fetch_one(&self.admin)
+        .await
+    }
+
     /// A file row with an object key in the D4 layout. Returns the file id.
     pub async fn file(&self, f: NewFile<'_>) -> sqlx::Result<Uuid> {
         let id = Uuid::now_v7();
