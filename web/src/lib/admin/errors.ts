@@ -70,6 +70,23 @@ const MESSAGES: Record<string, string> = {
 	invalid_note: 'Keep the note short (200 characters for the client note, 500 for other notes), on one line.',
 	invalid_job_type: 'Keep the kind of job to 60 characters, on one line.',
 
+	// Media: sharing, release, watermarks, downloads, briefs, admin jobs (Plan 3, Task 13).
+	final_not_shareable: 'Final masters are released to the client, not shared for review.',
+	internal_milestone: "Versions on an internal milestone can't be shared with the client.",
+	already_shared: 'This version is already shared with the client.',
+	empty_version: 'Add at least one file to this version first.',
+	files_not_ready:
+		'Some files in this version are still processing or failed. Wait until they are all ready, or replace them.',
+	not_shared: "This version isn't shared with the client.",
+	not_final: 'Only final versions on the delivery milestone can be released.',
+	already_released: 'These masters have already been released to the client.',
+	final_not_released: "This final hasn't been released to the client yet, so it can't be downloaded.",
+	not_own_brief: 'You can only change or remove brief files you uploaded yourself.',
+	brief_note_locked: "A brief file's note can't be changed after it is uploaded. Upload it again with the new note.",
+	file_in_version: "This file is part of a version, so it can't be removed.",
+	invalid_job_status: 'Choose a job status from the list.',
+	job_not_replayable: 'Only failed or dead jobs can be run again. This one has already been queued.',
+
 	preview_read_only:
 		"You're previewing the app as someone else, so nothing can be changed. Exit the preview to make changes (if you started it in another tab, reload this page).",
 	request_stale: 'The date this asked about is no longer the agreed one. Ask the studio to send a new request.',
@@ -93,9 +110,81 @@ const MESSAGES: Record<string, string> = {
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	preview_needs_all_projects:
 		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',
+	has_versions:
+		'This milestone already has versions, so it is kept for the record and cannot be removed.',
 	rate_limited: 'Too many requests. Please wait a moment and try again.',
-	invalid_request: "Some of what you entered isn't valid. Please check it and try again."
+	invalid_request: "Some of what you entered isn't valid. Please check it and try again.",
+
+	// Uploads, versions and slots (Plan 3).
+	storage_unavailable: "The file store can't be reached right now. Please try again in a moment.",
+	project_archived: 'This project is archived, so nothing can be uploaded, shared or changed.',
+	empty_file: 'That file is empty.',
+	file_too_large: 'Files can be at most 10 GB.',
+	unsupported_type:
+		'That kind of file isn’t supported here. Review files and masters can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
+	purpose_not_allowed: 'You can only upload brief files here.',
+	note_only_for_briefs: 'Only brief files can have a note.',
+	note_too_long: 'Keep the note short (300 characters for a brief, 500 for a version).',
+	bad_filename: 'The file name is too long or contains characters that can’t be used. Rename the file and try again.',
+	too_many_uploads:
+		'You have 50 unfinished uploads. Finish or cancel some of them before starting another.',
+	upload_not_active: 'This upload has already finished or been cancelled. Start it again.',
+	upload_expired: 'This upload was left unfinished for more than 7 days, so it has expired. Start it again.',
+	upload_completing: 'This upload is being finished right now, so it can’t be cancelled.',
+	bad_part_numbers: 'The upload asked for the wrong parts of the file. Reload the page and resume it.',
+	parts_missing: 'Some parts of the file never arrived, so the upload was cancelled. Please upload the file again.',
+	size_mismatch:
+		'The file that arrived is not the size that was announced, so the upload was cancelled. Please upload the file again.',
+	file_purpose_mismatch:
+		'That file was uploaded for a different use (review, final master or brief), so it can’t go here.',
+	version_frozen:
+		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
+	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',
+	bad_slot_name: 'Enter an item name of up to 80 characters, on one line.',
+	slot_name_taken: 'This milestone already has an item with that name.',
+	duplicate_slot: 'Each item can appear only once in a version.',
+	file_not_found: 'That file doesn’t exist on this project any more.',
+	file_not_uploaded: 'That file never finished uploading. Upload it again.',
+	carry_source_missing: 'The earlier version has no file for that item to carry over.',
+	not_delivery_milestone: 'Final masters can only go on the final delivery milestone.',
+	label_too_long: 'Keep the version label to 80 characters.',
+	invalid_label: 'Keep the version label on one line.',
+	version_shared: 'This version has been shown to the client, so it is kept for the record. You can unshare it instead.',
+	exr_view_not_applicable: 'Only EXR images have a colour view to choose.',
+	bad_exr_view: 'Choose the standard or the ACES colour view.',
+	not_processable: 'This kind of file isn’t processed, so there is nothing to redo.',
+	unsupported_frame_rate:
+		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.',
+	// Plan 3 gate fixes (backend).
+	slot_in_use:
+		'This item is still used by a version, or by one the client has seen, so it can’t be removed. Take it out of the version first.',
+	file_not_attachable:
+		'That file can’t be added: it hasn’t finished uploading, or it couldn’t be prepared. Upload it again.',
+	file_processing: 'This file is already being prepared. Wait until that finishes, then try again.',
+	brief_quota:
+		'Brief files can be up to 2 GB each, and up to 20 GB for the whole project. Remove an old brief file or send a smaller one.',
+	upload_in_progress: 'This file is still uploading. Cancel the upload instead.'
 };
+
+/**
+ * Plain sentences for files the server could not prepare (the processing job's permanent
+ * failures, `failure_code` on a studio file). Studio only: clients never see failures.
+ */
+export const FILE_FAILURE_TEXT: Record<string, string> = {
+	corrupt: 'The file was damaged on the way (its check did not match). Please upload it again.',
+	type_mismatch: 'The file’s contents do not match its name (for example a renamed file). Check the file and upload it again.',
+	unsupported_codec: 'This video uses a codec that can’t be played back here. Export it as H.264 or ProRes and upload it again.',
+	unsupported_frame_rate:
+		'This video’s frame rate is outside what the player supports (up to 120 frames per second). Export it at a standard frame rate and upload it again.',
+	image_too_large: 'This image is larger than 250 megapixels. Make it smaller and upload it again.',
+	psd_no_composite: 'This PSD has no flattened preview. Save it with Maximize Compatibility and upload it again.',
+	model_invalid: 'This 3D model has errors. Check it in a glTF validator and upload it again.',
+	size_mismatch: 'The file that arrived is not the size that was announced. Please upload it again.',
+	processing_timeout: 'Preparing this file took too long and was stopped. Re-process it, or upload a smaller file.'
+};
+
+/** For a failure without a sentence of its own. */
+export const FILE_FAILED_FALLBACK = 'This file could not be prepared. Upload it again, or ask an Admin to check it.';
 
 const FALLBACK = "That change isn't allowed.";
 
@@ -132,4 +221,64 @@ export const COMPANY_MESSAGES: Record<string, string> = {
 /** Wording for the role editor. */
 export const ROLE_MESSAGES: Record<string, string> = {
 	invalid_name: 'Enter a role name of up to 80 characters.'
+};
+
+// ---------------------------------------------------------------------------------------------
+// Plan 3 gate fixes, web side (P-12, QA3-12): more failure codes in plain words, and the flags a
+// prepared file can carry, as sentences (never a raw code). The API codes the backend adds in
+// this round (`slot_in_use`, `file_processing`, `file_not_attachable`) get their sentences in the
+// backend's own block.
+// ---------------------------------------------------------------------------------------------
+
+Object.assign(FILE_FAILURE_TEXT, {
+	// QA3-12: a random or damaged file named .mov lands here too, not only a renamed one.
+	type_mismatch:
+		'This file can’t be read as the kind of file its name says: it may be damaged, or renamed from another type. Check the file and upload it again.',
+	file_missing: 'The uploaded file is missing from storage. Please upload it again.',
+	upload_failed: 'The upload did not finish. Please upload the file again.',
+	too_large_for_scratch:
+		'This file is too large for the server to prepare. Make it smaller (shorter, or a lower resolution) and upload it again.',
+	tool_failed: 'Preparing this file failed. Re-process it, or ask an Admin to check it.'
+} satisfies Record<string, string>);
+
+/** What each flag on a prepared file means (studio only; shown under the file). */
+export const FILE_FLAG_TEXT: Record<string, string> = {
+	vfr_source:
+		'The source has a variable frame rate. The preview plays at a constant rate, so frame numbers may differ slightly from the source.',
+	approximate_colour: 'The source’s colour information was incomplete, so the preview’s colours are approximate.',
+	thumbnail_failed: 'No thumbnail could be made for this file. The file itself is fine.',
+	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.'
+};
+
+/** The sentences for a file's flags (an unknown flag gets a general sentence, never its code). */
+export function flagSentences(flags: readonly string[]): string[] {
+	const out: string[] = [];
+	for (const f of flags) {
+		const text = FILE_FLAG_TEXT[f] ?? WORKER_FLAG_TEXT[f] ?? 'There is a note on how this file was prepared. Ask an Admin for details.';
+		if (!out.includes(text)) out.push(text);
+	}
+	return out;
+}
+
+/** The plain sentence for a file's failure code. */
+export function failureSentence(code: string | null | undefined): string {
+	return FILE_FAILURE_TEXT[code ?? ''] ?? FILE_FAILED_FALLBACK;
+}
+// ---- Plan 3 gate fixes, worker side (failure codes and flags the media worker sets) ----
+Object.assign(FILE_FAILURE_TEXT, {
+	too_large_for_scratch:
+		'This file needs more working space than the server has to prepare it. Upload a shorter or smaller file, or ask an Admin to raise the limit.',
+	model_too_large: 'This 3D model is larger than 1 GB. Reduce it (fewer polygons, smaller textures) and upload it again.',
+	image_too_large:
+		'This image has too many pixels to prepare here (the limit depends on the server, at most 250 megapixels). Make it smaller and upload it again.',
+	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
+	tool_crashed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
+	proxy_frame_mismatch: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.',
+	proxy_invalid: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.'
+});
+
+/** Studio-only file flags the worker sets (shown next to a ready file). */
+export const WORKER_FLAG_TEXT: Record<string, string> = {
+	reprocess_failed:
+		'Re-processing this file failed, so it still shows the previous preview. Try again, or ask an Admin to check the job.'
 };

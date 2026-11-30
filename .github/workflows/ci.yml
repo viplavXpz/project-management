@@ -37,6 +37,10 @@ jobs:
         run: cargo run --locked -q -p api --bin migrate
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # Local S3 storage (Garage) for the storage crate's conformance tests; their defaults
+      # (and .env.example) point at it on localhost:3900.
+      - name: Start and initialise Garage
+        run: sh deploy/garage/init.sh
       - run: cargo test --locked --workspace
 
   # Migrations applied on top of a database created and seeded by the PREVIOUS release, as a
@@ -102,6 +106,11 @@ jobs:
       - name: Create roles and database
         working-directory: .
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      # The media specs upload to and play from the local Garage (playwright.config.ts defaults
+      # to E2E_STORAGE=garage); the bucket's CORS allows the dev server and preview origins.
+      - name: Start and initialise Garage
+        working-directory: .
+        run: sh deploy/garage/init.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22
@@ -119,8 +128,44 @@ jobs:
       # The production build, behind its real Content-Security-Policy (the dev server sends
       # none), so a CSP regression fails here rather than in production.
       - run: npm run build
+      # After the build: the chunk check reads its Vite manifest, and fails (not skips) in CI
+      # when the manifest is missing (F-13).
+      - name: Unit tests
+        run: npx vitest run
       - name: Smoke tests (production build)
         run: npx playwright test -c playwright.prod.config.ts
+
+  # Worker tests that need the media tools (ffmpeg, vips, oiiotool, gltf-transform, KTX, the
+  # validator and glb-clean), inside the worker's `test` image: exactly the tool versions
+  # production runs. Against the job's Postgres on the host network.
+  worker-media:
+    runs-on: ubuntu-24.04
+    services:
+      postgres: *postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Build the worker test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/worker.Dockerfile
+          target: test
+          load: true
+          push: false
+          tags: xperienz-worker-test:ci
+          cache-from: type=gha,scope=worker-test
+          cache-to: type=gha,mode=max,scope=worker-test
+      - name: Worker tests with the media tools
+        run: |
+          docker run --rm --network host -v "$PWD:/src" -w /src \
+            -e CARGO_TARGET_DIR=/src/target/worker-media \
+            -e DATABASE_URL -e APP_DATABASE_URL -e MIGRATOR_DATABASE_URL \
+            -e WORKER_DATABASE_URL=postgres://xp_worker:xp_worker_dev@127.0.0.1:5544/xperienz \
+            -e WORKER_POOL=general -e SCRATCH_DIR=/tmp/scratch \
+            xperienz-worker-test:ci cargo test --locked -p worker --features media-tools
 
   images:
     runs-on: ubuntu-24.04
@@ -136,6 +181,15 @@ jobs:
           tags: xperienz-api:ci
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
+      - name: Build the worker image (includes the media-tool smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/worker.Dockerfile
+          push: false
+          tags: xperienz-worker:ci
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
       - name: Build the web image
         uses: docker/build-push-action@v6
         with:
@@ -148,16 +202,22 @@ jobs:
       - name: Compose file is valid
         run: |
           printf '%s\n' APP_HOST=ci.example.com POSTGRES_PASSWORD=x APP_DB_PASSWORD=x \
-            MIGRATOR_DB_PASSWORD=x OTP_HMAC_SECRET=x GOOGLE_CLIENT_ID=x GOOGLE_CLIENT_SECRET=x \
-            GOOGLE_WORKSPACE_DOMAIN=example.com > /tmp/ci.env
+            MIGRATOR_DB_PASSWORD=x WORKER_DB_PASSWORD=x OTP_HMAC_SECRET=x GOOGLE_CLIENT_ID=x \
+            GOOGLE_CLIENT_SECRET=x GOOGLE_WORKSPACE_DOMAIN=example.com \
+            STORAGE_ENDPOINT=https://s3.example.com STORAGE_PUBLIC_ENDPOINT=https://s3.example.com \
+            STORAGE_REGION=r STORAGE_BUCKET=b STORAGE_ACCESS_KEY_ID=k STORAGE_SECRET_ACCESS_KEY=s \
+            > /tmp/ci.env
           docker compose -f deploy/docker-compose.yml --env-file /tmp/ci.env config -q
+      # Worker limits, scratch volume, no pgdata mount, and a :? guard on every storage value.
+      - name: Compose safety rules
+        run: pwsh -NoProfile -File scripts/check-compose.ps1
 
   # Publishing is switched on by setting the repository variable REGISTRY (e.g. ghcr.io/<owner>)
   # and, for a registry other than GHCR, the secrets REGISTRY_USERNAME / REGISTRY_PASSWORD.
   # Until then this job is skipped and the server keeps building its own images.
   publish:
     if: ${{ vars.REGISTRY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [rust, migrations-upgrade, web, images]
+    needs: [rust, migrations-upgrade, web, worker-media, images]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -184,3 +244,11 @@ jobs:
           push: true
           tags: ${{ vars.REGISTRY }}/xperienz-web:${{ github.sha }}
           cache-from: type=gha,scope=web
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/worker.Dockerfile
+          push: true
+          tags: ${{ vars.REGISTRY }}/xperienz-worker:${{ github.sha }}
+          cache-from: type=gha,scope=worker
+

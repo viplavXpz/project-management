@@ -11,7 +11,7 @@ use domain::planning::{
     EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, client_dates_in_order,
     milestone_edit_effect, structure_edit_effect,
 };
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 /// A milestone as studio users see it.
@@ -544,16 +544,65 @@ pub async fn delete_returning(
     // Its assignees (whole-milestone and on its tasks) go with it; whoever has no assignment
     // left on the project loses access (review S3-1).
     let people = people_of(conn, id).await?;
-    sqlx::query("delete from app.milestones where id = $1")
-        .bind(id.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    // Versions and slots (Plan 3) keep their milestone: history survives (D21).
+    if !delete_unless_media(conn, id).await? {
+        return Ok((EditOutcome::Refused("has_versions"), None));
+    }
     let by: Option<Uuid> = sqlx::query_scalar("select app.current_user_id()")
         .fetch_one(&mut *conn)
         .await?;
     release_people(conn, found.project_id, &people, by.map(UserId), now).await?;
     let plan_status = apply_effect(conn, found.project_id, plan, effect, now).await?;
     Ok((EditOutcome::Applied { plan_status }, Some(found)))
+}
+
+/// Delete the milestone row unless media holds it; `false` (nothing deleted) when a version or
+/// a slot references it. The foreign keys from media rows are RESTRICT (SQLSTATE `23001`) and
+/// see every row, including soft-deleted versions and versions a client cannot see, so the
+/// delete itself is the check; it runs in a savepoint so the refusal leaves the transaction
+/// usable. The caller holds the project lock.
+pub(crate) async fn delete_unless_media(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+) -> Result<bool, sqlx::Error> {
+    let mut savepoint = conn.begin().await?;
+    let deleted = sqlx::query("delete from app.milestones where id = $1")
+        .bind(id.as_uuid())
+        .execute(&mut *savepoint)
+        .await;
+    match deleted {
+        Ok(_) => {
+            savepoint.commit().await?;
+            Ok(true)
+        }
+        Err(err) => {
+            savepoint.rollback().await?;
+            if crate::versions::sqlstate_is(&err, "23001") {
+                Ok(false)
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
+/// Whether media (a version, soft-deleted or not, or a slot) holds the milestone: a delete
+/// attempted in a savepoint and always rolled back (see [`delete_unless_media`]). Any other
+/// failure of the attempt answers `false`; the real delete re-checks.
+pub(crate) async fn has_media(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+) -> Result<bool, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| {
+        let mut savepoint = c.begin().await?;
+        let attempt = sqlx::query("delete from app.milestones where id = $1")
+            .bind(id.as_uuid())
+            .execute(&mut *savepoint)
+            .await;
+        savepoint.rollback().await?;
+        Ok(matches!(attempt, Err(ref err) if crate::versions::sqlstate_is(err, "23001")))
+    })
+    .await
 }
 
 /// Everyone assigned to the milestone, as a whole-milestone assignee or on one of its tasks

@@ -24,7 +24,8 @@ use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
 use crate::milestones::{
-    allowing_agreed_change, apply_effect, list_studio, lock_project, people_of, release_people,
+    allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio, lock_project,
+    people_of, release_people,
 };
 
 /// What the studio asks the client to approve.
@@ -178,6 +179,10 @@ pub async fn request(
             if kind == MilestoneKind::Delivery.as_str() {
                 return Ok(RequestOutcome::Refused("delivery_required"));
             }
+            // A milestone with versions is history (D21): it is never removed.
+            if input.asked == Asked::Remove && has_media(conn, input.milestone).await? {
+                return Ok(RequestOutcome::Refused("has_versions"));
+            }
         }
     }
     let pending: bool = sqlx::query_scalar(
@@ -326,10 +331,11 @@ async fn decide_in_window(
                 // The milestone's assignees go with it; whoever has no assignment left on the
                 // project loses access, as when the studio deletes a milestone (review S3-1).
                 let people = people_of(conn, MilestoneId(milestone)).await?;
-                sqlx::query("delete from app.milestones where id = $1")
-                    .bind(milestone)
-                    .execute(&mut *conn)
-                    .await?;
+                // Versions may have arrived since the request (even internal ones, which the
+                // client cannot see): then it can no longer be approved.
+                if !delete_unless_media(conn, MilestoneId(milestone)).await? {
+                    return Ok(DecideOutcome::Refused("request_stale"));
+                }
                 release_people(conn, project, &people, Some(by), now).await?;
                 apply_effect(conn, project, plan, structure_edit_effect(plan, m_kind), now).await?;
             }

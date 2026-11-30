@@ -1,0 +1,215 @@
+<!--
+	One file on stage: the right player for the manifest's media kind, with the viewer watermark
+	on top (D10). The `stage` element is what goes fullscreen, so the watermark goes with it.
+	Where the Fullscreen API cannot take an element (iOS Safari only fullscreens <video>, which
+	would drop the overlay) the stage fills the viewport with CSS instead; Escape leaves it.
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { failureSentence } from '$lib/admin/errors';
+	import ImageViewer from './ImageViewer.svelte';
+	import ModelViewer from './ModelViewer.svelte';
+	import VideoPlayer from './VideoPlayer.svelte';
+	import Watermark from './Watermark.svelte';
+	import { isStudioManifest, type MediaManifest } from './types';
+
+	let {
+		manifest,
+		refresh,
+		label = 'Media',
+		frame = $bindable(0),
+		stage = $bindable()
+	}: {
+		manifest: MediaManifest;
+		/** Fetch a fresh manifest (the parent then passes it in); used when a URL has expired. */
+		refresh?: () => Promise<unknown>;
+		/** What the file is called for this viewer (the slot name; clients never see filenames). */
+		label?: string;
+		/** The video frame shown (bindable). */
+		frame?: number;
+		/** The element that goes fullscreen. */
+		stage?: HTMLDivElement;
+	} = $props();
+
+	let nativeFullscreen = $state(false);
+	let pseudo = $state(false);
+	const fullscreen = $derived(nativeFullscreen || pseudo);
+
+	// QA3-11: a failed file says why, in the same words as the versions page (studio only:
+	// clients never get a manifest for a file that is not ready).
+	const notReady = $derived(
+		isStudioManifest(manifest) && manifest.status !== 'ready'
+			? manifest.status === 'failed' || manifest.status === 'corrupt'
+				? failureSentence(manifest.status === 'corrupt' ? 'corrupt' : manifest.failure_code)
+				: manifest.status === 'rejected'
+					? 'This upload never finished. Upload the file again.'
+					: 'This file is still being processed.'
+			: manifest.sources.length === 0
+				? 'There is no preview for this file yet.'
+				: ''
+	);
+
+	function canFullscreenElement(): boolean {
+		return !!stage && typeof stage.requestFullscreen === 'function' && document.fullscreenEnabled;
+	}
+
+	async function toggleFullscreen() {
+		if (pseudo) {
+			pseudo = false;
+			return;
+		}
+		if (document.fullscreenElement) {
+			await document.exitFullscreen().catch(() => {});
+			return;
+		}
+		if (canFullscreenElement()) {
+			try {
+				await stage!.requestFullscreen({ navigationUI: 'hide' });
+				return;
+			} catch {
+				// Refused (e.g. inside a frame without permission): use the CSS mode instead.
+			}
+		}
+		pseudo = true;
+	}
+
+	onMount(() => {
+		const onchange = () => (nativeFullscreen = document.fullscreenElement === stage);
+		document.addEventListener('fullscreenchange', onchange);
+		return () => document.removeEventListener('fullscreenchange', onchange);
+	});
+
+	// The CSS mode: the page behind must not scroll, can't be reached with Tab or a screen
+	// reader (`inert` on everything outside the stage, F-9), and Escape leaves it.
+	$effect(() => {
+		if (!pseudo || !stage) return;
+		const before = document.documentElement.style.overflow;
+		document.documentElement.style.overflow = 'hidden';
+		const madeInert: HTMLElement[] = [];
+		for (let el: HTMLElement | null = stage; el && el !== document.body; el = el.parentElement) {
+			for (const sib of el.parentElement?.children ?? []) {
+				if (sib !== el && sib instanceof HTMLElement && !sib.inert) {
+					sib.inert = true;
+					madeInert.push(sib);
+				}
+			}
+		}
+		const onkey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') pseudo = false;
+		};
+		window.addEventListener('keydown', onkey);
+		return () => {
+			document.documentElement.style.overflow = before;
+			for (const el of madeInert) el.inert = false;
+			window.removeEventListener('keydown', onkey);
+		};
+	});
+
+	const posterUrl = $derived(manifest.poster?.url ?? null);
+</script>
+
+<div
+	class="stage"
+	class:fullscreen
+	class:pseudo
+	bind:this={stage}
+	data-testid="media-stage"
+	data-kind={manifest.media_kind}
+	class:shaped={manifest.media_kind === 'video' && !notReady && !fullscreen}
+>
+	{#key manifest.file_id}
+	{#if notReady}
+		<div class="empty">
+			<p>{notReady}</p>
+		</div>
+	{:else if manifest.media_kind === 'video' && manifest.fps && manifest.frame_count}
+		<VideoPlayer
+			sources={manifest.sources}
+			fps={manifest.fps}
+			frameCount={manifest.frame_count}
+			poster={posterUrl}
+			sprite={manifest.sprite ?? null}
+			bind:frame
+			{refresh}
+			{fullscreen}
+			ontogglefullscreen={toggleFullscreen}
+			{label}
+		/>
+	{:else if manifest.media_kind === 'image'}
+		<ImageViewer
+			sources={manifest.sources}
+			width={manifest.width}
+			height={manifest.height}
+			hasAlpha={manifest.has_alpha}
+			{refresh}
+			{fullscreen}
+			ontogglefullscreen={toggleFullscreen}
+			{label}
+		/>
+	{:else if manifest.media_kind === 'model'}
+		<ModelViewer
+			sources={manifest.sources}
+			poster={posterUrl}
+			{refresh}
+			{fullscreen}
+			ontogglefullscreen={toggleFullscreen}
+			{label}
+		/>
+	{:else}
+		<div class="empty">
+			<p>There is no preview for this kind of file.</p>
+		</div>
+	{/if}
+	{/key}
+	<!-- No watermark over a message: it covers pictures, not words (QA3-11). -->
+	{#if !notReady}
+		<Watermark watermark={manifest.watermark} />
+	{/if}
+</div>
+
+<style>
+	.stage {
+		position: relative;
+		height: var(--stage-height, min(70vh, 40rem));
+		min-height: 16rem;
+		overflow: hidden;
+		border-radius: var(--radius-card);
+		background: #000;
+		border: 1px solid var(--border);
+	}
+	/* QA3-15: on a phone a video stage is as tall as the video's shape needs (VideoPlayer caps it). */
+	@media (max-width: 767px) {
+		.stage.shaped {
+			height: auto;
+			min-height: 0;
+		}
+	}
+	.stage.fullscreen {
+		border-radius: 0;
+		border: 0;
+		height: 100%;
+	}
+	.stage:fullscreen {
+		width: 100vw;
+		height: 100vh;
+	}
+	/* Full viewport without the Fullscreen API (iOS), keeping the watermark. */
+	.stage.pseudo {
+		position: fixed;
+		inset: 0;
+		z-index: 1000;
+		width: 100vw;
+		height: 100dvh;
+		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+			env(safe-area-inset-left);
+	}
+	.empty {
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: var(--space-5);
+		color: var(--text-2);
+		text-align: center;
+	}
+</style>

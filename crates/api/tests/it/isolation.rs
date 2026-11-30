@@ -66,6 +66,7 @@ async fn world(pool: PgPool) -> World {
         email: Arc::new(CaptureEmail::new()),
         whatsapp: Arc::new(FakeWhatsApp::new()),
         google: Arc::new(auth::google::UnconfiguredVerifier),
+        storage: Arc::new(storage::MemoryStore::new()),
     };
     World {
         app: build_app(state),
@@ -162,7 +163,8 @@ impl World {
 }
 
 /// What a client sees of a project (no delivery date or note before there is one).
-const CLIENT_PROJECT_KEYS: [&str; 8] = [
+const CLIENT_PROJECT_KEYS: [&str; 9] = [
+    "archived",
     "health",
     "id",
     "name",

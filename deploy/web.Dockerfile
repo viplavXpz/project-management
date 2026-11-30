@@ -18,6 +18,9 @@ ENV NODE_ENV=production
 COPY --from=build /app/build ./build
 COPY --from=build /app/package.json ./package.json
 COPY deploy/web-healthcheck.mjs ./healthcheck.mjs
+# STORAGE_ORIGINS (the media origins added to the Content-Security-Policy, D22) is read at
+# runtime from the container environment (deploy/docker-compose.yml), not baked in here, so one
+# build serves every environment. There is deliberately no default.
 # Never run as root (the official image ships an unprivileged `node` user).
 USER node
 ENV PORT=3000

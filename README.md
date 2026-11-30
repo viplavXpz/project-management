@@ -47,8 +47,33 @@ cargo run -p api
 cd web; npm install; npm run dev
 ```
 
+Media (uploads, previews) needs the local object storage and, to process files, the media
+worker:
+
+```powershell
+# Garage on localhost:3900 with the bucket xperienz-dev (Docker); .env.example points at it.
+powershell -File scripts/dev-storage.ps1
+# The worker in its tool image (ffmpeg, libvips, OpenImageIO, glTF tools): the general pool
+# (stills, models, finals, briefs) and the video pool.
+docker compose -f deploy/docker-compose.dev.yml --profile worker up -d worker-dev worker-dev-video
+```
+
+`cargo run -p worker --bin xp-worker` works too (with `WORKER_DATABASE_URL`, `WORKER_POOL` and
+`SCRATCH_DIR` from `.env.example`), but only processes files when ffmpeg, vips, oiiotool,
+gltf-transform, gltf-validator, glb-clean and ktx are on the `PATH`; the container has them.
+Worker tests that need the tools run in the test image:
+`docker compose -f deploy/docker-compose.dev.yml --profile worker run --rm --no-deps worker-test`.
+
 With Docker instead of the Windows script: `docker compose -f deploy/docker-compose.dev.yml up`
 starts Postgres on port 5544 with the same roles.
+
+**Migration order on an existing database.** `0018_gate_fixes` was written on `main` while
+`0016_jobs` and `0017_media` were still on the Plan 3 branch, so a database migrated from `main`
+before Plan 3 merged has 0018 applied but not 0016/0017. That is expected: `migrate` (sqlx)
+applies every version not recorded yet, lower ones included, so the next run adds 0016, 0017
+and the newer ones. 0016 stops with `role xp_worker is missing` until the worker role exists
+(`deploy/roles/add-worker-role.sql`); create it first. Never renumber or edit an applied
+migration: a changed checksum stops `migrate`.
 
 Locally, email and WhatsApp are **fakes** (`EMAIL_PROVIDER=capture`, `WHATSAPP_PROVIDER=fake`):
 nothing is ever sent. Signing in with a code is therefore tested through the test-only endpoints
@@ -122,7 +147,9 @@ Caddy serves `https://<APP_HOST>` (certificate obtained and renewed automaticall
 to the API, everything else to the web app. Both containers run as non-root users.
 
 Backups, restore, updates, password rotation and the expand-then-contract rule for schema
-changes: [`deploy/backup/README.md`](deploy/backup/README.md).
+changes: [`deploy/backup/README.md`](deploy/backup/README.md). **Upgrading a server from a
+release without media** needs the steps of its section 6 ("Plan 3 upgrade") first.
+
 
 ## Known limits of this release
 

@@ -35,6 +35,9 @@ pub struct ClientProject {
     pub name: String,
     pub round_limit: i32,
     pub plan_status: String,
+    /// Archived projects stay readable to their clients; the pages say so and offer no
+    /// writes (P-11/F-6).
+    pub archived: bool,
 }
 
 const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_company_name, \
@@ -42,7 +45,9 @@ const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_compa
      from app.projects p \
      join app.client_companies c on c.id = p.client_company_id and c.studio_id = p.studio_id";
 
-const CLIENT_SELECT: &str = "select id, name, round_limit, plan_status from app.projects";
+const CLIENT_SELECT: &str =
+    "select id, name, round_limit, plan_status, archived_at is not null as archived \
+     from app.projects";
 
 /// Active projects (archived ones are left out).
 pub async fn list_studio(conn: &mut PgConnection) -> Result<Vec<StudioProject>, sqlx::Error> {

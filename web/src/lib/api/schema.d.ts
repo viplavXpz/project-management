@@ -84,6 +84,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/jobs/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/preview/exit": {
         parameters: {
             query?: never;
@@ -334,7 +366,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * Liveness: the API and its database. Deliberately storage-independent, so a storage outage
+         *     does not get the container restarted.
+         */
         get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/health/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readiness: the database and the object store, each probed with a 2 s limit. A failure
+         *     says only which dependency is down; the cause goes to the log.
+         */
+        get: operations["ready"];
         put?: never;
         post?: never;
         delete?: never;
@@ -351,6 +407,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["mine"];
         put?: never;
         post?: never;
         delete?: never;
@@ -439,6 +511,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/brief/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["set_note"];
+        trace?: never;
+    };
     "/api/projects/{id}/date-changes": {
         parameters: {
             query?: never;
@@ -471,6 +575,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["delivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/unattached": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["unattached"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["download"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reprocess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/invitations": {
         parameters: {
             query?: never;
@@ -481,6 +681,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["invite_to_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/media-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read_media_settings"];
+        put: operations["media_settings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -549,6 +765,38 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/slots/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["rename"];
         trace?: never;
     };
     "/api/projects/{id}/milestones/{mid}/status": {
@@ -775,6 +1023,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_one"];
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["update"];
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_items"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/items/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_item"];
+        post?: never;
+        delete: operations["remove_item"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["share"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/unshare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["unshare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/watermark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["version_watermark"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/watermark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["project_watermark"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/templates": {
         parameters: {
             query?: never;
@@ -802,6 +1210,54 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete: operations["abort"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uid}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uploads/{uid}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sign_parts"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -855,6 +1311,76 @@ export interface components {
         AssigneesBody: {
             user_ids: string[];
         };
+        BeginUpload: {
+            filename: string;
+            /** @description Briefs only, up to 300 characters. */
+            note?: string | null;
+            purpose: components["schemas"]["FilePurpose"];
+            /**
+             * Format: int64
+             * @description Bytes, at most 10 GiB.
+             */
+            size: number;
+            /**
+             * Format: uuid
+             * @description An existing slot of that version's milestone...
+             */
+            slot_id?: string | null;
+            /** @description ...or a slot name, found ignoring case or created. */
+            slot_name?: string | null;
+            /**
+             * Format: uuid
+             * @description The version the file is meant for (review or final): checked to be editable now.
+             */
+            version_id?: string | null;
+        };
+        BriefClient: {
+            files: components["schemas"]["BriefFileClient"][];
+        };
+        /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
+        BriefDoc: components["schemas"]["BriefStudio"] | components["schemas"]["BriefClient"];
+        BriefFileClient: {
+            can_delete: boolean;
+            /** Format: uuid */
+            id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            mine: boolean;
+            name: string;
+            note?: string | null;
+            /** @description Processing finished (a thumbnail may exist for images). */
+            ready: boolean;
+            /** Format: int64 */
+            size_bytes: number;
+            uploaded_at: string;
+            uploaded_by_name: string;
+        };
+        BriefFileStudio: {
+            can_delete: boolean;
+            content_type: string;
+            failure_code?: string | null;
+            flags: string[];
+            /** @description The uploader is on the client side. */
+            from_client: boolean;
+            /** Format: uuid */
+            id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            mine: boolean;
+            name: string;
+            note?: string | null;
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description `uploaded | processing | ready | failed | corrupt`. */
+            status: string;
+            uploaded_at: string;
+            uploaded_by_name: string;
+        };
+        BriefNoteBody: {
+            /** @description Up to 300 characters; empty clears it. */
+            note?: string | null;
+        };
+        BriefStudio: {
+            files: components["schemas"]["BriefFileStudio"][];
+        };
         CalendarView: {
             /** @description `HH:MM` */
             day_end: string;
@@ -901,6 +1427,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
+        };
+        CompleteUpload: {
+            /**
+             * @description The browser's SHA-256 of the whole file, 64 hex digits. Without it the file is verified
+             *     on the server only (flag `client_hash_missing`).
+             */
+            sha256?: string | null;
         };
         ConfirmBody: {
             /** Format: int32 */
@@ -984,6 +1517,19 @@ export interface components {
             items: components["schemas"]["TemplateItemView"][];
             name: string;
         };
+        CreateVersion: {
+            /**
+             * Format: uuid
+             * @description Start with every item of this version (same milestone and kind) as carry-overs: the
+             *     same slots and files (`422 carry_source_missing` otherwise).
+             */
+            copy_items_from?: string | null;
+            kind: components["schemas"]["VersionKind"];
+            /** @description Up to 80 characters, one line. */
+            label?: string | null;
+            /** Format: uuid */
+            milestone_id: string;
+        };
         Created: {
             /** Format: uuid */
             id: string;
@@ -1006,6 +1552,10 @@ export interface components {
             id: string;
             /** @description `non_working_day` or `holiday` when the new date is a day off (shown, never blocking). */
             warning?: string | null;
+        };
+        CreatedSlot: {
+            /** Format: uuid */
+            id: string;
         };
         CreatedTask: {
             /** Format: uuid */
@@ -1071,9 +1621,135 @@ export interface components {
             /** @description `manual` now; `auto` once reviews create flags themselves (Plan 4). */
             source: string;
         };
+        DeliveryClient: {
+            finals: components["schemas"]["FinalVersionClient"][];
+        };
+        /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
+        DeliveryDoc: components["schemas"]["DeliveryStudio"] | components["schemas"]["DeliveryClient"];
+        DeliveryStudio: {
+            downloads: components["schemas"]["DownloadLogEntry"][];
+            finals: components["schemas"]["FinalVersionStudio"][];
+        };
+        DownloadLink: {
+            expires_at: string;
+            /** @description Use it at once; never store or share it. */
+            url: string;
+        };
+        /** @description One issued download link of a final master. */
+        DownloadLogEntry: {
+            at: string;
+            /** Format: uuid */
+            file_id: string;
+            side: string;
+            /** @description The downloader's name (studio names need `people.view_artist_names`, otherwise "Studio"). */
+            who: string;
+        };
         /** @description The plan state after an edit. */
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
+        };
+        /** @description A file as clients see it: what a player needs and nothing else (D20). */
+        FileClient: {
+            /** Format: int64 */
+            duration_ms?: number | null;
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame_count?: number | null;
+            has_alpha?: boolean | null;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: uuid */
+            id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            /** Format: int32 */
+            width?: number | null;
+        };
+        /**
+         * @description Why a file was uploaded.
+         * @enum {string}
+         */
+        FilePurpose: "review" | "final" | "brief";
+        /** @description A file as studio users see it on an item. */
+        FileStudio: {
+            /** Format: int64 */
+            duration_ms?: number | null;
+            /**
+             * @description EXR files: the view transform the current renditions were made with
+             *     (`standard | aces_sdr`); absent when never chosen (the default, `standard`).
+             */
+            exr_view?: string | null;
+            failure_code?: string | null;
+            flags: string[];
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame_count?: number | null;
+            has_alpha?: boolean | null;
+            /** Format: int32 */
+            height?: number | null;
+            /** Format: uuid */
+            id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            original_name: string;
+            purpose: components["schemas"]["FilePurpose"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
+            status: string;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        FinalFileClient: {
+            /** Format: uuid */
+            file_id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: uuid */
+            slot_id: string;
+            slot_name: string;
+        };
+        FinalFileStudio: {
+            failure_code?: string | null;
+            /** Format: uuid */
+            file_id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            original_name: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /** Format: uuid */
+            slot_id: string;
+            slot_name: string;
+            /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
+            status: string;
+        };
+        FinalVersionClient: {
+            /** Format: int32 */
+            client_number: number;
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["FinalFileClient"][];
+            label?: string | null;
+            released_at: string;
+        };
+        FinalVersionStudio: {
+            /** Format: int32 */
+            client_number?: number | null;
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["FinalFileStudio"][];
+            label?: string | null;
+            /** Format: uuid */
+            milestone_id: string;
+            /** Format: int32 */
+            number: number;
+            released_at?: string | null;
+        };
+        FpsView: {
+            /** Format: int32 */
+            den: number;
+            /** Format: int32 */
+            num: number;
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
@@ -1088,6 +1764,67 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        ItemBody: {
+            /**
+             * Format: uuid
+             * @description The same slot's file in an earlier version of the milestone, without re-uploading.
+             */
+            carry_from_version_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`).
+             */
+            file_id?: string | null;
+            /** Format: uuid */
+            slot_id: string;
+        };
+        ItemClient: {
+            file: components["schemas"]["FileClient"];
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: uuid */
+            slot_id: string;
+            /** @description The slot's name: clients never see original file names. */
+            slot_name: string;
+        };
+        ItemStudio: {
+            /**
+             * Format: uuid
+             * @description The earlier version this item's file was carried over from.
+             */
+            carried_from_version_id?: string | null;
+            file: components["schemas"]["FileStudio"];
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            position: number;
+            /** Format: uuid */
+            slot_id: string;
+            slot_name: string;
+        };
+        /** @enum {string} */
+        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "expire_uploads" | "gc_objects";
+        JobView: {
+            /** Format: int32 */
+            attempts: number;
+            created_at: string;
+            finished_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["JobKind"];
+            last_error?: string | null;
+            /** Format: int32 */
+            max_attempts: number;
+            /** @description For pipeline jobs `{file_id}`. */
+            payload: Record<string, never>;
+            /** Format: int32 */
+            priority: number;
+            run_after: string;
+            status: string;
+            updated_at: string;
+        };
         MeResponse: {
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
@@ -1099,6 +1836,111 @@ export interface components {
             /** @description Dotted capability keys of the studio role; always empty for client users. */
             studio_caps: string[];
             user_id: components["schemas"]["UserId"];
+        };
+        /**
+         * @description What kind of media a file is; decides its pipeline and player.
+         * @enum {string}
+         */
+        MediaKind: "video" | "image" | "model" | "document";
+        /** @description The playback manifest as client users see it. */
+        MediaManifestClient: {
+            /** Format: int64 */
+            duration_ms?: number | null;
+            expires_at: string;
+            /** Format: uuid */
+            file_id: string;
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame_count?: number | null;
+            has_alpha?: boolean | null;
+            /** Format: int32 */
+            height?: number | null;
+            media_kind: components["schemas"]["MediaKind"];
+            poster?: null | components["schemas"]["MediaPoster"];
+            sources: components["schemas"]["MediaSource"][];
+            sprite?: null | components["schemas"]["MediaSprite"];
+            watermark: components["schemas"]["WatermarkView"];
+            /** Format: int32 */
+            width?: number | null;
+        };
+        /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
+        MediaManifestDoc: components["schemas"]["MediaManifestStudio"] | components["schemas"]["MediaManifestClient"];
+        /** @description The playback manifest as studio users see it: the client fields plus status and file facts. */
+        MediaManifestStudio: {
+            can_download_original: boolean;
+            /** Format: int64 */
+            duration_ms?: number | null;
+            expires_at: string;
+            failure_code?: string | null;
+            /** Format: uuid */
+            file_id: string;
+            flags: string[];
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame_count?: number | null;
+            has_alpha?: boolean | null;
+            /** Format: int32 */
+            height?: number | null;
+            media_kind: components["schemas"]["MediaKind"];
+            original_name: string;
+            poster?: null | components["schemas"]["MediaPoster"];
+            /** @description Scalar facts from processing (codec, colour, statistics); `null` before processing. */
+            probe_summary?: unknown;
+            purpose: components["schemas"]["FilePurpose"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description Empty until the file is `ready`. */
+            sources: components["schemas"]["MediaSource"][];
+            sprite?: null | components["schemas"]["MediaSprite"];
+            /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
+            status: string;
+            watermark: components["schemas"]["WatermarkView"];
+            /** Format: int32 */
+            width?: number | null;
+        };
+        MediaPoster: {
+            url: string;
+        };
+        MediaSettingsBody: {
+            /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
+            proxy_4k: boolean;
+        };
+        MediaSettingsView: {
+            /** @description Whether 4K sources also get a 2160p proxy. */
+            proxy_4k: boolean;
+            /** @description The viewer watermark for this project's review media (versions may switch it off). */
+            watermark_enabled: boolean;
+        };
+        MediaSource: {
+            /** Format: int64 */
+            bytes: number;
+            content_type: string;
+            /** Format: int32 */
+            height?: number | null;
+            /** @description `video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`. */
+            rendition: string;
+            url: string;
+            /** Format: int32 */
+            width?: number | null;
+        };
+        /**
+         * @description The sprite strip of a video: one thumbnail every `every_frames` frames, in sheets of
+         *     `columns` x `rows` tiles.
+         */
+        MediaSprite: {
+            /** Format: int64 */
+            columns: number;
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            every_frames: number;
+            /** Format: int64 */
+            rows: number;
+            sheets: string[];
+            /** Format: int64 */
+            tile_height: number;
+            /** Format: int64 */
+            tile_width: number;
         };
         /** @description A milestone as client users see it: no tasks, no people, no dates of internal milestones. */
         MilestoneClientView: {
@@ -1155,6 +1997,22 @@ export interface components {
         NoteView: {
             body: string;
             posted_at: string;
+        };
+        OneItem: {
+            /**
+             * Format: uuid
+             * @description The same slot's file in an earlier version of the milestone, without re-uploading.
+             */
+            carry_from_version_id?: string | null;
+            /**
+             * Format: uuid
+             * @description A file uploaded for this project (exactly one of `file_id` and `carry_from_version_id`).
+             */
+            file_id?: string | null;
+        };
+        PartsRequest: {
+            /** @description Part numbers (1-based), 1 to 50 distinct ones. */
+            parts: number[];
         };
         PersonRef: {
             name: string;
@@ -1278,6 +2136,8 @@ export interface components {
         };
         /** @description What client users see of a project. No code, company, job type or members. */
         ProjectSummaryClient: {
+            /** @description Archived: still readable, nothing can be changed or uploaded. */
+            archived: boolean;
             /** Format: date */
             delivery_date?: string | null;
             /** @description Judged on the dates the client was given only. */
@@ -1321,9 +2181,20 @@ export interface components {
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
         };
+        ProjectWatermarkBody: {
+            enabled: boolean;
+        };
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
+        };
+        Reprocess: {
+            /** @description EXR files only: `standard` (sRGB) or `aces_sdr`. */
+            exr_view?: string | null;
+        };
+        ReprocessQueued: {
+            /** Format: uuid */
+            job_id: string;
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
@@ -1373,8 +2244,43 @@ export interface components {
             version: number;
             warnings: components["schemas"]["DateWarning"][];
         };
+        SetItems: {
+            /** @description The version's items, in order. */
+            items: components["schemas"]["ItemBody"][];
+        };
+        Shared: {
+            /**
+             * Format: int32
+             * @description The number the client knows this version by (kept across unshare and share).
+             */
+            client_number: number;
+        };
         /** @enum {string} */
         SideIn: "studio" | "client";
+        SignedPart: {
+            expires_at: string;
+            /** Format: int32 */
+            number: number;
+            /**
+             * @description PUT the part's bytes here. A bearer credential: never log it. When it has expired the
+             *     store answers 400 or 403 (Garage and B2 differ); ask for the batch again either way.
+             */
+            url: string;
+        };
+        SignedParts: {
+            parts: components["schemas"]["SignedPart"][];
+        };
+        SlotName: {
+            /** @description 1 to 80 characters, one line, unique on the milestone ignoring case. */
+            name: string;
+        };
+        SlotView: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int32 */
+            position: number;
+        };
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
         StatusBody: {
@@ -1425,6 +2331,21 @@ export interface components {
         };
         /** @enum {string} */
         Turn: "studio" | "client";
+        /**
+         * @description One of the caller's uploads no live version holds. No original name: like every list a
+         *     client could ever be shown, it is picked by kind, size and time (the studio item shows the
+         *     name once attached).
+         */
+        UnattachedFile: {
+            /** Format: uuid */
+            file_id: string;
+            media_kind: components["schemas"]["MediaKind"];
+            /** Format: int64 */
+            size_bytes: number;
+            /** @description `uploaded | processing | ready`. */
+            status: string;
+            uploaded_at: string;
+        };
         UpdateMilestone: {
             /**
              * Format: date
@@ -1459,6 +2380,74 @@ export interface components {
             /** Format: date */
             planned_start?: string | null;
         };
+        UpdateVersion: {
+            /** @description Absent: unchanged; `null` or blank: cleared. */
+            label?: string | null;
+            /** @description Absent: unchanged; `null` or blank: cleared. Up to 500 characters. */
+            note?: string | null;
+        };
+        UploadCompleted: {
+            /** Format: uuid */
+            file_id: string;
+            /** @description Always `uploaded`: the upload is done; processing status is on the file. */
+            status: string;
+        };
+        UploadStarted: {
+            expires_at: string;
+            /** Format: uuid */
+            file_id: string;
+            /** Format: int64 */
+            part_bytes: number;
+            /** Format: int32 */
+            parts: number;
+            /**
+             * Format: uuid
+             * @description The slot the file is for, when a version target was given with a slot.
+             */
+            slot_id?: string | null;
+            /** Format: uuid */
+            upload_id: string;
+        };
+        UploadStatus: {
+            expires_at: string;
+            /** Format: uuid */
+            file_id: string;
+            original_name: string;
+            /** Format: int64 */
+            part_bytes: number;
+            /** Format: int32 */
+            parts: number;
+            /** @description Parts storage holds already (from `ListParts`): resume sends only the others. */
+            parts_done: number[];
+            /** Format: uuid */
+            project_id: string;
+            purpose: components["schemas"]["FilePurpose"];
+            /** Format: int64 */
+            size: number;
+            /** @description `active | completing | completed | aborted | expired`. */
+            status: string;
+            /** Format: uuid */
+            upload_id: string;
+        };
+        UploadSummary: {
+            expires_at: string;
+            /** Format: uuid */
+            file_id: string;
+            original_name: string;
+            /** Format: int64 */
+            part_bytes: number;
+            /** Format: int32 */
+            parts: number;
+            /** Format: uuid */
+            project_id: string;
+            purpose: components["schemas"]["FilePurpose"];
+            /** Format: int64 */
+            size: number;
+            /** @description `active | completing`. */
+            status: string;
+            /** Format: uuid */
+            upload_id: string;
+        };
         /** Format: uuid */
         UserId: string;
         UserUpdateBody: {
@@ -1471,6 +2460,75 @@ export interface components {
             /** Format: uuid */
             challenge_id: string;
             code: string;
+        };
+        VersionClient: {
+            /** Format: int32 */
+            client_number: number;
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["ItemClient"][];
+            kind: components["schemas"]["VersionKind"];
+            label?: string | null;
+            /** Format: uuid */
+            milestone_id: string;
+            released_at?: string | null;
+            shared_at?: string | null;
+        };
+        /** @description Documentation-only union of one version. */
+        VersionDoc: components["schemas"]["VersionStudio"] | components["schemas"]["VersionClient"];
+        /**
+         * @description A review version is shared for review; a final version holds masters and is released.
+         * @enum {string}
+         */
+        VersionKind: "review" | "final";
+        /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
+        VersionListDoc: components["schemas"]["VersionStudio"][] | components["schemas"]["VersionClient"][];
+        VersionStudio: {
+            /**
+             * Format: int32
+             * @description Assigned at the first share or the release.
+             */
+            client_number?: number | null;
+            created_at: string;
+            /** @description The creator's name with `people.view_artist_names`, otherwise `"Studio"`. */
+            created_by: string;
+            /** @description Whether the caller created it (the creator may delete it with the upload capability). */
+            created_by_me: boolean;
+            ever_shared: boolean;
+            /** Format: uuid */
+            id: string;
+            items: components["schemas"]["ItemStudio"][];
+            kind: components["schemas"]["VersionKind"];
+            label?: string | null;
+            /** Format: uuid */
+            milestone_id: string;
+            note?: string | null;
+            /**
+             * Format: int32
+             * @description Per milestone, counting every version.
+             */
+            number: number;
+            released_at?: string | null;
+            shared_at?: string | null;
+            /** @description `internal | shared`. */
+            visibility: string;
+            watermark_mode: components["schemas"]["WatermarkMode"];
+        };
+        VersionWatermarkBody: {
+            /** @description `inherit` follows the project's setting; `off` switches the overlay off for this version. */
+            mode: components["schemas"]["WatermarkMode"];
+        };
+        /**
+         * @description A version either follows the project's watermark setting or switches it off.
+         * @enum {string}
+         */
+        WatermarkMode: "inherit" | "off";
+        /** @description The overlay text, built by the server from the real viewer (D10). The page adds the time. */
+        WatermarkView: {
+            enabled: boolean;
+            lines: string[];
+            /** @description The person being previewed, in a preview-as session. */
+            previewing_as?: string | null;
         };
         /** @enum {string} */
         WorkStatus: "not_started" | "in_progress" | "done";
@@ -1682,6 +2740,73 @@ export interface operations {
                 content?: never;
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Comma-separated statuses (`queued, running, succeeded, failed, dead, cancelled`). */
+                status: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    replay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description job_not_replayable */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2271,6 +3396,31 @@ export interface operations {
             };
         };
     };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The database and the object store answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database or the object store is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;
@@ -2290,6 +3440,34 @@ export interface operations {
             };
             /** @description signed_out */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    mine: {
+        parameters: {
+            query?: {
+                /** @description Only this project's sessions */
+                project?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadSummary"][];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2536,6 +3714,106 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["BriefDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Brief file id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Brief file id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BriefNoteBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["DateChangeView"][];
                 };
             };
@@ -2657,6 +3935,242 @@ export interface operations {
             };
         };
     };
+    delivery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unattached: {
+        parameters: {
+            query: {
+                /** @description `review` or `final` */
+                purpose: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnattachedFile"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description file_in_version | upload_in_progress | project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadLink"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description final_not_released | file_not_uploaded */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Studio or client shape by side */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaManifestDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reprocess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reprocess"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReprocessQueued"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description file_processing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     invite_to_project: {
         parameters: {
             query?: never;
@@ -2702,6 +4216,71 @@ export interface operations {
                 content?: never;
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read_media_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaSettingsView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    media_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaSettingsBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_archived */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2908,6 +4487,165 @@ export interface operations {
         };
         responses: {
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlotView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlotName"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedSlot"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description slot_in_use | project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlotName"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3467,6 +5205,573 @@ export interface operations {
             };
         };
     };
+    begin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeginUpload"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStarted"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description Only this milestone's versions */
+                milestone?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionListDoc"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateVersion"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description version_shared | project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateVersion"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_items: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetItems"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    put_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OneItem"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Slot id */
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionStudio"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Final version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shared"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unshare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    version_watermark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionWatermarkBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    project_watermark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectWatermarkBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list: {
         parameters: {
             query?: never;
@@ -3552,6 +5857,184 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Upload id */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    abort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Upload id */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upload_completing */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description upload_not_active */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Upload id */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadCompleted"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description parts_missing | size_mismatch (the upload is aborted) | upload_not_active | upload_expired | project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    sign_parts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Upload id */
+                uid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignedParts"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -15,6 +15,8 @@
 </svelte:head>
 
 <!-- Going from one project straight to another starts fresh: no field copies carried over. -->
+<!-- The links to the project's versions, brief and final delivery sit under its title, in the
+     studio and client views (P-15: no longer above the back link and the heading). -->
 {#key data.id}
 	{#if data.side === 'studio'}
 		<StudioProject
@@ -43,3 +45,4 @@
 		/>
 	{/if}
 {/key}
+

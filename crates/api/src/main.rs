@@ -8,7 +8,7 @@
 
 use std::{process::ExitCode, sync::Arc, time::Duration};
 
-use api::config::{EmailProvider, LogFormat, WhatsAppProvider};
+use api::config::{EmailProvider, LogFormat, StorageProvider, WhatsAppProvider};
 use api::{AppState, Config, build_app, ops};
 use auth::google::{GoogleVerifier, GoogleVerifierConfig, IdTokenVerifier, UnconfiguredVerifier};
 use domain::clock::SystemClock;
@@ -16,6 +16,7 @@ use providers::{
     CaptureEmail, EmailSender, FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SesEmail,
     WhatsAppSender,
 };
+use storage::{MemoryStore, ObjectStore, S3Store};
 
 fn bind_addr() -> String {
     std::env::var("BIND_ADDR")
@@ -108,6 +109,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(UnconfiguredVerifier)
     };
 
+    // Config::from_env refuses missing STORAGE_* values for s3, and memory storage on a
+    // non-local origin.
+    let storage: Arc<dyn ObjectStore> = match config.storage_provider {
+        StorageProvider::Memory => {
+            tracing::warn!(
+                "STORAGE_PROVIDER=memory: uploads are kept in memory and lost on restart"
+            );
+            Arc::new(MemoryStore::new())
+        }
+        StorageProvider::S3 => Arc::new(S3Store::new(&config.s3_config()).await?),
+    };
+
     // Runtime xp_app pool; every released connection runs `RESET app.user_id`.
     let db = db::pool::app_pool_options(config.db_pool_size)
         .connect(&config.app_database_url)
@@ -120,6 +133,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         email,
         whatsapp,
         google,
+        storage,
     };
     let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;

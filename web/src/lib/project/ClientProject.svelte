@@ -173,6 +173,14 @@
 	<p class="studio-note" data-testid="plan-update">The studio is updating the plan. You'll be asked to confirm the changes here.</p>
 {/if}
 <p class="muted">Review rounds {project.rounds_used} of {project.round_limit}</p>
+<nav class="media-links" aria-label="Project files">
+	{#if can.includes('version.view_shared')}
+		<a href="/projects/{id}/versions/latest" data-testid="latest-version-link">Latest version</a>
+		<a href="/projects/{id}/versions" data-testid="versions-link">All versions</a>
+	{/if}
+	<a href="/projects/{id}/brief">Brief and references</a>
+	<a href="/projects/{id}/delivery">Final delivery</a>
+</nav>
 
 {#if project.studio_note}
 	<p class="studio-note" data-testid="studio-note">
@@ -296,6 +304,18 @@
 {/if}
 
 <style>
+	.media-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-5);
+	}
+	.media-links a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+		font-weight: 600;
+	}
 	.back {
 		display: inline-flex;
 		align-items: center;

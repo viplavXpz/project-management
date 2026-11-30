@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest';
+import type { ItemStudio, VersionStudio } from '$lib/media/types';
+import {
+	carryCandidates,
+	clientFullTitle,
+	clientReviewVersions,
+	currentExrView,
+	fileStatus,
+	groupByMilestone,
+	latestShared,
+	shareBlockReason,
+	shareQuestion,
+	studioFullTitle,
+	versionActions,
+	visibilityText
+} from './versions';
+
+function item(slot: string, status = 'ready', extra: Partial<ItemStudio['file']> = {}): ItemStudio {
+	return {
+		id: `i-${slot}`,
+		slot_id: slot,
+		slot_name: `Slot ${slot}`,
+		position: 0,
+		file: {
+			id: `f-${slot}`,
+			purpose: 'review',
+			media_kind: 'video',
+			status,
+			original_name: `${slot}_by_arun.mov`,
+			size_bytes: 10,
+			flags: [],
+			...extra
+		}
+	};
+}
+
+function version(over: Partial<VersionStudio> = {}): VersionStudio {
+	return {
+		id: 'v1',
+		milestone_id: 'm1',
+		kind: 'review',
+		number: 1,
+		visibility: 'internal',
+		ever_shared: false,
+		watermark_mode: 'inherit',
+		created_by: 'Studio',
+		created_by_me: false,
+		created_at: '2026-12-01T10:00:00Z',
+		items: [item('a')],
+		...over
+	};
+}
+
+const lead = new Set(['version.view_internal', 'version.upload', 'version.share', 'watermark.manage', 'project.edit']);
+const artist = new Set(['version.view_internal', 'version.upload']);
+const ctx = { caps: lead, milestoneKind: 'review' as const, archived: false };
+
+describe('titles', () => {
+	it('studio_title_shows_client_number_once_shared', () => {
+		expect(studioFullTitle({ number: 3, client_number: null })).toBe('V3');
+		expect(studioFullTitle({ number: 3, client_number: 1 })).toBe('V3 (client: Version 1)');
+	});
+	it('visibility_text', () => {
+		expect(visibilityText(version())).toBe('Internal');
+		expect(visibilityText(version({ visibility: 'shared', ever_shared: true, shared_at: '2026-12-02T06:00:00Z' }))).toBe(
+			'Shared 2 Dec'
+		);
+		expect(visibilityText(version({ ever_shared: true }))).toMatch(/was shared/);
+		expect(visibilityText(version({ kind: 'final' }))).toBe('Not released yet');
+	});
+});
+
+describe('fileStatus', () => {
+	it('every_status_has_text_and_failures_a_reason', () => {
+		expect(fileStatus({ status: 'uploading' }).label).toBe('Uploading');
+		expect(fileStatus({ status: 'uploaded' }).label).toBe('Processing');
+		expect(fileStatus({ status: 'processing' }).label).toBe('Processing');
+		expect(fileStatus({ status: 'ready' })).toMatchObject({ label: 'Ready', tone: 'ok' });
+		expect(fileStatus({ status: 'corrupt' }).reason).toMatch(/upload it again/i);
+		expect(fileStatus({ status: 'failed', failure_code: 'psd_no_composite' }).reason).toMatch(/Maximize Compatibility/);
+		expect(fileStatus({ status: 'failed', failure_code: 'something_new' }).reason).toMatch(/could not be prepared/);
+	});
+});
+
+describe('versionActions', () => {
+	it('lead_can_share_ready_internal_review_version', () => {
+		const a = versionActions(version(), ctx);
+		expect(a).toMatchObject({ share: true, shareBlocked: null, unshare: false, edit: true, remove: true, watermark: true });
+	});
+	it('artist_gets_no_share_or_delete', () => {
+		const a = versionActions(version(), { ...ctx, caps: artist });
+		expect(a).toMatchObject({ share: false, unshare: false, edit: true, remove: false, watermark: false, reprocess: true });
+	});
+	it('shared_version_is_frozen_and_can_be_unshared_not_deleted', () => {
+		const a = versionActions(version({ visibility: 'shared', ever_shared: true }), ctx);
+		expect(a).toMatchObject({ share: false, unshare: true, edit: false, remove: false });
+	});
+	it('unshared_again_stays_frozen_and_undeletable', () => {
+		const a = versionActions(version({ ever_shared: true }), ctx);
+		expect(a).toMatchObject({ share: true, edit: false, remove: false });
+	});
+	it('internal_milestone_never_offers_share', () => {
+		expect(versionActions(version(), { ...ctx, milestoneKind: 'internal' }).share).toBe(false);
+	});
+	it('finals_are_released_elsewhere_not_shared', () => {
+		const a = versionActions(version({ kind: 'final' }), ctx);
+		expect(a.share).toBe(false);
+		expect(a.unshare).toBe(false);
+		expect(a.edit).toBe(false); // needs final.upload
+		expect(versionActions(version({ kind: 'final' }), { ...ctx, caps: new Set(['final.upload']) }).edit).toBe(true);
+	});
+	it('archived_project_offers_no_edit', () => {
+		const a = versionActions(version(), { ...ctx, archived: true });
+		expect(a.edit).toBe(false);
+		expect(a.shareBlocked).toMatch(/archived/);
+	});
+	it('archived_project_offers_no_delete (F-5)', () => {
+		expect(versionActions(version(), { ...ctx, archived: true }).remove).toBe(false);
+	});
+	it('creator_may_delete_own_unshared_version (P-7)', () => {
+		const mine = { ...version(), created_by_me: true } as VersionStudio;
+		expect(versionActions(mine, { ...ctx, caps: artist }).remove).toBe(true);
+		expect(versionActions(version(), { ...ctx, caps: artist }).remove).toBe(false);
+		// Their own, but shared once: kept for the record.
+		expect(versionActions({ ...mine, ever_shared: true }, { ...ctx, caps: artist }).remove).toBe(false);
+	});
+	it('preview_offers_no_writes (P-15)', () => {
+		const a = versionActions(version(), { ...ctx, readOnly: true });
+		expect(a).toMatchObject({ share: false, unshare: false, edit: false, remove: false, watermark: false, reprocess: false });
+	});
+});
+
+describe('client numbering and lists', () => {
+	it('names_the_milestone_with_the_client_number (P-13)', () => {
+		expect(clientFullTitle({ client_number: 2 }, 'Storyboard')).toBe('Storyboard · Version 2');
+		expect(clientFullTitle({ client_number: 2 }, null)).toBe('Version 2');
+	});
+	it('lists_review_versions_only_never_finals (QA3-1)', () => {
+		const list = clientReviewVersions([
+			{ id: 'a', kind: 'review' },
+			{ id: 'b', kind: 'final' }
+		]);
+		expect(list.map((v) => v.id)).toEqual(['a']);
+	});
+	it('preselects_the_current_exr_view (P-8)', () => {
+		expect(currentExrView(item('a').file)).toBe('standard');
+		expect(currentExrView({ ...item('a').file, exr_view: 'aces_sdr' } as ItemStudio['file'])).toBe('aces_sdr');
+	});
+});
+
+describe('shareBlockReason', () => {
+	it('names_files_still_processing_or_failed', () => {
+		expect(shareBlockReason(version({ items: [] }), ctx)).toMatch(/at least one file/);
+		expect(shareBlockReason(version({ items: [item('a'), item('b', 'processing')] }), ctx)).toBe(
+			'Wait until every file is ready: 1 file still processing (Slot b).'
+		);
+		expect(shareBlockReason(version({ items: [item('a', 'failed'), item('b', 'corrupt')] }), ctx)).toMatch(
+			/^2 files could not be prepared \(Slot a, Slot b\)/
+		);
+	});
+});
+
+describe('shareQuestion', () => {
+	it('lists_item_names_never_file_names', () => {
+		const q = shareQuestion(version({ number: 2, items: [item('a'), item('b'), item('c')] }));
+		expect(q.title).toBe('Share V2 with the client?');
+		expect(q.body).toMatch(/3 items/);
+		expect(q.items).toEqual(['Slot a', 'Slot b', 'Slot c']);
+		expect(JSON.stringify(q)).not.toMatch(/_by_arun/);
+	});
+});
+
+describe('carryCandidates', () => {
+	it('offers_slots_of_earlier_versions_from_the_newest_that_has_them', () => {
+		const v1 = version({ id: 'v1', number: 1, items: [item('a'), item('b')] });
+		const v2 = version({ id: 'v2', number: 2, items: [item('a')] });
+		const v3 = version({ id: 'v3', number: 3, items: [] });
+		const other = version({ id: 'x', milestone_id: 'm2', number: 1, items: [item('z')] });
+		expect(carryCandidates(v3, [v1, v2, v3, other])).toEqual([
+			{ slotId: 'a', slotName: 'Slot a', fromVersionId: 'v2', fromTitle: 'V2' },
+			{ slotId: 'b', slotName: 'Slot b', fromVersionId: 'v1', fromTitle: 'V1' }
+		]);
+		expect(carryCandidates(v1, [v1, v2, v3])).toEqual([]);
+	});
+});
+
+describe('grouping', () => {
+	it('groups_in_milestone_order_and_picks_latest_shared', () => {
+		const ms = [
+			{ id: 'm2', position: 1 },
+			{ id: 'm1', position: 0 }
+		];
+		const vs = [version({ id: 'a', number: 1 }), version({ id: 'b', number: 2 }), version({ id: 'c', milestone_id: 'm2' })];
+		const g = groupByMilestone(ms, vs, (x, y) => y.number - x.number);
+		expect(g.map((x) => x.milestone.id)).toEqual(['m1', 'm2']);
+		expect(g[0].versions.map((v) => v.id)).toEqual(['b', 'a']);
+		expect(
+			latestShared([
+				{ id: 1, kind: 'review', shared_at: '2026-12-01T00:00:00Z' },
+				{ id: 2, kind: 'review', shared_at: '2026-12-03T00:00:00Z' },
+				{ id: 3, kind: 'final', shared_at: '2026-12-09T00:00:00Z' },
+				{ id: 4, kind: 'review', shared_at: null }
+			])?.id
+		).toBe(2);
+		expect(latestShared([])).toBeNull();
+	});
+});

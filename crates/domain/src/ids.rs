@@ -59,5 +59,12 @@ id_type!(
     PlanSnapshotId,
     DateChangeId,
     TemplateId,
-    DelayFlagId
+    DelayFlagId,
+    VersionId,
+    SlotId,
+    VersionItemId,
+    FileId,
+    RenditionId,
+    UploadId,
+    JobId
 );

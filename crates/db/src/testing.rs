@@ -57,6 +57,29 @@ impl TestDb {
         app_pool(&self.admin, max_connections).await
     }
 
+    /// A pool on the test database acting as the media worker role `xp_worker`: each connection
+    /// logs in as `xp_migrator` (a member of `xp_worker`) and runs `set role xp_worker`, so
+    /// everything on it is under `xp_worker`'s grants and forced RLS.
+    pub async fn worker_pool(&self) -> sqlx::Result<PgPool> {
+        let opts = (*self.admin.connect_options()).clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .idle_timeout(Some(Duration::from_secs(1)))
+            .after_connect(|conn, _meta| {
+                Box::pin(async move {
+                    sqlx::query("set role xp_worker").execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect_with(opts)
+            .await?;
+        let who: String = sqlx::query_scalar("select current_user::text")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(who, "xp_worker", "worker pool must act as xp_worker");
+        Ok(pool)
+    }
+
     /// Create a studio and return a fixture handle scoped to it.
     pub async fn studio(&self, name: &str) -> sqlx::Result<StudioFixture> {
         let id: Uuid =
@@ -167,6 +190,80 @@ pub struct NewInvitation<'a> {
     pub project_id: Option<ProjectId>,
     pub invited_by: UserId,
     pub expires_at: DateTime<Utc>,
+}
+
+/// An `app.files` row (Plan 3). Start from [`NewFile::ready`] and override fields.
+#[derive(Debug, Clone)]
+pub struct NewFile<'a> {
+    pub project: ProjectId,
+    /// `'review' | 'final' | 'brief'`.
+    pub purpose: &'a str,
+    /// `'video' | 'image' | 'model' | 'document'`.
+    pub media_kind: &'a str,
+    pub source_format: &'a str,
+    pub original_name: &'a str,
+    pub content_type: &'a str,
+    pub size_bytes: i64,
+    /// `'uploading' | 'uploaded' | 'processing' | 'ready' | 'failed' | 'corrupt' | 'rejected'`.
+    pub status: &'a str,
+    pub uploaded_by: UserId,
+    /// Soft-deleted at this instant (by the uploader) when set.
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+impl<'a> NewFile<'a> {
+    /// A 1 KiB file in status `ready`: an MP4 video for `review`/`final`, a PDF for `brief`.
+    pub fn ready(
+        project: ProjectId,
+        purpose: &'a str,
+        original_name: &'a str,
+        uploaded_by: UserId,
+    ) -> Self {
+        let brief = purpose == "brief";
+        NewFile {
+            project,
+            purpose,
+            media_kind: if brief { "document" } else { "video" },
+            source_format: if brief { "pdf" } else { "mp4" },
+            original_name,
+            content_type: if brief { "application/pdf" } else { "video/mp4" },
+            size_bytes: 1024,
+            status: "ready",
+            uploaded_by,
+            deleted_at: None,
+        }
+    }
+}
+
+/// An `app.versions` row with its items (Plan 3). Start from [`NewVersion::internal`].
+#[derive(Debug, Clone)]
+pub struct NewVersion<'a> {
+    pub milestone: MilestoneId,
+    /// `'review' | 'final'`.
+    pub kind: &'a str,
+    pub number: i32,
+    /// `Some(n)`: shared with the client as client version `n` (visibility `shared`, ever shared).
+    pub shared_as: Option<i32>,
+    /// Released (finals only; the schema refuses it on a review version).
+    pub released: bool,
+    pub created_by: UserId,
+    /// `(slot, file)` per item, in position order (positions 1, 2, ...).
+    pub items: &'a [(Uuid, Uuid)],
+}
+
+impl NewVersion<'_> {
+    /// An internal review version with no items.
+    pub fn internal(milestone: MilestoneId, number: i32, created_by: UserId) -> Self {
+        NewVersion {
+            milestone,
+            kind: "review",
+            number,
+            shared_as: None,
+            released: false,
+            created_by,
+            items: &[],
+        }
+    }
 }
 
 /// Fixture handle for one studio. All writes go through the owner pool.
@@ -531,5 +628,130 @@ impl StudioFixture {
         .fetch_one(&self.admin)
         .await?;
         Ok(InvitationId(id))
+    }
+
+    /// A slot (a stable named item of a milestone's versions). Returns its id.
+    pub async fn slot(
+        &self,
+        milestone: MilestoneId,
+        position: i32,
+        name: &str,
+        created_by: UserId,
+    ) -> sqlx::Result<Uuid> {
+        sqlx::query_scalar(
+            "insert into app.slots (studio_id, project_id, milestone_id, name, position, created_by) \
+             select $1, m.project_id, m.id, $3, $4, $5 from app.milestones m where m.id = $2 \
+             returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(milestone.as_uuid())
+        .bind(name)
+        .bind(position)
+        .bind(created_by.as_uuid())
+        .fetch_one(&self.admin)
+        .await
+    }
+
+    /// A version and its items, in one transaction. Returns the version id.
+    pub async fn version(&self, v: NewVersion<'_>) -> sqlx::Result<Uuid> {
+        let mut tx = self.admin.begin().await?;
+        // Items go in first; the version is shared or released afterwards, the way the
+        // application does it (items freeze once a version is shared or released).
+        let id: Uuid = sqlx::query_scalar(
+            "insert into app.versions (studio_id, project_id, milestone_id, kind, number, created_by) \
+             select $1, m.project_id, m.id, $3, $4, $5 from app.milestones m where m.id = $2 \
+             returning id",
+        )
+        .bind(self.id.as_uuid())
+        .bind(v.milestone.as_uuid())
+        .bind(v.kind)
+        .bind(v.number)
+        .bind(v.created_by.as_uuid())
+        .fetch_one(&mut *tx)
+        .await?;
+        for (position, (slot, file)) in (1_i32..).zip(v.items.iter()) {
+            sqlx::query(
+                "insert into app.version_items (studio_id, project_id, version_id, slot_id, file_id, position) \
+                 select v.studio_id, v.project_id, v.id, $2, $3, $4 from app.versions v where v.id = $1",
+            )
+            .bind(id)
+            .bind(slot)
+            .bind(file)
+            .bind(position)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(n) = v.shared_as {
+            sqlx::query(
+                "update app.versions set visibility = 'shared', ever_shared = true, client_number = $2, \
+                 shared_at = now(), shared_by = created_by where id = $1",
+            )
+            .bind(id)
+            .bind(n)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if v.released {
+            sqlx::query(
+                "update app.versions set released_at = now(), released_by = created_by where id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A file row with an object key in the D4 layout. Returns the file id.
+    pub async fn file(&self, f: NewFile<'_>) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let key = format!(
+            "s/{}/p/{}/f/{id}/original",
+            self.id.as_uuid(),
+            f.project.as_uuid()
+        );
+        sqlx::query(
+            "insert into app.files (id, studio_id, project_id, purpose, media_kind, source_format, \
+             original_name, content_type, size_bytes, object_key, status, uploaded_by, ready_at, \
+             deleted_at, deleted_by) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, \
+             case when $11 = 'ready' then now() end, $13, case when $13 is not null then $12 end)",
+        )
+        .bind(id)
+        .bind(self.id.as_uuid())
+        .bind(f.project.as_uuid())
+        .bind(f.purpose)
+        .bind(f.media_kind)
+        .bind(f.source_format)
+        .bind(f.original_name)
+        .bind(f.content_type)
+        .bind(f.size_bytes)
+        .bind(&key)
+        .bind(f.status)
+        .bind(f.uploaded_by.as_uuid())
+        .bind(f.deleted_at)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// A current (not superseded) rendition of `file` of `kind` (e.g. `"video_720"`).
+    pub async fn rendition(&self, file: Uuid, kind: &str) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "insert into app.renditions (id, studio_id, project_id, file_id, kind, object_key, \
+             content_type, size_bytes, meta) \
+             select $1::uuid, f.studio_id, f.project_id, f.id, $3::text, \
+             's/' || f.studio_id || '/p/' || f.project_id || '/f/' || f.id || '/r/' || $1::uuid || '/' || $3::text, \
+             'application/octet-stream', 512, '{}'::jsonb \
+             from app.files f where f.id = $2",
+        )
+        .bind(id)
+        .bind(file)
+        .bind(kind)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
     }
 }
