@@ -67,6 +67,23 @@ const MESSAGES: Record<string, string> = {
 	invalid_note: 'Keep the note short (200 characters for the client note, 500 for other notes), on one line.',
 	invalid_job_type: 'Keep the kind of job to 60 characters, on one line.',
 
+	// Media: sharing, release, watermarks, downloads, briefs, admin jobs (Plan 3, Task 13).
+	final_not_shareable: 'Final masters are released to the client, not shared for review.',
+	internal_milestone: "Versions on an internal milestone can't be shared with the client.",
+	already_shared: 'This version is already shared with the client.',
+	empty_version: 'Add at least one file to this version first.',
+	files_not_ready:
+		'Some files in this version are still processing or failed. Wait until they are all ready, or replace them.',
+	not_shared: "This version isn't shared with the client.",
+	not_final: 'Only final versions on the delivery milestone can be released.',
+	already_released: 'These masters have already been released to the client.',
+	final_not_released: "This final hasn't been released to the client yet, so it can't be downloaded.",
+	not_own_brief: 'You can only change or remove brief files you uploaded yourself.',
+	brief_note_locked: "A brief file's note can't be changed after it is uploaded. Upload it again with the new note.",
+	file_in_version: "This file is part of a version, so it can't be removed.",
+	invalid_job_status: 'Choose a job status from the list.',
+	job_not_replayable: 'Only failed or dead jobs can be run again. This one has already been queued.',
+
 	preview_read_only:
 		"You're previewing the app as someone else, so nothing can be changed. Exit the preview to make changes (if you started it in another tab, reload this page).",
 	request_stale: 'The date this asked about is no longer the agreed one. Ask the studio to send a new request.',

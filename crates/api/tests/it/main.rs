@@ -23,3 +23,7 @@ mod roles_admin;
 mod date_bounds;
 mod uploads;
 mod versions;
+mod media_access;
+mod briefs;
+mod finals;
+mod admin_jobs;
