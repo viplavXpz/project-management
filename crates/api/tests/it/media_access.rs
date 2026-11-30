@@ -1161,3 +1161,53 @@ async fn archived_project_refuses_shares_and_watermark_changes_but_allows_unshar
         "downloads still work when archived"
     );
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_internal_review_has_the_client_watermark(pool: PgPool) {
+    // Plan 3B D12 (product call b): internal studio review carries the same overlay as the
+    // client's, built the same way from the viewer's own name, contact and the project label.
+    let w = world(pool).await;
+    let label = "Kestrel Films: Spring launch";
+    // A client on the shared version, an artist on the same file and on an internal version.
+    let (_, client) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.client_s)
+        .await;
+    let (_, artist_shared) = w
+        .get_json(&w.manifest_uri(w.p1, w.shared_file), &w.artist_s)
+        .await;
+    let (status, artist_internal) = w
+        .get_json(&w.manifest_uri(w.p1, w.internal_file), &w.artist_s)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        client["watermark"],
+        json!({"enabled": true, "lines": ["Riya", "riya@kestrel.com", label]})
+    );
+    let artist_mark = json!({"enabled": true, "lines": ["Arjun", "arjun@xperie.nz", label]});
+    assert_eq!(artist_shared["watermark"], artist_mark);
+    assert_eq!(
+        artist_internal["watermark"], artist_mark,
+        "an internal version is watermarked like a shared one"
+    );
+
+    // A version set to `off` switches it off for everyone who sees that version.
+    let off = |v: Uuid| {
+        (
+            format!("/api/projects/{}/versions/{v}/watermark", w.p1),
+            json!({"mode": "off"}),
+        )
+    };
+    for v in [w.shared_version, w.internal_version] {
+        let (uri, body) = off(v);
+        let res = w.call(Method::PUT, &uri, &w.lead_s, Some(body)).await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
+    for (file, s) in [
+        (w.shared_file, &w.client_s),
+        (w.shared_file, &w.artist_s),
+        (w.internal_file, &w.artist_s),
+    ] {
+        let (_, m) = w.get_json(&w.manifest_uri(w.p1, file), s).await;
+        assert_eq!(m["watermark"]["enabled"], false, "{m}");
+    }
+}

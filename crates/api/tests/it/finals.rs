@@ -246,3 +246,77 @@ async fn release_only_on_delivery_final(pool: PgPool) {
     let res = w.call(Method::POST, &uri, &w.lead_s, None).await;
     assert_eq!(body_json(res).await["error"], "already_released");
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn freelancer_downloads_originals_and_finals_before_release(pool: PgPool) {
+    // Plan 3B D13 (product call c): freelancers upload originals and masters, so the built-in
+    // Freelancer role downloads them before any release, and the download log says so.
+    let w = world(pool).await;
+    let (_, file) = final_master(&w).await;
+    let free =
+        w.h.studio
+            .freelancer(
+                "Farah",
+                "farah@freelance.io",
+                w.h.roles.freelancer,
+                chrono::NaiveDate::from_ymd_opt(2027, 6, 30).unwrap(),
+            )
+            .await
+            .unwrap();
+    w.h.studio.assign(w.p1, free).await.unwrap();
+    let free_s = w.h.session_for(free).await;
+
+    for f in [w.shared_file, w.internal_file, file] {
+        let res = w
+            .call(Method::POST, &w.download_uri(w.p1, f), &free_s, None)
+            .await;
+        assert_eq!(res.status(), StatusCode::OK, "{f}");
+    }
+    let (status, m) = w.get_json(&w.manifest_uri(w.p1, file), &free_s).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(m["can_download_original"], true);
+
+    let (_, studio) = w
+        .get_json(&format!("/api/projects/{}/delivery", w.p1), &w.lead_s)
+        .await;
+    let log = studio["downloads"].as_array().unwrap();
+    assert_eq!(
+        log.len(),
+        1,
+        "only the final is in the delivery log: {studio}"
+    );
+    assert_eq!(log[0]["file_id"], json!(file));
+    assert_eq!(log[0]["who"], "Farah");
+    assert_eq!(log[0]["side"], "studio");
+    assert_eq!(studio["finals"][0]["released_at"], serde_json::Value::Null);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn artist_uploads_masters_with_the_new_default(pool: PgPool) {
+    // Plan 3B D13: the built-in Artist (and Freelancer) roles hold `final.upload` by default.
+    let w = world(pool).await;
+    let version =
+        w.h.studio
+            .version(NewVersion {
+                kind: "final",
+                ..NewVersion::internal(w.delivery_ms, 1, w.lead)
+            })
+            .await
+            .unwrap();
+    let res = w
+        .call(
+            Method::POST,
+            &format!("/api/projects/{}/uploads", w.p1),
+            &w.artist_s,
+            Some(json!({
+                "purpose": "final",
+                "filename": "studio_042_master.mov",
+                "size": 10,
+                "version_id": version,
+                "slot_name": "Master 4K",
+            })),
+        )
+        .await;
+    let status = res.status();
+    assert_eq!(status, StatusCode::CREATED, "{}", body_json(res).await);
+}
