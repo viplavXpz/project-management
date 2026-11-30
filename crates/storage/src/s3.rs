@@ -54,6 +54,8 @@ pub struct S3Config {
 }
 
 pub struct S3Store {
+    /// The server-side endpoint, kept to refuse dev bucket set-up on a remote store.
+    endpoint: String,
     internal: Client,
     public: Client,
     bucket: String,
@@ -177,6 +179,7 @@ impl S3Store {
             }
         }
         Ok(S3Store {
+            endpoint: c.endpoint.clone(),
             internal: client(c, &c.endpoint),
             public: client(c, &c.public_endpoint),
             bucket: c.bucket.clone(),
@@ -194,8 +197,16 @@ impl S3Store {
     /// Dev and test only: sets the bucket's CORS for the given app origins (PUT, GET and
     /// HEAD; `content-type` and `range`; `ETag` and the range headers exposed) and a
     /// lifecycle rule that cancels unfinished multipart uploads after 8 days. Production
-    /// buckets are configured by hand (D27).
+    /// buckets are configured by hand (D27) or by `scripts/b2-bucket.ps1`; this refuses any
+    /// endpoint that is not local ([`is_local_endpoint`]), before any call, so it can never
+    /// overwrite a production bucket's rules (Plan 3B D15).
     pub async fn ensure_bucket_dev(&self, app_origins: &[&str]) -> Result<(), StorageError> {
+        if !is_local_endpoint(&self.endpoint) {
+            return Err(StorageError::Rejected(format!(
+                "dev bucket set-up refused: {} is not a local endpoint",
+                endpoint_host(&self.endpoint).unwrap_or("the endpoint")
+            )));
+        }
         self.internal
             .head_bucket()
             .bucket(&self.bucket)
@@ -580,5 +591,108 @@ impl ObjectStore for S3Store {
             Ok(_) | Err(StorageError::NotFound) => Ok(()),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// True when `url`'s host is a local development store (`localhost`, `127.0.0.1`, `[::1]`,
+/// `garage` or `host.docker.internal`). Only such endpoints may have their bucket settings
+/// rewritten by [`S3Store::ensure_bucket_dev`]; a production bucket (B2) never.
+pub fn is_local_endpoint(url: &str) -> bool {
+    endpoint_host(url).is_some_and(|host| {
+        [
+            "localhost",
+            "127.0.0.1",
+            "[::1]",
+            "garage",
+            "host.docker.internal",
+        ]
+        .iter()
+        .any(|local| host.eq_ignore_ascii_case(local))
+    })
+}
+
+/// The host of an `http(s)://` URL (an IPv6 host keeps its brackets), or `None` when the URL
+/// has another scheme, carries user info or has no host. Never contains a path or query.
+fn endpoint_host(url: &str) -> Option<&str> {
+    let scheme_len = if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+        8
+    } else if url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &url[scheme_len..];
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('@') {
+        return None;
+    }
+    let host = if authority.starts_with('[') {
+        &authority[..=authority.find(']')?]
+    } else {
+        &authority[..authority.find(':').unwrap_or(authority.len())]
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(endpoint: &str) -> S3Config {
+        S3Config {
+            endpoint: endpoint.into(),
+            public_endpoint: endpoint.into(),
+            region: "us-west-004".into(),
+            bucket: "some-bucket".into(),
+            access_key_id: "fake-key-id".into(),
+            secret_access_key: "fake-secret".into(),
+            path_style: false,
+        }
+    }
+
+    #[test]
+    fn is_local_endpoint_table() {
+        for (url, local) in [
+            ("http://localhost:3900", true),
+            ("http://LOCALHOST:3900/", true),
+            ("http://127.0.0.1:3900", true),
+            ("http://[::1]:3900", true),
+            ("http://[::1]", true),
+            ("http://garage:3900", true),
+            ("http://host.docker.internal:3900", true),
+            ("https://localhost", true),
+            ("http://localhost", true),
+            ("https://s3.us-west-004.backblazeb2.com", false),
+            ("https://s3.us-west-004.backblazeb2.com/", false),
+            ("http://localhost.evil.example:3900", false),
+            ("http://garage.example.com", false),
+            ("http://evil.example/localhost", false),
+            ("http://localhost@evil.example", false),
+            ("http://127.0.0.2:3900", false),
+            ("http://[::2]:3900", false),
+            ("ftp://localhost", false),
+            ("localhost:3900", false),
+            ("", false),
+        ] {
+            assert_eq!(is_local_endpoint(url), local, "{url:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn ensure_bucket_dev_refuses_remote_endpoints() {
+        let store = S3Store::new(&config("https://s3.us-west-004.backblazeb2.com"))
+            .await
+            .expect("store");
+        let err = store
+            .ensure_bucket_dev(&["http://localhost:5173"])
+            .await
+            .expect_err("a remote endpoint is refused");
+        assert_eq!(
+            err,
+            StorageError::Rejected(
+                "dev bucket set-up refused: s3.us-west-004.backblazeb2.com is not a local endpoint"
+                    .into()
+            )
+        );
     }
 }
