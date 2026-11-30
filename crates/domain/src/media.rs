@@ -1503,8 +1503,10 @@ mod tests {
             Err("withdraw_reason_required")
         );
         assert_eq!(
-            validate_withdraw_reason("  
- "),
+            validate_withdraw_reason(
+                "  
+ "
+            ),
             Err("withdraw_reason_required")
         );
         assert_eq!(
@@ -1512,7 +1514,10 @@ mod tests {
             Ok("Wrong grade on shot 3.".to_string())
         );
         let max = "é".repeat(300);
-        assert_eq!(validate_withdraw_reason(&format!(" {max} ")), Ok(max.clone()));
+        assert_eq!(
+            validate_withdraw_reason(&format!(" {max} ")),
+            Ok(max.clone())
+        );
         assert_eq!(
             validate_withdraw_reason(&format!("{max}x")),
             Err("withdraw_reason_too_long")

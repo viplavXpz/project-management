@@ -108,8 +108,13 @@ pub fn via_phrase(c: Channel) -> &'static str {
 /// exactly when `on_behalf()` is `Some`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decider {
-    Client { user: UserId },
-    Studio { recorder: UserId, agreement: Agreement },
+    Client {
+        user: UserId,
+    },
+    Studio {
+        recorder: UserId,
+        agreement: Agreement,
+    },
 }
 
 impl Decider {
@@ -364,7 +369,11 @@ mod tests {
             memberships: HashMap::from([(
                 project,
                 grant(
-                    [Cap::ProjectView, Cap::PlanConfirm, Cap::ClientDecisionRecord],
+                    [
+                        Cap::ProjectView,
+                        Cap::PlanConfirm,
+                        Cap::ClientDecisionRecord,
+                    ],
                     ProjectScope::Assigned,
                 ),
             )]),

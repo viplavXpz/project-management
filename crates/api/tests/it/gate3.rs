@@ -204,9 +204,7 @@ async fn uploads_begun_at_once_get_two_neutral_items(pool: PgPool) {
     let w = world(pool).await;
     let v = new_version(&w, &w.lena_s, w.review, "review").await;
     for round in 0..5 {
-        let body = |name: &str| {
-            json!({ "purpose": "review", "filename": name, "size": 10, "version_id": v })
-        };
+        let body = |name: &str| json!({ "purpose": "review", "filename": name, "size": 10, "version_id": v });
         let (a, b) = tokio::join!(
             begin(&w, &w.lena_s, body("a.mp4")),
             begin(&w, &w.lena_s, body("b.mp4"))
