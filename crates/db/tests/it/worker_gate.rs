@@ -159,12 +159,17 @@ async fn newer_run_turns_older_commits_into_no_ops(pool: PgPool) {
     assert!(worker_side::superseded(&w.worker, &old).await.unwrap());
 
     let outputs = [rendition(&w, f, Rendition::Video720)];
-    let got = worker_side::commit_success(&w.worker, &old, f, [1; 32], &probe(1920), &outputs, t0())
-        .await
-        .unwrap();
+    let got =
+        worker_side::commit_success(&w.worker, &old, f, [1; 32], &probe(1920), &outputs, t0())
+            .await
+            .unwrap();
     assert_eq!(got, CommitResult::Superseded);
     assert_eq!(job_row(&w, old.id).await.0, "cancelled");
-    assert_eq!(status_flags(&w, f).await.0, "uploaded", "nothing written to the file");
+    assert_eq!(
+        status_flags(&w, f).await.0,
+        "uploaded",
+        "nothing written to the file"
+    );
     let renditions: i64 =
         sqlx::query_scalar("select count(*) from app.renditions where file_id = $1")
             .bind(f.as_uuid())
@@ -243,9 +248,10 @@ async fn failed_reprocess_keeps_a_ready_file_ready(pool: PgPool) {
     insert_job(&w, f, &format!("process:{}:3", f.as_uuid())).await;
     let next = claim(&w).await;
     let outputs = [rendition(&w, f, Rendition::Video720)];
-    let got = worker_side::commit_success(&w.worker, &next, f, [1; 32], &probe(1920), &outputs, t0())
-        .await
-        .unwrap();
+    let got =
+        worker_side::commit_success(&w.worker, &next, f, [1; 32], &probe(1920), &outputs, t0())
+            .await
+            .unwrap();
     assert_eq!(got, CommitResult::Committed);
     assert_eq!(status_flags(&w, f).await, ("ready".into(), None, vec![]));
 
@@ -369,7 +375,10 @@ async fn old_finished_jobs_are_purged(pool: PgPool) {
         .await
         .unwrap();
     }
-    assert_eq!(worker_side::purge_old_jobs(&w.worker, t0()).await.unwrap(), 3);
+    assert_eq!(
+        worker_side::purge_old_jobs(&w.worker, t0()).await.unwrap(),
+        3
+    );
     let left: Vec<String> =
         sqlx::query_scalar("select idempotency_key from app.jobs order by idempotency_key")
             .fetch_all(&w.db.admin)

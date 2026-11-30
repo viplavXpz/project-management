@@ -1,12 +1,24 @@
-//! Local scratch space (D13): one directory per job under `{root}/jobs`, removed on success,
-//! on failure (when the [`JobDir`] is dropped) and on startup ([`Scratch::sweep_on_start`]).
+//! Local scratch space (D13): one directory per job under `{root}/jobs/{owner}`, removed on
+//! success, on failure (when the [`JobDir`] is dropped) and on startup
+//! ([`Scratch::sweep_on_start`], which touches only this owner's directories and reservations,
+//! so two workers of one pool on one volume never sweep each other).
 //!
-//! Admission is a **reservation**, not only a check: a job may start only when free space minus
-//! what running jobs have reserved covers `scratch_needed(size)`. Pools run in separate
-//! containers on one shared volume (`/scratch/video`, `/scratch/general`), so reservations are
-//! small files in a directory shared by all pools (`{root}/../.reservations`), written and
-//! summed under an exclusive file lock. An optional capacity cap (`SCRATCH_MAX_BYTES`) limits
-//! the space this worker uses even when the disk has more.
+//! Admission is a **reservation**, not only a check: a job may start only when the space left
+//! for jobs covers its estimate ([`estimate`]). Pools run in separate containers on one shared
+//! volume (`/scratch/video`, `/scratch/general`), so reservations are small files in a
+//! directory shared by all pools (`{root}/../.reservations`), written and summed under an
+//! exclusive file lock. Each holds the bytes reserved and the job's directory.
+//!
+//! The space left for jobs ([`headroom`]) is `min(capacity, free + written − min_free) −
+//! reserved`: what running jobs already wrote is part of their reservation and no longer part
+//! of the free space, so it is added back instead of being counted twice (W-7). `min_free`
+//! (`SCRATCH_MIN_FREE_BYTES`) is a floor that jobs never use, for whatever else lives on the
+//! disk (Postgres and its WAL when scratch shares the database disk). `capacity`
+//! (`SCRATCH_MAX_BYTES`) caps what jobs use even when the disk has more.
+//!
+//! A job whose estimate exceeds [`Scratch::total`] (the capacity, or the whole disk less the
+//! floor) can never run and fails permanently (`too_large_for_scratch`) instead of being
+//! deferred forever (W-1).
 
 use std::fs::OpenOptions;
 use std::io;
@@ -14,36 +26,81 @@ use std::path::{Path, PathBuf};
 
 use domain::ids::JobId;
 use fs2::FileExt;
+use uuid::Uuid;
 
 const JOBS_DIR: &str = "jobs";
 const RESERVATIONS_DIR: &str = ".reservations";
 const LOCK_FILE: &str = ".lock";
 
+/// Scratch limits from the configuration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// `SCRATCH_MAX_BYTES`: jobs use at most this much.
+    pub capacity: Option<u64>,
+    /// `SCRATCH_MIN_FREE_BYTES`: jobs leave at least this much of the disk free.
+    pub min_free: u64,
+}
+
 pub struct Scratch {
     root: PathBuf,
-    capacity: Option<u64>,
+    jobs: PathBuf,
+    limits: Limits,
     reservations: PathBuf,
-    /// Prefix of this root's reservation files (so a restart sweeps only its own).
+    /// Prefix of this owner's reservation files (so a restart sweeps only its own).
     prefix: String,
 }
 
+fn sanitize(s: &str) -> String {
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(64)
+        .collect();
+    if s.is_empty() { "root".into() } else { s }
+}
+
+/// Bytes a new job could reserve: `min(capacity, free + written − min_free) − reserved`, where
+/// `entries` are the current reservations as `(reserved, written so far)`.
+pub fn headroom(free: u64, limits: Limits, entries: &[(u64, u64)]) -> u64 {
+    let reserved: u64 = entries.iter().fold(0, |a, (n, _)| a.saturating_add(*n));
+    let written: u64 = entries
+        .iter()
+        .fold(0, |a, (n, w)| a.saturating_add((*w).min(*n)));
+    let disk = free.saturating_add(written).saturating_sub(limits.min_free);
+    let total = limits.capacity.map_or(disk, |c| c.min(disk));
+    total.saturating_sub(reserved)
+}
+
 impl Scratch {
-    /// Scratch under `root` (created if missing). `capacity`: use at most this many bytes.
+    /// Scratch under `root` (created if missing) for the owner named after `root`, with only a
+    /// capacity cap. See [`Scratch::with_owner`].
     pub fn new(root: &Path, capacity: Option<u64>) -> io::Result<Scratch> {
-        std::fs::create_dir_all(root.join(JOBS_DIR))?;
+        let owner = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "root".into());
+        Scratch::with_owner(
+            root,
+            &owner,
+            Limits {
+                capacity,
+                min_free: 0,
+            },
+        )
+    }
+
+    /// Scratch under `root` for the worker `owner` (its `WORKER_ID`).
+    pub fn with_owner(root: &Path, owner: &str, limits: Limits) -> io::Result<Scratch> {
+        let prefix = sanitize(owner);
+        let jobs = root.join(JOBS_DIR).join(&prefix);
+        std::fs::create_dir_all(&jobs)?;
         let shared = root.parent().unwrap_or(root);
         let reservations = shared.join(RESERVATIONS_DIR);
         std::fs::create_dir_all(&reservations)?;
-        let prefix: String = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "root".into())
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
         Ok(Scratch {
             root: root.to_path_buf(),
-            capacity,
+            jobs,
+            limits,
             reservations,
             prefix,
         })
@@ -53,22 +110,25 @@ impl Scratch {
         &self.root
     }
 
-    /// Remove every job directory and reservation left by an earlier run of this root (a crash
-    /// or a killed container). Returns how many job entries were removed. Files beside `jobs/`
-    /// are kept.
+    /// Remove every job directory and reservation left by an earlier run of this owner (a crash
+    /// or a killed container), and job directories of the layout before owners existed
+    /// (`{root}/jobs/{job id}`). Returns how many entries were removed. Files beside `jobs/`
+    /// and other owners' directories are kept.
     pub fn sweep_on_start(&self) -> io::Result<u64> {
-        let jobs = self.root.join(JOBS_DIR);
         let mut removed = 0;
-        for entry in std::fs::read_dir(&jobs)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                std::fs::remove_dir_all(&path)?;
-            } else {
-                std::fs::remove_file(&path)?;
-            }
+        for entry in std::fs::read_dir(&self.jobs)? {
+            remove(&entry?.path())?;
             removed += 1;
         }
-        let _lock = self.lock()?;
+        for entry in std::fs::read_dir(self.root.join(JOBS_DIR))? {
+            let entry = entry?;
+            let legacy = Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok();
+            if legacy {
+                remove(&entry.path())?;
+                removed += 1;
+            }
+        }
+        let _lock = lock(&self.reservations)?;
         for entry in std::fs::read_dir(&self.reservations)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -79,57 +139,49 @@ impl Scratch {
         Ok(removed)
     }
 
-    fn lock(&self) -> io::Result<std::fs::File> {
-        let f = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.reservations.join(LOCK_FILE))?;
-        f.lock_exclusive()?;
-        Ok(f)
-    }
-
-    fn reserved_total(&self) -> io::Result<u64> {
-        let mut total = 0u64;
-        for entry in std::fs::read_dir(&self.reservations)? {
-            let entry = entry?;
-            if entry.file_name() == LOCK_FILE {
-                continue;
-            }
-            let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-            total = total.saturating_add(text.trim().parse::<u64>().unwrap_or(0));
-        }
-        Ok(total)
-    }
-
-    fn limit(&self) -> io::Result<u64> {
-        let free = fs2::available_space(&self.root)?;
-        Ok(self.capacity.map_or(free, |cap| cap.min(free)))
+    /// The most any one job can ever get: the capacity, or the disk's size less the floor.
+    pub fn total(&self) -> io::Result<u64> {
+        let disk = fs2::total_space(&self.root)?.saturating_sub(self.limits.min_free);
+        Ok(self.limits.capacity.map_or(disk, |c| c.min(disk)))
     }
 
     /// Bytes a new job could reserve now.
     pub fn available(&self) -> io::Result<u64> {
-        let _lock = self.lock()?;
-        Ok(self.limit()?.saturating_sub(self.reserved_total()?))
+        let _lock = lock(&self.reservations)?;
+        self.headroom_locked(None)
     }
 
-    /// Reserve `needed` bytes for `job`, or `None` when there is not enough room. The
+    fn headroom_locked(&self, except: Option<&Path>) -> io::Result<u64> {
+        let entries = read_entries(&self.reservations, except)?;
+        let free = fs2::available_space(&self.root)?;
+        Ok(headroom(free, self.limits, &entries))
+    }
+
+    /// Reserve `needed` bytes for `job`, or `None` when there is not enough room now. The
     /// reservation lasts until the returned guard is dropped.
     pub fn admit(&self, job: JobId, needed: u64) -> io::Result<Option<Reservation>> {
-        let lock = self.lock()?;
-        let available = self.limit()?.saturating_sub(self.reserved_total()?);
-        if available < needed {
+        let lock = lock(&self.reservations)?;
+        if self.headroom_locked(None)? < needed {
             return Ok(None);
         }
         let path = self.reservations.join(format!("{}-{job}", self.prefix));
-        std::fs::write(&path, needed.to_string())?;
+        let dir = self.jobs.join(job.to_string());
+        write_entry(&path, needed, &dir)?;
         drop(lock);
-        Ok(Some(Reservation { path }))
+        Ok(Some(Reservation {
+            path,
+            dir,
+            reserved: std::sync::atomic::AtomicU64::new(needed),
+            reservations: self.reservations.clone(),
+            root: self.root.clone(),
+            limits: self.limits,
+            total: self.total()?,
+        }))
     }
 
     /// A fresh, empty directory for `job`.
     pub fn job_dir(&self, job: JobId) -> io::Result<JobDir> {
-        let path = self.root.join(JOBS_DIR).join(job.to_string());
+        let path = self.jobs.join(job.to_string());
         if path.exists() {
             std::fs::remove_dir_all(&path)?;
         }
@@ -138,10 +190,118 @@ impl Scratch {
     }
 }
 
+fn remove(path: &Path) -> io::Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
+fn lock(reservations: &Path) -> io::Result<std::fs::File> {
+    let f = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(reservations.join(LOCK_FILE))?;
+    f.lock_exclusive()?;
+    Ok(f)
+}
+
+fn write_entry(path: &Path, needed: u64, dir: &Path) -> io::Result<()> {
+    std::fs::write(path, format!("{needed}\n{}", dir.display()))
+}
+
+/// Every reservation as `(reserved, written so far)`, except the file `except`.
+fn read_entries(reservations: &Path, except: Option<&Path>) -> io::Result<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(reservations)? {
+        let entry = entry?;
+        if entry.file_name() == LOCK_FILE || except == Some(entry.path().as_path()) {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let mut lines = text.lines();
+        let needed = lines
+            .next()
+            .and_then(|l| l.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let written = lines.next().map_or(0, |p| dir_size(Path::new(p.trim())));
+        out.push((needed, written));
+    }
+    Ok(out)
+}
+
+/// Bytes of the files under `dir` (0 when it does not exist).
+fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            match entry.metadata() {
+                Ok(m) if m.is_dir() => stack.push(entry.path()),
+                Ok(m) => total = total.saturating_add(m.len()),
+                Err(_) => {}
+            }
+        }
+    }
+    total
+}
+
+/// Why a reservation could not grow.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Grow {
+    Grown,
+    /// More than this scratch can ever hold.
+    NeverFits,
+    /// Not now: other jobs hold the space.
+    NotNow,
+}
+
 /// Space held for a running job (a reservation file, removed when dropped).
 #[derive(Debug)]
 pub struct Reservation {
     path: PathBuf,
+    dir: PathBuf,
+    reserved: std::sync::atomic::AtomicU64,
+    reservations: PathBuf,
+    root: PathBuf,
+    limits: Limits,
+    total: u64,
+}
+
+impl Reservation {
+    pub fn reserved(&self) -> u64 {
+        self.reserved.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Raise the reservation to `needed` once the job knows more (the video pipeline after
+    /// its probe). Shrinking never happens.
+    pub fn grow_to(&self, needed: u64) -> io::Result<Grow> {
+        if needed <= self.reserved() {
+            return Ok(Grow::Grown);
+        }
+        if needed > self.total {
+            return Ok(Grow::NeverFits);
+        }
+        let _lock = lock(&self.reservations)?;
+        let entries = read_entries(&self.reservations, Some(&self.path))?;
+        let free = fs2::available_space(&self.root)?;
+        // This job's own written bytes are part of the free space it already used.
+        let own_written = dir_size(&self.dir).min(needed);
+        let mut all = entries;
+        all.push((0, own_written));
+        if headroom(free, self.limits, &all) < needed {
+            return Ok(Grow::NotNow);
+        }
+        write_entry(&self.path, needed, &self.dir)?;
+        self.reserved
+            .store(needed, std::sync::atomic::Ordering::SeqCst);
+        Ok(Grow::Grown)
+    }
 }
 
 impl Drop for Reservation {
@@ -181,6 +341,71 @@ impl Drop for JobDir {
     }
 }
 
+/// Scratch estimates per job kind (W-1, W-2): what a job may write, original included.
+pub mod estimate {
+    use domain::media::{JobKind, MediaKind, SourceFormat};
+
+    const MIB: u64 = 1024 * 1024;
+    /// Headroom on top of every estimate (tool temporaries, logs).
+    pub const MARGIN: u64 = 512 * MIB;
+    /// Bytes per millisecond of all proxies together at their peak rates (40 + 12 + 6 Mbit/s,
+    /// audio and container overhead on top): about 8 MB per second of video.
+    const VIDEO_BYTES_PER_MS: u64 = 8_000;
+    /// Sprite and poster.
+    const VIDEO_STILLS: u64 = 64 * MIB;
+    /// Bytes per pixel of the 16-bit RGBA intermediate TIFF of an EXR or PSD.
+    const INTERMEDIATE_BYTES_PER_PIXEL: u64 = 8;
+
+    /// The proxies, sprite and poster of a video of `duration_ms`.
+    pub fn video_outputs(duration_ms: u64) -> u64 {
+        duration_ms
+            .saturating_mul(VIDEO_BYTES_PER_MS)
+            .saturating_add(VIDEO_STILLS)
+    }
+
+    /// Scratch a job needs before it starts. `duration_ms` is known for a re-processed video;
+    /// a first video run reserves the original and the margin, and its pipeline grows the
+    /// reservation after the probe. Finals (and brief documents) are hashed while they stream
+    /// and never stored. `max_pixels` is the EXR/PSD cap.
+    pub fn needed(
+        kind: JobKind,
+        media: MediaKind,
+        format: SourceFormat,
+        size: u64,
+        duration_ms: Option<u64>,
+        max_pixels: u64,
+    ) -> u64 {
+        let image = |size: u64| match format {
+            SourceFormat::Exr | SourceFormat::Psd => size
+                .saturating_add(max_pixels.saturating_mul(INTERMEDIATE_BYTES_PER_PIXEL))
+                .saturating_add(MARGIN),
+            _ => size.saturating_add(MARGIN),
+        };
+        match kind {
+            JobKind::ProcessFinal => MARGIN,
+            JobKind::ProcessBrief if media == MediaKind::Image => image(size),
+            JobKind::ProcessBrief => MARGIN,
+            JobKind::ProcessImage => image(size),
+            // The original, at most two stages of one variant and both results.
+            JobKind::ProcessModel => size.saturating_mul(4).saturating_add(MARGIN),
+            JobKind::ProcessVideo => size
+                .saturating_add(duration_ms.map_or(0, video_outputs))
+                .saturating_add(MARGIN),
+            JobKind::RenderModelPoster | JobKind::ExpireUploads | JobKind::GcObjects => MARGIN,
+        }
+    }
+
+    /// Whether the job keeps the original in scratch (finals and brief documents are only
+    /// hashed on the way).
+    pub fn stores_source(kind: JobKind, media: MediaKind) -> bool {
+        match kind {
+            JobKind::ProcessFinal => false,
+            JobKind::ProcessBrief => media == MediaKind::Image,
+            _ => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +429,107 @@ mod tests {
         let _d = Scratch::new(&shared.path().join("video"), Some(1000)).unwrap();
         _d.sweep_on_start().unwrap();
         assert!(video.admit(JobId::new(), 200).unwrap().is_none());
+    }
+
+    #[test]
+    fn headroom_counts_written_bytes_once_and_keeps_the_floor() {
+        let none = Limits::default();
+        // 10 free, a job reserved 8 and already wrote 6 of them: 16 in all, 8 still held.
+        assert_eq!(headroom(10, none, &[(8, 6)]), 8);
+        // Written beyond the reservation does not count as reserved space.
+        assert_eq!(headroom(10, none, &[(8, 20)]), 10);
+        let floor = Limits {
+            capacity: None,
+            min_free: 4,
+        };
+        assert_eq!(headroom(10, floor, &[]), 6);
+        assert_eq!(headroom(3, floor, &[]), 0);
+        let capped = Limits {
+            capacity: Some(5),
+            min_free: 0,
+        };
+        assert_eq!(headroom(10, capped, &[(2, 2)]), 3);
+    }
+
+    #[test]
+    fn owners_sweep_only_their_own_directories() {
+        let shared = tempfile::tempdir().unwrap();
+        let root = shared.path().join("general");
+        let a = Scratch::with_owner(&root, "worker-a", Limits::default()).unwrap();
+        let b = Scratch::with_owner(&root, "worker-b", Limits::default()).unwrap();
+        let (ja, jb) = (JobId::new(), JobId::new());
+        let da = a.job_dir(ja).unwrap();
+        let db = b.job_dir(jb).unwrap();
+        let _ra = a.admit(ja, 10).unwrap().unwrap();
+        let rb = b.admit(jb, 10).unwrap().unwrap();
+        let (pa, pb) = (da.path().to_path_buf(), db.path().to_path_buf());
+        std::mem::forget(da);
+        std::mem::forget(db);
+        std::mem::forget(rb);
+        // A directory of the layout before owners: swept by whoever starts.
+        let legacy = root.join("jobs").join(JobId::new().to_string());
+        std::fs::create_dir_all(&legacy).unwrap();
+
+        let b2 = Scratch::with_owner(&root, "worker-b", Limits::default()).unwrap();
+        assert_eq!(b2.sweep_on_start().unwrap(), 2);
+        assert!(pa.exists(), "worker-a's running job is untouched");
+        assert!(!pb.exists());
+        assert!(!legacy.exists());
+        let left: Vec<String> = std::fs::read_dir(shared.path().join(".reservations"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != ".lock")
+            .collect();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].starts_with("worker_a-"), "{left:?}");
+    }
+
+    #[test]
+    fn reservations_grow_or_say_why_not() {
+        let shared = tempfile::tempdir().unwrap();
+        let s = Scratch::new(&shared.path().join("video"), Some(1000)).unwrap();
+        let r = s.admit(JobId::new(), 100).unwrap().unwrap();
+        assert_eq!(r.grow_to(600).unwrap(), Grow::Grown);
+        assert_eq!(r.reserved(), 600);
+        let other = s.admit(JobId::new(), 300).unwrap().unwrap();
+        assert_eq!(r.grow_to(800).unwrap(), Grow::NotNow);
+        assert_eq!(r.grow_to(1001).unwrap(), Grow::NeverFits);
+        drop(other);
+        assert_eq!(r.grow_to(800).unwrap(), Grow::Grown);
+        assert_eq!(s.total().unwrap(), 1000);
+    }
+
+    #[test]
+    fn estimates_per_kind() {
+        use domain::media::{JobKind as K, MediaKind as M, SourceFormat as F};
+        let gib = 1024 * 1024 * 1024;
+        let m = estimate::MARGIN;
+        assert_eq!(
+            estimate::needed(K::ProcessFinal, M::Video, F::Mov, 10 * gib, None, 0),
+            m
+        );
+        assert_eq!(
+            estimate::needed(K::ProcessBrief, M::Document, F::Pdf, gib, None, 0),
+            m
+        );
+        assert_eq!(
+            estimate::needed(K::ProcessImage, M::Image, F::Jpeg, 100, None, 0),
+            100 + m
+        );
+        assert_eq!(
+            estimate::needed(K::ProcessImage, M::Image, F::Exr, 100, None, 1000),
+            100 + 8000 + m
+        );
+        // A one-minute video: about 480 MB of proxies on top of the original.
+        let one_minute = estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, Some(60_000), 0);
+        assert_eq!(one_minute, gib + 480_000_000 + 64 * 1024 * 1024 + m);
+        assert_eq!(
+            estimate::needed(K::ProcessVideo, M::Video, F::Mov, gib, None, 0),
+            gib + m
+        );
+        assert!(!estimate::stores_source(K::ProcessFinal, M::Video));
+        assert!(!estimate::stores_source(K::ProcessBrief, M::Document));
+        assert!(estimate::stores_source(K::ProcessBrief, M::Image));
+        assert!(estimate::stores_source(K::ProcessVideo, M::Video));
     }
 }

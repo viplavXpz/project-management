@@ -1,6 +1,7 @@
 //! `xp-worker`: the media worker. `xp-worker` runs the pool given by `WORKER_POOL`;
 //! `xp-worker healthcheck` exits 0 when the database answers and the heartbeat file is
-//! younger than 90 s.
+//! younger than 90 s. The heartbeat file is touched only while the database answers **and**
+//! the claim loop (or a running job's lease renewal) made progress in the last 60 s (O-11).
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -11,27 +12,22 @@ use domain::media::Pool;
 use sqlx::postgres::PgPoolOptions;
 use storage::{ObjectStore, S3Store};
 use tokio_util::sync::CancellationToken;
-use worker::config::Config;
+use worker::config::{Config, LogFormat};
 use worker::maintenance;
 use worker::pipelines::MediaProcessor;
 use worker::runner::{Runner, RunnerOptions};
-use worker::scratch::Scratch;
+use worker::scratch::{Limits, Scratch};
 
 const HEARTBEAT_MAX_AGE: Duration = Duration::from_secs(90);
 const ALIVE_EVERY: Duration = Duration::from_secs(15);
 const TICK_EVERY: Duration = Duration::from_secs(30);
 const SCHEDULE_EVERY: Duration = Duration::from_secs(60);
+/// The claim loop must have made progress this recently for the heartbeat file to be touched.
+const LOOP_MAX_AGE_SECS: i64 = 60;
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let _ = dotenvy::dotenv();
-    tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
     let config = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -39,6 +35,16 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    match config.log_format {
+        LogFormat::Json => tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init(),
+        LogFormat::Text => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
+    worker::tools::configure_threads(config.tool_threads);
     let result = match std::env::args().nth(1).as_deref() {
         Some("healthcheck") => healthcheck(&config).await,
         None | Some("run") => run(config).await,
@@ -98,8 +104,15 @@ async fn run(config: Config) -> Result<(), String> {
             .await
             .map_err(|e| format!("storage: {e}"))?,
     );
-    let scratch = Scratch::new(&config.scratch_dir, config.scratch_max_bytes)
-        .map_err(|e| format!("scratch {}: {e}", config.scratch_dir.display()))?;
+    let scratch = Scratch::with_owner(
+        &config.scratch_dir,
+        &config.worker_id,
+        Limits {
+            capacity: config.scratch_max_bytes,
+            min_free: config.scratch_min_free_bytes,
+        },
+    )
+    .map_err(|e| format!("scratch {}: {e}", config.scratch_dir.display()))?;
     let swept = scratch
         .sweep_on_start()
         .map_err(|e| format!("scratch sweep: {e}"))?;
@@ -111,11 +124,6 @@ async fn run(config: Config) -> Result<(), String> {
     tokio::spawn(stop_on_signal(shutdown.clone()));
 
     let mut tasks = tokio::task::JoinSet::new();
-    tasks.spawn(alive_loop(
-        db.clone(),
-        config.heartbeat_file.clone(),
-        shutdown.clone(),
-    ));
     tasks.spawn(maintenance_loop(
         db.clone(),
         clock.clone(),
@@ -129,6 +137,12 @@ async fn run(config: Config) -> Result<(), String> {
         clock,
         Arc::new(MediaProcessor),
         RunnerOptions::for_pool(config.pool, &config.worker_id),
+        shutdown.clone(),
+    ));
+    tasks.spawn(alive_loop(
+        db.clone(),
+        runner.clone(),
+        config.heartbeat_file.clone(),
         shutdown.clone(),
     ));
     for _ in 0..config.concurrency {
@@ -164,14 +178,26 @@ async fn stop_on_signal(shutdown: CancellationToken) {
     shutdown.cancel();
 }
 
-/// Touch the heartbeat file while the database answers.
-async fn alive_loop(db: sqlx::PgPool, file: std::path::PathBuf, shutdown: CancellationToken) {
+/// Touch the heartbeat file while the database answers and the runner makes progress.
+async fn alive_loop(
+    db: sqlx::PgPool,
+    runner: Arc<Runner>,
+    file: std::path::PathBuf,
+    shutdown: CancellationToken,
+) {
     while !shutdown.is_cancelled() {
-        if sqlx::query("select 1").execute(&db).await.is_ok()
+        let loop_age = chrono::Utc::now().timestamp() - runner.last_alive();
+        if loop_age > LOOP_MAX_AGE_SECS {
+            tracing::warn!(
+                loop_age,
+                "the claim loop made no progress; heartbeat not renewed"
+            );
+        } else if sqlx::query("select 1").execute(&db).await.is_ok()
             && let Err(e) = std::fs::write(&file, b"")
         {
             tracing::warn!(error = %e, "could not write the heartbeat file");
         }
+
         tokio::select! {
             _ = tokio::time::sleep(ALIVE_EVERY) => {}
             _ = shutdown.cancelled() => {}

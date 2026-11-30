@@ -1,66 +1,70 @@
-//! Verification of an original (D6): stream it into scratch while hashing, compare with the
+//! Verification of an original (D6): stream it from storage while hashing, compare with the
 //! browser's SHA-256 (mismatch: `corrupt`), and check the magic bytes against the declared
-//! format (mismatch: `type_mismatch`).
+//! format.
+//!
+//! - Content recognised as a **different** known format is `type_mismatch` (a renamed file).
+//! - Content recognised as **nothing** we know is `corrupt` (QA3-10: random bytes named
+//!   `.mov` are a damaged file, not a file of another type).
+//!
+//! Finals and brief documents are only hashed on the way and never written to scratch (W-1):
+//! nothing processes their bytes. Everything else lands in `ctx.dir.source()`.
 
 use domain::media::{sniff, sniff_matches};
-use tokio::io::AsyncReadExt;
 
 use super::{JobCtx, PipelineError};
-use crate::fetch::{FetchError, download_and_hash};
+use crate::fetch::{FetchError, FetchOptions, fetch};
+use crate::scratch::estimate;
 
-/// Bytes read for the magic-number check.
-const HEAD_BYTES: usize = 64;
-
-/// Download, hash and sniff the original into `ctx.dir.source()`. Returns the computed hash.
+/// Download, hash and sniff the original (into `ctx.dir.source()` when the job processes its
+/// bytes). Returns the computed hash.
 pub async fn verify(ctx: &JobCtx<'_>) -> Result<[u8; 32], PipelineError> {
     let source = ctx.dir.source();
-    let sha = download_and_hash(
+    let keep = estimate::stores_source(ctx.job.kind, ctx.file.media_kind);
+    let got = fetch(
         ctx.store,
         &ctx.file.object_key,
         ctx.file.size_bytes,
-        &source,
+        keep.then_some(source.as_path()),
         &ctx.cancel,
+        &FetchOptions::default(),
     )
     .await
     .map_err(fetch_error)?;
     if let Some(claimed) = ctx.file.sha256_claimed
-        && claimed != sha
+        && claimed != got.sha256
     {
         return Err(PipelineError::Permanent(
             "corrupt",
             "the SHA-256 of the stored object differs from the one the browser computed".into(),
         ));
     }
-    let head = read_head(&source)
-        .await
-        .map_err(|e| PipelineError::Transient("scratch_io", e.to_string()))?;
-    let sniffed = sniff(&head);
-    if !sniff_matches(ctx.file.source_format, sniffed) {
-        return Err(PipelineError::Permanent(
+    check_type(ctx.file.source_format, &got.head)?;
+    Ok(got.sha256)
+}
+
+/// The type check of the first bytes against the declared format.
+pub fn check_type(declared: domain::media::SourceFormat, head: &[u8]) -> Result<(), PipelineError> {
+    let sniffed = sniff(head);
+    if sniff_matches(declared, sniffed) {
+        return Ok(());
+    }
+    Err(match sniffed {
+        Some(other) => PipelineError::Permanent(
             "type_mismatch",
             format!(
                 "declared {}, content looks like {}",
-                ctx.file.source_format.key(),
-                sniffed.map_or("nothing known", |f| f.key())
+                declared.key(),
+                other.key()
             ),
-        ));
-    }
-    Ok(sha)
-}
-
-async fn read_head(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
-    let mut f = tokio::fs::File::open(path).await?;
-    let mut head = vec![0u8; HEAD_BYTES];
-    let mut filled = 0;
-    while filled < HEAD_BYTES {
-        let n = f.read(&mut head[filled..]).await?;
-        if n == 0 {
-            break;
-        }
-        filled += n;
-    }
-    head.truncate(filled);
-    Ok(head)
+        ),
+        None => PipelineError::Permanent(
+            "corrupt",
+            format!(
+                "declared {}, but the content is not a file of any known type",
+                declared.key()
+            ),
+        ),
+    })
 }
 
 fn fetch_error(e: FetchError) -> PipelineError {
@@ -70,5 +74,28 @@ fn fetch_error(e: FetchError) -> PipelineError {
         FetchError::Storage(_) => PipelineError::Transient("storage_unavailable", e.to_string()),
         FetchError::Io(_) => PipelineError::Transient("scratch_io", e.to_string()),
         FetchError::Cancelled => PipelineError::Transient("cancelled", String::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::media::SourceFormat;
+
+    #[test]
+    fn unknown_bytes_are_corrupt_and_other_formats_a_mismatch() {
+        let random = [0x13u8, 0x37, 0xC0, 0xDE, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55];
+        assert_eq!(
+            check_type(SourceFormat::Mov, &random).unwrap_err().code(),
+            "corrupt"
+        );
+        assert_eq!(
+            check_type(SourceFormat::Mov, b"%PDF-1.7 ...")
+                .unwrap_err()
+                .code(),
+            "type_mismatch"
+        );
+        assert!(check_type(SourceFormat::Mov, b"\0\0\0\x18ftypisom\0\0\0\0").is_ok());
+        assert!(check_type(SourceFormat::Other, &random).is_ok());
     }
 }

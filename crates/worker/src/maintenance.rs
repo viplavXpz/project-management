@@ -6,6 +6,8 @@
 //!   then deletes every due key of the GC queue from storage.
 //! - [`tick`] (every pool, every 30 s): requeues jobs whose lease expired and fails the files
 //!   of jobs that went to the dead letter.
+//! - [`schedule`] (general pool, every minute) also deletes finished jobs past their retention
+//!   (`db::worker_side::purge_old_jobs`: 30 days, 90 for failed and dead ones).
 
 use std::sync::Arc;
 
@@ -149,9 +151,15 @@ pub async fn gc_objects(
 
 /// Enqueue the periodic maintenance jobs of every studio: `expire_uploads` once per
 /// 10-minute window and `gc_objects` once per hour (the idempotency key names the window, so
-/// every worker may call this). Returns how many studios were scheduled.
+/// every worker may call this), and purge old finished jobs. Returns how many studios were
+/// scheduled.
 pub async fn schedule(db: &PgPool, now: DateTime<Utc>) -> Result<usize, sqlx::Error> {
+    let purged = worker_side::purge_old_jobs(db, now).await?;
+    if purged > 0 {
+        tracing::info!(purged, "deleted finished jobs past their retention");
+    }
     let studios = worker_side::studios(db).await?;
+
     let hour = now.format("%Y-%m-%dT%H").to_string();
     let window = format!("{hour}:{}", now.minute() / 10);
     let mut conn = db.acquire().await?;

@@ -22,7 +22,7 @@ use serde_json::Value;
 use storage::ObjectStore;
 use tokio_util::sync::CancellationToken;
 
-use crate::scratch::JobDir;
+use crate::scratch::{Grow, JobDir, Reservation};
 
 /// Everything a pipeline may use for one job.
 pub struct JobCtx<'a> {
@@ -33,6 +33,35 @@ pub struct JobCtx<'a> {
     /// Fires on shutdown, a lost lease or the job timeout: stop and return.
     pub cancel: CancellationToken,
     pub clock: &'a dyn Clock,
+    /// The job's scratch reservation (`None` in tests that run a pipeline directly).
+    pub scratch: Option<&'a Reservation>,
+}
+
+/// The code of a pipeline error that sends the job back to the queue without counting an
+/// attempt: the scratch reservation could not grow now (other jobs hold the space).
+pub const SCRATCH_FULL: &str = "scratch_full";
+
+impl JobCtx<'_> {
+    /// Grow the job's scratch reservation to `needed` bytes once the pipeline knows more.
+    /// More than scratch can ever hold is `too_large_for_scratch` (permanent); not now is
+    /// [`SCRATCH_FULL`] (the runner defers the job).
+    pub fn grow_scratch(&self, needed: u64) -> Result<(), PipelineError> {
+        let Some(r) = self.scratch else {
+            return Ok(());
+        };
+        match r.grow_to(needed) {
+            Ok(Grow::Grown) => Ok(()),
+            Ok(Grow::NeverFits) => Err(PipelineError::Permanent(
+                "too_large_for_scratch",
+                format!("needs {needed} bytes of scratch, more than this worker has"),
+            )),
+            Ok(Grow::NotNow) => Err(PipelineError::Transient(
+                SCRATCH_FULL,
+                format!("needs {needed} bytes of scratch"),
+            )),
+            Err(e) => Err(PipelineError::Transient("scratch_io", e.to_string())),
+        }
+    }
 }
 
 /// What processing learned about the original.

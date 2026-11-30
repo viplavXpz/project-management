@@ -78,7 +78,11 @@ mod media {
                 .filter(|r| r["kind"] != "sprite" && r["kind"] != "poster")
                 .max_by_key(|r| r["width"].as_u64().unwrap_or(0))
                 .expect("a source rendition");
-            format!("renditions/{}/{}", f.name, largest["file"].as_str().unwrap())
+            format!(
+                "renditions/{}/{}",
+                f.name,
+                largest["file"].as_str().unwrap()
+            )
         });
         let p = &o.probe;
         let manifest = json!({
@@ -147,6 +151,7 @@ mod media {
             store: &store,
             cancel: CancellationToken::new(),
             clock: &clock,
+            scratch: None,
         };
         let mut o = video::run(&ctx).await.unwrap();
         std::fs::create_dir_all(keep).unwrap();
@@ -159,7 +164,10 @@ mod media {
     }
 
     fn sh(program: &str, args: &[&str]) {
-        let out = std::process::Command::new(program).args(args).output().unwrap();
+        let out = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .unwrap();
         assert!(
             out.status.success(),
             "{program} {args:?}: {}",
