@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	agreedSentence,
 	buildLayout,
+	freePeople,
 	pendingSentence,
 	stackLanes,
 	LANE_HEIGHT,
@@ -200,5 +201,29 @@ describe('agreed and pending sentences', () => {
 		expect(pendingSentence({ kind: 'move', to_date: '2026-12-14', requested_at: '' })).toBe(
 			'Change waiting for the client: → 14 Dec'
 		);
+	});
+});
+
+describe('who is free', () => {
+	it('lists people with no open booking on a working day of the span', () => {
+		const v = view();
+		// Asha holds m1 (1-5 Dec) and t1 (6-9 Dec); Ravi holds m1 only, and his access ends 20 Dec.
+		expect(freePeople(v, { start: '2026-12-08', end: '2026-12-09' })).toEqual([RAVI]);
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([]);
+		expect(freePeople(v, { start: '2026-12-10', end: '2026-12-12' })).toEqual([ASHA, RAVI]);
+	});
+
+	it('ignores finished work, review windows and Sundays', () => {
+		const v = view();
+		v.milestones[0] = { ...v.milestones[0], status: 'done' };
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([ASHA, RAVI]);
+		v.milestones[0] = { ...v.milestones[0], status: 'in_progress', kind: 'review' };
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([ASHA, RAVI]);
+		// A Sunday (6 Dec) alone is not a working day: nobody is busy on it.
+		expect(freePeople(view(), { start: '2026-12-06', end: '2026-12-06' })).toEqual([ASHA, RAVI]);
+	});
+
+	it('leaves out a freelancer whose access ends before the span ends', () => {
+		expect(freePeople(view(), { start: '2026-12-21', end: '2026-12-22' })).toEqual([ASHA]);
 	});
 });

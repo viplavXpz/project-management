@@ -1,0 +1,119 @@
+import { describe, expect, it } from 'vitest';
+import { DRAG_THRESHOLD, changeFromDrop, reduce, type DragState } from './drag';
+import { DAY_WIDTH, ZOOMS } from './types';
+
+const grab = (mode: 'shift' | 'start' | 'end' = 'shift') =>
+	({ type: 'press', x: 100, y: 50, mode, start: '2026-12-08', end: '2026-12-12', origin: 'person:a' }) as const;
+
+function dragTo(mode: 'shift' | 'start' | 'end', dx: number, dw: number, target: { kind: 'row'; id: string } | { kind: 'tray' } | null = null): DragState {
+	let s = reduce({ phase: 'idle' }, grab(mode));
+	s = reduce(s, { type: 'move', x: 100 + dx, y: 50, dayWidth: dw, target });
+	return s;
+}
+
+describe('drag state machine', () => {
+	it('stays pressed under the threshold and starts dragging at it', () => {
+		const pressed = reduce({ phase: 'idle' }, grab());
+		expect(pressed.phase).toBe('pressed');
+		const small = reduce(pressed, { type: 'move', x: 100 + DRAG_THRESHOLD - 1, y: 50, dayWidth: 32, target: null });
+		expect(small.phase).toBe('pressed');
+		const at = reduce(pressed, { type: 'move', x: 100 + DRAG_THRESHOLD, y: 50, dayWidth: 32, target: null });
+		expect(at.phase).toBe('dragging');
+	});
+
+	it('a press released without dragging is not a drag', () => {
+		const s = reduce(reduce({ phase: 'idle' }, grab()), { type: 'release' });
+		expect(s.phase).toBe('idle');
+	});
+
+	it('snaps to whole days at every zoom', () => {
+		for (const z of ZOOMS) {
+			const dw = DAY_WIDTH[z];
+			const s = dragTo('shift', dw * 3 + dw * 0.4, dw);
+			expect(s.phase === 'dragging' && s.deltaDays).toBe(3);
+			const back = dragTo('shift', -(dw * 2 + dw * 0.6), dw);
+			expect(back.phase === 'dragging' && back.deltaDays).toBe(-3);
+		}
+	});
+
+	it('Escape cancels, from pressed and from dragging', () => {
+		expect(reduce(dragTo('shift', 200, 32), { type: 'escape' }).phase).toBe('cancelled');
+		expect(reduce(reduce({ phase: 'idle' }, grab()), { type: 'escape' }).phase).toBe('cancelled');
+	});
+
+	it('release after dragging drops', () => {
+		const s = reduce(dragTo('shift', 64, 32), { type: 'release' });
+		expect(s.phase).toBe('dropped');
+	});
+
+	it('a mostly vertical press is a row change with no date change', () => {
+		let s = reduce({ phase: 'idle' }, grab());
+		s = reduce(s, { type: 'move', x: 101, y: 90, dayWidth: 32, target: { kind: 'row', id: 'person:b' } });
+		expect(s.phase === 'dragging' && s.mode).toBe('row');
+		expect(s.phase === 'dragging' && s.deltaDays).toBe(0);
+	});
+});
+
+describe('what a drop asks for', () => {
+	const bar = { start: '2026-12-08', end: '2026-12-12', people: ['a'], kind: 'task' as const };
+	const drop = (s: DragState) => reduce(s, { type: 'release' });
+
+	it('shift moves both ends', () => {
+		const out = changeFromDrop(drop(dragTo('shift', 64, 32)), bar, 'person');
+		expect(out).toEqual({ dates: { start: '2026-12-10', end: '2026-12-14' } });
+	});
+
+	it('the start handle moves only the start, never past the end', () => {
+		expect(changeFromDrop(drop(dragTo('start', -64, 32)), bar, 'person')).toEqual({
+			dates: { start: '2026-12-06', end: '2026-12-12' }
+		});
+		expect(changeFromDrop(drop(dragTo('start', 32 * 30, 32)), bar, 'person')).toEqual({
+			dates: { start: '2026-12-12', end: '2026-12-12' }
+		});
+	});
+
+	it('the end handle moves only the end, never before the start', () => {
+		expect(changeFromDrop(drop(dragTo('end', 96, 32)), bar, 'person')).toEqual({
+			dates: { start: '2026-12-08', end: '2026-12-15' }
+		});
+		expect(changeFromDrop(drop(dragTo('end', -32 * 30, 32)), bar, 'person')).toEqual({
+			dates: { start: '2026-12-08', end: '2026-12-08' }
+		});
+	});
+
+	it('a row change reassigns only by person, diagonal does both', () => {
+		const to = { kind: 'row', id: 'person:b' } as const;
+		expect(changeFromDrop(drop(dragTo('shift', 0, 32, to)), bar, 'person')).toBeNull();
+		let s = reduce({ phase: 'idle' }, grab());
+		s = reduce(s, { type: 'move', x: 101, y: 90, dayWidth: 32, target: to });
+		expect(changeFromDrop(drop(s), bar, 'person')).toEqual({ assignee: { from: 'a', to: 'b' } });
+		expect(changeFromDrop(drop(s), bar, 'project')).toBeNull();
+		const both = dragTo('shift', 64, 32, to);
+		expect(changeFromDrop(drop(both), bar, 'person')).toEqual({
+			dates: { start: '2026-12-10', end: '2026-12-14' },
+			assignee: { from: 'a', to: 'b' }
+		});
+		// The same row is not a reassignment.
+		const same = dragTo('shift', 64, 32, { kind: 'row', id: 'person:a' });
+		expect(changeFromDrop(drop(same), bar, 'person')).toEqual({ dates: { start: '2026-12-10', end: '2026-12-14' } });
+	});
+
+	it('the tray unassigns, and dragging from the tray assigns', () => {
+		let s = reduce({ phase: 'idle' }, grab());
+		s = reduce(s, { type: 'move', x: 101, y: 90, dayWidth: 32, target: { kind: 'tray' } });
+		expect(changeFromDrop(drop(s), bar, 'person')).toEqual({ assignee: { from: 'a', to: null } });
+		// From the tray: no origin row, no assignee.
+		let t = reduce({ phase: 'idle' }, { ...grab(), origin: null });
+		t = reduce(t, { type: 'move', x: 101, y: 90, dayWidth: 32, target: { kind: 'row', id: 'person:c' } });
+		expect(changeFromDrop(drop(t), { ...bar, people: [] }, 'person')).toEqual({ assignee: { from: null, to: 'c' } });
+		// Tray to tray is nothing.
+		let u = reduce({ phase: 'idle' }, { ...grab(), origin: null });
+		u = reduce(u, { type: 'move', x: 101, y: 90, dayWidth: 32, target: { kind: 'tray' } });
+		expect(changeFromDrop(drop(u), { ...bar, people: [] }, 'person')).toBeNull();
+	});
+
+	it('nothing is asked for a cancelled or undropped drag', () => {
+		expect(changeFromDrop({ phase: 'cancelled' }, bar, 'person')).toBeNull();
+		expect(changeFromDrop(dragTo('shift', 64, 32), bar, 'person')).toBeNull();
+	});
+});

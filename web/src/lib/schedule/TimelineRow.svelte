@@ -10,6 +10,8 @@
 	import { dayNumber, formatRange } from './dates';
 	import { LANE_HEIGHT, ROW_PADDING, type BarModel, type RowModel } from './layout';
 	import { clipToDays } from './virtual';
+	import { draggedDates } from './drag';
+	import type { DragController } from './drag.svelte';
 
 	let {
 		row,
@@ -24,7 +26,9 @@
 		focusKey,
 		header,
 		onopen,
-		onfocusbar
+		onfocusbar,
+		drag,
+		saving = null
 	}: {
 		row: RowModel;
 		index: number;
@@ -41,6 +45,10 @@
 		header: Snippet;
 		onopen: (bar: BarModel, el: HTMLElement) => void;
 		onfocusbar: (bar: BarModel, row: number) => void;
+		/** The page's drag controller (bars are dragged only when it is given). */
+		drag?: DragController;
+		/** The key of the bar being saved. */
+		saving?: string | null;
 	} = $props();
 
 	const x = (n: number) => nameWidth + (n - canvasStartN) * dayWidth;
@@ -48,6 +56,13 @@
 	const shown = $derived.by(() => {
 		const out: { bar: BarModel; from: number; to: number }[] = [];
 		for (const bar of row.bars) {
+			// A bar being dragged is drawn on the days it would land on.
+			const d = drag?.for(bar.key);
+			if (d) {
+				const to = draggedDates(d.mode, bar.start, bar.end, d.deltaDays);
+				out.push({ bar, from: dayNumber(to.start), to: dayNumber(to.end) });
+				continue;
+			}
 			const clip = clipToDays(bar.startN, bar.endN, fromN, toN);
 			if (clip) out.push({ bar, ...clip });
 			else if (bar.key === focusKey) out.push({ bar, from: bar.startN, to: bar.endN });
@@ -69,6 +84,8 @@
 	role="group"
 	aria-label={row.label}
 	data-row={index}
+	data-row-id={row.key}
+	class:drop={drag?.target?.kind === 'row' && drag.target.id === row.key}
 	style="top:{top}px;height:{row.height}px;width:{width}px"
 >
 	<div class="head" style="width:{nameWidth}px">
@@ -93,9 +110,15 @@
 			width={Math.max(4, (to - from + 1) * dayWidth - 2)}
 			top={ROW_PADDING / 2 + bar.lane * LANE_HEIGHT + 2}
 			focusable={bar.key === focusKey}
-			clippedStart={from > bar.startN}
-			clippedEnd={to < bar.endN}
+			clippedStart={from > bar.startN && !drag?.for(bar.key)}
+			clippedEnd={to < bar.endN && !drag?.for(bar.key)}
 			{onopen}
+			onpress={drag
+				? (e, b, mode) => drag.press(e, b, mode, row.kind === 'person' ? row.key : null)
+				: undefined}
+			drag={drag?.for(bar.key) ?? null}
+			saving={saving === bar.key}
+			dy={drag?.for(bar.key) ? drag.dy : 0}
 			onfocusbar={(b) => onfocusbar(b, index)}
 		/>
 	{/each}
@@ -106,6 +129,11 @@
 		position: absolute;
 		left: 0;
 		border-bottom: 1px solid var(--border);
+	}
+	.row.drop {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+		background: rgba(110, 168, 254, 0.08);
 	}
 	.head {
 		position: sticky;

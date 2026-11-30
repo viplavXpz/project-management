@@ -74,7 +74,7 @@ test('lead_sees_people_rows_and_double_booking_text', async ({ page }) => {
 	await expect(page.getByRole('region', { name: /Unassigned/ })).toContainText('Comp');
 	// Clicking a bar opens its details, in words.
 	await meera.getByRole('button', { name: /^Animation,/ }).click();
-	const details = page.getByRole('dialog', { name: 'Details: Animation' });
+	const details = page.getByRole('dialog', { name: 'Change: Animation' });
 	await expect(details).toContainText('Double-booked');
 	await expect(details).toContainText('working days');
 	await page.keyboard.press('Escape');
@@ -117,7 +117,7 @@ test('agreed_tooltip_says_recorded_on_a_call', async ({ page }) => {
 	await expect(a.getByRole('button', { name: new RegExp(`^Layout review, review of Lumen film, .*client date`) })).toBeVisible();
 	// The change waiting on the delivery is marked.
 	await a.getByRole('button', { name: /^Final delivery,.*change waiting for the client/ }).click();
-	await expect(page.getByRole('dialog', { name: 'Details: Final delivery' })).toContainText(
+	await expect(page.getByRole('dialog', { name: 'Change: Final delivery' })).toContainText(
 		`Change waiting for the client: → ${short(addDays(fx.today, 23))}`
 	);
 });
@@ -164,7 +164,7 @@ test('phone_shows_the_list', async ({ page }) => {
 	await list.getByRole('button', { name: 'Later' }).click();
 	await list.getByRole('button', { name: 'Earlier' }).click();
 	await meera.getByRole('button', { name: /^Animation · SCH-B · / }).click();
-	await expect(page.getByRole('dialog', { name: 'Details: Animation' })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: 'Change: Animation' })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -189,7 +189,7 @@ test('keyboard_roving_focus_reads_bar_names', async ({ page }) => {
 	await page.keyboard.press('Home');
 	expect(await name()).toMatch(/ of /);
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('dialog', { name: /^Details: / })).toBeVisible();
+	await expect(page.getByRole('dialog', { name: /^(Details|Change): / })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(page.locator('[data-timeline] [data-bar][tabindex="0"]')).toBeFocused();
 });

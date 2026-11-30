@@ -321,5 +321,9 @@ Object.assign(MESSAGES, {
 Object.assign(MESSAGES, {
 	bad_window: 'Choose a first day that is on or before the last day.',
 	window_too_large: 'Too much to show at once: choose at most 400 days.',
-	schedule_too_large: 'Too much to show at once: choose fewer weeks.'
+	schedule_too_large: 'Too much to show at once: choose fewer weeks.',
+	done_read_only: 'Finished work cannot be moved from the schedule. Change it on the project page.',
+	not_an_assignee: 'That person is no longer on this milestone. The schedule is refreshed.',
+	nothing_to_change: 'Nothing changed: the dates and the person are the same.',
+	schedule_changed: 'Someone else just changed this. The schedule is refreshed; try again.'
 });

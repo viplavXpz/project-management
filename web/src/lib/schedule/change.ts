@@ -1,0 +1,137 @@
+/**
+ * Making a change from the schedule, without the browser (Plan 5 S2): the request body, and
+ * the meaning of each answer of `POST /api/projects/{id}/schedule/change`. `change.svelte.ts`
+ * sends it and drives the dialogs.
+ */
+import { errorText } from '$lib/admin/errors';
+import { formatDay, formatRange } from './dates';
+import type { ChangeParts } from './drag';
+
+export type Consent = 'withdraws_sent_plan' | 'extends_milestone';
+
+export interface ChangeBar {
+	kind: 'milestone' | 'task' | 'band';
+	id: string;
+	start: string;
+	end: string;
+	people: string[];
+}
+
+export interface ChangeBody {
+	item: { kind: 'milestone' | 'task'; id: string };
+	dates?: { start: string; end: string };
+	assignee?: { from: string | null; to: string | null };
+	expected: { start: string; end: string; assignees: string[] };
+	accept: Consent[];
+}
+
+/** The request for `parts` on `bar`, carrying what the person saw so a stale change is a 409. */
+export function buildBody(bar: ChangeBar, parts: ChangeParts, accept: Consent[]): ChangeBody {
+	const body: ChangeBody = {
+		item: { kind: bar.kind === 'task' ? 'task' : 'milestone', id: bar.id },
+		expected: { start: bar.start, end: bar.end, assignees: [...bar.people] },
+		accept
+	};
+	if (parts.dates) body.dates = parts.dates;
+	if (parts.assignee) body.assignee = parts.assignee;
+	return body;
+}
+
+export type Warning =
+	| { type: 'double_booked'; person: string; start: string; end: string; with: { kind: string; id: string }[] }
+	| { type: 'non_working_day'; date: string; holiday?: string | null }
+	| { type: 'past_access_end'; person: string; ends_on: string };
+
+export interface Crossing {
+	milestone: string;
+	milestone_name: string;
+	agreed: string;
+	wanted: string;
+	blocked?: string | null;
+	can_request: boolean;
+	can_record: boolean;
+}
+
+export type Answer =
+	| { kind: 'applied'; warnings: Warning[]; released: { id: string; name: string | null }[]; planStatus: string }
+	| { kind: 'consent'; needs: Consent[]; warnings: Warning[] }
+	| { kind: 'crossing'; crossing: Crossing; warnings: Warning[] }
+	/** Out of date (409 or 404): refresh, and say so. */
+	| { kind: 'stale'; message: string }
+	/** A rule refused it (422): snap back, with the sentence. */
+	| { kind: 'refused'; message: string; code: string | null };
+
+/** What an answer means. */
+export async function interpret(res: Response): Promise<Answer> {
+	if (res.ok) {
+		const body = (await res.json()) as {
+			status: 'applied' | 'needs_consent';
+			plan_status?: string;
+			released?: { id: string; name: string | null }[];
+			needs?: Consent[];
+			crossing?: Crossing | null;
+			warnings?: Warning[];
+		};
+		const warnings = body.warnings ?? [];
+		if (body.status === 'applied') {
+			return { kind: 'applied', warnings, released: body.released ?? [], planStatus: body.plan_status ?? 'draft' };
+		}
+		if (body.crossing) return { kind: 'crossing', crossing: body.crossing, warnings };
+		return { kind: 'consent', needs: body.needs ?? [], warnings };
+	}
+	let code: string | null = null;
+	try {
+		code = ((await res.clone().json()) as { error?: string })?.error ?? null;
+	} catch {
+		code = null;
+	}
+	const message = await errorText(res);
+	if (res.status === 409 || res.status === 404) {
+		return {
+			kind: 'stale',
+			message: res.status === 409 ? 'Someone else just changed this; the schedule is refreshed.' : message
+		};
+	}
+	return { kind: 'refused', message, code };
+}
+
+/** The sentence asking for a consent (D4), naming what happens. */
+export function consentSentence(need: Consent, ctx: { milestoneName: string; barName: string }): string {
+	return need === 'withdraws_sent_plan'
+		? `${ctx.milestoneName}'s plan waits for the client's confirmation. Changing it takes the plan back: you will send it again.`
+		: `This also stretches ${ctx.milestoneName} to cover ${ctx.barName}.`;
+}
+
+function who(id: string, names: ReadonlyMap<string, string>): string {
+	return names.get(id) ?? 'This person';
+}
+
+/**
+ * The warnings after a change, one sentence each. `free(span)` lists who has nothing booked
+ * on those days (the page computes it from the loaded window).
+ */
+export function warningSentences(
+	warnings: Warning[],
+	names: ReadonlyMap<string, string>,
+	itemNames: ReadonlyMap<string, string>,
+	free: (span: { start: string; end: string }) => string[]
+): string[] {
+	return warnings.map((w) => {
+		switch (w.type) {
+			case 'double_booked': {
+				const others = w.with.map((i) => itemNames.get(i.id)).filter((n): n is string => !!n);
+				let text = `${who(w.person, names)} is now double-booked ${formatRange(w.start, w.end)}`;
+				if (others.length) text += ` with ${others.join(', ')}`;
+				const free_ = free({ start: w.start, end: w.end }).filter((n) => n !== names.get(w.person));
+				if (free_.length) text += ` · ${free_.length} ${free_.length === 1 ? 'other' : 'others'} free then: ${free_.join(', ')}`;
+				return text;
+			}
+			case 'non_working_day':
+				return w.holiday
+					? `${formatDay(w.date)} is a holiday (${w.holiday}).`
+					: `${formatDay(w.date)} is not a working day.`;
+			case 'past_access_end':
+				return `${who(w.person, names)} works only until ${formatDay(w.ends_on)}.`;
+		}
+	});
+}

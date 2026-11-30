@@ -19,7 +19,11 @@
 		clippedStart = false,
 		clippedEnd = false,
 		onopen,
-		onfocusbar
+		onfocusbar,
+		onpress,
+		drag = null,
+		saving = false,
+		dy = 0
 	}: {
 		bar: BarModel;
 		left: number;
@@ -31,7 +35,23 @@
 		clippedEnd?: boolean;
 		onopen: (bar: BarModel, el: HTMLElement) => void;
 		onfocusbar: (bar: BarModel) => void;
+		/** A pointer went down on the body or an edge (mode), on a bar that may be dragged. */
+		onpress?: (e: PointerEvent, bar: BarModel, mode: 'shift' | 'start' | 'end') => void;
+		/** This bar is being dragged (or saved after a drop). */
+		drag?: { mode: string; start: string; end: string } | null;
+		saving?: boolean;
+		dy?: number;
 	} = $props();
+
+	const EDGE = 8;
+	function press(e: PointerEvent) {
+		if (!onpress || !bar.editable) return;
+		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const edge = Math.min(EDGE, rect.width / 3);
+		const mode = rect.width < 24 ? 'shift' : x <= edge ? 'start' : x >= rect.width - edge ? 'end' : 'shift';
+		onpress(e, bar, mode);
+	}
 
 	const colour = $derived(projectColour(bar.projectId));
 	const text = $derived(
@@ -46,12 +66,16 @@
 	class:double={bar.doubleBooked}
 	class:clip-start={clippedStart}
 	class:clip-end={clippedEnd}
+	class:draggable={!!onpress && bar.editable}
+	class:dragging={!!drag}
+	class:saving
 	data-bar
 	data-key={bar.key}
 	data-id={bar.id}
 	tabindex={focusable ? 0 : -1}
 	aria-label={bar.label}
-	style="left:{left}px;width:{width}px;top:{top}px;--bar-bg:{colour.bg}"
+	style="left:{left}px;width:{width}px;top:{top}px;--bar-bg:{colour.bg};{dy ? `transform:translateY(${dy}px);` : ''}"
+	onpointerdown={press}
 	onclick={(e) => onopen(bar, e.currentTarget)}
 	onfocus={() => onfocusbar(bar)}
 ></button>
@@ -60,9 +84,9 @@
 		class="text"
 		class:done={bar.done}
 		aria-hidden="true"
-		style="left:{left}px;width:{width}px;top:{top}px;--bar-text:{colour.text}"
+		style="left:{left}px;width:{width}px;top:{top}px;--bar-text:{colour.text};{dy ? `transform:translateY(${dy}px);` : ''}"
 	>
-		{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag">⧗</span>{/if}{text}
+		{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag">⧗</span>{/if}{text}
 	</span>
 {/if}
 
@@ -95,6 +119,23 @@
 		border-top-right-radius: 0;
 		border-bottom-right-radius: 0;
 		border-right-style: dashed;
+	}
+	.bar.draggable {
+		cursor: grab;
+	}
+	@media (pointer: fine) {
+		.bar.draggable {
+			touch-action: none;
+		}
+	}
+	.bar.dragging {
+		z-index: 5;
+		cursor: grabbing;
+		outline: 2px dashed var(--text-strong);
+		opacity: 0.9;
+	}
+	.bar.saving {
+		outline: 2px dashed var(--text-2);
 	}
 	.bar.done {
 		background: var(--surface-3);

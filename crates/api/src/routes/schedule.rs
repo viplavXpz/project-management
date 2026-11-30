@@ -13,19 +13,22 @@
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    routing::get,
+    extract::{Path, Query, State, rejection::JsonRejection},
+    routing::{get, post},
 };
 use chrono::NaiveDate;
 use db::schedule::{AgreedHow, PendingChange, Window, WindowOutcome};
-use db::tx::with_user_read_only;
+use db::schedule_change::{AssigneeChange, ChangeInput, ChangeOutcome, Expected, Item, Warning};
+use db::tx::{with_user, with_user_read_only};
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, PlanStatus, WorkStatus, today_ist};
 use domain::principal::Principal;
-use domain::schedule::{Booking, Calendar, ItemRef, Span, check_window, overbookings_within};
+use domain::schedule::{
+    Booking, Calendar, Consent, ItemRef, Span, check_window, overbookings_within,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -33,11 +36,13 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    scope::{check_date, instant, require},
+    scope::{check_date, instant, parse_project_id, require, require_in},
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/schedule", get(read))
+    Router::new()
+        .route("/api/schedule", get(read))
+        .route("/api/projects/{id}/schedule/change", post(change))
 }
 
 /// The window to read: both days inclusive, at most 400 days.
@@ -132,6 +137,9 @@ pub struct ScheduleMilestone {
     pub assignees: Vec<UserId>,
     pub task_count: i32,
     pub editable: bool,
+    /// May also be given to someone else here (`task.assign`; a milestone with tasks is
+    /// assigned per task).
+    pub can_assign: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -146,9 +154,11 @@ pub struct ScheduleTask {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignee: Option<UserId>,
     pub editable: bool,
+    /// `task.assign` on the project.
+    pub can_assign: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleItemKind {
     Milestone,
@@ -289,6 +299,10 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
                 editable: can_edit
                     && m.status != WorkStatus::Done
                     && can(p, Cap::MilestoneEdit, Some(m.project_id)),
+                can_assign: can_edit
+                    && m.status != WorkStatus::Done
+                    && m.task_count == 0
+                    && can(p, Cap::TaskAssign, Some(m.project_id)),
                 id: m.id,
                 project_id: m.project_id,
                 name: m.name,
@@ -311,6 +325,9 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
                 editable: can_edit
                     && t.status != WorkStatus::Done
                     && can(p, Cap::TaskEdit, Some(t.project_id)),
+                can_assign: can_edit
+                    && t.status != WorkStatus::Done
+                    && can(p, Cap::TaskAssign, Some(t.project_id)),
                 id: t.id,
                 milestone_id: t.milestone_id,
                 project_id: t.project_id,
@@ -354,10 +371,307 @@ async fn read(
     }
 }
 
+// --- POST /api/projects/{id}/schedule/change (S2) ------------------------------------------
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangeItem {
+    pub kind: ScheduleItemKind,
+    pub id: Uuid,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangeDates {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+}
+
+/// One assignee replaced, added (`from` null) or removed (`to` null).
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangeAssignee {
+    pub from: Option<Uuid>,
+    pub to: Option<Uuid>,
+}
+
+/// What the person saw, so a stale change is a `409`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangeExpected {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    pub assignees: Vec<Uuid>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangeBody {
+    pub item: ChangeItem,
+    pub dates: Option<ChangeDates>,
+    pub assignee: Option<ChangeAssignee>,
+    pub expected: ChangeExpected,
+    /// Consents already given (`withdraws_sent_plan`, `extends_milestone`).
+    #[serde(default)]
+    pub accept: Vec<Consent>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReleasedPerson {
+    pub id: UserId,
+    /// `null` without `people.view_artist_names`.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ScheduleWarning {
+    DoubleBooked {
+        person: UserId,
+        start: NaiveDate,
+        end: NaiveDate,
+        with: Vec<ScheduleItemRef>,
+    },
+    NonWorkingDay {
+        date: NaiveDate,
+        holiday: Option<String>,
+    },
+    PastAccessEnd {
+        person: UserId,
+        ends_on: NaiveDate,
+    },
+}
+
+impl From<Warning> for ScheduleWarning {
+    fn from(w: Warning) -> Self {
+        match w {
+            Warning::DoubleBooked { person, span, with } => ScheduleWarning::DoubleBooked {
+                person,
+                start: span.start,
+                end: span.end,
+                with: with.into_iter().map(Into::into).collect(),
+            },
+            Warning::NonWorkingDay { date, holiday } => {
+                ScheduleWarning::NonWorkingDay { date, holiday }
+            }
+            Warning::PastAccessEnd { person, ends_on } => {
+                ScheduleWarning::PastAccessEnd { person, ends_on }
+            }
+        }
+    }
+}
+
+/// An agreed client date in the way (D5). `blocked` is `plan_sent` or `request_pending`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ChangeCrossing {
+    pub milestone: MilestoneId,
+    pub milestone_name: String,
+    pub agreed: NaiveDate,
+    pub wanted: NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// `date_change.request` on the project.
+    pub can_request: bool,
+    /// `date_change.request` and `client_decision.record` on the project.
+    pub can_record: bool,
+}
+
+/// A span in an answer.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ChangeSpan {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ChangeAnswer {
+    Applied {
+        plan_status: PlanStatus,
+        shifted_tasks: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        grown_milestone: Option<ChangeSpan>,
+        released: Vec<ReleasedPerson>,
+        warnings: Vec<ScheduleWarning>,
+    },
+    NeedsConsent {
+        needs: Vec<Consent>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        crossing: Option<ChangeCrossing>,
+        warnings: Vec<ScheduleWarning>,
+    },
+}
+
+/// D1: the per-project rights a change needs besides `schedule.edit`: `milestone.edit` for a
+/// milestone's dates, `task.edit` for a task's, `task.assign` for any assignee change. The one
+/// place to change if the rule changes. Anything missing is the uniform `404`. (A task that
+/// grows its milestone also needs `milestone.edit`; the db layer re-checks that from the plan.)
+pub fn require_change_caps(
+    p: &Principal,
+    project: ProjectId,
+    kind: ScheduleItemKind,
+    dates: bool,
+    assignee: bool,
+) -> Result<(), ApiError> {
+    require(p, Cap::ScheduleEdit)?;
+    if dates {
+        require_in(
+            p,
+            match kind {
+                ScheduleItemKind::Milestone => Cap::MilestoneEdit,
+                ScheduleItemKind::Task => Cap::TaskEdit,
+            },
+            project,
+        )?;
+    }
+    if assignee {
+        require_in(p, Cap::TaskAssign, project)?;
+    }
+    Ok(())
+}
+
+const MAX_EXPECTED_ASSIGNEES: usize = 50;
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/schedule/change", tag = "schedule",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = ChangeBody,
+    responses(
+        (status = 200, body = ChangeAnswer),
+        (status = 404),
+        (status = 409, description = "schedule_changed"),
+        (status = 422)
+    )
+)]
+async fn change(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw_project): Path<String>,
+    body: Result<Json<ChangeBody>, JsonRejection>,
+) -> Result<Json<ChangeAnswer>, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require(&p, Cap::ScheduleEdit)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    require_change_caps(
+        &p,
+        project,
+        body.item.kind,
+        body.dates.is_some(),
+        body.assignee.is_some(),
+    )?;
+    if body.expected.assignees.len() > MAX_EXPECTED_ASSIGNEES || body.accept.len() > 8 {
+        return Err(ApiError::InvalidRequest);
+    }
+    let dates = match &body.dates {
+        Some(dd) => Some(
+            Span::new(check_date(dd.start)?, check_date(dd.end)?)
+                .ok_or(ApiError::Unprocessable("bad_dates"))?,
+        ),
+        None => None,
+    };
+    let seen = Span::new(
+        check_date(body.expected.start)?,
+        check_date(body.expected.end)?,
+    )
+    .ok_or(ApiError::Unprocessable("bad_dates"))?;
+    let item = match body.item.kind {
+        ScheduleItemKind::Milestone => Item::Milestone(MilestoneId(body.item.id)),
+        ScheduleItemKind::Task => Item::Task(TaskId(body.item.id)),
+    };
+    let input = ChangeInput {
+        item,
+        dates,
+        assignee: body.assignee.as_ref().map(|a| AssigneeChange {
+            from: a.from.map(UserId),
+            to: a.to.map(UserId),
+        }),
+        expected: Expected {
+            span: seen,
+            assignees: body
+                .expected
+                .assignees
+                .iter()
+                .copied()
+                .map(UserId)
+                .collect(),
+        },
+        accept: body.accept.clone(),
+        may_extend_milestone: can(&p, Cap::MilestoneEdit, Some(project)),
+    };
+    let now = state.clock.now();
+    let today = today_ist(now);
+    let see_names = names_visible(&p);
+    let (outcome, names) = with_user(&state.db, p.user_id, async |c| {
+        let out = db::schedule_change::change(c, project, &input, p.user_id, today, now).await?;
+        // Only an application or a consent question leaves the transaction with Ok: the other
+        // answers write nothing, and the error rolls the transaction back to keep it so.
+        let released: Vec<Uuid> = match &out {
+            ChangeOutcome::Applied { released, .. } => {
+                released.iter().map(|u| u.as_uuid()).collect()
+            }
+            ChangeOutcome::NeedsConsent { .. } => Vec::new(),
+            ChangeOutcome::Changed => return Err(ApiError::Conflict("schedule_changed")),
+            ChangeOutcome::NotFound => return Err(ApiError::NotFound),
+            ChangeOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+        };
+        let names = if see_names && !released.is_empty() {
+            db::tasks::display_names(c, &released).await?
+        } else {
+            Default::default()
+        };
+        Ok::<_, ApiError>((out, names))
+    })
+    .await?;
+    let answer = match outcome {
+        ChangeOutcome::Applied {
+            plan_status,
+            shifted_tasks,
+            grown_milestone,
+            released,
+            warnings,
+        } => ChangeAnswer::Applied {
+            plan_status,
+            shifted_tasks,
+            grown_milestone: grown_milestone.map(|s| ChangeSpan {
+                start: s.start,
+                end: s.end,
+            }),
+            released: released
+                .into_iter()
+                .map(|id| ReleasedPerson {
+                    name: names.get(&id.as_uuid()).cloned(),
+                    id,
+                })
+                .collect(),
+            warnings: warnings.into_iter().map(Into::into).collect(),
+        },
+        ChangeOutcome::NeedsConsent {
+            needs,
+            crossing,
+            warnings,
+        } => ChangeAnswer::NeedsConsent {
+            needs,
+            crossing: crossing.map(|c| ChangeCrossing {
+                milestone: c.milestone,
+                milestone_name: c.milestone_name,
+                agreed: c.agreed,
+                wanted: c.wanted,
+                blocked: c.blocked.map(str::to_string),
+                can_request: can(&p, Cap::DateChangeRequest, Some(project)),
+                can_record: can(&p, Cap::DateChangeRequest, Some(project))
+                    && can(&p, Cap::ClientDecisionRecord, Some(project)),
+            }),
+            warnings: warnings.into_iter().map(Into::into).collect(),
+        },
+        ChangeOutcome::Changed | ChangeOutcome::NotFound | ChangeOutcome::Refused(_) => {
+            return Err(ApiError::Internal("schedule change outcome"));
+        }
+    };
+    Ok(Json(answer))
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(read),
+    paths(read, change),
     components(schemas(
         ScheduleView,
         ScheduleHoliday,
@@ -369,7 +683,18 @@ async fn read(
         ScheduleTask,
         ScheduleItemKind,
         ScheduleItemRef,
-        ScheduleOverbooked
+        ScheduleOverbooked,
+        ChangeItem,
+        ChangeDates,
+        ChangeAssignee,
+        ChangeExpected,
+        ChangeBody,
+        ReleasedPerson,
+        ScheduleWarning,
+        ChangeCrossing,
+        ChangeSpan,
+        ChangeAnswer,
+        Consent
     ))
 )]
 pub struct Doc;

@@ -12,11 +12,10 @@
 	import { tick } from 'svelte';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
-	import Popover from '$lib/ui/Popover.svelte';
-	import BarDetails from './BarDetails.svelte';
 	import DayHeader from './DayHeader.svelte';
 	import TimelineRow from './TimelineRow.svelte';
 	import { dayFromNumber, dayNumber, formatDay, isWorking } from './dates';
+	import type { DragController } from './drag.svelte';
 	import type { BarModel, RowModel } from './layout';
 	import { DAY_WIDTH, type ProjectInfo, type ScheduleView, type Zoom } from './types';
 	import { prefixOffsets, visibleDays, visibleRows } from './virtual';
@@ -31,7 +30,10 @@
 		projectInfo,
 		names,
 		onvisible,
-		onfirstday
+		onfirstday,
+		onopen,
+		drag,
+		saving = null
 	}: {
 		data: ScheduleView;
 		rows: RowModel[];
@@ -46,6 +48,12 @@
 		onvisible: (first: number, last: number) => void;
 		/** The first day in view changed (for the address bar). */
 		onfirstday?: (day: string) => void;
+		/** A bar was activated (click, Enter, Space): the page opens its Change dialog. */
+		onopen: (bar: BarModel, el: HTMLElement) => void;
+		/** Drags bars with the pointer (fine pointers only; others use the dialog). */
+		drag?: DragController;
+		/** The key of the bar being saved. */
+		saving?: string | null;
 	} = $props();
 
 	/** Hard cap on bar elements in the DOM at any zoom (budget). */
@@ -237,12 +245,10 @@
 		if (next) void moveTo(next.row, next.bar);
 	}
 
-	// The read-only details of a bar (S2 turns this into the Change dialog).
-	let details = $state<{ bar: BarModel; el: HTMLElement } | null>(null);
-	let detailsOpen = $state(false);
 	function open(bar: BarModel, el: HTMLElement) {
-		details = { bar, el };
-		detailsOpen = true;
+		// The click that ends a drag opens nothing.
+		if (drag?.suppressClick) return;
+		onopen(bar, el);
 	}
 
 	function rowHeaderInfo(row: RowModel) {
@@ -312,6 +318,8 @@
 					nameWidth={NAME_W}
 					focusKey={entry?.row === i ? entry.key : null}
 					onopen={open}
+					{drag}
+					{saving}
 					onfocusbar={(bar, r) => {
 						focusRow = r;
 						focusKey = bar.key;
@@ -345,12 +353,6 @@
 		</div>
 	</div>
 </div>
-
-{#if details}
-	<Popover bind:open={detailsOpen} label={`Details: ${details.bar.name}`} anchor={details.el}>
-		<BarDetails bar={details.bar} weekdays={data.weekdays} holidays={holidayDays} {names} />
-	</Popover>
-{/if}
 
 <style>
 	.scroller {

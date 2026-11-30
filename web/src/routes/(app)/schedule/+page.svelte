@@ -4,13 +4,18 @@
 	import Popover from '$lib/ui/Popover.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import BarDetails from '$lib/schedule/BarDetails.svelte';
+	import ChangeDialog from '$lib/schedule/ChangeDialog.svelte';
+	import ConsentDialog from '$lib/schedule/ConsentDialog.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { ChangeFlow } from '$lib/schedule/change.svelte';
+	import { DragController, finePointer } from '$lib/schedule/drag.svelte';
 	import Legend from '$lib/schedule/Legend.svelte';
 	import ScheduleList from '$lib/schedule/ScheduleList.svelte';
 	import Timeline from '$lib/schedule/Timeline.svelte';
 	import UnassignedTray from '$lib/schedule/UnassignedTray.svelte';
 	import { addDays, dayNumber } from '$lib/schedule/dates';
-	import { buildLayout, type BarModel } from '$lib/schedule/layout';
-	import { ZOOMS, ZOOM_LABEL, type ProjectInfo, type ViewMode, type Zoom } from '$lib/schedule/types';
+	import { buildLayout, freePeople, type BarModel } from '$lib/schedule/layout';
+	import { DAY_WIDTH, ZOOMS, ZOOM_LABEL, type ProjectInfo, type ViewMode, type Zoom } from '$lib/schedule/types';
 	import { ScheduleWindow } from '$lib/schedule/window.svelte';
 
 	let { data } = $props();
@@ -104,12 +109,52 @@
 
 	let timeline: ReturnType<typeof Timeline> | undefined = $state();
 
+	// Changing work (S2): the flow sends and answers; the controller drags bars with the pointer.
+	const itemNames = $derived(
+		new Map([...schedule.milestones.map((m) => [m.id, m.name] as const), ...schedule.tasks.map((t) => [t.id, t.name] as const)])
+	);
+	const free = (span: { start: string; end: string }) =>
+		freePeople(schedule, span)
+			.map((id) => names.get(id))
+			.filter((n): n is string => !!n);
+	// svelte-ignore state_referenced_locally
+	const flow = new ChangeFlow({
+		refresh: () => store.refresh(),
+		names: () => names,
+		itemNames: () => itemNames,
+		free: (span) => free(span)
+	});
+	// svelte-ignore state_referenced_locally
+	const drag = new DragController({
+		dayWidth: () => DAY_WIDTH[zoom],
+		view: () => effectiveMode,
+		scroller: () => document.querySelector<HTMLElement>('[data-timeline]'),
+		onchange: async (bar, parts) => {
+			await flow.submit(bar, parts);
+		}
+	});
+	const canDrag = $derived(schedule.can_edit && !listForced);
+	let fine = $state(false);
+	$effect(() => {
+		fine = finePointer();
+	});
+
 	// Details of a tray or list item (the timeline opens its own for bars).
 	let details = $state<{ bar: BarModel; el: HTMLElement } | null>(null);
 	let detailsOpen = $state(false);
 	function openDetails(bar: BarModel, el: HTMLElement) {
 		details = { bar, el };
 		detailsOpen = true;
+	}
+
+	// A bar that can be changed opens the Change dialog (keyboard and tap); the rest, the details.
+	let changing = $state<BarModel | null>(null);
+	let changeOpen = $state(false);
+	function openBar(bar: BarModel, el: HTMLElement) {
+		if (schedule.can_edit && (bar.editable || bar.canAssign)) {
+			changing = bar;
+			changeOpen = true;
+		} else openDetails(bar, el);
 	}
 
 	function pageList(weeks: number) {
@@ -185,9 +230,17 @@
 					{names}
 					onvisible={(first, last) => store.ensure(first, last)}
 					onfirstday={(d) => (firstDay = d)}
+					onopen={openBar}
+					drag={canDrag && fine ? drag : undefined}
+					saving={flow.saving}
 				/>
 				<Legend holidays={schedule.holidays} />
-				<UnassignedTray groups={layout.tray} onopen={openDetails} />
+				<UnassignedTray
+					groups={layout.tray}
+					onopen={openBar}
+					drag={canDrag && fine ? drag : undefined}
+					personView={effectiveMode === 'person'}
+				/>
 			</div>
 		{/if}
 		<div class="list-only" class:forced={listForced}>
@@ -199,11 +252,32 @@
 				holidays={schedule.holidays}
 				loading={store.loading}
 				onpage={pageList}
-				onopen={openDetails}
+				onopen={openBar}
 			/>
 		</div>
 	{/snippet}
 </Tabs>
+
+{#if flow.error}
+	<FormMessage message={flow.error.message} attempt={flow.error.n} />
+{/if}
+<div class="sr-only" role="status" aria-live="polite">{flow.announcement}</div>
+
+{#if changing}
+	{#key changing.key}
+		<ChangeDialog
+			bind:open={changeOpen}
+			bar={changing}
+			{flow}
+			weekdays={schedule.weekdays}
+			holidays={schedule.holidays.map((h) => h.date)}
+			today={schedule.today}
+			people={schedule.people}
+			{names}
+		/>
+	{/key}
+{/if}
+<ConsentDialog {flow} {names} {free} />
 
 {#if details}
 	<Popover bind:open={detailsOpen} label={`Details: ${details.bar.name}`} anchor={details.el}>
@@ -248,6 +322,14 @@
 	}
 	.error {
 		color: var(--danger);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
 	}
 	.hidden {
 		display: none !important;

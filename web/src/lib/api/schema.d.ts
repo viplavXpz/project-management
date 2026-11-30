@@ -1023,6 +1023,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/schedule/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/studio-people": {
         parameters: {
             query?: never;
@@ -1535,6 +1551,70 @@ export interface components {
             /** Format: uuid */
             challenge_id: string;
         };
+        ChangeAnswer: {
+            grown_milestone?: null | components["schemas"]["ChangeSpan"];
+            plan_status: components["schemas"]["PlanStatus"];
+            released: components["schemas"]["ReleasedPerson"][];
+            /** Format: int32 */
+            shifted_tasks: number;
+            /** @enum {string} */
+            status: "applied";
+            warnings: components["schemas"]["ScheduleWarning"][];
+        } | {
+            crossing?: null | components["schemas"]["ChangeCrossing"];
+            needs: components["schemas"]["Consent"][];
+            /** @enum {string} */
+            status: "needs_consent";
+            warnings: components["schemas"]["ScheduleWarning"][];
+        };
+        /** @description One assignee replaced, added (`from` null) or removed (`to` null). */
+        ChangeAssignee: {
+            /** Format: uuid */
+            from?: string | null;
+            /** Format: uuid */
+            to?: string | null;
+        };
+        ChangeBody: {
+            /** @description Consents already given (`withdraws_sent_plan`, `extends_milestone`). */
+            accept?: components["schemas"]["Consent"][];
+            assignee?: null | components["schemas"]["ChangeAssignee"];
+            dates?: null | components["schemas"]["ChangeDates"];
+            expected: components["schemas"]["ChangeExpected"];
+            item: components["schemas"]["ChangeItem"];
+        };
+        /** @description An agreed client date in the way (D5). `blocked` is `plan_sent` or `request_pending`. */
+        ChangeCrossing: {
+            /** Format: date */
+            agreed: string;
+            blocked?: string | null;
+            /** @description `date_change.request` and `client_decision.record` on the project. */
+            can_record: boolean;
+            /** @description `date_change.request` on the project. */
+            can_request: boolean;
+            milestone: components["schemas"]["MilestoneId"];
+            milestone_name: string;
+            /** Format: date */
+            wanted: string;
+        };
+        ChangeDates: {
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
+        };
+        /** @description What the person saw, so a stale change is a `409`. */
+        ChangeExpected: {
+            assignees: string[];
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
+        };
+        ChangeItem: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ScheduleItemKind"];
+        };
         /**
          * @description What a change request asks the client to approve: a new agreed date, removing an agreed
          *     milestone, or making it internal (which drops its agreed date).
@@ -1544,6 +1624,13 @@ export interface components {
         ChangeRoleBody: {
             /** Format: uuid */
             role_id: string;
+        };
+        /** @description A span in an answer. */
+        ChangeSpan: {
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
         };
         /**
          * @description How the client agreed outside the portal.
@@ -1576,6 +1663,12 @@ export interface components {
             /** @description How many milestones got an agreed date. */
             locked: number;
         };
+        /**
+         * @description What the person must accept before a change is written (D4). The web asks, then re-sends
+         *     the change with the consents in `accept`; nothing is written until then.
+         * @enum {string}
+         */
+        Consent: "withdraws_sent_plan" | "extends_milestone";
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -2525,6 +2618,11 @@ export interface components {
             agreed: components["schemas"]["AgreementBody"];
             approve: boolean;
         };
+        ReleasedPerson: {
+            id: components["schemas"]["UserId"];
+            /** @description `null` without `people.view_artist_names`. */
+            name?: string | null;
+        };
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
@@ -2606,6 +2704,11 @@ export interface components {
             agreed_how?: null | components["schemas"]["ScheduleAgreedHow"];
             /** @description Whole-milestone assignees. */
             assignees: components["schemas"]["UserId"][];
+            /**
+             * @description May also be given to someone else here (`task.assign`; a milestone with tasks is
+             *     assigned per task).
+             */
+            can_assign: boolean;
             dates_placeholder: boolean;
             editable: boolean;
             /** Format: date */
@@ -2653,6 +2756,8 @@ export interface components {
         };
         ScheduleTask: {
             assignee?: null | components["schemas"]["UserId"];
+            /** @description `task.assign` on the project. */
+            can_assign: boolean;
             editable: boolean;
             /** Format: date */
             end: string;
@@ -2688,6 +2793,28 @@ export interface components {
             today: string;
             /** @description Working weekdays, ISO numbers (1 = Monday ... 7 = Sunday). */
             weekdays: number[];
+        };
+        ScheduleWarning: {
+            /** Format: date */
+            end: string;
+            person: components["schemas"]["UserId"];
+            /** Format: date */
+            start: string;
+            /** @enum {string} */
+            type: "double_booked";
+            with: components["schemas"]["ScheduleItemRef"][];
+        } | {
+            /** Format: date */
+            date: string;
+            holiday?: string | null;
+            /** @enum {string} */
+            type: "non_working_day";
+        } | {
+            /** Format: date */
+            ends_on: string;
+            person: components["schemas"]["UserId"];
+            /** @enum {string} */
+            type: "past_access_end";
         };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
@@ -5736,6 +5863,51 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description schedule_changed */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

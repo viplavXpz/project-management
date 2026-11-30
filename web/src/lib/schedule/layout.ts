@@ -12,7 +12,7 @@
  * - Finished work is drawn muted and is never editable here; "Hide finished" leaves it out.
  */
 import { viaPhrase } from '$lib/project/history';
-import { dayNumber, formatDay, longDay, rangeLabel } from './dates';
+import { dayFromNumber, dayNumber, formatDay, isWorking, longDay, rangeLabel } from './dates';
 import type {
 	ScheduleAgreedHow,
 	ScheduleMilestone,
@@ -48,6 +48,8 @@ export interface BarModel {
 	status: ScheduleMilestone['status'];
 	done: boolean;
 	editable: boolean;
+	/** May also be given to someone else (the server says: `task.assign`, no tasks). */
+	canAssign: boolean;
 	/** Whole-milestone assignees, or the task's one assignee (ids). */
 	people: string[];
 	agreedDate?: string;
@@ -194,6 +196,7 @@ function milestoneBar(
 		status: m.status,
 		done,
 		editable: m.editable && !done,
+		canAssign: m.can_assign && !done,
 		people: m.assignees,
 		agreedDate: m.agreed_date ?? undefined,
 		agreedHow: m.agreed_how ?? undefined,
@@ -225,6 +228,7 @@ function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: stri
 		status: t.status,
 		done,
 		editable: t.editable && !done,
+		canAssign: t.can_assign && !done,
 		people: t.assignee ? [t.assignee] : [],
 		datesPlaceholder: m?.dates_placeholder ?? false,
 		doubleBooked
@@ -356,4 +360,39 @@ export function pendingSentence(p: SchedulePendingChange): string {
 		default:
 			return 'Change waiting for the client: make this milestone internal';
 	}
+}
+
+/**
+ * Who has nothing booked on any working day of `span` (D5, the "give it to someone free" help
+ * and the double-booking toast), from the loaded window. A booking is the server's rule
+ * (`counts_as_booking`): open work, not from template dates, and not a client review assigned
+ * whole. Freelancers whose access ends before the span ends are left out. In people order.
+ */
+export function freePeople(view: ScheduleView, span: { start: string; end: string }): string[] {
+	const holidays = new Set(view.holidays.map((h) => h.date));
+	const startN = dayNumber(span.start);
+	const endN = dayNumber(span.end);
+	const placeholder = new Map(view.milestones.map((m) => [m.id, m.dates_placeholder]));
+	const busy = new Set<string>();
+	const claims = (person: string, start: string, end: string) => {
+		const a = Math.max(startN, dayNumber(start));
+		const b = Math.min(endN, dayNumber(end));
+		for (let n = a; n <= b; n++) {
+			if (isWorking(dayFromNumber(n), view.weekdays, holidays)) {
+				busy.add(person);
+				return;
+			}
+		}
+	};
+	for (const t of view.tasks) {
+		if (t.assignee && t.status !== 'done' && !placeholder.get(t.milestone_id)) claims(t.assignee, t.start, t.end);
+	}
+	for (const m of view.milestones) {
+		if (m.task_count === 0 && m.status !== 'done' && !m.dates_placeholder && m.kind !== 'review') {
+			for (const person of m.assignees) claims(person, m.start, m.end);
+		}
+	}
+	return view.people
+		.filter((p) => !busy.has(p.id) && !(p.access_ends_on && p.access_ends_on < span.end))
+		.map((p) => p.id);
 }

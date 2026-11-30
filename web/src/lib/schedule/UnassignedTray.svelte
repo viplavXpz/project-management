@@ -5,21 +5,27 @@
 	 * item opens its details; S2 lets it be dragged onto a person.
 	 */
 	import { formatRange } from './dates';
+	import type { DragController } from './drag.svelte';
 	import type { BarModel, TrayGroup } from './layout';
 
 	let {
 		groups,
-		onopen
+		onopen,
+		drag,
+		personView = false
 	}: {
 		groups: TrayGroup[];
 		onopen: (bar: BarModel, el: HTMLElement) => void;
+		/** Drag an item onto a person's row to assign it (by person only). */
+		drag?: DragController;
+		personView?: boolean;
 	} = $props();
 
 	let expanded = $state(true);
 	const count = $derived(groups.reduce((n, g) => n + g.items.length, 0));
 </script>
 
-<section class="tray" aria-labelledby="tray-heading">
+<section class="tray" class:drop={drag?.target?.kind === 'tray'} aria-labelledby="tray-heading" data-tray-drop>
 	<h2 id="tray-heading">
 		<button
 			type="button"
@@ -45,7 +51,13 @@
 									type="button"
 									class="item"
 									data-tray-item={item.id}
-									onclick={(e) => onopen(item, e.currentTarget)}
+									class:draggable={!!drag && personView && item.canAssign}
+									onpointerdown={(e) => {
+										if (drag && personView && item.canAssign) drag.press(e, item, 'shift', null, true);
+									}}
+									onclick={(e) => {
+										if (!drag?.suppressClick) onopen(item, e.currentTarget);
+									}}
 								>
 									<span class="name">{item.name}</span>
 									<span class="muted">{item.kind === 'task' ? 'Task' : 'Milestone'} · {formatRange(item.start, item.end)}</span>
@@ -107,6 +119,17 @@
 		font-size: 0.85rem;
 		text-align: left;
 		cursor: pointer;
+	}
+	.tray.drop {
+		outline: 2px solid var(--accent);
+	}
+	.item.draggable {
+		cursor: grab;
+	}
+	@media (pointer: fine) {
+		.item.draggable {
+			touch-action: none;
+		}
 	}
 	.name {
 		color: var(--text-strong);
