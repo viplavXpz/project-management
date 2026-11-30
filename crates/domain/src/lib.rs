@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod can;
 pub mod capability;
 pub mod clock;

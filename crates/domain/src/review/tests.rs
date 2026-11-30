@@ -286,7 +286,10 @@ fn body_and_note_rules() {
     assert_eq!(validate_body("a\r\nb"), Ok("a\nb".into()));
     assert_eq!(validate_body("   \n "), Err("empty_comment"));
     assert_eq!(validate_body(""), Err("empty_comment"));
-    assert_eq!(validate_body(&"é".repeat(MAX_BODY_CHARS)).map(|b| b.chars().count()), Ok(4000));
+    assert_eq!(
+        validate_body(&"é".repeat(MAX_BODY_CHARS)).map(|b| b.chars().count()),
+        Ok(4000)
+    );
     assert_eq!(
         validate_body(&"é".repeat(MAX_BODY_CHARS + 1)),
         Err("comment_too_long")
@@ -296,7 +299,10 @@ fn body_and_note_rules() {
 
     assert_eq!(validate_note("  Out of scope  "), Ok("Out of scope".into()));
     assert_eq!(validate_note(" "), Err("note_required"));
-    assert_eq!(validate_note(&"x".repeat(MAX_NOTE_CHARS)).map(|n| n.len()), Ok(500));
+    assert_eq!(
+        validate_note(&"x".repeat(MAX_NOTE_CHARS)).map(|n| n.len()),
+        Ok(500)
+    );
     assert_eq!(
         validate_note(&"x".repeat(MAX_NOTE_CHARS + 1)),
         Err("note_too_long")
@@ -419,7 +425,11 @@ fn round_counting_table() {
     ] {
         assert_eq!(next_send(used, 3), expected, "used {used} of 3");
     }
-    assert_eq!(next_send(0, 0), SendKind::Extra, "limit 0: every send is extra");
+    assert_eq!(
+        next_send(0, 0),
+        SendKind::Extra,
+        "limit 0: every send is extra"
+    );
 
     // Not counted ones are skipped; an approved extra counts, a declined one does not.
     let history = [
@@ -435,8 +445,11 @@ fn round_counting_table() {
     let reviewer_any = client_powers(&client_with(CLIENT_REVIEWER, p), p, SendMode::AnyMember);
     assert_eq!(may_send(&reviewer_any, SendKind::Included), Ok(()));
     assert_eq!(may_send(&reviewer_any, SendKind::Extra), Ok(()));
-    let reviewer_lead_only =
-        client_powers(&client_with(CLIENT_REVIEWER, p), p, SendMode::ClientLeadOnly);
+    let reviewer_lead_only = client_powers(
+        &client_with(CLIENT_REVIEWER, p),
+        p,
+        SendMode::ClientLeadOnly,
+    );
     assert_eq!(
         may_send(&reviewer_lead_only, SendKind::Included),
         Err("cannot_send")
@@ -611,7 +624,10 @@ fn review_status_table() {
             assert_eq!(review_status(other, current, event), None, "{other:?}");
         }
     }
-    assert_eq!(manual_status_allowed(Review), Err("review_status_automatic"));
+    assert_eq!(
+        manual_status_allowed(Review),
+        Err("review_status_automatic")
+    );
     assert_eq!(manual_status_allowed(Internal), Ok(()));
     assert_eq!(manual_status_allowed(Delivery), Ok(()));
 }

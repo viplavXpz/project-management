@@ -131,7 +131,8 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
         plan: facts.plan,
         milestones: &facts.milestones,
         pending_date_change: facts.pending_date_change,
-        awaiting_client_review: false,
+        // Plan 4 Slice D fills the reviews the client holds.
+        client_reviews: &[],
         ever_sent: facts.ever_sent,
         ever_confirmed: facts.ever_confirmed,
     };

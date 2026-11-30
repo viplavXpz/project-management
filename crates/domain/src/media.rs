@@ -1642,7 +1642,10 @@ mod tests {
         assert_eq!(JobKind::from_key("comment_snapshot"), Some(k));
         assert_eq!(k.pool(), Pool::General);
         assert_eq!(k.max_attempts(), 4);
-        assert_eq!(failure_class("storage_unavailable"), FailureClass::Transient);
+        assert_eq!(
+            failure_class("storage_unavailable"),
+            FailureClass::Transient
+        );
         assert_eq!(
             tool_timeout(k, SourceFormat::Mp4, 1_000_000_000, Some(60_000), 2),
             Duration::from_secs(2 * 60)
