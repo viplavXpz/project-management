@@ -15,5 +15,8 @@ pub mod plans;
 pub mod preview;
 pub mod project_people;
 pub mod projects;
+pub mod slots;
 pub mod tasks;
 pub mod templates;
+pub mod uploads;
+pub mod versions;

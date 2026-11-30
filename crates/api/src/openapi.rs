@@ -33,6 +33,9 @@ pub fn build() -> utoipa::openapi::OpenApi {
         routes::admin_roles::Doc::openapi(),
         routes::admin_users::Doc::openapi(),
         routes::preview::Doc::openapi(),
+        routes::uploads::Doc::openapi(),
+        routes::slots::Doc::openapi(),
+        routes::versions::Doc::openapi(),
     ] {
         doc.merge(part);
     }

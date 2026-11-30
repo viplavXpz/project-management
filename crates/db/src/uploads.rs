@@ -63,8 +63,9 @@ pub struct UploadRow {
     pub size: u64,
 }
 
-/// The Content-Type stored with the original (and sent on download).
-fn content_type(format: SourceFormat) -> &'static str {
+/// The Content-Type stored with the original (and sent on download). The API creates the
+/// multipart upload with the same value.
+pub fn content_type(format: SourceFormat) -> &'static str {
     match format {
         SourceFormat::Mp4 => "video/mp4",
         SourceFormat::Mov => "video/quicktime",
