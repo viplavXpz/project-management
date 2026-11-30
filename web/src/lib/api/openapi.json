@@ -6819,6 +6819,9 @@
           },
           {
             "$ref": "#/components/schemas/FinalsFacts"
+          },
+          {
+            "$ref": "#/components/schemas/ReviewEventFacts"
           }
         ],
         "description": "The facts of one entry, by kind. Client-safe values only; the same for both audiences."
@@ -6831,7 +6834,13 @@
           "date_change_approved",
           "date_change_declined",
           "finals_released",
-          "finals_withdrawn"
+          "finals_withdrawn",
+          "feedback_sent",
+          "items_approved",
+          "version_approved",
+          "extra_round_requested",
+          "extra_round_decided",
+          "review_reopened"
         ]
       },
       "HolidayView": {
@@ -6973,6 +6982,7 @@
           "process_final",
           "process_brief",
           "render_model_poster",
+          "comment_snapshot",
           "expire_uploads",
           "gc_objects"
         ]
@@ -8584,6 +8594,67 @@
           "job_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ReviewEventFacts": {
+        "type": "object",
+        "description": "A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in\n`project_history.facts`; every field but the milestone is optional by kind:\n`feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,\nitems_approved), `version_approved` (items_approved), `extra_round_requested` (round),\n`extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason).",
+        "required": [
+          "milestone_name"
+        ],
+        "properties": {
+          "comments": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`approved | declined` (extra-round decisions)."
+          },
+          "extra": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "items_approved": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The decline reason or the reopen reason, as the client reads it."
+          },
+          "round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "version_client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "\"Version N\" as the client numbers it."
           }
         }
       },

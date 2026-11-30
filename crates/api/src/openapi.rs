@@ -45,6 +45,20 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("briefs", routes::briefs::Doc::openapi()),
         ("finals", routes::finals::Doc::openapi()),
         ("admin_jobs", routes::admin_jobs::Doc::openapi()),
+        // Plan 4 review (registered once by Foundation F4).
+        ("comments", routes::comments::Doc::openapi()),
+        ("conflicts", routes::conflicts::Doc::openapi()),
+        ("rounds", routes::rounds::Doc::openapi()),
+        ("requests", routes::requests::Doc::openapi()),
+        ("addresses", routes::addresses::Doc::openapi()),
+        ("verdicts", routes::verdicts::Doc::openapi()),
+        ("model_view", routes::model_view::Doc::openapi()),
+        ("snapshots", routes::snapshots::Doc::openapi()),
+        ("review_state", routes::review_state::Doc::openapi()),
+        ("assignments", routes::assignments::Doc::openapi()),
+        ("comment_status", routes::comment_status::Doc::openapi()),
+        ("feedback", routes::feedback::Doc::openapi()),
+        ("fixes", routes::fixes::Doc::openapi()),
     ]
 }
 
