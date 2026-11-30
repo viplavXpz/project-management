@@ -42,8 +42,9 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::history::{AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement},
-    routes::milestones::PersonRef,
+    routes::history::{
+        ActorRef, AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement,
+    },
     scope::{instant, load_in_project, parse_project_id, require_in},
 };
 
@@ -177,7 +178,7 @@ pub struct PlanSnapshotStudio {
     /// Who confirmed: the client person, or for a recorded confirmation the studio recorder
     /// (named with `people.view_artist_names`, otherwise "Studio").
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirmed_by: Option<PersonRef>,
+    pub confirmed_by: Option<ActorRef>,
     /// Set when the studio recorded the confirmation on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
@@ -278,10 +279,7 @@ async fn read(
                     });
                     let confirmed_by = match (&on_behalf, name) {
                         (Some(r), _) => Some(r.recorded_by.clone()),
-                        (None, Some((user, name))) => Some(PersonRef {
-                            user_id: user.as_uuid(),
-                            name,
-                        }),
+                        (None, Some((user, name))) => Some(ActorRef::named(user, name)),
                         (None, None) => None,
                     };
                     PlanSnapshotStudio {

@@ -406,7 +406,10 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
     let (_, artist) = w.artist_on_p1().await;
     let path = format!("/api/projects/{}", w.p1);
 
-    let studio = w.get(&path, Some(&artist)).await.json();
+    let mut studio = w.get(&path, Some(&artist)).await.json();
+    // The creation day (IST) is today's: checked for shape only.
+    let created = studio.as_object_mut().unwrap().remove("created_on");
+    assert!(created.is_some_and(|c| c.is_string()), "{studio}");
     assert_eq!(
         studio,
         json!({
@@ -453,6 +456,7 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "archived",
             "client_company_name",
             "code",
+            "created_on",
             "feedback_send_mode",
             "health",
             "id",

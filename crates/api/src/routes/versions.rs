@@ -4,8 +4,10 @@
 //!   get every live version in the studio shape; with `version.view_shared` only, the shared and
 //!   released ones (studio shape); clients (`version.view_shared`) the client shape
 //!   ([`VersionClient`]: client numbers, slot names, no studio number, creator, file name,
-//!   status, failure, flags or note). A client version names its milestone as it is now, even
-//!   when the plan was never sent (Plan 3B D9); nothing else of such a plan shows.
+//!   status, failure, flags or note). A client version names its milestone as the client was
+//!   shown it: the name in the plan the client has (sent or confirmed), or, for a milestone
+//!   that plan does not show (never sent, or added since), its name as it is now (Plan 3B D9,
+//!   gate P-6); nothing else of a never-sent plan shows.
 //! - `POST /api/projects/{id}/versions {milestone_id, kind, label?}` (review: `version.upload`,
 //!   final: `final.upload`): `201` with the new version.
 //! - `GET|PATCH|DELETE /api/projects/{id}/versions/{vid}`: view as for the list; edit with the
@@ -331,8 +333,10 @@ fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>, me: UserId) -> Vers
     }
 }
 
-/// The name and kind of each milestone of the project, for the client shape (D9): only the
-/// milestones of versions the client can see are ever used.
+/// The name and kind of each milestone of the project, for the client shape (D9, gate P-6):
+/// as the plan the client has shows it (the current sent or confirmed snapshot, the same source
+/// as the client's plan page), and for a milestone that plan does not show, as it is now. Only
+/// the milestones of versions the client can see are ever used.
 async fn milestone_names(
     c: &mut PgConnection,
     project: ProjectId,
@@ -340,12 +344,22 @@ async fn milestone_names(
     let rows: Vec<(Uuid, String, String)> =
         sqlx::query_as("select id, name, kind from app.milestones where project_id = $1")
             .bind(project.as_uuid())
-            .fetch_all(c)
+            .fetch_all(&mut *c)
             .await?;
-    Ok(rows
+    let mut names: HashMap<Uuid, (String, MilestoneKind)> = rows
         .into_iter()
         .filter_map(|(id, name, kind)| MilestoneKind::parse(&kind).map(|k| (id, (name, k))))
-        .collect())
+        .collect();
+    if let Some(shown) = db::plans::current_for_client(c, project).await? {
+        for m in shown.milestones {
+            if let Some(id) = m.id
+                && names.contains_key(&id)
+            {
+                names.insert(id, (m.name, m.kind));
+            }
+        }
+    }
+    Ok(names)
 }
 
 fn client_view(

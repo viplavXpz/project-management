@@ -298,6 +298,75 @@ pub async fn projects_left_without_decider(
     Ok(stuck)
 }
 
+/// One person who is the last one at the client able to act on what waits on a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastDecider {
+    pub user: UserId,
+    pub project: ProjectId,
+    pub project_name: String,
+}
+
+/// Who is the last one at the client able to act on what waits (gate C-11, C-1), on `project`
+/// or on every project the caller can see: a sent plan waits for a `plan.confirm` holder, a
+/// pending date change for a `date_change.decide` holder; someone counts as they do in
+/// [`has_holder`] (active, or invited with a live invitation, and not deactivated). A person
+/// is listed when they hold a capability something waits for and nobody else on the project
+/// holds it. Information only (Plan 3B D8): the people screens warn before such a person
+/// goes; the studio then records the client's decisions. Takes no lock.
+pub async fn last_deciders(
+    conn: &mut PgConnection,
+    project: Option<ProjectId>,
+    now: DateTime<Utc>,
+) -> Result<Vec<LastDecider>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "with waiting as ( \
+             select p.id, p.name, \
+                    exists (select 1 from app.plan_snapshots s \
+                            where s.project_id = p.id and s.status = 'sent') as plan_sent, \
+                    exists (select 1 from app.date_change_requests r \
+                            where r.project_id = p.id and r.status = 'pending') as request_pending \
+             from app.projects p where $1::uuid is null or p.id = $1), \
+         holders as ( \
+             select pm.project_id, pm.user_id, \
+                    bool_or(rc.cap_key = 'plan.confirm') as confirms, \
+                    bool_or(rc.cap_key = 'date_change.decide') as decides \
+             from app.project_members pm \
+             join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+             join app.role_capabilities rc on rc.role_id = pm.role_id \
+                  and rc.cap_key in ('plan.confirm', 'date_change.decide') \
+             where pm.role_id is not null and u.status <> 'deactivated' \
+               and ($1::uuid is null or pm.project_id = $1) \
+               and (pm.status = 'active' \
+                    or (pm.status = 'invited' and exists ( \
+                         select 1 from app.invitations i \
+                         where i.user_id = pm.user_id and i.project_id = pm.project_id \
+                           and i.accepted_at is null and i.revoked_at is null \
+                           and i.expires_at > $2))) \
+             group by pm.project_id, pm.user_id) \
+         select h.user_id, w.id, w.name \
+         from holders h join waiting w on w.id = h.project_id \
+         where (w.plan_sent and h.confirms and not exists ( \
+                    select 1 from holders o \
+                    where o.project_id = h.project_id and o.user_id <> h.user_id and o.confirms)) \
+            or (w.request_pending and h.decides and not exists ( \
+                    select 1 from holders o \
+                    where o.project_id = h.project_id and o.user_id <> h.user_id and o.decides)) \
+         order by lower(w.name), w.id, h.user_id",
+    )
+    .bind(project.map(|p| p.as_uuid()))
+    .bind(now)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user, project, project_name)| LastDecider {
+            user: UserId(user),
+            project: ProjectId(project),
+            project_name,
+        })
+        .collect())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Changing client people
 // ---------------------------------------------------------------------------------------------

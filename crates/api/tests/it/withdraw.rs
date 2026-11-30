@@ -543,7 +543,7 @@ async fn people_list_reports_no_confirmer_as_information(pool: PgPool) {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(has_confirmer().await, "Noor's invitation is still live");
     let (status, body) = call(
         h,
@@ -553,7 +553,7 @@ async fn people_list_reports_no_confirmer_as_information(pool: PgPool) {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!has_confirmer().await);
 
     // Deactivating a client person who is no longer a confirmer anywhere is allowed too, and so

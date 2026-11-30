@@ -23,11 +23,16 @@
 //!   applies from a fresh sign-in.
 //! - Deactivating someone removes their milestone and task assignments (review F-11). A client
 //!   user who is the last one able to confirm a sent plan or decide a pending date change may
-//!   still be deactivated (Plan 3B D8): the studio records the client's decision instead.
+//!   still be deactivated (Plan 3B D8): the studio records the client's decision instead. The
+//!   list says so beforehand: `projects_left_without_decider` names the projects that would be
+//!   left with nobody at the client able to act (gate C-1), so the screen can warn before a
+//!   deactivation, a withdrawn invitation or a deleted invitee; and each of those answers with
+//!   `notices: [{code: "no_client_confirmer", projects: [names]}]` when it did leave some.
 //! - Every row says `access_ended` for a freelancer whose end date has passed.
 //! - `DELETE /api/admin/users/{id}` deletes an invitee who never got in (`422 has_signed_in`
-//!   for anyone else), audited `user.deleted` (review S-8, P3-11). An invited client lead a
-//!   project still waits on may go too (Plan 3B D8).
+//!   for anyone else), audited `user.deleted` (review S-8, P3-11): `200 {notices}`. An invited
+//!   client lead a project still waits on may go too (Plan 3B D8; the list's
+//!   `projects_left_without_decider` warns, the answer's `notices` says what happened).
 
 use axum::{
     Json, Router,
@@ -62,7 +67,7 @@ pub fn router() -> Router<AppState> {
     delete, path = "/api/admin/users/{id}", tag = "admin",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Resource id")),
-    responses((status = 204), (status = 404), (status = 422, description = "has_signed_in, role_exceeds_actor"))
+    responses((status = 200, body = PeopleChangeResult), (status = 404), (status = 422, description = "has_signed_in, role_exceeds_actor"))
 )]
 /// Delete someone who was invited but never got in (review S-8): for example an address a
 /// client lead invited by mistake, which would otherwise block inviting that person properly.
@@ -76,7 +81,7 @@ async fn delete_invitee(
     require_users_manage(&p)?;
     let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
     let now = state.clock.now();
-    with_user(&state.db, p.user_id, async |conn| {
+    let notices = with_user(&state.db, p.user_id, async |conn| {
         let before = users::get_admin(conn, target)
             .await?
             .ok_or(ApiError::NotFound)?;
@@ -89,6 +94,10 @@ async fn delete_invitee(
         if before.status != AccountStatus::Invited || users::ever_active(conn, target).await? {
             return Err(unprocessable("has_signed_in"));
         }
+        // What the deletion leaves behind, while the invitee is still there (under the
+        // projects' locks, taken first like every change of who is on a project).
+        db::project_people::projects_left_without_decider(conn, target, now).await?;
+        let notices = decider_notices(conn, target, None, now).await?;
         // Written first: the row it describes is gone afterwards.
         record(
             conn,
@@ -111,10 +120,10 @@ async fn delete_invitee(
             users::InviteeDeletion::Deleted => {}
             users::InviteeDeletion::NotDeletable => return Err(unprocessable("has_signed_in")),
         }
-        Ok::<_, ApiError>(())
+        Ok::<_, ApiError>(notices)
     })
     .await?;
-    Ok(axum::http::StatusCode::NO_CONTENT.into_response())
+    Ok(Json(PeopleChangeResult { notices }).into_response())
 }
 
 fn unprocessable(code: &'static str) -> ApiError {
@@ -172,6 +181,56 @@ struct AdminUserView {
     /// A freelancer whose access end date has passed (studio-local date): they cannot sign
     /// in, be assigned work or be previewed.
     access_ended: bool,
+    /// Client users only: the projects (by name) where they are the last one at the client
+    /// able to act on what waits (a sent plan, a pending date change). Deactivating them,
+    /// withdrawing their invitation or deleting them leaves those projects to the studio's
+    /// recording (Plan 3B D8): the screen warns first (gate C-1). Absent when none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    projects_left_without_decider: Vec<String>,
+    /// After a change only: what it left behind (`no_client_confirmer` with the projects).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notices: Vec<PeopleNotice>,
+}
+
+/// Information a people change answers with, never a refusal (Plan 3B D8, gate C-1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PeopleNotice {
+    /// `no_client_confirmer`: nobody at the client can act on what waits on these projects
+    /// any more; the studio records the client's decisions there.
+    pub code: &'static str,
+    /// Project names.
+    pub projects: Vec<String>,
+}
+
+/// The answer of a people change that has nothing else to say.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PeopleChangeResult {
+    pub notices: Vec<PeopleNotice>,
+}
+
+/// The `no_client_confirmer` notice for a change that takes `user` away (from every project,
+/// or from `project`), computed before the change: the projects where they are the last one
+/// at the client able to act on what waits.
+pub async fn decider_notices(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+    project: Option<domain::ids::ProjectId>,
+    now: DateTime<Utc>,
+) -> Result<Vec<PeopleNotice>, sqlx::Error> {
+    let projects: Vec<String> = db::project_people::last_deciders(conn, project, now)
+        .await?
+        .into_iter()
+        .filter(|l| l.user == user)
+        .map(|l| l.project_name)
+        .collect();
+    Ok(if projects.is_empty() {
+        Vec::new()
+    } else {
+        vec![PeopleNotice {
+            code: "no_client_confirmer",
+            projects,
+        }]
+    })
 }
 
 impl AdminUserView {
@@ -186,6 +245,8 @@ impl From<&AdminUserRow> for AdminUserView {
     fn from(u: &AdminUserRow) -> Self {
         Self {
             access_ended: false,
+            projects_left_without_decider: Vec::new(),
+            notices: Vec::new(),
             id: u.id.as_uuid(),
             display_name: u.display_name.clone(),
             side: match u.side {
@@ -213,15 +274,17 @@ impl From<&AdminUserRow> for AdminUserView {
 )]
 async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Response, ApiError> {
     require_users_manage(&p)?;
-    let today = state.clock.now().with_timezone(&studio_tz()).date_naive();
-    let (rows, failed) = with_user(&state.db, p.user_id, async |c| {
+    let now = state.clock.now();
+    let today = now.with_timezone(&studio_tz()).date_naive();
+    let (rows, failed, last) = with_user(&state.db, p.user_id, async |c| {
         let rows = users::list_admin(&mut *c).await?;
         let pending: Vec<_> = rows
             .iter()
             .filter_map(|u| u.pending_invitation_id)
             .collect();
         let failed = db::deliveries::failed_invitations(&mut *c, &pending).await?;
-        Ok::<_, sqlx::Error>((rows, failed))
+        let last = db::project_people::last_deciders(&mut *c, None, now).await?;
+        Ok::<_, sqlx::Error>((rows, failed, last))
     })
     .await?;
     let out: Vec<AdminUserView> = rows
@@ -230,6 +293,11 @@ async fn list(State(state): State<AppState>, Authed(p): Authed) -> Result<Respon
             invitation_delivery_failed: u
                 .pending_invitation_id
                 .is_some_and(|i| failed.contains(&i)),
+            projects_left_without_decider: last
+                .iter()
+                .filter(|l| l.user == u.id)
+                .map(|l| l.project_name.clone())
+                .collect(),
             ..AdminUserView::at(u, today)
         })
         .collect();
@@ -414,9 +482,12 @@ async fn update(
         // A client person may go even when they are the last one able to confirm a sent plan
         // or decide a pending date change (Plan 3B D8): the studio records the decision. Their
         // projects are still locked first, like every change of who is on a project (S3-3).
-        if deactivating && before.side == Side::Client {
+        let notices = if deactivating && before.side == Side::Client {
             db::project_people::projects_left_without_decider(conn, target, now).await?;
-        }
+            decider_notices(conn, target, None, now).await?
+        } else {
+            Vec::new()
+        };
         // A changed role or access end applies from a fresh sign-in (review S-12).
         let role_changed = body.role_id.is_some_and(|r| before.role_id != Some(r));
         let end_changed = body
@@ -435,7 +506,10 @@ async fn update(
             users::deactivate(conn, target, now).await?;
             after.status = AccountStatus::Deactivated;
         }
-        Ok::<_, ApiError>(AdminUserView::at(&after, today))
+        Ok::<_, ApiError>(AdminUserView {
+            notices,
+            ..AdminUserView::at(&after, today)
+        })
     })
     .await?;
     Ok(Json(view).into_response())
@@ -445,6 +519,6 @@ async fn update(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(list, update, delete_invitee),
-    components(schemas(AdminUserView, StatusIn, UpdateBody))
+    components(schemas(AdminUserView, StatusIn, UpdateBody, PeopleNotice, PeopleChangeResult))
 )]
 pub struct Doc;

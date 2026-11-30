@@ -88,6 +88,10 @@ pub struct ProjectPersonStudio {
     pub status: String,
     /// Their role holds `plan.confirm`.
     pub can_confirm: bool,
+    /// They are the last one at the client who can act on what waits here: the sent plan
+    /// (`plan.confirm`) or a pending date change (`date_change.decide`). Removing them, or
+    /// changing their role, is allowed (Plan 3B D8); the screen warns first (gate C-11).
+    pub last_decider: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,7 +174,7 @@ async fn list(
     match p.side {
         Side::Studio => {
             let contacts = can(&p, Cap::PeopleViewClientContacts, Some(project));
-            let (rows, roles, failed, has_confirmer) =
+            let (rows, roles, failed, has_confirmer, last) =
                 load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
                     if db::projects::get_studio(&mut *c, project).await?.is_none() {
                         return Ok(None);
@@ -183,7 +187,13 @@ async fn list(
                         .collect();
                     let failed = db::deliveries::failed_invitations(&mut *c, &live).await?;
                     let has = db::project_people::has_confirmer(&mut *c, project, now).await?;
-                    Ok(Some((rows, roles, failed, has)))
+                    let last: Vec<UserId> =
+                        db::project_people::last_deciders(&mut *c, Some(project), now)
+                            .await?
+                            .into_iter()
+                            .map(|l| l.user)
+                            .collect();
+                    Ok(Some((rows, roles, failed, has, last)))
                 })
                 .await?;
             let body = ProjectPeopleStudio {
@@ -198,6 +208,7 @@ async fn list(
                         role_name: r.role_name,
                         status: r.status.as_str().to_string(),
                         can_confirm: r.can_confirm,
+                        last_decider: last.contains(&r.user_id),
                         invitation_id: r.invitation.map(|(id, _)| id.as_uuid()),
                         invitation_expires_at: r.invitation.map(|(_, at)| instant(at)),
                         invitation_delivery_failed: r

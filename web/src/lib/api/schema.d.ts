@@ -1347,6 +1347,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Someone who acted on a client decision, as studio users read them: a client person by id and
+         *     name; a studio person by id and name with `people.view_artist_names`, otherwise only as
+         *     "Studio" with no id (gate S-5: an id would tell studio people apart all the same).
+         */
+        ActorRef: {
+            name: string;
+            /** Format: uuid */
+            user_id?: string | null;
+        };
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
         AdminUserView: {
             /**
@@ -1365,12 +1375,21 @@ export interface components {
             invitation_delivery_failed: boolean;
             is_freelancer: boolean;
             last_active_at?: string | null;
+            /** @description After a change only: what it left behind (`no_client_confirmer` with the projects). */
+            notices?: components["schemas"]["PeopleNotice"][];
             /**
              * Format: uuid
              * @description The newest invitation that is neither accepted nor revoked.
              */
             pending_invitation_id?: string | null;
             phone?: string | null;
+            /**
+             * @description Client users only: the projects (by name) where they are the last one at the client
+             *     able to act on what waits (a sent plan, a pending date change). Deactivating them,
+             *     withdrawing their invitation or deleting them leaves those projects to the studio's
+             *     recording (Plan 3B D8): the screen warns first (gate C-1). Absent when none.
+             */
+            projects_left_without_decider?: string[];
             /**
              * Format: uuid
              * @description Studio users only.
@@ -1385,7 +1404,8 @@ export interface components {
         AgreementBody: {
             /**
              * Format: date
-             * @description The day (IST) the client agreed: not after today, not before the project was created.
+             * @description The day (IST) the client agreed: not after today, not more than a year before the
+             *     project was created (`agreed_too_long_ago`).
              */
             agreed_on: string;
             /** @description 1-300 characters; the client reads it as written. */
@@ -1694,6 +1714,8 @@ export interface components {
             /** Format: date */
             from: string;
             milestone_name: string;
+            /** @description The studio's reason for the change, as the client read it on the request (gate P-5). */
+            reason?: string | null;
             /**
              * Format: date
              * @description Moves only.
@@ -1705,7 +1727,7 @@ export interface components {
         /** @description A request as studio users see it. */
         DateChangeView: {
             decided_at?: string | null;
-            decided_by?: null | components["schemas"]["PersonRef"];
+            decided_by?: null | components["schemas"]["ActorRef"];
             decision_note?: string | null;
             /**
              * Format: date
@@ -1943,7 +1965,7 @@ export interface components {
             /** @description `client` or `studio`: whose action it was (a recorded decision is the studio's). */
             actor_side: string;
             at: string;
-            by?: null | components["schemas"]["PersonRef"];
+            by?: null | components["schemas"]["ActorRef"];
             facts: components["schemas"]["HistoryFactsClient"];
             /** Format: date */
             happened_on: string;
@@ -2220,8 +2242,8 @@ export interface components {
             agreed_on: string;
             note: string;
             recorded_at: string;
-            /** @description Named with `people.view_artist_names`, otherwise "Studio". */
-            recorded_by: components["schemas"]["PersonRef"];
+            /** @description Named with `people.view_artist_names`, otherwise "Studio" (and no id). */
+            recorded_by: components["schemas"]["ActorRef"];
             via: components["schemas"]["Channel"];
         };
         OneItem: {
@@ -2239,6 +2261,20 @@ export interface components {
         PartsRequest: {
             /** @description Part numbers (1-based), 1 to 50 distinct ones. */
             parts: number[];
+        };
+        /** @description The answer of a people change that has nothing else to say. */
+        PeopleChangeResult: {
+            notices: components["schemas"]["PeopleNotice"][];
+        };
+        /** @description Information a people change answers with, never a refusal (Plan 3B D8, gate C-1). */
+        PeopleNotice: {
+            /**
+             * @description `no_client_confirmer`: nobody at the client can act on what waits on these projects
+             *     any more; the studio records the client's decisions there.
+             */
+            code: string;
+            /** @description Project names. */
+            projects: string[];
         };
         PersonRef: {
             name: string;
@@ -2279,7 +2315,7 @@ export interface components {
         };
         PlanSnapshotStudio: {
             confirmed_at?: string | null;
-            confirmed_by?: null | components["schemas"]["PersonRef"];
+            confirmed_by?: null | components["schemas"]["ActorRef"];
             milestones: components["schemas"]["PlanMilestoneView"][];
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
             sent_at: string;
@@ -2357,6 +2393,12 @@ export interface components {
             invitation_expires_at?: string | null;
             /** Format: uuid */
             invitation_id?: string | null;
+            /**
+             * @description They are the last one at the client who can act on what waits here: the sent plan
+             *     (`plan.confirm`) or a pending date change (`date_change.decide`). Removing them, or
+             *     changing their role, is allowed (Plan 3B D8); the screen warns first (gate C-11).
+             */
+            last_decider: boolean;
             name: string;
             /** @description Only for callers with `people.view_client_contacts`. */
             phone?: string | null;
@@ -2394,6 +2436,12 @@ export interface components {
             archived: boolean;
             client_company_name: string;
             code: string;
+            /**
+             * Format: date
+             * @description The IST day the project was created. A recorded agreement may date from up to a year
+             *     before it (owner answer P-1).
+             */
+            created_on: string;
             /** Format: date */
             delivery_date?: string | null;
             feedback_send_mode: string;
@@ -2432,11 +2480,15 @@ export interface components {
         };
         RecordConfirmationBody: {
             agreed: components["schemas"]["AgreementBody"];
-            /** @description Every client-facing milestone's date as the Lead saw it. */
+            /**
+             * @description Every client-facing milestone as the Lead saw it, in plan order: a different order,
+             *     date or (when given) name is `409 plan_changed`.
+             */
             dates: components["schemas"]["SeenDateBody"][];
             /**
              * Format: int32
-             * @description The Sent version the Lead saw; absent when the plan is a Draft.
+             * @description The Sent version the Lead saw; absent when the plan is a Draft (recording from Draft
+             *     sends the plan too, so it also needs `plan.send`).
              */
             version?: number | null;
         };
@@ -2508,12 +2560,14 @@ export interface components {
         };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
-        /** @description A client-facing date as the Lead saw it when recording. */
+        /** @description A client-facing milestone as the Lead saw it when recording, in plan order. */
         SeenDateBody: {
             /** Format: date */
             due_date: string;
             /** Format: uuid */
             milestone_id: string;
+            /** @description The name the Lead saw. When given, a different live name is `409 plan_changed`. */
+            name?: string | null;
         };
         SendResult: {
             /**
@@ -2981,11 +3035,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PeopleChangeResult"];
+                };
             };
             404: {
                 headers: {
@@ -3355,11 +3411,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PeopleChangeResult"];
+                };
             };
             404: {
                 headers: {
@@ -4572,6 +4630,8 @@ export interface operations {
             path: {
                 /** @description Project id */
                 id: string;
+                /** @description An entry's id: the page continues after it (older entries). */
+                before: string | null;
             };
             cookie?: never;
         };
@@ -4584,6 +4644,12 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HistoryDoc"];
                 };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

@@ -544,7 +544,7 @@ async fn revoked_invitation_cannot_be_accepted(pool: PgPool) {
 
     // Staff (Admin) revoke an invitation to a client project.
     let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(res.status(), StatusCode::OK);
     let revoked: bool = sqlx::query_scalar(
         "select revoked_at is not null from app.invitations where id = $1::uuid",
     )
@@ -816,7 +816,7 @@ async fn studio_roles_without_the_needed_cap_get_404(pool: PgPool) {
     let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&hr_s)).await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
     let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&lena_s)).await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(res.status(), StatusCode::OK);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1348,7 +1348,7 @@ async fn studio_staff_with_client_invite_can_revoke_and_resend_project_invitatio
     let uri = format!("/api/admin/invitations/{inv}");
     assert_eq!(
         delete(h, &uri, Some(&lena_s)).await.status(),
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     let actions: Vec<(String, Option<uuid::Uuid>)> = audit_actions(h)
         .await
@@ -1840,7 +1840,7 @@ async fn reinviting_after_revoke_reuses_the_invited_user(pool: PgPool) {
     let res = post(h, uri, Some(&w.asha_s), body.clone()).await;
     let inv = id_of(&body_json(res).await);
     let res = delete(h, &format!("/api/admin/invitations/{inv}"), Some(&w.asha_s)).await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(res.status(), StatusCode::OK);
     let res = post(h, uri, Some(&w.asha_s), body).await;
     assert_eq!(res.status(), StatusCode::CREATED);
     assert_ne!(id_of(&body_json(res).await), inv);
@@ -2019,7 +2019,7 @@ async fn revoke_and_resend_follow_the_invitation_scope(pool: PgPool) {
         Some(&lena_s),
     )
     .await;
-    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    assert_eq!(r.status(), StatusCode::OK);
     // The Admin may revoke the studio invitation.
     let r = delete(
         h,
@@ -2027,7 +2027,7 @@ async fn revoke_and_resend_follow_the_invitation_scope(pool: PgPool) {
         Some(&w.asha_s),
     )
     .await;
-    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    assert_eq!(r.status(), StatusCode::OK);
     // Malformed id: the same 404.
     let r = delete(h, "/api/admin/invitations/not-a-uuid", Some(&w.asha_s)).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);

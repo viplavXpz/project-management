@@ -206,7 +206,11 @@ The final review judged these safe to merge but not safe to expose:
   assignees, delay flags), and can write nothing except confirming a plan and deciding a date
   change. What remains: a client context can still read the *rows* of internal milestones
   (names, statuses, dates) of its own projects directly in SQL, because the client's progress line
-  needs their names; the API never sends the dates. The write guard (a transaction-local
+  needs their names; the API never sends the dates. Likewise a client context can read, in SQL,
+  the opaque ids of studio users on its own projects' decision rows: `recorded_by` of an on-behalf
+  record, `actor_id` of a studio entry in the project history, and the decider and sender columns
+  of plans and date changes (Plan 3B). The API never sends them to a client, and the studio users
+  themselves (names, contacts) are not readable by clients. The write guard (a transaction-local
   "change window") stops a mistaken query, not an attacker who can already run arbitrary SQL as
   the app role.
 

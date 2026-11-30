@@ -48,7 +48,9 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::history::{AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement},
+    routes::history::{
+        ActorRef, AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement,
+    },
     routes::milestones::PersonRef,
     scope::{instant, load_in_project, parse_id, parse_project_id, require_in},
 };
@@ -213,9 +215,9 @@ pub struct DateChangeView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_by: Option<PersonRef>,
     /// Studio users only: who decided (a client lead), withdrew (the studio), or recorded the
-    /// client's decision (named with `people.view_artist_names`, otherwise "Studio").
+    /// client's decision (named with `people.view_artist_names`, otherwise "Studio" with no id).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub decided_by: Option<PersonRef>,
+    pub decided_by: Option<ActorRef>,
     /// Set when the studio recorded the decision on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
@@ -334,10 +336,9 @@ async fn list(
             let decided_by = match &on_behalf {
                 Some(o) => Some(o.recorded_by.clone()),
                 None => r.decided_by.and_then(|u| {
-                    names.get(&u.as_uuid()).map(|name| PersonRef {
-                        user_id: u.as_uuid(),
-                        name: name.clone(),
-                    })
+                    names
+                        .get(&u.as_uuid())
+                        .map(|name| ActorRef::named(u, name.clone()))
                 }),
             };
             DateChangeView {

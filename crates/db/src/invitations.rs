@@ -604,6 +604,19 @@ pub struct Managed {
     pub role_id: RoleId,
 }
 
+/// Who a pending invitation is for (`None` when the caller cannot see it).
+pub async fn invitee_of(
+    conn: &mut PgConnection,
+    id: InvitationId,
+) -> Result<Option<UserId>, sqlx::Error> {
+    let user: Option<Uuid> =
+        sqlx::query_scalar("select user_id from app.invitations where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(user.map(UserId))
+}
+
 /// The project of a pending invitation (`None` for a studio invitation or an unknown one),
 /// without locking anything: the caller locks the project first, then [`find_pending`].
 pub async fn pending_project(

@@ -506,11 +506,7 @@ async fn record_from_draft_compares_names_and_order(pool: PgPool) {
     .unwrap();
     assert_eq!(
         row,
-        (
-            "confirmed".to_string(),
-            w.lead.as_uuid(),
-            w.lead.as_uuid()
-        )
+        ("confirmed".to_string(), w.lead.as_uuid(), w.lead.as_uuid())
     );
 }
 

@@ -170,8 +170,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleChangeResult"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -586,8 +593,15 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeopleChangeResult"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -2100,6 +2114,18 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "before",
+            "in": "path",
+            "description": "An entry's id: the page continues after it (older entries).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -2112,6 +2138,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -4819,6 +4848,25 @@
   },
   "components": {
     "schemas": {
+      "ActorRef": {
+        "type": "object",
+        "description": "Someone who acted on a client decision, as studio users read them: a client person by id and\nname; a studio person by id and name with `people.view_artist_names`, otherwise only as\n\"Studio\" with no id (gate S-5: an id would tell studio people apart all the same).",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
       "AdminUserView": {
         "type": "object",
         "description": "One user for the Admin. Absent (not null) when it does not apply.",
@@ -4870,6 +4918,13 @@
               "null"
             ]
           },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeopleNotice"
+            },
+            "description": "After a change only: what it left behind (`no_client_confirmer` with the projects)."
+          },
           "pending_invitation_id": {
             "type": [
               "string",
@@ -4883,6 +4938,13 @@
               "string",
               "null"
             ]
+          },
+          "projects_left_without_decider": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client users only: the projects (by name) where they are the last one at the client\nable to act on what waits (a sent plan, a pending date change). Deactivating them,\nwithdrawing their invitation or deleting them leaves those projects to the studio's\nrecording (Plan 3B D8): the screen warns first (gate C-1). Absent when none."
           },
           "role_id": {
             "type": [
@@ -4919,7 +4981,7 @@
           "agreed_on": {
             "type": "string",
             "format": "date",
-            "description": "The day (IST) the client agreed: not after today, not before the project was created."
+            "description": "The day (IST) the client agreed: not after today, not more than a year before the\nproject was created (`agreed_too_long_ago`)."
           },
           "note": {
             "type": "string",
@@ -5850,6 +5912,13 @@
           "milestone_name": {
             "type": "string"
           },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The studio's reason for the change, as the client read it on the request (gate P-5)."
+          },
           "to": {
             "type": [
               "string",
@@ -5902,8 +5971,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PersonRef",
-                "description": "Studio users only: who decided (a client lead), withdrew (the studio), or recorded the\nclient's decision (named with `people.view_artist_names`, otherwise \"Studio\")."
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Studio users only: who decided (a client lead), withdrew (the studio), or recorded the\nclient's decision (named with `people.view_artist_names`, otherwise \"Studio\" with no id)."
               }
             ]
           },
@@ -6709,8 +6778,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PersonRef",
-                "description": "Client people by name; studio people need `people.view_artist_names`, otherwise\n\"Studio\". Absent only when the stored row names nobody."
+                "$ref": "#/components/schemas/ActorRef",
+                "description": "Client people by name; studio people need `people.view_artist_names`, otherwise\n\"Studio\" with no id. Absent only when the stored row names nobody."
               }
             ]
           },
@@ -7628,8 +7697,8 @@
             "type": "string"
           },
           "recorded_by": {
-            "$ref": "#/components/schemas/PersonRef",
-            "description": "Named with `people.view_artist_names`, otherwise \"Studio\"."
+            "$ref": "#/components/schemas/ActorRef",
+            "description": "Named with `people.view_artist_names`, otherwise \"Studio\" (and no id)."
           },
           "via": {
             "$ref": "#/components/schemas/Channel"
@@ -7671,6 +7740,42 @@
               "minimum": 0
             },
             "description": "Part numbers (1-based), 1 to 50 distinct ones."
+          }
+        }
+      },
+      "PeopleChangeResult": {
+        "type": "object",
+        "description": "The answer of a people change that has nothing else to say.",
+        "required": [
+          "notices"
+        ],
+        "properties": {
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeopleNotice"
+            }
+          }
+        }
+      },
+      "PeopleNotice": {
+        "type": "object",
+        "description": "Information a people change answers with, never a refusal (Plan 3B D8, gate C-1).",
+        "required": [
+          "code",
+          "projects"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`no_client_confirmer`: nobody at the client can act on what waits on these projects\nany more; the studio records the client's decisions there."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Project names."
           }
         }
       },
@@ -7839,7 +7944,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PersonRef",
+                "$ref": "#/components/schemas/ActorRef",
                 "description": "Who confirmed: the client person, or for a recorded confirmation the studio recorder\n(named with `people.view_artist_names`, otherwise \"Studio\")."
               }
             ]
@@ -8091,6 +8196,7 @@
           "role_name",
           "status",
           "can_confirm",
+          "last_decider",
           "invitation_delivery_failed"
         ],
         "properties": {
@@ -8121,6 +8227,10 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "last_decider": {
+            "type": "boolean",
+            "description": "They are the last one at the client who can act on what waits here: the sent plan\n(`plan.confirm`) or a pending date change (`date_change.decide`). Removing them, or\nchanging their role, is allowed (Plan 3B D8); the screen warns first (gate C-11)."
           },
           "name": {
             "type": "string"
@@ -8241,7 +8351,8 @@
           "archived",
           "stage",
           "health",
-          "turn"
+          "turn",
+          "created_on"
         ],
         "properties": {
           "archived": {
@@ -8252,6 +8363,11 @@
           },
           "code": {
             "type": "string"
+          },
+          "created_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the project was created. A recorded agreement may date from up to a year\nbefore it (owner answer P-1)."
           },
           "delivery_date": {
             "type": [
@@ -8385,7 +8501,7 @@
             "items": {
               "$ref": "#/components/schemas/SeenDateBody"
             },
-            "description": "Every client-facing milestone's date as the Lead saw it."
+            "description": "Every client-facing milestone as the Lead saw it, in plan order: a different order,\ndate or (when given) name is `409 plan_changed`."
           },
           "version": {
             "type": [
@@ -8393,7 +8509,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "The Sent version the Lead saw; absent when the plan is a Draft."
+            "description": "The Sent version the Lead saw; absent when the plan is a Draft (recording from Draft\nsends the plan too, so it also needs `plan.send`)."
           }
         }
       },
@@ -8646,7 +8762,7 @@
       },
       "SeenDateBody": {
         "type": "object",
-        "description": "A client-facing date as the Lead saw it when recording.",
+        "description": "A client-facing milestone as the Lead saw it when recording, in plan order.",
         "required": [
           "milestone_id",
           "due_date"
@@ -8659,6 +8775,13 @@
           "milestone_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the Lead saw. When given, a different live name is `409 plan_changed`."
           }
         }
       },

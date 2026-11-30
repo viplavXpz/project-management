@@ -1964,19 +1964,39 @@ async fn decided_request_never_changes_its_decision(pool: PgPool) {
 async fn withdrawing_a_request_is_the_studios(pool: PgPool) {
     let w = world(pool).await;
     assert_raises(
-        run(&w, w.riya, true, WITHDRAW_SQL, &[w.request, w.riya.as_uuid()]).await,
+        run(
+            &w,
+            w.riya,
+            true,
+            WITHDRAW_SQL,
+            &[w.request, w.riya.as_uuid()],
+        )
+        .await,
         "client_decision_forged",
         "the client withdraws the studio's request",
     );
     assert_raises(
-        run(&w, w.lead, false, WITHDRAW_SQL, &[w.request, w.admin.as_uuid()]).await,
+        run(
+            &w,
+            w.lead,
+            false,
+            WITHDRAW_SQL,
+            &[w.request, w.admin.as_uuid()],
+        )
+        .await,
         "decision_fixed",
         "the Lead withdraws in someone else's name",
     );
     assert_eq!(
-        run(&w, w.lead, false, WITHDRAW_SQL, &[w.request, w.lead.as_uuid()])
-            .await
-            .unwrap(),
+        run(
+            &w,
+            w.lead,
+            false,
+            WITHDRAW_SQL,
+            &[w.request, w.lead.as_uuid()]
+        )
+        .await
+        .unwrap(),
         1
     );
 }
@@ -1996,7 +2016,11 @@ async fn inserts_never_carry_a_decision(pool: PgPool) {
         )
     };
     for (status, confirmer, what) in [
-        ("superseded", true, "a superseded snapshot naming the client"),
+        (
+            "superseded",
+            true,
+            "a superseded snapshot naming the client",
+        ),
         ("confirmed", true, "a confirmed snapshot"),
         ("sent", true, "a sent snapshot with a confirmer"),
         ("withdrawn", false, "a withdrawn snapshot"),
@@ -2129,8 +2153,16 @@ async fn records_need_an_open_subject_of_the_project(pool: PgPool) {
         ("plan_confirmation", Uuid::now_v7(), "no such snapshot"),
         ("date_change_decision", Uuid::now_v7(), "no such request"),
         ("plan_confirmation", w.request, "a request as a plan"),
-        ("date_change_decision", w.snapshot, "a snapshot as a request"),
-        ("plan_confirmation", p2_snapshot, "another project's snapshot"),
+        (
+            "date_change_decision",
+            w.snapshot,
+            "a snapshot as a request",
+        ),
+        (
+            "plan_confirmation",
+            p2_snapshot,
+            "another project's snapshot",
+        ),
     ] {
         assert_policy_refused(insert_record(&w, w.lead, kind, w.p1, subject).await, what);
     }
@@ -2163,9 +2195,15 @@ async fn records_need_an_open_subject_of_the_project(pool: PgPool) {
         "an approved request",
     );
     let withdrawn = pending_on_delivery(&w).await;
-    run(&w, w.lead, false, WITHDRAW_SQL, &[withdrawn, w.lead.as_uuid()])
-        .await
-        .unwrap();
+    run(
+        &w,
+        w.lead,
+        false,
+        WITHDRAW_SQL,
+        &[withdrawn, w.lead.as_uuid()],
+    )
+    .await
+    .unwrap();
     assert_policy_refused(
         insert_record(&w, w.lead, "date_change_decision", w.p1, withdrawn).await,
         "a withdrawn request",

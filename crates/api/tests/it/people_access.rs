@@ -419,7 +419,7 @@ async fn an_admin_can_delete_a_never_accepted_invitee(pool: PgPool) {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     let (status, _) = call(h, Method::DELETE, &user_uri, &w.asha_s, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(
         scalar_i64(
             h,
