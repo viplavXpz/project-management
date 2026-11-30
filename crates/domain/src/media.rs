@@ -613,6 +613,7 @@ key_enum!(
         ProcessFinal = "process_final",
         ProcessBrief = "process_brief",
         RenderModelPoster = "render_model_poster",
+        CommentSnapshot = "comment_snapshot",
         ExpireUploads = "expire_uploads",
         GcObjects = "gc_objects",
     }
@@ -634,7 +635,7 @@ impl JobKind {
     pub fn max_attempts(self) -> u32 {
         match self {
             JobKind::ProcessVideo | JobKind::ProcessModel | JobKind::RenderModelPoster => 3,
-            JobKind::ProcessImage => 4,
+            JobKind::ProcessImage | JobKind::CommentSnapshot => 4,
             JobKind::ProcessFinal | JobKind::ProcessBrief => 5,
             JobKind::ExpireUploads | JobKind::GcObjects => 10,
         }
@@ -728,6 +729,9 @@ pub fn tool_timeout(
             _ => Duration::from_secs(10 * MINUTE),
         },
         JobKind::ProcessModel | JobKind::RenderModelPoster => Duration::from_secs(20 * MINUTE),
+        // Plan 4 D30: one frame, one image or one 3D view (the render service's own limit is
+        // 60 s per request).
+        JobKind::CommentSnapshot => Duration::from_secs(2 * MINUTE),
         JobKind::ProcessFinal | JobKind::ProcessBrief => hash_timeout(size),
         JobKind::ExpireUploads | JobKind::GcObjects => Duration::from_secs(10 * MINUTE),
     }
@@ -1627,6 +1631,22 @@ mod tests {
         ] {
             assert_eq!(failure_class(code), FailureClass::Transient, "{code}");
         }
+    }
+
+    #[test]
+    fn job_kind_comment_snapshot_policy() {
+        // Plan 4 D30: one snapshot job per sent comment, on the general pool, four attempts,
+        // with the usual failure classes.
+        let k = JobKind::CommentSnapshot;
+        assert_eq!(k.key(), "comment_snapshot");
+        assert_eq!(JobKind::from_key("comment_snapshot"), Some(k));
+        assert_eq!(k.pool(), Pool::General);
+        assert_eq!(k.max_attempts(), 4);
+        assert_eq!(failure_class("storage_unavailable"), FailureClass::Transient);
+        assert_eq!(
+            tool_timeout(k, SourceFormat::Mp4, 1_000_000_000, Some(60_000), 2),
+            Duration::from_secs(2 * 60)
+        );
     }
 
     #[test]

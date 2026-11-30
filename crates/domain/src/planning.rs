@@ -28,6 +28,7 @@ macro_rules! text_enum {
         }
     };
 }
+pub(crate) use text_enum;
 
 text_enum!(
     /// What a milestone is for. Review and Delivery are what the client sees dates for.
