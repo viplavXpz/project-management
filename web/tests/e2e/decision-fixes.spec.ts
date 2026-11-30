@@ -80,7 +80,7 @@ async function leadApi(playwright: Playwright): Promise<APIRequestContext> {
 
 const planRegion = (page: Page) => page.getByRole('region', { name: 'Plan' });
 const changesRegion = (page: Page) => page.getByRole('region', { name: 'Date changes' });
-const recordDialog = (page: Page) => page.locator('dialog.record');
+const recordDialog = (page: Page) => page.locator('[role="dialog"].record');
 const RECORD_BUTTON = "Record the client's confirmation";
 
 test('record_dialog_says_it_is_permanent_and_stays_open_until_the_answer', async ({ page }) => {
