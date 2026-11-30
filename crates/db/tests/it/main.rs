@@ -18,6 +18,7 @@ mod plans;
 mod read_only;
 mod recorded_decisions;
 mod rls;
+mod schedule_read;
 mod uploads;
 mod versions;
 mod worker_gate;

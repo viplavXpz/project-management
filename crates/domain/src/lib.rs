@@ -7,6 +7,7 @@ pub mod media;
 pub mod on_behalf;
 pub mod planning;
 pub mod principal;
+pub mod schedule;
 pub mod text;
 
 pub use ids::{

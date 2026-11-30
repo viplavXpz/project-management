@@ -33,6 +33,7 @@ pub mod project_people;
 pub mod projects;
 pub mod renditions;
 pub mod roles;
+pub mod schedule;
 pub mod sessions;
 pub mod slots;
 pub mod tasks;
