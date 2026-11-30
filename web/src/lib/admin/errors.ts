@@ -168,7 +168,7 @@ const MESSAGES: Record<string, string> = {
 	agreement_note_too_long: 'Keep the note to 300 characters.',
 	agreement_bad_characters: 'The note can only contain text and line breaks. Remove tabs or other special characters.',
 	agreed_in_future: "The date they agreed can't be later than today.",
-	agreed_before_project: "The date they agreed can't be before the project was created.",
+	agreed_before_project: "The date they agreed can't be more than a year before the project was created.",
 	not_released: "This final isn't released to the client, so there is nothing to withdraw.",
 	withdraw_reason_required: 'Tell the client why these files are being taken back.',
 	withdraw_reason_too_long: 'Keep the reason to 300 characters.'
@@ -178,6 +178,12 @@ const MESSAGES: Record<string, string> = {
 export const NOTICE_TEXT: Record<string, string> = {
 	no_client_confirmer:
 		'Nobody at the client can confirm in the portal. Record their confirmation here when they agree.'
+};
+
+/** The same notices for someone who cannot record the client's decision: "here" would send them nowhere. */
+export const NOTICE_TEXT_PLAIN: Record<string, string> = {
+	no_client_confirmer:
+		'Nobody at the client can confirm in the portal. A studio lead can record their confirmation when they agree.'
 };
 
 /** The sentence for an error code (or the general one), for checks made before anything is sent. */
@@ -267,7 +273,8 @@ export const FILE_FLAG_TEXT: Record<string, string> = {
 	approximate_colour: 'The source’s colour information was incomplete, so the preview’s colours are approximate.',
 	thumbnail_failed: 'No thumbnail could be made for this file. The file itself is fine.',
 	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.',
-	assumed_acescg: 'No colour space in the file; read as ACEScg'
+	assumed_acescg:
+		'This file has no colour space, so it is read as ACEScg. If the colours look wrong, export it again with its colour space set and upload the new file.'
 };
 
 /** The sentences for a file's flags (an unknown flag gets a general sentence, never its code). */

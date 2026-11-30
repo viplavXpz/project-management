@@ -4,6 +4,7 @@
  * recorder (named by the API, "Studio" without `people.view_artist_names`). Never "override" or
  * "proxy".
  */
+import { istToday } from '$lib/format';
 import type {
 	Channel,
 	DateChangeFacts,
@@ -43,11 +44,15 @@ export function viaPhrase(via: Channel): string {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** A calendar day (`YYYY-MM-DD`) as "2 Dec", with no time zone involved. */
-export function dayText(day: string): string {
-	const [, m, d] = day.split('-').map(Number);
-	if (!m || !d || m < 1 || m > 12) return day;
-	return `${d} ${MONTHS[m - 1]}`;
+/**
+ * A calendar day (`YYYY-MM-DD`) as "2 Dec", with no time zone involved. The year is added when
+ * it is not the current one (in IST, or `today`'s), so an old entry is never taken for this year's.
+ */
+export function dayText(day: string, today: string = istToday()): string {
+	const [y, m, d] = day.split('-').map(Number);
+	if (!y || !m || !d || m < 1 || m > 12) return day;
+	const text = `${d} ${MONTHS[m - 1]}`;
+	return y === Number(today.slice(0, 4)) ? text : `${text} ${y}`;
 }
 
 /** A note or reason as quoted detail text. */
@@ -61,10 +66,10 @@ function finalName(f: FinalsFacts): string {
 }
 
 /** What a decided date change asked for, with the verb ("agreed" or "declined"). */
-function changeText(f: DateChangeFacts, verb: string): string {
+function changeText(f: DateChangeFacts, verb: string, today: string): string {
 	switch (f.change_kind) {
 		case 'move':
-			return `New date for ${f.milestone_name} ${verb}: ${dayText(f.from)} → ${f.to ? dayText(f.to) : ''}`.trimEnd();
+			return `New date for ${f.milestone_name} ${verb}: ${dayText(f.from, today)} → ${f.to ? dayText(f.to, today) : ''}`.trimEnd();
 		case 'remove':
 			return `Removing ${f.milestone_name} from the plan ${verb}`;
 		default:
@@ -78,61 +83,86 @@ export interface HistoryLine {
 }
 
 /** One history entry as a sentence for its audience, with the note or reason as detail. */
-export function historyLine(entry: HistoryEntryClient, audience: 'client'): HistoryLine;
-export function historyLine(entry: HistoryEntryStudio, audience: 'studio'): HistoryLine;
+export function historyLine(entry: HistoryEntryClient, audience: 'client', today?: string): HistoryLine;
+export function historyLine(entry: HistoryEntryStudio, audience: 'studio', today?: string): HistoryLine;
 export function historyLine(
 	entry: HistoryEntryClient | HistoryEntryStudio,
-	audience: 'client' | 'studio'
+	audience: 'client' | 'studio',
+	today?: string
 ): HistoryLine;
 export function historyLine(
 	entry: HistoryEntryClient | HistoryEntryStudio,
-	audience: 'client' | 'studio'
+	audience: 'client' | 'studio',
+	today: string = istToday()
 ): HistoryLine {
 	return audience === 'client'
-		? clientLine(entry as HistoryEntryClient)
-		: studioLine(entry as HistoryEntryStudio);
+		? clientLine(entry as HistoryEntryClient, today)
+		: studioLine(entry as HistoryEntryStudio, today);
 }
 
 function line(text: string, detail?: string): HistoryLine {
 	return detail ? { text, detail } : { text };
 }
 
-function clientLine(e: HistoryEntryClient): HistoryLine {
-	const day = dayText(e.happened_on);
+/**
+ * "recorded 5 Dec" when a decision was written down on another day than the one agreed (P-4):
+ * a backdated record is never mistaken for one made that day. The agreed day itself is the
+ * entry's day, so it is not repeated.
+ */
+export function recordedText(at: string, agreedOn: string, today: string = istToday()): string {
+	const recorded = istToday(new Date(at));
+	return recorded === agreedOn ? '' : ` · recorded ${dayText(recorded, today)}`;
+}
+
+/** The reason of a date change (shown to both audiences, P-5) then the note of a recorded decision. */
+function reasonAndNote(reason: string | null | undefined, note: string | null | undefined): string | undefined {
+	const r = quoted(reason);
+	const n = quoted(note);
+	if (r && n) return `Reason: ${r}
+Note: ${n}`;
+	if (r) return `Reason: ${r}`;
+	return n;
+}
+
+function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 	const ob = e.on_behalf ?? null;
-	// Who decided, as the client reads it.
+	// Who decided, as the client reads it. The day is the entry's own (the column beside it).
 	const who = ob
-		? `by the studio on your behalf · agreed ${viaPhrase(ob.via)}, ${dayText(ob.agreed_on)}`
+		? `by the studio on your behalf · agreed ${viaPhrase(ob.via)}${recordedText(e.at, ob.agreed_on, today)}`
 		: e.by.side === 'client'
-			? `by ${e.by.name} · ${day}`
-			: `by the studio · ${day}`;
+			? `by ${e.by.name}`
+			: 'by the studio';
 	const note = quoted(ob?.note);
 	switch (e.kind) {
-		case 'plan_confirmed':
-			return line(`Plan confirmed ${who}`, note);
+		case 'plan_confirmed': {
+			const v = (e.facts as PlanConfirmedFacts).version;
+			return line(`Plan${v ? ` v${v}` : ''} confirmed ${who}`, note);
+		}
 		case 'date_change_approved':
 		case 'date_change_declined': {
 			const verb = e.kind === 'date_change_approved' ? 'agreed' : 'declined';
-			return line(`${changeText(e.facts as DateChangeFacts, verb)} · ${who}`, note);
+			const f = e.facts as DateChangeFacts;
+			return line(`${changeText(f, verb, today)} · ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`Final files released · ${finalName(e.facts as FinalsFacts)} · ${day}`);
+			return line(`Final files released · ${finalName(e.facts as FinalsFacts)}`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
-			return line(`${finalName(f)} taken back by the studio · ${day}`, quoted(f.reason));
+			return line(`${finalName(f)} taken back by the studio`, quoted(f.reason));
 		}
 		default:
-			return line(day);
+			return line('');
 	}
 }
 
-function studioLine(e: HistoryEntryStudio): HistoryLine {
-	const day = dayText(e.happened_on);
+function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 	const ob = e.on_behalf ?? null;
 	const name = (ob?.recorded_by ?? e.by)?.name ?? 'Studio';
+	// A client person is told apart from studio people by their side, not by a name alone.
+	const actor = !ob && e.actor_side === 'client' ? `${name} (client)` : name;
 	const who = ob
-		? `for the client by ${name} · agreed ${viaPhrase(ob.via)}, ${dayText(ob.agreed_on)}`
-		: `by ${name} · ${day}`;
+		? `for the client by ${name} · agreed ${viaPhrase(ob.via)}${recordedText(e.at, ob.agreed_on, today)}`
+		: `by ${actor}`;
 	const note = quoted(ob?.note);
 	switch (e.kind) {
 		case 'plan_confirmed': {
@@ -142,15 +172,16 @@ function studioLine(e: HistoryEntryStudio): HistoryLine {
 		case 'date_change_approved':
 		case 'date_change_declined': {
 			const verb = e.kind === 'date_change_approved' ? 'agreed' : 'declined';
-			return line(`${changeText(e.facts as DateChangeFacts, verb)} · ${who}`, note);
+			const f = e.facts as DateChangeFacts;
+			return line(`${changeText(f, verb, today)} · ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`${finalName(e.facts as FinalsFacts)} released by ${name} · ${day}`);
+			return line(`${finalName(e.facts as FinalsFacts)} released by ${name}`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
-			return line(`${finalName(f)} withdrawn by ${name} · ${day}`, quoted(f.reason));
+			return line(`${finalName(f)} withdrawn by ${name}`, quoted(f.reason));
 		}
 		default:
-			return line(day);
+			return line('');
 	}
 }

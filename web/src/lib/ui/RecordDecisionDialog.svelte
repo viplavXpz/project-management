@@ -3,12 +3,13 @@
 	 * Record a client decision made outside the portal: how and when they agreed, and a note the
 	 * client reads in their history. A native modal `<dialog>` (focus stays inside it), focus
 	 * returns to the control that opened it. Nothing is sent until the fields pass the server's
-	 * rules; the caller sends the agreement.
+	 * rules. The dialog stays open while the request is on its way and when the server refuses
+	 * it, so what was typed is never lost (P-10); it closes when the record is saved.
 	 */
 	import { tick } from 'svelte';
 	import { codeText } from '$lib/admin/errors';
 	import { CHANNELS, CHANNEL_LABEL } from '$lib/project/history';
-	import type { AgreementBody } from '$lib/project/types';
+	import { NETWORK_ERROR } from './mutate.svelte';
 	import {
 		MAX_NOTE,
 		NOTE_COUNTER_FROM,
@@ -26,7 +27,8 @@
 	}: {
 		/** The open request, or null when the dialog is closed. */
 		request: RecordRequest | null;
-		onfinish: (agreement: AgreementBody | null) => void;
+		/** The dialog is done: saved, cancelled, or refused as out of date. */
+		onfinish: () => void;
 	} = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
@@ -39,6 +41,10 @@
 	let today = $state(todayLocal());
 	let problems = $state<AgreementProblems>({});
 	let tried = $state(false);
+	/** The request is on its way: the dialog stays open and cannot be dismissed. */
+	let sending = $state(false);
+	/** The server's refusal, shown where the person is looking. */
+	let serverMessage = $state('');
 
 	const length = $derived(noteLength(note));
 
@@ -53,6 +59,8 @@
 			note = '';
 			problems = {};
 			tried = false;
+			sending = false;
+			serverMessage = '';
 			dialog.showModal();
 			tick().then(() => firstRadio?.focus());
 		} else if (!current && dialog.open) {
@@ -63,20 +71,22 @@
 	// Once the person has tried to confirm, the messages follow their edits.
 	$effect(() => {
 		const values = { via, agreed_on: agreedOn, note };
-		if (tried) problems = agreementProblems(values, today);
+		if (tried) problems = agreementProblems(values, today, request?.min);
 	});
 
-	function finish(agreement: AgreementBody | null) {
+	function finish() {
 		dialog?.close();
-		onfinish(agreement);
+		onfinish();
 		returnFocus?.focus();
 	}
 
-	function confirm(event: SubmitEvent) {
+	async function confirm(event: SubmitEvent) {
 		event.preventDefault();
+		if (sending || !request) return;
 		tried = true;
+		serverMessage = '';
 		const values = { via, agreed_on: agreedOn, note };
-		problems = agreementProblems(values, today);
+		problems = agreementProblems(values, today, request.min);
 		if (problems.via || problems.agreed_on || problems.note) {
 			tick().then(() => {
 				const first = problems.via ? firstRadio : problems.agreed_on ? dateInput : noteInput;
@@ -84,9 +94,29 @@
 			});
 			return;
 		}
-		finish(agreementBody(values));
+		sending = true;
+		try {
+			const outcome = await request.submit(agreementBody(values));
+			if (outcome.done || !outcome.keepOpen) {
+				sending = false;
+				finish();
+				return;
+			}
+			serverMessage = outcome.message;
+		} catch {
+			serverMessage = NETWORK_ERROR;
+		}
+		sending = false;
+		await tick();
+		messageEl?.focus();
 	}
 
+	/** Escape and Cancel do nothing while the record is being sent (it would be lost from view). */
+	function cancel() {
+		if (!sending) finish();
+	}
+
+	let messageEl: HTMLParagraphElement | undefined = $state();
 	let dateInput: HTMLInputElement | undefined = $state();
 	let noteInput: HTMLTextAreaElement | undefined = $state();
 </script>
@@ -95,10 +125,10 @@
 	bind:this={dialog}
 	class="record"
 	aria-labelledby="record-title"
-	aria-describedby="record-summary"
+	aria-describedby="record-summary record-permanent"
 	oncancel={(e) => {
 		e.preventDefault();
-		finish(null);
+		cancel();
 	}}
 >
 	{#if request}
@@ -112,6 +142,10 @@
 					{/each}
 				</ul>
 			{/if}
+
+			<p id="record-permanent" class="permanent" data-testid="record-permanent">
+				This can't be undone. To correct it, record a new decision. Both stay in the history.
+			</p>
 
 			<fieldset aria-describedby={problems.via ? 'record-via-error' : undefined}>
 				<legend>How did they agree?</legend>
@@ -137,6 +171,7 @@
 				id="record-agreed-on"
 				type="date"
 				max={today}
+				min={request.min}
 				bind:value={agreedOn}
 				bind:this={dateInput}
 				aria-invalid={problems.agreed_on ? 'true' : undefined}
@@ -167,9 +202,19 @@
 				<p id="record-note-error" class="error">{codeText(problems.note)}</p>
 			{/if}
 
+			{#if serverMessage}
+				<p class="error server" role="alert" tabindex="-1" bind:this={messageEl} data-testid="record-error">
+					{serverMessage}
+				</p>
+			{/if}
+
 			<div class="buttons">
-				<button type="button" class="btn secondary" onclick={() => finish(null)}>Cancel</button>
-				<button type="submit" class="btn">{request.confirmLabel}</button>
+				<button type="button" class="btn secondary" aria-disabled={sending ? 'true' : undefined} onclick={cancel}>
+					Cancel
+				</button>
+				<button type="submit" class="btn" aria-disabled={sending ? 'true' : undefined}>
+					{sending ? 'Recording…' : request.confirmLabel}
+				</button>
 			</div>
 		</form>
 	{/if}
@@ -230,6 +275,14 @@
 	.error {
 		color: var(--danger);
 		margin-top: var(--space-1);
+	}
+	.permanent {
+		margin-top: var(--space-3);
+		font-weight: 600;
+		color: var(--text-strong);
+	}
+	.server {
+		font-weight: 600;
 	}
 	.over {
 		color: var(--danger);

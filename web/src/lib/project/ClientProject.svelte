@@ -3,14 +3,22 @@
 	import { sendJson } from '$lib/api/client';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
-	import { KIND_LABEL, STATUS_LABEL, formatDay, formatInstant } from '$lib/format';
+	import { STATUS_LABEL, formatDay, formatInstant, istToday } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import History from './History.svelte';
 	import { dayText, viaPhrase } from './history';
 	import ProjectPeople from './ProjectPeople.svelte';
-	import type { ClientMilestone, ClientPlan, ClientProject, DateChange, HistoryEntryClient, PeopleClient } from './types';
+	import type {
+		ClientMilestone,
+		ClientPlan,
+		ClientProject,
+		DateChange,
+		HistoryEntryClient,
+		HistoryTrace,
+		PeopleClient
+	} from './types';
 
 	let {
 		id,
@@ -124,7 +132,26 @@
 				};
 	}
 
+	/** What the studio withdrew leaves a line in the history (P-11), when the API lists it. */
+	const traces = $derived.by((): HistoryTrace[] =>
+		dateChanges
+			.filter((c) => c.status === 'withdrawn' && c.decided_at)
+			.map((c) => ({
+				id: `withdrawn-${c.id}`,
+				day: istToday(new Date(c.decided_at!)),
+				text:
+					c.kind === 'move'
+						? `The studio withdrew its request to move ${c.milestone_name} from ${dayText(c.from_date)} to ${c.to_date ? dayText(c.to_date) : ''}`.trimEnd()
+						: `The studio withdrew its request to ${c.kind === 'remove' ? 'remove' : 'make studio-only'} ${c.milestone_name}`
+			}))
+	);
+
+	/** Wording for refusals the default sentences phrase for the studio (P-9). */
 	const DECIDE_MESSAGES: Record<string, string> = {
+		already_confirmed: 'This plan has already been confirmed. Reload the page to see it.',
+		request_stale: 'The date this request asked about has changed since. The studio can send you a new request.',
+		already_decided: 'This request has already been decided. Reload the page to see how.',
+		date_locked: 'This date is agreed. Changing it needs your approval: the studio sends you a request.',
 		plan_sent: 'Please confirm the plan first; then you can decide this request.',
 		dates_out_of_order:
 			'The plan changed since this was asked: the new date would now be out of order with the other dates. Decline it, or ask the studio.'
@@ -293,7 +320,7 @@
 
 <section aria-labelledby="history-title">
 	<h2 id="history-title">History</h2>
-	<History entries={history} audience="client" />
+	<History entries={history} audience="client" {traces} />
 </section>
 
 <style>

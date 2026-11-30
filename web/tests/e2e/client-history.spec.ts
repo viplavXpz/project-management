@@ -101,7 +101,10 @@ test('client_sees_a_recorded_confirmation_in_history_on_a_phone', async ({ page,
 	await open(page, projectPage());
 	const today = day(todayIst());
 	const entry = history(page).getByRole('listitem').first();
-	await expect(entry).toContainText(`Plan confirmed by the studio on your behalf · agreed on a call, ${today}`);
+	await expect(entry).toContainText('Plan v1 confirmed by the studio on your behalf · agreed on a call');
+	// The day is the entry's own column, never said twice on the line.
+	await expect(entry.locator('time')).toHaveText(today);
+	await expect(entry.locator('.line')).not.toContainText(today);
 	await expect(entry).toContainText('“Riya agreed the dates on the Monday call.”');
 	await expect(entry).toContainText('On your behalf');
 	// The plan line says how it was confirmed, with the note.
@@ -131,11 +134,12 @@ test('client_sees_own_and_recorded_decisions_in_order', async ({ page, browser }
 	await expect(entries).toHaveCount(2);
 	// Newest first: the recorded approval, then Riya's own confirmation.
 	await expect(entries.nth(0)).toContainText(
-		`New date for Final delivery agreed: 20 Mar → 27 Mar · by the studio on your behalf · agreed by email, ${today}`
+		'New date for Final delivery agreed: 20 Mar 2030 → 27 Mar 2030 · by the studio on your behalf · agreed by email'
 	);
 	await expect(entries.nth(0)).toContainText('“Riya approved the new date by email.”');
 	await expect(entries.nth(0)).toContainText('On your behalf');
-	await expect(entries.nth(1)).toContainText(`Plan confirmed by Riya · ${today}`);
+	await expect(entries.nth(1)).toContainText('Plan v1 confirmed by Riya');
+	await expect(entries.nth(1).locator('time')).toHaveText(today);
 	await expect(entries.nth(1)).not.toContainText('On your behalf');
 	// The old "Date changes" list is gone; the decision is no longer waiting.
 	await expect(page.getByRole('region', { name: 'Date changes' })).toHaveCount(0);

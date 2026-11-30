@@ -5,7 +5,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
-	import type { PeopleClient, PeopleStudio } from './types';
+	import type { PeopleClient, PeopleStudio, ProjectPersonStudio } from './types';
 
 	/**
 	 * Who from the client side is on this project, and inviting more people. The studio sees
@@ -15,17 +15,24 @@
 		projectId,
 		people,
 		studio,
-		decisionWaits = false
+		decisionWaits = false,
+		canRecord = false
 	}: {
 		projectId: string;
 		people: PeopleStudio | PeopleClient;
 		studio: boolean;
 		/** A plan or a date-change request waits for the client's decision (studio view). */
 		decisionWaits?: boolean;
+		/** This person may record the client's decisions: "here" is then a place they can act (P-9). */
+		canRecord?: boolean;
 	} = $props();
 
 	/** Said when nobody at the client can confirm (Plan 3B D8: information, never a refusal). */
-	const NO_CONFIRMER = 'Nobody at the client can confirm in the portal. You can still record their decisions here.';
+	const NO_CONFIRMER = $derived(
+		canRecord
+			? 'Nobody at the client can confirm in the portal. You can still record their decisions here.'
+			: 'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
+	);
 
 	let ready = $state(false);
 	onMount(() => (ready = true));
@@ -103,19 +110,23 @@
 	const cancels = (person: PeopleStudio['people'][number]) =>
 		person.status === 'invited' || person.status === 'expired';
 
-	/** People who can confirm the plan in the portal now (an active member or a live invitation). */
+	/**
+	 * Taking this person off (or giving them a role that cannot confirm) leaves nobody at the
+	 * client who can act on what waits, so the dialog says so. The API says who that is: its
+	 * per-person `last_decider` flag counts everyone who can confirm the plan or decide a date
+	 * change. It is allowed (owner answer 6); the studio then records the client's decisions.
+	 */
+	const lastConfirmer = (person: ProjectPersonStudio) =>
+		decisionWaits && (person.last_decider ?? onlyConfirmer(person));
+
+	/** Until the API sends the flag: the only person who can confirm the plan. */
 	const confirmers = $derived(
 		studio
 			? (people as PeopleStudio).people.filter((p) => p.can_confirm && (p.status === 'active' || p.status === 'invited'))
 			: []
 	);
-	/**
-	 * Taking this person off (or giving them a role that cannot confirm) leaves nobody at the
-	 * client who can confirm, while a decision waits: the dialog says so. It is allowed (owner
-	 * answer 6); the studio then records the client's decisions.
-	 */
-	const lastConfirmer = (person: PeopleStudio['people'][number]) =>
-		decisionWaits && confirmers.length === 1 && confirmers[0].user_id === person.user_id;
+	const onlyConfirmer = (person: ProjectPersonStudio) =>
+		confirmers.length === 1 && confirmers[0].user_id === person.user_id;
 
 	async function remove(person: PeopleStudio['people'][number]) {
 		if (mutator.busy) return;
