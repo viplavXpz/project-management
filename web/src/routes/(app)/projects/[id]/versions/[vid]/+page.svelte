@@ -31,11 +31,13 @@
 
 	const studio = $derived(data.side === 'studio');
 	const items = $derived<(ItemStudio | ItemClient)[]>(data.version.items);
-	// Clients: "Storyboard · Version 1", since every milestone counts its own versions (P-13).
+	// Clients: "Storyboard · Version 1", since every milestone counts its own versions (P-13). The
+	// version names its milestone itself (D9), so an early-shared version of a never-sent plan has
+	// its name too.
 	const title = $derived(
 		data.side === 'studio'
 			? studioFullTitle(data.version as VersionStudio)
-			: clientFullTitle(data.version as VersionClient, data.milestone?.name)
+			: clientFullTitle(data.version as VersionClient, data.milestone?.name ?? (data.version as VersionClient).milestone_name)
 	);
 	const shortTitle = $derived(
 		data.side === 'studio' ? studioTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)

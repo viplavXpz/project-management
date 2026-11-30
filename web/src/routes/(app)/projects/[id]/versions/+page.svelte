@@ -46,24 +46,27 @@
 	// Clients: review versions only. Released finals are on Final delivery ("Final 1"), never
 	// listed here as a "Version" (QA3-1; the API leaves them out too).
 	const clientVersions = $derived(data.side === 'client' ? clientReviewVersions(data.versions as VersionClient[]) : []);
-	const clientGroups = $derived(
-		data.side === 'client'
-			? groupByMilestone(data.milestones, clientVersions, (a, b) => b.client_number - a.client_number).filter(
-					(g) => g.versions.length > 0
-				)
-			: []
-	);
-	// Shared versions whose milestone the client cannot see (a plan never sent shows the client
-	// no milestones): still listed, under one heading of their own.
-	const clientUngrouped = $derived(
-		data.side === 'client'
-			? clientVersions
-					.filter((v) => !data.milestones.some((m) => m.id === v.milestone_id))
-					.sort((a, b) => b.client_number - a.client_number)
-			: []
-	);
+	// Grouped under each version's own milestone name (D9), which the API gives even when the plan
+	// was never sent (the client then sees no milestones list): in plan order where the client
+	// sees the plan, otherwise by name. Every shared version has a milestone, so no "Other" group.
+	const clientGroups = $derived.by(() => {
+		if (data.side !== 'client') return [];
+		const position = new Map(data.milestones.map((m) => [m.id, m.position]));
+		const groups = new Map<string, { id: string; name: string; kind: MilestoneKind; versions: VersionClient[] }>();
+		for (const v of clientVersions) {
+			const g = groups.get(v.milestone_id);
+			if (g) g.versions.push(v);
+			else groups.set(v.milestone_id, { id: v.milestone_id, name: v.milestone_name, kind: v.milestone_kind as MilestoneKind, versions: [v] });
+		}
+		return [...groups.values()]
+			.map((g) => ({ ...g, versions: g.versions.sort((a, b) => b.client_number - a.client_number) }))
+			.sort(
+				(a, b) =>
+					(position.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (position.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+					a.name.localeCompare(b.name)
+			);
+	});
 	const latest = $derived(data.side === 'client' ? latestShared(clientVersions) : null);
-	const latestMilestone = $derived(latest ? (data.milestones.find((m) => m.id === latest.milestone_id)?.name ?? null) : null);
 
 	/** "V3, item Hero 16:9" for an unfinished upload this browser remembers. */
 	function describeUpload(u: UnfinishedUpload): string | null {
@@ -191,29 +194,23 @@
 				{/each}
 			</ul>
 		{/snippet}
-		{#if clientGroups.length === 0 && clientUngrouped.length === 0}
+		{#if clientGroups.length === 0}
 			<p class="card" data-testid="no-versions">The studio hasn’t shared a version with you yet. It will appear here when they do.</p>
 		{:else}
 			{#if latest}
 				<p>
 					<a class="btn" href="/projects/{data.id}/versions/{latest.id}" data-testid="latest-version">
-						Open the latest version ({clientFullTitle(latest, latestMilestone)})
+						Open the latest version ({clientFullTitle(latest, latest.milestone_name)})
 					</a>
 				</p>
 			{/if}
-			{#each clientGroups as g (g.milestone.id)}
-				<section class="card milestone" aria-labelledby="ms-{g.milestone.id}">
-					<h2 id="ms-{g.milestone.id}">{g.milestone.name}</h2>
-					<p class="muted">{KIND_LABEL[g.milestone.kind as MilestoneKind]}</p>
+			{#each clientGroups as g (g.id)}
+				<section class="card milestone" aria-labelledby="ms-{g.id}">
+					<h2 id="ms-{g.id}">{g.name}</h2>
+					<p class="muted">{KIND_LABEL[g.kind]}</p>
 					{@render clientList(g.versions)}
 				</section>
 			{/each}
-			{#if clientUngrouped.length > 0}
-				<section class="card milestone" aria-labelledby="ms-other">
-					<h2 id="ms-other">{clientGroups.length > 0 ? 'Other versions' : 'Versions'}</h2>
-					{@render clientList(clientUngrouped)}
-				</section>
-			{/if}
 		{/if}
 	{/if}
 {/key}
