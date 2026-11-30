@@ -35,7 +35,18 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			);
 			milestones.forEach((m, i) => (slots[m.id] = lists[i]));
 		}
-		return { side: 'studio' as const, id: params.id, project, milestones, versions, settings, slots, can: [...caps] };
+		return {
+			side: 'studio' as const,
+			id: params.id,
+			project,
+			milestones,
+			versions,
+			settings,
+			slots,
+			can: [...caps],
+			// Preview-as is viewing only (P-15): the page offers no writes.
+			previewing: !!locals.me?.preview_of
+		};
 	}
 
 	const project = (await get<ClientProject>(''))!;
@@ -43,5 +54,5 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<VersionClient[]>('/versions', true).then((x) => x ?? [])
 	]);
-	return { side: 'client' as const, id: params.id, project, milestones, versions, can: [...caps] };
+	return { side: 'client' as const, id: params.id, project, milestones, versions, can: [...caps], previewing: !!locals.me?.preview_of };
 };

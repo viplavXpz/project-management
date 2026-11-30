@@ -43,7 +43,10 @@
 			<p id="confirm-body" class="muted">{confirmState.current.body}</p>
 		{/if}
 		{#if confirmState.current.items?.length}
-			<ul class="items">
+			{#if confirmState.current.itemsLabel}
+				<p class="items-label" id="confirm-items-label">{confirmState.current.itemsLabel}</p>
+			{/if}
+			<ul class="items" aria-labelledby={confirmState.current.itemsLabel ? 'confirm-items-label' : undefined}>
 				{#each confirmState.current.items as item, i (i)}
 					<li>{item}</li>
 				{/each}
@@ -83,6 +86,11 @@
 	}
 	h2 {
 		font-size: 1.15rem;
+	}
+	.items-label {
+		margin-bottom: var(--space-1);
+		font-weight: 600;
+		color: var(--text-strong);
 	}
 	.buttons {
 		display: flex;

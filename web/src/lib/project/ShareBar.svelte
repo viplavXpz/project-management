@@ -53,15 +53,36 @@
 			title: q.title,
 			body: q.body,
 			items: q.items,
+			itemsLabel: 'What the client will see:',
+			after: NOT_NOTIFIED,
 			confirmLabel: 'Share with client',
 			cancelLabel: 'Not yet'
 		});
 		if (!ok) return;
 		const result = await mutator.run<{ client_number: number }>(() => sendJson(fetch, 'POST', `${base}/share`), {
-			done: (d) => (d ? `${studioTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.')
+			done: (d) =>
+				`${d ? `${studioTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.'} ${NOT_NOTIFIED}`
 		});
 		await settle(result, true);
 	}
+
+	// P-6: sharing does not message anyone yet (notifications come with Plan 4).
+	const NOT_NOTIFIED = 'The client isn’t notified automatically yet. Send them the link.';
+	let copyStatus = $state('');
+	const clientLink = $derived(
+		typeof window === 'undefined' ? `/projects/${projectId}/versions/${version.id}` : `${window.location.origin}/projects/${projectId}/versions/${version.id}`
+	);
+	async function copyLink() {
+		copyStatus = '';
+		try {
+			await navigator.clipboard.writeText(clientLink);
+			copyStatus = 'Link copied. Paste it into your message to the client.';
+		} catch {
+			copyStatus = 'The link could not be copied here: select it and copy it yourself.';
+			linkField?.select();
+		}
+	}
+	let linkField: HTMLInputElement | undefined = $state();
 
 	async function unshare() {
 		message = '';
@@ -146,6 +167,20 @@
 			</button>
 		{/if}
 	</div>
+	{#if version.visibility === 'shared'}
+		<div class="send-link" data-testid="send-link">
+			<p class="hint">{NOT_NOTIFIED}</p>
+			<div class="link-row">
+				<label class="sr-only" for="{uid}-link">Link for the client to {studioTitle(version)}</label>
+				<input id="{uid}-link" class="field" type="text" readonly value={clientLink} bind:this={linkField} onfocus={(e) => e.currentTarget.select()} />
+				<button type="button" class="btn secondary" onclick={copyLink} data-testid="copy-link">
+					Copy link<span class="sr-only">{' '}for the client to {studioTitle(version)}</span>
+				</button>
+			</div>
+			<p class="sr-only" role="status" aria-live="polite">{copyStatus}</p>
+			{#if copyStatus}<p class="hint" aria-hidden="true">{copyStatus}</p>{/if}
+		</div>
+	{/if}
 	{#if actions.share && actions.shareBlocked}
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
 			{actions.shareBlocked}
@@ -177,6 +212,24 @@
 	}
 	.danger-link {
 		color: var(--danger);
+	}
+	.send-link {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.send-link p {
+		margin: 0;
+	}
+	.link-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+	}
+	.link-row .field {
+		flex: 1 1 14rem;
+		min-width: 0;
+		min-height: 44px;
 	}
 	.hint.emphasis {
 		color: var(--text-strong);

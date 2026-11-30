@@ -9,6 +9,8 @@ export interface ConfirmRequest {
 	body?: string;
 	/** Optional list shown under the body (for example the dates a send will ask the client to confirm). */
 	items?: string[];
+	/** A heading for the list ("What the client will see:"). */
+	itemsLabel?: string;
 	/** Optional sentence shown after the list. */
 	after?: string;
 	confirmLabel: string;
