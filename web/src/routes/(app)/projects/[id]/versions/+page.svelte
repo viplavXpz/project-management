@@ -45,6 +45,15 @@
 				)
 			: []
 	);
+	// Shared versions whose milestone the client cannot see (a plan never sent shows the client
+	// no milestones): still listed, under one heading of their own.
+	const clientUngrouped = $derived(
+		data.side === 'client'
+			? (data.versions as VersionClient[])
+					.filter((v) => !data.milestones.some((m) => m.id === v.milestone_id))
+					.sort((a, b) => b.client_number - a.client_number)
+			: []
+	);
 	const latest = $derived(data.side === 'client' ? latestShared(data.versions as VersionClient[]) : null);
 
 	let settingsMessage = $state('');
@@ -137,7 +146,23 @@
 			<h1>Versions to review</h1>
 			<p class="muted">{data.project.name}</p>
 		</div>
-		{#if clientGroups.length === 0}
+		{#snippet clientList(versions: VersionClient[])}
+			<ul class="client-versions">
+				{#each versions as v (v.id)}
+					<li data-testid="client-version">
+						<a href="/projects/{data.id}/versions/{v.id}">
+							<strong>{clientTitle(v)}{v.label ? ` · ${v.label}` : ''}</strong>
+						</a>
+						<span class="muted">
+							{v.shared_at ? `Shared ${shortDay(v.shared_at)} · ` : ''}{plural(v.items.length, 'item')}: {v.items
+								.map((i) => i.slot_name)
+								.join(', ')}
+						</span>
+					</li>
+				{/each}
+			</ul>
+		{/snippet}
+		{#if clientGroups.length === 0 && clientUngrouped.length === 0}
 			<p class="card" data-testid="no-versions">The studio hasn’t shared a version with you yet. It will appear here when they do.</p>
 		{:else}
 			{#if latest}
@@ -151,22 +176,15 @@
 				<section class="card milestone" aria-labelledby="ms-{g.milestone.id}">
 					<h2 id="ms-{g.milestone.id}">{g.milestone.name}</h2>
 					<p class="muted">{KIND_LABEL[g.milestone.kind as MilestoneKind]}</p>
-					<ul class="client-versions">
-						{#each g.versions as v (v.id)}
-							<li data-testid="client-version">
-								<a href="/projects/{data.id}/versions/{v.id}">
-									<strong>{clientTitle(v)}{v.label ? ` · ${v.label}` : ''}</strong>
-								</a>
-								<span class="muted">
-									{v.shared_at ? `Shared ${shortDay(v.shared_at)} · ` : ''}{plural(v.items.length, 'item')}: {v.items
-										.map((i) => i.slot_name)
-										.join(', ')}
-								</span>
-							</li>
-						{/each}
-					</ul>
+					{@render clientList(g.versions)}
 				</section>
 			{/each}
+			{#if clientUngrouped.length > 0}
+				<section class="card milestone" aria-labelledby="ms-other">
+					<h2 id="ms-other">{clientGroups.length > 0 ? 'Other versions' : 'Versions'}</h2>
+					{@render clientList(clientUngrouped)}
+				</section>
+			{/if}
 		{/if}
 	{/if}
 {/key}
