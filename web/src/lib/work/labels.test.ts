@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, dueLabel, startLabel } from './labels';
+import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {
 	it('says started for a start before today', () => {
@@ -38,5 +38,24 @@ describe('labels', () => {
 	it('names the four groups in order and the three statuses', () => {
 		expect(Object.values(GROUP_LABEL)).toEqual(['Overdue', 'Today', 'This week', 'Later']);
 		expect(STATUS_OPTIONS.map((s) => s.label)).toEqual(['Not started', 'In progress', 'Done']);
+	});
+});
+
+describe('doneHint', () => {
+	it('is null when Done may be chosen', () => {
+		expect(doneHint({ can_set_done: true, milestone: { kind: 'internal' } })).toBeNull();
+	});
+	it('explains a review task', () => {
+		expect(doneHint({ can_set_done: false, milestone: { kind: 'review' } })).toBe('Done when the client approves');
+	});
+	it('explains a delivery task', () => {
+		expect(doneHint({ can_set_done: false, milestone: { kind: 'delivery' } })).toBe('Done when the files are released');
+	});
+});
+
+describe('placeholderLabel', () => {
+	it('says dates are not set for template dates only', () => {
+		expect(placeholderLabel({ is_placeholder: true })).toBe('Dates not set yet');
+		expect(placeholderLabel({ is_placeholder: false })).toBeNull();
 	});
 });

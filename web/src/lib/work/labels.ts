@@ -39,3 +39,23 @@ export function dueLabel(end: string, today: string, workingDaysLeft: number): s
 export function clientDateLabel(agreed: string): string {
 	return `◆ client date ${formatDay(agreed)}`;
 }
+
+/** What a status button needs of a work item: whether Done may be chosen and, if not, why. */
+export interface DoneRule {
+	can_set_done: boolean;
+	milestone: { kind: 'review' | 'internal' | 'delivery' };
+}
+
+/**
+ * The short reason Done is not offered (gate S-1): a review task is done when the client
+ * approves, a delivery task when the files are released. Null when Done may be chosen.
+ */
+export function doneHint(item: DoneRule): string | null {
+	if (item.can_set_done) return null;
+	return item.milestone.kind === 'delivery' ? 'Done when the files are released' : 'Done when the client approves';
+}
+
+/** The dates line: "Dates not set yet" for a template's placeholder dates (gate C-6), else null. */
+export function placeholderLabel(item: { is_placeholder: boolean }): string | null {
+	return item.is_placeholder ? 'Dates not set yet' : null;
+}

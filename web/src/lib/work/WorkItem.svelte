@@ -7,7 +7,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { projectColour } from '$lib/schedule/colour';
 	import { formatRange } from '$lib/schedule/dates';
-	import { clientDateLabel, dueLabel, startLabel, STATUS_OPTIONS, type WorkStatusValue } from './labels';
+	import { clientDateLabel, doneHint, dueLabel, placeholderLabel, startLabel, STATUS_OPTIONS, type WorkStatusValue } from './labels';
 	import type { WorkItemData } from './types';
 
 	let {
@@ -30,7 +30,8 @@
 
 	const colour = $derived(projectColour(item.project.id));
 	const done = $derived(status === 'done');
-	const placeholder = $derived(item.is_placeholder === true);
+	const placeholder = $derived(placeholderLabel(item));
+	const hint = $derived(doneHint(item));
 	const title = $derived(
 		item.kind === 'task' ? `${item.name}` : item.name
 	);
@@ -47,7 +48,7 @@
 		<p class="muted of">Task of {item.milestone.name}</p>
 	{/if}
 	{#if placeholder}
-		<p class="dates" data-testid="dates-not-set">Dates not set yet</p>
+		<p class="dates" data-testid="dates-not-set">{placeholder}</p>
 	{:else}
 		<p class="dates">
 			{formatRange(item.start, item.end)}
@@ -62,7 +63,7 @@
 	{#if item.can_set_status}
 		<!-- A segmented control, not radios: arrow keys must not save. Each button is one explicit save. -->
 		<div class="status" role="group" aria-label={`Status of ${title}`}>
-			{#each STATUS_OPTIONS as opt (opt.value)}
+			{#each STATUS_OPTIONS.filter((o) => o.value !== 'done' || !hint) as opt (opt.value)}
 				<button
 					type="button"
 					class="seg"
@@ -76,6 +77,7 @@
 				>
 			{/each}
 		</div>
+		{#if hint}<p class="muted small" data-testid="done-hint">{hint}</p>{/if}
 		<FormMessage message={error} />
 	{:else}
 		<p class="muted small">Status: {STATUS_OPTIONS.find((o) => o.value === status)?.label}</p>

@@ -4,9 +4,9 @@
  * - The bar stays where it was dropped, "Saving…", until the answer comes (`saving`).
  * - `applied`: refetch the window, toast the warnings.
  * - `needs_consent`: `pending` opens the ConsentDialog; Confirm sends again with `accept`.
- * - a crossing of a client date: `pending.crossing` opens the CrossingDialog (S3): `ask(reason)`
- *   raises a move request (the bar stays), `record(agreed)` records the client's agreement and
- *   moves the bar in one transaction.
+ * - a crossing of a client date: `pending.crossing` opens the CrossingDialog (S3): its "Ask the
+ *   client" sends the change again with the reason (the bar stays), `record(agreed)` records the
+ *   client's agreement and moves the bar in one transaction.
  * - `409`/`404`: refetch and say someone else changed it.
  * - `422`: nothing moved; the sentence is in `error`, next to the bar, and announced.
  *
@@ -138,19 +138,6 @@ export class ChangeFlow {
 		const p = this.pending;
 		if (!p) return;
 		await this.submit(p.bar, p.parts, p.needs);
-	}
-
-	/** "Ask the client": send the change again with the reason. The bar stays until they agree. */
-	async ask(reason: string): Promise<Answer | null> {
-		const p = this.pending;
-		if (!p?.crossing) return null;
-		const a = await this.submit(p.bar, p.parts, [], { mode: 'ask', reason });
-		if (a?.kind === 'refused') {
-			// The person fixes it in the dialog, which stays open on this crossing.
-			this.pending = p;
-			this.error = null;
-		}
-		return a;
 	}
 
 	/**

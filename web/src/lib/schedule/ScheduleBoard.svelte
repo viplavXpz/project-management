@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { codeText } from '$lib/admin/errors';
+	import { toast } from '$lib/ui/toast.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import BarDetails from '$lib/schedule/BarDetails.svelte';
@@ -147,7 +149,11 @@
 		view: () => effectiveMode,
 		scroller: () => document.querySelector<HTMLElement>('[data-timeline]'),
 		onchange: async (bar, parts) => {
-			await flow.submit(bar, parts);
+			// A task that may not stretch its milestone was kept inside it: say so (gate C-2).
+			if (parts.kept) toast(codeText('needs_milestone_edit'), 'warning', 8000);
+			const { kept: _kept, ...ask } = parts;
+			if (!ask.dates && !ask.assignee) return;
+			await flow.submit(bar, ask);
 		}
 	});
 	const canDrag = $derived(schedule.can_edit && !listForced);

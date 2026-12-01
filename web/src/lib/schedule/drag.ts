@@ -162,11 +162,38 @@ export interface BarFacts {
 	kind: 'milestone' | 'task' | 'band';
 	/** Whether it may go to someone else; left out, it may. */
 	canAssign?: boolean;
+	/**
+	 * A task only: whether it may grow its milestone (`milestone.edit`). When false, `within` (the
+	 * milestone's span) bounds the dates a drag asks for (gate C-2).
+	 */
+	canStretch?: boolean;
+	within?: { start: string; end: string };
 }
 
 export interface ChangeParts {
 	dates?: { start: string; end: string };
+	/** The drag went outside the milestone and was kept inside it: say why (`needs_milestone_edit`). */
+	kept?: true;
 	assignee?: { from: string | null; to: string | null };
+}
+
+/** `dates` kept inside `within`: moved whole when it fits, else each end clamped. */
+export function keepInside(
+	dates: { start: string; end: string },
+	within: { start: string; end: string }
+): { start: string; end: string } {
+	let { start, end } = dates;
+	const length = daysBetween(start, end);
+	if (start < within.start) {
+		start = within.start;
+		end = addDays(start, length);
+	} else if (end > within.end) {
+		end = within.end;
+		start = addDays(end, -length);
+	}
+	if (start < within.start) start = within.start;
+	if (end > within.end) end = within.end;
+	return { start, end };
 }
 
 /** The person a row id (`person:<id>`) stands for. */
@@ -183,7 +210,17 @@ export function changeFromDrop(state: DragState, bar: BarFacts, view: ViewMode):
 	// Let go outside the grid (header band, name column, below the rows): nothing is written.
 	if (state.target?.kind === 'outside') return null;
 	const out: ChangeParts = {};
-	const dates = draggedDates(state.mode, state.start, state.end, state.deltaDays);
+	let dates = draggedDates(state.mode, state.start, state.end, state.deltaDays);
+	if (bar.kind === 'task' && bar.canStretch === false && bar.within) {
+		const inside = keepInside(dates, bar.within);
+		// Resizing one end keeps the other where it was; a shift keeps the length.
+		const fixed =
+			state.mode === 'start' ? { start: inside.start, end: dates.end } : state.mode === 'end' ? { start: dates.start, end: inside.end } : inside;
+		if (fixed.start !== dates.start || fixed.end !== dates.end) {
+			out.kept = true;
+			dates = fixed;
+		}
+	}
 	if (dates.start !== state.start || dates.end !== state.end) out.dates = dates;
 	if (view === 'person' && bar.canAssign !== false && state.target) {
 		const here = personOf(state.origin);
@@ -193,5 +230,5 @@ export function changeFromDrop(state: DragState, bar: BarFacts, view: ViewMode):
 		const moved = state.target.kind === 'tray' ? state.origin !== null : to !== here;
 		if (moved && to !== from) out.assignee = { from, to };
 	}
-	return out.dates || out.assignee ? out : null;
+	return out.dates || out.assignee || out.kept ? out : null;
 }

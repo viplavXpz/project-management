@@ -190,3 +190,43 @@ describe('dropping outside the grid cancels (QA-1)', () => {
 		expect(changeFromDrop(reduce(s, { type: 'release' }), { ...bar, canAssign: false }, 'person')).toBeNull();
 	});
 });
+
+describe('a task that may not stretch its milestone (gate C-2)', () => {
+	const within = { start: '2026-12-07', end: '2026-12-13' };
+	const bar = { start: '2026-12-08', end: '2026-12-12', people: ['a'], kind: 'task' as const, canStretch: false, within };
+	const drop = (s: DragState) => reduce(s, { type: 'release' });
+
+	it('keeps a shift past the milestone end inside it, with the task length', () => {
+		// +3 days would end on the 15th: the task is placed against the milestone's end instead.
+		const out = changeFromDrop(drop(dragTo('shift', 96, 32)), bar, 'person');
+		expect(out).toEqual({ dates: { start: '2026-12-09', end: '2026-12-13' }, kept: true });
+	});
+
+	it('clamps the end handle at the milestone end and keeps the start', () => {
+		const out = changeFromDrop(drop(dragTo('end', 96, 32)), bar, 'person');
+		expect(out).toEqual({ dates: { start: '2026-12-08', end: '2026-12-13' }, kept: true });
+	});
+
+	it('says why, and asks for nothing, when the drop cannot move at all', () => {
+		const full = { ...bar, start: '2026-12-07', end: '2026-12-13' };
+		const s = reduce(reduce({ phase: 'idle' }, { ...grab('end'), start: full.start, end: full.end }), {
+			type: 'move',
+			x: 196,
+			y: 50,
+			dayWidth: 32,
+			target: null
+		});
+		expect(changeFromDrop(drop(s), full, 'person')).toEqual({ kept: true });
+	});
+
+	it('leaves a drop inside the milestone alone', () => {
+		expect(changeFromDrop(drop(dragTo('shift', 32, 32)), bar, 'person')).toEqual({
+			dates: { start: '2026-12-09', end: '2026-12-13' }
+		});
+	});
+
+	it('lets a task that may stretch go outside', () => {
+		const out = changeFromDrop(drop(dragTo('shift', 96, 32)), { ...bar, canStretch: true }, 'person');
+		expect(out).toEqual({ dates: { start: '2026-12-11', end: '2026-12-15' } });
+	});
+});

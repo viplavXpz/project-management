@@ -57,6 +57,9 @@ export interface BarModel {
 	editable: boolean;
 	/** May also be given to someone else (the server says: `task.assign`, no tasks). */
 	canAssign: boolean;
+	/** A task may also grow its milestone (`milestone.edit`); else a drag stays inside `within`. */
+	canStretch?: boolean;
+	within?: { start: string; end: string };
 	/** Whole-milestone assignees, or the task's one assignee (ids). */
 	people: string[];
 	agreedDate?: string;
@@ -248,6 +251,8 @@ function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: stri
 		done,
 		editable: t.editable && !done,
 		canAssign: t.can_assign && !done,
+		canStretch: t.can_stretch,
+		within: m ? { start: m.start, end: m.end } : undefined,
 		people: t.assignee ? [t.assignee] : [],
 		datesPlaceholder: m?.dates_placeholder ?? false,
 		doubleBooked
