@@ -204,13 +204,19 @@ async fn list(
         None => None,
         Some(raw) => Some(parse_cursor(raw).ok_or(ApiError::Unprocessable("invalid_filter"))?),
     };
+    // `recorded` is on or off; anything else is a malformed filter, not "off" (QA-4).
+    let recorded_only = match non_empty(&q.recorded) {
+        None | Some("0" | "false") => false,
+        Some("1" | "true") => true,
+        Some(_) => return Err(ApiError::Unprocessable("invalid_filter")),
+    };
     let filter = AuditFilter {
         from,
         to,
         actor: uuid_of(&q.actor)?.map(UserId::from),
         project: uuid_of(&q.project)?.map(ProjectId::from),
         groups,
-        recorded_only: matches!(non_empty(&q.recorded), Some("1" | "true")),
+        recorded_only,
         source: non_empty(&q.source).map(str::to_owned),
         before,
     };

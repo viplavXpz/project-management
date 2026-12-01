@@ -13,7 +13,9 @@
 {/snippet}
 
 <article class="doc" data-testid="help-correcting">
-	<p class="back"><a href="/admin/audit?recorded=1">Back to the audit log</a></p>
+	{#if data.canAudit}
+		<p class="back"><a href="/admin/audit?recorded=1">Back to the audit log</a></p>
+	{/if}
 	{#each data.blocks as b, i (i)}
 		{#if b.kind === 'heading'}
 			{#if b.level === 1}<h1>{@render line(b.spans)}</h1>

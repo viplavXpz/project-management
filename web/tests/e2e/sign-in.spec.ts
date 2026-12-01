@@ -7,6 +7,7 @@ test.use({ baseURL: WEB });
 const ACCENT = 'rgb(226, 111, 38)';
 
 let seed: {
+	admin_email: string;
 	client_email: string;
 	project_visible: string;
 	project_hidden: string;
@@ -208,4 +209,33 @@ test.describe('inside WhatsApp', () => {
 test('no hint in a normal browser', async ({ page }) => {
 	await open(page, '/sign-in');
 	await expect(page.getByTestId('inapp-hint')).toHaveCount(0);
+});
+
+// Gate P-2: an Admin clears a person's sign-in lock from People (audited); the wrong codes are
+// forgotten and the person signs in. (Reaching the daily ceiling itself takes 20 wrong codes
+// over an hour of send limits: the API tests cover it with a fake clock.)
+test('admin clears a sign-in lock from People', async ({ page, browser, request }) => {
+	await open(page, '/sign-in');
+	const code = await requestCode(page, request, seed.client_email);
+	const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+	for (let i = 0; i < 3; i++) {
+		await page.getByLabel('6-digit code').fill(wrong);
+		await expect(page.getByText(/That code didn't work\./)).toBeVisible();
+		// Each answer clears the field: wait for it before the next guess.
+		await expect(page.getByLabel('6-digit code')).toHaveValue('');
+	}
+
+	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const signed = await admin.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } });
+	expect(signed.status()).toBe(204);
+	await open(admin, '/admin/people');
+	const row = admin.getByRole('row').filter({ hasText: seed.client_email });
+	await row.getByRole('button', { name: /Clear sign-in lock for/ }).click();
+	await expect(
+		admin.getByTestId('toast').filter({ hasText: 'can sign in again: their wrong codes were cleared.' })
+	).toBeVisible();
+	await admin.context().close();
+
+	await page.getByLabel('6-digit code').fill(code);
+	await expect(page).not.toHaveURL(/\/sign-in/);
 });

@@ -12,8 +12,8 @@
 //!   throttled alike, and delivery runs off the request path so provider latency does not
 //!   reveal eligibility.
 //! - `POST /api/auth/code/verify` gives one failure (`400 {"error":"invalid_code"}`) for every
-//!   reason, except the daily ceiling on wrong codes per identifier (`422 too_many_attempts`),
-//!   which applies to unknown identifiers alike.
+//!   reason, except the daily ceiling on wrong codes per identifier and browser
+//!   (`422 too_many_attempts`), which applies to unknown identifiers alike.
 //! - Over the send limits a code request stores and sends nothing (Plan 8 H6).
 //! - Codes, bind tokens and session tokens are never logged.
 
@@ -346,7 +346,7 @@ pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
     responses(
         (status = 204, description = "Signed in; session cookie set"),
         (status = 400, description = "invalid_code"),
-        (status = 422, description = "too_many_attempts: 20 wrong codes for this identifier within 24 hours")
+        (status = 422, description = "too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours")
     )
 )]
 async fn verify_code(
@@ -387,6 +387,16 @@ async fn verify_code(
     {
         db::otp::VerifyOutcome::Verified(v) => v,
         db::otp::VerifyOutcome::Failed => return Err(ApiError::InvalidCode),
+        // The person's identifier reached the daily number of wrong codes across browsers:
+        // tell the Admins (once per person and day), answer as for any wrong code.
+        db::otp::VerifyOutcome::FailedAlert { user, failures } => {
+            use crate::abuse::RaiseAlert as _;
+            let alert = crate::abuse::sign_in_alert(user, failures, &state.config.app_origin, now);
+            if let Ok(mut conn) = state.db.acquire().await {
+                let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
+            }
+            return Err(ApiError::InvalidCode);
+        }
         // The daily ceiling (H6): the same answer for any identifier, known or not.
         db::otp::VerifyOutcome::TooManyAttempts => {
             return Err(ApiError::Unprocessable("too_many_attempts"));

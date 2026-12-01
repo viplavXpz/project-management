@@ -408,15 +408,30 @@ fn correcting_doc_exists_and_is_linked() {
     }
     let row = std::fs::read_to_string(root.join("web/src/lib/audit/AuditRow.svelte")).unwrap();
     assert!(
-        row.contains("/admin/help/correcting-recorded-decisions")
-            && row.contains("Recorded by mistake? How to correct it"),
+        row.contains("CORRECTION_HELP") && row.contains("Recorded by mistake? How to correct it"),
         "AuditRow links the document from on-behalf rows"
     );
     let page = std::fs::read_to_string(
-        root.join("web/src/routes/(app)/admin/help/correcting-recorded-decisions/+page.server.ts"),
+        root.join("web/src/routes/(app)/help/correcting-recorded-decisions/+page.server.ts"),
     )
     .unwrap();
     assert!(page.contains("docs/operations/correcting-recorded-decisions.md?raw"));
+    // Gate P-1: the people who record (client_decision.record) read it too, not only Admins;
+    // the studio history page and the record-limit sentence link it.
+    assert!(page.contains("client_decision.record") && page.contains("audit.view"));
+    let help = std::fs::read_to_string(root.join("web/src/lib/help/links.ts")).unwrap();
+    assert!(help.contains("'/help/correcting-recorded-decisions'"));
+    for linked in [
+        "web/src/lib/project/History.svelte",
+        "web/src/lib/ui/FormMessage.svelte",
+        "web/src/lib/ui/RecordDecisionDialog.svelte",
+    ] {
+        let text = std::fs::read_to_string(root.join(linked)).unwrap();
+        assert!(
+            text.contains("CORRECTION_HELP"),
+            "{linked} links the document"
+        );
+    }
     let image = std::fs::read_to_string(root.join("deploy/web.Dockerfile")).unwrap();
     assert!(
         image.contains("docs/operations/correcting-recorded-decisions.md"),

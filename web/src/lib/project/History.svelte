@@ -4,17 +4,22 @@
 	 * sentence, the note or reason, and a text badge on decisions the studio recorded for the
 	 * client (never colour alone).
 	 */
+	import { CORRECTION_HELP } from '$lib/help/links';
 	import { dayText, historyLine } from './history';
 	import type { HistoryEntryClient, HistoryEntryStudio, HistoryTrace } from './types';
 
 	let {
 		entries,
 		audience,
-		traces = []
+		traces = [],
+		correctionLink = false
 	}: {
 		entries: (HistoryEntryClient | HistoryEntryStudio)[];
 		audience: 'client' | 'studio';
 		traces?: HistoryTrace[];
+		/** Under each recorded entry, link the correction document (gate P-1; studio readers who
+		 *  may open it). */
+		correctionLink?: boolean;
 	} = $props();
 
 	const rows = $derived.by(() => {
@@ -50,6 +55,9 @@
 					</p>
 					{#if row.detail}
 						<p class="detail muted">{row.detail}</p>
+					{/if}
+					{#if row.recorded && correctionLink && audience === 'studio'}
+						<p class="detail"><a href={CORRECTION_HELP} data-testid="history-correct-link">Recorded by mistake? How to correct it</a></p>
 					{/if}
 				</div>
 			</li>

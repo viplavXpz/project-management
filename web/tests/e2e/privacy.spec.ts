@@ -94,7 +94,7 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	await page.getByTestId('erase-person').click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog.getByTestId('erase-explainer')).toHaveText(
-		'Their name and contact details are removed. Their comments and decisions stay, shown as Former client member. Backups keep the old details for up to 30 days.'
+		'Their name and contact details are removed. Their comments and decisions stay, shown as Former client member. Backups keep the old details for about 65 days.'
 	);
 	// The Admin decides: nothing is ticked by default.
 	const boxes = dialog.getByTestId('redact-note');
@@ -146,6 +146,33 @@ test('history_shows_former_client_member', async ({ page, browser }) => {
 	await open(lead, `/projects/${seed.project_visible}`);
 	await expect(lead.getByText(/Former client member/).first()).toBeVisible();
 	await expect(lead.getByText(/Riya/)).toHaveCount(0);
+});
+
+// Gate C-12: after an erasure, an Admin removes a note that names the person on its own.
+test('admin_removes_one_note_after_erasure', async ({ page }) => {
+	await recordedNoteNamingRiya(page);
+	await signInAs(page, seed.admin_email);
+	const people = await page.request.get('/api/admin/users');
+	const riyaId = ((await people.json()) as { id: string; email?: string }[]).find(
+		(u) => u.email === 'riya@kestrel.com'
+	)!.id;
+	const erased = await page.request.post(`/api/admin/people/${riyaId}/erase`, {
+		data: { confirm_name: 'Riya', reason: 'Asked by email', redact_notes: [] }
+	});
+	expect(erased.status()).toBe(204);
+
+	await open(page, `/admin/people/${riyaId}/data`);
+	const notes = page.getByTestId('all-notes');
+	await expect(notes).toContainText('Riya agreed on the Monday call.');
+	await notes.getByTestId('remove-note').first().click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('button', { name: 'Remove note' })).toBeDisabled();
+	await dialog.getByTestId('redact-reason').fill('Found after the erasure');
+	await dialog.getByRole('button', { name: 'Remove note' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByTestId('toast').filter({ hasText: 'The note was removed.' })).toBeVisible();
+	await expect(notes).toContainText(/Removed at the person's request on/);
+	await expect(notes).not.toContainText('Riya agreed on the Monday call.');
 });
 
 test('lead_has_no_privacy_or_media_admin', async ({ page }) => {

@@ -2,6 +2,7 @@ import type { HistoryEntryStudio, StudioProject } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { projectGetter } from '$lib/project/versions-load';
 import { error } from '@sveltejs/kit';
+import { canReadCorrectionHelp } from '$lib/help/links';
 import type { PageServerLoad } from './$types';
 
 /** Pages of 200 entries; a decision history this long is exported, not read on screen. */
@@ -32,6 +33,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		project,
 		history,
 		canExport: caps.has('history.export'),
+		// Gate P-1: recorded entries link "how to correct" for those who may read it.
+		canCorrect: canReadCorrectionHelp(locals.me.studio_caps),
 		// Preview-as is viewing only: an export writes its audit entry, so it is not offered.
 		previewing: !!locals.me.preview_of
 	};

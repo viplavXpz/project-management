@@ -92,6 +92,9 @@ test('lead_downloads_csv_with_recorded_row @ci', async ({ browser }) => {
 	// The page names the fingerprint of exactly these bytes.
 	const sha = createHash('sha256').update(bytes).digest('hex');
 	await expect(lead.getByTestId('csv-fingerprint')).toContainText(sha);
+	// Gate P-11: what the fingerprint is for, and the export's order.
+	await expect(lead.getByTestId('csv-fingerprint')).toContainText('it proves the copy is unchanged');
+	await expect(lead.getByTestId('export-order-note')).toContainText('oldest first');
 });
 
 test('pdf_becomes_ready_and_downloads @pipeline', async ({ browser }) => {

@@ -579,7 +579,7 @@ async fn redaction_is_admin_only_and_note_only(pool: PgPool) {
         })
         .await
     };
-    let redact = "select app.privacy_redact_note($1, $3, 'asked') where $2::uuid is not null";
+    let redact = "select app.privacy_redact_note($2, $1, $3, 'asked')";
     let erase_fn = "select app.privacy_erase_user($2, $3, 'asked', array[$1::uuid])";
     for who in [w.ravi, w.artist, w.lead] {
         for sql in [redact, erase_fn] {
@@ -592,8 +592,9 @@ async fn redaction_is_admin_only_and_note_only(pool: PgPool) {
         }
     }
     // Without a context at all.
-    let e = sqlx::query("select app.privacy_redact_note($1, now(), 'x')")
+    let e = sqlx::query("select app.privacy_redact_note($2, $1, now(), 'x')")
         .bind(w.named)
+        .bind(w.ravi.as_uuid())
         .execute(&w.db.app)
         .await
         .expect_err("refused");

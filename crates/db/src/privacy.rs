@@ -615,6 +615,94 @@ pub async fn erase(
     })
 }
 
+/// What became of a single-note redaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RedactOutcome {
+    Redacted,
+    NotFound,
+    /// `invalid_reason | reason_has_personal_data | not_on_their_projects | already_redacted`.
+    Refused(&'static str),
+}
+
+/// Replace one agreement note `record` on a project of `user` with [`REDACTED_NOTE`] at `now`,
+/// on its own (gate C-12): a person's request without an erasure, or a note found after their
+/// erasure. Logged in the privacy ledger as `note_redaction` (so a restore replays it), audited
+/// `privacy.note_redacted {person}`, and the live exports of the note's project are dropped
+/// (S-4). The capability check (`users.manage`) is the caller's; the database re-checks it.
+pub async fn redact_note(
+    conn: &mut PgConnection,
+    by: UserId,
+    user: UserId,
+    record_id: OnBehalfId,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<RedactOutcome, sqlx::Error> {
+    let row = sqlx::query(
+        "select display_name, email::text as email, phone from app.users where id = $1",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(RedactOutcome::NotFound);
+    };
+    let name: String = row.try_get("display_name")?;
+    let email: Option<String> = row.try_get("email")?;
+    let phone: Option<String> = row.try_get("phone")?;
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > 300 || reason.contains('\0') {
+        return Ok(RedactOutcome::Refused("invalid_reason"));
+    }
+    if mentions_person(reason, &name, email.as_deref(), phone.as_deref()) {
+        return Ok(RedactOutcome::Refused("reason_has_personal_data"));
+    }
+    let theirs: bool = sqlx::query_scalar("select app.privacy_note_is_theirs($1, $2)")
+        .bind(record_id.as_uuid())
+        .bind(user.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if !theirs {
+        return Ok(RedactOutcome::Refused("not_on_their_projects"));
+    }
+    let current: Option<String> =
+        sqlx::query_scalar("select note from app.on_behalf_records where id = $1")
+            .bind(record_id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    if current.as_deref().is_some_and(is_redacted) {
+        return Ok(RedactOutcome::Refused("already_redacted"));
+    }
+    sqlx::query("select app.privacy_redact_note($1, $2, $3, $4)")
+        .bind(user.as_uuid())
+        .bind(record_id.as_uuid())
+        .bind(now)
+        .bind(reason)
+        .execute(&mut *conn)
+        .await?;
+    record(
+        conn,
+        AuditEntry {
+            actor: Some(by),
+            preview_of: None,
+            action: "privacy.note_redacted",
+            target_type: "on_behalf_record",
+            target_id: Some(record_id.as_uuid()),
+            data: json!({ "person": user }),
+            at: now,
+        },
+    )
+    .await?;
+    Ok(RedactOutcome::Redacted)
+}
+
+/// Whether a note already reads [`REDACTED_NOTE`] (of any day).
+pub fn is_redacted(note: &str) -> bool {
+    let (head, tail) = REDACTED_NOTE
+        .split_once("{date}")
+        .unwrap_or((REDACTED_NOTE, ""));
+    note.starts_with(head) && note.ends_with(tail) && note.len() > head.len() + tail.len()
+}
+
 /// Whether `text` contains the person's name, email or phone (case-insensitive; the phone also
 /// without its `+`).
 pub fn mentions_person(text: &str, name: &str, email: Option<&str>, phone: Option<&str>) -> bool {
@@ -664,6 +752,8 @@ pub struct MediaBatchView {
     pub restore_until: DateTime<Utc>,
     /// No file of it has been queued for purge yet.
     pub restorable: bool,
+    /// Every file of it has been queued for purge: the objects are gone (or going) from storage.
+    pub purged: bool,
 }
 
 /// A project's media as the Admin's settings show it.
@@ -694,7 +784,10 @@ pub async fn media_status(
     let batch = sqlx::query(
         "select b.deleted_at, u.display_name, cardinality(b.file_ids) as files, b.bytes, \
                 not exists (select 1 from app.files_including_deleted f \
-                            where f.id = any(b.file_ids) and 'objects_purged' = any(f.flags)) as restorable \
+                            where f.id = any(b.file_ids) and 'objects_purged' = any(f.flags)) as restorable, \
+                not exists (select 1 from app.files_including_deleted f \
+                            where f.id = any(b.file_ids) \
+                              and not ('objects_purged' = any(f.flags))) as purged \
          from app.media_batch b join app.users u on u.id = b.deleted_by \
          where b.project_id = $1 and b.restored_at is null \
          order by b.deleted_at desc, b.id desc limit 1",
@@ -712,6 +805,7 @@ pub async fn media_status(
                 bytes: b.try_get("bytes")?,
                 restore_until: at + RESTORE_WINDOW,
                 restorable: b.try_get("restorable")?,
+                purged: b.try_get("purged")?,
             })
         })
         .transpose()?;

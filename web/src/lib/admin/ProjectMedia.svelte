@@ -7,7 +7,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
-	import { mediaDeletedLine, sizeText } from './project-media';
+	import { filesText, keptLine, mediaDeletedLine, sizeText } from './project-media';
 
 	/**
 	 * An archived project's media, for Admins (`settings.manage`; Plan 8 H5, D15): delete every
@@ -47,7 +47,7 @@
 		const result = await mutator.run<{ files: number; bytes: number }>(
 			() => sendJson(fetch, 'POST', `/api/admin/projects/${project.id}/media/delete`, { confirm_code: typed.trim() }),
 			{
-				done: (d) => `Deleted ${d?.files ?? 0} files of ${project.code}. You can restore them for 30 days.`,
+				done: (d) => `Deleted ${filesText(d?.files ?? 0)} of ${project.code}. You can restore them for 30 days.`,
 				invalidate: false,
 				fallback: () => heading,
 				onSettled: (r) => {
@@ -66,7 +66,7 @@
 		if (mutator.busy) return;
 		const result = await mutator.run<{ files: number }>(
 			() => sendJson(fetch, 'POST', `/api/admin/projects/${project.id}/media/restore`),
-			{ done: (d) => `Restored ${d?.files ?? 0} files.`, invalidate: false, fallback: () => heading }
+			{ done: (d) => `Restored ${filesText(d?.files ?? 0)}.`, invalidate: false, fallback: () => heading }
 		);
 		message = messageOf(result);
 		await load();
@@ -77,9 +77,7 @@
 	<section class="media" aria-labelledby="project-media-title" data-testid="project-media">
 		<h3 id="project-media-title" tabindex="-1" bind:this={heading}>Media</h3>
 		<p class="muted">
-			{media.live_files === 0
-				? 'No media is stored for this project.'
-				: `${media.live_files} files (${sizeText(media.live_bytes)}) are kept for this archived project.`}
+			{keptLine(media.live_files, media.live_bytes)}
 		</p>
 		{#if media.deleted}
 			<p data-testid="media-deleted-line">{mediaDeletedLine(media.deleted)}</p>
@@ -98,7 +96,7 @@
 	<Dialog bind:open title="Delete the media of {project.code}?" size="sm" dismissible={!mutator.busy}>
 		<form onsubmit={remove} novalidate>
 			<p>
-				Every review file, final and brief of this project is deleted ({media.live_files} files,
+				Every review file, final and brief of this project is deleted ({filesText(media.live_files)},
 				{sizeText(media.live_bytes)}). Its history, comments and decisions stay.
 			</p>
 			<p class="muted">

@@ -295,3 +295,43 @@ async fn other_project_data_untouched(pool: PgPool) {
             .unwrap();
     assert!(exists);
 }
+
+/// Gate C-8: a restore that races the purge. The purge holds a file of the batch locked and is
+/// about to mark it purged; the restore must wait for it, see the flag and refuse, never undo a
+/// file whose objects are queued for deletion.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn restore_waits_for_a_purge_in_flight(pool: PgPool) {
+    let w = world(pool).await;
+    archive(&w, w.project).await;
+    del(&w, w.admin, w.project, t0()).await;
+
+    // The purge's transaction: lock one file of the batch and flag it, not yet committed.
+    let mut purge = w.db.admin.begin().await.unwrap();
+    sqlx::query("select id from app.files where id = $1 for update")
+        .bind(w.files[0])
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+    sqlx::query("update app.files set flags = flags || 'objects_purged'::text where id = $1")
+        .bind(w.files[0])
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+
+    let app = w.db.app.clone();
+    let (admin, project) = (w.admin, w.project);
+    let racing = tokio::spawn(async move {
+        with_user(&app, admin, async |c| {
+            restore_project_media(c, project, admin, t0() + Duration::days(1)).await
+        })
+        .await
+        .unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    purge.commit().await.unwrap();
+    assert_eq!(
+        racing.await.unwrap(),
+        MediaOutcome::Refused("too_late_to_restore")
+    );
+    assert_eq!(live(&w, &w.files).await, vec![false, false, false]);
+}

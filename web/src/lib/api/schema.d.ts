@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/people/{id}/clear-sign-in-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["clear_sign_in_lock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/people/{id}/data-export": {
         parameters: {
             query?: never;
@@ -158,6 +174,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["erase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/notes/{note}/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["redact_note"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3318,6 +3350,8 @@ export interface components {
             deleted_by: string;
             /** Format: int32 */
             files: number;
+            /** @description Every file of the batch has been queued for purge: removed from storage. */
+            purged: boolean;
             restorable: boolean;
             /** @description After this instant the objects are queued for purge and it cannot be undone. */
             restore_until: string;
@@ -4046,6 +4080,10 @@ export interface components {
              */
             verified: boolean;
         };
+        RedactNoteBody: {
+            /** @description Why (1–300 characters, without the person's name or contact details). */
+            reason: string;
+        };
         ReleasedPerson: {
             id: components["schemas"]["UserId"];
             /** @description `null` without `people.view_artist_names`. */
@@ -4577,6 +4615,11 @@ export interface components {
         };
         /** @enum {string} */
         SideIn: "studio" | "client";
+        /** @description How many code challenges had wrong codes that were forgotten. */
+        SignInLockCleared: {
+            /** Format: int32 */
+            cleared: number;
+        };
         SignedPart: {
             expires_at: string;
             /** Format: int32 */
@@ -5349,6 +5392,40 @@ export interface operations {
             };
         };
     };
+    clear_sign_in_lock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInLockCleared"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     export: {
         parameters: {
             query?: never;
@@ -5419,6 +5496,57 @@ export interface operations {
                 content?: never;
             };
             /** @description cannot_erase_self, last_admin, confirm_mismatch, not_on_their_projects, already_erased, invalid_reason, reason_has_personal_data, role_exceeds_actor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    redact_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+                /** @description On-behalf record id (the agreement note) */
+                note: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactNoteBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_reason, reason_has_personal_data, not_on_their_projects, already_redacted */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5938,7 +6066,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many_attempts: 20 wrong codes for this identifier within 24 hours */
+            /** @description too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours */
             422: {
                 headers: {
                     [name: string]: unknown;

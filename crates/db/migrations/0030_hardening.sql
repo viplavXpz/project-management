@@ -93,10 +93,45 @@ create trigger audit_events_project
     before insert on app.audit_events
     for each row execute function app.audit_derive_project();
 
--- Backfill (as the owner: the log is append-only for xp_app only).
-update app.audit_events
-   set project_id = app.audit_project_of(studio_id, target_type, target_id, data)
- where project_id is null;
+-- Backfill (as the owner: the log is append-only for xp_app only). Besides the trigger's own
+-- rule, two kinds of entries written before `data.project` was added to them (gate C-6):
+-- * a milestone reorder, whose target is the project itself (type `milestone`);
+-- * an entry about a milestone deleted since (`milestone.deleted` and the milestone's earlier
+--   entries): the project of any other entry about the same milestone.
+create function app.audit_backfill_projects() returns bigint
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_n bigint;
+    v_more bigint;
+begin
+    update app.audit_events
+       set project_id = app.audit_project_of(studio_id, target_type, target_id, data)
+     where project_id is null;
+    get diagnostics v_n = row_count;
+    update app.audit_events a
+       set project_id = p.id
+      from app.projects p
+     where a.project_id is null and a.target_type = 'milestone'
+       and p.id = a.target_id and p.studio_id = a.studio_id;
+    get diagnostics v_more = row_count;
+    v_n := v_n + v_more;
+    update app.audit_events a
+       set project_id = k.project_id
+      from (select distinct on (e.studio_id, e.target_id) e.studio_id, e.target_id, e.project_id
+              from app.audit_events e
+             where e.target_type = 'milestone' and e.target_id is not null
+               and e.project_id is not null
+             order by e.studio_id, e.target_id, e.at, e.id) k
+     where a.project_id is null and a.target_type = 'milestone'
+       and k.studio_id = a.studio_id and k.target_id = a.target_id;
+    get diagnostics v_more = row_count;
+    return v_n + v_more;
+end;
+$$;
+revoke all on function app.audit_backfill_projects() from public;
+select app.audit_backfill_projects();
 
 create index audit_events_project_at_idx
     on app.audit_events (studio_id, project_id, at desc, id desc) where project_id is not null;
@@ -323,6 +358,15 @@ begin
           and strpos(a.data::text, v_name) > 0;
     end if;
 
+    -- Live decision-history exports of their projects still carry their name (gate S-4): gone,
+    -- objects queued for collection now.
+    perform app.privacy_drop_exports(v_studio, array(
+        select pm.project_id from app.project_members pm where pm.user_id = p_user
+        union select r.project_id from app.on_behalf_records r
+              where r.studio_id = v_studio and r.recorded_by = p_user
+        union select h.project_id from app.project_history h
+              where h.studio_id = v_studio and h.actor_id = p_user), p_at);
+
     -- The person: anonymous, no contact, no Google binding, deactivated for good.
     update app.users u
     set display_name = v_anon,
@@ -337,6 +381,38 @@ begin
 end
 $$;
 
+-- Delete the live decision-history exports (app.decision_exports, H3) of `p_projects` and queue
+-- both of their objects for collection at `p_at` (gate S-4): an export made before an erasure
+-- or a redaction still holds the old name or note. The bucket keeps hidden versions for its
+-- lifecycle window (docs/operations/personal-data.md). Idempotent. Not callable by xp_app.
+create function app.privacy_drop_exports(p_studio uuid, p_projects uuid[], p_at timestamptz)
+returns integer
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_n integer;
+begin
+    with gone as (
+        delete from app.decision_exports e
+        where e.studio_id = p_studio and e.project_id = any(p_projects)
+        returning e.studio_id, e.id
+    ), keys as (
+        insert into app.gc_queue as q (object_key, studio_id, reason, not_before)
+        select k.key, g.studio_id, 'privacy', p_at
+        from gone g
+        cross join lateral (values
+            ('exports/' || g.studio_id || '/' || g.id || '/source.html'),
+            ('exports/' || g.studio_id || '/' || g.id || '/export.pdf')) as k (key)
+        on conflict (object_key) do update set not_before = least(q.not_before, excluded.not_before)
+        returning 1
+    )
+    -- (A data-modifying CTE runs to completion whether or not it is read.)
+    select count(*) into v_n from gone;
+    return v_n;
+end
+$$;
+
 -- The data side of a note redaction, idempotent. Not callable by xp_app.
 create function app.privacy_redact_core(p_record uuid, p_at timestamptz) returns boolean
 language plpgsql volatile security definer
@@ -345,11 +421,14 @@ as $$
 declare
     v_text text := app.privacy_redaction_text(p_at);
     v_studio uuid;
+    v_project uuid;
 begin
-    select r.studio_id into v_studio from app.on_behalf_records r where r.id = p_record;
+    select r.studio_id, r.project_id into v_studio, v_project
+    from app.on_behalf_records r where r.id = p_record;
     if not found then
         return false;
     end if;
+    perform app.privacy_drop_exports(v_studio, array[v_project], p_at);
     update app.on_behalf_records r set note = v_text
     where r.id = p_record and r.note is distinct from v_text;
     update app.audit_events a
@@ -425,10 +504,11 @@ begin
 end
 $$;
 
--- Redact one note on its own (a person's request without an erasure), logged as
--- `note_redaction`. Same checks as app.privacy_erase_user, except that any record of the
--- caller's studio qualifies (the route decides which person it is for).
-create function app.privacy_redact_note(p_record uuid, p_at timestamptz, p_reason text)
+-- Redact one note on its own, for `p_user` (a person's request without an erasure, or a note
+-- found after their erasure; gate C-12), logged as `note_redaction` with the person as subject.
+-- Same checks as app.privacy_erase_user: the note must be on one of the person's projects.
+create function app.privacy_redact_note(p_user uuid, p_record uuid, p_at timestamptz,
+                                        p_reason text)
 returns void
 language plpgsql volatile security definer
 set search_path = app, pg_temp
@@ -439,13 +519,19 @@ begin
     if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
         raise exception 'note redaction needs users.manage' using errcode = '42501';
     end if;
+    if not exists (select 1 from app.users u where u.id = p_user and u.studio_id = v_studio) then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
     if not exists (select 1 from app.on_behalf_records r
-                   where r.id = p_record and r.studio_id = v_studio) then
-        raise exception 'no such record' using errcode = '42501';
+                   where r.id = p_record and r.studio_id = v_studio)
+       or not app.privacy_note_is_theirs(p_record, p_user) then
+        raise exception 'note not on their projects' using errcode = '42501';
     end if;
     perform app.privacy_redact_core(p_record, p_at);
-    insert into app.privacy_requests (studio_id, kind, record_ids, at, by_user, reason)
-    values (v_studio, 'note_redaction', array[p_record], p_at, app.current_user_id(), p_reason);
+    insert into app.privacy_requests
+        (studio_id, kind, subject_user, record_ids, at, by_user, reason)
+    values (v_studio, 'note_redaction', p_user, array[p_record], p_at, app.current_user_id(),
+            p_reason);
 end
 $$;
 
@@ -521,7 +607,8 @@ revoke all on function app.privacy_erase_core(uuid, timestamptz) from public;
 revoke all on function app.privacy_redact_core(uuid, timestamptz) from public;
 revoke all on function app.privacy_note_is_theirs(uuid, uuid) from public;
 revoke all on function app.privacy_erase_user(uuid, timestamptz, text, uuid[]) from public;
-revoke all on function app.privacy_redact_note(uuid, timestamptz, text) from public;
+revoke all on function app.privacy_redact_note(uuid, uuid, timestamptz, text) from public;
+revoke all on function app.privacy_drop_exports(uuid, uuid[], timestamptz) from public;
 revoke all on function app.privacy_log_export(uuid, timestamptz, text) from public;
 revoke all on function app.privacy_session_summary(uuid) from public;
 revoke all on function app.privacy_reapply() from public;
@@ -530,7 +617,7 @@ grant execute on function app.current_user_has_studio_cap(text) to xp_app;
 grant execute on function app.privacy_redaction_text(timestamptz) to xp_app;
 grant execute on function app.privacy_note_is_theirs(uuid, uuid) to xp_app;
 grant execute on function app.privacy_erase_user(uuid, timestamptz, text, uuid[]) to xp_app;
-grant execute on function app.privacy_redact_note(uuid, timestamptz, text) to xp_app;
+grant execute on function app.privacy_redact_note(uuid, uuid, timestamptz, text) to xp_app;
 grant execute on function app.privacy_log_export(uuid, timestamptz, text) to xp_app;
 grant execute on function app.privacy_session_summary(uuid) to xp_app;
 
@@ -640,6 +727,10 @@ begin
         return query select 'nothing_to_restore'::text, 0;
         return;
     end if;
+    -- Lock the batch's files first (gate C-8): a purge in flight holds them (`for update skip
+    -- locked`) until it has flagged them, so the check below sees its flag; once locked here,
+    -- the purge skips them.
+    perform 1 from app.files f where f.id = any(v_batch.file_ids) order by f.id for update;
     if exists (select 1 from app.files f
                where f.id = any(v_batch.file_ids) and 'objects_purged' = any(f.flags)) then
         return query select 'too_late_to_restore'::text, 0;
@@ -909,13 +1000,21 @@ $$;
 -- H6: sign-in hygiene (README launch blockers) and security hardening.
 ------------------------------------------------------------------------------------------
 --
--- * A daily ceiling on wrong codes per identifier, across codes: `otp_challenges` counts its
---   failed attempts apart from the successful one, and the capped verification
---   `app.auth_verify_otp(…, p_max_failures, p_failure_window)` refuses ('capped') once the
---   identifier has p_max_failures failures in the window, even with a fresh, right code. It
---   counts decoy challenges (unknown, staff, malformed identifiers) the same way, so the answer
---   reveals nothing about who has an account. The window is judged on `expires_at` (set from the
---   API's injected clock); a challenge lives 10 minutes, so it is the window plus 10 minutes.
+-- * A daily ceiling on wrong codes per identifier AND browser (gate S-1/C-5 ruling):
+--   `otp_challenges` counts its failed attempts apart from the successful one, and the capped
+--   verification `app.auth_verify_otp(…, p_max_failures, p_failure_window)` refuses ('capped')
+--   once the identifier has p_max_failures failures in the window on challenges of the browser
+--   binding that is trying now, even with a fresh, right code. Another browser (the real person)
+--   with no failures of its own still signs in, so knowing someone's email no longer locks them
+--   out. It counts decoy challenges (unknown, staff, malformed identifiers) the same way, so the
+--   answer reveals nothing about who has an account. The window is judged on `expires_at` (set
+--   from the API's injected clock); a challenge lives 10 minutes, so it is the window plus 10
+--   minutes.
+-- * Per identifier, across browsers, the same number of failures within the window records one
+--   `app.ops_sign_in_alerts` row per person per IST day (only for an identifier that is a
+--   person's email or phone) and tells the API, which raises an Admin alert (a log line until
+--   Plan 7's alerts merge). An Admin clears a person's lock with
+--   `app.auth_clear_sign_in_lock(user)` (users.manage; audited by the API).
 -- * `app.auth_purge(now)`: the worker deletes expired challenges after 24 h, send-log rows after
 --   48 h, ended sessions after 30 days and invitation throttle rows after 7 days. Every window
 --   that reads those rows is shorter (15 min / 1 h / 24 h send and failure windows, 1 h / 24 h
@@ -933,9 +1032,10 @@ create index otp_send_log_sent_idx on app.otp_send_log (sent_at);
 create index sessions_expires_idx on app.sessions (expires_at);
 create index invite_throttle_log_at_idx on app.invite_throttle_log (at);
 
--- Wrong codes for p_identifier within p_window before p_now (decoys included).
+-- Wrong codes for p_identifier within p_window before p_now (decoys included): on challenges
+-- of the browser binding p_binding, or of every browser when p_binding is null.
 create function app.otp_failures_today(
-    p_studio uuid, p_identifier text, p_now timestamptz, p_window interval
+    p_studio uuid, p_identifier text, p_now timestamptz, p_window interval, p_binding bytea
 ) returns bigint
 language sql stable security definer
 set search_path = app, pg_temp
@@ -945,7 +1045,27 @@ as $$
     where c.studio_id = p_studio
       and c.identifier = p_identifier
       and c.expires_at > p_now - p_window
+      and (p_binding is null or c.browser_binding = p_binding)
 $$;
+
+-- One row per person and IST day on which their identifier (email or phone) reached the
+-- per-identifier alert threshold of wrong codes, across browsers. No contact, no name: the
+-- person's id, the day, the count. The API raises the Admin alert when the row is new; H7's
+-- watchdog (xp_ops) may read it too.
+create table app.ops_sign_in_alerts (
+    studio_id uuid not null references app.studios (id),
+    user_id   uuid not null,
+    day       date not null,
+    failures  integer not null check (failures > 0),
+    at        timestamptz not null,
+    primary key (studio_id, user_id, day),
+    foreign key (user_id, studio_id) references app.users (id, studio_id) on delete cascade
+);
+alter table app.ops_sign_in_alerts enable row level security;
+alter table app.ops_sign_in_alerts force row level security;
+create policy owner_all on app.ops_sign_in_alerts as permissive for all to xp_migrator
+    using (true) with check (true);
+revoke all on app.ops_sign_in_alerts from public;
 
 -- The earlier verification keeps its contract (an older API image may still call it during a
 -- release) and now also counts its failures.
@@ -967,16 +1087,19 @@ end
 $$;
 
 -- One verification attempt at p_now, with the daily ceiling. Returns
---   ('ok', studio, identifier, channel): the code and browser binding match; consumed;
---   ('capped', null, null, null): the identifier already has p_max_failures wrong codes within
---      p_failure_window; nothing is counted or consumed;
---   no row: unknown, consumed or expired challenge, or a wrong code (counted; the attempt that
---      reaches p_max_attempts burns the challenge).
--- A null p_max_failures disables the ceiling. Run on the pool (autocommit).
+--   ('ok', studio, identifier, channel, null): the code and browser binding match; consumed;
+--   ('capped', null, null, null, null): the identifier already has p_max_failures wrong codes
+--      within p_failure_window from the browser binding p_browser_binding; nothing is counted
+--      or consumed;
+--   ('failed', studio, identifier, null, alert_user): a wrong code (counted; the attempt that
+--      reaches p_max_attempts burns the challenge). alert_user is set once per person and IST
+--      day, by the failure that brings the identifier (every browser) to p_max_failures;
+--   no row: unknown, consumed or expired challenge.
+-- A null p_max_failures disables the ceiling and the alert. Run on the pool (autocommit).
 create function app.auth_verify_otp(
     p_challenge_id uuid, p_code_hash bytea, p_browser_binding bytea, p_now timestamptz,
     p_max_attempts integer, p_max_failures integer, p_failure_window interval
-) returns table (outcome text, studio_id uuid, identifier text, channel text)
+) returns table (outcome text, studio_id uuid, identifier text, channel text, alert_user uuid)
 language plpgsql volatile security definer
 set search_path = app, pg_temp
 as $$
@@ -984,6 +1107,8 @@ as $$
 declare
     v app.otp_challenges%rowtype;
     v_attempts integer;
+    v_total bigint;
+    v_alert uuid;
 begin
     select * into v
     from app.otp_challenges c
@@ -998,9 +1123,10 @@ begin
         -- Serialise attempts on one identifier so concurrent guesses cannot pass the ceiling.
         perform pg_advisory_xact_lock(
             hashtextextended('xp_otp_failures:' || v.studio_id::text || ':' || v.identifier, 0));
-        if app.otp_failures_today(v.studio_id, v.identifier, p_now, p_failure_window)
+        if app.otp_failures_today(v.studio_id, v.identifier, p_now, p_failure_window,
+                                  p_browser_binding)
            >= p_max_failures then
-            return query select 'capped'::text, null::uuid, null::text, null::text;
+            return query select 'capped'::text, null::uuid, null::text, null::text, null::uuid;
             return;
         end if;
     end if;
@@ -1010,7 +1136,7 @@ begin
         update app.otp_challenges c
         set attempts = v_attempts, consumed_at = p_now
         where c.id = v.id;
-        return query select 'ok'::text, v.studio_id, v.identifier, v.channel;
+        return query select 'ok'::text, v.studio_id, v.identifier, v.channel, null::uuid;
         return;
     end if;
 
@@ -1019,6 +1145,24 @@ begin
         failed_attempts = c.failed_attempts + 1,
         consumed_at = case when v_attempts >= p_max_attempts then p_now end
     where c.id = v.id;
+
+    -- The per-identifier alert: every browser's failures, once per person and IST day.
+    if p_max_failures is not null then
+        v_total := app.otp_failures_today(v.studio_id, v.identifier, p_now, p_failure_window,
+                                          null);
+        if v_total >= p_max_failures then
+            insert into app.ops_sign_in_alerts as a (studio_id, user_id, day, failures, at)
+            select v.studio_id, u.id, (p_now at time zone 'Asia/Kolkata')::date, v_total, p_now
+            from app.users u
+            where u.studio_id = v.studio_id
+              and (lower(u.email::text) = lower(v.identifier) or u.phone = v.identifier)
+            order by u.id
+            limit 1
+            on conflict do nothing
+            returning a.user_id into v_alert;
+        end if;
+    end if;
+    return query select 'failed'::text, v.studio_id, v.identifier, null::text, v_alert;
 end
 $$;
 
@@ -1046,14 +1190,47 @@ begin
 end
 $$;
 
-revoke all on function app.otp_failures_today(uuid, text, timestamptz, interval) from public;
+revoke all on function app.otp_failures_today(uuid, text, timestamptz, interval, bytea) from public;
 revoke all on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval) from public;
 revoke all on function app.auth_purge(timestamptz) from public;
 grant execute on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval) to xp_app;
 grant execute on function app.auth_purge(timestamptz) to xp_worker;
 
+-- Clear a person's sign-in lock (gate P-2): forget the wrong codes on their email and phone, in
+-- every browser. Returns how many challenges had failures. An active studio user with
+-- users.manage only, for a person of their studio (insufficient_privilege otherwise); the API
+-- audits it (`user.sign_in_lock_cleared`).
+create function app.auth_clear_sign_in_lock(p_user uuid) returns integer
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+    v_contacts text[];
+    v_n integer;
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'clearing a sign-in lock needs users.manage' using errcode = '42501';
+    end if;
+    select array_remove(array[lower(u.email::text), lower(u.phone)], null) into v_contacts
+    from app.users u where u.id = p_user and u.studio_id = v_studio;
+    if not found then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
+    update app.otp_challenges c set failed_attempts = 0
+    where c.studio_id = v_studio and lower(c.identifier) = any(v_contacts)
+      and c.failed_attempts > 0;
+    get diagnostics v_n = row_count;
+    return v_n;
+end
+$$;
+revoke all on function app.auth_clear_sign_in_lock(uuid) from public;
+grant execute on function app.auth_clear_sign_in_lock(uuid) to xp_app;
+
 -- Functions the owner creates in `app` from now on are not executable by PUBLIC unless granted.
-alter default privileges for role xp_migrator in schema app revoke execute on functions from public;
+-- Without `in schema`: the PUBLIC execute grant is a global default, which a per-schema entry
+-- cannot revoke (gate S-3).
+alter default privileges for role xp_migrator revoke execute on functions from public;
 
 ------------------------------------------------------------------------------------------
 -- H4: abuse limits (D7) and the burst query (D9)

@@ -586,3 +586,38 @@ async fn pdf_html_escapes_every_value(pool: PgPool) {
     assert!(html.contains("&lt;b&gt;Alpha&lt;/b&gt;"));
     assert!(html.contains("Lena &lt;svg onload=x&gt;"));
 }
+
+/// Gate S-5: the CSV export is a GET that writes an audit entry and spends the export
+/// allowance, so a request another site started (`Sec-Fetch-Site: cross-site` or `same-site`)
+/// is refused before it runs.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn csv_refuses_cross_site(pool: PgPool) {
+    let w = world(pool).await;
+    scenario(&w, "Riya agreed on the call").await;
+    for site in ["cross-site", "same-site"] {
+        let res =
+            w.h.send(
+                axum::http::Request::get(csv_uri(w.p1))
+                    .header(header::COOKIE, format!("xp_session={}", w.lena_s))
+                    .header("sec-fetch-site", site)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{site}");
+        assert_eq!(body_json(res).await, json!({"error": "cross_site"}));
+    }
+    assert!(audit_rows(&w).await.is_empty());
+    // Same origin (the web's own fetch) still works.
+    let res =
+        w.h.send(
+            axum::http::Request::get(csv_uri(w.p1))
+                .header(header::COOKIE, format!("xp_session={}", w.lena_s))
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(audit_rows(&w).await.len(), 1);
+}

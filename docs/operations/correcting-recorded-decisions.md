@@ -49,7 +49,7 @@ Worked example: on 5 Dec Lena recorded the client's approval of version 3 of "Lo
 
 The decision was right, but its note is wrong (a typo, the wrong person's name, the wrong channel).
 
-Nothing edits a note. If the mistake matters, record nothing new: tell the client and keep an explanation in your own records. The only way a note's text ever changes is a personal-data removal, when the person the note names asks for their data to be erased (see `personal-data.md`). That is for personal data only, never for settling a disagreement about what was agreed.
+Nothing edits a note. If the mistake matters, record nothing new: tell the client and keep an explanation in your own records. The only way a note's text ever changes is a personal-data removal, when the person the note names asks for their data to be erased (an Admin does it from that person's **Personal data** page under People). That is for personal data only, never for settling a disagreement about what was agreed.
 
 ## What you cannot do
 

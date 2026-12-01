@@ -1,8 +1,12 @@
 <script lang="ts">
 	import type { components } from '$lib/api/schema';
 	import { formatDay, formatInstant } from '$lib/format';
+	import { sendJson } from '$lib/api/client';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import EraseDialog from './EraseDialog.svelte';
-	import { exportHref } from './person-data';
+	import RedactNoteDialog from './RedactNoteDialog.svelte';
+	import { clearLockHref, exportHref, lockClearedText } from './person-data';
 
 	/**
 	 * A person's data for an Admin (`users.manage`; Plan 8 H5): download everything held about
@@ -14,6 +18,27 @@
 
 	let eraseOpen = $state(false);
 	const mentioning = $derived(person.notes.filter((n) => n.mentions));
+	type Note = (typeof person.notes)[number];
+	let redactOpen = $state(false);
+	let redacting: Note | null = $state(null);
+	const mutator = useMutator();
+	let lockMessage = $state('');
+
+	function removeNote(n: Note) {
+		redacting = n;
+		redactOpen = true;
+	}
+
+	/** Gate P-2: forget the wrong sign-in codes on their email and phone. */
+	async function clearLock() {
+		if (mutator.busy) return;
+		lockMessage = '';
+		const result = await mutator.run<{ cleared: number }>(
+			() => sendJson(fetch, 'POST', clearLockHref(person.id)),
+			{ done: (d) => lockClearedText(person.display_name, d?.cleared ?? 0), invalidate: false }
+		);
+		lockMessage = messageOf(result);
+	}
 </script>
 
 <section class="card" aria-labelledby="person-data-title">
@@ -46,6 +71,49 @@
 				</li>
 			{/each}
 		</ul>
+	{/if}
+
+	{#if !person.erased_at}
+		<h2>Sign-in lock</h2>
+		<p>
+			After 20 wrong codes in a day, sign-in from that browser pauses for a day. If they are locked
+			out, clear it: their wrong codes are forgotten and they can sign in at once.
+		</p>
+		<button
+			type="button"
+			class="btn secondary"
+			disabled={previewing}
+			aria-disabled={mutator.busy ? 'true' : undefined}
+			onclick={clearLock}
+			data-testid="clear-sign-in-lock">Clear sign-in lock</button
+		>
+		<FormMessage message={lockMessage} />
+	{/if}
+
+	<h2>Remove one agreement note</h2>
+	{#if person.notes.length === 0}
+		<p class="muted">There are no agreement notes on their projects.</p>
+	{:else}
+		<p>
+			Every agreement note on their projects. Remove a note that holds their personal details, also
+			after an erasure. The decision it explains stays.
+		</p>
+		<ul class="notes" data-testid="all-notes">
+			{#each person.notes as n (n.id)}
+				<li>
+					<strong>{n.project_code}</strong> · agreed {formatDay(n.agreed_on)}
+					{#if n.redacted}
+						<span class="muted">(removed)</span>
+					{:else if !previewing}
+						<button type="button" class="link-button" onclick={() => removeNote(n)} data-testid="remove-note"
+							>Remove this note…</button
+						>
+					{/if}
+					<span class="note">{n.note}</span>
+				</li>
+			{/each}
+		</ul>
+		<RedactNoteDialog bind:open={redactOpen} personId={person.id} note={redacting} />
 	{/if}
 
 	<h2>Erasure request</h2>

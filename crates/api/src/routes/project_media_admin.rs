@@ -50,6 +50,8 @@ pub struct MediaDeletionView {
     /// After this instant the objects are queued for purge and it cannot be undone.
     pub restore_until: String,
     pub restorable: bool,
+    /// Every file of the batch has been queued for purge: removed from storage.
+    pub purged: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -107,6 +109,7 @@ async fn status(
             bytes: b.bytes,
             restore_until: instant(b.restore_until),
             restorable: b.restorable,
+            purged: b.purged,
         }),
     }))
 }

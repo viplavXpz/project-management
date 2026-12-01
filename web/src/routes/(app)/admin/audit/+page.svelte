@@ -9,16 +9,19 @@
 	let { data } = $props();
 
 	const filters = $derived(data.filters as AuditFilters);
-	/** Rows loaded by "Load more", on top of the first page. Reset whenever the filters change. */
-	let more = $state<AuditRowView[]>([]);
-	let cursor = $state<string | null>(null);
+	/**
+	 * Rows loaded by "Load more", on top of the first page, and the page they continue. They
+	 * count only while that first page is still the one shown: a filter change loads a new page
+	 * and drops them in the same render (QA-1: an `$effect` reset them one render late, so the
+	 * old extra rows were joined to the new page and the keyed list held duplicates).
+	 */
+	let extra = $state.raw<{ of: unknown; rows: AuditRowView[]; next: string | null } | null>(null);
 	let loading = $state(false);
-	let loadError = $state('');
-	$effect(() => {
-		more = [];
-		cursor = data.page.next ?? null;
-		loadError = '';
-	});
+	let failedOn = $state.raw<unknown>(null);
+	const current = $derived(extra && extra.of === data.page ? extra : null);
+	const more = $derived(current?.rows ?? []);
+	const cursor = $derived(current ? current.next : (data.page.next ?? null));
+	const loadError = $derived(failedOn === data.page ? 'Could not load more entries. Try again.' : '');
 	const rows = $derived([...(data.page.rows as AuditRowView[]), ...more]);
 
 	function apply(next: AuditFilters) {
@@ -33,17 +36,20 @@
 	async function loadMore() {
 		if (!cursor || loading) return;
 		loading = true;
-		loadError = '';
+		failedOn = null;
+		const of = data.page;
+		const before = more;
 		const params = filtersToParams(filters);
 		params.set('before', cursor);
 		try {
 			const res = await api(fetch, `/api/admin/audit?${params}`);
 			if (!res.ok) throw new Error(String(res.status));
 			const page = (await res.json()) as AuditPage;
-			more = [...more, ...(page.rows as AuditRowView[])];
-			cursor = page.next ?? null;
+			// The filters changed while this was loading: the answer belongs to the old list.
+			if (of !== data.page) return;
+			extra = { of, rows: [...before, ...(page.rows as AuditRowView[])], next: page.next ?? null };
 		} catch {
-			loadError = 'Could not load more entries. Try again.';
+			failedOn = of;
 		} finally {
 			loading = false;
 		}

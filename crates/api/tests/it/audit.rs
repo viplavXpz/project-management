@@ -163,6 +163,22 @@ async fn bad_range(pool: PgPool) {
     let (status, body) = w.get("/api/admin/audit?actor=not-a-uuid", &w.admin).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"], "invalid_filter");
+    // QA-4: a `recorded` that is neither on nor off is refused, not silently dropped.
+    for q in ["recorded=maybe", "recorded=2", "recorded=yes"] {
+        let (status, body) = w.get(&format!("/api/admin/audit?{q}"), &w.admin).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{q}: {body}");
+        assert_eq!(body["error"], "invalid_filter", "{q}");
+    }
+    for q in [
+        "recorded=1",
+        "recorded=true",
+        "recorded=0",
+        "recorded=false",
+        "recorded=",
+    ] {
+        let (status, _) = w.get(&format!("/api/admin/audit?{q}"), &w.admin).await;
+        assert_eq!(status, StatusCode::OK, "{q}");
+    }
     // Exactly a year is fine.
     let (status, _) = w
         .get("/api/admin/audit?from=2025-12-01&to=2026-11-30", &w.admin)

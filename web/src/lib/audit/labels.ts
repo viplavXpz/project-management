@@ -20,6 +20,7 @@ export const LABELS: Record<string, string> = {
 	'user.deactivated': 'Deactivated a person',
 	'user.reactivated': 'Reactivated a person',
 	'user.deleted': 'Deleted a person',
+	'user.sign_in_lock_cleared': "Cleared a person's sign-in lock",
 	'user.assignments_removed': "Removed a person's project assignments",
 	'company.created': 'Added a client company',
 	'project_member.removed': 'Removed a person from a project',
