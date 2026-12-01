@@ -135,10 +135,12 @@ test('tray_to_person_assigns', async ({ page }) => {
 	const from = (await item.boundingBox())!;
 	const ravi = page.getByRole('group', { name: 'Ravi' });
 	await ravi.scrollIntoViewIfNeeded();
-	const target = (await ravi.boundingBox())!;
+	// A person's row spans the whole scrolling width, so aim at the part of it that is on screen.
+	const row = (await ravi.boundingBox())!;
+	const view = (await page.locator('[data-timeline]').boundingBox())!;
 	await page.mouse.move(from.x + 10, from.y + 10);
 	await page.mouse.down();
-	await page.mouse.move(target.x + 300, target.y + target.height / 2, { steps: 10 });
+	await page.mouse.move(view.x + view.width / 2, row.y + row.height / 2, { steps: 10 });
 	await page.mouse.up();
 	await expect(page.getByRole('group', { name: 'Ravi' }).getByRole('button', { name: /^Comp,/ })).toBeVisible();
 });
@@ -167,7 +169,7 @@ test('double_booking_warning_after_move', async ({ page }) => {
 	const kavya = page.getByRole('group', { name: 'Kavya' });
 	const dy = (await centreOf(meera)) - (await centreOf(kavya));
 	await drag(page, bar(page, /^Storyboard,/), 0, dy);
-	await expect(page.getByText(/Meera is now double-booked/)).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: /Meera is now double-booked/ })).toBeVisible();
 });
 
 test('two_tabs_second_save_refreshes', async ({ page, context }) => {
@@ -215,7 +217,11 @@ test('keyboard_alternative_for_every_drag', async ({ page }) => {
 		await page.keyboard.press('Enter');
 		dialog = page.getByRole('dialog', { name: 'Change: Storyboard' });
 		await press(dialog.getByRole('combobox', { name: /Person|With/ }));
-		await page.getByRole('option', { name: to }).focus();
+		// Arrow keys move the list's highlight; Enter picks the highlighted option.
+		const option = page.getByRole('option', { name: to });
+		await page.keyboard.press('Home');
+		for (let i = 0; i < 15 && (await option.getAttribute('data-highlighted')) === null; i++) await page.keyboard.press('ArrowDown');
+		await expect(option).toHaveAttribute('data-highlighted', '');
 		await page.keyboard.press('Enter');
 		await press(dialog.getByRole('button', { name: 'Save' }));
 		await expect(dialog).toBeHidden();
