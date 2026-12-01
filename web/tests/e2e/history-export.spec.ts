@@ -75,8 +75,10 @@ test('lead_downloads_csv_with_recorded_row @ci', async ({ browser }) => {
 	await open(lead, projectPage());
 	await lead.getByTestId('decision-history-link').click();
 	await expect(lead).toHaveURL(new RegExp(`${historyPage()}$`));
-	await expect(lead.getByRole('heading', { name: 'Decision history' })).toBeVisible();
-	await expect(lead.getByRole('region', { name: 'History' })).toContainText('Recorded for the client');
+	// The shared history page (Plan 6's, with H3's export block for studio users who may export).
+	await expect(lead.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+	await expect(lead.getByRole('region', { name: 'Export' })).toBeVisible();
+	await expect(lead.locator('main')).toContainText('Recorded for the client');
 
 	const [download] = await Promise.all([
 		lead.waitForEvent('download'),
@@ -131,8 +133,13 @@ test('artist_has_no_link_and_gets_404 @ci', async ({ browser }) => {
 
 test('client_gets_404 @ci', async ({ page }) => {
 	await signInAs(page, seed.client_email);
+	// Plan 6's shared history page is open to the client, but it never offers the export (H3-R1).
 	const res = await page.goto(historyPage());
-	expect(res?.status()).toBe(404);
+	expect(res?.status()).toBe(200);
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Download CSV' })).toHaveCount(0);
 	for (const r of [
 		await page.request.get(`/api/projects/${seed.project_visible}/history/export.csv`),
 		await page.request.post(`/api/projects/${seed.project_visible}/history/export`, { data: { format: 'pdf' } })
