@@ -12,6 +12,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { API, WEB } from "./stack";
+import { wakingHours } from "./review-helpers";
 
 test.use({ baseURL: WEB });
 
@@ -48,7 +49,7 @@ async function signInAs(page: Page, email: string) {
 }
 
 async function drain(request: APIRequestContext) {
-  const res = await request.post(`${API}/api/test/notify/drain`, { data: {} });
+  const res = await request.post(`${API}/api/test/notify/drain`, { data: { now: wakingHours() } });
   expect(res.ok(), `drain: ${await res.text()}`).toBeTruthy();
 }
 
@@ -111,7 +112,7 @@ test("lead_records_plan_client_gets_on_your_behalf", async ({
   );
   expect(mail, "an email to the client").toBeTruthy();
   expect(mail!.text).toMatch(
-    /Recorded on your behalf: confirmation of the plan for .+, agreed on a call, \w{3} \d{1,2} \w{3}\. Note from the studio: "Riya agreed the dates on the Monday call\." If this isn't right, reply to the studio\./,
+    /Recorded on your behalf: confirmation of the plan for .+, agreed on a call, \w{3} \d{1,2} \w{3}\. Note from the studio: "Riya agreed the dates on the Monday call\."\. If this isn't right, reply to the studio\./,
   );
   for (const text of [mail!.subject, mail!.text, mail!.html ?? ""]) {
     expect(text).not.toContain("Lena");

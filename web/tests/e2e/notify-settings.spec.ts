@@ -92,7 +92,7 @@ test('mute_email_for_reviews', async ({ page, request }) => {
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).not.toBeChecked();
 	// Muting one channel leaves the others.
-	await expect(page.getByRole('switch', { name: 'Email for Rounds' })).toBeChecked();
+	await expect(page.getByRole('switch', { name: 'Email for Review rounds' })).toBeChecked();
 	await expect(page.getByText('Quiet hours: 9 pm – 9 am (your time)')).toBeVisible();
 });
 

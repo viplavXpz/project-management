@@ -302,6 +302,43 @@ async fn finals_withdrawn_says_took_back_with_reason(pool: PgPool) {
     assert_eq!(n.4, "The studio took back Final 1: A frame was missing.");
 }
 
+/// A final without a file label is still announced, as the client sees it: "Final {number}".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn finals_without_a_label_are_called_final_n(pool: PgPool) {
+    let w = world(pool).await;
+    w.s.history_row(
+        w.project,
+        "finals_released",
+        "studio",
+        Some(w.lead),
+        None,
+        Uuid::now_v7(),
+        d(12, 1),
+        json!({"client_number": 2, "label": null}),
+    )
+    .await
+    .unwrap();
+    w.s.history_row(
+        w.project,
+        "finals_withdrawn",
+        "studio",
+        Some(w.lead),
+        None,
+        Uuid::now_v7(),
+        d(12, 1),
+        json!({"client_number": 2, "label": null, "reason": "A frame was missing"}),
+    )
+    .await
+    .unwrap();
+    pin_history(&w, t0()).await;
+    fanout(&w, t0()).await;
+    let all = notices(&w).await;
+    let released = of_event(&all, w.riya, "finals_released")[0];
+    assert_eq!(released.4, "Final 2.");
+    let withdrawn = of_event(&all, w.riya, "finals_withdrawn")[0];
+    assert_eq!(withdrawn.3, "Kestrel film: the studio took back Final 2");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn studio_note_only_when_marked_for_client(pool: PgPool) {
     let w = world(pool).await;

@@ -47,10 +47,10 @@ test('client_sees_new_version_without_reload', async ({ page, browser, request }
 	await page.locator('html[data-hydrated]').waitFor();
 	await opened;
 	await mark(page);
-	await expect(page.getByText(`V${f.client_number}`, { exact: false })).toHaveCount(0);
+	await expect(page.getByText(`Version ${f.client_number}`, { exact: false })).toHaveCount(0);
 
 	expect((await lead.request.post(`/api/projects/${f.project_id}/versions/${f.version_id}/share`)).ok()).toBeTruthy();
-	await expect(page.getByText(`V${f.client_number}`, { exact: false }).first()).toBeVisible({ timeout: 5_000 });
+	await expect(page.getByText(`Version ${f.client_number}`, { exact: false }).first()).toBeVisible({ timeout: 5_000 });
 	await notReloaded(page);
 });
 
@@ -115,13 +115,13 @@ test('offline_then_online_catches_up', async ({ page, browser, request }) => {
 	// The phone loses the network; the change happens meanwhile.
 	await page.context().setOffline(true);
 	expect((await lead.request.post(`/api/projects/${f.project_id}/versions/${f.version_id}/share`)).ok()).toBeTruthy();
-	await expect(page.getByText(`V${f.client_number}`, { exact: false })).toHaveCount(0);
+	await expect(page.getByText(`Version ${f.client_number}`, { exact: false })).toHaveCount(0);
 
 	// Back online: the stream reopens from its last cursor and the change appears.
 	const reopened = liveOpen(page);
 	await page.context().setOffline(false);
 	await reopened;
-	await expect(page.getByText(`V${f.client_number}`, { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+	await expect(page.getByText(`Version ${f.client_number}`, { exact: false }).first()).toBeVisible({ timeout: 10_000 });
 	await notReloaded(page);
 });
 

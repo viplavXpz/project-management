@@ -255,6 +255,9 @@ test('two_tabs_second_save_refreshes', async ({ page, context }) => {
 	await signIn(page);
 	await open(page, fx.today, 'person');
 	const other = await context.newPage();
+	// Live updates would refresh the second tab by themselves; this tab has lost its stream
+	// (a phone that went to sleep), so it still shows the old dates when the first tab saves.
+	await other.route('**/api/live**', (route) => route.abort());
 	await open(other, fx.today, 'person');
 	// The first tab moves Storyboard a day; the second still shows the old dates.
 	await drag(page, bar(page, /^Storyboard,/), DAY);

@@ -5,7 +5,7 @@
  */
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { API, WEB } from './stack';
-import { reviewFixture, seed, signInAs } from './review-helpers';
+import { reviewFixture, seed, signInAs, wakingHours } from './review-helpers';
 
 test.use({ baseURL: WEB });
 
@@ -30,7 +30,7 @@ interface Sent {
 }
 
 async function drain(request: APIRequestContext) {
-	const res = await request.post(`${API}/api/test/notify/drain`, { data: {} });
+	const res = await request.post(`${API}/api/test/notify/drain`, { data: { now: wakingHours() } });
 	expect(res.ok(), `drain: ${await res.text()}`).toBeTruthy();
 	return res.json();
 }

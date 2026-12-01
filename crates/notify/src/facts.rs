@@ -680,7 +680,12 @@ pub async fn load(
             let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
             };
-            let Some(text) = str_at(&row.data, &["label"]) else {
+            // A final without a file label is "Final {number}", as the client sees it.
+            let Some(text) = str_at(&row.data, &["label"]).or_else(|| {
+                at(&row.data, &["client_number"])
+                    .and_then(Value::as_i64)
+                    .map(|n| format!("Final {n}"))
+            }) else {
                 return Ok(None);
             };
             let who = vec![Who::ClientHolders(Cap::FinalDownload)];
