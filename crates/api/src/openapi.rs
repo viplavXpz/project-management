@@ -70,6 +70,10 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ),
         // Plan 8
         ("exports", routes::exports::Doc::openapi()),
+        ("contact", routes::contact::Doc::openapi()),
+        // Plan 6 client home and progress.
+        ("client_progress", routes::client_progress::Doc::openapi()),
+        ("client_home", routes::client_home::Doc::openapi()),
     ]
 }
 

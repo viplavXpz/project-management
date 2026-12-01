@@ -9,8 +9,8 @@
 	client able to send or approve is information, never a block (D40). Slice E's `ProjectReview`
 	shows the round history and the extra-round cards.
 
-	Client: one line per milestone (ClientProject puts the review items in "Your action" with
-	`clientActions` and passes the state it loaded as `review`). Never a lateness penalty, never a
+	Client: one line per milestone (the review items of "Your action" come from the server's
+	`GET …/progress`, Plan 6). Never a lateness penalty, never a
 	studio name.
 -->
 <script lang="ts">

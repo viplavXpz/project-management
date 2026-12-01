@@ -805,16 +805,24 @@ pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<ClientDateChangeRow>, sqlx::Error> {
+    Ok(list_client_many(conn, &[project])
+        .await?
+        .into_iter()
+        .map(|(_, r)| r)
+        .collect())
+}
+
+/// [`list_client`] for several projects in one statement: each row with its project id, newest
+/// request first within a project.
+pub async fn list_client_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<Vec<(Uuid, ClientDateChangeRow)>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
     let rows = sqlx::query(
-        "select r.id, r.kind, r.milestone_id, r.milestone_name, \
-                r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at, \
-                r.decided_at, r.decided_by, r.decision_note, \
-                o.via, o.agreed_on, o.note \
-         from app.date_change_requests r \
-         left join app.on_behalf_records o on o.id = r.on_behalf_id \
-         where r.project_id = $1 order by r.requested_at desc, r.id desc",
+        "select r.project_id, r.id, r.kind, r.milestone_id, r.milestone_name,                 r.from_date, r.to_date, r.reason, r.status, r.requested_by, r.requested_at,                 r.decided_at, r.decided_by, r.decision_note,                 o.via, o.agreed_on, o.note          from app.date_change_requests r          left join app.on_behalf_records o on o.id = r.on_behalf_id          where r.project_id = any($1)          order by r.project_id, r.requested_at desc, r.id desc",
     )
-    .bind(project.as_uuid())
+    .bind(&ids)
     .fetch_all(conn)
     .await?;
     rows.iter()
@@ -824,7 +832,7 @@ pub async fn list_client(
                 row.try_get("agreed_on")?,
                 row.try_get("note")?,
             )?;
-            from_row(row, on_behalf)
+            Ok((row.try_get("project_id")?, from_row(row, on_behalf)?))
         })
         .collect()
 }

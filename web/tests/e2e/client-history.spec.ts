@@ -175,7 +175,7 @@ test('client_sees_the_milestone_of_an_early_shared_version', async ({ page, brow
 	// The rest of the never-sent plan stays the studio's: no progress line.
 	await open(page, projectPage());
 	await expect(page.getByText('The studio is still planning this project.')).toBeVisible();
-	await expect(page.getByRole('region', { name: 'Progress' }).getByRole('listitem')).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Where things stand' }).getByRole('listitem')).toHaveCount(0);
 	await lead.context().close();
 });
 
@@ -193,9 +193,8 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 
 	await signInAs(page, seed.client_email);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-plan')).toContainText(
-		'A client lead confirms the plan here, or tells the studio, who records it for you.'
-	);
+	// P-2: she was the only lead, so no active client lead remains: the studio is waiting.
+	await expect(page.getByTestId('action-plan')).toContainText('Waiting for the studio to hear from your team');
 	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
 
 	// The plan is agreed (recorded); then the studio asks to move a date.
@@ -207,9 +206,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	});
 	expect(asked.status()).toBe(201);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-date-change')).toContainText(
-		'A client lead decides this here, or tells the studio, who records it for you.'
-	);
+	await expect(page.getByTestId('action-date-change')).toContainText('Waiting for the studio to hear from your team');
 	await expect(page.getByRole('button', { name: 'Decline' })).toHaveCount(0);
 	await lead.context().close();
 });

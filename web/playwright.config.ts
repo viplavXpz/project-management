@@ -83,6 +83,8 @@ export default defineConfig({
 					EMAIL_PROVIDER: 'capture',
 					GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 					WHATSAPP_PROVIDER: 'fake',
+					// Plan 6: the studio note offers "Also send to the client".
+					CLIENT_NOTIFICATIONS: 'on',
 					...storageEnv,
 					BIND_ADDR: `127.0.0.1:${apiPort(n)}`,
 					RUST_LOG: 'warn',

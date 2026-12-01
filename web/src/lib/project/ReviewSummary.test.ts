@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { versionDueLine, clientActions, reviewLine, roundsText, shortDay, turnText, type ReviewClient, type ReviewStudio } from './review-summary';
+import { versionDueLine, reviewLine, roundsText, shortDay, turnText, type ReviewClient, type ReviewStudio } from './review-summary';
 
 const TODAY = '2026-12-05';
 
@@ -117,42 +117,6 @@ describe('review_summary_lines', () => {
 		expect(reviewLine(studio({ state: 'not_shared', current_version: undefined }), 'studio', TODAY).text).toBe(
 			'Nothing shared for review yet'
 		);
-	});
-});
-
-describe('client_your_action_items', () => {
-	const powers = { comment: true, send: true, approve: true, request_extra: true };
-	it('lists the review to do and the drafts to send; a pending extra round is the studio move, not an action (P-5)', () => {
-		const items = clientActions(
-			'p1',
-			[
-				client({ drafts: 5 }),
-				client({ milestone_id: 'm2', milestone_name: 'Packshots', state: 'extra_pending', client_number: 1 }),
-				client({ milestone_id: 'm3', state: 'approved' })
-			],
-			powers,
-			TODAY
-		);
-		expect(items).toEqual([
-			{
-				key: 'review-m1',
-				text: 'Review Version 3 of Hero film · feedback due Tue 8 Dec',
-				href: '/projects/p1/versions/v3',
-				action: 'Open the review'
-			},
-			{
-				key: 'drafts-m1',
-				text: 'Your team has 5 draft comments waiting to be sent',
-				href: '/projects/p1/versions/v3',
-				action: 'Open the drafts'
-			}
-		]);
-	});
-
-	it('drafts are mentioned only to people who can send; one draft is singular', () => {
-		const one = [client({ drafts: 1 })];
-		expect(clientActions('p1', one, { ...powers, send: false }, TODAY).map((i) => i.key)).toEqual(['review-m1']);
-		expect(clientActions('p1', one, powers, TODAY)[1].text).toBe('Your team has 1 draft comment waiting to be sent');
 	});
 });
 

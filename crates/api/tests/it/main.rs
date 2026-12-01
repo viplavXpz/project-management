@@ -6,8 +6,12 @@ mod admin_jobs;
 mod audit;
 mod bootstrap;
 mod briefs;
+mod client_home;
+mod client_progress;
+mod client_standing;
 mod comments;
 mod common;
+mod contact_note;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]
 mod decisions_fixture;

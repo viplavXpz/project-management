@@ -1667,6 +1667,37 @@
         ]
       }
     },
+    "/api/me/home": {
+      "get": {
+        "tags": [
+          "client"
+        ],
+        "operationId": "home",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientHome"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "studio callers"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me/uploads": {
       "get": {
         "tags": [
@@ -2880,6 +2911,93 @@
             "description": ""
           },
           "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/contact": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "replace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetContact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
             "description": ""
           }
         },
@@ -5190,6 +5308,46 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/progress": {
+      "get": {
+        "tags": [
+          "client"
+        ],
+        "operationId": "progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientProgress"
+                }
+              }
+            }
+          },
+          "404": {
             "description": ""
           }
         },
@@ -8628,6 +8786,22 @@
           }
         }
       },
+      "Candidate": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CapEntry": {
         "type": "object",
         "required": [
@@ -9063,6 +9237,50 @@
           "whatsapp"
         ]
       },
+      "ClientHome": {
+        "type": "object",
+        "description": "The client home.",
+        "required": [
+          "today",
+          "first_name",
+          "needs_you",
+          "truncated",
+          "projects",
+          "recent"
+        ],
+        "properties": {
+          "first_name": {
+            "type": "string"
+          },
+          "needs_you": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedItem"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeProjectView"
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentEntry"
+            }
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the answer was computed for."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More projects than the 30 with detail: the others have no progress line."
+          }
+        }
+      },
       "ClientPowers": {
         "type": "object",
         "description": "What a client person may do in the review of a project.",
@@ -9084,6 +9302,90 @@
           },
           "send": {
             "type": "boolean"
+          }
+        }
+      },
+      "ClientProgress": {
+        "type": "object",
+        "description": "The client's progress on one project. Plan 6 S2 adds the contact.",
+        "required": [
+          "today",
+          "needs_you",
+          "withdrawn_finals",
+          "recent_history",
+          "history_more",
+          "steps"
+        ],
+        "properties": {
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContactItem",
+                "description": "The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp)."
+              }
+            ]
+          },
+          "history_more": {
+            "type": "boolean",
+            "description": "There are older entries: \"See all history\"."
+          },
+          "latest_seen": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LatestSeenView",
+                "description": "The review version shared most recently (D12); absent before the first share."
+              }
+            ]
+          },
+          "needs_you": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedItem"
+            },
+            "description": "What waits on the client, in the within-project order (D4)."
+          },
+          "next_from_us": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NextFromUsView",
+                "description": "The first milestone the studio owes (D11); absent when there is none."
+              }
+            ]
+          },
+          "recent_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntryClient"
+            },
+            "description": "The newest history entries, at most `RECENT_HISTORY` (D14), as `GET …/history` reads."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgressStep"
+            },
+            "description": "The progress line (D16, S4): every milestone the client sees in plan order, internal ones\nincluded, with the first one not done marked `current`."
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the answer was computed for."
+          },
+          "withdrawn_finals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WithdrawnFinalView"
+            },
+            "description": "Finals taken back by the studio and not released again (D13), oldest first."
           }
         }
       },
@@ -9719,6 +10021,95 @@
           "extends_milestone",
           "removes_access"
         ]
+      },
+      "ContactItem": {
+        "type": "object",
+        "description": "What a client may see of the project's contact.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ContactPerson": {
+        "type": "object",
+        "required": [
+          "name",
+          "active",
+          "eligible"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "The account is active."
+          },
+          "eligible": {
+            "type": "boolean",
+            "description": "Still allowed to be the contact (active, not a freelancer, can post notes)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent when the caller may not see studio names (then `name` is \"Studio\")."
+          }
+        }
+      },
+      "ContactView": {
+        "type": "object",
+        "required": [
+          "can_set",
+          "client_logins",
+          "note_sending"
+        ],
+        "properties": {
+          "can_set": {
+            "type": "boolean"
+          },
+          "candidates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "description": "Only with `can_set` and `people.view_artist_names`."
+          },
+          "client_logins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active client members with an active account; \"Also send to the client\" needs one."
+          },
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContactPerson"
+              }
+            ]
+          },
+          "note_sending": {
+            "type": "boolean",
+            "description": "`CLIENT_NOTIFICATIONS`: whether \"Also send to the client\" is offered."
+          }
+        }
       },
       "Counters": {
         "type": "object",
@@ -11482,6 +11873,39 @@
           }
         }
       },
+      "HomeProjectView": {
+        "type": "object",
+        "description": "One project card's server side: the progress line and the count of items waiting.",
+        "required": [
+          "project_id",
+          "steps",
+          "needs",
+          "detailed"
+        ],
+        "properties": {
+          "detailed": {
+            "type": "boolean",
+            "description": "`false` beyond the 30 most recently active projects: no steps, no items (D19)."
+          },
+          "needs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items waiting on the client in this project, of every kind; the page words them from\n`needs_you`.",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgressStep"
+            },
+            "description": "Empty when the project is not `detailed`."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "`{id, expires_at}`: the same for every audience.",
@@ -11672,6 +12096,56 @@
           },
           "updated_at": {
             "type": "string"
+          }
+        }
+      },
+      "LatestSeenView": {
+        "type": "object",
+        "description": "\"Latest seen\" (D12): the review version shared most recently.",
+        "required": [
+          "version_id",
+          "milestone_name",
+          "shared_on",
+          "state"
+        ],
+        "properties": {
+          "approved_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SeenOnBehalf"
+              }
+            ]
+          },
+          "shared_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -12702,6 +13176,158 @@
           }
         }
       },
+      "NeedItem": {
+        "type": "object",
+        "description": "One thing waiting on the client (D2-D6). Kind-specific keys are present only for their\nkind; restricted keys are absent, never null.\n\nKeys (Plan 7 contract): `confirm_plan:{project}:{version}`, `decide_date_change:{request}`,\n`review:{version}`, and `review:{version}:{reopen_epoch}` for a review a Lead reopened\n(Unix seconds of the reopen; gate C-1).",
+        "required": [
+          "key",
+          "kind",
+          "project_id",
+          "project_name",
+          "subject_id",
+          "since_on",
+          "can_act",
+          "can_finish",
+          "blocked_by_plan",
+          "href",
+          "can_open",
+          "client_lead_present"
+        ],
+        "properties": {
+          "blocked_by_plan": {
+            "type": "boolean",
+            "description": "A date change while the plan waits: approving waits for the plan."
+          },
+          "can_act": {
+            "type": "boolean",
+            "description": "The caller can do something about it here."
+          },
+          "can_finish": {
+            "type": "boolean",
+            "description": "The caller can finish it here; otherwise a client lead does, or the studio records it."
+          },
+          "can_open": {
+            "type": "boolean",
+            "description": "The caller can open `href` (gate C-2): `false` for a review when the person lacks\n`version.view_shared` (the version page would be a 404). The page then shows the item\nwithout a link. Plan and date-change items are always `true`."
+          },
+          "change_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeKind"
+              }
+            ]
+          },
+          "client_lead_present": {
+            "type": "boolean",
+            "description": "Some active client member can finish the item (gate P-2). `false`: nobody at the client\ncan, so the page says the studio is waiting to hear from the team rather than \"Waiting for\nyour client lead\"."
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "drafts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Draft comments of the team waiting to be sent (people who can send only).",
+            "minimum": 0
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Reviews only: when feedback is due. Never a lateness count."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "href": {
+            "type": "string",
+            "description": "Where the item leads (D5); also Plan 7's message link. Always present; whether the\ncaller may follow it is `can_open`."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable while the thing waits (Plan 7's reminders key on it)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NeedKind"
+          },
+          "milestone_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan_update": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The plan was confirmed before: this is an update to it."
+          },
+          "plan_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "since_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day it started waiting."
+          },
+          "subject_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The plan item: the project id; a date change: the request id; a review: the version id."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "NeedKind": {
+        "type": "string",
+        "description": "What an item asks of the client.",
+        "enum": [
+          "confirm_plan",
+          "decide_date_change",
+          "review"
+        ]
+      },
       "NewCommentBody": {
         "type": "object",
         "required": [
@@ -12775,6 +13401,34 @@
           }
         }
       },
+      "NextFromUsView": {
+        "type": "object",
+        "description": "\"Next from us\" (D11): the first client-facing milestone the studio owes, in plan order.",
+        "required": [
+          "milestone_name",
+          "kind",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "boolean"
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Absent when the date is not visible to the client yet: \"date to be agreed\"."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_name": {
+            "type": "string"
+          }
+        }
+      },
       "NotApproved": {
         "type": "object",
         "description": "`422` for a release before the final review's approval.",
@@ -12812,6 +13466,10 @@
         "properties": {
           "body": {
             "type": "string"
+          },
+          "send_to_client": {
+            "type": "boolean",
+            "description": "\"Also send to the client\". Absent means false."
           }
         }
       },
@@ -13380,6 +14038,26 @@
           }
         }
       },
+      "ProgressStep": {
+        "type": "object",
+        "description": "One milestone on the progress line. `current` marks the first milestone that is not done;\nwhen everything is done none is current.",
+        "required": [
+          "name",
+          "status",
+          "current"
+        ],
+        "properties": {
+          "current": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
       "ProjectBody": {
         "type": "object",
         "required": [
@@ -13863,6 +14541,27 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "RecentEntry": {
+        "type": "object",
+        "description": "One of the newest decisions across projects.",
+        "required": [
+          "project_id",
+          "project_name",
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/HistoryEntryClient"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
           }
         }
       },
@@ -15685,6 +16384,23 @@
           }
         }
       },
+      "SeenOnBehalf": {
+        "type": "object",
+        "description": "How a decision was recorded for the client: how and the day agreed; never by whom.",
+        "required": [
+          "via",
+          "agreed_on"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "via": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
       "SendBody": {
         "type": "object",
         "properties": {
@@ -15774,6 +16490,19 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SetContact": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The new contact, or null to clear it."
           }
         }
       },
@@ -16785,6 +17514,34 @@
           },
           "withdrawn_at": {
             "type": "string"
+          }
+        }
+      },
+      "WithdrawnFinalView": {
+        "type": "object",
+        "description": "A final the studio took back and has not released again (D13). Never says who.",
+        "required": [
+          "client_number",
+          "withdrawn_on",
+          "reason"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "withdrawn_on": {
+            "type": "string",
+            "format": "date"
           }
         }
       },

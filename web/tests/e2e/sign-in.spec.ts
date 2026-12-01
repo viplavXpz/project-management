@@ -174,7 +174,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 	}
 	await page.keyboard.type(fresh ?? '');
 	await expect(page).toHaveURL(/\/$/);
-	await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Hi /);
 });
 
 test('return_to can never leave the site @ci', async ({ page, request }) => {

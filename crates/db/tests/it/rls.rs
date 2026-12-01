@@ -967,6 +967,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "client_draft_marks",
         "client_mate_user_ids",
         "client_review_started",
+        "contact_eligible",
+        "contact_eligible_raw",
+        "contact_reaches_raw",
         "create_default_calendar",
         "current_side",
         "current_studio_id",
@@ -1008,6 +1011,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "privacy_redact_core",
         "privacy_redact_note",
         "privacy_session_summary",
+        "project_contact",
+        "projects_contact_guard",
+        "projects_default_contact",
         "recording_decision",
         "release_unassigned",
         "review_complete",
@@ -1060,6 +1066,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "otp_failures_today",
             // Plan 8 H4: the burst query is for the watchdog (xp_ops), never xp_app.
             "ops_record_bursts",
+            // Plan 6 S2: internal to the other definer functions; a client session may not ask.
+            "contact_eligible_raw",
+            "contact_reaches_raw",
         ];
         assert_eq!(
             app_exec,

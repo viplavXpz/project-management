@@ -87,6 +87,17 @@ pub async fn list_client(conn: &mut PgConnection) -> Result<Vec<ClientProject>, 
     .await
 }
 
+/// [`get_client`] for several projects in one statement.
+pub async fn get_client_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<ClientProject>, sqlx::Error> {
+    sqlx::query_as(&format!("{CLIENT_SELECT} where id = any($1)"))
+        .bind(ids)
+        .fetch_all(conn)
+        .await
+}
+
 pub async fn get_client(
     conn: &mut PgConnection,
     id: ProjectId,

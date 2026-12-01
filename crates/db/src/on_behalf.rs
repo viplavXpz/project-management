@@ -132,6 +132,25 @@ pub async fn get(
     row.map(from_raw).transpose()
 }
 
+/// [`get`] for several records at once (the ones the caller can see), by id.
+pub async fn get_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, OnBehalfRow>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<RawRow> = sqlx::query_as(&format!(
+        "select {RECORD_COLUMNS} from app.on_behalf_records where id = any($1)"
+    ))
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|r| from_raw(r).map(|o| (o.id.as_uuid(), o)))
+        .collect()
+}
+
 /// The IST day the project was created (the earliest day an agreement may carry), if the
 /// caller can see the project.
 pub async fn project_created_ist(

@@ -459,3 +459,10 @@ export function rateLimitKey(body: unknown): string {
 	}
 	return error;
 }
+// Plan 6: client home and progress
+Object.assign(MESSAGES, {
+	contact_not_eligible: 'That person cannot be the client contact. Choose a studio lead who can post notes.',
+	note_sending_off: 'Sending notes to the client is not switched on yet.',
+	nothing_to_send: 'Write a note first: an empty note cannot be sent.',
+	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.'
+});
