@@ -51,7 +51,14 @@ function Invoke-Config([System.Collections.IDictionary]$vars, [string[]]$extra) 
   }
   try {
     $ErrorActionPreference = "Continue"
-    $out = & docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) {
+      # .NET on Linux/macOS passes a variable set to $null on as an EMPTY value, which compose
+      # prefers over the env file; `env -u` really removes them.
+      $unset = foreach ($k in $placeholders.Keys) { "-u"; $k }
+      $out = & env @unset docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    } else {
+      $out = & docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    }
     return @{ Exit = $LASTEXITCODE; Out = $out }
   } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }

@@ -21,20 +21,6 @@ env:
   MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
 
 jobs:
-  dbg:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: |
-          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          docker compose version
-          pwsh -NoProfile -File scripts/check-compose.ps1 -EmitEnv /tmp/e.env
-          cat /tmp/e.env
-          docker compose -f deploy/docker-compose.yml --env-file /tmp/e.env config -q && echo plain-ok
-          pwsh -NoProfile -Command '[Environment]::SetEnvironmentVariable("STORAGE_ENDPOINT",$null); $o = & docker compose -f deploy/docker-compose.yml --env-file /tmp/e.env config --format json 2>&1 | Out-String; "exit=$LASTEXITCODE"; $o.Substring(0,[Math]::Min(300,$o.Length))'
-          pwsh -NoProfile -Command '$r = Resolve-Path ./scripts/..; (Join-Path $r "deploy\docker-compose.yml")'
-          bash -c 'cd /tmp && mkdir -p w && cd w && pwsh -NoProfile -Command "[IO.File]::WriteAllLines(\"/tmp/w/x.env\", [string[]]@(\"A=1\",\"B=2\")); Get-Content /tmp/w/x.env"'
-
   # Workflow syntax, shell scripts, and a credential-shaped-string scan of every tracked file.
   lint:
     runs-on: ubuntu-24.04
