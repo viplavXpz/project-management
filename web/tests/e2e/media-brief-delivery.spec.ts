@@ -73,6 +73,11 @@ async function finalWithMaster(page: Page): Promise<{ version: string; file: str
 	await page.getByRole('button', { name: 'Start the final version' }).click();
 	const version = page.getByTestId('final-version').first();
 	await expect(version.getByRole('heading', { name: /Final version 1/ })).toBeVisible();
+	// A release needs the confirmed plan and the approved final review (Plan 4 D23, no override).
+	const ready = await page.request.post('/api/test/decisions-fixture', {
+		data: { project_id: seed.project_visible, state: 'ready_to_release' }
+	});
+	expect(ready.ok(), 'ready to release').toBeTruthy();
 	const finals = await (await page.request.get(`/api/projects/${seed.project_visible}/delivery`)).json();
 	const versionId: string = finals.finals[0].id;
 	const made = await page.request.post('/api/test/media-fixture', {

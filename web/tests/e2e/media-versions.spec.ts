@@ -441,14 +441,17 @@ test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, b
 	await page.request.post('/api/test/media-fixture', {
 		data: { project_id: seed.project_visible, version_id: finalId, fixture: 'image', slot_name: 'Master 1' }
 	});
+	// A release needs the confirmed plan and the approved final review (Plan 4 D23, no override).
+	expect((await page.request.post('/api/test/decisions-fixture', { data: { project_id: seed.project_visible, state: 'ready_to_release' } })).ok()).toBeTruthy();
 	expect((await page.request.post(`${projectApi()}/versions/${finalId}/release`)).ok()).toBeTruthy();
 	const client = await browser.newPage();
 	await signInAs(client, seed.client_email);
 	await open(client, versionsPage());
-	// Finals are on Final delivery ("Final 1"), never listed here as "Version 1".
-	await expect(client.getByTestId('client-version')).toHaveCount(0);
-	await expect(client.getByTestId('no-versions')).toBeVisible();
-	await expect(client.getByTestId('latest-version')).toHaveCount(0);
+	// Finals are on Final delivery ("Final 1"), never listed here as "Version 1". The one version
+	// listed is the shared review the release fixture approved (what lets the release through).
+	await expect(client.getByTestId('client-version')).toHaveCount(1);
+	await expect(client.getByTestId('client-version')).not.toContainText(/Final 1|Master 1/);
+	await expect(client.getByTestId('no-versions')).toHaveCount(0);
 	await client.close();
 });
 

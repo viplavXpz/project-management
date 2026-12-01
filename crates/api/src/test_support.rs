@@ -198,6 +198,7 @@ async fn decisions_fixture(
         "sent",
         "request_pending",
         "released_final",
+        "ready_to_release",
     ]
     .contains(&body.state.as_str())
     {
@@ -252,6 +253,15 @@ async fn decisions_fixture(
                 })
                 .await?;
             }
+        }
+        // Plan 4 D23: what a release needs (a confirmed plan and the final review approved),
+        // for specs that release a final on a seeded project.
+        "ready_to_release" => {
+            let fixture = StudioFixture {
+                admin: admin.clone(),
+                id: StudioId(studio),
+            };
+            fixture.ready_to_release(project, lead).await?;
         }
         "sent" => plan_version = Some(fixture_send(&state, project, lead).await?),
         "request_pending" => {

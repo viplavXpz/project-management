@@ -543,7 +543,7 @@ test('a lead edits project details, archives the project and brings it back', as
 	await details.getByLabel('Review rounds included').fill('5');
 	await details.getByRole('button', { name: 'Save details' }).click();
 	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
-	await expect(page.getByText('Review rounds 0 of 5')).toBeVisible();
+	await expect(page.getByText('Rounds used 0 of 5')).toBeVisible();
 
 	await details.getByRole('button', { name: 'Archive project' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Archive project' }).click();
