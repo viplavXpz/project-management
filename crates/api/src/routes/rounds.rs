@@ -179,7 +179,10 @@ enum RoundPanelDoc {
     Client(RoundPanelClient),
 }
 
-async fn round_next(c: &mut PgConnection, project: ProjectId) -> Result<RoundNext, sqlx::Error> {
+pub(crate) async fn round_next(
+    c: &mut PgConnection,
+    project: ProjectId,
+) -> Result<RoundNext, sqlx::Error> {
     let (number, limit, kind) = db::rounds::next_round(c, project).await?;
     Ok(RoundNext {
         number,
@@ -190,7 +193,7 @@ async fn round_next(c: &mut PgConnection, project: ProjectId) -> Result<RoundNex
 
 /// Whether some client member could act with `cap` in the portal (active, not deactivated);
 /// for sending, any commenter counts in "Anyone at the client" mode (D2).
-async fn client_holder(
+pub(crate) async fn client_holder(
     c: &mut PgConnection,
     project: ProjectId,
     caps: &[&str],

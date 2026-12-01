@@ -25,8 +25,8 @@ use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
 use domain::planning::{
-    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, delivery_date,
-    health, plan_update, stage, today_ist, turn,
+    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, client_overdue_days,
+    delivery_date, health, plan_update, stage, today_ist, turn, turn_due,
 };
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -71,8 +71,10 @@ pub struct ProjectSummaryStudio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_type: Option<String>,
     pub round_limit: i32,
-    /// Always 0 until Plan 4 (review rounds).
+    /// Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
     pub rounds_used: i32,
+    /// Approved extra rounds ("1/3 +1 extra").
+    pub extra_rounds: i32,
     pub feedback_send_mode: String,
     pub plan_status: PlanStatus,
     pub archived: bool,
@@ -86,6 +88,12 @@ pub struct ProjectSummaryStudio {
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studio_note: Option<NoteView>,
+    /// When it is the client's turn and they hold a review: the earliest feedback due day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_due_on: Option<NaiveDate>,
+    /// Studio only (D21): how many days the client's feedback is overdue, when it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_overdue_days: Option<i64>,
     /// The IST day the project was created. A recorded agreement may date from up to a year
     /// before it (owner answer P-1).
     pub created_on: NaiveDate,
@@ -97,7 +105,10 @@ pub struct ProjectSummaryClient {
     pub id: Uuid,
     pub name: String,
     pub round_limit: i32,
+    /// Counted rounds (D4).
     pub rounds_used: i32,
+    /// Approved extra rounds.
+    pub extra_rounds: i32,
     pub plan_status: PlanStatus,
     /// Archived: still readable, nothing can be changed or uploaded.
     pub archived: bool,
@@ -113,6 +124,10 @@ pub struct ProjectSummaryClient {
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studio_note: Option<NoteView>,
+    /// When it is the client's turn and they hold a review: the earliest feedback due day
+    /// ("Feedback was due Tue 2 Dec": no health penalty, D21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_due_on: Option<NaiveDate>,
 }
 
 struct Computed {
@@ -124,6 +139,9 @@ struct Computed {
     turn: Turn,
     delivery_date: Option<NaiveDate>,
     plan_update: Option<PlanUpdate>,
+    turn_due_on: Option<NaiveDate>,
+    /// Studio-only.
+    client_overdue_days: Option<i64>,
 }
 
 fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
@@ -131,8 +149,7 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
         plan: facts.plan,
         milestones: &facts.milestones,
         pending_date_change: facts.pending_date_change,
-        // Plan 4 Slice D fills the reviews the client holds.
-        client_reviews: &[],
+        client_reviews: &facts.client_reviews,
         ever_sent: facts.ever_sent,
         ever_confirmed: facts.ever_confirmed,
     };
@@ -143,7 +160,13 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
         turn: turn(&f),
         delivery_date: delivery_date(&f),
         plan_update: plan_update(&f),
+        turn_due_on: turn_due(&f),
+        client_overdue_days: client_overdue_days(&f, today),
     }
+}
+
+fn rounds(n: u32) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
 }
 
 fn empty_facts() -> PlanFacts {
@@ -153,6 +176,9 @@ fn empty_facts() -> PlanFacts {
         pending_date_change: false,
         ever_sent: false,
         ever_confirmed: false,
+        client_reviews: Vec::new(),
+        rounds_used: 0,
+        extra_rounds: 0,
     }
 }
 
@@ -181,7 +207,8 @@ fn studio_view(
         client_company_name: row.client_company_name,
         job_type: row.job_type,
         round_limit: row.round_limit,
-        rounds_used: 0,
+        rounds_used: rounds(facts.rounds_used),
+        extra_rounds: rounds(facts.extra_rounds),
         feedback_send_mode: row.feedback_send_mode,
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived_at.is_some(),
@@ -191,6 +218,8 @@ fn studio_view(
         plan_update: c.plan_update,
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
+        turn_due_on: c.turn_due_on,
+        client_overdue_days: c.client_overdue_days,
         created_on: row.created_on,
     }
 }
@@ -215,7 +244,8 @@ fn client_view(
         id: row.id,
         name: row.name,
         round_limit: row.round_limit,
-        rounds_used: 0,
+        rounds_used: rounds(facts.rounds_used),
+        extra_rounds: rounds(facts.extra_rounds),
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived,
         stage: c.stage,
@@ -224,6 +254,7 @@ fn client_view(
         plan_update: c.plan_update,
         delivery_date: c.delivery_date,
         studio_note: note_view(note),
+        turn_due_on: c.turn_due_on,
     }
 }
 
@@ -343,6 +374,8 @@ pub struct Counters {
     pub at_risk: u32,
     pub late: u32,
     pub due_this_week: u32,
+    /// Projects whose client feedback is overdue (D21).
+    pub client_overdue: u32,
 }
 
 #[utoipa::path(
@@ -371,6 +404,7 @@ async fn counters(
         at_risk: 0,
         late: 0,
         due_this_week: 0,
+        client_overdue: 0,
     };
     for row in rows {
         if !domain::can::can(&p, Cap::ProjectView, Some(ProjectId(row.id))) {
@@ -385,6 +419,9 @@ async fn counters(
         }
         if c.turn == Turn::Client {
             out.waiting_on_client += 1;
+        }
+        if c.client_overdue_days.is_some() {
+            out.client_overdue += 1;
         }
         match c.health {
             Health::AtRisk => out.at_risk += 1,
