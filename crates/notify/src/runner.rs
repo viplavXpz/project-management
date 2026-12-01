@@ -1,0 +1,145 @@
+//! The service loop: wake on `NOTIFY xp_notify` (written by the outbox triggers and alert
+//! raisers at commit) or every 5 s (held sends falling due, retries, a missed notification),
+//! fan out and deliver until nothing is due, run maintenance every 60 s, and touch the
+//! heartbeat file while the loop makes progress.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use domain::clock::Clock;
+use sqlx::PgPool;
+use sqlx::postgres::{PgListener, PgPoolOptions};
+use tokio_util::sync::CancellationToken;
+
+use crate::config::NotifierConfig;
+use crate::deliver::drain;
+use crate::maintenance;
+use crate::senders::Senders;
+
+/// The channel the outbox triggers notify.
+pub const CHANNEL: &str = "xp_notify";
+pub const TICK: Duration = Duration::from_secs(5);
+pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(60);
+const ALIVE_EVERY: Duration = Duration::from_secs(15);
+/// The loop must have made progress this recently for the heartbeat file to be touched.
+const LOOP_MAX_AGE_SECS: i64 = 60;
+
+/// A pool that logs in as `xp_notifier` (and refuses any other role).
+pub async fn connect(url: &str, max: u32) -> Result<PgPool, String> {
+    let pool = PgPoolOptions::new()
+        .max_connections(max)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(url)
+        .await
+        .map_err(|e| format!("database: {e}"))?;
+    let who: String = sqlx::query_scalar("select current_user::text")
+        .fetch_one(&pool)
+        .await
+        .map_err(|e| format!("database: {e}"))?;
+    if who != "xp_notifier" {
+        return Err(format!(
+            "NOTIFIER_DATABASE_URL must log in as xp_notifier (got {who})"
+        ));
+    }
+    Ok(pool)
+}
+
+/// Run until `shutdown`. Several notifiers may run at once: every claim is skip-locked.
+pub async fn run(
+    cfg: NotifierConfig,
+    senders: Senders,
+    clock: Arc<dyn Clock>,
+    shutdown: CancellationToken,
+) -> Result<(), String> {
+    let pool_size = u32::try_from(cfg.send_concurrency).unwrap_or(4) + 4;
+    let db = connect(&cfg.database_url, pool_size).await?;
+    let mut listener = PgListener::connect_with(&db)
+        .await
+        .map_err(|e| format!("listen: {e}"))?;
+    listener
+        .listen(CHANNEL)
+        .await
+        .map_err(|e| format!("listen: {e}"))?;
+
+    let alive = Arc::new(AtomicI64::new(chrono::Utc::now().timestamp()));
+    let heartbeat = tokio::spawn(alive_loop(
+        db.clone(),
+        alive.clone(),
+        cfg.heartbeat_file.clone(),
+        shutdown.clone(),
+    ));
+    let mut last_maintenance: Option<tokio::time::Instant> = None;
+    tracing::info!(
+        email_live = cfg.email_live,
+        whatsapp_live = cfg.whatsapp_live,
+        "notifier started"
+    );
+    while !shutdown.is_cancelled() {
+        match drain(&db, &senders, &cfg, clock.now()).await {
+            Ok((f, d)) => {
+                alive.store(chrono::Utc::now().timestamp(), Ordering::Relaxed);
+                if f.claimed > 0 || d.claimed > 0 {
+                    tracing::info!(
+                        outbox = f.claimed,
+                        notices = f.notices,
+                        sends = f.sends,
+                        sent = d.sent,
+                        retried = d.retried,
+                        failed = d.failed,
+                        fell_back = d.fell_back,
+                        cancelled = d.cancelled,
+                        "notify pass"
+                    );
+                }
+            }
+            Err(e) => tracing::warn!("notify pass failed: {e}"),
+        }
+        if last_maintenance.is_none_or(|t| t.elapsed() >= MAINTENANCE_EVERY) {
+            match maintenance::tick(&db, clock.now()).await {
+                Ok(_) => last_maintenance = Some(tokio::time::Instant::now()),
+                Err(e) => tracing::warn!("notify maintenance failed: {e}"),
+            }
+            // S4: the reminder, digest and double-booking scans run here (every 60 s).
+        }
+        tokio::select! {
+            n = listener.recv() => {
+                if let Err(e) = n {
+                    // The listener reconnects by itself; wait a tick so a dead database is not
+                    // hammered.
+                    tracing::warn!("listen: {e}");
+                    tokio::time::sleep(TICK).await;
+                }
+            }
+            _ = tokio::time::sleep(TICK) => {}
+            _ = shutdown.cancelled() => {}
+        }
+    }
+    shutdown.cancel();
+    let _ = heartbeat.await;
+    db.close().await;
+    tracing::info!("notifier stopped");
+    Ok(())
+}
+
+/// Touch the heartbeat file while the database answers and the loop makes progress.
+async fn alive_loop(db: PgPool, alive: Arc<AtomicI64>, file: PathBuf, shutdown: CancellationToken) {
+    while !shutdown.is_cancelled() {
+        let age = chrono::Utc::now().timestamp() - alive.load(Ordering::Relaxed);
+        if age > LOOP_MAX_AGE_SECS {
+            tracing::warn!(
+                age,
+                "the notify loop made no progress; heartbeat not renewed"
+            );
+        } else if sqlx::query("select 1").execute(&db).await.is_ok()
+            && let Err(e) = std::fs::write(&file, b"")
+        {
+            tracing::warn!(error = %e, "could not write the heartbeat file");
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(ALIVE_EVERY) => {}
+            _ = shutdown.cancelled() => {}
+        }
+    }
+}

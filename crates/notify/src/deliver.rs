@@ -1,0 +1,691 @@
+//! Delivery (D7, D11-D13, D17): claim due sends with a lease, re-check them, call the
+//! provider **outside** any transaction, and write the result fenced by the lease token.
+//!
+//! **At least once, at most two copies:** neither SES nor the Cloud API deduplicates, so a
+//! crash between a provider call and its result write sends the message again once the lease
+//! expires (the send returns to `queued` with `lease_lost`).
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use db::notify_side::{Contact, contacts};
+use domain::clock::studio_tz;
+use domain::ids::{NoticeId, ProjectId, StudioId, UserId};
+use domain::notify::catalogue::{Category, Channel, EventKey, spec};
+use domain::notify::wording::{EventFacts, ProjectLabel, compose};
+use domain::principal::Side;
+use futures_util::StreamExt;
+use providers::{EmailMessage, ProviderError, TemplateMessage};
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::NotifyError;
+use crate::alerts::{AdminAlert, AlertKind, raise_in};
+use crate::config::NotifierConfig;
+use crate::fanout::{self, FanoutReport, NewSend, email_paused, email_skip, whatsapp_skip};
+use crate::links;
+use crate::relevance::{Relevance, assigned_items_left, still_true};
+use crate::senders::Senders;
+
+/// How long a delivery claim holds a send.
+pub const LEASE_SECS: i64 = 60;
+/// Attempts in all before a transient failure becomes final.
+pub const MAX_ATTEMPTS: i32 = 6;
+
+/// What one pass did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct DeliverReport {
+    /// Sends claimed (all outcomes below, and lost leases).
+    pub claimed: u32,
+    pub sent: u32,
+    pub retried: u32,
+    pub failed: u32,
+    /// Email fallbacks created for WhatsApp sends that did not go (D7).
+    pub fell_back: u32,
+    pub cancelled: u32,
+    pub skipped: u32,
+}
+
+impl DeliverReport {
+    pub fn add(&mut self, o: DeliverReport) {
+        self.claimed += o.claimed;
+        self.sent += o.sent;
+        self.retried += o.retried;
+        self.failed += o.failed;
+        self.fell_back += o.fell_back;
+        self.cancelled += o.cancelled;
+        self.skipped += o.skipped;
+    }
+}
+
+/// The wait after the `attempt`-th failed try: 1 min, 5 min, 30 min, 2 h, 6 h; `None` after
+/// the sixth (the send fails).
+pub fn retry_delay(attempt: u32) -> Option<Duration> {
+    let mins = match attempt {
+        1 => 1,
+        2 => 5,
+        3 => 30,
+        4 => 120,
+        5 => 360,
+        _ => return None,
+    };
+    Some(Duration::from_secs(mins * 60))
+}
+
+/// A claimed send.
+#[derive(Debug, Clone)]
+pub struct SendRow {
+    pub id: Uuid,
+    pub studio: StudioId,
+    pub outbox_id: Option<Uuid>,
+    pub notice_id: Option<NoticeId>,
+    pub event: EventKey,
+    pub user: UserId,
+    pub channel: Channel,
+    pub category: Option<Category>,
+    pub project: Option<ProjectId>,
+    pub idempotency_key: String,
+    pub send_after: DateTime<Utc>,
+    pub batch_key: Option<String>,
+    pub batch_count: i32,
+    pub batch_items: Value,
+    pub fallback_of: Option<Uuid>,
+    pub attempts: i32,
+    pub lease_token: Uuid,
+    pub payload: Value,
+}
+
+#[derive(sqlx::FromRow)]
+struct Raw {
+    id: Uuid,
+    studio_id: Uuid,
+    outbox_id: Option<Uuid>,
+    notice_id: Option<Uuid>,
+    event: String,
+    user_id: Uuid,
+    channel: String,
+    category: Option<String>,
+    project_id: Option<Uuid>,
+    idempotency_key: String,
+    send_after: DateTime<Utc>,
+    batch_key: Option<String>,
+    batch_count: i32,
+    batch_items: Value,
+    fallback_of: Option<Uuid>,
+    attempts: i32,
+    lease_token: Option<Uuid>,
+    payload: Option<Value>,
+}
+
+fn send_row(r: Raw) -> Option<SendRow> {
+    Some(SendRow {
+        id: r.id,
+        studio: StudioId(r.studio_id),
+        outbox_id: r.outbox_id,
+        notice_id: r.notice_id.map(NoticeId),
+        event: EventKey::parse(&r.event)?,
+        user: UserId(r.user_id),
+        channel: Channel::parse(&r.channel)?,
+        category: r.category.as_deref().and_then(Category::parse),
+        project: r.project_id.map(ProjectId),
+        idempotency_key: r.idempotency_key,
+        send_after: r.send_after,
+        batch_key: r.batch_key,
+        batch_count: r.batch_count,
+        batch_items: r.batch_items,
+        fallback_of: r.fallback_of,
+        attempts: r.attempts,
+        lease_token: r.lease_token.unwrap_or_default(),
+        payload: r.payload.unwrap_or(Value::Null),
+    })
+}
+
+/// Return sends whose lease expired in `sending` to `queued` (`lease_lost`), then claim up to
+/// `limit` due sends (`held` or `queued` with `send_after <= now`), committing the lease.
+pub async fn claim_sends(
+    db: &PgPool,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<SendRow>, sqlx::Error> {
+    sqlx::query(
+        "update app.notify_sends set status = 'queued', lease_token = null, lease_expires_at = null, \
+           last_error = 'lease_lost', send_after = least(send_after, $1), updated_at = now() \
+         where status = 'sending' and lease_expires_at < $1",
+    )
+    .bind(now)
+    .execute(db)
+    .await?;
+    let rows: Vec<Raw> = sqlx::query_as(
+        "update app.notify_sends set status = 'sending', lease_token = $2, \
+           lease_expires_at = $1 + make_interval(secs => $4), attempts = attempts + 1, \
+           updated_at = now() \
+         where id in (select id from app.notify_sends \
+                      where status in ('held', 'queued') and send_after <= $1 \
+                      order by send_after, id limit $3 for update skip locked) \
+         returning id, studio_id, outbox_id, notice_id, event, user_id, channel, category, \
+           project_id, idempotency_key, send_after, batch_key, batch_count, batch_items, \
+           fallback_of, attempts, lease_token, payload",
+    )
+    .bind(now)
+    .bind(Uuid::now_v7())
+    .bind(limit)
+    .bind(LEASE_SECS as f64)
+    .fetch_all(db)
+    .await?;
+    let mut out: Vec<SendRow> = rows.into_iter().filter_map(send_row).collect();
+    out.sort_by_key(|s| (s.send_after, s.id));
+    Ok(out)
+}
+
+/// How a send ends this pass.
+#[derive(Debug, Clone)]
+enum Outcome {
+    Sent(String),
+    Retry(DateTime<Utc>, String),
+    Failed(String),
+    Cancelled(&'static str),
+    Skipped(&'static str),
+}
+
+/// A send that passed every check and goes to its provider.
+struct Ready {
+    send: SendRow,
+    contact: Contact,
+    message: Message,
+}
+
+enum Message {
+    Email(EmailMessage),
+    WhatsApp(TemplateMessage),
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Recompose a batch of assignments whose count changed since it was merged (D11).
+fn recount(send: &SendRow, left: &[Value]) -> Value {
+    let mut payload = send.payload.clone();
+    let project = payload.get("project").cloned().unwrap_or(Value::Null);
+    let label = ProjectLabel {
+        code: text(&project, "code"),
+        name: text(&project, "name"),
+    };
+    let item = left.first().map(|i| text(i, "item")).unwrap_or_default();
+    let first = text(&payload, "first_name");
+    let n = u32::try_from(left.len()).unwrap_or(u32::MAX);
+    let composed = compose(
+        &EventFacts::AssignedToYou {
+            project: label,
+            item,
+        },
+        Side::Studio,
+        &first,
+        n,
+    );
+    let fresh = fanout::payload(&composed, &first, Some(&project));
+    if let (Some(p), Some(f)) = (payload.as_object_mut(), fresh.as_object()) {
+        for (k, v) in f {
+            p.insert(k.clone(), v.clone());
+        }
+    }
+    payload
+}
+
+fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) -> EmailMessage {
+    let origin = &cfg.app_origin;
+    let open = send.notice_id.map_or_else(
+        || links::settings_url(origin),
+        |n| links::notice_url(origin, n),
+    );
+    let settings = links::settings_url(origin);
+    let text_body = format!(
+        "{}\n\nOpen it in the portal: {open}\n\nNotification settings: {settings}\n",
+        text(payload, "email_text")
+    );
+    let html = format!(
+        "{}<p><a href=\"{open}\">Open in the portal</a></p>\
+         <p style=\"color:#666;font-size:12px\"><a href=\"{settings}\">Notification settings</a></p>",
+        text(payload, "email_html")
+    );
+    let mut headers = vec![];
+    // One-click unsubscribe (RFC 8058) for categories people can mute by email.
+    if let Some(category) = send.category
+        && !spec(send.event).ignores_mutes
+        && category.channels().contains(&Channel::Email)
+    {
+        let url = links::unsubscribe_url(
+            origin,
+            &cfg.unsubscribe_key,
+            send.user,
+            category,
+            Channel::Email,
+        );
+        headers.push(("List-Unsubscribe".to_string(), format!("<{url}>")));
+        headers.push((
+            "List-Unsubscribe-Post".to_string(),
+            "List-Unsubscribe=One-Click".to_string(),
+        ));
+    }
+    EmailMessage {
+        to: to.to_string(),
+        subject: text(payload, "email_subject"),
+        text: text_body,
+        html: Some(html),
+        configuration_set: cfg.ses_notify_configuration_set.clone(),
+        from: (!cfg.ses_notify_from.is_empty()).then(|| cfg.ses_notify_from.clone()),
+        reply_to: cfg.reply_to.clone(),
+        headers,
+    }
+}
+
+fn build_whatsapp(
+    cfg: &NotifierConfig,
+    send: &SendRow,
+    payload: &Value,
+    to: &str,
+) -> Option<TemplateMessage> {
+    let wa = payload.get("whatsapp")?;
+    let params = wa
+        .get("params")?
+        .as_array()?
+        .iter()
+        .map(|p| p.as_str().unwrap_or_default().to_string())
+        .collect();
+    Some(TemplateMessage {
+        to_e164: to.to_string(),
+        template: wa.get("template")?.as_str()?.to_string(),
+        language: cfg.whatsapp_language.clone(),
+        body: params,
+        url_suffix: send.notice_id.map(|n| n.to_string()),
+    })
+}
+
+/// The people messaged on WhatsApp in the rolling 24 h before `now`.
+async fn whatsapp_window(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    now: DateTime<Utc>,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select distinct user_id from app.notify_sends where studio_id = $1 and channel = 'whatsapp' \
+           and status in ('sent', 'delivered') and sent_at > $2 - interval '24 hours' and sent_at <= $2",
+    )
+    .bind(studio.as_uuid())
+    .bind(now)
+    .fetch_all(conn)
+    .await
+}
+
+/// One admin alert per IST day when the WhatsApp limit is near (D17).
+async fn limit_alert(
+    conn: &mut PgConnection,
+    cfg: &NotifierConfig,
+    studio: StudioId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let key = format!(
+        "whatsapp_limit:{}",
+        now.with_timezone(&studio_tz()).date_naive()
+    );
+    let raised: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.notify_outbox where studio_id = $1 and source = 'alert' \
+           and data ->> 'dedupe_key' = $2)",
+    )
+    .bind(studio.as_uuid())
+    .bind(&key)
+    .fetch_one(&mut *conn)
+    .await?;
+    if !raised {
+        raise_in(
+            conn,
+            Some(studio),
+            &AdminAlert {
+                kind: AlertKind::WhatsAppLimitNear,
+                dedupe_key: key,
+                title: "WhatsApp daily limit nearly reached".into(),
+                detail: format!(
+                    "{} people got WhatsApp messages in the last 24 hours (limit {}). New people get email until the window moves on.",
+                    cfg.whatsapp_unique_cap(),
+                    cfg.daily_unique_limit
+                ),
+            },
+            now,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Claim up to `limit` due sends and deliver them (at most `send_concurrency` provider calls at
+/// once; email paced to `email_per_second`).
+pub async fn deliver_once(
+    db: &PgPool,
+    s: &Senders,
+    cfg: &NotifierConfig,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<DeliverReport, NotifyError> {
+    let claimed = claim_sends(db, now, limit).await?;
+    let mut report = DeliverReport {
+        claimed: u32::try_from(claimed.len()).unwrap_or(u32::MAX),
+        ..DeliverReport::default()
+    };
+    if claimed.is_empty() {
+        return Ok(report);
+    }
+    let email_live = cfg.email_live && s.email_live;
+    let whatsapp_live = cfg.whatsapp_live && s.whatsapp_live;
+
+    // Checks, one send after another (the WhatsApp window count must see earlier decisions).
+    let mut ready: Vec<Ready> = vec![];
+    let mut decided: Vec<(SendRow, Option<Contact>, Outcome)> = vec![];
+    {
+        let mut conn = db.acquire().await?;
+        let mut windows: std::collections::HashMap<StudioId, Vec<Uuid>> = Default::default();
+        for mut send in claimed {
+            if send.attempts > MAX_ATTEMPTS {
+                decided.push((send, None, Outcome::Failed("lease_lost".into())));
+                continue;
+            }
+            match still_true(&mut conn, &send, now).await? {
+                Relevance::Cancelled(reason) => {
+                    decided.push((send, None, Outcome::Cancelled(reason)));
+                    continue;
+                }
+                Relevance::True => {}
+            }
+            if send.event == EventKey::AssignedToYou && send.batch_count > 1 {
+                let left = assigned_items_left(&mut conn, &send).await?;
+                if left.len() != usize::try_from(send.batch_count).unwrap_or(0) {
+                    send.payload = recount(&send, &left);
+                }
+            }
+            let Some(contact) = contacts(&mut conn, &[send.user], now).await?.pop() else {
+                decided.push((send, None, Outcome::Cancelled("recipient_gone")));
+                continue;
+            };
+            let paused = email_paused(&mut conn, send.studio).await?;
+            // Mutes were checked by relevance; here the person's addresses and the switches.
+            let skip = match send.channel {
+                Channel::Email => email_skip(email_live, &contact, send.category, true, paused),
+                Channel::WhatsApp | Channel::InApp => {
+                    whatsapp_skip(whatsapp_live, &contact, send.category, true)
+                }
+            };
+            if let Some(reason) = skip {
+                decided.push((send, Some(contact), Outcome::Skipped(reason)));
+                continue;
+            }
+            if send.channel == Channel::WhatsApp {
+                let window = match windows.get_mut(&send.studio) {
+                    Some(w) => w,
+                    None => {
+                        let w = whatsapp_window(&mut conn, send.studio, now).await?;
+                        windows.entry(send.studio).or_insert(w)
+                    }
+                };
+                let known = window.contains(&send.user.as_uuid());
+                if !known && window.len() >= usize::try_from(cfg.whatsapp_unique_cap()).unwrap_or(0)
+                {
+                    limit_alert(&mut conn, cfg, send.studio, now).await?;
+                    decided.push((send, Some(contact), Outcome::Skipped("daily_limit")));
+                    continue;
+                }
+                if !known {
+                    window.push(send.user.as_uuid());
+                }
+            }
+            let stand_in = match send.channel {
+                Channel::Email => s.stand_in_email,
+                _ => s.stand_in_whatsapp,
+            };
+            if stand_in {
+                decided.push((
+                    send,
+                    Some(contact),
+                    Outcome::Failed("stand_in_provider".into()),
+                ));
+                continue;
+            }
+            let message = match send.channel {
+                Channel::Email => contact
+                    .email
+                    .as_deref()
+                    .map(|to| Message::Email(build_email(cfg, &send, &send.payload, to))),
+                _ => contact
+                    .phone
+                    .as_deref()
+                    .and_then(|to| build_whatsapp(cfg, &send, &send.payload, to))
+                    .map(Message::WhatsApp),
+            };
+            match message {
+                Some(message) => ready.push(Ready {
+                    send,
+                    contact,
+                    message,
+                }),
+                None => decided.push((send, Some(contact), Outcome::Failed("no_message".into()))),
+            }
+        }
+    }
+
+    // Provider calls, outside any transaction.
+    let calls = futures_util::stream::iter(ready.into_iter().map(|r| async move {
+        let result = match &r.message {
+            Message::Email(m) => {
+                s.pacer.wait(cfg.email_per_second).await;
+                s.email.send(m.clone()).await
+            }
+            Message::WhatsApp(m) => s.whatsapp.send_message(m).await,
+        };
+        let outcome = match result {
+            Ok(id) => Outcome::Sent(id.0),
+            Err(e) => failure(&r.send, &e, now),
+        };
+        (r.send, Some(r.contact), outcome)
+    }))
+    .buffer_unordered(cfg.send_concurrency.max(1))
+    .collect::<Vec<_>>()
+    .await;
+    decided.extend(calls);
+
+    for (send, contact, outcome) in decided {
+        finish(
+            db,
+            email_live,
+            &send,
+            contact.as_ref(),
+            outcome,
+            now,
+            &mut report,
+        )
+        .await?;
+    }
+    Ok(report)
+}
+
+/// A provider error as an outcome: transient errors retry until the sixth attempt.
+fn failure(send: &SendRow, e: &ProviderError, now: DateTime<Utc>) -> Outcome {
+    // Provider errors are codes only (the adapters strip message content).
+    let code: String = e.to_string().chars().take(500).collect();
+    if e.is_transient()
+        && let Some(wait) = retry_delay(u32::try_from(send.attempts).unwrap_or(u32::MAX))
+        && send.attempts < MAX_ATTEMPTS
+    {
+        let wait = chrono::Duration::from_std(wait).unwrap_or_default();
+        return Outcome::Retry(now + wait, code);
+    }
+    Outcome::Failed(code)
+}
+
+/// Write a send's outcome, fenced by its lease token, with the D7 fallback in the same
+/// transaction when a WhatsApp send ends without going.
+#[allow(clippy::too_many_arguments)]
+async fn finish(
+    db: &PgPool,
+    email_live: bool,
+    send: &SendRow,
+    contact: Option<&Contact>,
+    outcome: Outcome,
+    now: DateTime<Utc>,
+    report: &mut DeliverReport,
+) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    // (status, provider id, retry at, error, cancel reason, skip reason)
+    type Columns<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<DateTime<Utc>>,
+        Option<&'a str>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let (status, provider_id, retry_at, error, cancel, skip): Columns<'_> = match &outcome {
+        Outcome::Sent(id) => ("sent", Some(id.as_str()), None, None, None, None),
+        Outcome::Retry(at, code) => ("queued", None, Some(*at), Some(code.as_str()), None, None),
+        Outcome::Failed(code) => ("failed", None, None, Some(code.as_str()), None, None),
+        Outcome::Cancelled(reason) => ("cancelled", None, None, None, Some(*reason), None),
+        Outcome::Skipped(reason) => ("skipped", None, None, None, None, Some(*reason)),
+    };
+    let written = sqlx::query(
+        "update app.notify_sends set status = $3, \
+           provider_message_id = coalesce($4, provider_message_id), \
+           send_after = coalesce($5, send_after), \
+           last_error = case when $3 = 'sent' then null else coalesce($6, last_error) end, \
+           cancel_reason = $7, skip_reason = $8, \
+           sent_at = case when $3 = 'sent' then $9 else sent_at end, \
+           final_at = case when $3 = 'queued' then null else $9 end, \
+           payload = case when $3 = 'queued' then $10 else null end, \
+           lease_token = null, lease_expires_at = null, updated_at = now() \
+         where id = $1 and status = 'sending' and lease_token = $2",
+    )
+    .bind(send.id)
+    .bind(send.lease_token)
+    .bind(status)
+    .bind(provider_id)
+    .bind(retry_at)
+    .bind(error)
+    .bind(cancel)
+    .bind(skip)
+    .bind(now)
+    .bind(&send.payload)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if written == 0 {
+        // Another notifier took the send after our lease expired: write nothing.
+        tracing::warn!(send = %send.id, "send lease lost; result not written");
+        return Ok(());
+    }
+    match &outcome {
+        Outcome::Sent(_) => report.sent += 1,
+        Outcome::Retry(..) => report.retried += 1,
+        Outcome::Failed(_) => report.failed += 1,
+        Outcome::Cancelled(_) => report.cancelled += 1,
+        Outcome::Skipped(_) => report.skipped += 1,
+    }
+    let falls_back = send.channel == Channel::WhatsApp
+        && match &outcome {
+            Outcome::Failed(_) => true,
+            Outcome::Skipped(reason) => *reason != "muted",
+            _ => false,
+        };
+    if falls_back
+        && let Some(c) = contact
+        && fallback(&mut tx, email_live, send, c, now).await?
+    {
+        report.fell_back += 1;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// D7: an email for a WhatsApp send that did not go, unless the person already has an email
+/// for that event that is going or went. Ignores the email mute; never a suppressed address.
+/// Returns whether a fallback was created.
+async fn fallback(
+    conn: &mut PgConnection,
+    email_live: bool,
+    wa: &SendRow,
+    c: &Contact,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let sibling = format!("{}email", wa.idempotency_key.trim_end_matches("whatsapp"));
+    let covered: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.notify_sends where user_id = $1 and channel = 'email' \
+           and status in ('held', 'queued', 'sending', 'sent', 'delivered') \
+           and (idempotency_key = $2 or fallback_of = $3 \
+                or ($4::text is not null and batch_key = $4)))",
+    )
+    .bind(wa.user.as_uuid())
+    .bind(&sibling)
+    .bind(wa.id)
+    .bind(wa.batch_key.as_deref())
+    .fetch_one(&mut *conn)
+    .await?;
+    if covered {
+        return Ok(false);
+    }
+    let paused = email_paused(conn, wa.studio).await?;
+    let skip = email_skip(email_live, c, wa.category, true, paused);
+    let inserted = fanout::insert_send(
+        conn,
+        NewSend {
+            studio: wa.studio,
+            outbox: wa.outbox_id,
+            notice: wa.notice_id.map(|n| n.as_uuid()),
+            event: wa.event,
+            user: wa.user,
+            channel: Channel::Email,
+            category: wa.category,
+            project: wa.project,
+            key: format!("{}:email", wa.idempotency_key),
+            skip,
+            send_after: now,
+            held: false,
+            batch_key: None,
+            batch_items: wa.batch_items.clone(),
+            fallback_of: Some(wa.id),
+            payload: &wa.payload,
+            now,
+        },
+    )
+    .await?;
+    Ok(inserted.is_some() && skip.is_none())
+}
+
+/// Fan out and deliver until nothing more is due at `now` (the drain test endpoint; the runner
+/// calls it on every wake-up).
+pub async fn drain(
+    db: &PgPool,
+    s: &Senders,
+    cfg: &NotifierConfig,
+    now: DateTime<Utc>,
+) -> Result<(FanoutReport, DeliverReport), NotifyError> {
+    const BATCH: i64 = 50;
+    const MAX_PASSES: usize = 100;
+    let mut f = FanoutReport::default();
+    for _ in 0..MAX_PASSES {
+        let r = fanout::fanout_once(db, cfg, now, BATCH).await?;
+        f.add(r);
+        if i64::from(r.claimed) < BATCH {
+            break;
+        }
+    }
+    let mut d = DeliverReport::default();
+    for _ in 0..MAX_PASSES {
+        let r = deliver_once(db, s, cfg, now, BATCH).await?;
+        d.add(r);
+        // Fallbacks created this pass are due at once: go round until a pass finds nothing.
+        if r.claimed == 0 {
+            break;
+        }
+    }
+    Ok((f, d))
+}

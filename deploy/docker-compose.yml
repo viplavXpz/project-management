@@ -266,6 +266,68 @@ services:
       RENDER_SCRATCH_DIR: /render-scratch
       RENDER_SECRET: ${RENDER_SECRET:?set RENDER_SECRET (openssl rand -hex 32) in deploy/.env}
 
+  # Plan 7: the notification service (outbox fan-out, delivery, retries, maintenance). It logs in
+  # as the least-privilege role xp_notifier: it reads what recipients and wording need and writes
+  # only the notification tables. One instance (several are safe: every claim is skip-locked).
+  # Live sending is OFF until NOTIFY_EMAIL / NOTIFY_WHATSAPP are `on` (after the owner's manual
+  # smoke test); in-app notices work either way.
+  notifier:
+    build: *api-build
+    image: xperienz-api
+    command: ["xp-notifier"]
+    restart: unless-stopped
+    init: true
+    # SIGTERM: finish the pass in flight; a send cut off mid-call is retried from its lease.
+    stop_grace_period: 30s
+    logging: *logging
+    mem_limit: ${NOTIFIER_MEM_LIMIT:-256m}
+    oom_score_adj: 0
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      NOTIFIER_DATABASE_URL: postgres://xp_notifier:${NOTIFIER_DB_PASSWORD:?set NOTIFIER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+      APP_ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
+      # Signs one-click unsubscribe links (a key derived from it, never the secret itself).
+      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET (openssl rand -hex 32) in deploy/.env}
+      NOTIFY_EMAIL: ${NOTIFY_EMAIL:-off}
+      NOTIFY_WHATSAPP: ${NOTIFY_WHATSAPP:-off}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
+      SES_REGION: ${SES_REGION:-${AWS_SES_REGION:-}}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-${AWS_SES_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${AWS_SES_SECRET_ACCESS_KEY:-}}
+      # A sending subdomain of its own (D14): notification bounces never touch sign-in codes.
+      SES_NOTIFY_FROM: ${SES_NOTIFY_FROM:-}
+      SES_NOTIFY_CONFIGURATION_SET: ${SES_NOTIFY_CONFIGURATION_SET:-}
+      SES_NOTIFY_MAX_PER_SECOND: ${SES_NOTIFY_MAX_PER_SECOND:-5}
+      NOTIFY_REPLY_TO: ${NOTIFY_REPLY_TO:-}
+      WHATSAPP_PROVIDER: ${WHATSAPP_PROVIDER:-meta}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_NOTIFY_LANGUAGE: ${WHATSAPP_NOTIFY_LANGUAGE:-en}
+      # NOTIFY_WHATSAPP=on with the meta provider refuses to start until every notification
+      # template is listed here (approved by Meta).
+      WHATSAPP_APPROVED_TEMPLATES: ${WHATSAPP_APPROVED_TEMPLATES:-}
+      WHATSAPP_DAILY_UNIQUE_LIMIT: ${WHATSAPP_DAILY_UNIQUE_LIMIT:-250}
+      NOTIFY_SEND_CONCURRENCY: ${NOTIFY_SEND_CONCURRENCY:-4}
+      ALLOW_FAKE_PROVIDERS: ${ALLOW_FAKE_PROVIDERS:-0}
+      NOTIFIER_HEARTBEAT_FILE: /tmp/xp-notifier-heartbeat
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      RUST_LOG: ${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD", "xp-notifier", "healthcheck"]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
 
   # The 3D render service (Plan 4, D30): posters of models and pin snapshots, drawn by the viewer
   # core in headless Chromium. Gate S-1: it sits alone with worker-general on the `render`

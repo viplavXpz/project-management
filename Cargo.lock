@@ -40,6 +40,7 @@ dependencies = [
  "domain",
  "dotenvy",
  "http-body-util",
+ "notify",
  "providers",
  "serde",
  "serde_json",
@@ -2021,12 +2022,25 @@ dependencies = [
 name = "notify"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "base64 0.22.1",
  "chrono",
+ "chrono-tz",
  "db",
  "domain",
+ "dotenvy",
+ "futures-util",
+ "hmac 0.12.1",
+ "providers",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
+ "thiserror",
  "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

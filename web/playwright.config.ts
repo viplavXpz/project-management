@@ -74,6 +74,8 @@ export default defineConfig({
 				env: {
 					APP_DATABASE_URL: dbUrl('xp_app', 'xp_app_dev', n),
 					MIGRATOR_DATABASE_URL: dbUrl('xp_migrator', 'xp_migrator_dev', n),
+					// Plan 7: POST /api/test/notify/drain runs the notification engine as xp_notifier.
+					NOTIFIER_DATABASE_URL: dbUrl('xp_notifier', 'xp_notifier_dev', n),
 					MIGRATE_CREATE_DATABASE: '1',
 					APP_ORIGIN: web,
 					OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
