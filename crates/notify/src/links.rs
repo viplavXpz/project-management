@@ -30,6 +30,11 @@ pub fn project_page(project: ProjectId) -> String {
     format!("/projects/{project}")
 }
 
+/// A project's Delivery page (released finals).
+pub fn delivery_page(project: ProjectId) -> String {
+    format!("/projects/{project}/delivery")
+}
+
 /// A version's review page (both sides use the same path; each sees its own view).
 pub fn version_page(project: ProjectId, version: Uuid) -> String {
     format!("/projects/{project}/versions/{version}")

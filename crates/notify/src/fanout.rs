@@ -478,12 +478,11 @@ async fn fan_event(
             .execute(&mut *conn)
             .await?;
     }
-    let project_json = match &loaded.facts {
-        domain::notify::wording::EventFacts::AssignedToYou { project, .. } => {
-            Some(json!({"code": project.code, "name": project.name}))
-        }
-        _ => None,
-    };
+    // The project label rides in the payload: batch recounts and the email footer need it.
+    let project_json = loaded
+        .facts
+        .project()
+        .map(|project| json!({"code": project.code, "name": project.name}));
     for c in contacts(conn, &users, now).await? {
         if dedupe && already_announced(conn, row, event, c.user).await? {
             continue;

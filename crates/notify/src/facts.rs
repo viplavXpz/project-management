@@ -3,20 +3,23 @@
 //!
 //! S1 loads the tracer events (`ReviewReady`, `FeedbackArrived`), the events its tests need
 //! (`AssignedToYou` from `comment.assigned`, `PlanSent`, `DateChangeRequested`) and the
-//! service's own (`AdminAlert`, `Test`). S2 adds the rest of the catalogue here; an event
-//! without facts yet announces nothing ([`load`] returns `None`).
+//! service's own (`AdminAlert`, `Test`). S2 adds the rest of the client and studio catalogue.
+//! The scanners' events (`Reminder`, `DoubleBooked`, `Digest`) are S4's and the WhatsApp reply
+//! is S3's: until their arms exist they announce nothing ([`load`] returns `None`).
 
+use chrono::NaiveDate;
 use domain::capability::Cap;
-use domain::ids::{MilestoneId, ProjectId, UserId};
+use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
-use domain::notify::wording::{EventFacts, ProjectLabel};
+use domain::notify::wording::{EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase};
+use domain::on_behalf::Channel as Via;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::links;
 use crate::outbox::OutboxRow;
-use crate::recipients::Who;
+use crate::recipients::{self, Who};
 
 /// One event of an outbox row, ready to fan out.
 #[derive(Debug, Clone)]
@@ -97,12 +100,134 @@ async fn recorder(
     Ok(row.map(|(u, n)| (UserId(u), n)))
 }
 
-fn uuid_at(v: &Value, path: &[&str]) -> Option<Uuid> {
+fn at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
     let mut cur = v;
     for p in path {
         cur = cur.get(*p)?;
     }
-    cur.as_str().and_then(|s| Uuid::parse_str(s).ok())
+    Some(cur)
+}
+
+fn uuid_at(v: &Value, path: &[&str]) -> Option<Uuid> {
+    at(v, path)?.as_str().and_then(|s| Uuid::parse_str(s).ok())
+}
+
+fn date_at(v: &Value, path: &[&str]) -> Option<NaiveDate> {
+    at(v, path)?.as_str().and_then(|s| s.parse().ok())
+}
+
+fn str_at(v: &Value, path: &[&str]) -> Option<String> {
+    at(v, path)?
+        .as_str()
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+}
+
+/// A history kind as the `'static` text `Who::ClientDeciders` carries; an unknown kind becomes
+/// "" (no holders, so every active client member hears it).
+fn static_kind(kind: &str) -> &'static str {
+    RECORDABLE_KINDS
+        .iter()
+        .copied()
+        .find(|k| *k == kind)
+        .unwrap_or("")
+}
+
+/// A version's milestone and client number.
+struct VersionInfo {
+    milestone: MilestoneId,
+    milestone_name: String,
+    client_number: Option<i32>,
+}
+
+async fn version_info(
+    conn: &mut PgConnection,
+    version: Uuid,
+) -> Result<Option<VersionInfo>, sqlx::Error> {
+    let r: Option<(Uuid, String, Option<i32>)> = sqlx::query_as(
+        "select m.id, m.name, v.client_number from app.versions v \
+         join app.milestones m on m.id = v.milestone_id where v.id = $1",
+    )
+    .bind(version)
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(|(m, name, n)| VersionInfo {
+        milestone: MilestoneId(m),
+        milestone_name: name,
+        client_number: n,
+    }))
+}
+
+/// The people who can record client decisions. When the studio recorded a decision they hear
+/// it as `RecordedByColleague`, so the audit-sourced studio event leaves them out: one notice
+/// per recorded decision (F-R9).
+async fn recorded_colleagues(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+    project: Option<ProjectId>,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    if row.on_behalf.is_none() || project.is_none() {
+        return Ok(vec![]);
+    }
+    recipients::resolve(
+        conn,
+        row.studio,
+        project,
+        &[Who::StudioHolders(Cap::ClientDecisionRecord)],
+        &[],
+        row.at,
+    )
+    .await
+}
+
+/// A recorded decision's agreement and its recorder's name.
+struct Agreement {
+    via: Via,
+    agreed_on: NaiveDate,
+    note: String,
+    recorder: String,
+}
+
+async fn agreement(
+    conn: &mut PgConnection,
+    record: Uuid,
+) -> Result<Option<Agreement>, sqlx::Error> {
+    let r: Option<(String, NaiveDate, String, String)> = sqlx::query_as(
+        "select r.via, r.agreed_on, r.note, u.display_name from app.on_behalf_records r \
+         join app.users u on u.id = r.recorded_by where r.id = $1",
+    )
+    .bind(record)
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.and_then(|(via, agreed_on, note, recorder)| {
+        Some(Agreement {
+            via: Via::parse(&via)?,
+            agreed_on,
+            note,
+            recorder,
+        })
+    }))
+}
+
+/// "Feedback was due Tue 2 Dec and arrived Thu 4 Dec, 2 days late." (studio side), with the
+/// flag's note when it has one.
+fn late_sentence(expected: NaiveDate, arrived: NaiveDate, note: &str) -> (i64, String) {
+    use domain::notify::wording::day;
+    let days = (arrived - expected).num_days();
+    let mut s = format!(
+        "Feedback was due {} and arrived {}, {} late.",
+        day(expected),
+        day(arrived),
+        if days == 1 {
+            "1 day".to_string()
+        } else {
+            format!("{days} days")
+        }
+    );
+    if !note.trim().is_empty() {
+        s.push_str(&format!(" Note: \"{}\"", note.trim()));
+    }
+    (days, s)
 }
 
 /// The facts, recipients and target of `event` for `row` (about `project`), or `None` when
@@ -118,6 +243,20 @@ pub async fn load(
     let recorded = recorder(conn, row.on_behalf).await?;
     if let Some((who, _)) = &recorded {
         exclude.push(*who);
+    }
+    // A recorded decision reaches the people who can record decisions as `RecordedByColleague`
+    // alone, not twice (F-R9).
+    if row.source == "audit"
+        && matches!(
+            event,
+            EventKey::FeedbackArrived
+                | EventKey::ClientApproved
+                | EventKey::PlanConfirmed
+                | EventKey::ExtraRoundRequested
+                | EventKey::DateChangeAnswered
+        )
+    {
+        exclude.extend(recorded_colleagues(conn, row, project).await?);
     }
     let base = |facts: EventFacts, who: Vec<Who>, target: String| Loaded {
         facts,
@@ -257,10 +396,91 @@ pub async fn load(
                     EventFacts::AssignedToYou {
                         project: label,
                         item,
+                        span: None,
                     },
                     vec![Who::User(UserId(assignee))],
                     "/my-work".into(),
                 )
+            })
+        }
+        // Work assigned or moved from the schedule or the Planning page: a whole milestone or a
+        // task.
+        EventKey::AssignedToYou | EventKey::DatesChanged
+            if matches!(
+                row.action.as_str(),
+                "milestone.assigned" | "milestone.updated" | "task.updated"
+            ) =>
+        {
+            let (Some(label), Some(subject)) = (label, row.subject_id) else {
+                return Ok(None);
+            };
+            let task = row.action == "task.updated";
+            // The item: its name and dates now, and who it concerns.
+            let (name, start, end, people): (String, NaiveDate, NaiveDate, Who) = if task {
+                let t: Option<(String, NaiveDate, NaiveDate, Option<Uuid>)> = sqlx::query_as(
+                    "select name, planned_start, planned_end, assignee_user_id \
+                     from app.tasks where id = $1",
+                )
+                .bind(subject)
+                .fetch_optional(&mut *conn)
+                .await?;
+                let Some((name, s, e, assignee)) = t else {
+                    return Ok(None);
+                };
+                let start = date_at(&row.data, &["after", "start"]).unwrap_or(s);
+                let end = date_at(&row.data, &["after", "end"]).unwrap_or(e);
+                let Some(who) = uuid_at(&row.data, &["after", "assignee"]).or(assignee) else {
+                    return Ok(None);
+                };
+                (name, start, end, Who::User(UserId(who)))
+            } else {
+                let m: Option<(String, NaiveDate, NaiveDate)> = sqlx::query_as(
+                    "select name, planned_start, planned_end from app.milestones where id = $1",
+                )
+                .bind(subject)
+                .fetch_optional(&mut *conn)
+                .await?;
+                let Some((name, s, e)) = m else {
+                    return Ok(None);
+                };
+                let start = date_at(&row.data, &["after", "planned_start"]).unwrap_or(s);
+                let end = date_at(&row.data, &["after", "planned_end"]).unwrap_or(e);
+                let who = if row.action == "milestone.assigned" {
+                    match uuid_at(&row.data, &["to"]) {
+                        Some(u) => Who::User(UserId(u)),
+                        None => return Ok(None),
+                    }
+                } else {
+                    Who::MilestonePeople(MilestoneId(subject))
+                };
+                (name, start, end, who)
+            };
+            let item = json!({
+                "key": format!("{}:{}", row.id, event.as_str()),
+                "kind": if task { "task" } else { "milestone" },
+                "id": subject,
+                "item": name,
+                "span": [start, end],
+            });
+            let facts = if event == EventKey::AssignedToYou {
+                EventFacts::AssignedToYou {
+                    project: label,
+                    item: name,
+                    span: Some((start, end)),
+                }
+            } else {
+                EventFacts::DatesChanged {
+                    project: label,
+                    name,
+                    start,
+                    end,
+                    client_approval: str_at(&row.data, &["source"]).as_deref()
+                        == Some("client_approval"),
+                }
+            };
+            Some(Loaded {
+                batch_item: Some(item),
+                ..base(facts, vec![people], "/my-work".into())
             })
         }
         EventKey::PlanSent => {
@@ -348,7 +568,386 @@ pub async fn load(
                 )
             })
         }
-        // S2: the rest of the catalogue.
+        EventKey::ExtraRoundDecided => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            let Some(milestone) = str_at(&row.data, &["milestone_name"]) else {
+                return Ok(None);
+            };
+            // The review page of the round's version, else the project.
+            let version: Option<Uuid> = match row.subject_id {
+                Some(request) => {
+                    sqlx::query_scalar(
+                        "select r.version_id from app.approval_requests q \
+                         join app.rounds r on r.id = q.round_id where q.id = $1",
+                    )
+                    .bind(request)
+                    .fetch_optional(&mut *conn)
+                    .await?
+                }
+                None => None,
+            };
+            Some(Loaded {
+                else_client_all: true,
+                ..base(
+                    EventFacts::ExtraRoundDecided {
+                        project: label,
+                        milestone,
+                        approved: str_at(&row.data, &["decision"]).as_deref() == Some("approved"),
+                        reason: str_at(&row.data, &["reason"]),
+                    },
+                    vec![Who::ClientSenders],
+                    version.map_or_else(|| links::project_page(p), |v| links::version_page(p, v)),
+                )
+            })
+        }
+        EventKey::RoundNotCounted => {
+            let (Some(p), Some(label), Some(round)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            type R = (i32, Uuid, i32, Option<String>, bool);
+            let r: Option<R> = sqlx::query_as(
+                "select r.number, r.version_id, pr.round_limit, r.not_counted_reason, \
+                        exists (select 1 from app.approval_requests q \
+                                where q.round_id = r.id and q.status = 'declined') \
+                 from app.rounds r join app.projects pr on pr.id = r.project_id where r.id = $1",
+            )
+            .bind(round)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((number, version, limit, reason, declined)) = r else {
+                return Ok(None);
+            };
+            Some(Loaded {
+                else_client_all: true,
+                ..base(
+                    EventFacts::RoundNotCounted {
+                        project: label,
+                        round: number,
+                        limit,
+                        // The client's round history shows a reason only for a declined extra
+                        // round; any other reason is the studio's own.
+                        reason: reason.filter(|_| declined),
+                    },
+                    vec![Who::ClientSenders],
+                    links::version_page(p, version),
+                )
+            })
+        }
+        EventKey::ReviewReopened => {
+            let (Some(p), Some(label), Some(milestone)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let name = str_at(&row.data, &["milestone_name"]).unwrap_or_default();
+            let version: Option<Uuid> = sqlx::query_scalar(
+                "select id from app.versions where milestone_id = $1 and visibility = 'shared' \
+                 and deleted_at is null order by created_at desc, id desc limit 1",
+            )
+            .bind(milestone)
+            .fetch_optional(&mut *conn)
+            .await?;
+            Some(Loaded {
+                else_client_all: true,
+                ..base(
+                    EventFacts::ReviewReopened {
+                        project: label,
+                        milestone: name,
+                    },
+                    vec![Who::ClientSenders],
+                    version.map_or_else(|| links::project_page(p), |v| links::version_page(p, v)),
+                )
+            })
+        }
+        EventKey::FinalsReleased | EventKey::FinalsWithdrawn => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            let Some(text) = str_at(&row.data, &["label"]) else {
+                return Ok(None);
+            };
+            let who = vec![Who::ClientHolders(Cap::FinalDownload)];
+            Some(if event == EventKey::FinalsReleased {
+                base(
+                    EventFacts::FinalsReleased {
+                        project: label,
+                        label: text,
+                    },
+                    who,
+                    links::delivery_page(p),
+                )
+            } else {
+                base(
+                    EventFacts::FinalsWithdrawn {
+                        project: label,
+                        label: text,
+                        reason: str_at(&row.data, &["reason"]).unwrap_or_default(),
+                    },
+                    who,
+                    links::project_page(p),
+                )
+            })
+        }
+        EventKey::RecordedForYou | EventKey::RecordedByColleague => {
+            let (Some(p), Some(label), Some(record)) = (project, label, row.on_behalf) else {
+                return Ok(None);
+            };
+            let Some(entry) = row
+                .source_id
+                .as_deref()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .map(HistoryEntryId)
+            else {
+                return Ok(None);
+            };
+            let Some(a) = agreement(conn, record).await? else {
+                return Ok(None);
+            };
+            let to_client = event == EventKey::RecordedForYou;
+            let Some(decision) = decision_phrase(&row.action, &label.name, &row.data, to_client)
+            else {
+                return Ok(None);
+            };
+            let target = links::history_entry(p, entry);
+            Some(if to_client {
+                base(
+                    EventFacts::RecordedForYou {
+                        project: label,
+                        entry,
+                        decision,
+                        via: a.via,
+                        agreed_on: a.agreed_on,
+                        note: a.note,
+                    },
+                    vec![Who::ClientDeciders(static_kind(&row.action))],
+                    target,
+                )
+            } else {
+                base(
+                    EventFacts::RecordedByColleague {
+                        project: label,
+                        entry,
+                        recorder: a.recorder,
+                        decision,
+                        via: a.via,
+                        agreed_on: a.agreed_on,
+                        note: a.note,
+                    },
+                    vec![Who::StudioHolders(Cap::ClientDecisionRecord)],
+                    target,
+                )
+            })
+        }
+        EventKey::StudioNote => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            // The note the audit row names (Plan 6 contract); without an id, the project's
+            // current note.
+            let named = uuid_at(&row.data, &["note_id"]);
+            let found: Option<(Uuid, String)> = sqlx::query_as(
+                "select id, body from app.studio_notes where project_id = $1 \
+                   and ($2::uuid is null or id = $2) \
+                 order by posted_at desc, id desc limit 1",
+            )
+            .bind(p.as_uuid())
+            .bind(named)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((note_id, note)) = found.filter(|(_, b)| !b.trim().is_empty()) else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::StudioNote {
+                    project: label,
+                    note_id,
+                    note,
+                },
+                vec![Who::ClientAll],
+                links::project_page(p),
+            ))
+        }
+        EventKey::MilestoneDone => {
+            let (Some(p), Some(label), Some(milestone)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            // Review milestones end by the client's approval and deliveries by the release,
+            // which announce themselves; internal milestones are the studio's own.
+            if matches!(
+                str_at(&row.data, &["by"]).as_deref(),
+                Some("review" | "release")
+            ) {
+                return Ok(None);
+            }
+            let m: Option<(String, String)> =
+                sqlx::query_as("select name, kind from app.milestones where id = $1")
+                    .bind(milestone)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            let Some((name, _)) = m.filter(|(_, k)| k != "internal" && k != "review") else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::MilestoneDone {
+                    project: label,
+                    milestone: name,
+                },
+                vec![Who::ClientAll],
+                links::project_page(p),
+            ))
+        }
+        EventKey::ClientApproved => {
+            let (Some(p), Some(label), Some(version)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let Some(v) = version_info(conn, version).await? else {
+                return Ok(None);
+            };
+            let items = if row.action == "items.approved" {
+                let k = row
+                    .data
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
+                let total: i64 = sqlx::query_scalar(
+                    "select count(*) from app.version_items where version_id = $1",
+                )
+                .bind(version)
+                .fetch_one(&mut *conn)
+                .await?;
+                Some((
+                    u32::try_from(k).unwrap_or(u32::MAX),
+                    u32::try_from(total).unwrap_or(u32::MAX),
+                ))
+            } else {
+                None
+            };
+            Some(base(
+                EventFacts::ClientApproved {
+                    project: label,
+                    milestone: v.milestone_name,
+                    version: v.client_number.unwrap_or(0),
+                    items,
+                    recorded_by: recorded.as_ref().map(|(_, n)| n.clone()),
+                },
+                vec![
+                    Who::StudioHolders(Cap::CommentAssign),
+                    Who::MilestonePeople(v.milestone),
+                ],
+                links::version_page(p, version),
+            ))
+        }
+        EventKey::ExtraRoundRequested => {
+            let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let r: Option<(String, i32, i32, Uuid)> = sqlx::query_as(
+                "select m.name, r.number, pr.round_limit, r.version_id \
+                 from app.approval_requests q join app.rounds r on r.id = q.round_id \
+                 join app.milestones m on m.id = r.milestone_id \
+                 join app.projects pr on pr.id = r.project_id where q.id = $1",
+            )
+            .bind(request)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, round, limit, version)) = r else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::ExtraRoundRequested {
+                    project: label,
+                    milestone,
+                    round,
+                    limit,
+                },
+                vec![Who::StudioHolders(Cap::ExtraRoundDecide)],
+                links::version_page(p, version),
+            ))
+        }
+        EventKey::PlanConfirmed => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            let client_name: Option<String> = match (row.actor, &recorded) {
+                (Some(actor), None) => {
+                    sqlx::query_scalar("select display_name from app.users where id = $1")
+                        .bind(actor.as_uuid())
+                        .fetch_optional(&mut *conn)
+                        .await?
+                }
+                _ => None,
+            };
+            Some(base(
+                EventFacts::PlanConfirmed {
+                    project: label,
+                    client_name: client_name.unwrap_or_else(|| "the client".into()),
+                    confirmed_on: domain::planning::today_ist(row.at),
+                    recorded_by: recorded.as_ref().map(|(_, n)| n.clone()),
+                },
+                vec![Who::StudioHolders(Cap::PlanSend)],
+                links::project_page(p),
+            ))
+        }
+        EventKey::DateChangeAnswered => {
+            let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let r: Option<(String, NaiveDate, Uuid)> = sqlx::query_as(
+                "select milestone_name, to_date, requested_by from app.date_change_requests \
+                 where id = $1",
+            )
+            .bind(request)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, to, requester)) = r else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::DateChangeAnswered {
+                    project: label,
+                    milestone,
+                    to: date_at(&row.data, &["to"]).unwrap_or(to),
+                    approved: row.action == "date_change.approved",
+                },
+                vec![
+                    Who::User(UserId(requester)),
+                    Who::StudioHolders(Cap::DateChangeRequest),
+                ],
+                links::project_page(p),
+            ))
+        }
+        EventKey::ClientLate => {
+            let (Some(p), Some(label)) = (project, label) else {
+                return Ok(None);
+            };
+            let (Some(expected), Some(arrived)) = (
+                date_at(&row.data, &["expected_on"]),
+                date_at(&row.data, &["arrived_on"]),
+            ) else {
+                return Ok(None);
+            };
+            // The flag's own note (studio side): the newest flag with those dates.
+            let note: Option<String> = sqlx::query_scalar(
+                "select note from app.client_delay_flags where project_id = $1 \
+                   and expected_on = $2 and arrived_on = $3 order by created_at desc limit 1",
+            )
+            .bind(p.as_uuid())
+            .bind(expected)
+            .bind(arrived)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let (days, evidence) = late_sentence(expected, arrived, &note.unwrap_or_default());
+            Some(base(
+                EventFacts::ClientLate {
+                    project: label,
+                    days,
+                    evidence,
+                },
+                vec![Who::StudioHolders(Cap::DateChangeRequest)],
+                links::project_page(p),
+            ))
+        }
+        // The scanners' events (S4) and the WhatsApp reply (S3) bring their own facts.
         _ => None,
     })
 }
