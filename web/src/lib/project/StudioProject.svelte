@@ -853,6 +853,8 @@
 				<p class="hint">
 					The client must approve this. Until they do, the milestone stays in the plan with its agreed date.
 				</p>
+			{:else}
+				<p class="hint" data-testid="request-move-effect">When the client agrees, the milestone's end moves to the new date.</p>
 			{/if}
 			<FormMessage message={changeMessage} />
 			<p>

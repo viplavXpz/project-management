@@ -327,5 +327,12 @@ Object.assign(MESSAGES, {
 	nothing_to_change: 'Nothing changed: the dates and the person are the same.',
 	schedule_changed: 'Someone else just changed this. The schedule is refreshed; try again.',
 	status_not_here:
-		'This milestone is not finished from My work: a review milestone is done when the client approves, and delivery when the files are released.'
+		'Review and delivery work is not finished from My work: a review is done when the client approves, and a delivery when the files are released.'
+});
+// Plan 5 fix round: schedule refusals with their own words (gates C-2, C-4)
+Object.assign(MESSAGES, {
+	needs_milestone_edit:
+		'This would stretch its milestone, and you cannot change milestones on this project. Keep it inside the milestone, or ask a lead.',
+	already_assigned: 'That person is already on this milestone.',
+	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });

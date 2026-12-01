@@ -8,7 +8,12 @@ import type { AgreementBody } from '$lib/project/types';
 import { formatDay, formatRange } from './dates';
 import type { ChangeParts } from './drag';
 
-export type Consent = 'withdraws_sent_plan' | 'extends_milestone';
+/**
+ * What the person agrees to before a change is written (D4): the sent plan goes back to draft,
+ * a task stretches its milestone, or someone's last work here goes and their access with it
+ * (gate QA-2).
+ */
+export type Consent = 'withdraws_sent_plan' | 'extends_milestone' | 'removes_access';
 
 export interface ChangeBar {
 	kind: 'milestone' | 'task' | 'band';
@@ -61,8 +66,18 @@ export interface Crossing {
 	agreed: string;
 	wanted: string;
 	blocked?: string | null;
+	/** The dragged task's name, when a task was dragged (it lives in the milestone). */
+	task_name?: string | null;
+	/** Where the dragged item lands if the client agrees to "Ask the client". */
+	wanted_span: { start: string; end: string };
 	can_request: boolean;
 	can_record: boolean;
+}
+
+/** Whose access to the project a change would end (their last work there). */
+export interface RemovesAccess {
+	id: string;
+	name: string | null;
 }
 
 export type Answer =
@@ -76,7 +91,7 @@ export type Answer =
 			/** "They already agreed": the request recorded for the client. */
 			recorded: string | null;
 	  }
-	| { kind: 'consent'; needs: Consent[]; warnings: Warning[] }
+	| { kind: 'consent'; needs: Consent[]; warnings: Warning[]; removesAccess: RemovesAccess | null }
 	/** `needs`: the consents recording the client's agreement would also need. */
 	| { kind: 'crossing'; crossing: Crossing; needs: Consent[]; warnings: Warning[] }
 	/** Out of date (409 or 404): refresh, and say so. */
@@ -93,6 +108,7 @@ export async function interpret(res: Response): Promise<Answer> {
 			released?: { id: string; name: string | null }[];
 			needs?: Consent[];
 			crossing?: Crossing | null;
+			removes_access?: RemovesAccess | null;
 			requested?: string | null;
 			recorded?: string | null;
 			warnings?: Warning[];
@@ -109,7 +125,7 @@ export async function interpret(res: Response): Promise<Answer> {
 			};
 		}
 		if (body.crossing) return { kind: 'crossing', crossing: body.crossing, needs: body.needs ?? [], warnings };
-		return { kind: 'consent', needs: body.needs ?? [], warnings };
+		return { kind: 'consent', needs: body.needs ?? [], warnings, removesAccess: body.removes_access ?? null };
 	}
 	let code: string | null = null;
 	try {
@@ -127,11 +143,42 @@ export async function interpret(res: Response): Promise<Answer> {
 	return { kind: 'refused', message, code };
 }
 
-/** The sentence asking for a consent (D4), naming what happens. */
-export function consentSentence(need: Consent, ctx: { milestoneName: string; barName: string }): string {
-	return need === 'withdraws_sent_plan'
-		? `${ctx.milestoneName}'s plan waits for the client's confirmation. Changing it takes the plan back: you will send it again.`
-		: `This also stretches ${ctx.milestoneName} to cover ${ctx.barName}.`;
+export interface ConsentContext {
+	milestoneName: string;
+	barName: string;
+	/** The milestone's span now, and the span the change would give it (a task stretching it). */
+	was?: { start: string; end: string };
+	grows?: { start: string; end: string };
+	/** The name of the person whose access would end. */
+	person?: string | null;
+}
+
+/** The sentence asking for a consent (D4), naming what happens (gates P-5, QA-2). */
+export function consentSentence(need: Consent, ctx: ConsentContext): string {
+	switch (need) {
+		case 'withdraws_sent_plan':
+			return `This project's plan is waiting for the client's confirmation. Changing ${ctx.milestoneName} takes the plan back to draft: you will send it to them again.`;
+		case 'extends_milestone': {
+			const { was, grows } = ctx;
+			if (was && grows && grows.end !== was.end) {
+				return `This also stretches ${ctx.milestoneName} to end on ${formatDay(grows.end)}, to cover ${ctx.barName}.`;
+			}
+			if (was && grows && grows.start !== was.start) {
+				return `This also stretches ${ctx.milestoneName} to start on ${formatDay(grows.start)}, to cover ${ctx.barName}.`;
+			}
+			return `This also stretches ${ctx.milestoneName} to cover ${ctx.barName}.`;
+		}
+		case 'removes_access':
+			return `${ctx.person ?? 'This person'} has no other work on this project, so this ends their access to it. They get it back when they are given work here again.`;
+	}
+}
+
+/** The span a milestone `was` grows to when a task moves to `task` (the two joined). */
+export function grownSpan(
+	was: { start: string; end: string },
+	task: { start: string; end: string }
+): { start: string; end: string } {
+	return { start: task.start < was.start ? task.start : was.start, end: task.end > was.end ? task.end : was.end };
 }
 
 function who(id: string, names: ReadonlyMap<string, string>): string {
@@ -163,7 +210,7 @@ export function warningSentences(
 					? `${formatDay(w.date)} is a holiday (${w.holiday}).`
 					: `${formatDay(w.date)} is not a working day.`;
 			case 'past_access_end':
-				return `${who(w.person, names)} works only until ${formatDay(w.ends_on)}.`;
+				return `${who(w.person, names)}'s access to the studio ends on ${formatDay(w.ends_on)}.`;
 		}
 	});
 }

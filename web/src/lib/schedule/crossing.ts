@@ -3,7 +3,7 @@
  * the person sees, and the sentences of the dialog and the toasts. The server decides; these
  * only say what it said (`can_request`, `can_record`, `blocked` come with the crossing).
  */
-import { formatDay } from './dates';
+import { formatDay, formatRange } from './dates';
 import type { ChangeParts } from './drag';
 import type { Consent, Crossing } from './change';
 
@@ -21,9 +21,12 @@ export function blockedSentence(blocked: string): string {
 		: 'A change to this date is already waiting for the client. Record their answer on the project page, or wait for it.';
 }
 
-/** "Lighting review's client date is 12 Dec. You moved its end to 14 Dec." */
+/**
+ * "Lighting review's client date is 12 Dec. This would move Lighting review's end to 14 Dec."
+ * Always the milestone: a task's drag past the date moves its milestone's end (P-6).
+ */
 export function crossingIntro(c: Crossing): string {
-	return `${c.milestone_name}'s client date is ${formatDay(c.agreed)}. You moved its end to ${formatDay(c.wanted)}.`;
+	return `${c.milestone_name}'s client date is ${formatDay(c.agreed)}. This would move ${c.milestone_name}'s end to ${formatDay(c.wanted)}.`;
 }
 
 /** What the record dialog says is being recorded. */
@@ -36,9 +39,22 @@ export function recordedSentence(c: Crossing): string {
 	return `Recorded for the client: ${c.milestone_name}'s client date is now ${formatDay(c.wanted)}.`;
 }
 
-/** After asking: the bar waits for the client (it extends by itself when they agree). */
+/**
+ * After asking: nothing moved yet. When the client agrees, the dragged item lands exactly where
+ * it was dropped (gate C-1): a milestone on its new span (a shift carries its tasks), a task on
+ * its new span with its milestone stretched to cover it. The sentence says exactly that.
+ */
 export function askedSentence(c: Crossing): string {
-	return `Asked the client to move ${c.milestone_name} to ${formatDay(c.wanted)}. The bar moves when they agree.`;
+	const asked = `Asked the client to move ${c.milestone_name} to ${formatDay(c.wanted)}.`;
+	const span = formatRange(c.wanted_span.start, c.wanted_span.end);
+	return c.task_name
+		? `${asked} When they agree, ${c.task_name} moves to ${span} and ${c.milestone_name} stretches to end on ${formatDay(c.wanted)}.`
+		: `${asked} When they agree, ${c.milestone_name} moves to ${span}.`;
+}
+
+/** "Split it into tasks" helps only a milestone that has none yet (P-6). */
+export function offersSplit(bar: { kind: string }, taskCount: number): boolean {
+	return bar.kind === 'milestone' && taskCount === 0;
 }
 
 /** A task past the client date also stretches its milestone; recording says so. */
@@ -49,7 +65,7 @@ export function extendsSentence(c: Crossing, needs: Consent[]): string | null {
 }
 
 /**
- * "Or keep the date: give it to someone free": who the new person replaces. The person the bar
+ * "Or keep the client date: give it to someone free": who the new person replaces. The person the bar
  * was dragged away from, else its one person; with several and no drag, the new person is added.
  */
 export function reassignFrom(bar: { people: string[] }, parts: ChangeParts): string | null {

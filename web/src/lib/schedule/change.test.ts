@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBody, interpret, warningSentences } from './change';
+import { buildBody, consentSentence, interpret, warningSentences } from './change';
 
 const bar = { kind: 'task' as const, id: 't1', start: '2026-12-03', end: '2026-12-07', people: ['a'] };
 
@@ -45,6 +45,7 @@ describe('the answer', () => {
 			milestone_name: 'Layout review',
 			agreed: '2026-12-12',
 			wanted: '2026-12-14',
+			wanted_span: { start: '2026-12-10', end: '2026-12-14' },
 			can_request: true,
 			can_record: false
 		};
@@ -87,6 +88,40 @@ describe('warnings in words', () => {
 		expect(out[0]).toBe('Asha is now double-booked 3–5 Dec with Nova stills · 2 others free then: Ravi, Meera');
 		expect(out[1]).toBe('6 Dec is not a working day.');
 		expect(out[2]).toBe('25 Dec is a holiday (Christmas).');
-		expect(out[3]).toBe('Asha works only until 4 Dec.');
+		expect(out[3]).toBe("Asha's access to the studio ends on 4 Dec.");
+	});
+});
+
+describe('consents in words (P-5, QA-2)', () => {
+	const ctx = { milestoneName: 'Lighting', barName: 'Rig' };
+	it('says the project plan goes back to draft', () => {
+		expect(consentSentence('withdraws_sent_plan', ctx)).toBe(
+			"This project's plan is waiting for the client's confirmation. Changing Lighting takes the plan back to draft: you will send it to them again."
+		);
+	});
+
+	it('names the date the milestone stretches to', () => {
+		expect(consentSentence('extends_milestone', { ...ctx, grows: { start: '2026-12-01', end: '2026-12-14' }, was: { start: '2026-12-01', end: '2026-12-10' } })).toBe(
+			'This also stretches Lighting to end on 14 Dec, to cover Rig.'
+		);
+		expect(consentSentence('extends_milestone', { ...ctx, grows: { start: '2026-11-27', end: '2026-12-10' }, was: { start: '2026-12-01', end: '2026-12-10' } })).toBe(
+			'This also stretches Lighting to start on 27 Nov, to cover Rig.'
+		);
+		expect(consentSentence('extends_milestone', ctx)).toBe('This also stretches Lighting to cover Rig.');
+	});
+
+	it('names who loses access with their last work', () => {
+		expect(consentSentence('removes_access', { ...ctx, person: 'Arjun' })).toBe(
+			'Arjun has no other work on this project, so this ends their access to it. They get it back when they are given work here again.'
+		);
+		expect(consentSentence('removes_access', ctx)).toMatch(/^This person has no other work/);
+	});
+
+	it('keeps the person a removal names', async () => {
+		const res = new Response(
+			JSON.stringify({ status: 'needs_consent', needs: ['removes_access'], removes_access: { id: 'a', name: 'Arjun' }, warnings: [] }),
+			{ status: 200 }
+		);
+		expect(await interpret(res)).toMatchObject({ kind: 'consent', needs: ['removes_access'], removesAccess: { id: 'a', name: 'Arjun' } });
 	});
 });

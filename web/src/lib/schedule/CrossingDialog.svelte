@@ -3,13 +3,14 @@
 	 * Past the client date (Plan 5 S3, D5). A change that would move a milestone's end past the
 	 * date agreed with the client never moves it. Instead:
 	 * - **Ask the client** raises a move request with a reason the client reads; the bar stays,
-	 *   shows "Change waiting for the client", and extends by itself once they agree.
+	 *   shows "Change waiting for the client", and lands where it was dropped once they agree.
 	 * - **They already agreed: record it** opens the record dialog (`recordDecision()`, Plan
 	 *   3B); confirming records their agreement and moves the bar in the same save.
 	 * - **Cancel** leaves everything where it was.
 	 * Each choice shows only to someone the server says may make it; while the plan or another
 	 * change waits for the client, neither shows and the dialog says why. Two small helps
-	 * (owner answer 6): give the work to someone free on those days, or split it into tasks.
+	 * (owner answer 6): keep the client date and give the work to someone free on the bar's
+	 * current days (P-2), or split it into tasks (a milestone without tasks only, P-6).
 	 */
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -22,6 +23,7 @@
 		crossingChoices,
 		crossingIntro,
 		extendsSentence,
+		offersSplit,
 		reassignFrom,
 		recordSummary
 	} from './crossing';
@@ -29,12 +31,15 @@
 	let {
 		flow,
 		names,
-		freeIds
+		freeIds,
+		taskCount = () => 0
 	}: {
 		flow: ChangeFlow;
 		names: ReadonlyMap<string, string>;
 		/** Who has nothing booked on those working days (ids). */
 		freeIds: (span: { start: string; end: string }) => string[];
+		/** How many tasks a milestone has (from the loaded window). */
+		taskCount?: (milestoneId: string) => number;
 	} = $props();
 
 	/** The bar the crossing is about: focus goes back to it, wherever the dialog was opened from. */
@@ -62,9 +67,9 @@
 
 	const c = $derived(current?.crossing);
 	const choices = $derived(c ? crossingChoices(c) : { ask: false, record: false, blocked: null });
-	const span = $derived(
-		current ? (current.parts.dates ?? { start: current.bar.start, end: current.bar.end }) : null
-	);
+	// Keeping the client date keeps the bar's dates: who is free is worked out over those (P-2).
+	const span = $derived(current ? { start: current.bar.start, end: current.bar.end } : null);
+	const split = $derived(current ? offersSplit(current.bar, taskCount(current.bar.id)) : false);
 	const free = $derived.by(() => {
 		if (!current || !span || !current.bar.canAssign) return [];
 		const taken = new Set(current.bar.people);
@@ -87,15 +92,20 @@
 
 	async function ask(event: SubmitEvent) {
 		event.preventDefault();
-		if (sending || !current) return;
+		if (sending || !current?.crossing) return;
 		if (!reason.trim()) {
 			say('Write the reason the client will read.');
 			return;
 		}
+		const p = current;
 		sending = true;
-		const answer = await flow.ask(reason.trim());
+		// With the consents the question named (a reassignment that ends someone's access is
+		// written at once, so it is agreed to here too).
+		const answer = await flow.submit(p.bar, p.parts, p.needs, { mode: 'ask', reason: reason.trim() });
 		sending = false;
 		if (answer?.kind === 'refused') {
+			flow.pending = p;
+			flow.error = null;
 			say(answer.message);
 			return;
 		}
@@ -200,7 +210,7 @@
 		{#if !choices.blocked}
 			<div class="help">
 				{#if free.length && span}
-					<p class="muted">Or keep the date: free on {formatRange(span.start, span.end)}:</p>
+					<p class="muted">Or keep the client date: give it to someone free on {formatRange(span.start, span.end)}:</p>
 					<div class="give">
 						<Select label="Give it to" bind:value={giveTo} options={free} placeholder="Someone free…" />
 						<button type="button" class="btn secondary small" aria-disabled={sending || !giveTo} onclick={give}
@@ -208,7 +218,9 @@
 						>
 					</div>
 				{/if}
-				<p class="muted"><a href={projectLink}>Split it into tasks →</a></p>
+				{#if split}
+					<p class="muted"><a href={projectLink}>Split it into tasks →</a></p>
+				{/if}
 			</div>
 		{/if}
 

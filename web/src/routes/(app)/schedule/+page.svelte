@@ -278,8 +278,13 @@
 		/>
 	{/key}
 {/if}
-<ConsentDialog {flow} />
-<CrossingDialog {flow} {names} freeIds={(span) => freePeople(schedule, span)} />
+<ConsentDialog {flow} {names} {schedule} />
+<CrossingDialog
+	{flow}
+	{names}
+	freeIds={(span) => freePeople(schedule, span)}
+	taskCount={(id) => schedule.milestones.find((m) => m.id === id)?.task_count ?? 0}
+/>
 
 {#if details}
 	<Popover bind:open={detailsOpen} label={`Details: ${details.bar.name}`} anchor={details.el}>

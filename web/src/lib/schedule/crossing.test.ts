@@ -6,6 +6,7 @@ import {
 	crossingChoices,
 	crossingIntro,
 	extendsSentence,
+	offersSplit,
 	reassignFrom,
 	recordSummary,
 	recordedSentence
@@ -17,6 +18,7 @@ const base: Crossing = {
 	milestone_name: 'Lighting review',
 	agreed: '2026-12-12',
 	wanted: '2026-12-14',
+	wanted_span: { start: '2026-12-03', end: '2026-12-14' },
 	can_request: true,
 	can_record: true
 };
@@ -42,14 +44,35 @@ describe('which choices show', () => {
 });
 
 describe('the words', () => {
-	it('says the client date and the end that was wanted', () => {
-		expect(crossingIntro(base)).toBe("Lighting review's client date is 12 Dec. You moved its end to 14 Dec.");
+	it('says the client date and the end the change would give it (P-6)', () => {
+		expect(crossingIntro(base)).toBe("Lighting review's client date is 12 Dec. This would move Lighting review's end to 14 Dec.");
+		// A task's drag moves its milestone's end: the milestone is named.
+		expect(crossingIntro({ ...base, task_name: 'Blocking' })).toBe(
+			"Lighting review's client date is 12 Dec. This would move Lighting review's end to 14 Dec."
+		);
+	});
+
+	it('says exactly what happens when the client agrees (C-1, P-1)', () => {
+		// A milestone lands on the span it was dropped on (a shift carries its tasks).
+		expect(askedSentence(base)).toBe(
+			'Asked the client to move Lighting review to 14 Dec. When they agree, Lighting review moves to 3–14 Dec.'
+		);
+		// A task lands on its span and stretches its milestone, which is named.
+		expect(askedSentence({ ...base, task_name: 'Blocking', wanted_span: { start: '2026-12-09', end: '2026-12-14' } })).toBe(
+			'Asked the client to move Lighting review to 14 Dec. When they agree, Blocking moves to 9–14 Dec and Lighting review stretches to end on 14 Dec.'
+		);
+	});
+
+	it('offers "split it into tasks" only for a milestone without tasks (P-6)', () => {
+		expect(offersSplit({ kind: 'milestone' }, 0)).toBe(true);
+		expect(offersSplit({ kind: 'milestone' }, 3)).toBe(false);
+		expect(offersSplit({ kind: 'task' }, 0)).toBe(false);
+		expect(offersSplit({ kind: 'band' }, 0)).toBe(false);
 	});
 
 	it('summarises what recording means, never "override"', () => {
 		expect(recordSummary(base)).toBe('The client agreed to move Lighting review from 12 Dec to 14 Dec.');
 		expect(recordedSentence(base)).toBe("Recorded for the client: Lighting review's client date is now 14 Dec.");
-		expect(askedSentence(base)).toBe('Asked the client to move Lighting review to 14 Dec. The bar moves when they agree.');
 		for (const s of [recordSummary(base), recordedSentence(base), askedSentence(base)]) {
 			expect(s).not.toMatch(/override|force|proxy/i);
 		}
