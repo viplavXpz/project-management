@@ -82,8 +82,8 @@ test('needs_you_lists_items_across_projects_with_one_button_each', async ({ page
 		new RegExp(`/projects/(${fx.projects.alpha}|${fx.projects.epsilon})/versions/`)
 	);
 	await expect(box.getByTestId('need').first()).toContainText(/Alpha|Epsilon/);
-	// Lateness is never worded for the client.
-	await expect(page.locator('main')).not.toContainText(/overdue|\blate\b/i);
+	// Lateness is never worded in what waits on the client (a project's health chip is D15's own).
+	await expect(box).not.toContainText(/overdue|\blate\b/i);
 	// The button leads to the thing.
 	await box.getByRole('link', { name: 'Confirm plan' }).click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}#plan$`));

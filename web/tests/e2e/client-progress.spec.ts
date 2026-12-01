@@ -58,7 +58,7 @@ test.describe('small world', () => {
 		await open(page, `/projects/${fx.projects.alpha}`);
 		const stand = page.getByTestId('where-things-stand');
 		// Hero film is with the client, so the studio's next is the delivery (dates are today-relative).
-		await expect(stand.getByTestId('next-from-us')).toHaveText(/^Next from us: Final delivery · \w{3} \d{1,2} \w{3}$/);
+		await expect(stand.getByTestId('next-from-us')).toHaveText(/^Next from us: Final delivery · (◆ )?\w{3} \d{1,2} \w{3}$/);
 		await expect(stand.getByTestId('latest-seen')).toContainText(
 			/^Latest seen: Version 1 of Hero film, shared \d{1,2} \w{3} · waiting on you/
 		);

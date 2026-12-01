@@ -388,5 +388,7 @@ async fn home_within_budget(pool: PgPool) {
         "home (21 projects, 8-40 milestones each): p50 {:?}, p95 {:?}, {size} bytes",
         times[2], times[4]
     );
-    assert!(times[4] < Duration::from_secs(2), "{times:?}");
+    // Plan 6 budget: p50 150 ms, p95 300 ms (debug build; the loaders are batched).
+    assert!(times[2] < Duration::from_millis(150), "p50 over budget: {times:?}");
+    assert!(times[4] < Duration::from_millis(300), "p95 over budget: {times:?}");
 }
