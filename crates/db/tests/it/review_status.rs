@@ -1073,3 +1073,45 @@ async fn conflict_flag_pairs_are_per_side(pool: PgPool) {
         "{err}"
     );
 }
+
+/// A sent client comment (#7) of a shared version.
+async fn sent_comment(w: &W) -> Uuid {
+    let (v1, _) = w
+        .review_version(w.m1, 1, None, w.image("a1.png").await)
+        .await;
+    w.share(v1, t(1)).await;
+    let round = w.s.round(v1.as_uuid(), 1, w.cl, false, None).await.unwrap();
+    w.s.comment(NewComment::sent(w.item_of(v1).await, w.cl, round, 7))
+        .await
+        .unwrap()
+}
+
+/// One column of a comment, read as the worker role.
+async fn worker_reads(w: &W, c: Uuid, column: &str) -> Result<String, sqlx::Error> {
+    let worker = w.db.worker_pool().await.unwrap();
+    sqlx::query_scalar(&format!(
+        "select {column}::text from app.comments where id = $1"
+    ))
+    .bind(c)
+    .fetch_one(&worker)
+    .await
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn worker_reads_comment_number(pool: PgPool) {
+    // Slice C: a pin snapshot draws the comment's number.
+    let w = w(pool).await;
+    let c = sent_comment(&w).await;
+    assert_eq!(worker_reads(&w, c, "number").await.unwrap(), "7");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn worker_reads_comment_side(pool: PgPool) {
+    // Slice C: the worker checks a comment is a sent client comment before snapshotting it.
+    let w = w(pool).await;
+    let c = sent_comment(&w).await;
+    assert_eq!(worker_reads(&w, c, "side").await.unwrap(), "client");
+    // Still never the words.
+    let err = worker_reads(&w, c, "body").await.unwrap_err();
+    assert!(err.to_string().contains("permission denied"), "{err}");
+}

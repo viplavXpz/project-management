@@ -1039,7 +1039,14 @@ pub async fn commit_snapshot(
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(s) = studio {
-            upsert_gc(&mut tx, StudioId(s), &[key.to_string()], "snapshot_gone", now).await?;
+            upsert_gc(
+                &mut tx,
+                StudioId(s),
+                &[key.to_string()],
+                "snapshot_gone",
+                now,
+            )
+            .await?;
         }
         end_locked(&mut tx, job, "comment_not_snapshotable", now).await?;
         tx.commit().await?;

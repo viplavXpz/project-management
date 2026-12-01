@@ -31,10 +31,7 @@ async fn model_world(pool: sqlx::PgPool) -> ModelWorld {
     let file = s.file(f).await.unwrap();
     let glb_web = s.rendition(file, "glb_web").await.unwrap();
     let glb_mobile = s.rendition(file, "glb_mobile").await.unwrap();
-    let slot = s
-        .slot(w.review_ms, 2, "Bottle", w.lead)
-        .await
-        .unwrap();
+    let slot = s.slot(w.review_ms, 2, "Bottle", w.lead).await.unwrap();
     let version = s
         .version(NewVersion {
             shared_as: Some(2),
@@ -60,10 +57,7 @@ async fn model_world(pool: sqlx::PgPool) -> ModelWorld {
 
 impl ModelWorld {
     fn look_uri(&self) -> String {
-        format!(
-            "/api/projects/{}/files/{}/model-view",
-            self.w.p1, self.file
-        )
+        format!("/api/projects/{}/files/{}/model-view", self.w.p1, self.file)
     }
 
     async fn put_look(&self, session: &str, body: Value) -> StatusCode {
@@ -102,42 +96,49 @@ impl ModelWorld {
 async fn studio_look_is_in_both_manifests(pool: sqlx::PgPool) {
     let m = model_world(pool).await;
     // Defaults first: `studio` lighting, exposure 1.
-    let (_, studio) = m
-        .w
-        .get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.lead_s)
-        .await;
-    assert_eq!(studio["model_view"], json!({"lighting": "studio", "exposure": 1.0}));
+    let (_, studio) =
+        m.w.get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.lead_s)
+            .await;
+    assert_eq!(
+        studio["model_view"],
+        json!({"lighting": "studio", "exposure": 1.0})
+    );
 
     let status = m
-        .put_look(&m.w.lead_s, json!({"lighting": "softbox", "exposure": 1.75}))
+        .put_look(
+            &m.w.lead_s,
+            json!({"lighting": "softbox", "exposure": 1.75}),
+        )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
     let want = json!({"lighting": "softbox", "exposure": 1.75});
-    let (_, studio) = m
-        .w
-        .get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.lead_s)
-        .await;
-    let (code, client) = m
-        .w
-        .get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.client_s)
-        .await;
+    let (_, studio) =
+        m.w.get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.lead_s)
+            .await;
+    let (code, client) =
+        m.w.get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.client_s)
+            .await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(studio["model_view"], want);
     assert_eq!(client["model_view"], want);
     // The `glb_web` source names its rendition (a pin is placed on it); other sources do not.
     let sources = client["sources"].as_array().unwrap();
-    let web = sources.iter().find(|s| s["rendition"] == "glb_web").unwrap();
-    assert_eq!(web["rendition_id"], json!(m.glb_web));
-    assert!(sources
+    let web = sources
         .iter()
-        .filter(|s| s["rendition"] != "glb_web")
-        .all(|s| s.get("rendition_id").is_none()));
+        .find(|s| s["rendition"] == "glb_web")
+        .unwrap();
+    assert_eq!(web["rendition_id"], json!(m.glb_web));
+    assert!(
+        sources
+            .iter()
+            .filter(|s| s["rendition"] != "glb_web")
+            .all(|s| s.get("rendition_id").is_none())
+    );
     // Other media kinds carry no look.
-    let (_, video) = m
-        .w
-        .get_json(&m.w.manifest_uri(m.w.p1, m.w.shared_file), &m.w.client_s)
-        .await;
+    let (_, video) =
+        m.w.get_json(&m.w.manifest_uri(m.w.p1, m.w.shared_file), &m.w.client_s)
+            .await;
     assert!(video.get("model_view").is_none());
 
     // Audited with before and after values.
@@ -172,10 +173,9 @@ async fn model_view_needs_upload_cap(pool: sqlx::PgPool) {
         assert_eq!(got, missing, "refused like a file that does not exist");
     }
     // Nothing changed.
-    let (_, client) = m
-        .w
-        .get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.client_s)
-        .await;
+    let (_, client) =
+        m.w.get_json(&m.w.manifest_uri(m.w.p1, m.file), &m.w.client_s)
+            .await;
     assert_eq!(client["model_view"]["lighting"], "studio");
     // An artist with `version.upload` may.
     assert_eq!(
@@ -199,9 +199,8 @@ async fn model_view_validates_input(pool: sqlx::PgPool) {
             "{body}: {status}"
         );
     }
-    let res = m
-        .w
-        .call(
+    let res =
+        m.w.call(
             Method::PUT,
             &m.look_uri(),
             &m.w.lead_s,
@@ -215,9 +214,8 @@ async fn model_view_validates_input(pool: sqlx::PgPool) {
         "/api/projects/{}/files/{}/model-view",
         m.w.p1, m.w.shared_file
     );
-    let res = m
-        .w
-        .call(
+    let res =
+        m.w.call(
             Method::PUT,
             &uri,
             &m.w.lead_s,
@@ -258,10 +256,7 @@ async fn snapshot_url_is_studio_only(pool: sqlx::PgPool) {
     let client = snapshot(m.w.call(Method::GET, &uri, &m.w.client_s, None).await).await;
     assert_eq!(client, expected);
     let cookie = m.w.preview_cookie(m.w.client).await;
-    let preview = snapshot(
-        m.w.send_cookie(Method::GET, &uri, &cookie, None).await,
-    )
-    .await;
+    let preview = snapshot(m.w.send_cookie(Method::GET, &uri, &cookie, None).await).await;
     assert_eq!(preview, expected);
     assert!(m.w.rec.gets().is_empty(), "nothing was signed for them");
     // Another project's client likewise.
@@ -330,24 +325,27 @@ async fn poster_in_manifest_when_ready(pool: sqlx::PgPool) {
     let uri = m.w.manifest_uri(m.w.p1, m.file);
     for session in [&m.w.lead_s, &m.w.client_s] {
         let (_, body) = m.w.get_json(&uri, session).await;
-        assert!(body.get("poster").is_none(), "no poster before it is rendered");
+        assert!(
+            body.get("poster").is_none(),
+            "no poster before it is rendered"
+        );
     }
     m.w.h
         .studio
         .rendition(m.file, "model_poster")
         .await
         .unwrap();
-    sqlx::query(
-        "update app.renditions set content_type = 'image/png' where kind = 'model_poster'",
-    )
-    .execute(&m.w.h.studio.admin)
-    .await
-    .unwrap();
+    sqlx::query("update app.renditions set content_type = 'image/png' where kind = 'model_poster'")
+        .execute(&m.w.h.studio.admin)
+        .await
+        .unwrap();
     m.w.rec.clear();
     for session in [&m.w.lead_s, &m.w.client_s] {
         let (_, body) = m.w.get_json(&uri, session).await;
         assert!(
-            body["poster"]["url"].as_str().is_some_and(|u| !u.is_empty()),
+            body["poster"]["url"]
+                .as_str()
+                .is_some_and(|u| !u.is_empty()),
             "{body}"
         );
     }
@@ -408,7 +406,10 @@ async fn fixture_model_pinned_reads_back(pool: sqlx::PgPool) {
         .find(|c| c["id"] == comment)
         .unwrap_or_else(|| panic!("{list}"));
     assert_eq!(found["anchor"]["kind"], "pin");
-    assert_eq!(found["anchor"]["pin"]["rendition_id"], body["glb_web_rendition"]);
+    assert_eq!(
+        found["anchor"]["pin"]["rendition_id"],
+        body["glb_web_rendition"]
+    );
     assert_eq!(found["number"], 1);
     // Its snapshot job is queued, once.
     let queued: i64 = sqlx::query_scalar(

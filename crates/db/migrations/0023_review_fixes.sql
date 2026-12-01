@@ -10,6 +10,8 @@
 -- 3. A conflict flag's active pair is unique per side: the client's flag of a pair and the
 --    studio's flag of the same pair are independent (the client must not learn of a studio flag
 --    through `already_flagged`).
+-- 4. The worker reads a comment's number and side (Slice C): a pin snapshot draws the number,
+--    and the worker checks it snapshots only sent client comments. Never the body.
 
 ------------------------------------------------------------------------------------------
 -- 1. The studio clears an unsent check when it moves a comment out of `addressed`
@@ -120,3 +122,9 @@ drop index app.conflict_flags_active_pair_key;
 create unique index conflict_flags_active_pair_key
     on app.conflict_flags (comment_a, comment_b, side)
     where cleared_at is null;
+
+------------------------------------------------------------------------------------------
+-- 4. The worker reads a comment's number and side (never its words)
+------------------------------------------------------------------------------------------
+
+grant select (number, side) on app.comments to xp_worker;
