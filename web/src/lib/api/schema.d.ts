@@ -431,6 +431,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/uploads": {
         parameters: {
             query?: never;
@@ -511,6 +527,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/assignable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assignable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/assignable-people": {
         parameters: {
             query?: never;
@@ -575,6 +607,22 @@ export interface paths {
         patch: operations["edit"];
         trace?: never;
     };
+    "/api/projects/{id}/comments/{cid}/assignee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_assignee"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/comments/{cid}/held-back": {
         parameters: {
             query?: never;
@@ -601,6 +649,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["act"];
         delete?: never;
         options?: never;
         head?: never;
@@ -711,6 +775,22 @@ export interface paths {
             cookie?: never;
         };
         get: operations["delivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1817,6 +1897,19 @@ export interface components {
             on: string;
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
         };
+        /** @description A studio person comments can be assigned to. */
+        Assignable: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        AssigneeBody: {
+            /**
+             * Format: uuid
+             * @description The studio person to give the comment to; `null` takes it back.
+             */
+            user_id?: string | null;
+        };
         AssigneesBody: {
             user_ids: string[];
         };
@@ -2022,6 +2115,14 @@ export interface components {
          * @enum {string}
          */
         CommentStatus: "pending" | "logged" | "open" | "in_progress" | "addressed" | "verified" | "reopened" | "not_changing" | "resolved";
+        CommentStatusAnswer: {
+            status: components["schemas"]["CommentStatus"];
+        };
+        CommentStatusBody: {
+            action: components["schemas"]["StudioAction"];
+            /** @description Required for `not_changing` (1-600 characters; the client reads it). */
+            reason?: string | null;
+        };
         /** @description A comment as studio users read it (never a client draft). */
         CommentStudio: {
             /** Format: uuid */
@@ -2411,6 +2512,13 @@ export interface components {
             /** @description Required to decline (the client reads it); 1–500 characters. */
             note?: string | null;
         };
+        /** @description The board: what the studio works from. */
+        FeedbackBoard: {
+            comments: components["schemas"]["CommentStudio"][];
+            /** @description Open extra-round requests (a Lead accepts or declines them). */
+            requests: components["schemas"]["RequestStudio"][];
+            rounds: components["schemas"]["RoundStudio"][];
+        };
         /** @description A file as clients see it: what a player needs and nothing else (D20). */
         FileClient: {
             /** Format: int64 */
@@ -2521,6 +2629,33 @@ export interface components {
             label?: string | null;
             /** @description Withdrawals only. */
             reason?: string | null;
+        };
+        Fix: {
+            assigned_at: string;
+            /** Format: uuid */
+            comment_id: string;
+            /** Format: date */
+            due?: string | null;
+            /** Format: uuid */
+            file_id: string;
+            /**
+             * Format: int64
+             * @description The video frame, when the comment is on one.
+             */
+            frame?: number | null;
+            /** Format: uuid */
+            item_id: string;
+            /** @description `/projects/{p}/versions/{v}?item={file}&comment={id}`. */
+            link: string;
+            milestone_name: string;
+            /** Format: int32 */
+            number?: number | null;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            status: components["schemas"]["CommentStatus"];
+            /** Format: uuid */
+            version_id: string;
         };
         FpsView: {
             /** Format: int32 */
@@ -3562,6 +3697,12 @@ export interface components {
         };
         /** @enum {string} */
         StatusIn: "active" | "deactivated";
+        /**
+         * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
+         *     or `resolved` (studio comments) back to `open`.
+         * @enum {string}
+         */
+        StudioAction: "start" | "not_changing" | "reopen" | "resolve";
         StudioBody: {
             /** Format: date */
             access_ends_on?: string | null;
@@ -4791,6 +4932,31 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     mine: {
         parameters: {
             query?: {
@@ -5004,6 +5170,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assignable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Assignable"][];
+                };
             };
             404: {
                 headers: {
@@ -5248,6 +5442,50 @@ export interface operations {
             };
         };
     };
+    set_assignee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssigneeBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     held_back: {
         parameters: {
             query?: never;
@@ -5316,6 +5554,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReopenedDraft"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    act: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStatusBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentStatusAnswer"];
                 };
             };
             400: {
@@ -5661,6 +5945,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DeliveryDoc"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    board: {
+        parameters: {
+            query?: {
+                /** @description Only this milestone */
+                milestone?: string;
+                /** @description Only this round */
+                round?: string;
+                /** @description Only this status */
+                status?: string;
+                /** @description Only this person's comments */
+                assignee?: string;
+                /** @description Only this version item */
+                item?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackBoard"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

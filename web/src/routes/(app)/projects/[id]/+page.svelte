@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ClientProject from '$lib/project/ClientProject.svelte';
 	import StudioProject from '$lib/project/StudioProject.svelte';
+	import ProjectReview from '$lib/review/ProjectReview.svelte';
 	import StudioPeople from '$lib/project/StudioPeople.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
@@ -46,5 +47,6 @@
 			can={data.can}
 		/>
 	{/if}
+	<ProjectReview projectId={data.id} audience={data.side} can={data.can} />
 {/key}
 

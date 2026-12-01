@@ -15,7 +15,7 @@
 	`slice C: stage`.
 -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { provideMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
 	import AnnotationLayer, { type PlacedMark } from '$lib/review/AnnotationLayer.svelte';
@@ -24,8 +24,11 @@
 	import Composer from '$lib/review/Composer.svelte';
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import ReviewActions from '$lib/review/ReviewActions.svelte';
+	import CompareToggle, { compareFrame } from '$lib/review/CompareToggle.svelte';
+	import { setStudioContext } from '$lib/review/studio-context';
 	import type { ListedComment, ListedItem } from '$lib/review/dialogs';
 	import { markSummary } from '$lib/review/vocabulary';
+	import { sendJson } from '$lib/api/client';
 	import { authorName, type AnchorBody, type Comment } from '$lib/review/types';
 	import type { ContentBox } from '$lib/review/anchors';
 	import { page } from '$app/state';
@@ -36,7 +39,7 @@
 	import { formatBytes, formatDuration } from '$lib/media/format';
 	import { ManifestError, fetchManifest, loadManifest, type ManifestHandle } from '$lib/media/manifest';
 	import type { ItemClient, ItemStudio, MediaManifest, VersionClient, VersionStudio } from '$lib/media/types';
-	import { KIND_LABEL } from '$lib/format';
+	import { KIND_LABEL, addYears } from '$lib/format';
 	import {
 		clientFullTitle,
 		clientReviewVersions,
@@ -98,6 +101,30 @@
 	const index = $derived(Math.max(0, items.findIndex((i) => i.file.id === current)));
 	const shown = $derived(items[index] ?? null);
 
+	// Compare (key C, slice E): the same item's file in the version before this one, at the same frame.
+	let comparing = $state(false);
+	const compareWith = $derived.by(() => {
+		if (!shown) return null;
+		const vs = data.siblings as (VersionStudio | VersionClient)[];
+		const num = (v: VersionStudio | VersionClient) =>
+			data.side === 'client' ? (v as VersionClient).client_number : (v as VersionStudio).number;
+		const mine = num(data.version as VersionStudio | VersionClient);
+		for (const v of vs.filter((x) => num(x) < mine).sort((a, b) => num(b) - num(a))) {
+			const it = (v.items as (ItemStudio | ItemClient)[]).find((i) => i.slot_id === shown.slot_id);
+			if (it) {
+				return {
+					label: data.side === 'client' ? clientTitle(v as VersionClient) : studioTitle(v as VersionStudio),
+					fileId: it.file.id,
+					frames: it.file.frame_count ?? null
+				};
+			}
+		}
+		return null;
+	});
+	/** The file on stage: the item's own, or its earlier version's while comparing. */
+	const stageFile = $derived(comparing && compareWith ? compareWith.fileId : current);
+	let compareNote = $state<string | null>(null);
+
 	function select(id: string) {
 		current = id;
 		const url = new URL(page.url.href);
@@ -138,11 +165,18 @@
 
 	$effect(() => {
 		const project = data.id;
-		const file = current;
+		const file = stageFile;
 		if (!file) return;
 		let cancelled = false;
 		problem = '';
+		const keep = untrack(() => (comparing ? frame : 0));
 		frame = 0;
+		compareNote = null;
+		if (keep > 0) {
+			const kept = compareFrame(keep, untrack(() => compareWith?.frames));
+			pendingSeek = kept.frame;
+			compareNote = kept.note;
+		}
 		void loadManifest(fetch, project, file, { onChange: (m) => (manifest = m) })
 			.then((h) => {
 				if (cancelled) return h.dispose();
@@ -185,6 +219,41 @@
 		})
 	);
 	$effect(() => store.start());
+
+	// Slice E: the studio's controls inside each comment card read the page through a context.
+	let waitingRounds = $state(new Set<string>());
+	const myId = $derived(data.side === 'studio' ? data.me : '');
+	const writable = $derived(data.side === 'studio' && !data.previewing);
+	setStudioContext({
+		get projectId() {
+			return data.id;
+		},
+		get me() {
+			return myId ?? '';
+		},
+		get mayAssign() {
+			return writable && data.can.includes('comment.assign');
+		},
+		get mayResolveAny() {
+			return writable && data.can.includes('comment.resolve_any');
+		},
+		get mayResolveOwn() {
+			return writable && data.can.includes('comment.resolve_own');
+		},
+		get canSeeNames() {
+			return data.can.includes('people.view_artist_names');
+		},
+		get waitingRounds() {
+			return waitingRounds;
+		},
+		changed: () => void store.refresh()
+	});
+	/** Where a recorded decision can be dated from: the project was created at most a year later. */
+	const recordMin = $derived(
+		data.side === 'studio' && 'created_on' in data.project && data.project.created_on
+			? addYears(data.project.created_on as string, -1)
+			: undefined
+	);
 
 	let stageRef: MediaStage | undefined = $state();
 	let exact = $state(false);
@@ -240,6 +309,7 @@
 	}
 
 	async function save(body: string) {
+		if (reopening) return saveReopen(body);
 		if (!pending || !shown) return;
 		const anchor: AnchorBody = { ...pending.anchor };
 		if (kind === 'video') {
@@ -261,6 +331,53 @@
 	function cancel() {
 		composing = false;
 		pending = null;
+		reopening = null;
+	}
+
+	// "Still needs work" on an addressed comment (D16): the composer opens with the old mark and
+	// posts a draft that reopens the original at the next send.
+	let reopening = $state<{ id: string; item: string } | null>(null);
+	async function reopenComment(id: string) {
+		const old = (store.comments as Comment[]).find((c) => c.id === id);
+		const item = old && items.find((i) => i.slot_name === old.slot_name);
+		if (!old || !item) {
+			composeError = 'That item is not part of this version, so it cannot be reopened here.';
+			return;
+		}
+		const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		if (item.file.id !== current) {
+			select(item.file.id);
+			await tick();
+		}
+		const a = old.anchor;
+		const anchor: AnchorBody = { kind: a.kind, x: a.x, y: a.y, w: a.w, h: a.h, frame: a.frame, range: a.range, pin: a.pin };
+		composeError = '';
+		composeRange = null;
+		reopening = { id, item: item.id };
+		pending = { anchor, at: trigger ?? { x: 200, y: 200 } };
+		composing = true;
+	}
+
+	async function saveReopen(body: string) {
+		if (!pending || !reopening) return;
+		const target = reopening;
+		const result = await mutator.run(
+			() =>
+				sendJson(fetch, 'POST', `/api/projects/${encodeURIComponent(data.id)}/comments/${encodeURIComponent(target.id)}/reopen`, {
+					item_id: target.item,
+					body,
+					anchor: pending!.anchor
+				}),
+			{ invalidate: false, done: 'Draft saved. Only your team sees it.' }
+		);
+		if (result.status === 'ok') {
+			composing = false;
+			pending = null;
+			reopening = null;
+			await store.refresh();
+		} else if (result.status === 'error') {
+			composeError = messageOf(result);
+		}
 	}
 
 	function onrangekey(which: 'in' | 'out') {
@@ -284,7 +401,7 @@
 	// A seek waiting for the item's player (deep links, the list).
 	$effect(() => {
 		const n = pendingSeek;
-		if (n == null || !stageRef || manifest?.file_id !== current) return;
+		if (n == null || !stageRef || manifest?.file_id !== stageFile) return;
 		pendingSeek = null;
 		stageRef.seek(n);
 	});
@@ -350,7 +467,7 @@
 				<section class="stage-area" aria-label="Viewer">
 					{#if problem}
 						<p class="card error-text" role="alert">{problem}</p>
-					{:else if manifest && manifest.file_id === current}
+					{:else if manifest && manifest.file_id === stageFile}
 						<!-- slice C: stage -->
 						<MediaStage
 							bind:this={stageRef}
@@ -384,6 +501,10 @@
 						<p class="loading muted" role="status">Loading {shown?.slot_name ?? 'the file'}…</p>
 					{/if}
 				</section>
+				{#if compareWith}
+					<CompareToggle bind:comparing otherLabel={compareWith.label} />
+					{#if comparing && compareNote}<p class="muted small" role="status">{compareNote}</p>{/if}
+				{/if}
 				{#if canWrite && shown}
 					<div class="comment-bar" data-testid="comment-bar">
 						{#if markable}
@@ -495,7 +616,7 @@
 					</p>
 				{/if}
 				<section aria-labelledby="comments-title">
-					<CommentPanel {store} side={data.side} items={panelItems} shownItem={shown?.id ?? null} onopen={openComment} />
+					<CommentPanel {store} side={data.side} items={panelItems} shownItem={shown?.id ?? null} onopen={openComment} onreopen={reopenComment} />
 				</section>
 			</aside>
 		</div>
@@ -532,6 +653,8 @@
 			comments={actionComments}
 			items={actionItems}
 			canDecideExtra={data.can.includes('extra_round.decide')}
+			{recordMin}
+			onrequests={(rs) => (waitingRounds = new Set(rs.map((r) => r.round_id).filter((x): x is string => !!x)))}
 			onchanged={() => store.refresh()}
 		/>
 		<!-- /slice B: actions -->
