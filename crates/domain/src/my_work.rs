@@ -50,6 +50,17 @@ pub fn group(end: NaiveDate, today: NaiveDate) -> WorkGroup {
     }
 }
 
+/// The group of an item, knowing whether its dates are a template's placeholder (gate C-6): such
+/// dates promise nothing, so the work is never Overdue (nor Today or This week); it goes to
+/// Later, where the web labels it "Dates not set yet". Real dates group by [`group`].
+pub fn group_of(end: NaiveDate, today: NaiveDate, dates_placeholder: bool) -> WorkGroup {
+    if dates_placeholder {
+        WorkGroup::Later
+    } else {
+        group(end, today)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +98,16 @@ mod tests {
         // On a Sunday, tomorrow is already next week.
         assert_eq!(group(d("2025-12-15"), d("2025-12-14")), WorkGroup::Later);
         assert_eq!(group(d("2025-12-14"), d("2025-12-14")), WorkGroup::Today);
+    }
+
+    #[test]
+    fn placeholder_dates_are_never_overdue() {
+        let today = d("2025-12-10");
+        for end in ["2025-11-01", "2025-12-10", "2025-12-12", "2026-03-01"] {
+            assert_eq!(group_of(d(end), today, true), WorkGroup::Later, "end {end}");
+        }
+        assert_eq!(group_of(d("2025-11-01"), today, false), WorkGroup::Overdue);
+        assert_eq!(group_of(d("2025-12-12"), today, false), WorkGroup::ThisWeek);
     }
 
     #[test]

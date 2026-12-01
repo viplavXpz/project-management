@@ -5681,6 +5681,17 @@
                   "$ref": "#/components/schemas/Consent"
                 }
               },
+              "removes_access": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleasedPerson",
+                    "description": "With `removes_access` in `needs`: the person whose access to the project would end\n(their last work there). `name` is `null` without `people.view_artist_names`."
+                  }
+                ]
+              },
               "status": {
                 "type": "string",
                 "enum": [
@@ -5729,7 +5740,7 @@
             "items": {
               "$ref": "#/components/schemas/Consent"
             },
-            "description": "Consents already given (`withdraws_sent_plan`, `extends_milestone`)."
+            "description": "Consents already given (`withdraws_sent_plan`, `extends_milestone`, `removes_access`)."
           },
           "assignee": {
             "oneOf": [
@@ -5778,6 +5789,7 @@
           "milestone_name",
           "agreed",
           "wanted",
+          "wanted_span",
           "can_request",
           "can_record"
         ],
@@ -5806,9 +5818,20 @@
           "milestone_name": {
             "type": "string"
           },
+          "task_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dragged task's name, when a task was dragged (it lives in `milestone`)."
+          },
           "wanted": {
             "type": "string",
             "format": "date"
+          },
+          "wanted_span": {
+            "$ref": "#/components/schemas/ChangeSpan",
+            "description": "Where the dragged item lands if the client agrees to an \"Ask the client\" request: a\nmilestone gets exactly this span (a shift carries its tasks); a task gets it and its\nmilestone stretches to cover it."
           }
         }
       },
@@ -6002,7 +6025,8 @@
         "description": "What the person must accept before a change is written (D4). The web asks, then re-sends\nthe change with the consents in `accept`; nothing is written until then.",
         "enum": [
           "withdraws_sent_plan",
-          "extends_milestone"
+          "extends_milestone",
+          "removes_access"
         ]
       },
       "Counters": {
@@ -9650,7 +9674,8 @@
           "start",
           "end",
           "editable",
-          "can_assign"
+          "can_assign",
+          "can_stretch"
         ],
         "properties": {
           "assignee": {
@@ -9665,7 +9690,11 @@
           },
           "can_assign": {
             "type": "boolean",
-            "description": "`task.assign` on the project."
+            "description": "`task.assign` and `task.edit` on the project (gate S-6: as on the project page)."
+          },
+          "can_stretch": {
+            "type": "boolean",
+            "description": "Editable, and may also grow its milestone when dragged outside it (`milestone.edit`,\ngate C-2). Without it the web keeps the drop inside the milestone or explains why not."
           },
           "editable": {
             "type": "boolean"
@@ -10930,6 +10959,8 @@
           "end",
           "working_days_left",
           "can_set_status",
+          "can_set_done",
+          "is_placeholder",
           "links"
         ],
         "properties": {
@@ -10939,6 +10970,10 @@
               "null"
             ],
             "format": "date"
+          },
+          "can_set_done": {
+            "type": "boolean",
+            "description": "Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,\nwhose last task would complete the milestone without the client's approval or the\nrelease (`422 status_not_here`). Not started and In progress stay settable."
           },
           "can_set_status": {
             "type": "boolean",
@@ -10952,6 +10987,10 @@
             "type": "string",
             "format": "uuid",
             "description": "The task's or the milestone's id."
+          },
+          "is_placeholder": {
+            "type": "boolean",
+            "description": "The dates are a template's placeholder (\"Dates not set yet\", gate C-6): never Overdue,\nlisted under Later."
           },
           "kind": {
             "$ref": "#/components/schemas/WorkItemKind"

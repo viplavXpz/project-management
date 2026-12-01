@@ -20,6 +20,9 @@ pub struct WorkRow {
     pub status: WorkStatus,
     pub span: Span,
     pub agreed_date: Option<NaiveDate>,
+    /// The milestone's dates are a template's placeholder (its tasks' too): they promise
+    /// nothing, so the work is never overdue (gate C-6).
+    pub dates_placeholder: bool,
 }
 
 type Tuple = (
@@ -36,6 +39,7 @@ type Tuple = (
     NaiveDate,      // planned_start
     NaiveDate,      // planned_end
     Option<NaiveDate>, // milestone agreed date
+    bool,           // milestone dates_placeholder
 );
 
 fn decode<T>(what: &str, text: &str, parsed: Option<T>) -> Result<T, sqlx::Error> {
@@ -55,7 +59,7 @@ pub async fn mine(
     limit: i64,
 ) -> Result<(Vec<WorkRow>, bool), sqlx::Error> {
     let rows: Vec<Tuple> = sqlx::query_as(
-        "select * from (             select true, t.id, p.id, p.code, p.name, m.id, m.name, m.kind, t.name, t.status,                    t.planned_start, t.planned_end, m.agreed_date             from app.tasks t             join app.milestones m on m.id = t.milestone_id             join app.projects p on p.id = t.project_id and p.archived_at is null             where t.assignee_user_id = $1 and t.status <> 'done'             union all             select false, m.id, p.id, p.code, p.name, m.id, m.name, m.kind, m.name, m.status,                    m.planned_start, m.planned_end, m.agreed_date             from app.milestones m             join app.milestone_assignees ma on ma.milestone_id = m.id and ma.user_id = $1             join app.projects p on p.id = m.project_id and p.archived_at is null             where m.status <> 'done'               and not exists (select 1 from app.tasks x where x.milestone_id = m.id)          ) w(is_task, id, project_id, code, project_name, milestone_id, milestone_name, kind,              name, status, planned_start, planned_end, agreed_date)          order by planned_end, planned_start, code, name, id limit $2",
+        "select * from (             select true, t.id, p.id, p.code, p.name, m.id, m.name, m.kind, t.name, t.status,                    t.planned_start, t.planned_end, m.agreed_date, m.dates_placeholder             from app.tasks t             join app.milestones m on m.id = t.milestone_id             join app.projects p on p.id = t.project_id and p.archived_at is null             where t.assignee_user_id = $1 and t.status <> 'done'             union all             select false, m.id, p.id, p.code, p.name, m.id, m.name, m.kind, m.name, m.status,                    m.planned_start, m.planned_end, m.agreed_date, m.dates_placeholder             from app.milestones m             join app.milestone_assignees ma on ma.milestone_id = m.id and ma.user_id = $1             join app.projects p on p.id = m.project_id and p.archived_at is null             where m.status <> 'done'               and not exists (select 1 from app.tasks x where x.milestone_id = m.id)          ) w(is_task, id, project_id, code, project_name, milestone_id, milestone_name, kind,              name, status, planned_start, planned_end, agreed_date, dates_placeholder)          order by planned_end, planned_start, code, name, id limit $2",
     )
     .bind(me.as_uuid())
     .bind(limit.saturating_add(1))
@@ -64,7 +68,7 @@ pub async fn mine(
     let truncated = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
     let keep = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
     let mut out = Vec::with_capacity(rows.len().min(keep));
-    for (is_task, id, project, code, pname, mid, mname, kind, name, status, start, end, agreed) in
+    for (is_task, id, project, code, pname, mid, mname, kind, name, status, start, end, agreed, placeholder) in
         rows.into_iter().take(keep)
     {
         let span = Span::new(start, end).ok_or_else(|| sqlx::Error::ColumnDecode {
@@ -87,6 +91,7 @@ pub async fn mine(
             status: decode("status", &status, WorkStatus::parse(&status))?,
             span,
             agreed_date: agreed,
+            dates_placeholder: placeholder,
         });
     }
     Ok((out, truncated))
@@ -129,13 +134,16 @@ pub enum StatusOutcome {
     /// Not the assignee any more (or the row is gone or invisible): the uniform 404.
     NotFound,
     /// `status_not_here`, `has_tasks`, `milestone_done` or `plan_not_confirmed`.
+    /// (`status_not_here` also for Done on a task of a review or delivery milestone.)
     Refused(&'static str),
 }
 
 /// Set the status of one of my own items, with the project page's rules (D16). The project is
 /// locked first and the assignment is checked again under the lock, so a reassignment that
 /// raced the caller wins. A milestone is settable only when it is internal (review milestones
-/// finish by the client's approval, delivery by release) and has no tasks.
+/// finish by the client's approval, delivery by release) and has no tasks. For the same reason
+/// a task of a review or delivery milestone is never set Done from here (gate S-1): the last
+/// one would complete the milestone without the approval or the release.
 pub async fn set_status(
     conn: &mut PgConnection,
     item: ItemRef,
@@ -153,13 +161,18 @@ pub async fn set_status(
         return Ok(StatusOutcome::NotFound);
     }
     match item {
-        ItemRef::Task(task) => match crate::tasks::set_status(conn, task, status, now).await? {
+        ItemRef::Task(task) => {
+            if status == WorkStatus::Done && task_milestone_kind(conn, task).await? != Some(MilestoneKind::Internal) {
+                return Ok(StatusOutcome::Refused("status_not_here"));
+            }
+            match crate::tasks::set_status(conn, task, status, now).await? {
             crate::tasks::TaskOutcome::Applied | crate::tasks::TaskOutcome::Created(_) => {
                 Ok(StatusOutcome::Applied)
             }
             crate::tasks::TaskOutcome::NotFound => Ok(StatusOutcome::NotFound),
             crate::tasks::TaskOutcome::Refused(code) => Ok(StatusOutcome::Refused(code)),
-        },
+            }
+        }
         ItemRef::Milestone(id) => {
             let Some(m) = crate::milestones::get(conn, id).await? else {
                 return Ok(StatusOutcome::NotFound);
@@ -174,4 +187,18 @@ pub async fn set_status(
             }
         }
     }
+}
+
+/// The kind of a task's milestone (`None` when the task is not visible).
+async fn task_milestone_kind(
+    conn: &mut PgConnection,
+    task: TaskId,
+) -> Result<Option<MilestoneKind>, sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar(
+        "select m.kind from app.tasks t join app.milestones m on m.id = t.milestone_id where t.id = $1",
+    )
+    .bind(task.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(kind.as_deref().and_then(MilestoneKind::parse))
 }

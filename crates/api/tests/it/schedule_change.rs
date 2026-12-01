@@ -182,7 +182,8 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
     assert_eq!(res, json!({ "error": "not_found" }));
 
     // `schedule.edit` and task caps, but no `milestone.edit`: milestone dates are the same 404,
-    // task dates inside the milestone work, and growing the milestone is a 404 too.
+    // task dates inside the milestone work, and growing the milestone is refused with a code
+    // the web can explain (gate C-2), not the 404 it reads as "someone changed it".
     let tasks_only = role(
         "Tasks",
         vec![Cap::ProjectView, Cap::ScheduleViewAll, Cap::ScheduleEdit, Cap::TaskEdit],
@@ -203,7 +204,8 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
     let mut grow = move_task(w.task, ("2026-12-15", "2026-12-16"), ("2026-12-17", "2026-12-22"), None);
     grow["accept"] = json!(["extends_milestone"]);
     let (status, res) = post(&w, &session, w.alpha, grow).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "stretching the milestone needs milestone.edit: {res}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "stretching the milestone needs milestone.edit: {res}");
+    assert_eq!(res, json!({ "error": "needs_milestone_edit" }));
     // Nor may they reassign: that is `task.assign`.
     let mut assign = move_task(w.task, ("2026-12-15", "2026-12-16"), ("2026-12-15", "2026-12-16"), None);
     assign["assignee"] = json!({ "from": null, "to": tasker });
@@ -385,6 +387,9 @@ async fn a_crossing_answers_who_may_do_what(pool: PgPool) {
     assert!(c["blocked"].is_null());
     assert_eq!(c["can_request"], true);
     assert_eq!(c["can_record"], true);
+    // Where it would land if the client agrees (gate C-1); a milestone has no task name.
+    assert_eq!(c["wanted_span"], json!({ "start": "2026-12-22", "end": "2026-12-26" }));
+    assert!(c.get("task_name").is_none());
     assert_eq!(stored(&w, review).await, (d(12, 21), d(12, 23)), "the agreed date holds");
 }
 
@@ -418,13 +423,106 @@ async fn reassigning_answers_who_lost_access(pool: PgPool) {
         .unwrap();
     s.assign(w.alpha, arjun).await.unwrap();
     let session = w.h.session_for(w.lead).await;
-    let body = json!({
+    let mut body = json!({
         "item": { "kind": "task", "id": w.task },
         "assignee": { "from": arjun, "to": meera },
         "expected": { "start": "2026-12-14", "end": "2026-12-15", "assignees": [arjun] },
         "accept": [],
     });
+    // Gate QA-2: it is his last work on the project, so he would lose access: asked first,
+    // naming him, and nothing is written.
+    let (status, res) = post(&w, &session, w.alpha, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["status"], "needs_consent");
+    assert_eq!(res["needs"], json!(["removes_access"]));
+    assert_eq!(res["removes_access"], json!({ "id": arjun, "name": "Arjun" }));
+    let who: Option<uuid::Uuid> = sqlx::query_scalar("select assignee_user_id from app.tasks where id = $1")
+        .bind(w.task.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(who, Some(arjun.as_uuid()));
+    body["accept"] = json!(["removes_access"]);
     let (status, res) = post(&w, &session, w.alpha, body).await;
     assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["status"], "applied");
     assert_eq!(res["released"], json!([{ "id": arjun, "name": "Arjun" }]));
+}
+
+/// Gate S-6: changing a task's assignee from the schedule needs `task.edit` too, as on the
+/// project page; the read says so in `can_assign`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn task_reassign_needs_task_edit_too(pool: PgPool) {
+    let w = world(pool).await;
+    let s = w.h.studio.clone();
+    let role = s
+        .role(
+            Side::Studio,
+            "Assigner",
+            Some(ProjectScope::All),
+            &[Cap::ProjectView, Cap::ScheduleViewAll, Cap::ScheduleEdit, Cap::TaskAssign],
+        )
+        .await
+        .unwrap();
+    let pia = s.staff("Pia", "pia@xperie.nz", role).await.unwrap();
+    let session = w.h.session_for(pia).await;
+    let body = json!({
+        "item": { "kind": "task", "id": w.task },
+        "assignee": { "from": null, "to": w.lead },
+        "expected": { "start": "2026-12-14", "end": "2026-12-15", "assignees": [] },
+        "accept": [],
+    });
+    let (status, res) = post(&w, &session, w.alpha, body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{res}");
+    let res = w
+        .h
+        .call(Method::GET, "/api/schedule?from=2026-12-01&to=2026-12-31", Some(&session), None)
+        .await;
+    let view = body_json(res).await;
+    let task = view["tasks"].as_array().unwrap().iter().find(|t| t["id"] == json!(w.task)).cloned().unwrap();
+    assert_eq!((task["can_assign"].clone(), task["can_stretch"].clone()), (json!(false), json!(false)));
+    // A whole milestone (no tasks) is still given out with `task.assign` alone.
+    let res = w
+        .h
+        .call(Method::GET, "/api/schedule?from=2026-12-01&to=2026-12-31", Some(&w.h.session_for(w.lead).await), None)
+        .await;
+    let view = body_json(res).await;
+    let task = view["tasks"].as_array().unwrap().iter().find(|t| t["id"] == json!(w.task)).cloned().unwrap();
+    assert_eq!((task["can_assign"].clone(), task["can_stretch"].clone()), (json!(true), json!(true)));
+}
+
+/// Gate C-4: the refusals of a whole-milestone reassignment have their own codes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn milestone_reassign_codes(pool: PgPool) {
+    let w = world(pool).await;
+    let session = w.h.session_for(w.lead).await;
+    let split = sqlx::query_scalar::<_, uuid::Uuid>("select milestone_id from app.tasks where id = $1")
+        .bind(w.task.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let body = json!({
+        "item": { "kind": "milestone", "id": split },
+        "assignee": { "from": null, "to": w.lead },
+        "expected": { "start": "2026-12-14", "end": "2026-12-18", "assignees": [] },
+        "accept": [],
+    });
+    let (status, res) = post(&w, &session, w.alpha, body).await;
+    assert_eq!((status, res), (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "assign_its_tasks" })));
+    let take = json!({
+        "item": { "kind": "milestone", "id": w.plain },
+        "assignee": { "from": null, "to": w.lead },
+        "expected": { "start": "2026-12-07", "end": "2026-12-11", "assignees": [] },
+        "accept": [],
+    });
+    let (status, res) = post(&w, &session, w.alpha, take).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let again = json!({
+        "item": { "kind": "milestone", "id": w.plain },
+        "assignee": { "from": null, "to": w.lead },
+        "expected": { "start": "2026-12-07", "end": "2026-12-11", "assignees": [w.lead] },
+        "accept": [],
+    });
+    let (status, res) = post(&w, &session, w.alpha, again).await;
+    assert_eq!((status, res), (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "already_assigned" })));
 }

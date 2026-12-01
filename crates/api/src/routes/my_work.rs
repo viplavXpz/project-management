@@ -9,7 +9,10 @@
 //!   (`{status}`): only the item's assignee, holding `work.status_own` on the project; anyone
 //!   else gets the identical `404`. The project page's rules apply unchanged (a split
 //!   milestone's status comes from its tasks; Delivered needs a confirmed plan). A milestone
-//!   is settable only when internal: review and delivery milestones are `422 status_not_here`.
+//!   is settable only when internal: review and delivery milestones are `422 status_not_here`,
+//!   and so is Done on a task of one (gate S-1; `can_set_done` says so per item).
+//! - Work whose dates are a template's placeholder is listed under Later with `is_placeholder`
+//!   ("Dates not set yet"), never Overdue (gate C-6).
 //!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
 //!   A preview session is refused `403 preview_read_only` by the guard.
 
@@ -27,7 +30,7 @@ use db::tx::{with_user, with_user_read_only};
 use domain::capability::Cap;
 use domain::can::can;
 use domain::ids::{MilestoneId, ProjectId, TaskId};
-use domain::my_work::{WorkGroup, group, week_end};
+use domain::my_work::{WorkGroup, group_of, week_end};
 use domain::planning::{MilestoneKind, WorkStatus, today_ist};
 use domain::principal::Side;
 use domain::schedule::{Calendar, ItemRef, Span};
@@ -105,6 +108,13 @@ pub struct WorkItem {
     /// The caller holds `work.status_own` here and the item may be set from My work (a task,
     /// or an internal milestone without tasks).
     pub can_set_status: bool,
+    /// Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,
+    /// whose last task would complete the milestone without the client's approval or the
+    /// release (`422 status_not_here`). Not started and In progress stay settable.
+    pub can_set_done: bool,
+    /// The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
+    /// listed under Later.
+    pub is_placeholder: bool,
     pub links: WorkLinks,
 }
 
@@ -165,6 +175,7 @@ fn item(
     };
     let settable = can(p, Cap::WorkStatusOwn, Some(project))
         && (matches!(r.item, ItemRef::Task(_)) || r.milestone_kind == MilestoneKind::Internal);
+    let finishable = settable && r.milestone_kind == MilestoneKind::Internal;
     let links = WorkLinks {
         project: format!("/projects/{project}"),
         delivery: (r.milestone_kind == MilestoneKind::Delivery
@@ -174,7 +185,7 @@ fn item(
             .then(|| format!("/projects/{project}/versions")),
     };
     (
-        group(r.span.end, today),
+        group_of(r.span.end, today, r.dates_placeholder),
         WorkItem {
             kind,
             id,
@@ -195,6 +206,8 @@ fn item(
             working_days_left: left,
             agreed_date: r.agreed_date,
             can_set_status: settable,
+            can_set_done: finishable,
+            is_placeholder: r.dates_placeholder,
             links,
         },
     )
@@ -233,6 +246,10 @@ async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<W
         let (g, it) = item(&p, &cal, today, row);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
         groups[at].items.push(it);
+    }
+    // Work without real dates comes last in Later (stable: otherwise as sorted).
+    if let Some(later) = groups.last_mut() {
+        later.items.sort_by_key(|i| i.is_placeholder);
     }
     Ok(Json(WorkView {
         today,

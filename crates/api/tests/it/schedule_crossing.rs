@@ -309,7 +309,10 @@ async fn crossing_info_is_studio_only(pool: PgPool) {
     // Exactly the studio's fields, nothing about the client's people.
     let mut keys: Vec<&str> = res["crossing"].as_object().unwrap().keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["agreed", "can_record", "can_request", "milestone", "milestone_name", "wanted"]);
+    assert_eq!(
+        keys,
+        ["agreed", "can_record", "can_request", "milestone", "milestone_name", "wanted", "wanted_span"]
+    );
     // A client of the project, signed in, never reaches it.
     let client = w.h.session_for(w.client).await;
     let (status, _) = post(&w.h, &client, w.project, past(w.review, Value::Null)).await;

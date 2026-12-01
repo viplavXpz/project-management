@@ -433,10 +433,22 @@ async fn task_crossing_through_its_milestone(pool: PgPool) {
         "{out:?}"
     );
     nothing_written(&w).await;
-    // Without the right to edit the milestone it is the uniform not-found.
+    // Without the right to edit the milestone it is refused with its own code (gate C-2),
+    // whether recorded or asked.
     input.accept = vec![Consent::ExtendsMilestone];
     input.may_extend_milestone = false;
-    assert_eq!(run(&w, &input).await, ChangeOutcome::NotFound);
+    assert_eq!(run(&w, &input).await, ChangeOutcome::Refused("needs_milestone_edit"));
+    nothing_written(&w).await;
+    let asked = ChangeInput {
+        crossing: ask(),
+        ..input.clone()
+    };
+    assert_eq!(run(&w, &asked).await, ChangeOutcome::Refused("needs_milestone_edit"));
+    let question = ChangeInput {
+        crossing: None,
+        ..input.clone()
+    };
+    assert_eq!(run(&w, &question).await, ChangeOutcome::Refused("needs_milestone_edit"));
     nothing_written(&w).await;
     // With both: the client date moves to 13 Dec, the milestone grows, the task moves.
     input.may_extend_milestone = true;
@@ -520,11 +532,11 @@ async fn approval_extends_the_bar(pool: PgPool) {
     .fetch_one(&w.s.admin)
     .await
     .unwrap();
-    assert_eq!(data["source"], "schedule");
+    assert_eq!(data["source"], "client_approval", "gates P-9, S-2");
     assert_eq!(data["extended_by_approval"], serde_json::json!(id));
     assert_eq!(data["before"]["planned_end"], "2026-12-08");
     assert_eq!(data["after"]["planned_end"], "2026-12-14");
-    // Running it again (or on a declined request) changes nothing.
+    // Running it again on the same (already applied) request changes nothing.
     let again = with_user(&w.db.app, w.lead, async |c| {
         extend_after_approval(c, id, w.lead, t0()).await
     })
@@ -568,4 +580,143 @@ async fn client_decide_and_schedule_record_race_one_wins(pool: PgPool) {
         1
     );
     assert_eq!(milestone(&w, w.review).await, (d(12, 1), d(12, 14), Some(d(12, 14))));
+}
+
+/// The request a schedule ask raised: (wanted_start, wanted_end, task_id).
+async fn wanted(w: &World, id: DateChangeId) -> (Option<NaiveDate>, Option<NaiveDate>, Option<Uuid>) {
+    sqlx::query_as("select wanted_start, wanted_end, task_id from app.date_change_requests where id = $1")
+        .bind(id.as_uuid())
+        .fetch_one(&w.s.admin)
+        .await
+        .unwrap()
+}
+
+/// Gate C-1: a shift asked from the schedule lands exactly where it was dropped once the client
+/// agrees: start and end move, and its tasks with it (not only the end).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn schedule_shift_lands_where_dropped_on_approval(pool: PgPool) {
+    let w = world(pool).await;
+    let t = w.s.task(w.review, 0, "Blocking", d(12, 2), d(12, 4), Some(w.arjun)).await.unwrap();
+    w.s.assign(w.project, w.arjun).await.unwrap();
+    let out = run(&w, &move_milestone(w.review, span(d(12, 1), d(12, 8)), span(d(12, 5), d(12, 12)), ask())).await;
+    let ChangeOutcome::Applied { requested: Some(id), .. } = out else {
+        panic!("expected a request, got {out:?}");
+    };
+    assert_eq!(wanted(&w, id).await, (Some(d(12, 5)), Some(d(12, 12)), None));
+    assert_eq!(milestone(&w, w.review).await, (d(12, 1), d(12, 8), Some(d(12, 10))), "nothing moved yet");
+    let (out, grown) = client_approves(&w, id).await;
+    assert_eq!(out, DecideOutcome::Approved);
+    assert_eq!(grown, Some(span(d(12, 5), d(12, 12))));
+    assert_eq!(milestone(&w, w.review).await, (d(12, 5), d(12, 12), Some(d(12, 12))));
+    assert_eq!(task_span(&w, t).await, (d(12, 6), d(12, 8)), "its task moved with it");
+    // Outside the change window the client still sees no task at all (0025's policies).
+    let seen: i64 = with_user(&w.db.app, w.riya, async |c| {
+        sqlx::query_scalar("select count(*) from app.tasks").fetch_one(&mut *c).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 0);
+    let data: serde_json::Value =
+        sqlx::query_scalar("select data from app.audit_events where action = 'milestone.updated'")
+            .fetch_one(&w.s.admin)
+            .await
+            .unwrap();
+    assert_eq!(data["source"], "client_approval");
+    assert_eq!(data["after"]["planned_start"], "2026-12-05");
+    assert_eq!(data["tasks_shifted"][0]["after"]["start"], "2026-12-06");
+}
+
+/// Gate C-1: a task asked from the schedule moves to its dragged dates on approval, and its
+/// milestone stretches to cover it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn schedule_task_ask_moves_the_task_on_approval(pool: PgPool) {
+    let w = world(pool).await;
+    let t = w.s.task(w.review, 0, "Blocking", d(12, 2), d(12, 4), None).await.unwrap();
+    let input = ChangeInput {
+        item: Item::Task(t),
+        dates: Some(span(d(12, 9), d(12, 13))),
+        assignee: None,
+        expected: Expected { span: span(d(12, 2), d(12, 4)), assignees: vec![] },
+        accept: vec![Consent::ExtendsMilestone],
+        may_extend_milestone: true,
+        crossing: ask(),
+    };
+    let ChangeOutcome::Applied { requested: Some(id), .. } = run(&w, &input).await else {
+        panic!("expected a request");
+    };
+    assert_eq!(wanted(&w, id).await, (Some(d(12, 9)), Some(d(12, 13)), Some(t.as_uuid())));
+    assert_eq!(task_span(&w, t).await, (d(12, 2), d(12, 4)), "the task waits");
+    let (_, grown) = client_approves(&w, id).await;
+    assert_eq!(grown, Some(span(d(12, 1), d(12, 13))));
+    assert_eq!(task_span(&w, t).await, (d(12, 9), d(12, 13)));
+    assert_eq!(milestone(&w, w.review).await, (d(12, 1), d(12, 13), Some(d(12, 13))));
+    let sources: Vec<(String, String)> = sqlx::query_as(
+        "select action, data->>'source' from app.audit_events where action in ('milestone.updated', 'task.updated') order by id",
+    )
+    .fetch_all(&w.s.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        sources,
+        vec![
+            ("milestone.updated".to_string(), "client_approval".to_string()),
+            ("task.updated".to_string(), "client_approval".to_string()),
+        ]
+    );
+}
+
+/// A request from the project page keeps the owner's literal answer: on approval the
+/// milestone's end moves to the new date; its start and tasks stay.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn project_page_request_extends_the_end_only(pool: PgPool) {
+    let w = world(pool).await;
+    let t = w.s.task(w.review, 0, "Blocking", d(12, 2), d(12, 4), None).await.unwrap();
+    let id = with_user(&w.db.app, w.lead, async |c| {
+        db::date_changes::request(
+            c,
+            w.project,
+            &db::date_changes::RequestInput {
+                milestone: w.review,
+                asked: db::date_changes::Asked::Move(d(12, 14)),
+                reason: "More lighting passes".into(),
+            },
+            w.lead,
+            t0(),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let db::date_changes::RequestOutcome::Created(id) = id else {
+        panic!("{id:?}");
+    };
+    assert_eq!(wanted(&w, id).await, (None, None, None));
+    let (_, grown) = client_approves(&w, id).await;
+    assert_eq!(grown, Some(span(d(12, 1), d(12, 14))));
+    assert_eq!(milestone(&w, w.review).await, (d(12, 1), d(12, 14), Some(d(12, 14))));
+    assert_eq!(task_span(&w, t).await, (d(12, 2), d(12, 4)));
+}
+
+/// A schedule ask that no longer fits when approved (the milestone was resized meanwhile and a
+/// task now sits where the dragged span would not cover it) falls back to extending the end,
+/// as a project-page request does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn schedule_ask_that_no_longer_fits_extends_the_end(pool: PgPool) {
+    let w = world(pool).await;
+    let out = run(&w, &move_milestone(w.review, span(d(12, 1), d(12, 8)), span(d(12, 5), d(12, 12)), ask())).await;
+    let ChangeOutcome::Applied { requested: Some(id), .. } = out else {
+        panic!("expected a request, got {out:?}");
+    };
+    // Meanwhile: the start moves to 3 Dec and a task is added on 3-4 Dec. 5-12 Dec is now a
+    // resize that would leave that task outside.
+    sqlx::query("update app.milestones set planned_start = '2026-12-03' where id = $1")
+        .bind(w.review.as_uuid())
+        .execute(&w.s.admin)
+        .await
+        .unwrap();
+    let t = w.s.task(w.review, 0, "Late start", d(12, 3), d(12, 4), None).await.unwrap();
+    let (_, grown) = client_approves(&w, id).await;
+    assert_eq!(grown, Some(span(d(12, 3), d(12, 12))));
+    assert_eq!(milestone(&w, w.review).await, (d(12, 3), d(12, 12), Some(d(12, 12))));
+    assert_eq!(task_span(&w, t).await, (d(12, 3), d(12, 4)));
 }

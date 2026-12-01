@@ -10,6 +10,8 @@
 //! - Names of people only with `people.view_artist_names` (otherwise `name` is `null`).
 //! - `can_edit` is `schedule.edit`; a bar is `editable` when the caller also holds the
 //!   project's capability for that change (`milestone.edit`, `task.edit`) and it is not done.
+//!   A task's `can_stretch` says it may also be dragged outside its milestone (that grows the
+//!   milestone: `milestone.edit` too); without it such a drop is `422 needs_milestone_edit`.
 
 use axum::{
     Json, Router,
@@ -157,8 +159,11 @@ pub struct ScheduleTask {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignee: Option<UserId>,
     pub editable: bool,
-    /// `task.assign` on the project.
+    /// `task.assign` and `task.edit` on the project (gate S-6: as on the project page).
     pub can_assign: bool,
+    /// Editable, and may also grow its milestone when dragged outside it (`milestone.edit`,
+    /// gate C-2). Without it the web keeps the drop inside the milestone or explains why not.
+    pub can_stretch: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -330,7 +335,12 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
                     && can(p, Cap::TaskEdit, Some(t.project_id)),
                 can_assign: can_edit
                     && t.status != WorkStatus::Done
-                    && can(p, Cap::TaskAssign, Some(t.project_id)),
+                    && can(p, Cap::TaskAssign, Some(t.project_id))
+                    && can(p, Cap::TaskEdit, Some(t.project_id)),
+                can_stretch: can_edit
+                    && t.status != WorkStatus::Done
+                    && can(p, Cap::TaskEdit, Some(t.project_id))
+                    && can(p, Cap::MilestoneEdit, Some(t.project_id)),
                 id: t.id,
                 milestone_id: t.milestone_id,
                 project_id: t.project_id,
@@ -409,7 +419,7 @@ pub struct ChangeBody {
     pub dates: Option<ChangeDates>,
     pub assignee: Option<ChangeAssignee>,
     pub expected: ChangeExpected,
-    /// Consents already given (`withdraws_sent_plan`, `extends_milestone`).
+    /// Consents already given (`withdraws_sent_plan`, `extends_milestone`, `removes_access`).
     #[serde(default)]
     pub accept: Vec<Consent>,
     /// The person's choice when the change passes a client date (D5). Absent: the answer is
@@ -502,6 +512,13 @@ pub struct ChangeCrossing {
     pub wanted: NaiveDate,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// The dragged task's name, when a task was dragged (it lives in `milestone`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_name: Option<String>,
+    /// Where the dragged item lands if the client agrees to an "Ask the client" request: a
+    /// milestone gets exactly this span (a shift carries its tasks); a task gets it and its
+    /// milestone stretches to cover it.
+    pub wanted_span: ChangeSpan,
     /// `date_change.request` on the project.
     pub can_request: bool,
     /// `date_change.request` and `client_decision.record` on the project.
@@ -538,14 +555,20 @@ pub enum ChangeAnswer {
         needs: Vec<Consent>,
         #[serde(skip_serializing_if = "Option::is_none")]
         crossing: Option<ChangeCrossing>,
+        /// With `removes_access` in `needs`: the person whose access to the project would end
+        /// (their last work there). `name` is `null` without `people.view_artist_names`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        removes_access: Option<ReleasedPerson>,
         warnings: Vec<ScheduleWarning>,
     },
 }
 
 /// D1: the per-project rights a change needs besides `schedule.edit`: `milestone.edit` for a
-/// milestone's dates, `task.edit` for a task's, `task.assign` for any assignee change. The one
-/// place to change if the rule changes. Anything missing is the uniform `404`. (A task that
-/// grows its milestone also needs `milestone.edit`; the db layer re-checks that from the plan.)
+/// milestone's dates, `task.edit` for a task's, `task.assign` for any assignee change, and
+/// `task.edit` too for a task's assignee (gate S-6, as the project page asks). The one place to
+/// change if the rule changes. Anything missing is the uniform `404`. (A task that grows its
+/// milestone also needs `milestone.edit`; the db layer checks that from the plan and refuses
+/// `422 needs_milestone_edit`.)
 pub fn require_change_caps(
     p: &Principal,
     project: ProjectId,
@@ -566,6 +589,9 @@ pub fn require_change_caps(
     }
     if assignee {
         require_in(p, Cap::TaskAssign, project)?;
+        if kind == ScheduleItemKind::Task {
+            require_in(p, Cap::TaskEdit, project)?;
+        }
     }
     Ok(())
 }
@@ -679,7 +705,9 @@ async fn change(
             ChangeOutcome::Applied { released, .. } => {
                 released.iter().map(|u| u.as_uuid()).collect()
             }
-            ChangeOutcome::NeedsConsent { .. } => Vec::new(),
+            ChangeOutcome::NeedsConsent { removes_access, .. } => {
+                removes_access.iter().map(|u| u.as_uuid()).collect()
+            }
             ChangeOutcome::Changed => return Err(ApiError::Conflict("schedule_changed")),
             ChangeOutcome::NotFound => return Err(ApiError::NotFound),
             ChangeOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
@@ -722,15 +750,25 @@ async fn change(
         ChangeOutcome::NeedsConsent {
             needs,
             crossing,
+            removes_access,
             warnings,
         } => ChangeAnswer::NeedsConsent {
             needs,
+            removes_access: removes_access.map(|id| ReleasedPerson {
+                name: names.get(&id.as_uuid()).cloned(),
+                id,
+            }),
             crossing: crossing.map(|c| ChangeCrossing {
                 milestone: c.milestone,
                 milestone_name: c.milestone_name,
                 agreed: c.agreed,
                 wanted: c.wanted,
                 blocked: c.blocked.map(str::to_string),
+                task_name: c.task.map(|(_, name)| name),
+                wanted_span: ChangeSpan {
+                    start: c.wanted_span.start,
+                    end: c.wanted_span.end,
+                },
                 can_request: can(&p, Cap::DateChangeRequest, Some(project)),
                 can_record: can(&p, Cap::DateChangeRequest, Some(project))
                     && can(&p, Cap::ClientDecisionRecord, Some(project)),

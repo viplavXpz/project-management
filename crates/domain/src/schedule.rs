@@ -12,7 +12,7 @@ use crate::planning::{EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, Wor
 /// The widest window `GET /api/schedule` answers, in days (inclusive).
 pub const MAX_WINDOW_DAYS: i64 = 400;
 /// The most bars (milestones + tasks) one window answers.
-pub const MAX_BARS: usize = 20_000;
+pub const MAX_BARS: usize = 8_000;
 
 /// An inclusive run of calendar days; `start <= end` always holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -268,6 +268,36 @@ pub fn overbookings_within(bookings: &[Booking], cal: &Calendar, window: Span) -
         .collect()
 }
 
+/// What a change warns about for one booking it made (D8, gate C-7): `person`'s double-booked
+/// days of `item` (booked over `span`), each interval cut to the item's own span and trimmed to
+/// working days, with the other bookings active on a working day of it (sorted). Never the
+/// whole merged interval, nor bookings that only meet it on days off.
+pub fn double_booked_with(
+    bookings: &[Booking],
+    cal: &Calendar,
+    person: UserId,
+    item: ItemRef,
+    span: Span,
+) -> Vec<(Span, Vec<ItemRef>)> {
+    overbookings_within(bookings, cal, span)
+        .into_iter()
+        .filter(|o| o.person == person && o.items.contains(&item))
+        .filter_map(|o| {
+            let with: BTreeSet<ItemRef> = bookings
+                .iter()
+                .filter(|b| b.person == person && b.item != item)
+                .filter(|b| {
+                    b.span
+                        .intersection(&o.span)
+                        .is_some_and(|s| cal.working_days(s) > 0)
+                })
+                .map(|b| b.item)
+                .collect();
+            (!with.is_empty()).then(|| (o.span, with.into_iter().collect()))
+        })
+        .collect()
+}
+
 // --- Changing the schedule (Plan 5 S2, D3-D5) -----------------------------------------------
 
 /// What the person must accept before a change is written (D4). The web asks, then re-sends
@@ -280,6 +310,9 @@ pub enum Consent {
     WithdrawsSentPlan,
     /// A task moved outside its milestone stretches the milestone to cover it.
     ExtendsMilestone,
+    /// Taking the work off someone removes their last assignment on the project, which ends
+    /// their access to it (gate QA-2): asked, naming the person, before anything is written.
+    RemovesAccess,
 }
 
 /// A change that would take a milestone's end past its agreed client date (D5). Never written:
@@ -538,6 +571,7 @@ mod tests {
 
     #[test]
     fn window_rules() {
+        assert_eq!(MAX_BARS, 8_000, "gate S-5: about 2 MB of JSON at most");
         // One day (from == to) is the smallest window.
         assert_eq!(check_window(d(12, 1), d(12, 1)).map(|s| s.days()), Ok(1));
         // Reversed: zero days or fewer.
@@ -771,6 +805,35 @@ mod tests {
         ];
         let got = overbookings_within(&late, &c, span(d(12, 1), d(12, 13)));
         assert_eq!(got[0].span, span(d(12, 7), d(12, 11)), "Sun 13 trimmed to Fri 11");
+    }
+
+    #[test]
+    fn double_booked_cut_to_the_moved_item() {
+        let c = cal(&[]);
+        let a = person(1);
+        // A long booking Tue 1 .. Fri 11 Dec; an early one 1-2 Dec; the moved item 9-10 Dec,
+        // and a weekend-only booking Sat 5 .. Sun 6 Dec that never meets the moved item.
+        let bookings = [
+            book(a, task(1), d(12, 1), d(12, 11)),
+            book(a, task(2), d(12, 1), d(12, 2)),
+            book(a, task(3), d(12, 9), d(12, 10)),
+            book(a, task(4), d(12, 5), d(12, 6)),
+            book(person(2), task(5), d(12, 9), d(12, 10)),
+        ];
+        let got = double_booked_with(&bookings, &c, a, task(3), span(d(12, 9), d(12, 10)));
+        assert_eq!(got, vec![(span(d(12, 9), d(12, 10)), vec![task(1)])]);
+        // The long one sees its double-booked days inside its own span only, with whoever is
+        // active on them; the weekend-only booking is never named.
+        let got = double_booked_with(&bookings, &c, a, task(1), span(d(12, 1), d(12, 11)));
+        assert_eq!(
+            got,
+            vec![
+                (span(d(12, 1), d(12, 2)), vec![task(2)]),
+                (span(d(12, 9), d(12, 10)), vec![task(3)]),
+            ]
+        );
+        // Nobody else on those days: nothing.
+        assert_eq!(double_booked_with(&bookings, &c, person(2), task(5), span(d(12, 9), d(12, 10))), vec![]);
     }
 
     // --- S2: the change rules --------------------------------------------------------------

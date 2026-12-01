@@ -341,11 +341,16 @@ async fn task_outside_grows_the_milestone_after_consent(pool: PgPool) {
         "{out:?}"
     );
     assert_eq!(task_span(&w, t).await, (d(12, 1), d(12, 3)));
-    // Without the milestone right the growth is a 404 even with consent.
+    // Without the milestone right the growth is refused with its own code (gate C-2: not the
+    // uniform 404, which the web reads as "someone changed it"), even with consent.
     let mut accepted = input.clone();
     accepted.accept = vec![Consent::ExtendsMilestone];
     accepted.may_extend_milestone = false;
-    assert_eq!(run(&w, w.alpha, &accepted).await, ChangeOutcome::NotFound);
+    assert_eq!(
+        run(&w, w.alpha, &accepted).await,
+        ChangeOutcome::Refused("needs_milestone_edit")
+    );
+    assert_eq!(task_span(&w, t).await, (d(12, 1), d(12, 3)), "nothing written");
     accepted.may_extend_milestone = true;
     let out = run(&w, w.alpha, &accepted).await;
     let ChangeOutcome::Applied { grown_milestone, .. } = out else {
@@ -434,7 +439,7 @@ async fn reassign_one_of_several_assignees(pool: PgPool) {
             span: span(d(12, 1), d(12, 5)),
             assignees: both,
         },
-        accept: vec![],
+        accept: vec![Consent::RemovesAccess],
         may_extend_milestone: true,
         crossing: None,
     };
@@ -462,6 +467,9 @@ async fn reassign_one_of_several_assignees(pool: PgPool) {
     assert_eq!(run(&w, w.alpha, &wrong).await, ChangeOutcome::Refused("nothing_to_change"));
     wrong.assignee = Some(AssigneeChange { from: Some(w.arjun), to: None });
     assert_eq!(run(&w, w.alpha, &wrong).await, ChangeOutcome::Refused("not_an_assignee"));
+    // Adding someone already on it has its own code (gate C-4).
+    wrong.assignee = Some(AssigneeChange { from: None, to: Some(w.meera) });
+    assert_eq!(run(&w, w.alpha, &wrong).await, ChangeOutcome::Refused("already_assigned"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -482,7 +490,8 @@ async fn milestone_with_tasks_cannot_be_reassigned_whole(pool: PgPool) {
         may_extend_milestone: true,
         crossing: None,
     };
-    assert_eq!(run(&w, w.alpha, &input).await, ChangeOutcome::Refused("has_tasks"));
+    // Gate C-4: the sentence says to give out its tasks, not that it is "done when its tasks are".
+    assert_eq!(run(&w, w.alpha, &input).await, ChangeOutcome::Refused("assign_its_tasks"));
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -500,7 +509,7 @@ async fn reassign_releases_last_assignment(pool: PgPool) {
         dates: None,
         assignee: Some(AssigneeChange { from: Some(w.arjun), to: Some(w.meera) }),
         expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![w.arjun] },
-        accept: vec![],
+        accept: vec![Consent::RemovesAccess],
         may_extend_milestone: true,
         crossing: None,
     };
@@ -588,6 +597,7 @@ async fn assign_from_tray_and_unassign_to_tray(pool: PgPool) {
     let unassign = ChangeInput {
         assignee: Some(AssigneeChange { from: Some(w.meera), to: None }),
         expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![w.meera] },
+        accept: vec![Consent::RemovesAccess],
         ..assign.clone()
     };
     let out = run(&w, w.alpha, &unassign).await;
@@ -615,6 +625,7 @@ async fn assign_from_tray_and_unassign_to_tray(pool: PgPool) {
     let leave = ChangeInput {
         assignee: Some(AssigneeChange { from: Some(w.arjun), to: None }),
         expected: Expected { span: span(d(12, 8), d(12, 9)), assignees: vec![w.arjun] },
+        accept: vec![Consent::RemovesAccess],
         ..take.clone()
     };
     assert!(matches!(run(&w, w.alpha, &leave).await, ChangeOutcome::Applied { .. }));
@@ -713,4 +724,271 @@ async fn audit_has_before_after_and_source(pool: PgPool) {
             "after": {"start": "2026-12-08", "end": "2026-12-09"},
         }])
     );
+}
+
+/// Gate QA-2: taking someone's last work on a project ends their access to it. That is asked
+/// first, naming the person, and nothing is written without the consent.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn taking_someones_last_work_asks_first(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 5))
+        .await
+        .unwrap();
+    let t = w.s.task(m, 0, "Rig", d(12, 1), d(12, 2), Some(w.arjun)).await.unwrap();
+    w.s.assign(w.alpha, w.arjun).await.unwrap();
+    let input = ChangeInput {
+        item: Item::Task(t),
+        dates: None,
+        assignee: Some(AssigneeChange { from: Some(w.arjun), to: Some(w.meera) }),
+        expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![w.arjun] },
+        accept: vec![],
+        may_extend_milestone: true,
+        crossing: None,
+    };
+    let out = run(&w, w.alpha, &input).await;
+    let ChangeOutcome::NeedsConsent { needs, crossing: None, .. } = &out else {
+        panic!("expected the question, got {out:?}");
+    };
+    assert_eq!(needs, &vec![Consent::RemovesAccess]);
+    assert!(
+        matches!(&out, ChangeOutcome::NeedsConsent { removes_access: Some(who), .. } if *who == w.arjun),
+        "names the person: {out:?}"
+    );
+    let who: Option<uuid::Uuid> = sqlx::query_scalar("select assignee_user_id from app.tasks where id = $1")
+        .bind(t.as_uuid())
+        .fetch_one(&w.s.admin)
+        .await
+        .unwrap();
+    assert_eq!(who, Some(w.arjun.as_uuid()), "nothing written");
+    let member: String = sqlx::query_scalar(
+        "select status from app.project_members where project_id = $1 and user_id = $2",
+    )
+    .bind(w.alpha.as_uuid())
+    .bind(w.arjun.as_uuid())
+    .fetch_one(&w.s.admin)
+    .await
+    .unwrap();
+    assert_eq!(member, "active");
+    let audits: i64 = sqlx::query_scalar("select count(*) from app.audit_events where action like 'task.%' or action like 'project_member.%'")
+        .fetch_one(&w.s.admin)
+        .await
+        .unwrap();
+    assert_eq!(audits, 0);
+
+    // Someone who keeps other work on the project is not asked about.
+    let m2 = w
+        .s
+        .milestone(w.alpha, 1, "Comp", MilestoneKind::Internal, d(12, 8), d(12, 9))
+        .await
+        .unwrap();
+    let t2 = w.s.task(m2, 0, "Key", d(12, 8), d(12, 9), Some(w.arjun)).await.unwrap();
+    let out = run(&w, w.alpha, &input).await;
+    let ChangeOutcome::Applied { released, .. } = out else {
+        panic!("expected applied, got {out:?}");
+    };
+    assert_eq!(released, vec![], "Arjun still has Key");
+    // Now Key is his last: with the consent it is written and his access ends.
+    let last = ChangeInput {
+        item: Item::Task(t2),
+        expected: Expected { span: span(d(12, 8), d(12, 9)), assignees: vec![w.arjun] },
+        accept: vec![Consent::RemovesAccess],
+        ..input.clone()
+    };
+    let out = run(&w, w.alpha, &last).await;
+    let ChangeOutcome::Applied { released, .. } = out else {
+        panic!("expected applied, got {out:?}");
+    };
+    assert_eq!(released, vec![w.arjun]);
+}
+
+/// Gates S-4 / C-3: the warnings read runs in a savepoint: the caller's statement timeout is
+/// back afterwards, and a failing read gives no warnings instead of undoing the change.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn warnings_read_never_fails_the_change(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 10))
+        .await
+        .unwrap();
+    let t = w.s.task(m, 0, "Rig", d(12, 1), d(12, 2), Some(w.meera)).await.unwrap();
+    w.s.assign(w.alpha, w.meera).await.unwrap();
+    let input = task_dates(t, span(d(12, 1), d(12, 2)), Some(w.meera), span(d(12, 3), d(12, 4)));
+    let (out, timeout) = with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query("set local statement_timeout = '37s'").execute(&mut *c).await?;
+        let out = change(c, w.alpha, &input, w.lead, today(), t0()).await?;
+        let timeout: String = sqlx::query_scalar("show statement_timeout").fetch_one(&mut *c).await?;
+        Ok::<_, sqlx::Error>((out, timeout))
+    })
+    .await
+    .unwrap();
+    assert!(matches!(out, ChangeOutcome::Applied { .. }), "{out:?}");
+    assert_eq!(timeout, "37s", "the read's own 5 s timeout ended with it");
+
+    // The read fails (its calendar table is gone): the change still stands, without warnings.
+    sqlx::query("alter table app.holidays rename to holidays_gone")
+        .execute(&w.s.admin)
+        .await
+        .unwrap();
+    let again = task_dates(t, span(d(12, 3), d(12, 4)), Some(w.meera), span(d(12, 5), d(12, 6)));
+    let out = run(&w, w.alpha, &again).await;
+    let ChangeOutcome::Applied { warnings, .. } = out else {
+        panic!("expected applied, got {out:?}");
+    };
+    assert_eq!(warnings, vec![]);
+    assert_eq!(task_span(&w, t).await, (d(12, 5), d(12, 6)));
+}
+
+/// Gate C-7: the double-booked warning is about the moved item's own days, naming only who is
+/// on those days, not the whole merged interval.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn double_booked_warning_is_cut_to_the_moved_item(pool: PgPool) {
+    let w = world(pool).await;
+    let long = w
+        .s
+        .milestone(w.alpha, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 11))
+        .await
+        .unwrap();
+    assign_whole(&w, w.alpha, long, w.meera).await;
+    let early = w
+        .s
+        .milestone(w.alpha, 1, "Look dev", MilestoneKind::Internal, d(12, 1), d(12, 7))
+        .await
+        .unwrap();
+    // Meera is a member of Alpha already: her second whole milestone there.
+    sqlx::query(
+        "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) values ($1, $2, $3, $4)",
+    )
+    .bind(early.as_uuid())
+    .bind(w.meera.as_uuid())
+    .bind(w.s.id.as_uuid())
+    .bind(w.alpha.as_uuid())
+    .execute(&w.s.admin)
+    .await
+    .unwrap();
+    let m = w
+        .s
+        .milestone(w.beta, 0, "Animation", MilestoneKind::Internal, d(12, 1), d(12, 20))
+        .await
+        .unwrap();
+    let t = w.s.task(m, 0, "Walk", d(12, 14), d(12, 15), Some(w.meera)).await.unwrap();
+    w.s.assign(w.beta, w.meera).await.unwrap();
+    // Meera is double-booked 1-7 Dec (Modelling, Look dev); Walk moves onto 8-9 Dec, which
+    // runs straight on from it: one merged interval 1-9 Dec for the sweep.
+    let out = run(&w, w.beta, &task_dates(t, span(d(12, 14), d(12, 15)), Some(w.meera), span(d(12, 8), d(12, 9)))).await;
+    let ChangeOutcome::Applied { warnings, .. } = out else {
+        panic!("expected applied, got {out:?}");
+    };
+    let doubles: Vec<&Warning> = warnings
+        .iter()
+        .filter(|x| matches!(x, Warning::DoubleBooked { .. }))
+        .collect();
+    assert_eq!(
+        doubles,
+        vec![&Warning::DoubleBooked {
+            person: w.meera,
+            span: span(d(12, 8), d(12, 9)),
+            with: vec![ItemRef::Milestone(long)],
+        }]
+    );
+}
+
+/// Gate C-8: the lead reassigns a task while its artist sets it Done from My work. Both lock
+/// the project, so one goes first and the other sees what it did: never both.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reassign_races_my_work_status(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 5))
+        .await
+        .unwrap();
+    let t = w.s.task(m, 0, "Rig", d(12, 1), d(12, 2), Some(w.arjun)).await.unwrap();
+    w.s.assign(w.alpha, w.arjun).await.unwrap();
+    let input = ChangeInput {
+        item: Item::Task(t),
+        dates: None,
+        assignee: Some(AssigneeChange { from: Some(w.arjun), to: Some(w.meera) }),
+        expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![w.arjun] },
+        accept: vec![Consent::RemovesAccess],
+        may_extend_milestone: true,
+        crossing: None,
+    };
+    let (lead, artist) = tokio::join!(
+        with_user(&w.db.app, w.lead, async |c| {
+            change(c, w.alpha, &input, w.lead, today(), t0()).await
+        }),
+        with_user(&w.db.app, w.arjun, async |c| {
+            db::my_work::set_status(c, ItemRef::Task(t), w.arjun, domain::planning::WorkStatus::Done, t0()).await
+        }),
+    );
+    let (lead, artist) = (lead.unwrap(), artist.unwrap());
+    let (status, who): (String, Option<uuid::Uuid>) =
+        sqlx::query_as("select status, assignee_user_id from app.tasks where id = $1")
+            .bind(t.as_uuid())
+            .fetch_one(&w.s.admin)
+            .await
+            .unwrap();
+    match (&lead, &artist) {
+        // The artist first: the task is done, and done work is not reassigned from here.
+        (ChangeOutcome::Refused("done_read_only"), db::my_work::StatusOutcome::Applied) => {
+            assert_eq!((status.as_str(), who), ("done", Some(w.arjun.as_uuid())));
+        }
+        // The lead first: it is Meera's now, and Arjun's status change finds nothing.
+        (ChangeOutcome::Applied { .. }, db::my_work::StatusOutcome::NotFound) => {
+            assert_eq!((status.as_str(), who), ("not_started", Some(w.meera.as_uuid())));
+        }
+        other => panic!("one must win: {other:?}"),
+    }
+}
+
+/// Gate C-8: a drag on the schedule while someone edits the same milestone on the project page.
+/// Both take the project lock: the drag either lands before the edit (which then applies on
+/// top) or sees the edit and refuses as changed. Never an error, never half of either.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn drag_races_project_page_edit(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 5))
+        .await
+        .unwrap();
+    let t = w.s.task(m, 0, "Rig", d(12, 1), d(12, 2), None).await.unwrap();
+    let drag = dates(m, span(d(12, 1), d(12, 5)), span(d(12, 8), d(12, 12)));
+    let patch = db::milestones::MilestonePatch {
+        planned_start: Some(d(12, 1)),
+        planned_end: Some(d(12, 7)),
+        ..Default::default()
+    };
+    let (dragged, edited) = tokio::join!(
+        with_user(&w.db.app, w.lead, async |c| {
+            change(c, w.alpha, &drag, w.lead, today(), t0()).await
+        }),
+        with_user(&w.db.app, w.lead, async |c| {
+            db::milestones::update(c, m, &patch, t0()).await
+        }),
+    );
+    let (dragged, edited) = (dragged.unwrap(), edited.unwrap());
+    let now = milestone_span(&w, m).await;
+    match dragged {
+        // The edit went first: the drag saw other dates and wrote nothing.
+        ChangeOutcome::Changed => {
+            assert!(matches!(edited, db::milestones::EditOutcome::Applied { .. }), "{edited:?}");
+            assert_eq!(now, (d(12, 1), d(12, 7)));
+            assert_eq!(task_span(&w, t).await, (d(12, 1), d(12, 2)));
+        }
+        // The drag went first, with its task; the edit then applied to the moved milestone
+        // (or refused, its new end stranding the moved task) — either way whole.
+        ChangeOutcome::Applied { shifted_tasks: 1, .. } => {
+            assert_eq!(task_span(&w, t).await, (d(12, 8), d(12, 9)));
+            match edited {
+                db::milestones::EditOutcome::Applied { .. } => assert_eq!(now, (d(12, 1), d(12, 7))),
+                db::milestones::EditOutcome::Refused(_) => assert_eq!(now, (d(12, 8), d(12, 12))),
+                other => panic!("{other:?}"),
+            }
+        }
+        other => panic!("{other:?}"),
+    }
 }

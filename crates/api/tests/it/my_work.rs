@@ -310,12 +310,86 @@ async fn review_and_delivery_milestones_not_settable_here(pool: PgPool) {
     let t = w.task(r2, 0, "Prep cut", 0, 2, Some(w.meera)).await;
     let (status, _) = w.put(w.meera, &format!("/api/me/work/tasks/{t}/status"), "in_progress").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    // Finishing the delivery task of an unconfirmed plan is the project page's refusal too.
-    let d2 = w.beta_milestone(0, "Delivery two", MilestoneKind::Delivery, 5, 9).await;
-    let dt = w.task(d2, 0, "Export", 5, 9, Some(w.meera)).await;
-    let (status, body) = w.put(w.meera, &format!("/api/me/work/tasks/{dt}/status"), "done").await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
-    assert_eq!(body, json!({ "error": "plan_not_confirmed" }));
+}
+
+/// Gate S-1: an artist never finishes a task of a review or delivery milestone from My work:
+/// the last one would complete the milestone (Delivered) without the client's approval or the
+/// release. They may still start it; `can_set_done` says Done is not offered.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn review_and_delivery_tasks_are_not_finished_here(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+        .bind(w.alpha.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let delivery = w.milestone(0, "Delivery", MilestoneKind::Delivery, 0, 4).await;
+    let export = w.task(delivery, 0, "Export", 0, 2, Some(w.meera)).await;
+    let review = w.milestone(1, "Client review", MilestoneKind::Review, 5, 9).await;
+    let cut = w.task(review, 0, "Prep cut", 5, 7, Some(w.meera)).await;
+    let internal = w.milestone(2, "Lighting", MilestoneKind::Internal, 0, 4).await;
+    let key = w.task(internal, 0, "Key light", 0, 2, Some(w.meera)).await;
+    for (t, m) in [(export, delivery), (cut, review)] {
+        let path = format!("/api/me/work/tasks/{t}/status");
+        let (status, body) = w.put(w.meera, &path, "done").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body, json!({ "error": "status_not_here" }));
+        let (st, ms): (String, String) = sqlx::query_as(
+            "select t.status, m.status from app.tasks t join app.milestones m on m.id = t.milestone_id where t.id = $1",
+        )
+        .bind(t.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!((st.as_str(), ms.as_str()), ("not_started", "not_started"), "{m}");
+        let (status, _) = w.put(w.meera, &path, "in_progress").await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "starting it is fine");
+    }
+    let (_, body) = w.get(w.meera).await;
+    let all: Vec<&Value> = ["overdue", "today", "this_week", "later"]
+        .iter()
+        .flat_map(|g| items(&body, g))
+        .collect();
+    for item in all {
+        let internal = item["milestone"]["kind"] == "internal";
+        assert_eq!(item["can_set_status"], true, "{item}");
+        assert_eq!(item["can_set_done"], json!(internal), "{item}");
+    }
+    let (status, _) = w.put(w.meera, &format!("/api/me/work/tasks/{key}/status"), "done").await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "an internal task is finished here");
+}
+
+/// Gate C-6: work whose dates are a template's placeholder stays in My work, never as
+/// Overdue: it is listed last under Later with `is_placeholder` ("Dates not set yet").
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn placeholder_work_is_never_overdue(pool: PgPool) {
+    let w = world(pool).await;
+    let template = w.milestone(0, "From template", MilestoneKind::Internal, -20, -10).await;
+    w.whole(template, w.meera).await;
+    let split = w.milestone(1, "Template split", MilestoneKind::Internal, -5, 1).await;
+    w.task(split, 0, "Template task", -5, 0, Some(w.meera)).await;
+    sqlx::query("update app.milestones set dates_placeholder = true where id = any($1)")
+        .bind(vec![template.as_uuid(), split.as_uuid()])
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let real = w.milestone(2, "Real late", MilestoneKind::Internal, -9, -2).await;
+    w.whole(real, w.meera).await;
+    let far = w.milestone(3, "Far away", MilestoneKind::Internal, 40, 50).await;
+    w.whole(far, w.meera).await;
+    let (_, body) = w.get(w.meera).await;
+    assert_eq!(names(&items(&body, "overdue")), vec!["Real late"]);
+    assert_eq!(names(&items(&body, "today")), Vec::<String>::new());
+    assert_eq!(
+        names(&items(&body, "later")),
+        vec!["Far away", "From template", "Template task"],
+        "real dates first"
+    );
+    let later = items(&body, "later");
+    assert_eq!(later[0]["is_placeholder"], false);
+    assert_eq!(later[1]["is_placeholder"], true);
+    assert_eq!(later[2]["is_placeholder"], true);
+    assert_eq!(items(&body, "overdue")[0]["is_placeholder"], false);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

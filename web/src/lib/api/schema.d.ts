@@ -1613,6 +1613,7 @@ export interface components {
         } | {
             crossing?: null | components["schemas"]["ChangeCrossing"];
             needs: components["schemas"]["Consent"][];
+            removes_access?: null | components["schemas"]["ReleasedPerson"];
             /** @enum {string} */
             status: "needs_consent";
             warnings: components["schemas"]["ScheduleWarning"][];
@@ -1625,7 +1626,7 @@ export interface components {
             to?: string | null;
         };
         ChangeBody: {
-            /** @description Consents already given (`withdraws_sent_plan`, `extends_milestone`). */
+            /** @description Consents already given (`withdraws_sent_plan`, `extends_milestone`, `removes_access`). */
             accept?: components["schemas"]["Consent"][];
             assignee?: null | components["schemas"]["ChangeAssignee"];
             crossing?: null | components["schemas"]["CrossingBody"];
@@ -1644,8 +1645,16 @@ export interface components {
             can_request: boolean;
             milestone: components["schemas"]["MilestoneId"];
             milestone_name: string;
+            /** @description The dragged task's name, when a task was dragged (it lives in `milestone`). */
+            task_name?: string | null;
             /** Format: date */
             wanted: string;
+            /**
+             * @description Where the dragged item lands if the client agrees to an "Ask the client" request: a
+             *     milestone gets exactly this span (a shift carries its tasks); a task gets it and its
+             *     milestone stretches to cover it.
+             */
+            wanted_span: components["schemas"]["ChangeSpan"];
         };
         ChangeDates: {
             /** Format: date */
@@ -1719,7 +1728,7 @@ export interface components {
          *     the change with the consents in `accept`; nothing is written until then.
          * @enum {string}
          */
-        Consent: "withdraws_sent_plan" | "extends_milestone";
+        Consent: "withdraws_sent_plan" | "extends_milestone" | "removes_access";
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -2824,8 +2833,13 @@ export interface components {
         };
         ScheduleTask: {
             assignee?: null | components["schemas"]["UserId"];
-            /** @description `task.assign` on the project. */
+            /** @description `task.assign` and `task.edit` on the project (gate S-6: as on the project page). */
             can_assign: boolean;
+            /**
+             * @description Editable, and may also grow its milestone when dragged outside it (`milestone.edit`,
+             *     gate C-2). Without it the web keeps the drop inside the milestone or explains why not.
+             */
+            can_stretch: boolean;
             editable: boolean;
             /** Format: date */
             end: string;
@@ -3218,6 +3232,12 @@ export interface components {
             /** Format: date */
             agreed_date?: string | null;
             /**
+             * @description Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,
+             *     whose last task would complete the milestone without the client's approval or the
+             *     release (`422 status_not_here`). Not started and In progress stay settable.
+             */
+            can_set_done: boolean;
+            /**
              * @description The caller holds `work.status_own` here and the item may be set from My work (a task,
              *     or an internal milestone without tasks).
              */
@@ -3229,6 +3249,11 @@ export interface components {
              * @description The task's or the milestone's id.
              */
             id: string;
+            /**
+             * @description The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
+             *     listed under Later.
+             */
+            is_placeholder: boolean;
             kind: components["schemas"]["WorkItemKind"];
             links: components["schemas"]["WorkLinks"];
             milestone: components["schemas"]["WorkMilestone"];
