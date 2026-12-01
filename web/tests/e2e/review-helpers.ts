@@ -48,6 +48,13 @@ export async function openReview(page: Page, f: ReviewFixture, query = '') {
 	await expect(page.getByTestId('media-stage')).toBeVisible();
 }
 
+/** Marking stays on after a comment is saved (it is a toggle), so only switch it on when it is off. */
+export async function markOn(page: Page) {
+	const toggle = page.getByTestId('mark-mode');
+	if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+}
+
 /** Skip when the API runs on the in-memory store (no real signed URLs for the player). */
 export async function needsRealStorage(page: Page, f: ReviewFixture, skip: (cond: boolean, why: string) => void) {
 	const m = await (await page.request.get(`/api/projects/${f.project_id}/files/${f.items[0].file_id}/media`)).json();

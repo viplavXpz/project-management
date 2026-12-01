@@ -67,10 +67,11 @@
 	data-status={c.status}
 	aria-current={selected ? 'true' : undefined}
 >
-	<button type="button" class="open" onclick={() => onselect(c.id)} aria-label="{tag} by {authorName(c)}: {mark}. Show on the picture">
+	<button type="button" class="open" onclick={() => onselect(c.id)}>
 		<span class="tag" data-testid="comment-tag">{tag}</span>
 		<span class="who">{authorName(c)}</span>
 		<span class="mark muted">{mark}</span>
+		<span class="sr-only">. Show on the picture</span>
 	</button>
 	<p class="body">{c.body}</p>
 	<p class="status" data-testid="comment-status">

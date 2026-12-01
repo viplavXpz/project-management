@@ -693,6 +693,7 @@
 				bind:open={composing}
 				label={writeAs === 'log' ? 'Log the client feedback' : writeAs === 'draft' ? 'New draft comment' : 'New studio comment'}
 				anchor={pending.at}
+				keepOpenWithin={kind === 'video' ? '[data-testid="video-player"]' : undefined}
 				onOpenChange={(o) => {
 					if (!o) pending = null;
 				}}

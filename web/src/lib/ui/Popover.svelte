@@ -33,6 +33,7 @@
 		side = 'bottom',
 		align = 'center',
 		closable = true,
+		keepOpenWithin,
 		class: className = '',
 		onOpenChange,
 		children
@@ -48,6 +49,13 @@
 		align?: 'start' | 'center' | 'end';
 		/** Show a Close button (44px, top right). Keep it on: phones have no Escape key. Default true. */
 		closable?: boolean;
+		/**
+		 * A CSS selector: a click or focus inside a matching element does NOT close the panel and
+		 * focus is not held inside it, so the page can be used beside a half-written form (the
+		 * video's keys and scrubber while a comment's in-out range is set). Everything else keeps
+		 * the usual behaviour.
+		 */
+		keepOpenWithin?: string;
 		/** Extra class for the panel. */
 		class?: string;
 		onOpenChange?: (open: boolean) => void;
@@ -66,6 +74,10 @@
 	$effect.pre(() => {
 		if (open && typeof document !== 'undefined') returnTo = document.activeElement as HTMLElement | null;
 	});
+	function keepOpen(event: Event) {
+		const target = event.target;
+		if (keepOpenWithin && target instanceof Element && target.closest(keepOpenWithin)) event.preventDefault();
+	}
 	function closeAutoFocus(event: Event) {
 		if (!trigger && returnTo?.isConnected) {
 			event.preventDefault();
@@ -93,6 +105,9 @@
 			sideOffset={8}
 			collisionPadding={8}
 			{customAnchor}
+			trapFocus={!keepOpenWithin}
+			onInteractOutside={keepOpen}
+			onFocusOutside={keepOpen}
 			onCloseAutoFocus={closeAutoFocus}
 		>
 			{#if closable}

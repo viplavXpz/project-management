@@ -6,6 +6,7 @@ import { expect, test } from '@playwright/test';
 import { WEB } from './stack';
 import {
 	expectGrey,
+	markOn,
 	needsRealStorage,
 	openReview,
 	reviewFixture,
@@ -58,7 +59,7 @@ test('lead_logs_call_feedback', async ({ page, request }) => {
 		[0.3, 'From the call: brighter label'],
 		[0.6, 'From the call: tighter crop']
 	] as const) {
-		await page.getByTestId('mark-mode').click();
+		await markOn(page);
 		const img = (await page.locator('[data-testid="image-viewer"] img').boundingBox())!;
 		await page.mouse.click(img.x + x * img.width, img.y + 0.5 * img.height);
 		await page.getByTestId('composer').getByRole('textbox').fill(body);

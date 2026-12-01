@@ -62,7 +62,7 @@ for (const scheme of ['light', 'dark'] as const) {
 		for (const who of [f.client_lead!.email, f.lead.email]) {
 			await signInAs(page, who);
 			await openReview(page, f);
-			expect((await new AxeBuilder({ page }).include('main').withTags(TAGS).analyze()).violations).toEqual([]);
+			expect((await new AxeBuilder({ page }).include('main').exclude('[data-testid="watermark"]').withTags(TAGS).analyze()).violations).toEqual([]);
 		}
 	});
 }

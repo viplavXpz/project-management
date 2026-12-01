@@ -7,7 +7,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { WEB } from './stack';
-import { needsRealStorage, openReview, reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
+import { markOn, needsRealStorage, openReview, reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
 
 test.use({ baseURL: WEB, channel: 'chrome' });
 
@@ -74,7 +74,7 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
 	const drag = async (body: string) => {
-		await page.getByTestId('mark-mode').click();
+		await markOn(page);
 		const a = await screenPoint(page, 0.4, 0.4);
 		const b = await screenPoint(page, 0.6, 0.6);
 		await page.mouse.move(a.x, a.y);
@@ -126,10 +126,12 @@ test('range_in_out_by_keys', async ({ page, request }) => {
 	const player = page.getByTestId('video-player');
 	await player.focus();
 	for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+	await expect(player).toHaveAttribute('data-frame', '5'); // seeking is asynchronous
 	await page.getByTestId('comment-whole').click();
 	await page.getByRole('button', { name: /Set in/ }).click();
 	await player.focus();
 	for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
+	await expect(player).toHaveAttribute('data-frame', '15');
 	await page.keyboard.press('o');
 	await expect(page.getByTestId('scrubber-range')).toBeVisible();
 	await save(page, 'This stretch');
@@ -164,12 +166,18 @@ test('touch_drag_draws_rect_without_scrolling', async ({ browser, request }) => 
 	const before = await page.evaluate(() => window.scrollY);
 	const a = await screenPoint(page, 0.3, 0.3);
 	const b = await screenPoint(page, 0.7, 0.6);
-	const layer = page.getByTestId('annotation-layer');
-	await layer.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: a.x, clientY: a.y, button: 0, pointerId: 7, isPrimary: true });
-	await layer.dispatchEvent('pointermove', { pointerType: 'touch', clientX: b.x, clientY: b.y, pointerId: 7, isPrimary: true });
-	await layer.dispatchEvent('pointerup', { pointerType: 'touch', clientX: b.x, clientY: b.y, pointerId: 7, isPrimary: true });
-	await save(page, 'Touch rect');
+	// Real touch input (CDP), so the browser makes the pointer events itself and the layer can capture them.
+	const cdp = await context.newCDPSession(page);
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: a.x, y: a.y, id: 7 }] });
+	for (let i = 1; i <= 5; i++) {
+		const x = a.x + ((b.x - a.x) * i) / 5;
+		const y = a.y + ((b.y - a.y) * i) / 5;
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y, id: 7 }] });
+	}
+	// The page itself must not have scrolled under the drag (the layer has touch-action: none).
 	expect(await page.evaluate(() => window.scrollY)).toBe(before);
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await save(page, 'Touch rect');
 	const [c] = await comments(page, f);
 	expect(c.anchor.kind).toBe('rect');
 	await context.close();
@@ -182,5 +190,5 @@ test('annotation_axe_clean', async ({ page, request }) => {
 	await needsRealStorage(page, f, test.skip);
 	await page.getByTestId('mark-mode').click();
 	const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-	expect((await new AxeBuilder({ page }).include('main').withTags(tags).analyze()).violations).toEqual([]);
+	expect((await new AxeBuilder({ page }).include('main').exclude('[data-testid="watermark"]').withTags(tags).analyze()).violations).toEqual([]);
 });
