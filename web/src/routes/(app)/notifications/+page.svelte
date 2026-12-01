@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -9,14 +10,19 @@
 	let { data } = $props();
 	const m = provideMutator();
 	let message = $state('');
+	let heading = $state<HTMLElement>();
 
 	const side = $derived(data.me.side === 'client' ? 'client' : 'studio');
 	const preview = $derived(!!data.me.preview_of);
 	const hasUnread = $derived(data.page.items.some((n) => !n.read));
 	const now = $derived(new Date());
 
-	function filter(category: string) {
-		const q = category ? `?category=${encodeURIComponent(category)}` : '';
+	// Choosing an option does nothing by itself (arrow keys would reload the list at every step);
+	// the Apply button submits. Without scripts the form is a plain GET.
+	function apply(e: SubmitEvent) {
+		e.preventDefault();
+		const category = new FormData(e.currentTarget as HTMLFormElement).get('category');
+		const q = category ? `?category=${encodeURIComponent(String(category))}` : '';
 		void goto(`/notifications${q}`);
 	}
 
@@ -26,6 +32,9 @@
 			done: 'All marked as read'
 		});
 		message = messageOf(result);
+		// The pressed button is disabled now: move focus to the page heading.
+		await tick();
+		heading?.focus();
 	}
 
 	const nextHref = $derived(
@@ -42,22 +51,20 @@
 
 <div class="page">
 	<div class="top">
-		<h1>Notifications</h1>
+		<h1 tabindex="-1" bind:this={heading}>Notifications</h1>
 		<div class="tools">
-			<label class="filter">
-				<span class="sr-only">Show</span>
-				<select
-					class="field"
-					value={data.category}
-					onchange={(e) => filter(e.currentTarget.value)}
-					aria-label="Show"
-				>
-					<option value="">All notifications</option>
-					{#each categoriesFor(side) as key (key)}
-						<option value={key}>{CATEGORIES[key].label}</option>
-					{/each}
-				</select>
-			</label>
+			<form class="filter" method="get" action="/notifications" onsubmit={apply}>
+				<label>
+					<span class="sr-only">Show</span>
+					<select class="field" name="category" value={data.category}>
+						<option value="">All notifications</option>
+						{#each categoriesFor(side) as key (key)}
+							<option value={key}>{CATEGORIES[key].label}</option>
+						{/each}
+					</select>
+				</label>
+				<button type="submit" class="btn secondary">Apply</button>
+			</form>
 			{#if !preview}
 				<button
 					type="button"
@@ -125,8 +132,17 @@
 		gap: var(--space-3);
 		align-items: center;
 	}
+	.filter {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: center;
+	}
 	.filter .field {
 		min-width: 14rem;
+	}
+	h1:focus {
+		outline: none;
 	}
 	.list {
 		padding: var(--space-2);

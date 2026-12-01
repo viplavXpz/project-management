@@ -736,6 +736,7 @@ pub async fn load(
                     EventFacts::RecordedForYou {
                         project: label,
                         entry,
+                        kind: row.action.clone(),
                         decision,
                         via: a.via,
                         agreed_on: a.agreed_on,

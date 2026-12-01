@@ -105,6 +105,8 @@ pub enum EventFacts {
     RecordedForYou {
         project: ProjectLabel,
         entry: HistoryEntryId,
+        /// The history kind recorded (named in the subject: "plan confirmation recorded ...").
+        kind: String,
         /// The `{decision}` phrase of the recorded kind.
         decision: String,
         via: Via,
@@ -411,25 +413,148 @@ fn wa(template: &'static str, params: Vec<String>) -> Option<WaMessage> {
     })
 }
 
-/// Turn the `http(s)://` words of already-escaped text into links.
-fn linkify(escaped: &str) -> String {
-    escaped
-        .split(' ')
-        .map(|w| {
-            if w.starts_with("https://") || w.starts_with("http://") {
-                format!("<a href=\"{w}\" style=\"color:#6b6560\">{w}</a>")
-            } else {
-                w.to_string()
+/// A short noun for the kind of decision recorded ("plan confirmation recorded on your behalf").
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "plan_confirmed" => "plan confirmation",
+        "date_change_approved" => "date change approval",
+        "date_change_declined" => "date change decline",
+        "feedback_sent" => "round of feedback",
+        "items_approved" => "file approval",
+        "version_approved" => "version approval",
+        "extra_round_requested" => "extra round request",
+        "changes_checked" => "check of the changes",
+        _ => "decision",
+    }
+}
+
+/// Drop trailing full stops and spaces so a sentence built around the text never ends "..".
+pub fn sentence(s: &str) -> String {
+    s.trim().trim_end_matches(['.', ' ']).to_string()
+}
+
+/// The headings of the digest's sections; [`email_html`] draws a body that starts with one of
+/// them as headings and lists, each project a link (P-1).
+pub const DIGEST_HEADINGS: [&str; 5] = [
+    "Waiting on the client",
+    "Overdue",
+    "At risk",
+    "Due this week",
+    "Decisions recorded yesterday",
+];
+
+pub const CHANGE_LABEL: &str = "Change what you get";
+pub const STOP_LABEL: &str = "Stop these emails";
+
+fn is_link(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '<' || c == '>')
+}
+
+const LINK_STYLE: &str = "color:#6b6560";
+
+/// One digest row: `text (url)` becomes a link on the text when `url` is a link the notifier
+/// built (`.../projects/<id>` at the end of the line); anything else stays text.
+fn digest_item(row: &str) -> String {
+    if let Some(open) = row.rfind(" (")
+        && let Some(url) = row[open + 2..].strip_suffix(')')
+        && is_link(url)
+        && url.contains("/projects/")
+    {
+        return format!(
+            "<li style=\"margin:0 0 6px\"><a href=\"{}\" style=\"{LINK_STYLE}\">{}</a></li>",
+            escape_html(url),
+            escape_html(&row[..open])
+        );
+    }
+    format!("<li style=\"margin:0 0 6px\">{}</li>", escape_html(row))
+}
+
+/// The body of an email as HTML. A digest (its first line is a section heading) becomes a
+/// heading and a list per section; any other text is one escaped paragraph.
+fn body_html(body: &str) -> String {
+    const P: &str = "font-size:15px;line-height:1.5;margin:0 0 16px";
+    let first = body.lines().next().unwrap_or_default();
+    if !DIGEST_HEADINGS.contains(&first) {
+        return format!("<p style=\"{P}\">{}</p>", escape_html(body));
+    }
+    let mut out = String::new();
+    let mut open = false;
+    for line in body.lines() {
+        if DIGEST_HEADINGS.contains(&line) {
+            if open {
+                out.push_str("</ul>");
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+            out.push_str(&format!(
+                "<h2 style=\"font-size:15px;margin:16px 0 8px\">{}</h2><ul style=\"padding-left:20px;margin:0 0 8px;font-size:14px;line-height:1.4\">",
+                escape_html(line)
+            ));
+            open = true;
+        } else if let Some(row) = line.strip_prefix("- ") {
+            if open {
+                out.push_str(&digest_item(row));
+            }
+        } else if !line.trim().is_empty() {
+            if open {
+                out.push_str("</ul>");
+                open = false;
+            }
+            out.push_str(&format!("<p style=\"{P}\">{}</p>", escape_html(line)));
+        }
+    }
+    if open {
+        out.push_str("</ul>");
+    }
+    out
+}
+
+/// The footer with link words. `footer` is the text the notifier builds: "{why}. Change what
+/// you get: {url} · Stop these emails: {url}". Only those two trailing URLs become links;
+/// anything earlier (a project name is user text) is escaped and never linked (S-11).
+fn footer_html(footer: &str) -> String {
+    let stop_marker = format!(" \u{b7} {STOP_LABEL}: ");
+    let change_marker = format!(" {CHANGE_LABEL}: ");
+    let mut rest = footer;
+    let mut stop = None;
+    if let Some(i) = rest.rfind(&stop_marker) {
+        let url = &rest[i + stop_marker.len()..];
+        if is_link(url) {
+            stop = Some(url);
+            rest = &rest[..i];
+        }
+    }
+    let mut change = None;
+    if let Some(i) = rest.rfind(&change_marker) {
+        let url = &rest[i + change_marker.len()..];
+        if is_link(url) {
+            change = Some(url);
+            rest = &rest[..i];
+        }
+    }
+    let mut out = escape_html(rest);
+    let link = |label: &str, url: &str| {
+        format!(
+            "<a href=\"{}\" style=\"{LINK_STYLE}\">{label}</a>",
+            escape_html(url)
+        )
+    };
+    if let Some(url) = change {
+        out.push(' ');
+        out.push_str(&link(CHANGE_LABEL, url));
+    }
+    if let Some(url) = stop {
+        out.push_str(" \u{b7} ");
+        out.push_str(&link(STOP_LABEL, url));
+    }
+    out
 }
 
 /// The one email layout (single column, light background, orange button). Every value is
 /// HTML-escaped. An empty `url` leaves the button out; an empty `footer` leaves the footer out.
 /// The notifier builds the footer ("You get this because you're on {Project}. Change what you
-/// get: {settings} · Stop these emails: {one-click}") when it knows the links.
+/// get: {settings} · Stop these emails: {one-click}"); the two links show as words, not URLs.
 pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer: &str) -> String {
     let mut out = String::from(
         "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f6f4f1;         font-family:Arial,Helvetica,sans-serif;color:#1d1b19\">         <div style=\"max-width:560px;margin:0 auto;background:#ffffff;padding:24px;         border-radius:8px\">",
@@ -439,10 +564,7 @@ pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer
         escape_html(title)
     ));
     if !body.is_empty() {
-        out.push_str(&format!(
-            "<p style=\"font-size:15px;line-height:1.5;margin:0 0 16px\">{}</p>",
-            escape_html(body)
-        ));
+        out.push_str(&body_html(body));
     }
     if !url.is_empty() {
         out.push_str(&format!(
@@ -455,7 +577,7 @@ pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer
     if !footer.is_empty() {
         out.push_str(&format!(
             "<p style=\"max-width:560px;margin:12px auto 0;font-size:12px;color:#6b6560\">{}</p>",
-            linkify(&escape_html(footer))
+            footer_html(footer)
         ));
     }
     out.push_str("</body></html>");
@@ -488,7 +610,10 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     first,
                     project.name.clone(),
                     format!("{milestone} V{version}"),
-                    due_on.map_or_else(|| "soon".to_string(), day),
+                    due_on.map_or_else(
+                        || "as soon as you can".to_string(),
+                        |d| format!("by {}", day(d)),
+                    ),
                 ],
             ),
         ),
@@ -517,8 +642,9 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 day(*new)
             ),
             format!(
-                "Now {}. Reason: \"{reason}\". Approve or decline it in the portal.",
-                day(*from)
+                "Currently planned for {}. Reason: \"{}\". Approve or decline it in the portal.",
+                day(*from),
+                sentence(reason)
             ),
             wa(
                 "xp_date_change_request",
@@ -551,7 +677,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             },
             reason
                 .as_ref()
-                .map_or_else(String::new, |r| format!("Reason: \"{r}\".")),
+                .map_or_else(String::new, |r| format!("Reason: \"{}\".", sentence(r))),
             wa(
                 "xp_extra_round_decided",
                 vec![
@@ -569,12 +695,13 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             reason,
         } => (
             format!(
-                "{}: round {round} won't count toward your {limit} rounds",
-                project.name
+                "{}: round {round} won't count toward your {}",
+                project.name,
+                plural(i64::from(*limit), "round", "rounds")
             ),
             reason
                 .as_ref()
-                .map_or_else(String::new, |r| format!("Reason: \"{r}\".")),
+                .map_or_else(String::new, |r| format!("Reason: \"{}\".", sentence(r))),
             None,
         ),
         F::ReviewReopened { project, milestone } => (
@@ -587,7 +714,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         ),
         F::FinalsReleased { project, label } => (
             format!("{}: your final files are ready to download", project.name),
-            format!("{label}."),
+            format!("{}.", sentence(label)),
             wa(
                 "xp_finals_ready",
                 vec![first, project.name.clone(), label.clone()],
@@ -599,7 +726,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             reason,
         } => (
             format!("{}: the studio took back {label}", project.name),
-            format!("The studio took back {label}: {reason}."),
+            format!("The studio took back {label}: {}.", sentence(reason)),
             wa(
                 "xp_finals_withdrawn",
                 vec![first, label.clone(), project.name.clone(), reason.clone()],
@@ -607,13 +734,18 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         ),
         F::RecordedForYou {
             project,
+            kind,
             decision,
             via,
             agreed_on,
             note,
             ..
         } => (
-            format!("{}: recorded on your behalf", project.name),
+            format!(
+                "{}: {} recorded on your behalf",
+                project.name,
+                kind_label(kind)
+            ),
             recorded_sentence(decision, *via, *agreed_on, note),
             wa(
                 "xp_recorded_for_you",
@@ -644,6 +776,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             step,
             due_on,
         } => {
+            let reminder_what = what;
             let what = match what {
                 ReminderWhat::Feedback { milestone, version } => {
                     format!("your feedback on {milestone} V{version}")
@@ -667,9 +800,17 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     day(*due_on),
                 ),
             };
+            let body = match reminder_what {
+                ReminderWhat::Feedback { .. } => "Please send your feedback in the portal.",
+                ReminderWhat::Plan => "Please check the dates and confirm the plan in the portal.",
+                ReminderWhat::DateChange { .. } => {
+                    "Please approve or decline the new date in the portal."
+                }
+            }
+            .to_string();
             (
                 title,
-                String::new(),
+                body,
                 wa("xp_reminder", vec![first, project.name.clone(), what, when]),
             )
         }
@@ -684,8 +825,14 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             over_limit,
         } => {
             let mut body = match recorded_by {
-                Some(name) => format!("{changes} changes recorded for the client by {name}."),
-                None => format!("{changes} changes from {client_name}."),
+                Some(name) => format!(
+                    "{} recorded for the client by {name}.",
+                    plural(i64::from(*changes), "change", "changes")
+                ),
+                None => format!(
+                    "{} from {client_name}.",
+                    plural(i64::from(*changes), "change", "changes")
+                ),
             };
             if *over_limit {
                 body.push_str(" Over the limit: the client asks for an extra round.");
@@ -702,7 +849,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                         format!("{} {}", project.code, project.name),
                         round.to_string(),
                         format!("{milestone} V{version}"),
-                        changes.to_string(),
+                        plural(i64::from(*changes), "change", "changes"),
                     ],
                 ),
             )
@@ -731,8 +878,9 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 wa(
                     "xp_client_approved",
                     vec![
-                        format!("{} {}", project.code, project.name),
+                        first,
                         format!("{milestone} V{version}"),
+                        format!("{} {}", project.code, project.name),
                     ],
                 )
             } else {
@@ -799,10 +947,13 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 ),
                 String::new(),
                 wa(
-                    "xp_date_change_answered",
+                    if *approved {
+                        "xp_date_change_approved"
+                    } else {
+                        "xp_date_change_declined"
+                    },
                     vec![
                         format!("{} {}", project.code, project.name),
-                        verb.to_string(),
                         milestone.clone(),
                         day(*date),
                     ],
@@ -860,7 +1011,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             days,
             evidence,
         } => (
-            format!("{}: client feedback arrived {days} days late", project.code),
+            format!(
+                "{}: client feedback arrived {} late",
+                project.code,
+                plural(*days, "day", "days")
+            ),
             evidence.clone(),
             None,
         ),
@@ -873,13 +1028,12 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             note,
             ..
         } => (
+            format!("{}: {recorder} recorded {decision}", project.code),
             format!(
-                "{}: {recorder} recorded the client's {decision} (agreed {}, {})",
-                project.code,
+                "Agreed {}, {}. Note: \"{note}\"",
                 via_phrase(*via),
                 day(*agreed_on)
             ),
-            format!("Note: \"{note}\""),
             None,
         ),
         F::WhatsAppReply {
@@ -913,7 +1067,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         F::AdminAlert { title, detail } => (
             format!("Portal alert: {title}"),
             detail.clone(),
-            wa("xp_admin_alert", vec![title.clone(), detail.clone()]),
+            wa("xp_admin_alert", vec![first, title.clone(), detail.clone()]),
         ),
         F::Test => (
             "Test message from the Xperienz portal".to_string(),
@@ -965,6 +1119,7 @@ mod tests {
             &EventFacts::RecordedForYou {
                 project: lumen(),
                 entry: HistoryEntryId::new(),
+                kind: "plan_confirmed".into(),
                 decision: "confirmation of the plan for Lumen film".into(),
                 via: Via::Call,
                 agreed_on: NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
@@ -978,7 +1133,10 @@ mod tests {
             c.body,
             "Recorded on your behalf: confirmation of the plan for Lumen film, agreed on a call, Mon 30 Nov. Note from the studio: \"Asha confirmed all dates\". If this isn't right, reply to the studio."
         );
-        assert_eq!(c.title, "Lumen film: recorded on your behalf");
+        assert_eq!(
+            c.title,
+            "Lumen film: plan confirmation recorded on your behalf"
+        );
         let wa = c.whatsapp.unwrap();
         assert_eq!(wa.template, "xp_recorded_for_you");
         assert_eq!(wa.params.len(), templates::get(wa.template).unwrap().params);
@@ -1062,9 +1220,12 @@ mod tests {
         );
         assert_eq!(
             c.title,
-            "LUM: Lena recorded the client's confirmation of the plan for Lumen film (agreed on a call, Mon 30 Nov)"
+            "LUM: Lena recorded confirmation of the plan for Lumen film"
         );
-        assert_eq!(c.body, "Note: \"Asha confirmed\"");
+        assert_eq!(
+            c.body,
+            "Agreed on a call, Mon 30 Nov. Note: \"Asha confirmed\""
+        );
     }
 
     #[test]
@@ -1074,13 +1235,15 @@ mod tests {
             "<script>x</script>",
             "Open",
             "https://p.x/n/1?a=1&b=2",
-            "Change: https://p.x/settings",
+            "Why. Change what you get: https://p.x/settings",
         );
         assert!(!h.contains("<script>") && !h.contains("<b>t"));
         assert!(h.contains("&lt;script&gt;"));
         assert!(h.contains("href=\"https://p.x/n/1?a=1&amp;b=2\""));
         assert!(h.contains("#E26F26"));
-        assert!(h.contains("<a href=\"https://p.x/settings\""));
+        assert!(h.contains(
+            "<a href=\"https://p.x/settings\" style=\"color:#6b6560\">Change what you get</a>"
+        ));
         assert!(!email_html("t", "", "", "", "").contains("<a "));
     }
 
@@ -1108,6 +1271,205 @@ mod tests {
             3,
         );
         assert_eq!(c.title, "LUM: 3 changes are yours");
+    }
+
+    fn compose_client(f: &EventFacts) -> Composed {
+        compose(f, Side::Client, "Asha", 1)
+    }
+
+    #[test]
+    fn plurals_and_full_stops_read_right() {
+        let c = compose(
+            &EventFacts::FeedbackArrived {
+                project: lumen(),
+                milestone: "Lighting".into(),
+                version: 3,
+                round: 1,
+                changes: 1,
+                client_name: "Asha".into(),
+                recorded_by: None,
+                over_limit: false,
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(c.body, "1 change from Asha.");
+        assert_eq!(c.whatsapp.unwrap().params[3], "1 change");
+        let c = compose_client(&EventFacts::RoundNotCounted {
+            project: lumen(),
+            round: 2,
+            limit: 1,
+            reason: Some("Typo fixes.".into()),
+        });
+        assert_eq!(
+            c.title,
+            "Lumen film: round 2 won't count toward your 1 round"
+        );
+        assert_eq!(c.body, "Reason: \"Typo fixes\".");
+        let c = compose(
+            &EventFacts::ClientLate {
+                project: lumen(),
+                days: 1,
+                evidence: "Due Mon 1 Dec.".into(),
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(c.title, "LUM: client feedback arrived 1 day late");
+        assert_eq!(c.body, "Due Mon 1 Dec.");
+        let c = compose_client(&EventFacts::FinalsWithdrawn {
+            project: lumen(),
+            label: "Final 1".into(),
+            reason: "A frame was missing.".into(),
+        });
+        assert_eq!(c.body, "The studio took back Final 1: A frame was missing.");
+        assert!(!c.body.contains(".."));
+        let c = compose_client(&EventFacts::FinalsReleased {
+            project: lumen(),
+            label: "Final 1.".into(),
+        });
+        assert_eq!(c.body, "Final 1.");
+    }
+
+    #[test]
+    fn review_ready_without_a_date_never_says_by_soon() {
+        let c = compose_client(&EventFacts::ReviewReady {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            version: 3,
+            due_on: None,
+        });
+        let wa = c.whatsapp.unwrap();
+        assert_eq!(wa.params[3], "as soon as you can");
+        let with = compose_client(&EventFacts::ReviewReady {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            version: 3,
+            due_on: Some(d(12, 2)),
+        });
+        assert_eq!(with.whatsapp.unwrap().params[3], "by Wed 2 Dec");
+    }
+
+    #[test]
+    fn date_change_request_says_what_is_planned_now() {
+        let c = compose_client(&EventFacts::DateChangeRequested {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            from: d(12, 12),
+            to: d(12, 15),
+            reason: "Late pack shots.".into(),
+        });
+        assert_eq!(
+            c.body,
+            "Currently planned for Sat 12 Dec. Reason: \"Late pack shots\". Approve or decline it in the portal."
+        );
+    }
+
+    #[test]
+    fn recorded_subject_names_the_kind_and_the_colleague_notice_is_short() {
+        let c = compose_client(&EventFacts::RecordedForYou {
+            project: lumen(),
+            entry: HistoryEntryId::new(),
+            kind: "plan_confirmed".into(),
+            decision: "confirmation of the plan for Lumen film".into(),
+            via: Via::Call,
+            agreed_on: d(11, 30),
+            note: "Asha confirmed".into(),
+        });
+        assert_eq!(
+            c.title,
+            "Lumen film: plan confirmation recorded on your behalf"
+        );
+        let c = compose(
+            &EventFacts::RecordedByColleague {
+                project: lumen(),
+                entry: HistoryEntryId::new(),
+                recorder: "Lena".into(),
+                decision: "confirmation of the plan for Lumen film".into(),
+                via: Via::Call,
+                agreed_on: d(11, 30),
+                note: "Asha confirmed".into(),
+            },
+            Side::Studio,
+            "Ada",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "LUM: Lena recorded confirmation of the plan for Lumen film"
+        );
+        assert_eq!(
+            c.body,
+            "Agreed on a call, Mon 30 Nov. Note: \"Asha confirmed\""
+        );
+    }
+
+    #[test]
+    fn reminders_carry_a_sentence_and_date_change_answers_split() {
+        let c = compose_client(&EventFacts::Reminder {
+            project: lumen(),
+            what: ReminderWhat::Feedback {
+                milestone: "Lighting".into(),
+                version: 3,
+            },
+            step: Step::DueDay,
+            due_on: d(12, 2),
+        });
+        assert_eq!(c.body, "Please send your feedback in the portal.");
+        for (approved, template) in [
+            (true, "xp_date_change_approved"),
+            (false, "xp_date_change_declined"),
+        ] {
+            let c = compose(
+                &EventFacts::DateChangeAnswered {
+                    project: lumen(),
+                    milestone: "Lighting".into(),
+                    to: d(12, 15),
+                    approved,
+                },
+                Side::Studio,
+                "Lena",
+                1,
+            );
+            let wa = c.whatsapp.unwrap();
+            assert_eq!(wa.template, template);
+            assert_eq!(wa.params.len(), templates::get(template).unwrap().params);
+        }
+    }
+
+    #[test]
+    fn digest_is_real_html_with_linked_projects() {
+        let text = "Waiting on the client\n- KES: feedback on Lighting V3 (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001)\n- and 2 more\n\nAt risk\n- KES: <b>late</b> (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001)";
+        let h = email_html("Studio summary", text, "Open in the portal", "", "");
+        assert!(h.contains("<h2"), "{h}");
+        assert_eq!(h.matches("<ul").count(), 2, "{h}");
+        assert!(
+            h.contains("<a href=\"https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001\"")
+        );
+        assert!(h.contains("KES: feedback on Lighting V3</a>"));
+        assert!(h.contains("&lt;b&gt;late&lt;/b&gt;") && !h.contains("<b>"));
+        assert!(h.contains(">and 2 more</li>"));
+        // A note that merely looks like a list stays a paragraph.
+        let note = email_html("t", "Hello\n- a (https://evil.x/projects/1)", "", "", "");
+        assert!(!note.contains("<li>") && !note.contains("evil.x/projects/1\""));
+    }
+
+    #[test]
+    fn footer_uses_link_words_and_links_only_the_notifiers_urls() {
+        let h = email_html(
+            "t",
+            "b",
+            "Open",
+            "https://p.x/n/1",
+            "You get this because you're on https://evil.x. Change what you get: https://p.x/settings/notifications \u{b7} Stop these emails: https://p.x/api/notify/unsubscribe?a=1&b=2",
+        );
+        assert!(h.contains("<a href=\"https://p.x/settings/notifications\" style=\"color:#6b6560\">Change what you get</a>"));
+        assert!(h.contains(">Stop these emails</a>"));
+        assert!(h.contains("href=\"https://p.x/api/notify/unsubscribe?a=1&amp;b=2\""));
+        assert!(!h.contains("href=\"https://evil.x"));
+        assert!(!h.contains("settings/notifications</a>"));
     }
 
     #[test]
@@ -1138,7 +1500,7 @@ mod tests {
         let wa = c.whatsapp.unwrap();
         assert_eq!(
             wa.params,
-            vec!["Asha", "Lumen film", "Lighting V3", "Tue 1 Dec"]
+            vec!["Asha", "Lumen film", "Lighting V3", "by Tue 1 Dec"]
         );
         let c = compose(
             &EventFacts::FeedbackArrived {
@@ -1168,7 +1530,7 @@ mod tests {
         );
         assert_eq!(
             c.whatsapp.unwrap().params,
-            vec!["Backups failing", "line one"]
+            vec!["Lena", "Backups failing", "line one"]
         );
         assert!(
             compose(&EventFacts::Test, Side::Client, "Asha", 1)

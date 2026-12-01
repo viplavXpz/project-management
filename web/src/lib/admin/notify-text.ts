@@ -42,6 +42,25 @@ export function templatesSentence(w: WhatsApp): string {
 	return `${w.templates_approved} of ${w.templates_total} WhatsApp message templates are listed as approved. The others cannot be sent yet.`;
 }
 
+/** Held and queued counts of the send queue (the API sends them when it can). */
+export interface Queue {
+	held: number;
+	queued: number;
+}
+
+/** "1 message is queued to send and 2 are held (quiet hours or paused email)." */
+export function queueSentence(q: Queue | undefined | null): string {
+	if (!q) return '';
+	if (q.held === 0 && q.queued === 0) return 'Nothing is waiting to be sent.';
+	const held = q.held === 1 ? '1 message is held' : `${q.held} messages are held`;
+	const heldWhy = ' (quiet hours or paused email).';
+	if (q.queued === 0) return `${held}${heldWhy}`;
+	if (q.held === 0) return q.queued === 1 ? '1 message is queued to send.' : `${q.queued} messages are queued to send.`;
+	const queued = q.queued === 1 ? '1 message is queued to send' : `${q.queued} messages are queued to send`;
+	const heldShort = q.held === 1 ? '1 is held' : `${q.held} are held`;
+	return `${queued} and ${heldShort}${heldWhy}`;
+}
+
 const EVENTS: Record<string, string> = {
 	review_ready: 'A version is ready for review',
 	feedback_arrived: 'Feedback arrived',

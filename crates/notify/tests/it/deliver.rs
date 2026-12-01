@@ -91,7 +91,7 @@ async fn sends_with_fake_and_records_provider_id(pool: PgPool) {
     assert_eq!(wa[0].language, "en");
     assert_eq!(
         wa[0].body,
-        vec!["Riya", "Kestrel film", "Lighting V3", "Fri 4 Dec"]
+        vec!["Riya", "Kestrel film", "Lighting V3", "by Fri 4 Dec"]
     );
     assert_eq!(
         wa[0].url_suffix.as_deref(),

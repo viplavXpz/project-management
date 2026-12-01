@@ -325,7 +325,7 @@ pub fn spec(k: EventKey) -> EventSpec {
             studio,
             C::ClientAnswers,
             true,
-            Some("xp_date_change_answered"),
+            Some("xp_date_change_approved"),
         ),
         E::AssignedToYou => EventSpec {
             batch_minutes: 10,

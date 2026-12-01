@@ -5,7 +5,7 @@
 	fallback when the stream is down).
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
@@ -22,6 +22,7 @@
 	let failed = $state(false);
 	let open = $state(false);
 	let now = $state(new Date());
+	let heading = $state<HTMLElement>();
 
 	async function refreshCount() {
 		try {
@@ -76,6 +77,9 @@
 			if (!res.ok) throw new Error('read');
 			unread = 0;
 			items = items.map((n) => ({ ...n, read: true }));
+			// The button that was pressed is gone now: keep the keyboard in the panel.
+			await tick();
+			heading?.focus();
 		} catch {
 			toast('We could not mark them as read. Try again.', 'error');
 		}
@@ -97,7 +101,7 @@
 
 	<div class="panel">
 		<div class="head">
-			<h2>Notifications</h2>
+			<h2 tabindex="-1" bind:this={heading}>Notifications</h2>
 			{#if !readOnly && unread > 0}
 				<button type="button" class="link-button" onclick={markAll}>Mark all as read</button>
 			{/if}

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { channelWorks, emailStatus, switchState, whatsappStatus } from './prefs';
+import {
+	OUTSIDE_OFF,
+	channelWorks,
+	emailStatus,
+	firstSignInNoticeDue,
+	outsideSentence,
+	switchState,
+	testDone,
+	testIntro,
+	visibleCategories,
+	whatsappStatus
+} from './prefs';
 import type { CategoryRow, NotifySettings } from './types';
 
 function settings(over: Partial<NotifySettings> = {}): NotifySettings {
@@ -64,5 +75,42 @@ describe('statuses', () => {
 	it('words the WhatsApp status', () => {
 		expect(whatsappStatus(settings())).toBe('WhatsApp messages go to +919800000001.');
 		expect(whatsappStatus(settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false } }))).toMatch(/no phone/);
+	});
+});
+
+describe('sending switched off (P-3)', () => {
+	const off = settings({ email_live: false, whatsapp_live: false });
+	it('says plainly that messages outside the portal are not switched on', () => {
+		expect(OUTSIDE_OFF).toBe('Messages outside the portal are not switched on yet.');
+		expect(outsideSentence(off)).toContain('Messages outside the portal are not switched on yet');
+		expect(outsideSentence(settings())).toBeNull();
+		expect(outsideSentence(settings({ whatsapp_live: false }))).toMatch(/WhatsApp is not switched on yet/);
+	});
+	it('shows the first sign-in notice only when WhatsApp is live', () => {
+		const fresh = { available: true, on: true, informed: false, unreachable: false, phone: '+9198' };
+		expect(firstSignInNoticeDue(settings({ whatsapp: fresh }))).toBe(true);
+		expect(firstSignInNoticeDue(settings({ whatsapp: fresh, whatsapp_live: false }))).toBe(false);
+		expect(firstSignInNoticeDue(settings({ whatsapp: { ...fresh, informed: true } }))).toBe(false);
+		expect(firstSignInNoticeDue(settings({ whatsapp: { ...fresh, available: false } }))).toBe(false);
+	});
+	it('does not promise delivery from the test button', () => {
+		expect(testIntro(off)).toMatch(/not switched on/i);
+		expect(testIntro(off)).not.toMatch(/we send one short message/i);
+		expect(testDone(off)).not.toMatch(/arrive/i);
+		expect(testDone(off)).toMatch(/notifications/i);
+		expect(testDone(settings())).toMatch(/arrive/i);
+	});
+});
+
+describe('settings details (P-8, P-12)', () => {
+	it('tells a person who replied STOP', () => {
+		const s = settings({
+			whatsapp: { available: true, on: false, informed: true, unreachable: false, phone: '+9198', opted_out_by_reply: true }
+		});
+		expect(whatsappStatus(s)).toMatch(/You replied STOP on WhatsApp/);
+	});
+	it('drops the client Progress row', () => {
+		const rows = [{ ...reviews }, { ...reviews, key: 'progress' }] as CategoryRow[];
+		expect(visibleCategories(rows).map((r) => r.key)).toEqual(['reviews']);
 	});
 });

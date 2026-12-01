@@ -9,6 +9,7 @@
 	// Plan 7 (S5): the bell, the first-sign-in WhatsApp notice and the time zone.
 	import NoticeBell from '$lib/notify/NoticeBell.svelte';
 	import WhatsAppNotice from '$lib/notify/WhatsAppNotice.svelte';
+	import { firstSignInNoticeDue } from '$lib/notify/prefs';
 	import { detectTimeZone, shouldSendTimeZone } from '$lib/notify/timezone';
 	import type { NotifySettings } from '$lib/notify/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
@@ -40,7 +41,7 @@
 				if (detected && shouldSendTimeZone(detected, s.time_zone)) {
 					await sendJson(fetch, 'PUT', '/api/me/time-zone', { tz: detected, source: 'browser' });
 				}
-				if (s.whatsapp.available && !s.whatsapp.informed) whatsappPhone = s.whatsapp.phone ?? '';
+				if (firstSignInNoticeDue(s)) whatsappPhone = s.whatsapp.phone ?? '';
 			} catch {
 				// Offline or restarting: the next visit tries again.
 			}
