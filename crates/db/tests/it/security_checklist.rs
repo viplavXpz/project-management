@@ -41,6 +41,11 @@ const DECISION_TABLES: &[&str] = &[
 /// a decision and is append-only instead.
 const NOT_DECISIONS: &[&str] = &["project_history"];
 
+/// Plan 7: tables that carry a decision's `on_behalf_id` only to route a message about it (the
+/// notification outbox copies it from the history and audit triggers). They are not decisions
+/// and the runtime role cannot write them at all, which the test checks instead.
+const ROUTING_COPIES: &[&str] = &["notify_outbox"];
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn every_decision_table_has_the_backstop(pool: PgPool) {
     let with_column: Vec<String> = sqlx::query_scalar(
@@ -75,6 +80,17 @@ async fn every_decision_table_has_the_backstop(pool: PgPool) {
     }
     for t in &with_column {
         if NOT_DECISIONS.contains(&t.as_str()) {
+            continue;
+        }
+        if ROUTING_COPIES.contains(&t.as_str()) {
+            let app_writes: bool = sqlx::query_scalar(
+                "select has_table_privilege('xp_app', 'app.' || $1, 'INSERT') or has_table_privilege('xp_app', 'app.' || $1, 'UPDATE')",
+            )
+            .bind(t)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(!app_writes, "xp_app must not write app.{t}");
             continue;
         }
         assert!(

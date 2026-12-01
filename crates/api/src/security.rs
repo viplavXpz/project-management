@@ -8,7 +8,8 @@
 //!     the body-less POSTs (preview start and exit, resend, sign-out) that a JSON content type
 //!     cannot protect. A request with neither header is not from a browser (the web server's own
 //!     server-side calls, scripts) and cannot carry a victim's cookies, so it passes.
-//!     `/api/test/*` (debug builds only) is exempt.
+//!     `/api/test/*` (debug builds only) is exempt, and so are Plan 7's provider posts
+//!     ([`provider_post`]: webhooks by signature, one-click unsubscribe by token).
 //!   - **exports by GET** (gate S-5): the CSV history export and the personal-data export are
 //!     GETs that write the audit log (and spend an allowance), so they are refused the same way
 //!     when `Sec-Fetch-Site` is `cross-site` or `same-site` ([`is_writing_get`]). A link or
@@ -43,7 +44,16 @@ fn is_safe_method(m: &Method) -> bool {
 }
 
 fn exempt(path: &str) -> bool {
-    path.starts_with("/api/test/") || path == "/api/auth/google/callback"
+    path.starts_with("/api/test/") || path == "/api/auth/google/callback" || provider_post(path)
+}
+
+/// Plan 7's endpoints that providers and mail programs post to: the SES (SNS) and WhatsApp
+/// webhooks, checked by signature, and one-click unsubscribe (RFC 8058), checked by its token.
+/// None reads a cookie, so the cross-site guard protects nothing there, and a webmail page or
+/// a provider cannot change its headers or body: they skip the guard and the JSON-string check
+/// (the webhook strips control characters from what it keeps, `notify::webhooks::meta`).
+pub fn provider_post(path: &str) -> bool {
+    path.starts_with("/api/hooks/") || path == "/api/notify/unsubscribe"
 }
 
 /// A GET that writes (an audit entry, an allowance): the CSV history export and the
@@ -175,7 +185,7 @@ pub async fn json_strings(req: Request, next: Next) -> Response {
     if decodes_to_control(req.uri().path()) || req.uri().query().is_some_and(decodes_to_control) {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_characters");
     }
-    if is_safe_method(req.method()) || !is_json(req.headers()) {
+    if is_safe_method(req.method()) || !is_json(req.headers()) || provider_post(req.uri().path()) {
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();

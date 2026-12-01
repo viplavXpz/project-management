@@ -6,7 +6,9 @@ import { canReadCorrectionHelp } from '$lib/help/links';
 import type { PageServerLoad } from './$types';
 
 /** The whole history of one project, for either audience (Plan 6 D14): the newest page here, older pages on request. */
-export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
+export const load: PageServerLoad = async ({ fetch, request, params, locals, depends }) => {
+	// Live hints refresh it by this key (`keysFor` in $lib/live/topics.ts; ruling 3).
+	depends(`app:history:${params.id}`);
 	const cookie = request.headers.get('cookie');
 	const base = `/api/projects/${encodeURIComponent(params.id)}`;
 	const signIn = `/sign-in?return_to=${encodeURIComponent(`/projects/${params.id}/history`)}`;

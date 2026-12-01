@@ -132,6 +132,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/notify/email/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resume_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/people/{id}/clear-sign-in-lock": {
         parameters: {
             query?: never;
@@ -575,6 +607,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hooks/ses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ses"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hooks/whatsapp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["whatsapp_verify"];
+        put?: never;
+        post: operations["whatsapp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The live stream of hints for the signed-in person. */
+        get: operations["live_stream"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me": {
         parameters: {
             query?: never;
@@ -616,6 +697,159 @@ export interface paths {
         };
         get: operations["home"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notices. */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notices/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark notices read. */
+        post: operations["mark_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notices/unread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many of the caller's notices are unread. */
+        get: operations["unread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notification settings. */
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notify/informed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The first-sign-in WhatsApp notice was shown and answered. */
+        post: operations["informed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notify/prefs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn one category and channel on or off. */
+        put: operations["set_pref"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notify/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a test message to the caller's own channels. */
+        post: operations["test_message"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/notify/whatsapp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Turn WhatsApp on or off for everything. */
+        put: operations["set_whatsapp"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/time-zone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Store the person's time zone. */
+        put: operations["set_time_zone"];
         post?: never;
         delete?: never;
         options?: never;
@@ -681,6 +915,39 @@ export interface paths {
         get?: never;
         put: operations["set_task_status"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/link/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where a notice leads, when the caller may open it. */
+        get: operations["link"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["unsubscribe_link"];
+        put?: never;
+        post: operations["unsubscribe_one_click"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2163,6 +2430,16 @@ export interface components {
             /** @description Why ticks cannot change: `version_frozen` | `project_archived`. */
             reason?: string | null;
         };
+        AdminNotifyView: {
+            email: components["schemas"]["EmailStatusView"];
+            failed_7d: components["schemas"]["FailureCountView"][];
+            /** @description Only with `users.manage`. */
+            people?: components["schemas"]["UnreachablePersonView"][] | null;
+            queue: components["schemas"]["QueueView"];
+            /** @description The 20 latest admin alerts, newest first. */
+            recent_alerts: components["schemas"]["RecentAlertView"][];
+            whatsapp: components["schemas"]["WhatsAppStatusView"];
+        };
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
         AdminUserView: {
             /**
@@ -2440,6 +2717,22 @@ export interface components {
             client: components["schemas"]["CapGroup"][];
             studio: components["schemas"]["CapGroup"][];
         };
+        /**
+         * @description A category people can mute per channel (D5).
+         * @enum {string}
+         */
+        Category: "reviews" | "plans_dates" | "rounds" | "delivery" | "recorded_for_you" | "studio_notes" | "reminders" | "feedback" | "client_answers" | "my_work" | "team_recorded" | "client_delays" | "clashes" | "digest" | "admin_alerts";
+        CategoryRow: {
+            /** @description Admin alerts: always sent, no switches. */
+            always_on: boolean;
+            /** @description The switches shown. Empty for admin alerts (they are always sent). */
+            channels: components["schemas"]["Channels"];
+            /** @description At least one channel must stay on (the last switch cannot be turned off). */
+            keeps_one: boolean;
+            key: components["schemas"]["Category"];
+            /** @description `client` or `studio`. */
+            side: string;
+        };
         /** @description Documentation-only: the body of `202` for `POST /api/auth/code/request`. */
         ChallengeResponse: {
             /** Format: uuid */
@@ -2545,6 +2838,12 @@ export interface components {
         Channel: "call" | "meeting" | "email" | "whatsapp" | "other";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
+        Channels: {
+            /** @description Whether email is on for the category; absent when the category has no email. */
+            email?: boolean | null;
+            /** @description Whether WhatsApp is on for the category; absent when the category has none. */
+            whatsapp?: boolean | null;
+        };
         /** @description The client home. */
         ClientHome: {
             first_name: string;
@@ -3111,6 +3410,44 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
+        EmailPausedView: {
+            reason?: string | null;
+            since: string;
+        };
+        EmailState: {
+            address?: string | null;
+            suppressed?: null | components["schemas"]["Suppressed"];
+        };
+        EmailStatusView: {
+            /**
+             * Format: double
+             * @description The rates at which email is paused (half of SES's own limits).
+             */
+            bounce_limit: number;
+            /**
+             * Format: double
+             * @description A ratio (0.006 = 0.6%).
+             */
+            bounce_rate: number;
+            /** Format: int64 */
+            bounces_30d: number;
+            /** Format: double */
+            complaint_limit: number;
+            /** Format: double */
+            complaint_rate: number;
+            /** Format: int64 */
+            complaints_30d: number;
+            /** @description Switched on by `NOTIFY_EMAIL`. */
+            live: boolean;
+            /**
+             * Format: int64
+             * @description Fewer sends than this and the guard does not act.
+             */
+            min_sends: number;
+            paused?: null | components["schemas"]["EmailPausedView"];
+            /** Format: int64 */
+            sends_30d: number;
+        };
         EraseBody: {
             /** @description The person's name, typed by the Admin. */
             confirm_name: string;
@@ -3119,6 +3456,11 @@ export interface components {
             /** @description Agreement notes (on-behalf record ids) to replace; each on one of their projects. */
             redact_notes?: string[];
         };
+        /**
+         * @description Every event of the catalogue.
+         * @enum {string}
+         */
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description A queued export. */
         ExportQueued: {
             /** Format: uuid */
@@ -3147,6 +3489,12 @@ export interface components {
             decision: components["schemas"]["Decision"];
             /** @description Required to decline (the client reads it); 1–500 characters. */
             note?: string | null;
+        };
+        FailureCountView: {
+            channel: string;
+            /** Format: int64 */
+            count: number;
+            event: string;
         };
         /** @description The board: what the studio works from. */
         FeedbackBoard: {
@@ -3384,6 +3732,10 @@ export interface components {
             /** @description Empty when the project is not `detailed`. */
             steps: components["schemas"]["ProgressStep"][];
         };
+        InformedBody: {
+            /** @description The person's answer on the notice: leave WhatsApp on, or turn it off. */
+            whatsapp_on: boolean;
+        };
         /** @description `{id, expires_at}`: the same for every audience. */
         InvitationResponse: {
             expires_at: string;
@@ -3470,6 +3822,10 @@ export interface components {
          * @enum {string}
          */
         Lighting: "studio" | "softbox" | "daylight";
+        LinkTarget: {
+            /** @description An app path, always starting with `/`. */
+            href: string;
+        };
         MeResponse: {
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
@@ -3918,6 +4274,41 @@ export interface components {
             body: string;
             posted_at: string;
         };
+        /** Format: uuid */
+        NoticeId: string;
+        NoticeItem: {
+            /** @description Notices with the same key are shown as one group on `/notifications`. */
+            batch_key?: string | null;
+            body: string;
+            category?: null | components["schemas"]["Category"];
+            created_at: string;
+            event: components["schemas"]["EventKey"];
+            id: components["schemas"]["NoticeId"];
+            project_id?: null | components["schemas"]["ProjectId"];
+            read: boolean;
+            title: string;
+        };
+        NoticePage: {
+            items: components["schemas"]["NoticeItem"][];
+            next?: null | components["schemas"]["NoticeId"];
+        };
+        NotifySettings: {
+            categories: components["schemas"]["CategoryRow"][];
+            email: components["schemas"]["EmailState"];
+            /**
+             * @description Notification email really goes out (`NOTIFY_EMAIL=on`, P-3). Off: messages are only
+             *     recorded, and the page must not promise them.
+             */
+            email_live: boolean;
+            /** @description Always "21:00-09:00", in the person's own time zone. */
+            quiet_hours: string;
+            /** @description At least one channel can reach the person now. */
+            reachable: boolean;
+            time_zone: components["schemas"]["TimeZoneState"];
+            whatsapp: components["schemas"]["WhatsAppState"];
+            /** @description WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3). */
+            whatsapp_live: boolean;
+        };
         /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
          *     and the note; never who recorded it.
@@ -3937,6 +4328,9 @@ export interface components {
             /** @description Named with `people.view_artist_names`, otherwise "Studio" (and no id). */
             recorded_by: components["schemas"]["ActorRef"];
             via: components["schemas"]["Channel"];
+        };
+        OnBody: {
+            on: boolean;
         };
         OneItem: {
             /**
@@ -4070,6 +4464,11 @@ export interface components {
          * @enum {string}
          */
         PlanUpdate: "not_sent" | "waiting_for_client";
+        PrefBody: {
+            category: string;
+            channel: string;
+            on: boolean;
+        };
         PreviewInfo: {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
@@ -4260,6 +4659,24 @@ export interface components {
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        /** @description Messages waiting to go (P-9): held (quiet hours, or email paused) and queued. */
+        QueueView: {
+            /** Format: int64 */
+            held: number;
+            /** Format: int64 */
+            queued: number;
+        };
+        ReadBody: {
+            /** @description Notices to mark read; leave out for all. */
+            ids?: components["schemas"]["NoticeId"][] | null;
+        };
+        /** @description An admin alert raised lately (P-9). */
+        RecentAlertView: {
+            at: string;
+            detail?: string | null;
+            kind: string;
+            title: string;
         };
         /** @description One of the newest decisions across projects. */
         RecentEntry: {
@@ -4946,6 +5363,11 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        Suppressed: {
+            at: string;
+            /** @description `bounce` or `complaint`. */
+            reason: string;
+        };
         /** Format: uuid */
         TaskId: string;
         TaskStatusBody: {
@@ -4974,6 +5396,17 @@ export interface components {
             items: components["schemas"]["TemplateItemView"][];
             name: string;
         };
+        TimeZoneBody: {
+            /** @description `browser` (detected) or `manual` (chosen on the settings page). */
+            source: string;
+            tz: string;
+        };
+        TimeZoneState: {
+            /** @description `browser`, `manual` or `default`. */
+            source: string;
+            /** @description The IANA name in use (IST, `Asia/Kolkata`, when none is stored). */
+            tz: string;
+        };
         /** @enum {string} */
         Turn: "studio" | "client";
         /**
@@ -4990,6 +5423,24 @@ export interface components {
             /** @description `uploaded | processing | ready`. */
             status: string;
             uploaded_at: string;
+        };
+        UnreachablePersonView: {
+            email_suppressed?: null | components["schemas"]["UnreachableReasonView"];
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+            whatsapp_opted_out: boolean;
+            whatsapp_unreachable: boolean;
+        };
+        UnreachableReasonView: {
+            address?: string | null;
+            at: string;
+            /** @description `bounce` or `complaint`. */
+            reason: string;
+        };
+        UnreadCount: {
+            /** Format: int64 */
+            count: number;
         };
         UpdateMilestone: {
             /**
@@ -5180,6 +5631,38 @@ export interface components {
             lines: string[];
             /** @description The person being previewed, in a preview-as session. */
             previewing_as?: string | null;
+        };
+        WhatsAppState: {
+            /** @description The person has a phone number on file. */
+            available: boolean;
+            /** @description The first-sign-in notice has been shown. */
+            informed: boolean;
+            /** @description WhatsApp messages may be sent (a phone, and not opted out). */
+            on: boolean;
+            /** @description WhatsApp is off because the person replied STOP on WhatsApp (P-8). */
+            opted_out_by_reply: boolean;
+            /** @description The phone, for display (E.164). */
+            phone?: string | null;
+            /** @description Meta said the number is not on WhatsApp; WhatsApp is skipped for now. */
+            unreachable: boolean;
+        };
+        WhatsAppStatusView: {
+            /**
+             * Format: int32
+             * @description `WHATSAPP_DAILY_UNIQUE_LIMIT`; new people get email from 90% of it.
+             */
+            limit: number;
+            /** @description Switched on by `NOTIFY_WHATSAPP`. */
+            live: boolean;
+            /** Format: int32 */
+            templates_approved: number;
+            /** Format: int32 */
+            templates_total: number;
+            /**
+             * Format: int64
+             * @description People messaged in the last 24 hours.
+             */
+            unique_24h: number;
         };
         WithdrawBody: {
             /** @description Why the files are taken back (1–300 characters after trimming). The client reads it. */
@@ -5664,6 +6147,54 @@ export interface operations {
             };
             /** @description job_not_replayable */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminNotifyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resume_email: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6688,6 +7219,143 @@ export interface operations {
             };
         };
     };
+    ses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description An SNS message (signed) */
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    whatsapp_verify: {
+        parameters: {
+            query?: {
+                /** @description subscribe */
+                "hub.mode"?: string;
+                /** @description WHATSAPP_WEBHOOK_VERIFY_TOKEN */
+                "hub.verify_token"?: string;
+                /** @description Echoed back */
+                "hub.challenge"?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    whatsapp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A Meta webhook body (signed) */
+        requestBody: {
+            content: {
+                "application/json": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    live_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Resume after this cursor (`h.<n>`, from the last `sync`); `Last-Event-ID` also works. */
+                after: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A text/event-stream of hints (hello, change, sync, reset, access, signed_out; a ping event every 25 s) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description No valid session (signed_out) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many open streams in this process (live_busy) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     me: {
         parameters: {
             query?: never;
@@ -6765,6 +7433,269 @@ export interface operations {
             };
             /** @description studio callers */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Page after this notice (the previous answer's `next`). */
+                before: string | null;
+                /** @description 1 to 100; default 30. */
+                limit: number | null;
+                /** @description One category key. */
+                category: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoticePage"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    mark_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCount"];
+                };
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifySettings"];
+                };
+            };
+        };
+    };
+    informed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InformedBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_pref: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrefBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description unknown_category | channel_not_offered | last_channel */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    test_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description too_many_tests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_whatsapp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no_phone */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_time_zone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeZoneBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_time_zone */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6890,6 +7821,100 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Notice id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkTarget"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unsubscribe_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person. */
+                u: string | null;
+                /** @description The category (`reviews`, …). */
+                c: string | null;
+                /** @description The channel (`email`). */
+                ch: string | null;
+                /** @description The signature S1 put in the link. */
+                t: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the confirmation page */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unsubscribe_one_click: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person. */
+                u: string | null;
+                /** @description The category (`reviews`, …). */
+                c: string | null;
+                /** @description The channel (`email`). */
+                ch: string | null;
+                /** @description The signature S1 put in the link. */
+                t: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

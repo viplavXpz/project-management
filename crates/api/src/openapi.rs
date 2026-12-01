@@ -62,6 +62,12 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("fixes", routes::fixes::Doc::openapi()),
         ("schedule", routes::schedule::Doc::openapi()),
         ("my_work", routes::my_work::Doc::openapi()),
+        // Plan 7
+        ("live", routes::live::Doc::openapi()),
+        ("notices", routes::notices::Doc::openapi()),
+        ("notify_prefs", routes::notify_prefs::Doc::openapi()),
+        ("hooks", routes::hooks::Doc::openapi()),
+        ("admin_notify", routes::admin_notify::Doc::openapi()),
         // Plan 8:
         ("privacy", routes::privacy::Doc::openapi()),
         (

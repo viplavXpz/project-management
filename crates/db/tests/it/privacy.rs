@@ -794,3 +794,100 @@ async fn privacy_requests_hold_no_personal_data(pool: PgPool) {
     assert_eq!(lead_sees, 0);
     let _ = (w.p2, w.plain);
 }
+
+/// Plan 7 x 8 (C7-3): the export has a `notifications` section (preferences, the WhatsApp
+/// profile and consent history, the last 90 days of deliveries without their text, the in-app
+/// notices without their text), and erasure forgets preferences, deliveries, notices, the
+/// profile and the person's inbound WhatsApp replies, keeping only a hash of an opted-out
+/// number so it is never messaged again (a new person with that number counts as opted out).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn notifications_are_exported_and_forgotten(pool: PgPool) {
+    let w = world(pool).await;
+    let sid = w.s.id.as_uuid();
+    let ravi = w.ravi.as_uuid();
+    for sql in [
+        "insert into app.notify_prefs (user_id, studio_id, category, channel, enabled) \
+         values ($2, $1, 'reviews', 'email', false)",
+        "insert into app.notify_profiles (user_id, studio_id, whatsapp_opted_out_at, \
+            whatsapp_opt_out_source) values ($2, $1, now(), 'whatsapp_reply')",
+        "insert into app.whatsapp_consent (studio_id, user_id, event, source, at) \
+         values ($1, $2, 'opted_out', 'whatsapp_reply', now())",
+        "insert into app.notifications (studio_id, user_id, event, category, title, body, created_at) \
+         values ($1, $2, 'review_ready', 'reviews', 'Lobby: Lighting V3 is ready', 'secret body', now())",
+        "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, status, \
+            send_after, payload) values ($1, 'review_ready', $2, 'email', 'k:' || $2::text, 'queued', \
+            now(), '{\"email_text\": \"secret body\"}'::jsonb)",
+        "insert into app.notify_outbox (studio_id, source, action, data, at, dedupe_key) \
+         values ($1, 'inbound', 'whatsapp_reply', \
+                 '{\"from\": \"+919812345678\", \"text\": \"call me\"}'::jsonb, now(), 'in:1')",
+    ] {
+        sqlx::query(sql)
+            .bind(sid)
+            .bind(ravi)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    }
+
+    let out = with_user(&w.db.app, w.admin, async |c| export_person(c, w.ravi).await)
+        .await
+        .unwrap()
+        .unwrap();
+    let n = &out["notifications"];
+    assert_eq!(n["preferences"][0]["category"], "reviews");
+    assert_eq!(n["preferences"][0]["enabled"], false);
+    assert_eq!(n["whatsapp"]["opted_out_source"], "whatsapp_reply");
+    assert_eq!(n["consent"][0]["event"], "opted_out");
+    assert_eq!(n["deliveries"][0]["channel"], "email");
+    assert_eq!(n["notices"][0]["event"], "review_ready");
+    assert!(!out.to_string().contains("secret body"), "{n}");
+
+    assert_eq!(
+        erase_as(&w, w.admin, input(&w, &[])).await.unwrap(),
+        EraseOutcome::Erased { redacted: 0 }
+    );
+    for (table, cond) in [
+        ("app.notify_prefs", "user_id = $1"),
+        ("app.notify_profiles", "user_id = $1"),
+        ("app.notifications", "user_id = $1"),
+        ("app.notify_sends", "user_id = $1"),
+        (
+            "app.notify_outbox",
+            "source = 'inbound' and data ->> 'from' = '+919812345678' and $1 is not null",
+        ),
+    ] {
+        let n: i64 = sqlx::query_scalar(&format!("select count(*) from {table} where {cond}"))
+            .bind(ravi)
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "{table} still holds the person");
+    }
+    // The number stays opted out for whoever has it next.
+    let next =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: "New Person",
+            email: Some("new@lumen.in"),
+            phone: Some("+919812345678"),
+            google_sub: None,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    let mut conn = w.db.notifier_pool().await.unwrap().acquire().await.unwrap();
+    let c = db::notify_side::contacts(&mut conn, &[next], t0())
+        .await
+        .unwrap();
+    assert!(
+        c[0].whatsapp_opted_out,
+        "the tombstone keeps the number opted out"
+    );
+    let stored: Vec<String> =
+        sqlx::query_scalar("select phone_sha256 from app.notify_whatsapp_tombstones")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert!(!stored[0].contains("9812345678"));
+}

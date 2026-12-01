@@ -40,6 +40,10 @@ if (-not $running) {
     docker exec -i $name psql -q -v ON_ERROR_STOP=1 -U postgres | Out-Null
   if ($LASTEXITCODE -ne 0) { Write-Error "loading roles failed"; exit 1 }
 }
+# Roles added after a container was created (idempotent; Plan 7's xp_notifier).
+Get-Content (Join-Path $root "deploy/roles/add-notifier-role.sql") -Raw |
+  docker exec -i $name psql -q -v ON_ERROR_STOP=1 -v dev=1 -U postgres | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Error "adding role xp_notifier failed"; exit 1 }
 
 # Migrate template1: Postgres copies it for every CREATE DATABASE, so each #[sqlx::test] database
 # starts with the schema and the `_sqlx_migrations` record already in place, and sqlx applies only

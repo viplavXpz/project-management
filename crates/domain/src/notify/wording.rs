@@ -1,0 +1,1620 @@
+//! The wording of every event (D2, D31). Client-facing text uses only client-safe values (the
+//! facts below that the client already sees); studio-facing text may name studio people.
+//!
+//! F defines the types and a plain first wording per event (titles from the catalogue); S1
+//! completes `ReviewReady`, `FeedbackArrived` and `Test`, S2 the rest (email HTML layout,
+//! counted forms), S4 reminders and the digest. WhatsApp parameters are always cleaned with
+//! [`wa_param`].
+
+use chrono::NaiveDate;
+use uuid::Uuid;
+
+use crate::ids::{HistoryEntryId, ProjectId};
+use crate::notify::catalogue::{EventKey, spec};
+use crate::notify::params::wa_param;
+use crate::notify::remind::Step;
+use crate::on_behalf::{Channel as Via, via_phrase};
+use crate::principal::Side;
+
+/// What a recipient reads, per channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composed {
+    /// In-app title (also the email subject unless `email_subject` differs).
+    pub title: String,
+    pub body: String,
+    pub email_subject: String,
+    pub email_text: String,
+    pub email_html: String,
+    /// `None` when the event has no WhatsApp template.
+    pub whatsapp: Option<WaMessage>,
+}
+
+/// A WhatsApp template send; the engine adds the button suffix (the notice id).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaMessage {
+    pub template: &'static str,
+    pub params: Vec<String>,
+}
+
+/// A project as messages name it: clients read the name, the studio the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectLabel {
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReminderWhat {
+    /// "your feedback on {milestone} V{n}"
+    Feedback { milestone: String, version: i32 },
+    /// "confirming the plan"
+    Plan,
+    /// "the date change for {milestone}"
+    DateChange { milestone: String },
+}
+
+/// The values each event's wording names, one variant per [`EventKey`]. Loaded fresh at
+/// fan-out (crate `notify`, `facts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventFacts {
+    ReviewReady {
+        project: ProjectLabel,
+        milestone: String,
+        /// The client's version number ("V3").
+        version: i32,
+        due_on: Option<NaiveDate>,
+    },
+    PlanSent {
+        project: ProjectLabel,
+        /// An update of a plan sent before.
+        updated: bool,
+        /// When the client is asked to confirm by (QA-10: two working days after sending).
+        due_on: Option<NaiveDate>,
+    },
+    DateChangeRequested {
+        project: ProjectLabel,
+        milestone: String,
+        from: NaiveDate,
+        to: NaiveDate,
+        reason: String,
+    },
+    ExtraRoundDecided {
+        project: ProjectLabel,
+        milestone: String,
+        approved: bool,
+        reason: Option<String>,
+    },
+    RoundNotCounted {
+        project: ProjectLabel,
+        round: i32,
+        limit: i32,
+        /// Only when the client's round history already shows it.
+        reason: Option<String>,
+    },
+    ReviewReopened {
+        project: ProjectLabel,
+        milestone: String,
+    },
+    FinalsReleased {
+        project: ProjectLabel,
+        label: String,
+    },
+    FinalsWithdrawn {
+        project: ProjectLabel,
+        label: String,
+        reason: String,
+    },
+    RecordedForYou {
+        project: ProjectLabel,
+        entry: HistoryEntryId,
+        /// The history kind recorded (named in the subject: "plan confirmation recorded ...").
+        kind: String,
+        /// The `{decision}` phrase of the recorded kind.
+        decision: String,
+        via: Via,
+        agreed_on: NaiveDate,
+        note: String,
+    },
+    StudioNote {
+        project: ProjectLabel,
+        note_id: Uuid,
+        note: String,
+    },
+    Reminder {
+        project: ProjectLabel,
+        what: ReminderWhat,
+        step: Step,
+        due_on: NaiveDate,
+    },
+    FeedbackArrived {
+        project: ProjectLabel,
+        milestone: String,
+        version: i32,
+        round: i32,
+        changes: u32,
+        client_name: String,
+        /// The studio person who recorded the round for the client.
+        recorded_by: Option<String>,
+        over_limit: bool,
+    },
+    ClientApproved {
+        project: ProjectLabel,
+        milestone: String,
+        version: i32,
+        /// `(approved, total)` for an approval of some files; `None` for the whole version.
+        items: Option<(u32, u32)>,
+        recorded_by: Option<String>,
+    },
+    ExtraRoundRequested {
+        project: ProjectLabel,
+        milestone: String,
+        round: i32,
+        limit: i32,
+    },
+    PlanConfirmed {
+        project: ProjectLabel,
+        client_name: String,
+        confirmed_on: NaiveDate,
+        recorded_by: Option<String>,
+    },
+    DateChangeAnswered {
+        project: ProjectLabel,
+        milestone: String,
+        to: NaiveDate,
+        approved: bool,
+        /// The client's note with the answer (QA-10).
+        note: Option<String>,
+    },
+    AssignedToYou {
+        project: ProjectLabel,
+        /// "change #4 on Lighting" or "Lighting".
+        item: String,
+        /// The dates of assigned work ("Lighting is yours (2–5 Dec)"); none for a comment.
+        span: Option<(NaiveDate, NaiveDate)>,
+    },
+    DatesChanged {
+        project: ProjectLabel,
+        name: String,
+        start: NaiveDate,
+        end: NaiveDate,
+        client_approval: bool,
+    },
+    ClientLate {
+        project: ProjectLabel,
+        days: i64,
+        evidence: String,
+    },
+    RecordedByColleague {
+        project: ProjectLabel,
+        entry: HistoryEntryId,
+        recorder: String,
+        decision: String,
+        via: Via,
+        agreed_on: NaiveDate,
+        /// The note the client reads (studio people may read it too).
+        note: String,
+    },
+    WhatsAppReply {
+        client_name: String,
+        projects: Vec<String>,
+        text: String,
+    },
+    DoubleBooked {
+        person: String,
+        from: NaiveDate,
+        to: NaiveDate,
+        items: Vec<String>,
+    },
+    Digest {
+        date: NaiveDate,
+        /// The composed sections (S4).
+        text: String,
+    },
+    AdminAlert {
+        title: String,
+        detail: String,
+    },
+    Test,
+}
+
+impl EventFacts {
+    pub fn key(&self) -> EventKey {
+        use EventFacts as F;
+        use EventKey as E;
+        match self {
+            F::ReviewReady { .. } => E::ReviewReady,
+            F::PlanSent { .. } => E::PlanSent,
+            F::DateChangeRequested { .. } => E::DateChangeRequested,
+            F::ExtraRoundDecided { .. } => E::ExtraRoundDecided,
+            F::RoundNotCounted { .. } => E::RoundNotCounted,
+            F::ReviewReopened { .. } => E::ReviewReopened,
+            F::FinalsReleased { .. } => E::FinalsReleased,
+            F::FinalsWithdrawn { .. } => E::FinalsWithdrawn,
+            F::RecordedForYou { .. } => E::RecordedForYou,
+            F::StudioNote { .. } => E::StudioNote,
+            F::Reminder { .. } => E::Reminder,
+            F::FeedbackArrived { .. } => E::FeedbackArrived,
+            F::ClientApproved { .. } => E::ClientApproved,
+            F::ExtraRoundRequested { .. } => E::ExtraRoundRequested,
+            F::PlanConfirmed { .. } => E::PlanConfirmed,
+            F::DateChangeAnswered { .. } => E::DateChangeAnswered,
+            F::AssignedToYou { .. } => E::AssignedToYou,
+            F::DatesChanged { .. } => E::DatesChanged,
+            F::ClientLate { .. } => E::ClientLate,
+            F::RecordedByColleague { .. } => E::RecordedByColleague,
+            F::WhatsAppReply { .. } => E::WhatsAppReply,
+            F::DoubleBooked { .. } => E::DoubleBooked,
+            F::Digest { .. } => E::Digest,
+            F::AdminAlert { .. } => E::AdminAlert,
+            F::Test => E::Test,
+        }
+    }
+}
+
+impl EventFacts {
+    /// The project the message is about (named in the email footer), when it has one.
+    pub fn project(&self) -> Option<&ProjectLabel> {
+        use EventFacts as F;
+        match self {
+            F::ReviewReady { project, .. }
+            | F::PlanSent { project, .. }
+            | F::DateChangeRequested { project, .. }
+            | F::ExtraRoundDecided { project, .. }
+            | F::RoundNotCounted { project, .. }
+            | F::ReviewReopened { project, .. }
+            | F::FinalsReleased { project, .. }
+            | F::FinalsWithdrawn { project, .. }
+            | F::RecordedForYou { project, .. }
+            | F::StudioNote { project, .. }
+            | F::Reminder { project, .. }
+            | F::FeedbackArrived { project, .. }
+            | F::ClientApproved { project, .. }
+            | F::ExtraRoundRequested { project, .. }
+            | F::PlanConfirmed { project, .. }
+            | F::DateChangeAnswered { project, .. }
+            | F::AssignedToYou { project, .. }
+            | F::DatesChanged { project, .. }
+            | F::ClientLate { project, .. }
+            | F::RecordedByColleague { project, .. } => Some(project),
+            F::WhatsAppReply { .. }
+            | F::DoubleBooked { .. }
+            | F::Digest { .. }
+            | F::AdminAlert { .. }
+            | F::Test => None,
+        }
+    }
+}
+
+/// The app path of a history entry (cross-plan ruling 2: Plan 6's page). Every link to a
+/// recorded decision lands here.
+pub fn history_entry_path(project: ProjectId, entry: HistoryEntryId) -> String {
+    format!("/projects/{project}/history#entry-{entry}")
+}
+
+/// "Tue 2 Dec" (IST calendar date, D31).
+pub fn day(d: NaiveDate) -> String {
+    d.format("%a %-d %b").to_string()
+}
+
+/// "2–5 Dec", "30 Nov–3 Dec" or "Tue 2 Dec" for a single day (IST calendar dates).
+pub fn range(a: NaiveDate, b: NaiveDate) -> String {
+    use chrono::Datelike;
+    if a == b {
+        day(a)
+    } else if (a.year(), a.month()) == (b.year(), b.month()) {
+        format!("{}–{}", a.format("%-d"), b.format("%-d %b"))
+    } else {
+        format!("{}–{}", a.format("%-d %b"), b.format("%-d %b"))
+    }
+}
+
+/// The history kinds a studio can record for the client (the honest check of migration 0023):
+/// each has a `{decision}` phrase, so a recordable decision can never go unannounced.
+pub const RECORDABLE_KINDS: &[&str] = &[
+    "plan_confirmed",
+    "date_change_approved",
+    "date_change_declined",
+    "feedback_sent",
+    "items_approved",
+    "version_approved",
+    "extra_round_requested",
+    "changes_checked",
+];
+
+fn fact_str<'a>(facts: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    facts.get(key).and_then(serde_json::Value::as_str)
+}
+
+fn fact_num(facts: &serde_json::Value, key: &str) -> Option<i64> {
+    facts.get(key).and_then(serde_json::Value::as_i64)
+}
+
+fn plural(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The `{decision}` phrase of a recorded history kind, from the history row's client-safe
+/// `facts`. `to_client` selects the client's own voice ("your check of the changes"); the
+/// studio reads "check of the changes". `None` for a kind that is not a recordable decision.
+pub fn decision_phrase(
+    kind: &str,
+    project: &str,
+    facts: &serde_json::Value,
+    to_client: bool,
+) -> Option<String> {
+    let milestone = fact_str(facts, "milestone_name").unwrap_or("the review");
+    let version =
+        fact_num(facts, "version_client_number").map_or_else(String::new, |v| format!(" V{v}"));
+    let date = fact_str(facts, "to")
+        .and_then(|d| d.parse::<NaiveDate>().ok())
+        .map_or_else(String::new, |d| format!(" to {}", day(d)));
+    Some(match kind {
+        "plan_confirmed" => format!("confirmation of the plan for {project}"),
+        "date_change_approved" => format!("approval of moving {milestone} in {project}{date}"),
+        "date_change_declined" => format!("decline of moving {milestone} in {project}{date}"),
+        "feedback_sent" => {
+            let round = fact_num(facts, "round").map_or_else(String::new, |n| format!(" {n}"));
+            let changes = fact_num(facts, "comments").unwrap_or(0);
+            format!(
+                "round{round} of feedback on {milestone}{version} in {project} ({})",
+                plural(changes, "change", "changes")
+            )
+        }
+        "items_approved" => {
+            let k = fact_num(facts, "items_approved").unwrap_or(0);
+            format!(
+                "approval of {} of {milestone}{version} in {project}",
+                plural(k, "file", "files")
+            )
+        }
+        "version_approved" => format!("approval of {milestone}{version} in {project}"),
+        "extra_round_requested" => {
+            format!("a request for an extra round on {milestone} in {project}")
+        }
+        "changes_checked" => format!(
+            "{} of the changes in {milestone}{version} of {project}",
+            if to_client { "your check" } else { "check" }
+        ),
+        _ => return None,
+    })
+}
+
+/// HTML-escape a fact for the email body.
+pub fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The sentence a client reads for a recorded decision (30 Nov notes; never the recorder).
+pub fn recorded_sentence(decision: &str, via: Via, agreed_on: NaiveDate, note: &str) -> String {
+    format!(
+        "Recorded on your behalf: {decision}, agreed {}, {}. Note from the studio: \"{note}\". If this isn't right, reply to the studio.",
+        via_phrase(via),
+        day(agreed_on)
+    )
+}
+
+fn wa(template: &'static str, params: Vec<String>) -> Option<WaMessage> {
+    Some(WaMessage {
+        template,
+        params: params.iter().map(|p| wa_param(p)).collect(),
+    })
+}
+
+/// The `scheme://host` of a URL.
+fn origin_of(url: &str) -> Option<&str> {
+    let scheme_end = url.find("://")? + 3;
+    let host_end = url[scheme_end..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| scheme_end + i);
+    Some(&url[..host_end])
+}
+
+/// A URL is linked only when it is on the portal's own origin (`own`, from the URL the
+/// notifier built for the button): a project or person named after another site stays text
+/// (S-11).
+fn on_origin(url: &str, own: Option<&str>) -> bool {
+    own.is_some_and(|o| {
+        origin_of(url) == Some(o)
+            && url
+                .get(o.len()..)
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    })
+}
+
+/// A short noun for the kind of decision recorded ("plan confirmation recorded on your behalf").
+pub fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "plan_confirmed" => "plan confirmation",
+        "date_change_approved" => "date change approval",
+        "date_change_declined" => "date change decline",
+        "feedback_sent" => "round of feedback",
+        "items_approved" => "file approval",
+        "version_approved" => "version approval",
+        "extra_round_requested" => "extra round request",
+        "changes_checked" => "check of the changes",
+        _ => "decision",
+    }
+}
+
+/// Drop trailing full stops and spaces so a sentence built around the text never ends "..".
+pub fn sentence(s: &str) -> String {
+    s.trim().trim_end_matches(['.', ' ']).to_string()
+}
+
+/// The headings of the digest's sections; [`email_html`] draws a body that starts with one of
+/// them as headings and lists, each project a link (P-1).
+pub const DIGEST_HEADINGS: [&str; 6] = [
+    "Waiting on the client",
+    "Overdue",
+    "At risk",
+    "Due this week",
+    "Decisions recorded since the last summary",
+    "Double-booked",
+];
+
+pub const CHANGE_LABEL: &str = "Change what you get";
+pub const STOP_LABEL: &str = "Stop these emails";
+
+fn is_link(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c == '"' || c == '<' || c == '>')
+}
+
+const LINK_STYLE: &str = "color:#6b6560";
+
+/// One digest row: `text (url)` becomes a link on the text when `url` is a link the notifier
+/// built (`.../projects/<id>` or `.../schedule` at the end of the line, on the portal's own
+/// origin); anything else stays text.
+fn digest_item(row: &str, own: Option<&str>) -> String {
+    if let Some(open) = row.rfind(" (")
+        && let Some(url) = row[open + 2..].strip_suffix(')')
+        && is_link(url)
+        && on_origin(url, own)
+        && (url.contains("/projects/") || url.ends_with("/schedule"))
+    {
+        return format!(
+            "<li style=\"margin:0 0 6px\"><a href=\"{}\" style=\"{LINK_STYLE}\">{}</a></li>",
+            escape_html(url),
+            escape_html(&row[..open])
+        );
+    }
+    format!("<li style=\"margin:0 0 6px\">{}</li>", escape_html(row))
+}
+
+/// The body of an email as HTML. A digest (its first line is a section heading) becomes a
+/// heading and a list per section; any other text is one escaped paragraph.
+fn body_html(body: &str, own: Option<&str>) -> String {
+    const P: &str = "font-size:15px;line-height:1.5;margin:0 0 16px";
+    let first = body.lines().next().unwrap_or_default();
+    if !DIGEST_HEADINGS.contains(&first) {
+        return format!("<p style=\"{P}\">{}</p>", escape_html(body));
+    }
+    let mut out = String::new();
+    let mut open = false;
+    for line in body.lines() {
+        if DIGEST_HEADINGS.contains(&line) {
+            if open {
+                out.push_str("</ul>");
+            }
+            out.push_str(&format!(
+                "<h2 style=\"font-size:15px;margin:16px 0 8px\">{}</h2><ul style=\"padding-left:20px;margin:0 0 8px;font-size:14px;line-height:1.4\">",
+                escape_html(line)
+            ));
+            open = true;
+        } else if let Some(row) = line.strip_prefix("- ") {
+            if open {
+                out.push_str(&digest_item(row, own));
+            }
+        } else if !line.trim().is_empty() {
+            if open {
+                out.push_str("</ul>");
+                open = false;
+            }
+            out.push_str(&format!("<p style=\"{P}\">{}</p>", escape_html(line)));
+        }
+    }
+    if open {
+        out.push_str("</ul>");
+    }
+    out
+}
+
+/// The footer with link words. `footer` is the text the notifier builds: "{why}. Change what
+/// you get: {url} · Stop these emails: {url}". Only those two trailing URLs become links;
+/// anything earlier (a project name is user text) is escaped and never linked (S-11).
+fn footer_html(footer: &str, own: Option<&str>) -> String {
+    let stop_marker = format!(" \u{b7} {STOP_LABEL}: ");
+    let change_marker = format!(" {CHANGE_LABEL}: ");
+    let mut rest = footer;
+    let mut stop = None;
+    if let Some(i) = rest.rfind(&stop_marker) {
+        let url = &rest[i + stop_marker.len()..];
+        if is_link(url) && on_origin(url, own) {
+            stop = Some(url);
+            rest = &rest[..i];
+        }
+    }
+    let mut change = None;
+    if let Some(i) = rest.rfind(&change_marker) {
+        let url = &rest[i + change_marker.len()..];
+        if is_link(url) && on_origin(url, own) {
+            change = Some(url);
+            rest = &rest[..i];
+        }
+    }
+    let mut out = escape_html(rest);
+    let link = |label: &str, url: &str| {
+        format!(
+            "<a href=\"{}\" style=\"{LINK_STYLE}\">{label}</a>",
+            escape_html(url)
+        )
+    };
+    if let Some(url) = change {
+        out.push(' ');
+        out.push_str(&link(CHANGE_LABEL, url));
+    }
+    if let Some(url) = stop {
+        out.push_str(" \u{b7} ");
+        out.push_str(&link(STOP_LABEL, url));
+    }
+    out
+}
+
+/// The one email layout (single column, light background, orange button). Every value is
+/// HTML-escaped. An empty `url` leaves the button out; an empty `footer` leaves the footer out.
+/// The notifier builds the footer ("You get this because you're on {Project}. Change what you
+/// get: {settings} · Stop these emails: {one-click}"); the two links show as words, not URLs.
+pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer: &str) -> String {
+    let mut out = String::from(
+        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f6f4f1;         font-family:Arial,Helvetica,sans-serif;color:#1d1b19\">         <div style=\"max-width:560px;margin:0 auto;background:#ffffff;padding:24px;         border-radius:8px\">",
+    );
+    out.push_str(&format!(
+        "<h1 style=\"font-size:18px;margin:0 0 12px\">{}</h1>",
+        escape_html(title)
+    ));
+    if !body.is_empty() {
+        out.push_str(&body_html(body, origin_of(url)));
+    }
+    if !url.is_empty() {
+        out.push_str(&format!(
+            "<p style=\"margin:0 0 8px\"><a href=\"{}\" style=\"display:inline-block;             background:#E26F26;color:#ffffff;text-decoration:none;padding:10px 18px;             border-radius:6px;font-weight:bold\">{}</a></p>",
+            escape_html(url),
+            escape_html(button_label)
+        ));
+    }
+    out.push_str("</div>");
+    if !footer.is_empty() {
+        out.push_str(&format!(
+            "<p style=\"max-width:560px;margin:12px auto 0;font-size:12px;color:#6b6560\">{}</p>",
+            footer_html(footer, origin_of(url))
+        ));
+    }
+    out.push_str("</body></html>");
+    out
+}
+
+/// Compose `f` for one recipient on side `to`. `batch_count > 1` selects the counted form of a
+/// batched event (D10).
+pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count: u32) -> Composed {
+    use EventFacts as F;
+    let first = recipient_first_name.to_string();
+    let (title, body, whatsapp): (String, String, Option<WaMessage>) = match f {
+        F::ReviewReady {
+            project,
+            milestone,
+            version,
+            due_on,
+        } => (
+            format!(
+                "{}: {milestone} V{version} is ready for your review",
+                project.name
+            ),
+            due_on.map_or_else(
+                || "Please send your feedback.".to_string(),
+                |d| format!("Please send your feedback by {}.", day(d)),
+            ),
+            wa(
+                "xp_review_ready",
+                vec![
+                    first,
+                    project.name.clone(),
+                    format!("{milestone} V{version}"),
+                    due_on.map_or_else(
+                        || "as soon as you can".to_string(),
+                        |d| format!("by {}", day(d)),
+                    ),
+                ],
+            ),
+        ),
+        F::PlanSent {
+            project,
+            updated,
+            due_on,
+        } => (
+            if *updated {
+                format!(
+                    "{}: an updated plan is ready for you to confirm",
+                    project.name
+                )
+            } else {
+                format!("{}: the plan is ready for you to confirm", project.name)
+            },
+            due_on.map_or_else(
+                || "Check the dates and confirm the plan.".to_string(),
+                |d| format!("Check the dates and confirm the plan by {}.", day(d)),
+            ),
+            wa("xp_plan_ready", vec![first, project.name.clone()]),
+        ),
+        F::DateChangeRequested {
+            project,
+            milestone,
+            from,
+            to: new,
+            reason,
+        } => (
+            format!(
+                "{}: the studio asks to move {milestone} to {}",
+                project.name,
+                day(*new)
+            ),
+            format!(
+                "Currently planned for {}. Reason: \"{}\". Approve or decline it in the portal.",
+                day(*from),
+                sentence(reason)
+            ),
+            wa(
+                "xp_date_change_request",
+                vec![
+                    first,
+                    milestone.clone(),
+                    project.name.clone(),
+                    day(*from),
+                    day(*new),
+                    reason.clone(),
+                ],
+            ),
+        ),
+        F::ExtraRoundDecided {
+            project,
+            milestone,
+            approved,
+            reason,
+        } => (
+            if *approved {
+                format!(
+                    "{}: your extra round on {milestone} is approved",
+                    project.name
+                )
+            } else {
+                format!(
+                    "{}: the studio declined the extra round on {milestone}",
+                    project.name
+                )
+            },
+            reason
+                .as_ref()
+                .map_or_else(String::new, |r| format!("Reason: \"{}\".", sentence(r))),
+            wa(
+                "xp_extra_round_decided",
+                vec![
+                    first,
+                    milestone.clone(),
+                    project.name.clone(),
+                    if *approved { "approved" } else { "declined" }.to_string(),
+                ],
+            ),
+        ),
+        F::RoundNotCounted {
+            project,
+            round,
+            limit,
+            reason,
+        } => (
+            format!(
+                "{}: round {round} won't count toward your {}",
+                project.name,
+                plural(i64::from(*limit), "round", "rounds")
+            ),
+            reason
+                .as_ref()
+                .map_or_else(String::new, |r| format!("Reason: \"{}\".", sentence(r))),
+            None,
+        ),
+        F::ReviewReopened { project, milestone } => (
+            format!(
+                "{}: the studio reopened the review of {milestone}",
+                project.name
+            ),
+            String::new(),
+            None,
+        ),
+        F::FinalsReleased { project, label } => (
+            format!("{}: your final files are ready to download", project.name),
+            format!("{}.", sentence(label)),
+            wa(
+                "xp_finals_ready",
+                vec![first, project.name.clone(), label.clone()],
+            ),
+        ),
+        F::FinalsWithdrawn {
+            project,
+            label,
+            reason,
+        } => (
+            format!("{}: the studio took back {label}", project.name),
+            format!("The studio took back {label}: {}.", sentence(reason)),
+            wa(
+                "xp_finals_withdrawn",
+                vec![first, label.clone(), project.name.clone(), reason.clone()],
+            ),
+        ),
+        F::RecordedForYou {
+            project,
+            kind,
+            decision,
+            via,
+            agreed_on,
+            note,
+            ..
+        } => (
+            format!(
+                "{}: {} recorded on your behalf",
+                project.name,
+                kind_label(kind)
+            ),
+            recorded_sentence(decision, *via, *agreed_on, note),
+            wa(
+                "xp_recorded_for_you",
+                vec![
+                    decision.clone(),
+                    via_phrase(*via).to_string(),
+                    day(*agreed_on),
+                    note.clone(),
+                ],
+            ),
+        ),
+        F::StudioNote { project, note, .. } => (
+            format!("{}: a note from the studio", project.name),
+            format!("\"{note}\""),
+            wa(
+                "xp_studio_note",
+                vec![first, project.name.clone(), note.clone()],
+            ),
+        ),
+        F::Reminder {
+            project,
+            what,
+            step,
+            due_on,
+        } => {
+            let reminder_what = what;
+            let what = match what {
+                ReminderWhat::Feedback { milestone, version } => {
+                    format!("your feedback on {milestone} V{version}")
+                }
+                ReminderWhat::Plan => "confirming the plan".to_string(),
+                ReminderWhat::DateChange { milestone } => {
+                    format!("the date change for {milestone}")
+                }
+            };
+            let (title, when) = match step {
+                Step::DayBefore => (
+                    format!("{}: {what} is due tomorrow", project.name),
+                    "due tomorrow".to_string(),
+                ),
+                Step::DueDay => (
+                    format!("{}: {what} is due today", project.name),
+                    "due today".to_string(),
+                ),
+                Step::Overdue(_) => (
+                    format!("{}: {what} was due {}", project.name, day(*due_on)),
+                    format!("was due {}", day(*due_on)),
+                ),
+            };
+            let body = match reminder_what {
+                ReminderWhat::Feedback { .. } => "Please send your feedback in the portal.",
+                ReminderWhat::Plan => "Please check the dates and confirm the plan in the portal.",
+                ReminderWhat::DateChange { .. } => {
+                    "Please approve or decline the new date in the portal."
+                }
+            }
+            .to_string();
+            (
+                title,
+                body,
+                wa("xp_reminder", vec![first, project.name.clone(), what, when]),
+            )
+        }
+        F::FeedbackArrived {
+            project,
+            milestone,
+            version,
+            round,
+            changes,
+            client_name,
+            recorded_by,
+            over_limit,
+        } => {
+            let mut body = match recorded_by {
+                Some(name) => format!(
+                    "{} recorded for the client by {name}.",
+                    plural(i64::from(*changes), "change", "changes")
+                ),
+                None => format!(
+                    "{} from {client_name}.",
+                    plural(i64::from(*changes), "change", "changes")
+                ),
+            };
+            if *over_limit {
+                body.push_str(" Over the limit: the client asks for an extra round.");
+            }
+            (
+                format!(
+                    "{}: round {round} arrived on {milestone} V{version}",
+                    project.code
+                ),
+                body,
+                wa(
+                    "xp_feedback_arrived",
+                    vec![
+                        format!("{} {}", project.code, project.name),
+                        round.to_string(),
+                        format!("{milestone} V{version}"),
+                        plural(i64::from(*changes), "change", "changes"),
+                    ],
+                ),
+            )
+        }
+        F::ClientApproved {
+            project,
+            milestone,
+            version,
+            items,
+            recorded_by,
+        } => {
+            let mut title = match items {
+                None => format!(
+                    "{}: the client approved {milestone} V{version}",
+                    project.code
+                ),
+                Some((k, total)) => format!(
+                    "{}: the client approved {k} of {total} files in {milestone} V{version}",
+                    project.code
+                ),
+            };
+            if let Some(name) = recorded_by {
+                title.push_str(&format!(" (recorded by {name})"));
+            }
+            let whatsapp = if items.is_none() {
+                wa(
+                    "xp_client_approved",
+                    vec![
+                        first,
+                        format!("{milestone} V{version}"),
+                        format!("{} {}", project.code, project.name),
+                    ],
+                )
+            } else {
+                None
+            };
+            (title, String::new(), whatsapp)
+        }
+        F::ExtraRoundRequested {
+            project,
+            milestone,
+            round,
+            limit,
+        } => (
+            format!(
+                "{}: the client asks for an extra round on {milestone}",
+                project.code
+            ),
+            format!("Round {round} is over the limit of {limit}. Approve or decline it."),
+            wa(
+                "xp_extra_round_requested",
+                vec![
+                    format!("{} {}", project.code, project.name),
+                    round.to_string(),
+                    milestone.clone(),
+                    limit.to_string(),
+                ],
+            ),
+        ),
+        F::PlanConfirmed {
+            project,
+            client_name,
+            confirmed_on,
+            recorded_by,
+        } => (
+            match recorded_by {
+                Some(name) => format!(
+                    "{}: the client's confirmation was recorded by {name}",
+                    project.code
+                ),
+                None => format!("{}: {client_name} confirmed the plan", project.code),
+            },
+            String::new(),
+            wa(
+                "xp_plan_confirmed",
+                vec![
+                    format!("{} {}", project.code, project.name),
+                    // QA-10: a confirmation recorded for the client says so.
+                    match recorded_by {
+                        Some(name) => format!("the client (recorded by {name})"),
+                        None => client_name.clone(),
+                    },
+                    day(*confirmed_on),
+                ],
+            ),
+        ),
+        F::DateChangeAnswered {
+            project,
+            milestone,
+            to: date,
+            approved,
+            note,
+        } => {
+            let verb = if *approved { "approved" } else { "declined" };
+            (
+                format!(
+                    "{}: the client {verb} moving {milestone} to {}",
+                    project.code,
+                    day(*date)
+                ),
+                note.as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map_or_else(String::new, |n| format!("Note: \"{n}\"")),
+                wa(
+                    if *approved {
+                        "xp_date_change_approved"
+                    } else {
+                        "xp_date_change_declined"
+                    },
+                    vec![
+                        format!("{} {}", project.code, project.name),
+                        milestone.clone(),
+                        day(*date),
+                    ],
+                ),
+            )
+        }
+        F::AssignedToYou {
+            project,
+            item,
+            span,
+        } => {
+            let title = if batch_count > 1 {
+                format!("{}: {batch_count} changes are yours", project.code)
+            } else if let Some((from, to)) = span {
+                format!("{}: {item} is yours ({})", project.code, range(*from, *to))
+            } else {
+                format!("{}: {item} is yours", project.code)
+            };
+            let what = if batch_count > 1 {
+                format!("{batch_count} items")
+            } else {
+                item.clone()
+            };
+            (
+                title,
+                String::new(),
+                wa(
+                    "xp_assigned",
+                    vec![format!("{} {}", project.code, project.name), what],
+                ),
+            )
+        }
+        F::DatesChanged {
+            project,
+            name,
+            start,
+            end,
+            client_approval,
+        } => {
+            let mut title = if batch_count > 1 {
+                format!(
+                    "{}: {batch_count} of your items have new dates",
+                    project.code
+                )
+            } else {
+                format!("{}: {name} now runs {}", project.code, range(*start, *end))
+            };
+            if *client_approval {
+                title.push_str(" (the client agreed the new date)");
+            }
+            (title, String::new(), None)
+        }
+        F::ClientLate {
+            project,
+            days,
+            evidence,
+        } => (
+            format!(
+                "{}: client feedback arrived {} late",
+                project.code,
+                plural(*days, "day", "days")
+            ),
+            evidence.clone(),
+            None,
+        ),
+        F::RecordedByColleague {
+            project,
+            recorder,
+            decision,
+            via,
+            agreed_on,
+            note,
+            ..
+        } => (
+            format!("{}: {recorder} recorded {decision}", project.code),
+            format!(
+                "Agreed {}, {}. Note: \"{note}\"",
+                via_phrase(*via),
+                day(*agreed_on)
+            ),
+            None,
+        ),
+        F::WhatsAppReply {
+            client_name,
+            projects,
+            text,
+        } => (
+            if projects.is_empty() {
+                format!("WhatsApp from {client_name}")
+            } else {
+                format!("WhatsApp from {client_name} ({})", projects.join(", "))
+            },
+            format!("\"{text}\""),
+            None,
+        ),
+        F::DoubleBooked {
+            person,
+            from,
+            to: until,
+            items,
+        } => (
+            format!("{person} is double-booked {}", range(*from, *until)),
+            items.join("; "),
+            None,
+        ),
+        F::Digest { date, text } => (
+            format!("Studio summary, {}", day(*date)),
+            text.clone(),
+            None,
+        ),
+        F::AdminAlert { title, detail } => (
+            format!("Portal alert: {title}"),
+            detail.clone(),
+            wa("xp_admin_alert", vec![first, title.clone(), detail.clone()]),
+        ),
+        F::Test => (
+            "Test message from the Xperienz portal".to_string(),
+            "If you can read this, messages reach you here.".to_string(),
+            wa("xp_test", vec![first]),
+        ),
+    };
+    debug_assert!(
+        spec(f.key()).audience.is_none_or(|a| a == to),
+        "composing {:?} for the wrong side",
+        f.key()
+    );
+    let email_text = if body.is_empty() {
+        title.clone()
+    } else {
+        format!("{title}\n\n{body}")
+    };
+    let email_html = email_html(&title, &body, "", "", "");
+    let whatsapp = if spec(f.key()).whatsapp.is_some() {
+        whatsapp
+    } else {
+        None
+    };
+    Composed {
+        email_subject: title.clone(),
+        title,
+        body,
+        email_text,
+        email_html,
+        whatsapp,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notify::templates;
+
+    fn lumen() -> ProjectLabel {
+        ProjectLabel {
+            code: "LUM".into(),
+            name: "Lumen film".into(),
+        }
+    }
+
+    #[test]
+    fn recorded_for_you_sentence_is_exact_and_names_no_one() {
+        let c = compose(
+            &EventFacts::RecordedForYou {
+                project: lumen(),
+                entry: HistoryEntryId::new(),
+                kind: "plan_confirmed".into(),
+                decision: "confirmation of the plan for Lumen film".into(),
+                via: Via::Call,
+                agreed_on: NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
+                note: "Asha confirmed all dates".into(),
+            },
+            Side::Client,
+            "Asha",
+            1,
+        );
+        assert_eq!(
+            c.body,
+            "Recorded on your behalf: confirmation of the plan for Lumen film, agreed on a call, Mon 30 Nov. Note from the studio: \"Asha confirmed all dates\". If this isn't right, reply to the studio."
+        );
+        assert_eq!(
+            c.title,
+            "Lumen film: plan confirmation recorded on your behalf"
+        );
+        let wa = c.whatsapp.unwrap();
+        assert_eq!(wa.template, "xp_recorded_for_you");
+        assert_eq!(wa.params.len(), templates::get(wa.template).unwrap().params);
+    }
+
+    fn d(m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, m, day).unwrap()
+    }
+
+    #[test]
+    fn ranges_read_short() {
+        assert_eq!(range(d(12, 2), d(12, 5)), "2–5 Dec");
+        assert_eq!(range(d(11, 30), d(12, 3)), "30 Nov–3 Dec");
+        assert_eq!(range(d(12, 2), d(12, 2)), "Wed 2 Dec");
+    }
+
+    #[test]
+    fn every_recordable_kind_has_a_phrase_and_unknown_kinds_have_none() {
+        let facts = serde_json::json!({
+            "milestone_name": "Lighting", "version_client_number": 3, "round": 2,
+            "comments": 9, "items_approved": 4, "to": "2026-12-14",
+        });
+        let want = [
+            ("plan_confirmed", "confirmation of the plan for Lumen film"),
+            (
+                "date_change_approved",
+                "approval of moving Lighting in Lumen film to Mon 14 Dec",
+            ),
+            (
+                "date_change_declined",
+                "decline of moving Lighting in Lumen film to Mon 14 Dec",
+            ),
+            (
+                "feedback_sent",
+                "round 2 of feedback on Lighting V3 in Lumen film (9 changes)",
+            ),
+            (
+                "items_approved",
+                "approval of 4 files of Lighting V3 in Lumen film",
+            ),
+            ("version_approved", "approval of Lighting V3 in Lumen film"),
+            (
+                "extra_round_requested",
+                "a request for an extra round on Lighting in Lumen film",
+            ),
+            (
+                "changes_checked",
+                "your check of the changes in Lighting V3 of Lumen film",
+            ),
+        ];
+        assert_eq!(want.len(), RECORDABLE_KINDS.len());
+        for (kind, phrase) in want {
+            assert!(RECORDABLE_KINDS.contains(&kind), "{kind}");
+            assert_eq!(
+                decision_phrase(kind, "Lumen film", &facts, true).as_deref(),
+                Some(phrase)
+            );
+        }
+        assert_eq!(
+            decision_phrase("changes_checked", "Lumen film", &facts, false).as_deref(),
+            Some("check of the changes in Lighting V3 of Lumen film")
+        );
+        assert_eq!(decision_phrase("finals_released", "x", &facts, true), None);
+    }
+
+    #[test]
+    fn colleague_notice_names_the_recorder_for_the_studio_only() {
+        let c = compose(
+            &EventFacts::RecordedByColleague {
+                project: lumen(),
+                entry: HistoryEntryId::new(),
+                recorder: "Lena".into(),
+                decision: "confirmation of the plan for Lumen film".into(),
+                via: Via::Call,
+                agreed_on: d(11, 30),
+                note: "Asha confirmed".into(),
+            },
+            Side::Studio,
+            "Ada",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "LUM: Lena recorded confirmation of the plan for Lumen film"
+        );
+        assert_eq!(
+            c.body,
+            "Agreed on a call, Mon 30 Nov. Note: \"Asha confirmed\""
+        );
+    }
+
+    #[test]
+    fn email_layout_escapes_and_links() {
+        let h = email_html(
+            "<b>t</b>",
+            "<script>x</script>",
+            "Open",
+            "https://p.x/n/1?a=1&b=2",
+            "Why. Change what you get: https://p.x/settings",
+        );
+        assert!(!h.contains("<script>") && !h.contains("<b>t"));
+        assert!(h.contains("&lt;script&gt;"));
+        assert!(h.contains("href=\"https://p.x/n/1?a=1&amp;b=2\""));
+        assert!(h.contains("#E26F26"));
+        assert!(h.contains(
+            "<a href=\"https://p.x/settings\" style=\"color:#6b6560\">Change what you get</a>"
+        ));
+        assert!(!email_html("t", "", "", "", "").contains("<a "));
+    }
+
+    #[test]
+    fn footer_links_only_the_portals_own_urls() {
+        // S-11: a project named after another site stays text; the notifier's links work.
+        let h = email_html(
+            "t",
+            "",
+            "Open",
+            "https://p.x/n/1",
+            "You get this because you're on https://evil.example/login. Change what you get: https://p.x/settings",
+        );
+        assert!(!h.contains("href=\"https://evil.example"), "{h}");
+        assert!(h.contains("<a href=\"https://p.x/settings\""));
+    }
+
+    #[test]
+    fn assigned_work_reads_with_its_dates() {
+        let c = compose(
+            &EventFacts::AssignedToYou {
+                project: lumen(),
+                item: "Hero shot".into(),
+                span: Some((d(12, 2), d(12, 5))),
+            },
+            Side::Studio,
+            "Arjun",
+            1,
+        );
+        assert_eq!(c.title, "LUM: Hero shot is yours (2–5 Dec)");
+        let c = compose(
+            &EventFacts::AssignedToYou {
+                project: lumen(),
+                item: "Hero shot".into(),
+                span: Some((d(12, 2), d(12, 5))),
+            },
+            Side::Studio,
+            "Arjun",
+            3,
+        );
+        assert_eq!(c.title, "LUM: 3 changes are yours");
+    }
+
+    fn compose_client(f: &EventFacts) -> Composed {
+        compose(f, Side::Client, "Asha", 1)
+    }
+
+    #[test]
+    fn plurals_and_full_stops_read_right() {
+        let c = compose(
+            &EventFacts::FeedbackArrived {
+                project: lumen(),
+                milestone: "Lighting".into(),
+                version: 3,
+                round: 1,
+                changes: 1,
+                client_name: "Asha".into(),
+                recorded_by: None,
+                over_limit: false,
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(c.body, "1 change from Asha.");
+        assert_eq!(c.whatsapp.unwrap().params[3], "1 change");
+        let c = compose_client(&EventFacts::RoundNotCounted {
+            project: lumen(),
+            round: 2,
+            limit: 1,
+            reason: Some("Typo fixes.".into()),
+        });
+        assert_eq!(
+            c.title,
+            "Lumen film: round 2 won't count toward your 1 round"
+        );
+        assert_eq!(c.body, "Reason: \"Typo fixes\".");
+        let c = compose(
+            &EventFacts::ClientLate {
+                project: lumen(),
+                days: 1,
+                evidence: "Due Mon 1 Dec.".into(),
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(c.title, "LUM: client feedback arrived 1 day late");
+        assert_eq!(c.body, "Due Mon 1 Dec.");
+        let c = compose_client(&EventFacts::FinalsWithdrawn {
+            project: lumen(),
+            label: "Final 1".into(),
+            reason: "A frame was missing.".into(),
+        });
+        assert_eq!(c.body, "The studio took back Final 1: A frame was missing.");
+        assert!(!c.body.contains(".."));
+        let c = compose_client(&EventFacts::FinalsReleased {
+            project: lumen(),
+            label: "Final 1.".into(),
+        });
+        assert_eq!(c.body, "Final 1.");
+    }
+
+    #[test]
+    fn review_ready_without_a_date_never_says_by_soon() {
+        let c = compose_client(&EventFacts::ReviewReady {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            version: 3,
+            due_on: None,
+        });
+        let wa = c.whatsapp.unwrap();
+        assert_eq!(wa.params[3], "as soon as you can");
+        let with = compose_client(&EventFacts::ReviewReady {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            version: 3,
+            due_on: Some(d(12, 2)),
+        });
+        assert_eq!(with.whatsapp.unwrap().params[3], "by Wed 2 Dec");
+    }
+
+    #[test]
+    fn date_change_request_says_what_is_planned_now() {
+        let c = compose_client(&EventFacts::DateChangeRequested {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            from: d(12, 12),
+            to: d(12, 15),
+            reason: "Late pack shots.".into(),
+        });
+        assert_eq!(
+            c.body,
+            "Currently planned for Sat 12 Dec. Reason: \"Late pack shots\". Approve or decline it in the portal."
+        );
+    }
+
+    #[test]
+    fn recorded_subject_names_the_kind_and_the_colleague_notice_is_short() {
+        let c = compose_client(&EventFacts::RecordedForYou {
+            project: lumen(),
+            entry: HistoryEntryId::new(),
+            kind: "plan_confirmed".into(),
+            decision: "confirmation of the plan for Lumen film".into(),
+            via: Via::Call,
+            agreed_on: d(11, 30),
+            note: "Asha confirmed".into(),
+        });
+        assert_eq!(
+            c.title,
+            "Lumen film: plan confirmation recorded on your behalf"
+        );
+        let c = compose(
+            &EventFacts::RecordedByColleague {
+                project: lumen(),
+                entry: HistoryEntryId::new(),
+                recorder: "Lena".into(),
+                decision: "confirmation of the plan for Lumen film".into(),
+                via: Via::Call,
+                agreed_on: d(11, 30),
+                note: "Asha confirmed".into(),
+            },
+            Side::Studio,
+            "Ada",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "LUM: Lena recorded confirmation of the plan for Lumen film"
+        );
+        assert_eq!(
+            c.body,
+            "Agreed on a call, Mon 30 Nov. Note: \"Asha confirmed\""
+        );
+    }
+
+    #[test]
+    fn reminders_carry_a_sentence_and_date_change_answers_split() {
+        let c = compose_client(&EventFacts::Reminder {
+            project: lumen(),
+            what: ReminderWhat::Feedback {
+                milestone: "Lighting".into(),
+                version: 3,
+            },
+            step: Step::DueDay,
+            due_on: d(12, 2),
+        });
+        assert_eq!(c.body, "Please send your feedback in the portal.");
+        for (approved, template) in [
+            (true, "xp_date_change_approved"),
+            (false, "xp_date_change_declined"),
+        ] {
+            let c = compose(
+                &EventFacts::DateChangeAnswered {
+                    project: lumen(),
+                    milestone: "Lighting".into(),
+                    to: d(12, 15),
+                    approved,
+                    note: None,
+                },
+                Side::Studio,
+                "Lena",
+                1,
+            );
+            let wa = c.whatsapp.unwrap();
+            assert_eq!(wa.template, template);
+            assert_eq!(wa.params.len(), templates::get(template).unwrap().params);
+        }
+    }
+
+    #[test]
+    fn digest_is_real_html_with_linked_projects() {
+        let text = "Waiting on the client\n- KES: feedback on Lighting V3 (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001)\n- and 2 more\n\nAt risk\n- KES: <b>late</b> (https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001)";
+        let h = email_html(
+            "Studio summary",
+            text,
+            "Open in the portal",
+            "https://p.x/",
+            "",
+        );
+        assert!(h.contains("<h2"), "{h}");
+        assert_eq!(h.matches("<ul").count(), 2, "{h}");
+        assert!(
+            h.contains("<a href=\"https://p.x/projects/aaaaaaaa-0000-0000-0000-000000000001\"")
+        );
+        assert!(h.contains("KES: feedback on Lighting V3</a>"));
+        assert!(h.contains("&lt;b&gt;late&lt;/b&gt;") && !h.contains("<b>"));
+        assert!(h.contains(">and 2 more</li>"));
+        // S-11: a row whose link is not on the portal's own origin stays text.
+        let other = email_html(
+            "Studio summary",
+            "At risk\n- KES: x (https://evil.x/projects/1)",
+            "Open in the portal",
+            "https://p.x/",
+            "",
+        );
+        assert!(!other.contains("href=\"https://evil.x"), "{other}");
+        // A note that merely looks like a list stays a paragraph.
+        let note = email_html(
+            "t",
+            "Hello\n- a (https://evil.x/projects/1)",
+            "",
+            "https://p.x/",
+            "",
+        );
+        assert!(!note.contains("<li>") && !note.contains("evil.x/projects/1\""));
+    }
+
+    #[test]
+    fn footer_uses_link_words_and_links_only_the_notifiers_urls() {
+        let h = email_html(
+            "t",
+            "b",
+            "Open",
+            "https://p.x/n/1",
+            "You get this because you're on https://evil.x. Change what you get: https://p.x/settings/notifications \u{b7} Stop these emails: https://p.x/api/notify/unsubscribe?a=1&b=2",
+        );
+        assert!(h.contains("<a href=\"https://p.x/settings/notifications\" style=\"color:#6b6560\">Change what you get</a>"));
+        assert!(h.contains(">Stop these emails</a>"));
+        assert!(h.contains("href=\"https://p.x/api/notify/unsubscribe?a=1&amp;b=2\""));
+        assert!(!h.contains("href=\"https://evil.x"));
+        assert!(!h.contains("settings/notifications</a>"));
+    }
+
+    #[test]
+    fn history_links_use_plan_6_path() {
+        let p = ProjectId(Uuid::nil());
+        let e = HistoryEntryId(Uuid::from_u128(1));
+        assert_eq!(
+            history_entry_path(p, e),
+            "/projects/00000000-0000-0000-0000-000000000000/history#entry-00000000-0000-0000-0000-000000000001"
+        );
+    }
+
+    #[test]
+    fn tracer_wording_and_param_counts() {
+        let c = compose(
+            &EventFacts::ReviewReady {
+                project: lumen(),
+                milestone: "Lighting".into(),
+                version: 3,
+                due_on: NaiveDate::from_ymd_opt(2026, 12, 1),
+            },
+            Side::Client,
+            "Asha",
+            1,
+        );
+        assert_eq!(c.title, "Lumen film: Lighting V3 is ready for your review");
+        assert_eq!(c.body, "Please send your feedback by Tue 1 Dec.");
+        let wa = c.whatsapp.unwrap();
+        assert_eq!(
+            wa.params,
+            vec!["Asha", "Lumen film", "Lighting V3", "by Tue 1 Dec"]
+        );
+        let c = compose(
+            &EventFacts::FeedbackArrived {
+                project: lumen(),
+                milestone: "Lighting".into(),
+                version: 3,
+                round: 2,
+                changes: 9,
+                client_name: "Asha".into(),
+                recorded_by: None,
+                over_limit: false,
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(c.title, "LUM: round 2 arrived on Lighting V3");
+        assert_eq!(c.whatsapp.unwrap().params.len(), 4);
+        let c = compose(
+            &EventFacts::AdminAlert {
+                title: "Backups failing".into(),
+                detail: "line\none".into(),
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(
+            c.whatsapp.unwrap().params,
+            vec!["Lena", "Backups failing", "line one"]
+        );
+        assert!(
+            compose(&EventFacts::Test, Side::Client, "Asha", 1)
+                .whatsapp
+                .is_some()
+        );
+        let html = compose(
+            &EventFacts::AdminAlert {
+                title: "<script>".into(),
+                detail: String::new(),
+            },
+            Side::Studio,
+            "x",
+            1,
+        )
+        .email_html;
+        assert!(!html.contains("<script>"));
+    }
+}

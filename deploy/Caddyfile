@@ -16,7 +16,9 @@
 }
 
 {$APP_HOST} {
-	encode zstd gzip
+	# Plan 7: the live stream (/api/live) is never compressed (a compressor buffers events).
+	@compressible not path /api/live
+	encode @compressible zstd gzip
 
 	# One JSON line per request (method, uri, status, duration...). Cookies, the Authorization
 	# header and the OAuth callback's one-time code and state are not logged.
@@ -42,6 +44,16 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
 		-Server
+	}
+
+	# Plan 7 (S6): live updates over server-sent events. Each event is flushed at once, and the
+	# stream is excluded from `encode` above. The API keeps it open for hours (no request
+	# timeout there); Caddy's reverse proxy has no response timeout by default.
+	handle /api/live {
+		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
 	}
 
 	# The API only ever returns JSON or redirects: nothing in it may load anything.

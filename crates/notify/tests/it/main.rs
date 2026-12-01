@@ -1,0 +1,13 @@
+﻿//! All integration tests of the notify crate in one test binary.
+
+mod catalogue;
+mod common;
+mod deliver;
+mod digest;
+mod fanout;
+mod fixes;
+mod outbox;
+mod plan6;
+mod recipients;
+mod reminders;
+mod webhooks;

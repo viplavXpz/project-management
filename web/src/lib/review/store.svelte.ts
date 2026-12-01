@@ -1,7 +1,9 @@
 /**
  * The review page's comment store (D28): the comments of one version as this audience sees them,
- * kept fresh by polling `GET …/comments?since=` every 20 s while the tab is visible and on focus
- * (Plan 7's live channels replace the polling; the endpoint stays as the gap-recovery read).
+ * kept fresh by polling `GET …/comments?since=` every 20 s while the tab is visible and on focus.
+ * Plan 7 (D24): a live hint for this project's comments or review polls at once, and while
+ * live updates are healthy the timer slows to every 5 minutes (the endpoint stays as the
+ * gap-recovery read).
  *
  * Writes go through the page's `mutate()` with `invalidate: false` and then refresh only this
  * store, so the player and the manifests never reload while someone writes (Global
@@ -9,6 +11,7 @@
  */
 import { api, sendJson } from '$lib/api/client';
 import type { Mutator, MutateResult } from '$lib/ui/mutate.svelte';
+import { isLiveHealthy, onLive } from '$lib/live/connection.svelte';
 import { createPoller, mergePage, type Row } from './store-core';
 import type {
 	AnchorBody,
@@ -146,7 +149,12 @@ export class CommentStore {
 			tick: () => void this.poll(),
 			visible: () => document.visibilityState === 'visible',
 			target: window,
-			extra: document
+			extra: document,
+			live: isLiveHealthy,
+			wake: (fn) =>
+				onLive(['comments', 'review', 'versions'], (changes, reset) => {
+					if (reset || changes.some((c) => c.p === this.project)) fn();
+				})
 		});
 	}
 

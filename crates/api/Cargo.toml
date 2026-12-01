@@ -14,6 +14,7 @@ axum.workspace = true
 chrono.workspace = true
 db.workspace = true
 domain.workspace = true
+notify.workspace = true
 providers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,8 +22,12 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 storage.workspace = true
+# Plan 7 (S5): the settings page lists every category.
+strum.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+# Plan 7: server-sent events (S6).
+tokio-stream.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -34,8 +39,12 @@ async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
 dotenvy.workspace = true
+hmac.workspace = true
+sha2.workspace = true
 strum.workspace = true
 url.workspace = true
 db = { workspace = true, features = ["testing"] }
 http-body-util.workspace = true
+# Plan 7: the live-stream tests read a real server's event stream.
+reqwest.workspace = true
 tower = { workspace = true, features = ["util"] }

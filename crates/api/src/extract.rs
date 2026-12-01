@@ -56,6 +56,43 @@ async fn principal_of(state: &AppState, user: UserId) -> Result<Option<Principal
     .await?)
 }
 
+/// What a session resolves to now.
+pub(crate) enum SessionPrincipal {
+    Ok(Principal),
+    /// The person (or, for a preview, the Admin behind it) can no longer get in.
+    Gone,
+    /// The principal belongs to another studio than the session.
+    WrongStudio,
+}
+
+/// The principal of an unexpired session, loaded fresh: the previewed person's (with
+/// `preview_of` set) for a preview, whose Admin must still be active and hold
+/// `preview_as.use`. The one rule behind [`Authed`] and the live stream's re-authorisation.
+pub(crate) async fn principal_for_session(
+    state: &AppState,
+    session: &db::sessions::SessionRow,
+) -> Result<SessionPrincipal, ApiError> {
+    let subject = session.preview_target.unwrap_or(session.user_id);
+    let Some(mut principal) = principal_of(state, subject).await? else {
+        return Ok(SessionPrincipal::Gone);
+    };
+    if principal.studio_id != session.studio_id {
+        return Ok(SessionPrincipal::WrongStudio);
+    }
+    if session.preview_target.is_some() {
+        // The Admin must still be active and still hold the capability, on every request.
+        let admin = principal_of(state, session.user_id).await?;
+        if !admin
+            .as_ref()
+            .is_some_and(|a| can(a, Cap::PreviewAsUse, None))
+        {
+            return Ok(SessionPrincipal::Gone);
+        }
+        principal.preview_of = Some(session.user_id);
+    }
+    Ok(SessionPrincipal::Ok(principal))
+}
+
 impl FromRequestParts<AppState> for Authed {
     type Rejection = ApiError;
 
@@ -76,28 +113,19 @@ impl FromRequestParts<AppState> for Authed {
             }
         };
 
-        let subject = session.preview_target.unwrap_or(session.user_id);
-        let Some(mut principal) = principal_of(state, subject).await? else {
-            // The person can no longer get in (deactivated, or a freelancer whose access
-            // ended): the session ends here, so a later change (a new end date) does not bring
-            // the old session back (review S-12).
-            end_preview(state, &parts.headers, token_hash).await;
-            return Err(ApiError::SignedOut);
-        };
-        if principal.studio_id != session.studio_id {
-            return Err(ApiError::SignedOut);
-        }
-        if session.preview_target.is_some() {
-            // The Admin must still be active and still hold the capability, on every request.
-            let admin = principal_of(state, session.user_id).await?;
-            if !admin
-                .as_ref()
-                .is_some_and(|a| can(a, Cap::PreviewAsUse, None))
-            {
+        let principal = match principal_for_session(state, &session).await? {
+            SessionPrincipal::Ok(p) => p,
+            SessionPrincipal::Gone => {
+                // The person can no longer get in (deactivated, or a freelancer whose access
+                // ended), or the Admin behind a preview lost the right to preview: the session
+                // ends here, so a later change (a new end date) does not bring the old session
+                // back (review S-12).
                 end_preview(state, &parts.headers, token_hash).await;
                 return Err(ApiError::SignedOut);
             }
-            principal.preview_of = Some(session.user_id);
+            SessionPrincipal::WrongStudio => return Err(ApiError::SignedOut),
+        };
+        if session.preview_target.is_some() {
             // A preview only ever expires; it is never touched or extended.
             return Ok(Authed(principal));
         }

@@ -73,6 +73,8 @@ const LEAD_EXCLUDED: &[&str] = &[
     "settings.manage",
     "audit.view",
     "preview_as.use",
+    // Plan 7 (D28): system alerts go to Admins only.
+    "alerts.receive",
 ];
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

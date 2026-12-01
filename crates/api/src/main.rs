@@ -126,7 +126,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&config.app_database_url)
         .await?;
     let grace = Duration::from_secs(config.shutdown_grace_secs);
+    // Plan 7 (S6): the live hub; stopped when shutdown starts, so open streams end and the
+    // graceful shutdown can finish.
+    let live = api::live::Hub::new(db.clone());
     let state = AppState {
+        live: live.clone(),
         db: db.clone(),
         config: Arc::new(config),
         clock: Arc::new(SystemClock),
@@ -138,7 +142,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let addr = bind_addr();
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("listening on {addr}");
-    ops::serve(listener, build_app(state), ops::shutdown_signal()).await?;
+    let shutdown = async move {
+        ops::shutdown_signal().await;
+        live.stop();
+    };
+    ops::serve(listener, build_app(state), shutdown).await?;
 
     let pending = ops::background().running();
     if pending > 0 {

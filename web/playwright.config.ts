@@ -77,14 +77,21 @@ export default defineConfig({
 				env: {
 					APP_DATABASE_URL: dbUrl('xp_app', 'xp_app_dev', n),
 					MIGRATOR_DATABASE_URL: dbUrl('xp_migrator', 'xp_migrator_dev', n),
+					// Plan 7: POST /api/test/notify/drain runs the notification engine as xp_notifier.
+					NOTIFIER_DATABASE_URL: dbUrl('xp_notifier', 'xp_notifier_dev', n),
 					MIGRATE_CREATE_DATABASE: '1',
 					APP_ORIGIN: web,
 					OTP_HMAC_SECRET: 'e2e-only-otp-hmac-secret-0123456789abcdef',
+					// One-click unsubscribe links (gate S-4: not the sign-in secret).
+					NOTIFY_UNSUBSCRIBE_SECRET: 'e2e-only-unsubscribe-secret-0123456789abcdef',
 					EMAIL_PROVIDER: 'capture',
 					GOOGLE_WORKSPACE_DOMAIN: 'xperie.nz,xplorazzi.com',
 					WHATSAPP_PROVIDER: 'fake',
-					// Plan 6: the studio note offers "Also send to the client".
-					CLIENT_NOTIFICATIONS: 'on',
+					// Plan 7: sending is live in the browser suite (the drain sends both channels through
+					// the capture mailbox and the fake WhatsApp), so the pages say so and the studio
+					// note offers "Also send to the client" (Plan 6; derived from these two).
+					NOTIFY_EMAIL: 'on',
+					NOTIFY_WHATSAPP: 'on',
 					...storageEnv,
 					BIND_ADDR: `127.0.0.1:${apiPort(n)}`,
 					RUST_LOG: 'warn',

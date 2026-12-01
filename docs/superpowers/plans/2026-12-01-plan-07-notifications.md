@@ -313,7 +313,7 @@ All: category **UTILITY**, language **`en`** (`WHATSAPP_NOTIFY_LANGUAGE`), no he
 | `xp_finals_withdrawn` | Hi {{1}}, the studio took back {{2}} in {{3}}. Reason: {{4}}. Your studio contact can tell you more. | Asha · Final 1 · Lumen film · A frame was missing in the 4K master |
 | `xp_recorded_for_you` | Recorded on your behalf: {{1}}, agreed {{2}}, {{3}}. Note from the studio: "{{4}}". If this isn't right, reply to the studio. | approval of the plan for Lumen film · on a call · Tue 2 Dec · Asha confirmed all dates on the Monday call |
 | `xp_studio_note` | Hi {{1}}, a note from the studio about {{2}}: "{{3}}". Tap the button to see your project. | Asha · Lumen film · Lighting moves to Monday because of the holiday |
-| `xp_reminder` | Hi {{1}}, a friendly reminder about {{2}}: {{3}}, due {{4}}, is waiting for you. Tap the button to open it. | Asha · Lumen film · your feedback on Lighting V3 · tomorrow |
+| `xp_reminder` | Hi {{1}}, a friendly reminder about {{2}}: {{3}}, {{4}}. Tap the button to open the portal. | Asha · Lumen film · your feedback on Lighting V3 · due tomorrow (final merge: one body for one item or a day's list) |
 | `xp_feedback_arrived` | Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}} changes. Tap the button to open the review. | LUM Lumen film · 2 · Lighting V3 · 9 |
 | `xp_client_approved` | Approval in {{1}}: the client approved {{2}}. Tap the button to see it. | LUM Lumen film · Lighting V3 |
 | `xp_extra_round_requested` | Extra round asked in {{1}}: the client sent round {{2}} on {{3}}, over the limit of {{4}}. Please approve or decline it. | LUM Lumen film · 4 · Lighting · 3 |

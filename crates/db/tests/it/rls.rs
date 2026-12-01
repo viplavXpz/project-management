@@ -35,10 +35,19 @@ const ALL_TABLES: &[&str] = &[
     "invitations",
     "invite_throttle_log",
     "jobs",
+    "live_events",
+    "live_state",
     "message_deliveries",
     "milestone_assignees",
     "milestone_templates",
     "milestones",
+    "notifications",
+    "notify_channel_state",
+    "notify_outbox",
+    "notify_prefs",
+    "notify_profiles",
+    "notify_provider_events",
+    "notify_sends",
     "on_behalf_records",
     "otp_challenges",
     "otp_send_log",
@@ -61,6 +70,7 @@ const ALL_TABLES: &[&str] = &[
     "users",
     "version_items",
     "versions",
+    "whatsapp_consent",
     "working_calendar",
     // Plan 8:
     "media_batch",
@@ -71,6 +81,8 @@ const ALL_TABLES: &[&str] = &[
     "ops_backup_runs",
     // Plan 8 fix round (gate S-1/P-2): the per-person sign-in alert rows.
     "ops_sign_in_alerts",
+    // Plan 7 x 8 (C7-3): hashes of opted-out numbers of erased people.
+    "notify_whatsapp_tombstones",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -78,6 +90,12 @@ const ALL_TABLES: &[&str] = &[
 const NO_DIRECT_ACCESS: &[&str] = &[
     "gc_queue",
     "invite_throttle_log",
+    // Plan 7: read and written only through definer functions and the notifier.
+    "live_events",
+    "live_state",
+    "notify_outbox",
+    "notify_provider_events",
+    "notify_whatsapp_tombstones",
     "otp_challenges",
     "ops_backup_runs",
     "ops_sign_in_alerts",
@@ -526,6 +544,27 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+
+    // Plan 7: one row in each notification table (the outbox and live hints also fill from
+    // the triggers).
+    for sql in [
+        "insert into app.notify_outbox (studio_id, source, action, at, dedupe_key)          values ($1, 'scan', 'digest', now(), 'seed:' || $2::text)",
+        "insert into app.notifications (studio_id, user_id, event, category, title, created_at)          values ($1, $2, 'review_ready', 'reviews', 'Seed', now())",
+        "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, status, send_after)          values ($1, 'review_ready', $2, 'email', 'seed:' || $2::text, 'sent', now())",
+        "insert into app.notify_profiles (user_id, studio_id, time_zone, time_zone_source)          values ($2, $1, 'Asia/Kolkata', 'manual')",
+        "insert into app.notify_prefs (user_id, studio_id, category, channel, enabled)          values ($2, $1, 'reviews', 'email', false)",
+        "insert into app.whatsapp_consent (studio_id, user_id, event, source, at)          values ($1, $2, 'informed', 'portal', now())",
+        "insert into app.notify_channel_state (studio_id, channel) values ($1, 'email')",
+        "insert into app.notify_whatsapp_tombstones (studio_id, phone_sha256, at)          select $1, encode(sha256(convert_to($2::text, 'UTF8')), 'hex'), now()",
+        "insert into app.notify_provider_events (studio_id, provider, kind, at)          values ($1, 'ses', 'delivery', now())",
+    ] {
+        sqlx::query(sql)
+            .bind(w.s.id.as_uuid())
+            .bind(w.riya.as_uuid())
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    }
     // Plan 8 H8: a backup outcome.
     sqlx::query(
         "insert into app.ops_backup_runs (kind, ok, bytes, detail) values ('dump', true, 1, 'seed')",
@@ -987,12 +1026,32 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_reserve_delivery",
         "invite_reserve_request",
         "job_enqueue",
+        "live_capture",
+        "live_file_audience",
+        "live_prune",
+        "live_read",
+        "live_session_gone",
+        "live_version_audience",
         "lock_media_project",
         "media_delete_project",
         "media_restore_project",
         "milestone_people",
         "my_company_ids",
         "next_version_number",
+        "notify_apply_provider_event",
+        "notify_context_is_studio",
+        "notify_enqueue_test",
+        "notify_forget_person",
+        "notify_from_audit",
+        "notify_from_history",
+        "notify_notice_target",
+        "notify_person_data",
+        "notify_project_contact",
+        "notify_raise_alert",
+        "notify_recent_alerts",
+        "notify_set_suppressed",
+        "notify_unsubscribe",
+        "notify_whatsapp_event",
         "on_behalf_matches",
         // Plan 8 H4: the record limit's own count (xp_app), the burst query (owner; H7 grants xp_ops).
         "on_behalf_recorded_since",
@@ -1069,6 +1128,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.
             "contact_eligible_raw",
             "contact_reaches_raw",
+            // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
+            "live_prune",
+            // Plan 6 x 7: the notifier's read of the project contact (xp_notifier only).
+            "notify_project_contact",
         ];
         assert_eq!(
             app_exec,
@@ -1164,7 +1227,9 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
             roles == vec!["xp_migrator".to_string()]
                 || roles == vec!["xp_app".to_string()]
                 // The media worker (Plan 3, D12) has its own policies, all named worker_*.
-                || (roles == vec!["xp_worker".to_string()] && name.starts_with("worker_")),
+                || (roles == vec!["xp_worker".to_string()] && name.starts_with("worker_"))
+                // The notifier (Plan 7, D29): notifier_* policies.
+                || (roles == vec!["xp_notifier".to_string()] && name.starts_with("notifier_")),
             "{table}: policy for unexpected roles {roles:?}"
         );
         for expr in [r.get::<String, _>(4), r.get::<String, _>(5)] {
@@ -1278,7 +1343,9 @@ async fn studio_isolation_two_studios(pool: PgPool) {
             .await
             .unwrap();
             assert_eq!(foreign, 0, "{table}: studio B row visible to {user}");
-            if user == w.admin && *table != "audit_events" {
+            // Plan 7: notices, mutes and consent are personal (the seed is the client's).
+            let personal = ["notifications", "notify_prefs", "whatsapp_consent"].contains(table);
+            if user == w.admin && *table != "audit_events" && !personal {
                 assert!(
                     own > 0,
                     "{table}: studio A admin should see own studio rows"

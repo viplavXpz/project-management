@@ -3,6 +3,7 @@
 
 mod access_lifecycle;
 mod admin_jobs;
+mod admin_notify;
 mod audit;
 mod bootstrap;
 mod briefs;
@@ -25,13 +26,19 @@ mod gate_fixes;
 mod google_sign_in;
 mod health;
 mod history;
+mod hooks;
 mod invitations;
 mod isolation;
+// Plan 7
+mod live;
 mod media_access;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
 mod my_work;
+mod notices;
+mod notify_drain;
+mod notify_prefs;
 mod openapi;
 mod ops;
 mod otp_sign_in;

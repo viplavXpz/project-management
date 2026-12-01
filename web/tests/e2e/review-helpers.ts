@@ -91,3 +91,15 @@ export async function shownGrey(page: Page): Promise<number> {
 export async function expectGrey(page: Page, n: number) {
 	await expect.poll(async () => Math.abs((await shownGrey(page)) - expectedGrey(n)), { timeout: 10_000 }).toBeLessThanOrEqual(6);
 }
+
+/**
+ * The next 12:00 Asia/Kolkata (06:30 UTC) at or after the real clock. The notification engine
+ * holds messages during the recipient's quiet hours (9 pm to 9 am), so a spec that drains at
+ * the real time would send nothing when it runs at night; it drains at this instant instead.
+ */
+export function wakingHours(): string {
+	const now = new Date();
+	const noon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 6, 30));
+	if (noon.getTime() < now.getTime()) noon.setUTCDate(noon.getUTCDate() + 1);
+	return noon.toISOString();
+}

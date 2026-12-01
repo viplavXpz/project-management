@@ -921,3 +921,51 @@ async fn an_ended_freelancer_does_not_inherit_the_first_task(pool: PgPool) {
         0
     );
 }
+
+/// Plan 7 QA-6: Planning-page writes name who they put on the work, so the notifier can tell
+/// them (a task created with an assignee; people added to a milestone).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn planning_assignments_are_announced(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let p = plan(&w).await;
+    let tasks = format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review);
+    let (status, _) = call(h, Method::POST, &tasks, &w.asha_s, Some(json!({"name": "Comp", "planned_start": "2026-12-02", "planned_end": "2026-12-03", "assignee_user_id": p.arjun}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: (String, String) = sqlx::query_as(
+        "select (data -> 'after' ->> 'assignee'), (data -> 'after' ->> 'start') from app.audit_events \
+         where action = 'task.created' order by at desc limit 1",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(created, (p.arjun.to_string(), "2026-12-02".to_string()));
+    let rows: i64 =
+        sqlx::query_scalar("select count(*) from app.notify_outbox where action = 'task.created'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(rows, 1, "the outbox copies it");
+
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review),
+        &w.asha_s,
+        Some(json!({"user_ids": [p.arjun]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let to: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'to' from app.audit_events where action = 'milestone.assigned'          and target_id = $1",
+    )
+    .bind(p.review.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        to,
+        vec![Some(p.arjun.to_string())],
+        "one entry per person added"
+    );
+}

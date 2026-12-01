@@ -99,6 +99,9 @@ catalogue! {
     SettingsManage, "settings.manage", "Admin", "Manage settings", StudioOnly, true, true;
     AuditView, "audit.view", "Admin", "View the audit log", StudioOnly, false, true;
     PreviewAsUse, "preview_as.use", "Admin", "Preview as another user", StudioOnly, false, true;
+    // Plan 7
+    NotifyDigest, "notify.digest", "Notifications", "Receive the daily studio summary", StudioOnly, false, true;
+    AlertsReceive, "alerts.receive", "Notifications", "Receive system alerts", StudioOnly, false, true;
     // Plan 8: H3 decision-history export (D3). Lead and Admin by default; custom roles may get it.
     HistoryExport, "history.export", "Client decisions", "Export a project's decision history", StudioOnly, false, false;
 }

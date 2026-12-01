@@ -21,6 +21,9 @@ import type { PageServerLoad } from './$types';
 
 /** One project: the studio's workspace, or the client's view of how it is going. */
 export const load: PageServerLoad = async ({ fetch, request, params, locals, depends }) => {
+	// QA-2: its fetches go to API_BASE_URL (untracked), so live hints refresh it by this key
+	// (`keysFor` in $lib/live/topics.ts).
+	depends(`app:project:${params.id}`);
 	const cookie = request.headers.get('cookie');
 	const base = `/api/projects/${encodeURIComponent(params.id)}`;
 	const signIn = `/sign-in?return_to=${encodeURIComponent(`/projects/${params.id}`)}`;

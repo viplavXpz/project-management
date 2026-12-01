@@ -1,0 +1,1 @@
+{"object":"whatsapp_business_account","entry":[{"id":"WABA","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"display_phone_number":"15550001111","phone_number_id":"PNID"},"statuses":[{"id":"wamid.OUT1","status":"failed","timestamp":"1764559800","recipient_id":"919800000010","errors":[{"code":131026,"title":"Message undeliverable"}]}]}}]}]}

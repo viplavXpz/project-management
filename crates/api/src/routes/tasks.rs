@@ -229,11 +229,17 @@ async fn create(
             .await?,
         )?
         .ok_or(ApiError::Internal("task id"))?;
-        record(
-            c,
-            audit(&p, "task.created", created.as_uuid(), project, now),
-        )
-        .await?;
+        // QA-6: the values, so whoever is put on it hears (the notifier's AssignedToYou).
+        let mut entry = audit(&p, "task.created", created.as_uuid(), project, now);
+        entry.data = json!({
+            "project": project,
+            "after": {
+                "start": body.planned_start,
+                "end": body.planned_end,
+                "assignee": body.assignee_user_id,
+            },
+        });
+        record(c, entry).await?;
         Ok::<_, ApiError>(created)
     })
     .await?;
@@ -278,9 +284,8 @@ async fn update(
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let seen = owned_task(c, project, milestone, task)
-            .await?
-            .assignee_user_id;
+        let seen_row = owned_task(c, project, milestone, task).await?;
+        let seen = seen_row.assignee_user_id;
         let new_assignee = body.assignee_user_id.flatten();
         if new_assignee.map(UserId) != seen {
             check_new_assignee(c, new_assignee, now).await?;
@@ -300,7 +305,26 @@ async fn update(
         {
             db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
         }
-        record(c, audit(&p, "task.updated", task.as_uuid(), project, now)).await?;
+        // What changed (before and after), so the notifier can tell the assignee about new work
+        // and new dates (Plan 7). The assignee before is the one read under the lock.
+        let after = db::tasks::get(c, task).await?;
+        let mut entry = audit(&p, "task.updated", task.as_uuid(), project, now);
+        if let Some(after) = after {
+            entry.data = json!({
+                "project": project,
+                "before": {
+                    "start": seen_row.planned_start,
+                    "end": seen_row.planned_end,
+                    "assignee": before,
+                },
+                "after": {
+                    "start": after.planned_start,
+                    "end": after.planned_end,
+                    "assignee": after.assignee_user_id,
+                },
+            });
+        }
+        record(c, entry).await?;
         Ok::<_, ApiError>(())
     })
     .await?;

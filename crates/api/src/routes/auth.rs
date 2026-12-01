@@ -246,6 +246,7 @@ fn otp_email(to: String, code: &str, configuration_set: &str) -> EmailMessage {
              it, you can ignore this email.</p>"
         )),
         configuration_set: (!configuration_set.is_empty()).then(|| configuration_set.to_string()),
+        ..Default::default()
     }
 }
 
@@ -392,7 +393,14 @@ async fn verify_code(
         db::otp::VerifyOutcome::FailedAlert { user, failures } => {
             use crate::abuse::RaiseAlert as _;
             let alert = crate::abuse::sign_in_alert(user, failures, &state.config.app_origin, now);
-            if let Ok(mut conn) = state.db.acquire().await {
+            // Never block sign-in on the alert; if it cannot be raised, the key and count
+            // reach the log.
+            if let Ok(mut conn) = state.db.acquire().await
+                && let Err(e) = crate::abuse::Plan7Alerts
+                    .raise(&mut conn, &alert, now)
+                    .await
+            {
+                tracing::warn!(error = %e, "sign-in alert not raised");
                 let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
             }
             return Err(ApiError::InvalidCode);

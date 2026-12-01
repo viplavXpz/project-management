@@ -506,6 +506,22 @@ async fn tasks_assignees_and_status_flow(pool: PgPool) {
             "{action}"
         );
     }
+    // Plan 7 (S2): the Planning page's task edit records what changed, so the assignee hears
+    // about new work and new dates (the same shape as the schedule's audit).
+    let data: serde_json::Value =
+        sqlx::query_scalar("select data from app.audit_events where action = 'task.updated'")
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(data["project"], json!(w.p1));
+    assert_eq!(data["before"]["assignee"], json!(w.arun.as_uuid()));
+    assert!(data["after"]["assignee"].is_null(), "{data}");
+    for side in ["before", "after"] {
+        assert!(
+            data[side]["start"].is_string() && data[side]["end"].is_string(),
+            "{data}"
+        );
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

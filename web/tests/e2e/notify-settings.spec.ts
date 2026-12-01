@@ -1,0 +1,204 @@
+/**
+ * Plan 7 S5: the bell, `/n/{id}`, the notification settings page, the first-sign-in WhatsApp
+ * notice and the time zone. Notices are seeded through `POST /api/test/notify/notice` (no
+ * engine involved); the engine's own behaviour is covered by notify-review.spec.ts.
+ */
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
+import { reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
+
+test.use({ baseURL: WEB });
+
+function freshPhone() {
+	return `+9197${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+}
+
+async function notice(
+	request: APIRequestContext,
+	email: string,
+	title: string,
+	extra: Record<string, unknown> = {}
+): Promise<string> {
+	const res = await request.post(`${API}/api/test/notify/notice`, { data: { email, title, ...extra } });
+	expect(res.ok(), `seed notice: ${await res.text()}`).toBeTruthy();
+	return (await res.json()).id as string;
+}
+
+async function setup(request: APIRequestContext): Promise<ReviewFixture> {
+	await seed(request);
+	return reviewFixture(request, { state: 'shared' });
+}
+
+async function open(page: Page, path: string) {
+	await page.goto(path);
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+test('bell_shows_unread_and_marks_read', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	for (const title of ['First', 'Second', 'Third']) {
+		await notice(request, client.email, title, { project_id: f.project_id, target: `/projects/${f.project_id}` });
+	}
+	await signInAs(page, client.email);
+	await open(page, '/');
+
+	const bell = page.getByRole('button', { name: 'Notifications, 3 unread' });
+	await expect(bell).toBeVisible();
+	await bell.click();
+	const panel = page.getByRole('dialog', { name: 'Notifications' });
+	await expect(panel.getByRole('link', { name: /Third/ })).toBeVisible();
+	await panel.getByRole('button', { name: 'Mark all as read' }).click();
+	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(panel.getByText('Unread:')).toHaveCount(0);
+
+	// The count survives a reload: it is read on the server.
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+});
+
+test('category_filter_waits_for_apply', async ({ page, request }) => {
+	const f = await setup(request);
+	await signInAs(page, f.client_lead!.email);
+	await open(page, '/notifications');
+	await page.getByLabel('Show').selectOption('reviews');
+	// Choosing does nothing by itself (a keyboard user can arrow through the list).
+	await expect(page).toHaveURL(/\/notifications$/);
+	await page.getByRole('button', { name: 'Apply' }).click();
+	await expect(page).toHaveURL(/\/notifications\?category=reviews$/);
+});
+
+test('notice_link_lands_on_target', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	const id = await notice(request, client.email, 'Version ready', {
+		project_id: f.project_id,
+		target: `/projects/${f.project_id}`
+	});
+	await signInAs(page, client.email);
+	await open(page, `/n/${id}`);
+	await expect(page).toHaveURL(new RegExp(`/projects/${f.project_id}$`));
+	// Following the link marked it read.
+	const unread = await (await page.request.get('/api/me/notices/unread')).json();
+	expect(unread.count).toBe(0);
+
+	// An id that is not a notice, or not for a page the person may open, is the same not-found.
+	const res = await page.request.get(`/api/notify/link/00000000-0000-4000-8000-000000000000`);
+	expect(res.status()).toBe(404);
+});
+
+test('mute_email_for_reviews', async ({ page, request }) => {
+	const f = await setup(request);
+	await signInAs(page, f.client_lead!.email);
+	await open(page, '/settings/notifications');
+
+	const email = page.getByRole('switch', { name: 'Email for Reviews' });
+	await expect(email).toBeChecked();
+	await email.click();
+	await expect(email).not.toBeChecked();
+	await expect(page.getByText('Saved').first()).toBeVisible();
+
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).not.toBeChecked();
+	// Muting one channel leaves the others.
+	await expect(page.getByRole('switch', { name: 'Email for Review rounds' })).toBeChecked();
+	await expect(page.getByText('Quiet hours: 9 pm – 9 am (your time)')).toBeVisible();
+});
+
+test('cannot_turn_off_last_channel_for_recorded', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	const phone = await request.post(`${API}/api/test/notify/informed`, {
+		data: { email: client.email, phone: freshPhone() }
+	});
+	expect(phone.ok()).toBeTruthy();
+	await signInAs(page, client.email);
+	await open(page, '/settings/notifications');
+
+	const wa = page.getByRole('switch', { name: 'WhatsApp for Decisions recorded for you' });
+	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
+	await expect(mail).toBeEnabled();
+	await wa.click();
+	await expect(wa).not.toBeChecked();
+	// Email is now the last way of reaching them for this category: it cannot be turned off.
+	await expect(mail).toBeDisabled();
+	await expect(page.getByText('At least one way of reaching you has to stay on for this.')).toBeVisible();
+	// The server says the same if asked directly.
+	const res = await page.request.put('/api/me/notify/prefs', {
+		data: { category: 'recorded_for_you', channel: 'email', on: false }
+	});
+	expect(res.status()).toBe(422);
+	expect((await res.json()).error).toBe('last_channel');
+});
+
+test('whatsapp_notice_on_first_sign_in', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	const give = await request.post(`${API}/api/test/notify/phone`, {
+		data: { email: client.email, phone: freshPhone() }
+	});
+	expect(give.ok()).toBeTruthy();
+	await signInAs(page, client.email);
+	await open(page, '/');
+
+	const banner = page.getByRole('region', { name: 'Updates also come to your WhatsApp' });
+	await expect(banner).toBeVisible();
+	await banner.getByRole('button', { name: 'Turn off WhatsApp' }).click();
+	await expect(banner).toBeHidden();
+
+	// It shows once, and the choice stuck.
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByRole('region', { name: 'Updates also come to your WhatsApp' })).toHaveCount(0);
+	await open(page, '/settings/notifications');
+	await expect(page.getByRole('switch', { name: 'WhatsApp', exact: true })).not.toBeChecked();
+});
+
+test('time_zone_is_taken_from_the_browser', async ({ browser, request }) => {
+	const f = await setup(request);
+	const context = await browser.newContext({ baseURL: WEB, timezoneId: 'Europe/London' });
+	const page = await context.newPage();
+	await signInAs(page, f.client_lead!.email);
+	await open(page, '/');
+	await expect
+		.poll(async () => (await (await page.request.get('/api/me/notify')).json()).time_zone)
+		.toEqual({ tz: 'Europe/London', source: 'browser' });
+
+	// A zone chosen on the settings page is kept over what the browser says.
+	await open(page, '/settings/notifications');
+	await page.getByLabel('Your time zone').selectOption('Asia/Dubai');
+	await expect(page.getByText('You chose this time zone.')).toBeVisible();
+	await open(page, '/');
+	const tz = (await (await page.request.get('/api/me/notify')).json()).time_zone;
+	expect(tz).toEqual({ tz: 'Asia/Dubai', source: 'manual' });
+	await context.close();
+});
+
+test('settings_at_375_has_no_horizontal_scroll', async ({ page, request }) => {
+	const f = await setup(request);
+	await signInAs(page, f.client_lead!.email);
+	await page.setViewportSize({ width: 375, height: 812 });
+	await open(page, '/settings/notifications');
+	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toBeVisible();
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+	expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('forwarded_notice_link_asks_to_sign_in', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	const id = await notice(request, client.email, 'Version ready', {
+		project_id: f.project_id,
+		target: `/projects/${f.project_id}`
+	});
+	// Signed out: the link never signs anyone in; it asks, then comes back.
+	await page.goto(`/n/${id}`);
+	await expect(page).toHaveURL(/\/sign-in\?return_to=/);
+	expect(decodeURIComponent(new URL(page.url()).searchParams.get('return_to') ?? '')).toBe(`/n/${id}`);
+
+	await signInAs(page, client.email);
+	await open(page, `/n/${id}`);
+	await expect(page).toHaveURL(new RegExp(`/projects/${f.project_id}$`));
+});

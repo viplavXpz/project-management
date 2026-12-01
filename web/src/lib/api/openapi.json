@@ -453,6 +453,55 @@
         ]
       }
     },
+    "/api/admin/notify": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "overview",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminNotifyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/notify/email/resume": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "resume_email",
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/people/{id}/clear-sign-in-lock": {
       "post": {
         "tags": [
@@ -1608,6 +1657,162 @@
         }
       }
     },
+    "/api/hooks/ses": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "operationId": "ses",
+        "requestBody": {
+          "description": "An SNS message (signed)",
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "413": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/hooks/whatsapp": {
+      "get": {
+        "tags": [
+          "notify"
+        ],
+        "operationId": "whatsapp_verify",
+        "parameters": [
+          {
+            "name": "hub.mode",
+            "in": "query",
+            "description": "subscribe",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.verify_token",
+            "in": "query",
+            "description": "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hub.challenge",
+            "in": "query",
+            "description": "Echoed back",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "operationId": "whatsapp",
+        "requestBody": {
+          "description": "A Meta webhook body (signed)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "413": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/api/live": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "The live stream of hints for the signed-in person.",
+        "operationId": "live_stream",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "path",
+            "description": "Resume after this cursor (`h.<n>`, from the last `sync`); `Last-Event-ID` also works.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of hints (hello, change, sync, reset, access, signed_out; a ping event every 25 s)",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (signed_out)"
+          },
+          "503": {
+            "description": "Too many open streams in this process (live_busy)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me": {
       "get": {
         "tags": [
@@ -1689,6 +1894,320 @@
           },
           "404": {
             "description": "studio callers"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notices": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "The caller's notices.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "path",
+            "description": "Page after this notice (the previous answer's `next`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "1 to 100; default 30.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "category",
+            "in": "path",
+            "description": "One category key.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notices/read": {
+      "post": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Mark notices read.",
+        "operationId": "mark_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notices/unread": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "How many of the caller's notices are unread.",
+        "operationId": "unread",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify": {
+      "get": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "The caller's notification settings.",
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettings"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/informed": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "The first-sign-in WhatsApp notice was shown and answered.",
+        "operationId": "informed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InformedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/prefs": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Turn one category and channel on or off.",
+        "operationId": "set_pref",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrefBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "unknown_category | channel_not_offered | last_channel"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/test": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Queue a test message to the caller's own channels.",
+        "operationId": "test_message",
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "429": {
+            "description": "too_many_tests"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/whatsapp": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Turn WhatsApp on or off for everything.",
+        "operationId": "set_whatsapp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "no_phone"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/time-zone": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Store the person's time zone.",
+        "operationId": "set_time_zone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeZoneBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "invalid_time_zone"
           }
         },
         "security": [
@@ -1859,6 +2378,176 @@
             "session": []
           }
         ]
+      }
+    },
+    "/api/notify/link/{id}": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Where a notice leads, when the caller may open it.",
+        "operationId": "link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notice id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkTarget"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/notify/unsubscribe": {
+      "get": {
+        "tags": [
+          "notify"
+        ],
+        "operationId": "unsubscribe_link",
+        "parameters": [
+          {
+            "name": "u",
+            "in": "path",
+            "description": "The person.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "c",
+            "in": "path",
+            "description": "The category (`reviews`, …).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "ch",
+            "in": "path",
+            "description": "The channel (`email`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "t",
+            "in": "path",
+            "description": "The signature S1 put in the link.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "To the confirmation page"
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "operationId": "unsubscribe_one_click",
+        "parameters": [
+          {
+            "name": "u",
+            "in": "path",
+            "description": "The person.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "c",
+            "in": "path",
+            "description": "The category (`reviews`, …).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "ch",
+            "in": "path",
+            "description": "The channel (`email`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "t",
+            "in": "path",
+            "description": "The signature S1 put in the link.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        }
       }
     },
     "/api/projects": {
@@ -7921,6 +8610,50 @@
           }
         }
       },
+      "AdminNotifyView": {
+        "type": "object",
+        "required": [
+          "email",
+          "whatsapp",
+          "queue",
+          "recent_alerts",
+          "failed_7d"
+        ],
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/EmailStatusView"
+          },
+          "failed_7d": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FailureCountView"
+            }
+          },
+          "people": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/UnreachablePersonView"
+            },
+            "description": "Only with `users.manage`."
+          },
+          "queue": {
+            "$ref": "#/components/schemas/QueueView"
+          },
+          "recent_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentAlertView"
+            },
+            "description": "The 20 latest admin alerts, newest first."
+          },
+          "whatsapp": {
+            "$ref": "#/components/schemas/WhatsAppStatusView"
+          }
+        }
+      },
       "AdminUserView": {
         "type": "object",
         "description": "One user for the Admin. Absent (not null) when it does not apply.",
@@ -8856,6 +9589,58 @@
           }
         }
       },
+      "Category": {
+        "type": "string",
+        "description": "A category people can mute per channel (D5).",
+        "enum": [
+          "reviews",
+          "plans_dates",
+          "rounds",
+          "delivery",
+          "recorded_for_you",
+          "studio_notes",
+          "reminders",
+          "feedback",
+          "client_answers",
+          "my_work",
+          "team_recorded",
+          "client_delays",
+          "clashes",
+          "digest",
+          "admin_alerts"
+        ]
+      },
+      "CategoryRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "side",
+          "channels",
+          "keeps_one",
+          "always_on"
+        ],
+        "properties": {
+          "always_on": {
+            "type": "boolean",
+            "description": "Admin alerts: always sent, no switches."
+          },
+          "channels": {
+            "$ref": "#/components/schemas/Channels",
+            "description": "The switches shown. Empty for admin alerts (they are always sent)."
+          },
+          "keeps_one": {
+            "type": "boolean",
+            "description": "At least one channel must stay on (the last switch cannot be turned off)."
+          },
+          "key": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "side": {
+            "type": "string",
+            "description": "`client` or `studio`."
+          }
+        }
+      },
       "ChallengeResponse": {
         "type": "object",
         "description": "Documentation-only: the body of `202` for `POST /api/auth/code/request`.",
@@ -9236,6 +10021,25 @@
           "email",
           "whatsapp"
         ]
+      },
+      "Channels": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether email is on for the category; absent when the category has no email."
+          },
+          "whatsapp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether WhatsApp is on for the category; absent when the category has none."
+          }
+        }
       },
       "ClientHome": {
         "type": "object",
@@ -11011,6 +11815,110 @@
           }
         }
       },
+      "EmailPausedView": {
+        "type": "object",
+        "required": [
+          "since"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailState": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suppressed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Suppressed",
+                "description": "Email to this address is stopped after a bounce or a complaint."
+              }
+            ]
+          }
+        }
+      },
+      "EmailStatusView": {
+        "type": "object",
+        "required": [
+          "live",
+          "sends_30d",
+          "bounces_30d",
+          "complaints_30d",
+          "bounce_rate",
+          "complaint_rate",
+          "bounce_limit",
+          "complaint_limit",
+          "min_sends"
+        ],
+        "properties": {
+          "bounce_limit": {
+            "type": "number",
+            "format": "double",
+            "description": "The rates at which email is paused (half of SES's own limits)."
+          },
+          "bounce_rate": {
+            "type": "number",
+            "format": "double",
+            "description": "A ratio (0.006 = 0.6%)."
+          },
+          "bounces_30d": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "complaint_limit": {
+            "type": "number",
+            "format": "double"
+          },
+          "complaint_rate": {
+            "type": "number",
+            "format": "double"
+          },
+          "complaints_30d": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Switched on by `NOTIFY_EMAIL`."
+          },
+          "min_sends": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Fewer sends than this and the guard does not act."
+          },
+          "paused": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/EmailPausedView"
+              }
+            ]
+          },
+          "sends_30d": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "EraseBody": {
         "type": "object",
         "required": [
@@ -11036,6 +11944,37 @@
           }
         },
         "additionalProperties": false
+      },
+      "EventKey": {
+        "type": "string",
+        "description": "Every event of the catalogue.",
+        "enum": [
+          "review_ready",
+          "plan_sent",
+          "date_change_requested",
+          "extra_round_decided",
+          "round_not_counted",
+          "review_reopened",
+          "finals_released",
+          "finals_withdrawn",
+          "recorded_for_you",
+          "studio_note",
+          "reminder",
+          "feedback_arrived",
+          "client_approved",
+          "extra_round_requested",
+          "plan_confirmed",
+          "date_change_answered",
+          "assigned_to_you",
+          "dates_changed",
+          "client_late",
+          "recorded_by_colleague",
+          "whatsapp_reply",
+          "double_booked",
+          "digest",
+          "admin_alert",
+          "test"
+        ]
       },
       "ExportQueued": {
         "type": "object",
@@ -11117,6 +12056,26 @@
               "null"
             ],
             "description": "Required to decline (the client reads it); 1–500 characters."
+          }
+        }
+      },
+      "FailureCountView": {
+        "type": "object",
+        "required": [
+          "event",
+          "channel",
+          "count"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "event": {
+            "type": "string"
           }
         }
       },
@@ -11906,6 +12865,18 @@
           }
         }
       },
+      "InformedBody": {
+        "type": "object",
+        "required": [
+          "whatsapp_on"
+        ],
+        "properties": {
+          "whatsapp_on": {
+            "type": "boolean",
+            "description": "The person's answer on the notice: leave WhatsApp on, or turn it off."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "`{id, expires_at}`: the same for every audience.",
@@ -12157,6 +13128,18 @@
           "softbox",
           "daylight"
         ]
+      },
+      "LinkTarget": {
+        "type": "object",
+        "required": [
+          "href"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "An app path, always starting with `/`."
+          }
+        }
       },
       "MeResponse": {
         "type": "object",
@@ -13489,6 +14472,140 @@
           }
         }
       },
+      "NoticeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "NoticeItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "title",
+          "body",
+          "created_at",
+          "read"
+        ],
+        "properties": {
+          "batch_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Notices with the same key are shown as one group on `/notifications`."
+          },
+          "body": {
+            "type": "string"
+          },
+          "category": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Category",
+                "description": "Absent only for the test message."
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventKey"
+          },
+          "id": {
+            "$ref": "#/components/schemas/NoticeId"
+          },
+          "project_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              }
+            ]
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "NoticePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoticeItem"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoticeId",
+                "description": "Pass as `before` for the next page; absent on the last page."
+              }
+            ]
+          }
+        }
+      },
+      "NotifySettings": {
+        "type": "object",
+        "required": [
+          "categories",
+          "whatsapp",
+          "email",
+          "time_zone",
+          "quiet_hours",
+          "reachable",
+          "email_live",
+          "whatsapp_live"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategoryRow"
+            }
+          },
+          "email": {
+            "$ref": "#/components/schemas/EmailState"
+          },
+          "email_live": {
+            "type": "boolean",
+            "description": "Notification email really goes out (`NOTIFY_EMAIL=on`, P-3). Off: messages are only\nrecorded, and the page must not promise them."
+          },
+          "quiet_hours": {
+            "type": "string",
+            "description": "Always \"21:00-09:00\", in the person's own time zone."
+          },
+          "reachable": {
+            "type": "boolean",
+            "description": "At least one channel can reach the person now."
+          },
+          "time_zone": {
+            "$ref": "#/components/schemas/TimeZoneState"
+          },
+          "whatsapp": {
+            "$ref": "#/components/schemas/WhatsAppState"
+          },
+          "whatsapp_live": {
+            "type": "boolean",
+            "description": "WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3)."
+          }
+        }
+      },
       "OnBehalfClient": {
         "type": "object",
         "description": "A decision the studio recorded on the client's behalf, as the client reads it: how, when\nand the note; never who recorded it.",
@@ -13537,6 +14654,17 @@
           },
           "via": {
             "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
+      "OnBody": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
           }
         }
       },
@@ -13981,6 +15109,25 @@
           "not_sent",
           "waiting_for_client"
         ]
+      },
+      "PrefBody": {
+        "type": "object",
+        "required": [
+          "category",
+          "channel",
+          "on"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        }
       },
       "PreviewInfo": {
         "type": "object",
@@ -14541,6 +15688,65 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "QueueView": {
+        "type": "object",
+        "description": "Messages waiting to go (P-9): held (quiet hours, or email paused) and queued.",
+        "required": [
+          "held",
+          "queued"
+        ],
+        "properties": {
+          "held": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReadBody": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NoticeId"
+            },
+            "description": "Notices to mark read; leave out for all."
+          }
+        }
+      },
+      "RecentAlertView": {
+        "type": "object",
+        "description": "An admin alert raised lately (P-9).",
+        "required": [
+          "kind",
+          "title",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -16734,6 +17940,22 @@
           }
         }
       },
+      "Suppressed": {
+        "type": "object",
+        "required": [
+          "reason",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`bounce` or `complaint`."
+          }
+        }
+      },
       "TaskId": {
         "type": "string",
         "format": "uuid"
@@ -16833,6 +18055,39 @@
           }
         }
       },
+      "TimeZoneBody": {
+        "type": "object",
+        "required": [
+          "tz",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`browser` (detected) or `manual` (chosen on the settings page)."
+          },
+          "tz": {
+            "type": "string"
+          }
+        }
+      },
+      "TimeZoneState": {
+        "type": "object",
+        "required": [
+          "tz",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`browser`, `manual` or `default`."
+          },
+          "tz": {
+            "type": "string",
+            "description": "The IANA name in use (IST, `Asia/Kolkata`, when none is stored)."
+          }
+        }
+      },
       "Turn": {
         "type": "string",
         "enum": [
@@ -16868,6 +18123,74 @@
           },
           "uploaded_at": {
             "type": "string"
+          }
+        }
+      },
+      "UnreachablePersonView": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "whatsapp_opted_out",
+          "whatsapp_unreachable"
+        ],
+        "properties": {
+          "email_suppressed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UnreachableReasonView"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "whatsapp_opted_out": {
+            "type": "boolean"
+          },
+          "whatsapp_unreachable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UnreachableReasonView": {
+        "type": "object",
+        "required": [
+          "reason",
+          "at"
+        ],
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`bounce` or `complaint`."
+          }
+        }
+      },
+      "UnreadCount": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -17475,6 +18798,82 @@
               "null"
             ],
             "description": "The person being previewed, in a preview-as session."
+          }
+        }
+      },
+      "WhatsAppState": {
+        "type": "object",
+        "required": [
+          "available",
+          "on",
+          "informed",
+          "unreachable",
+          "opted_out_by_reply"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "The person has a phone number on file."
+          },
+          "informed": {
+            "type": "boolean",
+            "description": "The first-sign-in notice has been shown."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "WhatsApp messages may be sent (a phone, and not opted out)."
+          },
+          "opted_out_by_reply": {
+            "type": "boolean",
+            "description": "WhatsApp is off because the person replied STOP on WhatsApp (P-8)."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The phone, for display (E.164)."
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "Meta said the number is not on WhatsApp; WhatsApp is skipped for now."
+          }
+        }
+      },
+      "WhatsAppStatusView": {
+        "type": "object",
+        "required": [
+          "live",
+          "unique_24h",
+          "limit",
+          "templates_approved",
+          "templates_total"
+        ],
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`WHATSAPP_DAILY_UNIQUE_LIMIT`; new people get email from 90% of it.",
+            "minimum": 0
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Switched on by `NOTIFY_WHATSAPP`."
+          },
+          "templates_approved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "templates_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "unique_24h": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People messaged in the last 24 hours."
           }
         }
       },

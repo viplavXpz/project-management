@@ -172,6 +172,7 @@ fn invitation_email(state: &AppState, d: &Delivery) -> EmailMessage {
         ),
         html: None,
         configuration_set: None,
+        ..Default::default()
     }
 }
 

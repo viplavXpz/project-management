@@ -36,6 +36,9 @@ mod uploads;
 mod versions;
 mod worker_gate;
 mod worker_side;
+// Plan 7
+mod live_events;
+mod notify_schema;
 // Plan 8:
 mod auth_hygiene;
 mod exports;

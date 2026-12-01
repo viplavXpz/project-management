@@ -120,6 +120,7 @@ pub async fn harness_with(pool: PgPool, tweak: impl FnOnce(&mut Config)) -> Harn
     let storage = Arc::new(storage::MemoryStore::new());
     let state = AppState {
         db: db.app.clone(),
+        live: api::live::Hub::new(db.app.clone()),
         config: Arc::new(config),
         clock: clock.clone(),
         email: Arc::new(email.clone()),

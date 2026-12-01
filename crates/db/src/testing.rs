@@ -80,6 +80,28 @@ impl TestDb {
         Ok(pool)
     }
 
+    /// A pool on the test database acting as the notification role `xp_notifier` (Plan 7): the
+    /// [`TestDb::worker_pool`] pattern with `set role xp_notifier`.
+    pub async fn notifier_pool(&self) -> sqlx::Result<PgPool> {
+        let opts = (*self.admin.connect_options()).clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .idle_timeout(Some(Duration::from_secs(1)))
+            .after_connect(|conn, _meta| {
+                Box::pin(async move {
+                    sqlx::query("set role xp_notifier").execute(conn).await?;
+                    Ok(())
+                })
+            })
+            .connect_with(opts)
+            .await?;
+        let who: String = sqlx::query_scalar("select current_user::text")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(who, "xp_notifier", "notifier pool must act as xp_notifier");
+        Ok(pool)
+    }
+
     /// Create a studio and return a fixture handle scoped to it.
     pub async fn studio(&self, name: &str) -> sqlx::Result<StudioFixture> {
         let id: Uuid =

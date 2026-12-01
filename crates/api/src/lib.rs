@@ -13,6 +13,8 @@ pub mod error;
 // Plan 8: H3 decision-history export (rows, CSV, HTML).
 pub mod export;
 pub mod extract;
+// Plan 7: live updates (S6).
+pub mod live;
 pub mod openapi;
 pub mod ops;
 pub mod preview_guard;
@@ -27,7 +29,11 @@ pub mod test_support;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_client_home;
 #[cfg(feature = "test-endpoints")]
+pub mod test_support_hooks;
+#[cfg(feature = "test-endpoints")]
 pub mod test_support_my_work;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_notify;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_schedule;
 
@@ -89,6 +95,12 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
+        // Plan 7 (S5)
+        .merge(routes::notices::router())
+        .merge(routes::notify_prefs::router())
+        // Plan 7 (S3): webhooks, one-click unsubscribe, the admin notification page.
+        .merge(routes::hooks::router())
+        .merge(routes::admin_notify::router())
         // Plan 8:
         .merge(routes::privacy::router())
         .merge(routes::project_media_admin::router())
@@ -104,7 +116,9 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support::router())
         .merge(test_support_schedule::router())
         .merge(test_support_my_work::router())
-        .merge(test_support_client_home::router());
+        .merge(test_support_client_home::router())
+        .merge(test_support_notify::router())
+        .merge(test_support_hooks::router());
     // Plan 8 H4: inside the session context (the session is known), before every handler.
     let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
@@ -121,7 +135,15 @@ pub fn build_app(state: AppState) -> axum::Router {
     // Plan 8 H6: control characters in JSON strings are refused before any handler (inside the
     // timeout, which bounds reading the body).
     let app = app.layer(axum::middleware::from_fn(security::json_strings));
-    app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
+    let app = app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout));
+    // Plan 7 (S6): the live stream stays open for hours, so it is mounted outside the request
+    // timeout (and outside the test seed gate, which waits for every request in flight); it
+    // still gets the session context.
+    let live = routes::live::router().layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        preview_guard::session_context,
+    ));
+    app.merge(live)
         // Plan 8 H6: the cross-site guard and `no-store`, outermost after the request log.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

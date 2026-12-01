@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POLL_MS, createPoller, mergePage, type Row } from './store-core';
+import { LIVE_POLL_MS, POLL_MS, createPoller, mergePage, type Row } from './store-core';
 
 const row = (id: string, body: string, number?: number): Row => ({ id, body, number }) as unknown as Row;
 
@@ -54,6 +54,49 @@ describe('store_polls_only_when_visible', () => {
 		vi.advanceTimersByTime(60_000);
 		target.dispatchEvent(new Event('focus'));
 		expect(tick).toHaveBeenCalledTimes(3);
+	});
+
+	it('poller_slows_when_live_and_speeds_up_when_offline', () => {
+		let live = true;
+		const target = new EventTarget();
+		const tick = vi.fn();
+		const stop = createPoller({ tick, visible: () => true, target, live: () => live });
+		expect(LIVE_POLL_MS).toBe(300_000);
+		vi.advanceTimersByTime(POLL_MS * 2);
+		expect(tick).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(LIVE_POLL_MS - POLL_MS * 2);
+		expect(tick).toHaveBeenCalledTimes(1);
+		// Live has been down for 30 s: back to every 20 s.
+		live = false;
+		vi.advanceTimersByTime(POLL_MS);
+		expect(tick).toHaveBeenCalledTimes(2);
+		vi.advanceTimersByTime(POLL_MS);
+		expect(tick).toHaveBeenCalledTimes(3);
+		stop();
+	});
+
+	it('a live hint wakes the poller at once, while visible', () => {
+		let wake: () => void = () => {};
+		let visible = true;
+		const unsubscribe = vi.fn();
+		const tick = vi.fn();
+		const stop = createPoller({
+			tick,
+			visible: () => visible,
+			target: new EventTarget(),
+			live: () => true,
+			wake: (fn) => {
+				wake = fn;
+				return unsubscribe;
+			}
+		});
+		wake();
+		expect(tick).toHaveBeenCalledTimes(1);
+		visible = false;
+		wake();
+		expect(tick).toHaveBeenCalledTimes(1);
+		stop();
+		expect(unsubscribe).toHaveBeenCalled();
 	});
 
 	it('ignores focus while hidden', () => {
