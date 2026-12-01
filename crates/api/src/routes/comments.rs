@@ -443,7 +443,7 @@ fn author_ref(a: &AuthorView, names: &StudioNames) -> ActorRef {
     }
 }
 
-fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) -> CommentStudio {
+pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) -> CommentStudio {
     CommentStudio {
         id: r.id.as_uuid(),
         number: r.number,

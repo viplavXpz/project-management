@@ -82,7 +82,7 @@ const BODIES: [&str; 9] = [
 
 /// `n` comments on the base items (round-robin), then one round: sent by the client lead, or
 /// recorded by the Lead when nobody at the client signs in.
-async fn send_round(
+pub(super) async fn send_round(
     ctx: &FixtureCtx<'_>,
     version: VersionId,
     n: usize,

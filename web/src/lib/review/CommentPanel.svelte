@@ -20,7 +20,8 @@
 		side,
 		items,
 		shownItem,
-		onopen
+		onopen,
+		onreopen
 	}: {
 		store: CommentStore;
 		side: 'client' | 'studio';
@@ -29,6 +30,8 @@
 		shownItem: string | null;
 		/** Show a comment: switch to its item and seek to its frame. */
 		onopen: (c: Comment) => void;
+		/** Client: "Still needs work" on an addressed comment opens the composer. */
+		onreopen?: (commentId: string) => void;
 	} = $props();
 
 	const m = useMutator();
@@ -188,6 +191,9 @@
 							fps={fpsOf(c)}
 							selected={store.selected === c.id}
 							conflicted={conflicted.has(c.id)}
+							projectId={store.project}
+							{onreopen}
+							onchanged={() => store.refresh()}
 							onselect={select}
 						/>
 					</li>
