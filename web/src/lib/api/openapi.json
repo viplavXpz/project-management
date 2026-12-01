@@ -1017,6 +1017,52 @@
         ]
       }
     },
+    "/api/exports/{eid}": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "status",
+        "parameters": [
+          {
+            "name": "eid",
+            "in": "path",
+            "description": "Export id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -3091,6 +3137,110 @@
           },
           "404": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/history/export": {
+      "post": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "request_pdf",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportQueued"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "history_too_large | unsupported_format"
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/history/export.csv": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "operationId": "csv",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The decision history; `X-Export-Fingerprint` is its SHA-256",
+            "content": {
+              "text/csv": {}
+            }
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "history_too_large"
           }
         },
         "security": [
@@ -9808,6 +9958,71 @@
           }
         }
       },
+      "ExportQueued": {
+        "type": "object",
+        "description": "A queued export.",
+        "required": [
+          "export_id"
+        ],
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ExportRequest": {
+        "type": "object",
+        "description": "What to make.",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "`pdf` (the CSV is a plain download)."
+          }
+        }
+      },
+      "ExportStatus": {
+        "type": "object",
+        "description": "An export's state, for its requester.",
+        "required": [
+          "export_id",
+          "status",
+          "rows",
+          "fingerprint",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "export_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fingerprint": {
+            "type": "string",
+            "description": "SHA-256 of the CSV of the same export (also in the PDF and in the audit entry)."
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string",
+            "description": "`queued | ready | failed | expired`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A 5-minute download link, only while `ready`. Use it at once; never store it."
+          }
+        }
+      },
       "ExtraRoundDecideBody": {
         "type": "object",
         "required": [
@@ -10704,7 +10919,8 @@
           "render_model_poster",
           "comment_snapshot",
           "expire_uploads",
-          "gc_objects"
+          "gc_objects",
+          "decision_export_pdf"
         ]
       },
       "JobView": {

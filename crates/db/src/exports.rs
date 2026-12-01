@@ -1,0 +1,195 @@
+//! Plan 8 H3: decision-history exports (`app.decision_exports`, migration 0030).
+//!
+//! - Request side (`xp_app` inside `with_user`): [`create_pdf`] inserts the export row and its
+//!   job (`decision_export_pdf`, payload `{export_id}` only) in the caller's transaction;
+//!   [`get`] reads an export, and row-level security admits only the requester's own.
+//! - Worker side (`xp_worker`, through owner definer functions only): [`worker_source`],
+//!   [`worker_done`] and [`worker_sweep`].
+//!
+//! Object keys are fixed by the ids ([`source_key`], [`pdf_key`]); the database refuses a ready
+//! export pointing anywhere else.
+
+use chrono::{DateTime, Utc};
+use domain::ids::{ProjectId, StudioId, UserId};
+use domain::media::JobKind;
+use serde_json::json;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+/// How long an export (its row and its objects) lives (D6).
+pub const EXPORT_TTL: chrono::Duration = chrono::Duration::hours(24);
+
+/// Where the API writes the HTML the worker prints.
+pub fn source_key(studio: StudioId, export: Uuid) -> String {
+    format!("exports/{}/{export}/source.html", studio.as_uuid())
+}
+
+/// Where the worker writes the PDF.
+pub fn pdf_key(studio: StudioId, export: Uuid) -> String {
+    format!("exports/{}/{export}/export.pdf", studio.as_uuid())
+}
+
+/// A PDF export as its requester reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportRow {
+    pub id: Uuid,
+    pub project_id: ProjectId,
+    pub project_code: String,
+    pub status: String,
+    pub rows: i32,
+    pub fingerprint: String,
+    pub object_key: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// A PDF export to create.
+#[derive(Debug, Clone)]
+pub struct NewPdfExport<'a> {
+    pub id: Uuid,
+    pub studio: StudioId,
+    pub project: ProjectId,
+    pub requested_by: UserId,
+    pub rows: i32,
+    pub fingerprint: &'a str,
+}
+
+/// Insert the export (`queued`, expiring in [`EXPORT_TTL`]) and its job, in the caller's
+/// transaction. Row-level security refuses a client, another studio, another requester or a
+/// project the caller cannot see (SQLSTATE `42501`).
+pub async fn create_pdf(
+    conn: &mut PgConnection,
+    e: &NewPdfExport<'_>,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into app.decision_exports \
+         (id, studio_id, project_id, requested_by, format, status, rows, fingerprint, \
+          created_at, expires_at) \
+         values ($1, $2, $3, $4, 'pdf', 'queued', $5, $6, $7, $8)",
+    )
+    .bind(e.id)
+    .bind(e.studio.as_uuid())
+    .bind(e.project.as_uuid())
+    .bind(e.requested_by.as_uuid())
+    .bind(e.rows)
+    .bind(e.fingerprint)
+    .bind(now)
+    .bind(now + EXPORT_TTL)
+    .execute(&mut *conn)
+    .await?;
+    let kind = JobKind::DecisionExportPdf;
+    sqlx::query("select app.job_enqueue($1, $2, $3, $4, $5, 100::smallint, $6, $7, $6)")
+        .bind(Uuid::now_v7())
+        .bind(e.studio.as_uuid())
+        .bind(kind.key())
+        // D14: the id only; the worker reads the rest through a definer function.
+        .bind(json!({ "export_id": e.id }))
+        .bind(format!("export:{}", e.id))
+        .bind(now)
+        .bind(i32::try_from(kind.max_attempts()).unwrap_or(i32::MAX))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// The export, if it is the caller's own (row-level security), with its project's code.
+pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ExportRow>, sqlx::Error> {
+    type Raw = (
+        Uuid,
+        Uuid,
+        String,
+        String,
+        i32,
+        String,
+        Option<String>,
+        DateTime<Utc>,
+        DateTime<Utc>,
+    );
+    let row: Option<Raw> = sqlx::query_as(
+        "select e.id, e.project_id, p.code, e.status, e.rows, e.fingerprint, e.object_key, \
+                e.created_at, e.expires_at \
+         from app.decision_exports e join app.projects p on p.id = e.project_id \
+         where e.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(
+        |(id, project, code, status, rows, fingerprint, object_key, created_at, expires_at)| {
+            ExportRow {
+                id,
+                project_id: ProjectId(project),
+                project_code: code,
+                status,
+                rows,
+                fingerprint,
+                object_key,
+                created_at,
+                expires_at,
+            }
+        },
+    ))
+}
+
+/// What the worker prints for an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportSource {
+    pub studio: StudioId,
+    pub status: String,
+    pub source_key: String,
+    pub pdf_key: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// The export's keys and state (worker; `None` when it is gone).
+pub async fn worker_source(pool: &PgPool, id: Uuid) -> Result<Option<ExportSource>, sqlx::Error> {
+    let row: Option<(Uuid, String, String, String, DateTime<Utc>)> = sqlx::query_as(
+        "select studio_id, status, source_key, pdf_key, expires_at \
+         from app.worker_export_source($1)",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(
+        |(studio, status, source_key, pdf_key, expires_at)| ExportSource {
+            studio: StudioId(studio),
+            status,
+            source_key,
+            pdf_key,
+            expires_at,
+        },
+    ))
+}
+
+/// Finish a queued export (worker), in the caller's transaction: `Some((key, bytes))` makes it
+/// ready, `None` failed. `false` when nothing changed (gone, expired or already finished).
+pub async fn worker_done(
+    conn: &mut PgConnection,
+    id: Uuid,
+    pdf: Option<(&str, i64)>,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select app.worker_export_done($1, $2, $3, $4, $5)")
+        .bind(id)
+        .bind(pdf.map(|(k, _)| k))
+        .bind(pdf.map(|(_, b)| b))
+        .bind(pdf.is_some())
+        .bind(now)
+        .fetch_one(conn)
+        .await
+}
+
+/// Delete the exports past their expiry (worker) and return the object keys they may have
+/// left, per studio, for the collector.
+pub async fn worker_sweep(
+    pool: &PgPool,
+    now: DateTime<Utc>,
+) -> Result<Vec<(StudioId, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select studio_id, object_key from app.worker_exports_sweep($1)")
+            .bind(now)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|(s, k)| (StudioId(s), k)).collect())
+}

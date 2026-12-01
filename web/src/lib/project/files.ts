@@ -75,7 +75,9 @@ const JOB_KIND: Record<string, string> = {
 	process_brief: 'Process brief file',
 	render_model_poster: 'Render 3D poster',
 	expire_uploads: 'Expire old uploads',
-	gc_objects: 'Clean up storage'
+	gc_objects: 'Clean up storage',
+	// Plan 8 H3
+	decision_export_pdf: 'Make decision-history PDF'
 };
 
 /** A job kind in words, or the kind itself for one this screen does not know yet. */

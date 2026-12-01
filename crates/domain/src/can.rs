@@ -73,8 +73,9 @@ mod tests {
     use std::collections::HashMap;
     use strum::IntoEnumIterator;
 
-    /// Rows in the catalogue table of the brief.
-    const CATALOGUE_ROWS: usize = 44;
+    /// Rows in the catalogue table of the brief (Plan 8: + `history.export`; after a merge with
+    /// Plans 6/7 this is the merged total).
+    const CATALOGUE_ROWS: usize = 45;
 
     fn grant(caps: impl IntoIterator<Item = Cap>, scope: ProjectScope) -> RoleGrant {
         RoleGrant {

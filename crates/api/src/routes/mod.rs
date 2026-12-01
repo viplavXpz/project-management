@@ -42,3 +42,5 @@ pub mod templates;
 pub mod uploads;
 pub mod verdicts;
 pub mod versions;
+// Plan 8
+pub mod exports;

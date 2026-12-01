@@ -406,3 +406,9 @@ Object.assign(MESSAGES, {
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });
+// Plan 8: hardening (H3 decision-history export)
+Object.assign(MESSAGES, {
+	history_too_large:
+		'This project has more than 5,000 history entries, too many for one export. Ask an Admin to export it from the database.',
+	unsupported_format: 'Choose CSV or PDF.'
+});

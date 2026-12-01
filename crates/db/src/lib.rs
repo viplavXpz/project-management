@@ -61,6 +61,8 @@ pub mod users;
 pub mod verdicts;
 pub mod versions;
 pub mod worker_side;
+// Plan 8
+pub mod exports;
 
 #[cfg(feature = "testing")]
 pub mod testing;

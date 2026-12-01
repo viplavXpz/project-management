@@ -41,6 +41,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::maintenance;
+use crate::pipelines::export_pdf::{self, ExportWork};
 use crate::pipelines::{
     Finished, JobCtx, PipelineError, Processor, RenderCtx, Rendered, SCRATCH_FULL, image,
     model_render, snapshot, verify,
@@ -92,6 +93,8 @@ impl RunnerOptions {
             JobKind::CommentSnapshot,
             JobKind::ExpireUploads,
             JobKind::GcObjects,
+            // Plan 8 H3
+            JobKind::DecisionExportPdf,
         ]
         .into_iter()
         .filter(|k| k.pool() == pool)
@@ -129,6 +132,8 @@ pub enum Report {
     Maintenance {
         changed: u64,
     },
+    /// Nothing left to do (Plan 8 H3: the export is gone, expired or finished): cancelled.
+    Cancelled,
 }
 
 /// Where [`Runner::execute`] stopped.
@@ -273,6 +278,10 @@ impl Runner {
             JobKind::RenderModelPoster | JobKind::CommentSnapshot
         ) {
             return Ok(Step::Done(Box::pin(self.render_job(job)).await?));
+        }
+        // Plan 8 H3: a decision-history PDF.
+        if job.kind == JobKind::DecisionExportPdf {
+            return Ok(Step::Done(Box::pin(self.export_job(job)).await?));
         }
         let Some(file_id) = file_id_of(&job) else {
             return Ok(Step::Done(
@@ -647,6 +656,160 @@ impl Runner {
             )));
         }
         Ok(Ok((key, size)))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Decision-history PDFs (Plan 8 H3)
+    // ---------------------------------------------------------------------------------------
+
+    /// Print an export through the render service, upload the PDF (queued for collection at the
+    /// export's expiry, which is also its write-ahead entry), finish the export and its job in
+    /// one fenced transaction, then delete the HTML. A failure that ends the job marks the
+    /// export failed, so the page stops waiting.
+    async fn export_job(&self, job: Claimed) -> Result<Report, RunnerError> {
+        let needed = estimate::needed(
+            job.kind,
+            domain::media::MediaKind::Document,
+            SourceFormat::Other,
+            0,
+            None,
+            0,
+        );
+        let total = self.scratch.total()?;
+        if needed > total {
+            let err = PipelineError::Permanent(
+                "too_large_for_scratch",
+                format!("needs {needed} bytes of scratch; this worker has {total}"),
+            );
+            return self.fail_export(&job, err).await;
+        }
+        let Some(reservation) = self.scratch.admit(job.id, needed)? else {
+            return self.defer(&job, needed).await;
+        };
+        let cancel = self.shutdown.child_token();
+        let heartbeat = self.start_heartbeat(&job, cancel.clone());
+        let dir = self.scratch.job_dir(job.id)?;
+        let ctx = RenderCtx {
+            job: &job,
+            db: &self.db,
+            dir: &dir,
+            store: self.store.as_ref(),
+            cancel: cancel.clone(),
+            clock: self.clock.as_ref(),
+            scratch: Some(&reservation),
+        };
+        let limit = tool_timeout(job.kind, SourceFormat::Other, 0, None, 0);
+        let url = model_render::render_url();
+        let secret = model_render::render_secret();
+        let result = tokio::select! {
+            r = Box::pin(export_pdf::run(&ctx, &url, &secret)) => r,
+            _ = tokio::time::sleep(limit) => {
+                cancel.cancel();
+                Err(PipelineError::Transient(
+                    "processing_timeout",
+                    format!("no result after {} s", limit.as_secs()),
+                ))
+            }
+        };
+        if self.shutdown.is_cancelled() {
+            drop(heartbeat);
+            jobs::release(&self.db, job.id, job.lease_token, self.clock.now()).await?;
+            return Ok(Report::Released);
+        }
+        if heartbeat.lost() {
+            return Ok(Report::LeaseLost);
+        }
+        let printed = match result {
+            Ok(ExportWork::Printed(p)) => p,
+            Ok(ExportWork::Skip(reason)) => {
+                drop(heartbeat);
+                return Ok(
+                    if worker_side::cancel_job_for(&self.db, &job, reason, self.clock.now()).await?
+                    {
+                        Report::Cancelled
+                    } else {
+                        Report::LeaseLost
+                    },
+                );
+            }
+            Err(e) if e.code() == SCRATCH_FULL => {
+                drop(heartbeat);
+                return self.defer(&job, reservation.reserved()).await;
+            }
+            Err(e) => {
+                drop(heartbeat);
+                return self.fail_export(&job, e).await;
+            }
+        };
+        let size = match tokio::fs::metadata(&printed.local).await {
+            Ok(m) => m.len(),
+            Err(e) => {
+                drop(heartbeat);
+                let err = PipelineError::Transient("scratch_io", e.to_string());
+                return self.fail_export(&job, err).await;
+            }
+        };
+        // The PDF lives as long as its export: queued for collection at the expiry before it
+        // exists, so no run (crashed, fenced out, finished late) can leak it.
+        worker_side::queue_gc(
+            &self.db,
+            printed.studio,
+            std::slice::from_ref(&printed.pdf_key),
+            "export_expiry",
+            printed.expires_at,
+        )
+        .await?;
+        let put = tokio::select! {
+            res = self.store.put_file(&printed.pdf_key, &printed.local, "application/pdf") => res,
+            _ = cancel.cancelled() => Err(storage::StorageError::Unavailable("cancelled".into())),
+        };
+        drop(heartbeat);
+        if let Err(e) = put {
+            if self.shutdown.is_cancelled() {
+                jobs::release(&self.db, job.id, job.lease_token, self.clock.now()).await?;
+                return Ok(Report::Released);
+            }
+            let err = PipelineError::Transient("storage_unavailable", e.to_string());
+            return self.fail_export(&job, err).await;
+        }
+        let now = self.clock.now();
+        let mut tx = self.db.begin().await?;
+        if !jobs::lock_fenced(&mut tx, job.id, job.lease_token).await? {
+            return Ok(Report::LeaseLost);
+        }
+        let bytes = i64::try_from(size).unwrap_or(i64::MAX);
+        let ready = db::exports::worker_done(
+            &mut tx,
+            printed.export,
+            Some((&printed.pdf_key, bytes)),
+            now,
+        )
+        .await?;
+        jobs::succeed(&mut tx, job.id, job.lease_token, now).await?;
+        tx.commit().await?;
+        if !ready {
+            tracing::info!(job = %job.id, "the export ended while it was printed");
+        }
+        // The document has done its job (the sweep would also collect it at the expiry).
+        if let Err(e) = self.store.delete(&printed.source_key).await {
+            tracing::warn!(job = %job.id, error = %e, "could not delete an export document");
+        }
+        Ok(Report::Committed)
+    }
+
+    /// An export job failed: back off, or stop; when the job stops, the export is failed.
+    async fn fail_export(&self, job: &Claimed, err: PipelineError) -> Result<Report, RunnerError> {
+        let report = self.fail_render(job, err).await?;
+        if let Report::Failed {
+            job: JobOutcome::Failed | JobOutcome::Dead,
+            ..
+        } = report
+            && let Ok(id) = export_pdf::export_id(job)
+        {
+            let mut conn = self.db.acquire().await?;
+            db::exports::worker_done(&mut conn, id, None, self.clock.now()).await?;
+        }
+        Ok(report)
     }
 
     /// A render job failed: back off, or stop for good. The file is never touched.
