@@ -151,6 +151,17 @@ pub struct ClientProgress {
     pub recent_history: Vec<HistoryEntryClient>,
     /// There are older entries: "See all history".
     pub history_more: bool,
+    /// The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<ContactItem>,
+}
+
+/// What a client may see of the project's contact.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContactItem {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// Where an item leads (D5): the plan and date changes on the project page, a review on its
@@ -245,16 +256,17 @@ async fn progress(
     }
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
-    let (facts, standing) = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (found, contact) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
         let Some(facts) = db::client_progress::needs_facts(c, project).await? else {
-            return Ok::<_, sqlx::Error>(None);
+            return Ok::<_, sqlx::Error>((None, None));
         };
         let standing = db::client_progress::standing(c, project).await?;
-        Ok(standing.map(|s| (facts, s)))
+        let contact = db::contact::for_client(c, project).await?;
+        Ok((standing.map(|s| (facts, s)), contact))
     })
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    .await?;
+    let (facts, standing) = found.ok_or(ApiError::NotFound)?;
     let powers = powers_of(&p, project, facts.send_mode);
     let preview = p.preview_of.is_some();
     let next = next_from_us(&standing.lines).map(|n| NextFromUsView {
@@ -300,6 +312,10 @@ async fn progress(
         withdrawn_finals,
         recent_history,
         history_more,
+        contact: contact.map(|c| ContactItem {
+            name: c.name,
+            email: c.email,
+        }),
     }))
 }
 
@@ -317,7 +333,8 @@ async fn progress(
         WithdrawnFinalView,
         MilestoneKind,
         ReviewState,
-        Channel
+        Channel,
+        ContactItem
     ))
 )]
 pub struct Doc;

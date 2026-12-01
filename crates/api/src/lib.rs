@@ -81,6 +81,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
+        .merge(routes::contact::router())
         // Plan 6 client home and progress.
         .merge(routes::client_progress::router())
         .merge(openapi::router());

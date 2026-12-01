@@ -783,6 +783,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put: operations["replace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/date-changes": {
         parameters: {
             query?: never;
@@ -2163,6 +2179,11 @@ export interface components {
             /** @description ISO weekdays, 1 = Monday ... 7 = Sunday, ascending. */
             weekdays: number[];
         };
+        Candidate: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
         CapEntry: {
             key: string;
             label: string;
@@ -2289,6 +2310,7 @@ export interface components {
         };
         /** @description The client's progress on one project. Plan 6 S2 adds the contact. */
         ClientProgress: {
+            contact?: null | components["schemas"]["ContactItem"];
             /** @description There are older entries: "See all history". */
             history_more: boolean;
             latest_seen?: null | components["schemas"]["LatestSeenView"];
@@ -2506,6 +2528,36 @@ export interface components {
          * @enum {string}
          */
         Consent: "withdraws_sent_plan" | "extends_milestone" | "removes_access";
+        /** @description What a client may see of the project's contact. */
+        ContactItem: {
+            email?: string | null;
+            name: string;
+        };
+        ContactPerson: {
+            /** @description The account is active. */
+            active: boolean;
+            /** @description Still allowed to be the contact (active, not a freelancer, can post notes). */
+            eligible: boolean;
+            name: string;
+            /**
+             * Format: uuid
+             * @description Absent when the caller may not see studio names (then `name` is "Studio").
+             */
+            user_id?: string | null;
+        };
+        ContactView: {
+            can_set: boolean;
+            /** @description Only with `can_set` and `people.view_artist_names`. */
+            candidates?: components["schemas"]["Candidate"][] | null;
+            /**
+             * Format: int64
+             * @description Active client members with an active account; "Also send to the client" needs one.
+             */
+            client_logins: number;
+            contact?: null | components["schemas"]["ContactPerson"];
+            /** @description `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered. */
+            note_sending: boolean;
+        };
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -3496,6 +3548,8 @@ export interface components {
         };
         NoteBody: {
             body: string;
+            /** @description "Also send to the client". Absent means false. */
+            send_to_client?: boolean;
         };
         /** @description A studio note and when it was posted. */
         NoteView: {
@@ -4392,6 +4446,13 @@ export interface components {
             round_id?: string | null;
             /** Format: int32 */
             rounds_used: number;
+        };
+        SetContact: {
+            /**
+             * Format: uuid
+             * @description The new contact, or null to clear it.
+             */
+            user_id?: string | null;
         };
         SetItems: {
             /** @description The version's items, in order. */
@@ -6752,6 +6813,76 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    replace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetContact"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

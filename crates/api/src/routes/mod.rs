@@ -11,6 +11,7 @@ pub mod comment_status;
 pub mod comments;
 pub mod companies;
 pub mod conflicts;
+pub mod contact;
 pub mod date_changes;
 pub mod delay_flags;
 pub mod downloads;

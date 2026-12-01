@@ -8,6 +8,7 @@ mod briefs;
 mod client_progress;
 mod client_standing;
 mod comments;
+mod contact_note;
 mod common;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]

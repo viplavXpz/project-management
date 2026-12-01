@@ -44,3 +44,11 @@ export interface HistoryTrace {
 	day: string;
 	text: string;
 }
+
+// Plan 6 S2: the project's client contact (studio side) and what the client reads of it.
+export type ContactView = S['ContactView'];
+/** What a client sees of the contact: a name and an email. Never an id, never a number. */
+export interface ClientContact {
+	name: string;
+	email?: string | null;
+}
