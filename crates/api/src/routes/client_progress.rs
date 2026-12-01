@@ -26,7 +26,7 @@ use domain::needs_you::{Need, NeedDetail, NeedKind, needs, powers_of};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, today_ist};
 use domain::principal::Side;
-use domain::progress::{latest_seen, next_from_us};
+use domain::progress::{ProgressStep, latest_seen, next_from_us, progress_steps};
 use domain::review::ReviewState;
 use serde::Serialize;
 use uuid::Uuid;
@@ -151,6 +151,9 @@ pub struct ClientProgress {
     pub recent_history: Vec<HistoryEntryClient>,
     /// There are older entries: "See all history".
     pub history_more: bool,
+    /// The progress line (D16, S4): every milestone the client sees in plan order, internal ones
+    /// included, with the first one not done marked `current`.
+    pub steps: Vec<ProgressStep>,
     /// The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact: Option<ContactItem>,
@@ -262,11 +265,12 @@ async fn progress(
             return Ok::<_, sqlx::Error>((None, None));
         };
         let standing = db::client_progress::standing(c, project).await?;
+        let milestones = db::milestones::list_client(c, project).await?;
         let contact = db::contact::for_client(c, project).await?;
-        Ok((standing.map(|s| (facts, s)), contact))
+        Ok((standing.map(|s| (facts, s, milestones)), contact))
     })
     .await?;
-    let (facts, standing) = found.ok_or(ApiError::NotFound)?;
+    let (facts, standing, milestones) = found.ok_or(ApiError::NotFound)?;
     let powers = powers_of(&p, project, facts.send_mode);
     let preview = p.preview_of.is_some();
     let next = next_from_us(&standing.lines).map(|n| NextFromUsView {
@@ -312,6 +316,7 @@ async fn progress(
         withdrawn_finals,
         recent_history,
         history_more,
+        steps: progress_steps(milestones.iter().map(|m| (m.name.as_str(), m.status))),
         contact: contact.map(|c| ContactItem {
             name: c.name,
             email: c.email,
@@ -334,7 +339,8 @@ async fn progress(
         MilestoneKind,
         ReviewState,
         Channel,
-        ContactItem
+        ContactItem,
+        ProgressStep
     ))
 )]
 pub struct Doc;

@@ -75,8 +75,9 @@
 	// A plan the studio confirmed for the client: how and when they agreed, and the note (verbatim).
 	const recorded = $derived(plan.plan_status === 'confirmed' ? (plan.snapshot?.on_behalf ?? null) : null);
 	const planDates = $derived((plan.snapshot?.milestones ?? []).filter((m) => m.kind !== 'internal'));
-	// "Now": the first milestone that is not finished.
-	const currentId = $derived(milestones.find((m) => m.status !== 'done')?.id);
+	// "Now": the server's current step (Plan 6 D16: the first milestone not done, computed once);
+	// the steps are the milestones in plan order.
+	const currentIndex = $derived(progress.steps.findIndex((s) => s.current));
 
 	/** Run a decision; a refusal (already decided, plan changed…) reloads so the page shows now. */
 	async function act(fn: () => Promise<Response>, done: string) {
@@ -343,12 +344,12 @@
 		<p class="muted">The studio is still planning this project.</p>
 	{:else}
 		<ol class="line">
-			{#each milestones as m (m.id)}
-				<li class:now={m.id === currentId} aria-current={m.id === currentId ? 'step' : undefined}>
+			{#each milestones as m, i (m.id)}
+				<li class:now={i === currentIndex} aria-current={i === currentIndex ? 'step' : undefined}>
 					<span class="dot status-{m.status}" aria-hidden="true"></span>
 					<div>
 						<strong>{m.name}</strong>
-						<span class="muted">{STATUS_LABEL[m.status]}{m.id === currentId ? ' · now' : ''}</span>
+						<span class="muted">{STATUS_LABEL[m.status]}{i === currentIndex ? ' · now' : ''}</span>
 						{#if m.due_date}
 							<span class="due">{m.agreed ? '◆ Agreed ' : 'Planned '}{formatDay(m.due_date)}</span>
 						{/if}

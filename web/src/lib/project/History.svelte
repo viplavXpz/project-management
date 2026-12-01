@@ -11,11 +11,14 @@
 	let {
 		entries,
 		audience,
-		traces = []
+		traces = [],
+		projects = {}
 	}: {
 		entries: (HistoryEntryClient | HistoryEntryStudio)[];
 		audience: 'client' | 'studio';
 		traces?: HistoryTrace[];
+		/** The client home: each entry's project (by entry id), as a prefix linking to its place. */
+		projects?: Record<string, { name: string; href: string }>;
 	} = $props();
 
 	const rows = $derived.by(() => {
@@ -45,7 +48,7 @@
 				<time datetime={row.day}>{dayText(row.day)}</time>
 				<div class="what">
 					<p class="line">
-						{row.text}
+						{#if projects[row.id]}<a class="project" href={projects[row.id].href}>{projects[row.id].name}</a>: {/if}{row.text}
 						{#if row.recorded}
 							<span class="badge">{badge}</span>
 						{/if}
@@ -84,6 +87,9 @@
 	.line,
 	.detail {
 		margin: 0;
+	}
+	.project {
+		font-weight: 600;
 	}
 	.detail {
 		white-space: pre-line;

@@ -1,10 +1,12 @@
-//! Where things stand for the client (Plan 6 D11, D12): "Next from us" and "Latest seen".
+//! Where things stand for the client (Plan 6 D11, D12): "Next from us" and "Latest seen"; and
+//! the progress line (D16, S4: [`progress_steps`]).
 //!
 //! Pure: the caller (`db::client_progress::standing`) loads the client's milestones and review
 //! states through the existing loaders and passes them in. Dates are exactly what the client
 //! may see (`list_client` already withholds a draft plan's dates): nothing here adds one.
 
 use chrono::NaiveDate;
+use serde::Serialize;
 
 use crate::ids::VersionId;
 use crate::on_behalf::Channel;
@@ -67,6 +69,35 @@ pub struct SeenCandidate {
 /// The candidate shared most recently; ties go to the later position.
 pub fn latest_seen(c: &[SeenCandidate]) -> Option<&SeenCandidate> {
     c.iter().max_by_key(|s| (s.shared_on, s.position))
+}
+
+/// One milestone on the progress line. `current` marks the first milestone that is not done;
+/// when everything is done none is current.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ProgressStep {
+    pub name: String,
+    pub status: WorkStatus,
+    pub current: bool,
+}
+
+/// The progress line of a project from its milestones (name and status, in plan order). The
+/// caller passes every milestone the client sees, internal ones included.
+pub fn progress_steps<'a>(
+    lines: impl IntoIterator<Item = (&'a str, WorkStatus)>,
+) -> Vec<ProgressStep> {
+    let mut found = false;
+    lines
+        .into_iter()
+        .map(|(name, status)| {
+            let current = !found && status != WorkStatus::Done;
+            found |= current;
+            ProgressStep {
+                name: name.to_string(),
+                status,
+                current,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -169,5 +200,38 @@ mod tests {
         let c = vec![seen("A", 5, 2), seen("B", 1, 4)];
         assert_eq!(latest_seen(&c).unwrap().milestone_name, "B");
         assert!(latest_seen(&[]).is_none());
+    }
+
+    use WorkStatus::{Done, InProgress, NotStarted};
+
+    #[test]
+    fn steps_mark_first_not_done() {
+        let steps = progress_steps([
+            ("Brief", Done),
+            ("Lighting", InProgress),
+            ("Layout", NotStarted),
+            ("Delivery", NotStarted),
+        ]);
+        let current: Vec<&str> = steps
+            .iter()
+            .filter(|s| s.current)
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(current, vec!["Lighting"]);
+        assert_eq!(steps.len(), 4);
+        assert_eq!(steps[0].status, Done);
+        // A later in-progress step does not take the mark: the first not-done one has it.
+        let steps = progress_steps([("A", NotStarted), ("B", InProgress)]);
+        assert_eq!(
+            steps.iter().map(|s| s.current).collect::<Vec<_>>(),
+            vec![true, false]
+        );
+    }
+
+    #[test]
+    fn steps_all_done_none_current() {
+        let steps = progress_steps([("A", Done), ("B", Done)]);
+        assert!(steps.iter().all(|s| !s.current));
+        assert!(progress_steps(std::iter::empty()).is_empty());
     }
 }

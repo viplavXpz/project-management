@@ -7,12 +7,13 @@ import type { PageServerLoad } from './$types';
 type Studio = components['schemas']['ProjectSummaryStudio'];
 type Client = components['schemas']['ProjectSummaryClient'];
 type Counters = components['schemas']['Counters'];
+type ClientHome = components['schemas']['ClientHome'];
 
 export type Filter = 'waiting' | 'client_overdue' | 'at_risk' | 'late' | 'due_week';
 const FILTERS: Filter[] = ['waiting', 'client_overdue', 'at_risk', 'late', 'due_week'];
 
 /** The projects this person may see: the studio's projects home, or a client's project cards. */
-export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
+export const load: PageServerLoad = async ({ fetch, request, locals, url, depends }) => {
 	const cookie = request.headers.get('cookie');
 	const archived = url.searchParams.get('archived') === '1' && locals.me?.side === 'studio';
 	const res = await api(fetch, archived ? '/api/projects?include_archived=true' : '/api/projects', { cookie });
@@ -21,7 +22,15 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const projects = (await res.json()) as Array<Studio | Client>;
 
 	if (locals.me?.side !== 'studio') {
-		return { side: 'client' as const, clientProjects: projects as Client[] };
+		// Plan 6 S4: the client home (D15); reloaded on window focus (D18, and Plan 7's live updates).
+		depends('app:client-home');
+		const homeRes = await api(fetch, '/api/me/home', { cookie });
+		if (!homeRes.ok) error(500, 'Could not load your home');
+		return {
+			side: 'client' as const,
+			clientProjects: projects as Client[],
+			home: (await homeRes.json()) as ClientHome
+		};
 	}
 
 	const countersRes = await api(fetch, '/api/projects/counters', { cookie });
