@@ -7,57 +7,154 @@ stack defined in `deploy/docker-compose.yml` and its settings in `deploy/.env`.
 alias xp='docker compose -f deploy/docker-compose.yml --env-file deploy/.env'
 ```
 
+Setting up the server and releasing: `docs/operations/deploy.md`. This file is about backups,
+restores, drills and the other runbooks.
+
 ## 1. Backups
 
-What is backed up: the whole `xperienz` database (schema, data, grants and row-level security
-policies) as one `pg_dump -Fc` file per night. Not in the dump: the Postgres roles (`xp_app`,
-`xp_migrator`, `xp_worker`, created once by `deploy/initdb-prod/01-roles.sh` or
-`deploy/roles/add-worker-role.sql`), `deploy/.env` (keep a copy in the team password manager)
-and the **media objects** in the storage bucket (section 7).
+Two independent copies of the `xperienz` database (schema, data, grants and row-level security
+policies), both in a **private backup bucket** (not the media bucket):
+
+| Copy | What | How often | Kept |
+|---|---|---|---|
+| **WAL-G** (primary, Plan 8 H8) | continuous WAL archive plus a nightly base backup, encrypted | every finished WAL segment and at least every 5 minutes; base backup 02:15 IST | the newest 30 full backups and their WAL: a restore to **any moment of the last 30 days** |
+| **pg_dump** (independent logical copy) | `pg_dump -Fc` file | nightly (02:45 IST) | 30 days (`BACKUP_RETENTION_DAYS`) |
+
+If the database image, WAL-G or its key ever fails, the dump still restores; if a dump is
+corrupt, the WAL-G archive still restores. Not in either: `deploy/.env` (keep a copy in the team
+password manager) and the **media objects** in the storage bucket (section 7). The Postgres roles
+(`xp_app`, `xp_migrator`, `xp_worker`) are part of the WAL-G backup (it is the whole cluster); a
+dump does not carry them (they come from `deploy/initdb-prod/01-roles.sh` or
+`deploy/roles/add-worker-role.sql`).
 
 ### One-time setup
 
-1. Create a **private** bucket at Backblaze B2 (any S3-compatible store works), with
-   *server-side encryption (SSE-B2)* on and *object lock* off.
-2. Lifecycle rule: "Keep only the last version of the file" (B2 keeps hidden versions after a
-   delete; this makes the retention below actually free the space).
-3. Create an application key restricted to that one bucket (read and write).
-4. Fill in `deploy/.env`:
+1. Create a **private** bucket at Backblaze B2 (any S3-compatible store works) **for backups
+   only**, with *server-side encryption (SSE-B2)* on and *object lock* off.
+2. Lifecycle rule: "Keep only the last version of the file". WAL-G and the dump script delete
+   what they no longer need; this makes B2 actually free the space (a deleted object would
+   otherwise stay as a hidden version). Check it any time:
+   `pwsh scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <bucket>`.
+3. Create an application key restricted to that one bucket (read, write, list, delete).
+4. Generate the encryption key **once**: `openssl rand -hex 32`. This is `WALG_LIBSODIUM_KEY`.
+   **Put it, and a copy of `deploy/.env`, in the team password manager now, findable by a second
+   person.** WAL-G encrypts every base backup and WAL segment with it: lose it and no backup
+   (other than the pg_dump files) can ever be read. Do not rotate it casually: a new key
+   encrypts new backups only, the old ones need the old key until they age out (30 days).
+5. Fill in `deploy/.env`:
    ```sh
    BACKUP_S3_ENDPOINT=https://s3.<region>.backblazeb2.com   # shown on the bucket page
    BACKUP_S3_BUCKET=<bucket name>
+   BACKUP_S3_REGION=<region, e.g. eu-central-003>
    BACKUP_S3_ACCESS_KEY_ID=<keyID>
    BACKUP_S3_SECRET_ACCESS_KEY=<applicationKey>
+   WALG_LIBSODIUM_KEY=<64 hex characters from step 4>
    # optional: BACKUP_S3_PREFIX=xperienz   BACKUP_RETENTION_DAYS=30
    # recommended: a dead-man's-switch check (e.g. a free healthchecks.io check, period 1 day,
    # grace 2 hours) that emails you when no successful backup arrived:
    BACKUP_ALERT_URL=https://hc-ping.com/<uuid>
    ```
-   The script pings `BACKUP_ALERT_URL` after every good backup and `BACKUP_ALERT_URL/fail` after
-   a failed one, so both a failing backup and one that never ran (cron broken, server down) are
-   noticed. Without it, nobody hears about a failure.
-5. Run it once by hand and check the file appears in the bucket (and the check turns green):
-   `deploy/backup/backup.sh`
-6. Schedule it (host crontab, `crontab -e` as the deploy user, who must be in the `docker` group).
-   The log goes to a file the deploy user owns (`/var/log` is usually not writable for them,
-   and then cron would not run the script at all); `MAILTO` also mails any output cron sees:
+   WAL archiving starts with the first start of the database container (the image is
+   `deploy/postgres.Dockerfile`; WAL-G is already configured there). Everything lands under
+   `wal-g/` in the bucket; the dumps under `BACKUP_S3_PREFIX/` (default `xperienz/`).
+6. Take the first base backup and the first dump by hand and check both appear in the bucket:
+   ```sh
+   deploy/backup/basebackup.sh
+   deploy/backup/basebackup.sh --list      # the base backups WAL-G holds
+   deploy/backup/backup.sh
+   ```
+7. Schedule them (host crontab, `crontab -e` as the deploy user, who must be in the `docker`
+   group). The logs go to files the deploy user owns; `MAILTO` also mails any output cron sees.
+   Times are the server's (UTC): 02:15 IST is 20:45 UTC, 02:45 IST is 21:15 UTC.
    ```cron
    MAILTO=ops@your-domain.com
-   15 2 * * * /opt/xperienz/deploy/backup/backup.sh >> /opt/xperienz/deploy/backup/local/backup.log 2>&1
+   45 20 * * * /opt/xperienz/deploy/backup/basebackup.sh >> /opt/xperienz/deploy/backup/local/basebackup.log 2>&1
+   15 21 * * * /opt/xperienz/deploy/backup/backup.sh >> /opt/xperienz/deploy/backup/local/backup.log 2>&1
    ```
-   Check `deploy/backup/local/backup.log` after the first night. Exit code 2 means the bucket
-   settings are missing (the dump was still kept locally, and the alert check gets `/fail`).
+   Check the logs after the first night. `backup.sh` exit code 2 means the bucket settings are
+   missing (the dump was still kept locally).
 
-The script dumps inside the running `postgres` container, verifies the dump with
-`pg_restore --list`, keeps the three newest dumps in `deploy/backup/local/` (git-ignored), uploads
-the new one with a throwaway `rclone` container and deletes uploads older than the retention.
+What the scripts do: `basebackup.sh` runs `wal-g backup-push` inside the postgres container,
+then `wal-g delete retain FULL 30 --confirm` (the newest 30 full backups and their WAL stay),
+prints the archiver's counters and reports to the database. `backup.sh` dumps inside the
+container, verifies the dump with `pg_restore --list`, keeps the three newest in
+`deploy/backup/local/` (git-ignored), uploads it with a throwaway `rclone` container and deletes
+uploads older than the retention.
 
-### Restore drill (do it once now, then every quarter)
+**Outcomes are recorded.** Every run (and every drill) writes one row to `app.ops_backup_runs`
+(`kind` dump, base or drill; ok or failed; size; a short note, never a secret). The watchdog
+(Plan 8 H7) alerts the Admins when the newest run failed, when there has been no good dump or base
+backup for 26 hours, or when WAL archiving is failing. `BACKUP_ALERT_URL` (optional) is pinged as
+well.
 
-On a spare machine or a second checkout with its own compose project name, restore last night's
-dump and sign in. A backup that has never been restored is not a backup.
+**Watching the archive.** `xp exec postgres psql -U postgres -c "select archived_count,
+failed_count, last_archived_time, last_failed_time from pg_stat_archiver"`: `failed_count`
+growing, or `last_failed_time` newer than `last_archived_time`, means WAL is piling up unarchived
+(bucket unreachable, key wrong, disk filling). Fix the cause; the backlog then drains.
+
+### Restore drill (do it before launch, then every quarter and after changing the backup setup)
+
+`deploy/backup/drill.sh` restores the backups into a **separate compose project**
+(`xperienz-drill`, its own network and volume, no published ports, archiving off) and never
+touches the live database; its only write to the live stack is one `ops_backup_runs` row of kind
+`drill`. It refuses to run under the live project name.
+
+```sh
+deploy/backup/drill.sh                                          # the newest base backup + all WAL
+deploy/backup/drill.sh --pitr "2026-12-02 10:15:00+05:30"       # the state at that moment
+deploy/backup/drill.sh --unhide-final <file-id>                 # also prove a deleted final comes back
+deploy/backup/drill.sh --selftest                               # the script's own tests, no Docker
+```
+
+It (1) fetches the base backup and replays the WAL to the target, (2) runs the current
+migrations on it, (3) runs `deploy/backup/drill-checks.sql` (migration version, row counts of the
+key tables, the newest audit event, `app.privacy_reapply()`), (4) restores the newest `pg_dump`
+into a second database and compares the counts, (5) runs the **un-hide drill** on the media bucket
+and (6) prints the timings and tears the drill stack down. **The total printed is your recovery
+time (RTO)**; write it in the launch checklist. A restore that ends before the requested time
+(for example the WAL after it was never archived) fails the drill with the reason.
+
+The un-hide drill: it uploads `drill/sentinel-<utc>` to the media bucket, deletes it with an
+ordinary S3 delete (which hides it, as the app's purge does), shows that reading fails, removes
+the hide marker, shows that reading works, and removes the sentinel's versions. With
+`--unhide-final <file-id>` it also takes that final's row from the restored database, finds its
+original object key and checks that the bucket lists it as a hidden version that can be
+un-hidden (add `--apply` to really un-hide it). To un-hide by hand: `pwsh scripts/b2-bucket.ps1
+-Unhide -Key <object key>` or the B2 web UI (section 7). Needs a media bucket that keeps hidden
+versions (B2 always does; a MinIO-style test bucket needs versioning on).
 
 ## 2. Restore
+
+Both ways ask you to type `RESTORE`, take a safety dump of the current database (`backup.sh
+--safety`: it deletes no other local dump), stop `api`, `web` and both media workers (a stop
+releases the workers' leases), replace the database, put the privacy log back and re-apply every
+erasure, and start the writers again (the `migrate` step re-runs and applies any migrations newer
+than the restored state).
+
+### To a moment in time (WAL-G; the normal way)
+
+```sh
+deploy/backup/restore.sh --list-backups                              # base backups and when they finished
+deploy/backup/restore.sh --pitr "2026-12-02 10:15:00+05:30"          # the database as it was then
+deploy/backup/restore.sh --pitr latest                               # everything archived
+```
+
+The time **must carry a time zone** (`+05:30` for IST, `Z` for UTC): a time without one would be
+read in the server's zone. The newest base backup that finished before it is fetched into a fresh
+data directory, the archived WAL is replayed up to the moment and the database is promoted. The
+old data directory is **moved aside, not deleted** (the script prints where, next to the new one
+in the `pgdata` volume): delete it once the restore is verified, or move it back if you changed
+your mind. Pick the moment just before the mistake (the audit log shows when it happened);
+`--pitr` stops at the last transaction committed at or before it. With `--skip-safety` the script
+does not dump the live database first (use it only when the database can no longer be dumped; the
+privacy log is then not carried over, see below). Afterwards take a new base backup
+(`basebackup.sh`): the restored database continues on a new timeline.
+
+If the live database is destroyed (disk lost): provision the server, restore `deploy/.env` from
+the password manager, `xp up -d --no-deps postgres` (an empty cluster comes up), then
+`restore.sh --pitr latest --skip-safety`, then `xp up -d`.
+
+### From a dump (the independent copy)
 
 ```sh
 deploy/backup/restore.sh --list-bucket                          # what is there
@@ -66,46 +163,56 @@ deploy/backup/restore.sh --from-bucket xperienz-20261201T021500Z.dump
 deploy/backup/restore.sh deploy/backup/local/xperienz-20261201T021500Z.dump
 ```
 
-It asks you to type `RESTORE`, takes a safety dump of the current database (`backup.sh
---safety`: it deletes no other local dump), checks the chosen dump once more, stops `api`, `web`
-and both media workers (a stop releases the workers' leases), recreates the `xperienz` database
-from the dump (`drop database ... with (force)`, so a forgotten `psql` session cannot block it)
-and starts them all again (the `migrate` step re-runs and applies any migrations newer than the
-dump). If anything fails after they were stopped, they are started again anyway and the script
-says where the safety dump is (the newest file in `deploy/backup/local/`): restore that one to
-get back to where you were. Everyone stays signed in only if their session existed at the time
-of the dump. Media objects are not restored: see "Restore and media" in section 7.
+It recreates the `xperienz` database from the dump (`drop database ... with (force)`, so a
+forgotten `psql` session cannot block it). If anything fails after the writers were stopped, they
+are started again anyway and the script says where the safety dump is (the newest file in
+`deploy/backup/local/`): restore that one to get back to where you were. Everyone stays signed in
+only if their session existed at the time of the restored state. Media objects are not restored:
+see "Restore and media" in section 7.
 
-**Erasures survive a restore (Plan 8 H5).** Before dropping the database, `restore.sh` copies
+**Erasures survive a restore (Plan 8 H5).** Before replacing the database, `restore.sh` copies
 the privacy ledger (`app.privacy_requests`: ids, kinds, instants and reasons, no personal data)
-to `deploy/backup/local/privacy-ledger-*.copy`; after `pg_restore` it puts those rows back and
-runs `select app.privacy_reapply()`, which erases again everyone erased after the dump and
-removes again every agreement note redacted after it (idempotent). The script prints how many it
-re-applied. Backups themselves keep the old details until they age out (30 days); that is what
+to `deploy/backup/local/privacy-ledger-*.copy`; after the restore it puts those rows back and
+runs `select app.privacy_reapply()`, which erases again everyone erased after the restored moment
+and removes again every agreement note redacted after it (idempotent). The script prints how many
+it re-applied. Backups themselves keep the old details until they age out (30 days); that is what
 the erasure dialog tells the Admin. See `docs/operations/personal-data.md`.
 
-If the server itself is gone: provision a new one, check out the same release, restore
-`deploy/.env` from the password manager, `xp up -d postgres` (first start creates the roles from
-the same passwords), then run the restore as above and `xp up -d`.
+If the server itself is gone: provision a new one (`docs/operations/deploy.md`), check out the
+same release, restore `deploy/.env` from the password manager, `xp up -d --no-deps postgres`
+(first start creates the roles from the same passwords), then restore as above and `xp up -d`.
 
-## 3. Updating to a new release
+## 3. Updating to a new release, and rolling back
 
-1. Read the release notes for migrations that need care (section 5).
-2. Pre-migration dump, so a bad migration can be undone:
-   `deploy/backup/backup.sh --local-only`
-3. Get the release and build (until CI publishes images, see `.github/workflows/ci.yml`):
-   `git pull --ff-only && xp build`
-4. Apply: `xp up -d`. `migrate` runs first; `api` starts only if it succeeded; `web` starts once
-   the API is healthy. The old API finishes the requests it is serving (SIGTERM, up to 50 s:
-   `REQUEST_TIMEOUT_SECS` + `SHUTDOWN_GRACE_SECS` must stay at or below 45, which the API
-   checks at start; raise `stop_grace_period` of `api` in `deploy/docker-compose.yml` first if
-   you ever need longer).
-5. Check: `xp ps` (everything `healthy`), `xp logs --since 5m api`, sign in once.
-6. If `migrate` failed, `xp up` stops with an error and the API is not replaced; `xp logs migrate`
-   shows why. Each migration file runs in its own transaction, so a failed one leaves nothing
-   half-applied. If a migration succeeded but the new release misbehaves, restore the
-   pre-migration dump from step 2 (section 2) and redeploy the previous release
-   (`git checkout <previous tag> && xp build && xp up -d`).
+Releases are tagged images (`ghcr.io/viplavxpz/xperienz-{api,web,worker,render}:<tag>`, the
+commit SHA CI published). On the server, as the deploy user:
+
+```sh
+deploy/release.sh <tag>              # pull, migrate, replace api, web, workers, render in order
+deploy/release.sh <tag> --build      # build from the checkout instead (before CI publishes)
+deploy/rollback.sh                   # back to the previous tag in deploy/releases.log
+deploy/rollback.sh <tag>             # back to a given tag
+```
+
+`release.sh` refuses to start if `deploy/.env` does not pass `docker compose config` or holds
+placeholder or short secrets (every password and key must be at least 32 hex characters; the
+WAL-G key exactly 64), takes a local pre-release dump, pulls the images, runs the migrations
+(**if they fail, nothing running is touched**), then replaces `api` and waits until it is
+healthy (at most 90 s), then `web`, the workers, `render` (and the watchdog), checks
+`https://<APP_HOST>/api/health/ready` through Caddy, and appends a line to `deploy/releases.log`.
+While `api` or `web` restarts, Caddy holds incoming requests for up to 30 seconds instead of
+answering 502 (see `docs/operations/deploy.md`, "What zero-downtime-ish means").
+
+Migrations follow section 5 (expand, then contract), so the previous release keeps working on the
+new schema and **a rollback never needs a database restore**. The one exception: a release with
+a *contract* migration (drops or renames something the previous code still reads) is deployed with
+`release.sh <tag> --contract`, which marks it in `releases.log`; `rollback.sh` then refuses and
+tells you to restore the database to just before that release (`restore.sh --pitr`, section 2)
+and start the previous tag. Release notes say when a release is a contract release.
+
+The database image has its own tag (`XP_POSTGRES_TAG`): a normal release never restarts Postgres.
+Changing it (a new WAL-G or Postgres patch version) is a deliberate step in
+`docs/operations/deploy.md`.
 
 ## 4. Rotating passwords and secrets
 
@@ -119,7 +226,8 @@ Generate every value with `openssl rand -hex 32`.
 | `OTP_HMAC_SECRET` | update `deploy/.env`, `xp up -d api`. Codes in flight and Google sign-ins in progress fail once; sessions are unaffected |
 | `GOOGLE_CLIENT_SECRET` | create a new secret in Google Cloud console, update `deploy/.env`, `xp up -d api`, then delete the old secret there |
 | `WHATSAPP_TOKEN`, SES keys | issue a new one at Meta / AWS IAM, update `deploy/.env`, `xp up -d api`, revoke the old one |
-| `BACKUP_S3_*` key | create a new B2 application key, update `deploy/.env`, run `backup.sh` once, delete the old key |
+| `BACKUP_S3_*` key | create a new B2 application key for the backup bucket, update `deploy/.env`, `xp up -d postgres` (the archiver reads it from the container environment; this restarts the database for a few seconds, so do it in a quiet hour), run `basebackup.sh` and `backup.sh` once, delete the old key |
+| `WALG_LIBSODIUM_KEY` | Do not rotate it without a reason: backups made with the old key need it until they age out. If it must change: keep the old value in the password manager for 30 days, set the new one, `xp up -d postgres`, run `basebackup.sh` at once (a base backup under the new key), and run a drill (`drill.sh --pitr latest`) before deleting the old key |
 | `WORKER_DB_PASSWORD` (xp_worker) | put the new value in `deploy/.env`, `xp up -d postgres` (the container reads it), then `xp exec -T postgres sh -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v worker_pw="$WORKER_DB_PASSWORD" -f -' < deploy/roles/add-worker-role.sql` (it sets the password of an existing role), `xp up -d worker-video worker-general` |
 | `RENDER_SECRET` (the 3D render service, Plan 4) | Required from the Plan 4 release on (`docker compose` stops without it). Put a new value in `deploy/.env`, then `xp up -d render worker-general` (both read it; renders in flight in between are retried) |
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` (media bucket) | create a second B2 application key for the media bucket (same capabilities: read, write, delete, list, multipart), update `deploy/.env`, `xp up -d api worker-video worker-general`, check an upload and a playback, then delete the old key in B2. Signed URLs already handed out stop working when the old key is deleted (they last at most an hour) |
@@ -247,10 +355,19 @@ the bucket > Lifecycle Settings > "Use custom lifecycle rules", and CORS Rules >
 rules"). The app deletes the objects of deleted files only 30 days after the deletion, so the
 two windows add up: a file is recoverable for about 60 days after a user deletes it.
 
-**Un-hiding a file** (a mistaken deletion within 30 days of the object's deletion): in the B2
-web UI, Browse Files > the media bucket > tick "Show hidden files" > open the file's key
-(`s/{studio}/p/{project}/f/{file}/original`) > select the hidden file and use "Unhide"; or `b2 file unhide b2://<media bucket>/<key>`. The database row must exist
-too (restore it with the dump if needed, section 2).
+**Un-hiding a file** (a mistaken deletion within 30 days of the object's deletion):
+`pwsh scripts/b2-bucket.ps1 -Unhide -Key <object key>` (the key is
+`s/{studio}/p/{project}/f/{file}/original`; the database's `app.files.object_key` has it), or in
+the B2 web UI: Browse Files > the media bucket > tick "Show hidden files" > open the file's key >
+select the hidden file and use "Unhide"; or `b2 file unhide b2://<media bucket>/<key>`. The
+database row must exist too (restore it from a backup if needed, section 2) and its deletion
+cleared by the developer. `deploy/backup/drill.sh --unhide-final <file-id>` rehearses exactly this
+(section 1).
+
+**Release check for the media bucket** (before launch, and after any change to it):
+`pwsh scripts/b2-bucket.ps1 -Check -Origin https://<APP_HOST>` exits 0 only when the bucket is
+private, the lifecycle is exactly the rule above and the only CORS rule is `xperienz-app` for
+that origin with GET, HEAD and PUT; it prints what differs otherwise.
 
 **Cost note:** hidden versions are billed as normal storage for their 30 days, so a month of
 deleted and replaced files (including superseded renditions) is stored twice at most. At B2's

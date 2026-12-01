@@ -2,6 +2,12 @@
 # Caddy obtains and renews the TLS certificate for $APP_HOST automatically.
 # HTTP/3 (QUIC) is served on UDP 443, which docker-compose.yml publishes alongside TCP 443.
 {
+	# Plan 8 H8: the certificate contact (Let's Encrypt sends expiry and problem notices here) and
+	# the ACME directory. ACME_CA is Let's Encrypt staging for a rehearsal (its certificates are
+	# not trusted by browsers); production uses the default.
+	email {$ACME_EMAIL}
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+
 	# Access logs go to stdout as JSON; Docker rotates them (json-file max-size/max-file).
 	log {
 		output stdout
@@ -41,13 +47,22 @@
 	# The API only ever returns JSON or redirects: nothing in it may load anything.
 	handle /api/* {
 		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
-		reverse_proxy api:8080
+		reverse_proxy api:8080 {
+			# Plan 8 H8 (D18): while api restarts during a release, a request waits for the new
+			# container (up to 30 s) instead of getting a 502. Only requests that never reached
+			# an upstream are retried, so a POST is never applied twice.
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
 	}
 
 	# The web app sends its own Content-Security-Policy (default-src 'self', connect-src 'self',
 	# with script hashes for SvelteKit's inline bootstrap); a second policy here would only
 	# ever be stricter and break hydration.
 	handle {
-		reverse_proxy web:3000
+		reverse_proxy web:3000 {
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
 	}
 }

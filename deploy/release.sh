@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Release a tagged build to this server (Plan 8 H8, D18). Run on the VPS as the deploy user.
+#
+#   deploy/release.sh <tag>              pull xperienz-{api,web,worker,render}:<tag> from XP_REGISTRY
+#   deploy/release.sh <tag> --build      build the images here instead (no registry; first deploys)
+#   deploy/release.sh <tag> --contract   the release contains a "contract" migration (drops or
+#                                        renames something the previous release still uses): it is
+#                                        recorded, and rollback.sh then refuses to roll it back
+#
+# <tag> is the image tag CI published: the commit SHA (or `main`). The steps, in order:
+#   1. refuse unless deploy/.env is accepted by compose and holds real secrets;
+#   2. a local database dump (deploy/backup/backup.sh --local-only);
+#   3. pull (or build) the images;
+#   4. run the migrations; on failure NOTHING running is touched;
+#   5. replace api, wait until healthy; then web; then the workers, render and watchdog;
+#   6. check https://$APP_HOST/api/health/ready through Caddy;
+#   7. append the release to deploy/releases.log.
+# Migrations follow the expand-contract rule, so the previous release keeps working on the new
+# schema and a rollback never needs a database restore (docs/operations/deploy.md).
+# compose, releases_log and the helpers come from the sourced file.
+# shellcheck disable=SC2154
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+deploy="${XP_DEPLOY_DIR:-$here}"
+# shellcheck source=lib/release-common.sh
+. "$here/lib/release-common.sh"
+
+tag=""
+build=false
+contract=false
+for a in "$@"; do
+	case "$a" in
+	--build) build=true ;;
+	--contract) contract=true ;;
+	-h | --help)
+		sed -n '2,/^set -euo/p' "$0" | sed -e '/^set -euo/d' -e 's/^# \{0,1\}//'
+		exit 0
+		;;
+	-*)
+		echo "unknown flag: $a" >&2
+		exit 64
+		;;
+	*)
+		[[ -z "$tag" ]] || { echo "one tag only" >&2; exit 64; }
+		tag="$a"
+		;;
+	esac
+done
+[[ "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "usage: $0 <tag> [--build] [--contract]" >&2; exit 64; }
+
+check_env
+
+previous="$(field "$(last_release)" tag)"
+previous="${previous:-none}"
+export XP_IMAGE_TAG="$tag"
+app_services=(api web worker-video worker-general render)
+
+stage="before the migration"
+on_exit() {
+	local status=$?
+	if [[ $status -ne 0 ]]; then
+		echo "release $tag FAILED (exit $status) $stage." >&2
+		if [[ "$stage" == "after the migration" && "$previous" != "none" ]]; then
+			echo "The database is already migrated; the previous release works on it (expand-contract)." >&2
+			echo "Roll back with:  deploy/rollback.sh $previous" >&2
+		elif [[ "$stage" == "before the migration" ]]; then
+			echo "Nothing running was touched." >&2
+		fi
+	fi
+}
+trap on_exit EXIT
+
+say "release $tag (previous: $previous)"
+"$deploy/backup/backup.sh" --local-only
+
+# First start of an empty server: the database must be up before migrate can run.
+if [[ -z "$("${compose[@]}" ps -q postgres 2>/dev/null)" ]]; then
+	say "postgres is not running: starting it (first deploy)"
+	"${compose[@]}" up -d postgres
+	wait_healthy postgres
+fi
+
+if $build; then
+	"${compose[@]}" build "${app_services[@]}"
+else
+	"${compose[@]}" pull "${app_services[@]}"
+fi
+
+# The migrate service uses the new api image; --no-deps leaves the database container alone.
+"${compose[@]}" run --rm --no-deps migrate
+stage="after the migration"
+
+roll_services
+
+mig="expand"
+$contract && mig="contract"
+printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
+stage="(finished)"
+say "release $tag done"

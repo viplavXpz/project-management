@@ -67,6 +67,8 @@ const ALL_TABLES: &[&str] = &[
     "privacy_requests",
     // Plan 8 H3:
     "decision_exports",
+    // Plan 8 H8:
+    "ops_backup_runs",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -75,6 +77,7 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "gc_queue",
     "invite_throttle_log",
     "otp_challenges",
+    "ops_backup_runs",
     "otp_send_log",
     "sessions",
 ];
@@ -517,6 +520,13 @@ async fn populate_everything(w: &World) {
     .bind(a)
     .bind(b)
     .bind(w.riya.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // Plan 8 H8: a backup outcome.
+    sqlx::query(
+        "insert into app.ops_backup_runs (kind, ok, bytes, detail) values ('dump', true, 1, 'seed')",
+    )
     .execute(&w.db.admin)
     .await
     .unwrap();
@@ -963,6 +973,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "next_version_number",
         "on_behalf_matches",
         "on_behalf_subject_open",
+        // Plan 8 H8: backup outcomes (owner and superuser only).
+        "ops_backup_status",
+        "ops_record_backup",
         "privacy_erase_core",
         "privacy_erase_user",
         "privacy_log_export",
@@ -1012,6 +1025,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "worker_export_done",
             "worker_export_source",
             "worker_exports_sweep",
+            // Plan 8 H8: the backup scripts call these as the superuser; xp_app never may.
+            "ops_backup_status",
+            "ops_record_backup",
         ];
         assert_eq!(
             app_exec,
