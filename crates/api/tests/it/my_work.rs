@@ -511,3 +511,160 @@ async fn delivery_link_needs_final_upload(pool: PgPool) {
         "no final.upload, no Upload masters link"
     );
 }
+
+// Plan 5 S5 (D17): client fixes in the same groups.
+
+use db::testing::{NewComment, NewFile, NewVersion, Recorded};
+use uuid::Uuid;
+
+impl World {
+    /// A review milestone ending `end` days from today, one shared version with one image, and
+    /// one round (recorded on a call on `recorded_on` when set).
+    async fn review(&self, end: i64, recorded_on: Option<i64>) -> (Uuid, Uuid, Uuid) {
+        let s = &self.h.studio;
+        let ms = s
+            .milestone(self.alpha, 5, "Layout review", MilestoneKind::Review, self.day(-5), self.day(end))
+            .await
+            .unwrap();
+        let slot = s.slot(ms, 0, "Hero 16:9", self.lead).await.unwrap();
+        let file = s
+            .file(NewFile {
+                media_kind: "image",
+                source_format: "png",
+                content_type: "image/png",
+                ..NewFile::ready(self.alpha, "review", "a1.png", self.lead)
+            })
+            .await
+            .unwrap();
+        let v = s
+            .version(NewVersion {
+                shared_as: Some(1),
+                items: &[(slot, file)],
+                ..NewVersion::internal(ms, 1, self.lead)
+            })
+            .await
+            .unwrap();
+        let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+            .bind(v)
+            .fetch_one(&self.h.db.admin)
+            .await
+            .unwrap();
+        let round = s
+            .round(
+                v,
+                1,
+                self.client,
+                false,
+                recorded_on.map(|d| Recorded::call(self.day(d), self.lead)),
+            )
+            .await
+            .unwrap();
+        (v, item, round)
+    }
+
+    async fn fix(&self, item: Uuid, round: Uuid, number: i32, logged: bool, status: &str, to: UserId) -> Uuid {
+        let c = self
+            .h
+            .studio
+            .comment(NewComment {
+                status,
+                round: (status != "logged").then_some(round),
+                number: (status != "logged").then_some(number),
+                logged_by: logged.then_some(self.lead),
+                author: if logged { self.lead } else { self.client },
+                body: "Make the cap darker",
+                ..NewComment::draft(item, self.client)
+            })
+            .await
+            .unwrap();
+        sqlx::query(
+            "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at) \
+             select id, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
+        )
+        .bind(c)
+        .bind(to.as_uuid())
+        .bind(self.lead.as_uuid())
+        .execute(&self.h.db.admin)
+        .await
+        .unwrap();
+        c
+    }
+}
+
+fn fixes<'a>(body: &'a Value, group: &str) -> Vec<&'a Value> {
+    body["groups"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{body}"))
+        .iter()
+        .find(|g| g["group"] == group)
+        .map(|g| g["fixes"].as_array().unwrap().iter().collect())
+        .unwrap_or_default()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fixes_join_my_work_groups(pool: PgPool) {
+    let w = world(pool).await;
+    // Milestone ends in 20 days; the version's feedback day (today) wins: due Today.
+    let (v, item, round) = w.review(20, None).await;
+    let c = w.fix(item, round, 1, false, "open", w.meera).await;
+    let theirs = w.fix(item, round, 2, false, "open", w.ravi).await;
+    let (_, body) = w.get(w.meera).await;
+    assert_eq!(fixes(&body, "later").len(), 1, "{body}");
+    sqlx::query("update app.versions set feedback_due_on = $1 where id = $2")
+        .bind(w.today)
+        .bind(v)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let (_, body) = w.get(w.meera).await;
+    let today = fixes(&body, "today");
+    assert_eq!(today.len(), 1, "{body}");
+    let f = today[0];
+    assert_eq!(f["comment_id"], json!(c));
+    assert_eq!(f["number"], 1);
+    assert_eq!(f["project"]["code"], "KES-1");
+    assert_eq!(f["due"], json!(w.today));
+    assert_eq!(
+        f["link"],
+        json!(format!("/projects/{}/versions/{v}?item={}&comment={c}", w.alpha, item_file(&w, item).await))
+    );
+    assert!(f["recorded"].is_null());
+    // Someone else's fix is theirs alone.
+    let (_, body) = w.get(w.ravi).await;
+    assert_eq!(fixes(&body, "today")[0]["comment_id"], json!(theirs));
+    // Existing groups still carry items.
+    assert!(body["groups"].as_array().unwrap().iter().all(|g| g["items"].is_array()));
+}
+
+async fn item_file(w: &World, item: Uuid) -> Uuid {
+    sqlx::query_scalar("select file_id from app.version_items where id = $1")
+        .bind(item)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_feedback_reads_from_the_clients_call(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, item, round) = w.review(2, Some(-1)).await;
+    w.fix(item, round, 3, true, "open", w.meera).await;
+    let (_, body) = w.get(w.meera).await;
+    let f = fixes(&body, "this_week").into_iter().chain(fixes(&body, "today")).next().expect("a fix");
+    assert_eq!(f["recorded"], json!({ "via": "call", "agreed_on": w.day(-1) }));
+    // No person's name anywhere on the card.
+    let text = f.to_string();
+    assert!(!text.contains("Riya") && !text.contains("Lena"), "{text}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unrecorded_logged_comments_never_appear(pool: PgPool) {
+    let w = world(pool).await;
+    let (_, item, round) = w.review(2, None).await;
+    w.fix(item, round, 4, true, "logged", w.meera).await;
+    let (status, body) = w.get(w.meera).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for g in body["groups"].as_array().unwrap() {
+        assert!(g["fixes"].as_array().unwrap().is_empty(), "{body}");
+    }
+}

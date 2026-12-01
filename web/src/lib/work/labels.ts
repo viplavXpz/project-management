@@ -59,3 +59,25 @@ export function doneHint(item: DoneRule): string | null {
 export function placeholderLabel(item: { is_placeholder: boolean }): string | null {
 	return item.is_placeholder ? 'Dates not set yet' : null;
 }
+
+const FIX_VIA: Record<string, string> = {
+	call: "the client's call",
+	meeting: "the client's meeting",
+	email: "the client's email",
+	whatsapp: "the client's WhatsApp message"
+};
+
+/** Where a fix came from (Plan 5 D17): "From the client's call, 2 Dec" when the studio logged it, never a name. */
+export function fixSourceLabel(recorded: { via: string; agreed_on: string } | undefined | null): string {
+	if (!recorded) return "From the client's review";
+	const via = FIX_VIA[recorded.via];
+	return via ? `From ${via}, ${formatDay(recorded.agreed_on)}` : `From the client, ${formatDay(recorded.agreed_on)}`;
+}
+
+/** "Fix #4, frame 121" / "Fix #5, 3D pin" (frames count from 1 on screen, from 0 in the API). */
+export function fixPlaceLabel(f: { number?: number | null; frame?: number | null; is_pin: boolean }): string {
+	const head = f.number != null ? `Fix #${f.number}` : 'Fix';
+	if (f.is_pin) return `${head}, 3D pin`;
+	if (f.frame != null) return `${head}, frame ${f.frame + 1}`;
+	return head;
+}

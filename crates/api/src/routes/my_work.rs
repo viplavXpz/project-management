@@ -11,6 +11,9 @@
 //!   milestone's status comes from its tasks; Delivered needs a confirmed plan). A milestone
 //!   is settable only when internal: review and delivery milestones are `422 status_not_here`,
 //!   and so is Done on a task of one (gate S-1; `can_set_done` says so per item).
+//! - Client fixes assigned to the caller (Plan 4's `db::assignments::fixes_for`) ride in each
+//!   group's `fixes`, grouped by the version's feedback day, else the milestone's end (D17).
+//!   Unrecorded logged comments never appear.
 //! - Work whose dates are a template's placeholder is listed under Later with `is_placeholder`
 //!   ("Dates not set yet"), never Overdue (gate C-6).
 //!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
@@ -122,6 +125,45 @@ pub struct WorkItem {
 pub struct WorkGroupView {
     pub group: WorkGroupKey,
     pub items: Vec<WorkItem>,
+    /// Client fixes assigned to the caller that are due in this group (Plan 5 D17).
+    pub fixes: Vec<WorkFix>,
+}
+
+/// How the studio got the client's feedback when it logged it for them and recorded the round.
+/// The card reads "From the client's call, 2 Dec", never a client's name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkFixRecorded {
+    /// `call | meeting | email | whatsapp | other`.
+    pub via: String,
+    pub agreed_on: NaiveDate,
+}
+
+/// One client comment assigned to the caller: open, in progress or reopened. Carries what the
+/// card shows and the link to the frame; no author (a client's name is not needed to fix it).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkFix {
+    pub comment_id: Uuid,
+    pub project: WorkProject,
+    pub milestone_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<i32>,
+    pub status: domain::review::CommentStatus,
+    pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<u64>,
+    pub is_pin: bool,
+    /// A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it.
+    pub has_snapshot: bool,
+    /// The day it is due: the version's feedback day, else the milestone's end.
+    pub due: NaiveDate,
+    /// Working days from today to the due day; 0 once overdue.
+    pub working_days_left: u32,
+    /// The due day is a template's placeholder: listed under Later, never Overdue.
+    pub is_placeholder: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<WorkFixRecorded>,
+    /// `/projects/{p}/versions/{v}?item={file}&comment={id}`.
+    pub link: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
@@ -213,6 +255,43 @@ fn item(
     )
 }
 
+fn fix(cal: &Calendar<'_>, today: NaiveDate, due: NaiveDate, r: db::assignments::FixRow) -> WorkFix {
+    let left = if due < today {
+        0
+    } else {
+        Span::new(today, due).map(|s| cal.working_days(s)).unwrap_or(0)
+    };
+    WorkFix {
+        link: format!(
+            "/projects/{}/versions/{}?item={}&comment={}",
+            r.project_id.as_uuid(),
+            r.version_id.as_uuid(),
+            r.file_id,
+            r.comment_id.as_uuid()
+        ),
+        comment_id: r.comment_id.as_uuid(),
+        project: WorkProject {
+            id: r.project_id,
+            code: r.project_code,
+            name: r.project_name,
+        },
+        milestone_name: r.milestone_name,
+        number: r.number,
+        status: r.status,
+        body: r.body,
+        frame: r.frame,
+        is_pin: r.is_pin,
+        has_snapshot: r.has_snapshot,
+        due,
+        working_days_left: left,
+        is_placeholder: r.due_is_placeholder,
+        recorded: r.recorded.map(|x| WorkFixRecorded {
+            via: x.via,
+            agreed_on: x.agreed_on,
+        }),
+    }
+}
+
 #[utoipa::path(
     get, path = "/api/me/work", tag = "my_work",
     security(("session" = [])),
@@ -223,10 +302,12 @@ async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<W
         return Err(ApiError::NotFound);
     }
     let today = today_ist(state.clock.now());
-    let (rows, truncated, calendar) = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (rows, truncated, calendar, fix_rows) = with_user_read_only(&state.db, p.user_id, async |c| {
         let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS).await?;
         let calendar = db::calendar::get(c).await?;
-        Ok::<_, ApiError>((rows, truncated, calendar))
+        let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
+        fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
+        Ok::<_, ApiError>((rows, truncated, calendar, fix_rows))
     })
     .await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
@@ -239,6 +320,7 @@ async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<W
         .map(|g| WorkGroupView {
             group: (*g).into(),
             items: Vec::new(),
+            fixes: Vec::new(),
         })
         .collect();
     // `mine` is sorted by end, start, project code: so each group already is.
@@ -246,6 +328,15 @@ async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<W
         let (g, it) = item(&p, &cal, today, row);
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
         groups[at].items.push(it);
+    }
+    for row in fix_rows {
+        let due = row.due.unwrap_or(today);
+        let g = group_of(due, today, row.due_is_placeholder);
+        let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
+        groups[at].fixes.push(fix(&cal, today, due, row));
+    }
+    for g in &mut groups {
+        g.fixes.sort_by_key(|f| (f.is_placeholder, f.due));
     }
     // Work without real dates comes last in Later (stable: otherwise as sorted).
     if let Some(later) = groups.last_mut() {
@@ -354,6 +445,8 @@ async fn set_milestone_status(
         WorkGroupView,
         WorkGroupKey,
         WorkItem,
+        WorkFix,
+        WorkFixRecorded,
         WorkItemKind,
         WorkProject,
         WorkMilestone,
