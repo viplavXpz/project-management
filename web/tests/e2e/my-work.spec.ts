@@ -73,7 +73,7 @@ test('marks_task_in_progress_and_done', async ({ page }) => {
 	await expect(card).toContainText('Task of Final delivery');
 	const group = card.getByRole('radiogroup').or(card.locator('fieldset'));
 	await expect(group.getByLabel('Not started')).toBeChecked();
-	await group.getByText('In progress').click();
+	await group.getByLabel('In progress').click();
 	await expect(group.getByLabel('In progress')).toBeChecked();
 	await expect(page.getByText('Status updated')).toBeVisible();
 	// The change is real: a reload keeps it.
@@ -81,7 +81,7 @@ test('marks_task_in_progress_and_done', async ({ page }) => {
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(card.getByLabel('In progress')).toBeChecked();
 	// Done greys the card and keeps it in place; Hide finished hides it.
-	await card.getByText('Done', { exact: true }).first().click();
+	await card.getByLabel('Done').click();
 	await expect(card.getByLabel('Done')).toBeChecked();
 	await expect(card).toContainText('Done');
 	await expect(card).toHaveCSS('opacity', '0.7');
@@ -91,7 +91,7 @@ test('marks_task_in_progress_and_done', async ({ page }) => {
 	await expect(card).toBeVisible();
 	// An internal milestone can be set too; a review milestone has no buttons.
 	const colour = page.locator(`[data-work-item="${fx.milestones.colour_pass}"]`);
-	await colour.getByText('In progress').click();
+	await colour.getByLabel('In progress').click();
 	await expect(colour.getByLabel('In progress')).toBeChecked();
 	const review = page.locator('[data-work-item]', { hasText: 'Layout review' });
 	await expect(review.getByLabel('In progress')).toHaveCount(0);
