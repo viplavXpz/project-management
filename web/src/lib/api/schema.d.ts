@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/calendar": {
         parameters: {
             query?: never;
@@ -2057,6 +2073,42 @@ export interface components {
         AssigneesBody: {
             user_ids: string[];
         };
+        /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
+        AuditOnBehalf: {
+            /** Format: date */
+            agreed_on: string;
+            note: string;
+            /** Format: uuid */
+            record_id: string;
+            /** @description `call | meeting | email | whatsapp | other`. */
+            via: string;
+        };
+        AuditPage: {
+            next?: string | null;
+            rows: components["schemas"]["AuditRowView"][];
+        };
+        AuditProject: {
+            code: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        AuditRowView: {
+            action: string;
+            actor?: null | components["schemas"]["NamedUser"];
+            at: string;
+            data: Record<string, never>;
+            /** @description The action's viewer group key (`plans`, `schedule`, ...). */
+            group: string;
+            /** Format: int64 */
+            id: number;
+            on_behalf?: null | components["schemas"]["AuditOnBehalf"];
+            preview_of?: null | components["schemas"]["NamedUser"];
+            project?: null | components["schemas"]["AuditProject"];
+            /** Format: uuid */
+            target_id?: string | null;
+            target_type: string;
+        };
         /** @description `409 batch_changed` with the current lists (D9). */
         BatchChanged: {
             /** @description Client sends: the sendable drafts now. */
@@ -3339,6 +3391,11 @@ export interface components {
             exposure: number;
             /** @description `studio` | `softbox` | `daylight`. */
             lighting: components["schemas"]["Lighting"];
+        };
+        NamedUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
         };
         NewCommentBody: {
             anchor: components["schemas"]["AnchorBody"];
@@ -4727,6 +4784,58 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First IST day, `YYYY-MM-DD` (default: 30 days ago). */
+                from: string | null;
+                /** @description Last IST day, `YYYY-MM-DD` (default: today). */
+                to: string | null;
+                /** @description Acting user id. */
+                actor: string | null;
+                /** @description Project id. */
+                project: string | null;
+                /**
+                 * @description Comma-separated action groups: `plans, dates, review, files, people, preview,
+                 *     notifications, privacy, ops, schedule, other`.
+                 */
+                group: string | null;
+                /** @description `1` shows only decisions recorded for the client. */
+                recorded: string | null;
+                /** @description `data.source`, for example `schedule` or `my_work`. */
+                source: string | null;
+                /** @description Cursor `<at>,<id>` from the previous page's `next`. */
+                before: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bad_audit_range | invalid_filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     read: {
         parameters: {
             query?: never;

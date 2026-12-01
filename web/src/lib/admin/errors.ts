@@ -406,3 +406,8 @@ Object.assign(MESSAGES, {
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });
+// Plan 8 H2: the audit viewer
+Object.assign(MESSAGES, {
+	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
+	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
+});
