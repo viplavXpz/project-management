@@ -26,20 +26,20 @@ pub struct WorkRow {
 }
 
 type Tuple = (
-    bool,           // is_task
-    Uuid,           // item id
-    Uuid,           // project id
-    String,         // project code
-    String,         // project name
-    Uuid,           // milestone id
-    String,         // milestone name
-    String,         // milestone kind
-    String,         // item name
-    String,         // status
-    NaiveDate,      // planned_start
-    NaiveDate,      // planned_end
+    bool,              // is_task
+    Uuid,              // item id
+    Uuid,              // project id
+    String,            // project code
+    String,            // project name
+    Uuid,              // milestone id
+    String,            // milestone name
+    String,            // milestone kind
+    String,            // item name
+    String,            // status
+    NaiveDate,         // planned_start
+    NaiveDate,         // planned_end
     Option<NaiveDate>, // milestone agreed date
-    bool,           // milestone dates_placeholder
+    bool,              // milestone dates_placeholder
 );
 
 fn decode<T>(what: &str, text: &str, parsed: Option<T>) -> Result<T, sqlx::Error> {
@@ -68,8 +68,22 @@ pub async fn mine(
     let truncated = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
     let keep = usize::try_from(limit.max(0)).unwrap_or(usize::MAX);
     let mut out = Vec::with_capacity(rows.len().min(keep));
-    for (is_task, id, project, code, pname, mid, mname, kind, name, status, start, end, agreed, placeholder) in
-        rows.into_iter().take(keep)
+    for (
+        is_task,
+        id,
+        project,
+        code,
+        pname,
+        mid,
+        mname,
+        kind,
+        name,
+        status,
+        start,
+        end,
+        agreed,
+        placeholder,
+    ) in rows.into_iter().take(keep)
     {
         let span = Span::new(start, end).ok_or_else(|| sqlx::Error::ColumnDecode {
             index: "planned_end".to_string(),
@@ -154,7 +168,10 @@ pub async fn set_status(
     let Some(project) = is_assignee(conn, item, me).await? else {
         return Ok(StatusOutcome::NotFound);
     };
-    if crate::milestones::lock_project(conn, project).await?.is_none() {
+    if crate::milestones::lock_project(conn, project)
+        .await?
+        .is_none()
+    {
         return Ok(StatusOutcome::NotFound);
     }
     if is_assignee(conn, item, me).await? != Some(project) {
@@ -162,15 +179,17 @@ pub async fn set_status(
     }
     match item {
         ItemRef::Task(task) => {
-            if status == WorkStatus::Done && task_milestone_kind(conn, task).await? != Some(MilestoneKind::Internal) {
+            if status == WorkStatus::Done
+                && task_milestone_kind(conn, task).await? != Some(MilestoneKind::Internal)
+            {
                 return Ok(StatusOutcome::Refused("status_not_here"));
             }
             match crate::tasks::set_status(conn, task, status, now).await? {
-            crate::tasks::TaskOutcome::Applied | crate::tasks::TaskOutcome::Created(_) => {
-                Ok(StatusOutcome::Applied)
-            }
-            crate::tasks::TaskOutcome::NotFound => Ok(StatusOutcome::NotFound),
-            crate::tasks::TaskOutcome::Refused(code) => Ok(StatusOutcome::Refused(code)),
+                crate::tasks::TaskOutcome::Applied | crate::tasks::TaskOutcome::Created(_) => {
+                    Ok(StatusOutcome::Applied)
+                }
+                crate::tasks::TaskOutcome::NotFound => Ok(StatusOutcome::NotFound),
+                crate::tasks::TaskOutcome::Refused(code) => Ok(StatusOutcome::Refused(code)),
             }
         }
         ItemRef::Milestone(id) => {

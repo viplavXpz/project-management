@@ -375,11 +375,12 @@ pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome
         .map(milestone)
         .collect::<Result<Vec<_>, _>>()?;
 
-    let tasks: Vec<TaskTuple> = sqlx::query_as(&TASKS.replace("t.daterange_overlaps", &overlaps("t")))
-        .bind(span.start)
-        .bind(span.end)
-        .fetch_all(&mut *conn)
-        .await?;
+    let tasks: Vec<TaskTuple> =
+        sqlx::query_as(&TASKS.replace("t.daterange_overlaps", &overlaps("t")))
+            .bind(span.start)
+            .bind(span.end)
+            .fetch_all(&mut *conn)
+            .await?;
     let tasks = tasks.into_iter().map(task).collect::<Result<Vec<_>, _>>()?;
 
     // Everyone booked in the window is listed, assignable or not (a deactivated person never

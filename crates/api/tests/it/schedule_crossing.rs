@@ -33,13 +33,21 @@ struct World {
 async fn world(pool: PgPool) -> World {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
+    let lead = s
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let client = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let project = s.project(company, "KES-1", "Alpha").await.unwrap();
-    s.member(project, client, Some(h.roles.client_lead), MemberStatus::Active)
-        .await
-        .unwrap();
+    s.member(
+        project,
+        client,
+        Some(h.roles.client_lead),
+        MemberStatus::Active,
+    )
+    .await
+    .unwrap();
     let review = new_review(&h, project).await;
     World {
         h,
@@ -53,7 +61,14 @@ async fn world(pool: PgPool) -> World {
 async fn new_review(h: &Harness, project: ProjectId) -> MilestoneId {
     let review = h
         .studio
-        .milestone(project, 0, "Layout review", MilestoneKind::Review, d(12, 3), d(12, 10))
+        .milestone(
+            project,
+            0,
+            "Layout review",
+            MilestoneKind::Review,
+            d(12, 3),
+            d(12, 10),
+        )
         .await
         .unwrap();
     h.studio.agree(review, d(12, 12)).await.unwrap();
@@ -102,21 +117,35 @@ async fn post(h: &Harness, session: &str, project: ProjectId, body: Value) -> (S
 
 /// (planned_start, planned_end, agreed_date)
 async fn stored(h: &Harness, m: MilestoneId) -> (NaiveDate, NaiveDate, Option<NaiveDate>) {
-    sqlx::query_as("select planned_start, planned_end, agreed_date from app.milestones where id = $1")
-        .bind(m.as_uuid())
+    sqlx::query_as(
+        "select planned_start, planned_end, agreed_date from app.milestones where id = $1",
+    )
+    .bind(m.as_uuid())
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap()
+}
+
+async fn count(h: &Harness, sql: &str) -> i64 {
+    sqlx::query_scalar(sql)
         .fetch_one(&h.db.admin)
         .await
         .unwrap()
 }
 
-async fn count(h: &Harness, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(&h.db.admin).await.unwrap()
-}
-
 async fn untouched(w: &World) {
-    assert_eq!(stored(&w.h, w.review).await, (d(12, 3), d(12, 10), Some(d(12, 12))));
-    assert_eq!(count(&w.h, "select count(*) from app.date_change_requests").await, 0);
-    assert_eq!(count(&w.h, "select count(*) from app.on_behalf_records").await, 0);
+    assert_eq!(
+        stored(&w.h, w.review).await,
+        (d(12, 3), d(12, 10), Some(d(12, 12)))
+    );
+    assert_eq!(
+        count(&w.h, "select count(*) from app.date_change_requests").await,
+        0
+    );
+    assert_eq!(
+        count(&w.h, "select count(*) from app.on_behalf_records").await,
+        0
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -129,19 +158,28 @@ async fn ask_and_record_answer_what_happened(pool: PgPool) {
     assert_eq!(res["status"], "applied");
     assert!(res["requested"].is_string(), "{res}");
     assert!(res.get("recorded").is_none_or(Value::is_null), "{res}");
-    assert_eq!(stored(&w.h, w.review).await, (d(12, 3), d(12, 10), Some(d(12, 12))));
+    assert_eq!(
+        stored(&w.h, w.review).await,
+        (d(12, 3), d(12, 10), Some(d(12, 12)))
+    );
     // A second ask while that one waits: refused.
     let (status, res) = post(&w.h, &session, w.project, past(w.review, ask())).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{res}");
     assert_eq!(res["error"], "request_pending");
 
     // Recording, on a second review: the client date and the bar move together.
-    let other = w
-        .h
-        .studio
-        .milestone(w.project, 1, "Look review", MilestoneKind::Review, d(12, 13), d(12, 15))
-        .await
-        .unwrap();
+    let other =
+        w.h.studio
+            .milestone(
+                w.project,
+                1,
+                "Look review",
+                MilestoneKind::Review,
+                d(12, 13),
+                d(12, 15),
+            )
+            .await
+            .unwrap();
     w.h.studio.agree(other, d(12, 16)).await.unwrap();
     let mut body = past(other, record());
     body["dates"] = json!({ "start": "2026-12-14", "end": "2026-12-17" });
@@ -150,13 +188,17 @@ async fn ask_and_record_answer_what_happened(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{res}");
     assert_eq!(res["status"], "applied");
     assert!(res["recorded"].is_string(), "{res}");
-    assert_eq!(stored(&w.h, other).await, (d(12, 14), d(12, 17), Some(d(12, 17))));
+    assert_eq!(
+        stored(&w.h, other).await,
+        (d(12, 14), d(12, 17), Some(d(12, 17)))
+    );
     // The client reads the agreement's note as the reason.
-    let reason: String = sqlx::query_scalar("select reason from app.date_change_requests where milestone_id = $1")
-        .bind(other.as_uuid())
-        .fetch_one(&w.h.db.admin)
-        .await
-        .unwrap();
+    let reason: String =
+        sqlx::query_scalar("select reason from app.date_change_requests where milestone_id = $1")
+            .bind(other.as_uuid())
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
     assert_eq!(reason, "Agreed on the Monday call");
 }
 
@@ -166,7 +208,10 @@ async fn bad_choices_are_refused_before_anything_is_written(pool: PgPool) {
     let session = w.h.session_for(w.lead).await;
     for (crossing, code) in [
         (json!({ "mode": "ask", "reason": "   " }), "invalid_reason"),
-        (json!({ "mode": "ask", "reason": "x".repeat(501) }), "invalid_reason"),
+        (
+            json!({ "mode": "ask", "reason": "x".repeat(501) }),
+            "invalid_reason",
+        ),
         (
             json!({ "mode": "record", "agreed": { "via": "call", "agreed_on": "2026-12-05", "note": "Later" } }),
             "agreed_in_future",
@@ -177,11 +222,21 @@ async fn bad_choices_are_refused_before_anything_is_written(pool: PgPool) {
         ),
     ] {
         let (status, res) = post(&w.h, &session, w.project, past(w.review, crossing.clone())).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{crossing}: {res}");
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{crossing}: {res}"
+        );
         assert_eq!(res["error"], code, "{crossing}");
     }
     // A mode that does not exist (no "force") is a bad request.
-    let (status, _) = post(&w.h, &session, w.project, past(w.review, json!({ "mode": "force" }))).await;
+    let (status, _) = post(
+        &w.h,
+        &session,
+        w.project,
+        past(w.review, json!({ "mode": "force" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     untouched(&w).await;
 }
@@ -198,7 +253,12 @@ async fn crossing_needs_the_capabilities(pool: PgPool) {
     };
     // A lead who may ask but not record.
     let asks = s
-        .role(Side::Studio, "Planner", Some(ProjectScope::All), &without(&[Cap::ClientDecisionRecord]))
+        .role(
+            Side::Studio,
+            "Planner",
+            Some(ProjectScope::All),
+            &without(&[Cap::ClientDecisionRecord]),
+        )
         .await
         .unwrap();
     let planner = s.staff("Pia", "pia@xperie.nz", asks).await.unwrap();
@@ -238,12 +298,11 @@ async fn crossing_needs_the_capabilities(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn artist_and_client_get_404(pool: PgPool) {
     let w = world(pool).await;
-    let artist = w
-        .h
-        .studio
-        .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
-        .await
-        .unwrap();
+    let artist =
+        w.h.studio
+            .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
+            .await
+            .unwrap();
     w.h.studio.assign(w.project, artist).await.unwrap();
     for who in [artist, w.client] {
         let session = w.h.session_for(who).await;
@@ -289,7 +348,11 @@ async fn no_client_login_project_can_record(pool: PgPool) {
     let w = world(pool).await;
     // A project whose client has nobody in the portal: the studio records their agreement.
     let company = w.h.studio.client_company("Offline Co").await.unwrap();
-    let project = w.h.studio.project(company, "OFF-1", "Offline").await.unwrap();
+    let project =
+        w.h.studio
+            .project(company, "OFF-1", "Offline")
+            .await
+            .unwrap();
     let review = new_review(&w.h, project).await;
     let session = w.h.session_for(w.lead).await;
     let (status, res) = post(&w.h, &session, project, past(review, Value::Null)).await;
@@ -297,7 +360,10 @@ async fn no_client_login_project_can_record(pool: PgPool) {
     assert_eq!(res["crossing"]["can_record"], true);
     let (status, res) = post(&w.h, &session, project, past(review, record())).await;
     assert_eq!(status, StatusCode::OK, "{res}");
-    assert_eq!(stored(&w.h, review).await, (d(12, 3), d(12, 14), Some(d(12, 14))));
+    assert_eq!(
+        stored(&w.h, review).await,
+        (d(12, 3), d(12, 14), Some(d(12, 14)))
+    );
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -307,11 +373,24 @@ async fn crossing_info_is_studio_only(pool: PgPool) {
     let (status, res) = post(&w.h, &session, w.project, past(w.review, Value::Null)).await;
     assert_eq!(status, StatusCode::OK, "{res}");
     // Exactly the studio's fields, nothing about the client's people.
-    let mut keys: Vec<&str> = res["crossing"].as_object().unwrap().keys().map(String::as_str).collect();
+    let mut keys: Vec<&str> = res["crossing"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["agreed", "can_record", "can_request", "milestone", "milestone_name", "wanted", "wanted_span"]
+        [
+            "agreed",
+            "can_record",
+            "can_request",
+            "milestone",
+            "milestone_name",
+            "wanted",
+            "wanted_span"
+        ]
     );
     // A client of the project, signed in, never reaches it.
     let client = w.h.session_for(w.client).await;
@@ -328,24 +407,36 @@ async fn client_approval_extends_the_bar(pool: PgPool) {
     let id = res["requested"].as_str().unwrap().to_string();
     // The client approves in the portal: the client date moves, and the bar follows it.
     let client = w.h.session_for(w.client).await;
-    let res = w
-        .h
-        .call(Method::POST, &format!("/api/date-changes/{id}/decide"), Some(&client), Some(json!({ "approve": true })))
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/date-changes/{id}/decide"),
+            Some(&client),
+            Some(json!({ "approve": true })),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(stored(&w.h, w.review).await, (d(12, 3), d(12, 14), Some(d(12, 14))));
+    assert_eq!(
+        stored(&w.h, w.review).await,
+        (d(12, 3), d(12, 14), Some(d(12, 14)))
+    );
 
     // Recorded for the client on the project page: the same.
-    let other = w
-        .h
-        .studio
-        .milestone(w.project, 1, "Look review", MilestoneKind::Review, d(12, 15), d(12, 16))
-        .await
-        .unwrap();
+    let other =
+        w.h.studio
+            .milestone(
+                w.project,
+                1,
+                "Look review",
+                MilestoneKind::Review,
+                d(12, 15),
+                d(12, 16),
+            )
+            .await
+            .unwrap();
     w.h.studio.agree(other, d(12, 18)).await.unwrap();
-    let res = w
-        .h
-        .call(
+    let res =
+        w.h.call(
             Method::POST,
             &format!("/api/projects/{}/date-changes", w.project),
             Some(&session),
@@ -354,9 +445,8 @@ async fn client_approval_extends_the_bar(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
     let id = body_json(res).await["id"].as_str().unwrap().to_string();
-    let res = w
-        .h
-        .call(
+    let res =
+        w.h.call(
             Method::POST,
             &format!("/api/date-changes/{id}/record-decision"),
             Some(&session),
@@ -364,19 +454,27 @@ async fn client_approval_extends_the_bar(pool: PgPool) {
         )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(stored(&w.h, other).await, (d(12, 15), d(12, 20), Some(d(12, 20))));
+    assert_eq!(
+        stored(&w.h, other).await,
+        (d(12, 15), d(12, 20), Some(d(12, 20)))
+    );
 
     // A declined request changes nothing.
-    let third = w
-        .h
-        .studio
-        .milestone(w.project, 2, "Final review", MilestoneKind::Review, d(12, 21), d(12, 22))
-        .await
-        .unwrap();
+    let third =
+        w.h.studio
+            .milestone(
+                w.project,
+                2,
+                "Final review",
+                MilestoneKind::Review,
+                d(12, 21),
+                d(12, 22),
+            )
+            .await
+            .unwrap();
     w.h.studio.agree(third, d(12, 23)).await.unwrap();
-    let res = w
-        .h
-        .call(
+    let res =
+        w.h.call(
             Method::POST,
             &format!("/api/projects/{}/date-changes", w.project),
             Some(&session),
@@ -384,10 +482,17 @@ async fn client_approval_extends_the_bar(pool: PgPool) {
         )
         .await;
     let id = body_json(res).await["id"].as_str().unwrap().to_string();
-    let res = w
-        .h
-        .call(Method::POST, &format!("/api/date-changes/{id}/decide"), Some(&client), Some(json!({ "approve": false })))
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/date-changes/{id}/decide"),
+            Some(&client),
+            Some(json!({ "approve": false })),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    assert_eq!(stored(&w.h, third).await, (d(12, 21), d(12, 22), Some(d(12, 23))));
+    assert_eq!(
+        stored(&w.h, third).await,
+        (d(12, 21), d(12, 22), Some(d(12, 23)))
+    );
 }
