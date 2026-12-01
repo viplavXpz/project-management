@@ -31,15 +31,22 @@ async fn home_projects_runs_a_fixed_number_of_statements(pool: PgPool) {
     let big = db::testing_client_home::big(&s, &db.app, now())
         .await
         .unwrap();
+    let maya = {
+        let clock = domain::clock::FixedClock::new(now());
+        let mut c = db.admin.acquire().await.unwrap();
+        db::principal_loader::load_principal(&mut c, big.maya, &clock)
+            .await
+            .unwrap()
+            .unwrap()
+    };
     let counter = StatementCount::default();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::registry().with(counter.clone()),
-    );
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(counter.clone()));
     let mut counts = Vec::new();
     for limit in [1_usize, 21] {
         let before = counter.0.load(std::sync::atomic::Ordering::SeqCst);
         let home = with_user_read_only(&db.app, big.maya, async |c| {
-            db::client_progress::home_projects(c, limit).await
+            db::client_progress::home_projects(c, limit, &maya).await
         })
         .await
         .unwrap();

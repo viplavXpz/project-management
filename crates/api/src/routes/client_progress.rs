@@ -45,6 +45,10 @@ pub fn router() -> Router<AppState> {
 
 /// One thing waiting on the client (D2-D6). Kind-specific keys are present only for their
 /// kind; restricted keys are absent, never null.
+///
+/// Keys (Plan 7 contract): `confirm_plan:{project}:{version}`, `decide_date_change:{request}`,
+/// `review:{version}`, and `review:{version}:{reopen_epoch}` for a review a Lead reopened
+/// (Unix seconds of the reopen; gate C-1).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct NeedItem {
     /// Stable while the thing waits (Plan 7's reminders key on it).
@@ -68,8 +72,17 @@ pub struct NeedItem {
     /// Draft comments of the team waiting to be sent (people who can send only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drafts: Option<u32>,
-    /// Where the item leads (D5); also Plan 7's message link.
+    /// Where the item leads (D5); also Plan 7's message link. Always present; whether the
+    /// caller may follow it is `can_open`.
     pub href: String,
+    /// The caller can open `href` (gate C-2): `false` for a review when the person lacks
+    /// `version.view_shared` (the version page would be a 404). The page then shows the item
+    /// without a link. Plan and date-change items are always `true`.
+    pub can_open: bool,
+    /// Some active client member can finish the item (gate P-2). `false`: nobody at the client
+    /// can, so the page says the studio is waiting to hear from the team rather than "Waiting for
+    /// your client lead".
+    pub client_lead_present: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_version: Option<i32>,
     /// The plan was confirmed before: this is an update to it.
@@ -193,6 +206,8 @@ pub(crate) fn need_item(n: Need, preview: bool) -> NeedItem {
         blocked_by_plan: n.blocked_by_plan,
         drafts: if preview { None } else { n.drafts },
         href,
+        can_open: n.can_open,
+        client_lead_present: n.client_lead_present,
         plan_version: None,
         plan_update: None,
         change_kind: None,
@@ -259,18 +274,18 @@ async fn progress(
     }
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
+    // C-7: the project, its review states and its milestones are read once for the whole page.
     let (found, contact) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
-        let Some(facts) = db::client_progress::needs_facts(c, project).await? else {
+        let Some(page) = db::client_progress::project_page(c, project).await? else {
             return Ok::<_, sqlx::Error>((None, None));
         };
-        let standing = db::client_progress::standing(c, project).await?;
-        let milestones = db::milestones::list_client(c, project).await?;
         let contact = db::contact::for_client(c, project).await?;
-        Ok((standing.map(|s| (facts, s, milestones)), contact))
+        Ok((Some(page), contact))
     })
     .await?;
-    let (facts, standing, milestones) = found.ok_or(ApiError::NotFound)?;
+    let (facts, standing) = found.ok_or(ApiError::NotFound)?;
+    let steps = progress_steps(standing.lines.iter().map(|m| (m.name.as_str(), m.status)));
     let powers = powers_of(&p, project, facts.send_mode);
     let preview = p.preview_of.is_some();
     let next = next_from_us(&standing.lines).map(|n| NextFromUsView {
@@ -286,7 +301,9 @@ async fn progress(
         shared_on: c.shared_on,
         state: c.state,
         approved_on: c.approved_on,
-        on_behalf: c.recorded.map(|(via, agreed_on)| SeenOnBehalf { via, agreed_on }),
+        on_behalf: c
+            .recorded
+            .map(|(via, agreed_on)| SeenOnBehalf { via, agreed_on }),
     });
     let withdrawn_finals = standing
         .withdrawn
@@ -316,7 +333,7 @@ async fn progress(
         withdrawn_finals,
         recent_history,
         history_more,
-        steps: progress_steps(milestones.iter().map(|m| (m.name.as_str(), m.status))),
+        steps,
         contact: contact.map(|c| ContactItem {
             name: c.name,
             email: c.email,

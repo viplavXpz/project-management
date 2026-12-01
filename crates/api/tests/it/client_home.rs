@@ -93,11 +93,12 @@ async fn home_lists_only_my_active_projects(pool: PgPool) {
     // Add the cases the review asked for: a pending invitation, a removed member, another
     // company's project, and a project of her own company she was never added to.
     let s = &w.h.studio;
-    let company: Uuid = sqlx::query_scalar("select client_company_id from app.projects where id = $1")
-        .bind(w.w.alpha.as_uuid())
-        .fetch_one(&s.admin)
-        .await
-        .unwrap();
+    let company: Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.w.alpha.as_uuid())
+            .fetch_one(&s.admin)
+            .await
+            .unwrap();
     let company = domain::ids::ClientCompanyId(company);
     let role: Uuid = sqlx::query_scalar(
         "select role_id from app.project_members where project_id = $1 and user_id = $2",
@@ -109,14 +110,26 @@ async fn home_lists_only_my_active_projects(pool: PgPool) {
     .unwrap();
     let role = domain::ids::RoleId(role);
     let invited = s.project(company, "CH-6", "Zeta invited").await.unwrap();
-    s.member(invited, w.w.riya, Some(role), db::testing::MemberStatus::Invited)
-        .await
-        .unwrap();
+    s.member(
+        invited,
+        w.w.riya,
+        Some(role),
+        db::testing::MemberStatus::Invited,
+    )
+    .await
+    .unwrap();
     let removed = s.project(company, "CH-7", "Eta removed").await.unwrap();
-    s.member(removed, w.w.riya, Some(role), db::testing::MemberStatus::Removed)
+    s.member(
+        removed,
+        w.w.riya,
+        Some(role),
+        db::testing::MemberStatus::Removed,
+    )
+    .await
+    .unwrap();
+    s.project(company, "CH-8", "Iota never added")
         .await
         .unwrap();
-    s.project(company, "CH-8", "Iota never added").await.unwrap();
     let other = s.client_company("Elsewhere").await.unwrap();
     let theirs = s.project(other, "EL-1", "Theta elsewhere").await.unwrap();
     let sam = s.client(other, "Sam", "sam@elsewhere.test").await.unwrap();
@@ -140,7 +153,10 @@ async fn home_lists_only_my_active_projects(pool: PgPool) {
     // Sam sees his own project only.
     let sam_s = w.h.session_for(sam).await;
     let sams = w.home(&sam_s).await;
-    assert_eq!(ids(sams["projects"].as_array().unwrap(), "project_id"), vec![theirs.to_string()]);
+    assert_eq!(
+        ids(sams["projects"].as_array().unwrap(), "project_id"),
+        vec![theirs.to_string()]
+    );
     // Dev is a member of Alpha only.
     let devs = w.home(&w.dev).await;
     assert_eq!(
@@ -178,7 +194,10 @@ async fn home_needs_match_each_projects_progress(pool: PgPool) {
     }
     // The same items, exactly as the project serves them: nothing lost, nothing recomputed.
     assert_eq!(home_items.len(), per_project);
-    assert_eq!(per_project, 4, "Alpha: plan, change, review; Epsilon: review");
+    assert_eq!(
+        per_project, 4,
+        "Alpha: plan, change, review; Epsilon: review"
+    );
     for item in &home_items {
         assert!(expected.contains(item), "{item} is not any project's item");
     }
@@ -192,7 +211,10 @@ async fn home_needs_match_each_projects_progress(pool: PgPool) {
         .iter()
         .find(|i| i["project_id"] == json!(w.w.epsilon))
         .unwrap();
-    assert_eq!((eps["can_act"].clone(), eps["can_finish"].clone()), (json!(true), json!(false)));
+    assert_eq!(
+        (eps["can_act"].clone(), eps["can_finish"].clone()),
+        (json!(true), json!(false))
+    );
     // Dev only comments on Alpha's plan and change: they are listed, not his to act on.
     let devs = w.home(&w.dev).await;
     let dev_items = devs["needs_you"].as_array().unwrap();
@@ -267,9 +289,8 @@ async fn home_preview_sees_the_persons_home_without_drafts(pool: PgPool) {
             .any(|i| i.get("drafts").is_some()),
         "Riya sees the team's drafts on Alpha's review"
     );
-    let res = w
-        .h
-        .call(
+    let res =
+        w.h.call(
             Method::POST,
             &format!("/api/admin/preview/{}", w.w.riya),
             Some(&w.asha_s),
@@ -286,7 +307,10 @@ async fn home_preview_sees_the_persons_home_without_drafts(pool: PgPool) {
     let (status, seen) = w.home_as(&cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(seen["first_name"], json!("Riya"));
-    assert_eq!(seen["needs_you"].as_array().unwrap().len(), own["needs_you"].as_array().unwrap().len());
+    assert_eq!(
+        seen["needs_you"].as_array().unwrap().len(),
+        own["needs_you"].as_array().unwrap().len()
+    );
     assert!(
         seen["needs_you"]
             .as_array()
@@ -304,11 +328,12 @@ async fn home_truncates_after_30(pool: PgPool) {
     let h = harness(pool).await;
     let world = big(&h.studio, &h.db.app, h.clock.now()).await.unwrap();
     // 21 active projects with history; add 12 quiet ones (33 in all).
-    let company: Uuid = sqlx::query_scalar("select client_company_id from app.projects where id = $1")
-        .bind(world.projects[0].as_uuid())
-        .fetch_one(&h.studio.admin)
-        .await
-        .unwrap();
+    let company: Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(world.projects[0].as_uuid())
+            .fetch_one(&h.studio.admin)
+            .await
+            .unwrap();
     for n in 0..12 {
         let p = h
             .studio
@@ -340,10 +365,16 @@ async fn home_truncates_after_30(pool: PgPool) {
     let projects = body["projects"].as_array().unwrap();
     assert_eq!(projects.len(), 33);
     assert_eq!(body["truncated"], json!(true));
-    let detailed = projects.iter().filter(|p| p["detailed"] == json!(true)).count();
+    let detailed = projects
+        .iter()
+        .filter(|p| p["detailed"] == json!(true))
+        .count();
     assert_eq!(detailed, 30);
     // The plain ones are the quietest: no line, no items, listed after the detailed ones.
-    let plain: Vec<&Value> = projects.iter().filter(|p| p["detailed"] == json!(false)).collect();
+    let plain: Vec<&Value> = projects
+        .iter()
+        .filter(|p| p["detailed"] == json!(false))
+        .collect();
     assert_eq!(plain.len(), 3);
     for p in &plain {
         assert_eq!(p["steps"], json!([]));
@@ -389,6 +420,256 @@ async fn home_within_budget(pool: PgPool) {
         times[2], times[4]
     );
     // Plan 6 budget: p50 150 ms, p95 300 ms (debug build; the loaders are batched).
-    assert!(times[2] < Duration::from_millis(150), "p50 over budget: {times:?}");
-    assert!(times[4] < Duration::from_millis(300), "p95 over budget: {times:?}");
+    assert!(
+        times[2] < Duration::from_millis(150),
+        "p50 over budget: {times:?}"
+    );
+    assert!(
+        times[4] < Duration::from_millis(300),
+        "p95 over budget: {times:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan 6 fix round A
+// ---------------------------------------------------------------------------------------------
+
+impl World {
+    /// Give Riya, on `project`, a client role with exactly `caps`.
+    async fn riya_role(&self, project: ProjectId, caps: &[domain::capability::Cap]) {
+        let role = self
+            .h
+            .studio
+            .role(
+                domain::principal::Side::Client,
+                &format!("Custom {project}"),
+                None,
+                caps,
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "update app.project_members set role_id = $3 where project_id = $1 and user_id = $2",
+        )
+        .bind(project.as_uuid())
+        .bind(self.w.riya.as_uuid())
+        .bind(role.as_uuid())
+        .execute(&self.h.db.admin)
+        .await
+        .unwrap();
+    }
+}
+
+/// Gate S-1: a client role without `project.view` hides the project from the home (cards and
+/// items), even though the membership lets RLS read it; `/progress` was already a 404.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn home_needs_project_view(pool: PgPool) {
+    use domain::capability::Cap;
+    let w = world(pool).await;
+    w.riya_role(
+        w.w.alpha,
+        &[
+            Cap::VersionViewShared,
+            Cap::CommentCreate,
+            Cap::FeedbackSend,
+            Cap::PlanConfirm,
+        ],
+    )
+    .await;
+    let body = w.home(&w.riya).await;
+    let projects = ids(body["projects"].as_array().unwrap(), "project_id");
+    assert!(!projects.contains(&w.w.alpha.to_string()), "{body}");
+    assert_eq!(projects.len(), 2, "Beta and Epsilon stay");
+    for item in body["needs_you"].as_array().unwrap() {
+        assert_ne!(item["project_id"], json!(w.w.alpha), "{item}");
+    }
+    assert!(!body.to_string().contains("Hero film"));
+    let res =
+        w.h.get(
+            &format!("/api/projects/{}/progress", w.w.alpha),
+            Some(&format!("xp_session={}", w.riya)),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+/// Gate C-2: a review item opens only with `version.view_shared`; it is still listed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn review_item_can_open_needs_view_shared(pool: PgPool) {
+    use domain::capability::Cap;
+    let w = world(pool).await;
+    let body = w.home(&w.riya).await;
+    for item in body["needs_you"].as_array().unwrap() {
+        assert_eq!(item["can_open"], json!(true), "{item}");
+        assert!(item["href"].is_string());
+    }
+    w.riya_role(w.w.epsilon, &[Cap::ProjectView, Cap::CommentCreate])
+        .await;
+    let body = w.home(&w.riya).await;
+    let eps = body["needs_you"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["project_id"] == json!(w.w.epsilon))
+        .expect("the review is still listed")
+        .clone();
+    assert_eq!(eps["kind"], json!("review"));
+    assert_eq!(eps["can_open"], json!(false), "{eps}");
+    // The project page says the same.
+    let progress = w.progress(&w.riya, w.w.epsilon).await;
+    assert_eq!(progress["needs_you"][0]["can_open"], json!(false));
+}
+
+/// Gate P-2: `client_lead_present` says whether some active client member can finish the item.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_lead_present_per_item(pool: PgPool) {
+    let w = world(pool).await;
+    let body = w.home(&w.riya).await;
+    let items = body["needs_you"].as_array().unwrap();
+    for item in items.iter().filter(|i| i["project_id"] == json!(w.w.alpha)) {
+        assert_eq!(item["client_lead_present"], json!(true), "{item}");
+    }
+    // Epsilon sends client-lead-only and Riya is its only member, as a reviewer: nobody there
+    // can finish the review.
+    let eps = items
+        .iter()
+        .find(|i| i["project_id"] == json!(w.w.epsilon))
+        .unwrap();
+    assert_eq!(eps["client_lead_present"], json!(false), "{eps}");
+    // Adding an active client lead there changes it.
+    let company: Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.w.epsilon.as_uuid())
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    let kim =
+        w.h.studio
+            .client(
+                domain::ids::ClientCompanyId(company),
+                "Kim",
+                "kim@kestrel.com",
+            )
+            .await
+            .unwrap();
+    w.h.studio
+        .member(
+            w.w.epsilon,
+            kim,
+            Some(w.w.roles.client_lead),
+            db::testing::MemberStatus::Active,
+        )
+        .await
+        .unwrap();
+    let progress = w.progress(&w.riya, w.w.epsilon).await;
+    assert_eq!(progress["needs_you"][0]["client_lead_present"], json!(true));
+}
+
+/// Gate S-4: no client response carries the contact's id, under any name.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn no_client_response_carries_the_contact_id(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query("update app.projects set contact_user_id = $1")
+        .bind(w.w.lena.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let cookie = format!("xp_session={}", w.riya);
+    let mut uris = vec!["/api/me/home".to_string(), "/api/projects".to_string()];
+    for p in [w.w.alpha, w.w.beta, w.w.epsilon] {
+        uris.push(format!("/api/projects/{p}"));
+        uris.push(format!("/api/projects/{p}/progress"));
+        uris.push(format!("/api/projects/{p}/history"));
+    }
+    let lena = w.w.lena.to_string();
+    for uri in &uris {
+        let res = w.h.get(uri, Some(&cookie)).await;
+        assert_eq!(res.status(), StatusCode::OK, "{uri}");
+        let text = body_json(res).await.to_string();
+        assert!(!text.contains("contact_user_id"), "{uri}: {text}");
+        assert!(!text.contains(&lena), "{uri} carries the contact's id");
+    }
+    // The contact itself does reach the client page, by name only.
+    let progress = w.progress(&w.riya, w.w.alpha).await;
+    assert_eq!(progress["contact"]["name"], json!("Lena"));
+}
+
+/// Gate C-5: the home and the project page agree on a project whose plan went back to Draft
+/// after it was sent (draft-plan privacy) and on a review approved for the client (recorded).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn home_matches_progress_after_draft_and_recorded_approval(pool: PgPool) {
+    let w = world(pool).await;
+    // Gamma: the plan was sent; Riya joins as client lead; the studio adds a milestone, which
+    // takes the plan back to Draft. The client keeps the plan they were sent.
+    w.h.studio
+        .member(
+            w.w.gamma,
+            w.w.riya,
+            Some(w.w.roles.client_lead),
+            db::testing::MemberStatus::Active,
+        )
+        .await
+        .unwrap();
+    let now = w.h.clock.now();
+    let added = db::tx::with_user(&w.h.db.app, w.w.lena, async |c| {
+        db::milestones::create(
+            c,
+            w.w.gamma,
+            domain::ids::MilestoneId::new(),
+            &db::milestones::MilestoneInput {
+                name: "Secret extra",
+                kind: domain::planning::MilestoneKind::Review,
+                planned_start: w.w.today + chrono::Duration::days(4),
+                planned_end: w.w.today + chrono::Duration::days(5),
+            },
+            now,
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            added,
+            db::milestones::EditOutcome::Applied {
+                plan_status: domain::planning::PlanStatus::Draft
+            }
+        ),
+        "{added:?}"
+    );
+    // Alpha's review approved for the client on a call.
+    db::testing_client_home::step(&w.h.db.app, &w.w, "record_approval", now)
+        .await
+        .unwrap();
+
+    let body = w.home(&w.riya).await;
+    let home_items = body["needs_you"].as_array().unwrap().clone();
+    let mut expected = Vec::new();
+    let mut seen_gamma = false;
+    for p in body["projects"].as_array().unwrap() {
+        let id = ProjectId(p["project_id"].as_str().unwrap().parse::<Uuid>().unwrap());
+        let progress = w.progress(&w.riya, id).await;
+        assert_eq!(p["steps"], progress["steps"], "{p}");
+        let items = progress["needs_you"].as_array().unwrap().clone();
+        assert_eq!(p["needs"], json!(items.len()), "{p}");
+        if id == w.w.gamma {
+            seen_gamma = true;
+            assert!(items.is_empty(), "a Draft plan asks nothing: {items:?}");
+            let text = p["steps"].to_string();
+            assert!(!text.contains("Secret extra"), "draft privacy: {text}");
+            assert!(text.contains("Layout review"), "{text}");
+        }
+        if id == w.w.alpha {
+            assert!(
+                items.iter().all(|i| i["kind"] != json!("review")),
+                "the recorded approval ends the review item: {items:?}"
+            );
+        }
+        expected.extend(items);
+    }
+    assert!(seen_gamma);
+    assert_eq!(home_items.len(), expected.len());
+    for item in &home_items {
+        assert!(expected.contains(item), "{item}");
+    }
 }

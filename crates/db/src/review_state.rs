@@ -33,6 +33,8 @@ pub struct MilestoneReview {
     pub state: ReviewState,
     /// The IST day the current version was first shared ("With client since").
     pub with_client_since: Option<NaiveDate>,
+    /// The instant behind `with_client_since` (Plan 6 C-1: was a reopen after it?).
+    pub opened_at: Option<DateTime<Utc>>,
     pub feedback_due_on: Option<NaiveDate>,
     pub items_total: u32,
     pub items_approved: u32,
@@ -143,6 +145,7 @@ pub async fn for_projects(
             client_number: None,
             state: ReviewState::NotShared,
             with_client_since: None,
+            opened_at: None,
             feedback_due_on: None,
             items_total: 0,
             items_approved: 0,
@@ -181,9 +184,8 @@ pub async fn for_projects(
                 archived: row.try_get("archived")?,
             });
             r.client_number = row.try_get("client_number")?;
-            r.with_client_since = row
-                .try_get::<Option<DateTime<Utc>>, _>("opened")?
-                .map(today_ist);
+            r.opened_at = row.try_get::<Option<DateTime<Utc>>, _>("opened")?;
+            r.with_client_since = r.opened_at.map(today_ist);
             r.feedback_due_on = row.try_get("feedback_due_on")?;
             r.items_total = count(total);
             r.items_approved = count(approved);

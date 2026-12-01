@@ -3493,6 +3493,10 @@ export interface components {
         /**
          * @description One thing waiting on the client (D2-D6). Kind-specific keys are present only for their
          *     kind; restricted keys are absent, never null.
+         *
+         *     Keys (Plan 7 contract): `confirm_plan:{project}:{version}`, `decide_date_change:{request}`,
+         *     `review:{version}`, and `review:{version}:{reopen_epoch}` for a review a Lead reopened
+         *     (Unix seconds of the reopen; gate C-1).
          */
         NeedItem: {
             /** @description A date change while the plan waits: approving waits for the plan. */
@@ -3501,7 +3505,19 @@ export interface components {
             can_act: boolean;
             /** @description The caller can finish it here; otherwise a client lead does, or the studio records it. */
             can_finish: boolean;
+            /**
+             * @description The caller can open `href` (gate C-2): `false` for a review when the person lacks
+             *     `version.view_shared` (the version page would be a 404). The page then shows the item
+             *     without a link. Plan and date-change items are always `true`.
+             */
+            can_open: boolean;
             change_kind?: null | components["schemas"]["ChangeKind"];
+            /**
+             * @description Some active client member can finish the item (gate P-2). `false`: nobody at the client
+             *     can, so the page says the studio is waiting to hear from the team rather than "Waiting for
+             *     your client lead".
+             */
+            client_lead_present: boolean;
             /** Format: int32 */
             client_number?: number | null;
             /**
@@ -3516,7 +3532,10 @@ export interface components {
             due_on?: string | null;
             /** Format: date */
             from?: string | null;
-            /** @description Where the item leads (D5); also Plan 7's message link. */
+            /**
+             * @description Where the item leads (D5); also Plan 7's message link. Always present; whether the
+             *     caller may follow it is `can_open`.
+             */
             href: string;
             /** @description Stable while the thing waits (Plan 7's reminders key on it). */
             key: string;

@@ -3,8 +3,8 @@
 //! `GET /api/me/home` (client only; read-only): one read-only transaction answers
 //! - `needs_you`: every item waiting on the client across their active projects, in the
 //!   cross-project order (D4), each exactly as `GET /api/projects/{id}/progress` serves it;
-//! - `projects`: every non-archived project the person is an active member of, most recently
-//!   active first, each with its progress line, the number of items waiting and whether it is
+//! - `projects`: every non-archived project the person is an active member of and may view
+//!   (`can(ProjectView)`, gate S-1: RLS alone is not the rule), most recently active first, each with its progress line, the number of items waiting and whether it is
 //!   `detailed`;
 //! - `recent`: the newest 5 history entries across those projects, each with its project.
 //!
@@ -100,8 +100,10 @@ async fn home(
     let today = today_ist(state.clock.now());
     let (name, loaded) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
-        let name = db::users::display_name(c, p.user_id).await?.unwrap_or_default();
-        let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT).await?;
+        let name = db::users::display_name(c, p.user_id)
+            .await?
+            .unwrap_or_default();
+        let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT, &p).await?;
         Ok::<_, sqlx::Error>((name, loaded))
     })
     .await?;
@@ -128,7 +130,11 @@ async fn home(
     sort_needs(&mut waiting);
     // Newest first across projects, the order of one project's history (day, instant, id).
     recent.sort_by(|a, b| {
-        (b.2.happened_on, b.2.at, b.2.id.as_uuid()).cmp(&(a.2.happened_on, a.2.at, a.2.id.as_uuid()))
+        (b.2.happened_on, b.2.at, b.2.id.as_uuid()).cmp(&(
+            a.2.happened_on,
+            a.2.at,
+            a.2.id.as_uuid(),
+        ))
     });
     let recent = recent
         .into_iter()
@@ -152,10 +158,7 @@ async fn home(
     Ok(Json(ClientHome {
         today,
         first_name: first_name(&name),
-        needs_you: waiting
-            .into_iter()
-            .map(|n| need_item(n, preview))
-            .collect(),
+        needs_you: waiting.into_iter().map(|n| need_item(n, preview)).collect(),
         truncated,
         projects,
         recent,

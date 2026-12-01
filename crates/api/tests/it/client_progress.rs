@@ -304,6 +304,8 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
             "blocked_by_plan",
             "can_act",
             "can_finish",
+            "can_open",
+            "client_lead_present",
             "client_number",
             "drafts",
             "due_on",

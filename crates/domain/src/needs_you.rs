@@ -10,7 +10,13 @@
 //!   is no stored "done" flag.
 //! - An archived project has no items.
 //! - Keys are stable while the thing waits (Plan 7 contract): `confirm_plan:{project}:{version}`,
-//!   `decide_date_change:{request}`, `review:{version}`.
+//!   `decide_date_change:{request}`, `review:{version}`. A review a Lead **reopened** after its
+//!   version started waiting is a new item (gate C-1): `review:{version}:{reopen_epoch}`, where
+//!   `reopen_epoch` is the reopen instant in Unix seconds; it waits since the reopen day (IST)
+//!   and a due day older than that day is dropped. A review never reopened keeps
+//!   `review:{version}`. Plan 7 reminders dedupe on these keys.
+//! - Each item says whether the caller can open its link (`can_open`, gate C-2) and whether some
+//!   active client member can finish it (`client_lead_present`, gate P-2).
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
@@ -19,7 +25,7 @@ use uuid::Uuid;
 use crate::can::can;
 use crate::capability::Cap;
 use crate::ids::{DateChangeId, MilestoneId, ProjectId, VersionId};
-use crate::planning::{ChangeKind, PlanStatus};
+use crate::planning::{ChangeKind, PlanStatus, today_ist};
 use crate::principal::{Principal, Side};
 use crate::review::{ReviewState, SendMode};
 
@@ -91,6 +97,9 @@ pub struct ReviewWaiting {
     pub due_on: Option<NaiveDate>,
     /// Draft comments of the client's team on the version.
     pub drafts: u32,
+    /// When a Lead reopened the review, if that happened after this version started waiting
+    /// (gate C-1): the item is then a new one (see the module docs for the key).
+    pub reopened_at: Option<DateTime<Utc>>,
 }
 
 /// Everything that waits on the client in one project, from live state only.
@@ -103,6 +112,9 @@ pub struct NeedsFacts {
     pub plan: Option<PlanWaiting>,
     pub changes: Vec<ChangeWaiting>,
     pub reviews: Vec<ReviewWaiting>,
+    /// Every capability some **active** client member of the project holds through their
+    /// project role (gate P-2): whether anyone at the client can finish an item.
+    pub member_caps: Vec<Cap>,
 }
 
 /// Whether the project's plan waits for the client: the project's plan is Sent and the newest
@@ -136,6 +148,8 @@ pub struct NeedPowers {
     pub comment: bool,
     pub send: bool,
     pub approve: bool,
+    /// May view shared versions (`version.view_shared`): a review item's link opens (C-2).
+    pub open_review: bool,
 }
 
 /// The caller's powers on `project`, from their capabilities through [`can`]. Studio people
@@ -158,6 +172,7 @@ pub fn powers_of(p: &Principal, project: ProjectId, mode: SendMode) -> NeedPower
         comment,
         send: has(Cap::FeedbackSend) || (mode == SendMode::AnyMember && comment),
         approve: has(Cap::VersionApprove),
+        open_review: has(Cap::VersionViewShared),
     }
 }
 
@@ -203,6 +218,12 @@ pub struct Need {
     pub blocked_by_plan: bool,
     /// Draft comments waiting to be sent: only for people who can send.
     pub drafts: Option<u32>,
+    /// The caller can open where the item leads (C-2): a review needs `version.view_shared`;
+    /// the plan and date changes are on the project page.
+    pub can_open: bool,
+    /// Some active client member can finish it (P-2, [`required_caps`]); when not, the studio
+    /// waits to hear from the client's team.
+    pub client_lead_present: bool,
     pub detail: NeedDetail,
 }
 
@@ -221,6 +242,11 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(1 + f.changes.len() + f.reviews.len());
+    let present = |kind| {
+        required_caps(kind, f.send_mode)
+            .iter()
+            .any(|c| f.member_caps.contains(c))
+    };
     if let Some(plan) = &f.plan {
         out.push(Need {
             key: format!("confirm_plan:{}:{}", f.project, plan.version),
@@ -234,6 +260,8 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             can_finish: powers.confirm_plan,
             blocked_by_plan: false,
             drafts: None,
+            can_open: true,
+            client_lead_present: present(NeedKind::ConfirmPlan),
             detail: NeedDetail::Plan {
                 version: plan.version,
                 update: plan.update,
@@ -255,6 +283,8 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             can_finish: powers.decide_change,
             blocked_by_plan: f.plan.is_some(),
             drafts: None,
+            can_open: true,
+            client_lead_present: present(NeedKind::DecideDateChange),
             detail: NeedDetail::Change {
                 milestone_name: c.milestone_name.clone(),
                 kind: c.kind,
@@ -267,18 +297,32 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
     // Due day first, none last; then plan position.
     reviews.sort_by_key(|r| (r.due_on.is_none(), r.due_on, r.position, r.version));
     for r in reviews {
+        // C-1: a reopened review is a new item from the reopen day.
+        let (key, since_on, due_on) = match r.reopened_at {
+            Some(at) => {
+                let day = today_ist(at);
+                (
+                    format!("review:{}:{}", r.version, at.timestamp()),
+                    day,
+                    r.due_on.filter(|due| *due >= day),
+                )
+            }
+            None => (format!("review:{}", r.version), r.since_on, r.due_on),
+        };
         out.push(Need {
-            key: format!("review:{}", r.version),
+            key,
             kind: NeedKind::Review,
             project: f.project,
             project_name: f.project_name.clone(),
             subject: r.version.as_uuid(),
-            since_on: r.since_on,
-            due_on: r.due_on,
+            since_on,
+            due_on,
             can_act: powers.comment || powers.send || powers.approve,
             can_finish: powers.send || powers.approve,
             blocked_by_plan: false,
             drafts: powers.send.then_some(r.drafts),
+            can_open: powers.open_review,
+            client_lead_present: present(NeedKind::Review),
             detail: NeedDetail::Review {
                 milestone_name: r.milestone_name.clone(),
                 version: r.version,
@@ -355,6 +399,7 @@ mod tests {
             since_on: d(12, 1),
             due_on: due,
             drafts: 3,
+            reopened_at: None,
         }
     }
 
@@ -367,6 +412,7 @@ mod tests {
             plan: None,
             changes: Vec::new(),
             reviews: Vec::new(),
+            member_caps: Vec::new(),
         }
     }
 
@@ -377,6 +423,7 @@ mod tests {
             comment: true,
             send: true,
             approve: true,
+            open_review: true,
         }
     }
 
@@ -719,6 +766,96 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// C-1 (gate ruling): a reopened review is a new item for Plan 7: its key carries the reopen
+    /// instant, it waits since the reopen day (IST), and a due day older than that is dropped.
+    #[test]
+    fn reopened_review_is_a_new_item() {
+        let mut f = facts("Alpha");
+        let mut r = review(1, Some(d(12, 3)));
+        f.reviews.push(r.clone());
+        let plain = needs(&f, all());
+        assert_eq!(
+            plain[0].key,
+            format!("review:{}", r.version),
+            "never reopened"
+        );
+        assert_eq!(plain[0].since_on, d(12, 1));
+        // Reopened at 20:00 UTC on 5 Dec = 01:30 IST on 6 Dec.
+        let at = Utc.with_ymd_and_hms(2026, 12, 5, 20, 0, 0).unwrap();
+        r.reopened_at = Some(at);
+        f.reviews = vec![r.clone()];
+        let item = &needs(&f, all())[0];
+        assert_eq!(item.key, format!("review:{}:{}", r.version, at.timestamp()));
+        assert_eq!(item.since_on, d(12, 6), "the reopen day in IST");
+        assert_eq!(item.due_on, None, "a due day before the reopen is dropped");
+        // A due day on or after the reopen day stays.
+        for due in [d(12, 6), d(12, 9)] {
+            r.due_on = Some(due);
+            f.reviews = vec![r.clone()];
+            assert_eq!(needs(&f, all())[0].due_on, Some(due));
+        }
+        // The key does not depend on the caller either.
+        assert_eq!(
+            needs(&f, NeedPowers::default())[0].key,
+            needs(&f, all())[0].key
+        );
+    }
+
+    /// C-2: a review item opens only for people who may view shared versions; the plan and
+    /// date changes live on the project page, which every caller here can open.
+    #[test]
+    fn can_open_follows_view_shared() {
+        let mut f = facts("Alpha");
+        f.plan = Some(plan());
+        f.changes.push(change(12, 1, 9));
+        f.reviews.push(review(1, None));
+        let opens =
+            |p: NeedPowers| -> Vec<bool> { needs(&f, p).iter().map(|n| n.can_open).collect() };
+        assert_eq!(opens(all()), vec![true, true, true]);
+        assert_eq!(opens(NeedPowers::default()), vec![true, true, false]);
+        let project = ProjectId::new();
+        let blind = client(project, &[Cap::ProjectView, Cap::FeedbackSend]);
+        assert!(!powers_of(&blind, project, SendMode::AnyMember).open_review);
+        assert!(powers_of(&client(project, LEAD), project, SendMode::AnyMember).open_review);
+        // A preview opens what the person opens.
+        let mut preview = client(project, REVIEWER);
+        preview.preview_of = Some(UserId::new());
+        assert!(powers_of(&preview, project, SendMode::AnyMember).open_review);
+    }
+
+    /// P-2: whether some active client member can finish the item (`required_caps`).
+    #[test]
+    fn client_lead_present_per_item() {
+        let mut f = facts("Alpha");
+        f.plan = Some(plan());
+        f.changes.push(change(12, 1, 9));
+        f.reviews.push(review(1, None));
+        let present = |f: &NeedsFacts| -> Vec<bool> {
+            needs(f, NeedPowers::default())
+                .iter()
+                .map(|n| n.client_lead_present)
+                .collect()
+        };
+        assert_eq!(
+            present(&f),
+            vec![false, false, false],
+            "nobody at the client"
+        );
+        f.member_caps = vec![Cap::PlanConfirm];
+        assert_eq!(present(&f), vec![true, false, false]);
+        f.member_caps = vec![Cap::ProjectView, Cap::CommentCreate];
+        f.send_mode = SendMode::AnyMember;
+        assert_eq!(present(&f), vec![false, false, true], "any member sends");
+        f.send_mode = SendMode::ClientLeadOnly;
+        assert_eq!(
+            present(&f),
+            vec![false, false, false],
+            "a commenter cannot send"
+        );
+        f.member_caps = LEAD.to_vec();
+        assert_eq!(present(&f), vec![true, true, true]);
     }
 
     #[test]

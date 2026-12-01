@@ -37,6 +37,7 @@ async fn keys(db: &TestDb, user: UserId, project: ProjectId) -> Vec<String> {
         comment: true,
         send: true,
         approve: true,
+        open_review: true,
     };
     facts(db, user, project)
         .await
@@ -199,12 +200,42 @@ async fn client_context_sees_only_own_projects(pool: PgPool) {
     assert!(facts(&db, w.dev, w.alpha).await.is_none());
 }
 
+/// The person's loaded principal (what the API holds for the caller).
+async fn principal(db: &TestDb, user: UserId) -> domain::principal::Principal {
+    let clock = domain::clock::FixedClock::new(now());
+    let mut c = db.admin.acquire().await.unwrap();
+    db::principal_loader::load_principal(&mut c, user, &clock)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn all_facts(db: &TestDb, user: UserId) -> Vec<NeedsFacts> {
+    let p = principal(db, user).await;
+    with_user_read_only(&db.app, user, async |c| needs_facts_all(c, &p).await)
+        .await
+        .unwrap()
+}
+
+fn fixture(db: &TestDb, studio: uuid::Uuid) -> db::testing::StudioFixture {
+    db::testing::StudioFixture {
+        admin: db.admin.clone(),
+        id: domain::ids::StudioId(studio),
+    }
+}
+
+async fn studio_of(db: &TestDb, project: ProjectId) -> uuid::Uuid {
+    sqlx::query_scalar("select studio_id from app.projects where id = $1")
+        .bind(project.as_uuid())
+        .fetch_one(&db.admin)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn needs_facts_all_skips_archived(pool: PgPool) {
     let (db, w) = world(pool).await;
-    let all = with_user_read_only(&db.app, w.riya, async |c| needs_facts_all(c).await)
-        .await
-        .unwrap();
+    let all = all_facts(&db, w.riya).await;
     let names: Vec<&str> = all.iter().map(|f| f.project_name.as_str()).collect();
     assert_eq!(names, vec!["Alpha", "Beta", "Epsilon"]);
     // Delta is archived: its facts say so and it has no items.
@@ -235,6 +266,172 @@ async fn needs_facts_all_skips_archived(pool: PgPool) {
     );
 }
 
+/// Riya's role on `project` becomes a client role without `project.view`: RLS still lets her
+/// membership read the project, but `can(ProjectView)` refuses it (gate S-1).
+async fn strip_project_view(db: &TestDb, w: &SmallWorld, project: ProjectId) {
+    use domain::capability::Cap;
+    let s = fixture(db, studio_of(db, project).await);
+    let role = s
+        .role(
+            domain::principal::Side::Client,
+            "No view",
+            None,
+            &[Cap::VersionViewShared, Cap::CommentCreate, Cap::PlanConfirm],
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "update app.project_members set role_id = $3 where project_id = $1 and user_id = $2",
+    )
+    .bind(project.as_uuid())
+    .bind(w.riya.as_uuid())
+    .bind(role.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn needs_facts_all_and_home_need_project_view(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    strip_project_view(&db, &w, w.alpha).await;
+    // RLS alone still shows it: the filter is the capability.
+    assert!(facts(&db, w.riya, w.alpha).await.is_some());
+    let names: Vec<String> = all_facts(&db, w.riya)
+        .await
+        .into_iter()
+        .map(|f| f.project_name)
+        .collect();
+    assert_eq!(names, vec!["Beta", "Epsilon"]);
+    let p = principal(&db, w.riya).await;
+    let home = with_user_read_only(&db.app, w.riya, async |c| {
+        db::client_progress::home_projects(c, 30, &p).await
+    })
+    .await
+    .unwrap();
+    let ids: Vec<ProjectId> = home.detailed.iter().map(|h| h.id).collect();
+    assert!(!ids.contains(&w.alpha), "{ids:?}");
+    assert_eq!(ids.len(), 2);
+    // Below the limit too: the hidden project takes no detailed slot and is not a plain entry.
+    let home = with_user_read_only(&db.app, w.riya, async |c| {
+        db::client_progress::home_projects(c, 1, &p).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(home.detailed.len(), 1);
+    assert_eq!(home.plain.len(), 1);
+    assert!(home.detailed.iter().all(|h| h.id != w.alpha));
+    assert!(home.plain.iter().all(|(id, _)| *id != w.alpha));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn member_caps_count_active_members_only(pool: PgPool) {
+    use domain::capability::Cap;
+    let (db, w) = world(pool).await;
+    let alpha = facts(&db, w.riya, w.alpha).await.unwrap();
+    assert!(
+        alpha.member_caps.contains(&Cap::PlanConfirm),
+        "Riya leads Alpha"
+    );
+    assert!(alpha.member_caps.contains(&Cap::CommentCreate));
+    // Epsilon: Riya is only a reviewer; nobody there sends or approves.
+    let eps = facts(&db, w.riya, w.epsilon).await.unwrap();
+    assert!(eps.member_caps.contains(&Cap::CommentCreate));
+    assert!(!eps.member_caps.contains(&Cap::FeedbackSend));
+    assert!(!eps.member_caps.contains(&Cap::VersionApprove));
+    // An invited, a removed and a deactivated client lead do not count.
+    let s = fixture(&db, studio_of(&db, w.epsilon).await);
+    let company: uuid::Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.epsilon.as_uuid())
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
+    let company = domain::ids::ClientCompanyId(company);
+    for (n, (status, deactivate)) in [
+        (MemberStatus::Invited, false),
+        (MemberStatus::Removed, false),
+        (MemberStatus::Active, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let u = s
+            .client(
+                company,
+                &format!("Lead {n}"),
+                &format!("lead{n}@kestrel.com"),
+            )
+            .await
+            .unwrap();
+        s.member(w.epsilon, u, Some(w.roles.client_lead), status)
+            .await
+            .unwrap();
+        if deactivate {
+            s.set_user_status(u, db::testing::UserStatus::Deactivated)
+                .await
+                .unwrap();
+        }
+    }
+    let eps = facts(&db, w.riya, w.epsilon).await.unwrap();
+    assert!(
+        !eps.member_caps.contains(&Cap::FeedbackSend),
+        "{:?}",
+        eps.member_caps
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reopened_review_carries_the_reopen(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    step(&db.app, &w, "record_approval", now()).await.unwrap();
+    assert!(
+        facts(&db, w.riya, w.alpha)
+            .await
+            .unwrap()
+            .reviews
+            .is_empty()
+    );
+    // A Lead reopens it three days later: the same version waits again, as a new item.
+    let at = now() + Duration::days(3);
+    let o = db::tx::with_user(&db.app, w.lena, async |c| {
+        db::milestones::reopen_review(
+            c,
+            w.alpha_review,
+            "The client asked to look again.",
+            w.lena,
+            at,
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(o, db::versions::Outcome::Done(_)), "{o:?}");
+    let f = facts(&db, w.riya, w.alpha).await.unwrap();
+    assert_eq!(f.reviews.len(), 1);
+    let r = &f.reviews[0];
+    assert_eq!(r.version, w.alpha_version);
+    assert_eq!(r.reopened_at.map(|t| t.timestamp()), Some(at.timestamp()));
+    let review_key = format!("review:{}:{}", w.alpha_version, at.timestamp());
+    assert!(keys(&db, w.riya, w.alpha).await.contains(&review_key));
+    let item = needs(&f, NeedPowers::default())
+        .into_iter()
+        .find(|n| n.kind == NeedKind::Review)
+        .unwrap();
+    assert_eq!(item.since_on, w.today + Duration::days(3));
+    assert_eq!(
+        item.due_on, None,
+        "due in two days: older than the reopen day"
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_never_reopened_review_has_no_reopen(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    let f = facts(&db, w.riya, w.alpha).await.unwrap();
+    assert_eq!(f.reviews[0].reopened_at, None);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Plan 6 S3: where things stand (`db::client_progress::standing`)
 // ---------------------------------------------------------------------------------------------
@@ -243,7 +440,11 @@ use db::client_progress::standing;
 use domain::planning::{MilestoneKind, WorkStatus};
 use domain::review::ReviewState;
 
-async fn stand(db: &TestDb, user: UserId, project: ProjectId) -> Option<db::client_progress::Standing> {
+async fn stand(
+    db: &TestDb,
+    user: UserId,
+    project: ProjectId,
+) -> Option<db::client_progress::Standing> {
     with_user_read_only(&db.app, user, async |c| standing(c, project).await)
         .await
         .unwrap()
@@ -261,11 +462,19 @@ async fn standing_reads_the_existing_loaders(pool: PgPool) {
     assert_eq!(s.lines[2].kind, MilestoneKind::Delivery);
     // Both shared reviews are candidates; the approved one was recorded on a call.
     assert_eq!(s.seen.len(), 2);
-    let look = s.seen.iter().find(|c| c.milestone_name == "Look review").unwrap();
+    let look = s
+        .seen
+        .iter()
+        .find(|c| c.milestone_name == "Look review")
+        .unwrap();
     assert_eq!(look.state, ReviewState::WithStudio);
     assert_eq!(look.version, w.beta_with_studio);
     assert_eq!(look.shared_on, w.today - Duration::days(8));
-    let hero = s.seen.iter().find(|c| c.milestone_name == "Hero review").unwrap();
+    let hero = s
+        .seen
+        .iter()
+        .find(|c| c.milestone_name == "Hero review")
+        .unwrap();
     assert_eq!(hero.state, ReviewState::Approved);
     assert_eq!(hero.version, w.beta_approved);
     assert_eq!(hero.approved_on, Some(w.today - Duration::days(2)));
@@ -275,7 +484,11 @@ async fn standing_reads_the_existing_loaders(pool: PgPool) {
     // The taken-back final, with the studio's reason.
     assert_eq!(s.withdrawn.len(), 1);
     assert_eq!(s.withdrawn[0].client_number, 1);
-    assert!(s.withdrawn[0].reason.starts_with("The colour grade was wrong"));
+    assert!(
+        s.withdrawn[0]
+            .reason
+            .starts_with("The colour grade was wrong")
+    );
     // History: the newest first, at most 6.
     assert!(s.recent.len() <= 6);
     assert!(!s.recent.is_empty(), "the withdrawal is in the history");

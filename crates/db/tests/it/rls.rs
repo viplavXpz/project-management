@@ -903,6 +903,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "client_review_started",
         "contact_eligible",
         "contact_eligible_raw",
+        "contact_reaches_raw",
         "create_default_calendar",
         "current_side",
         "current_studio_id",
@@ -952,7 +953,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         let app_exec: bool = r.get(6);
         assert_eq!(owner, "xp_migrator", "{name}: owner");
         assert!(!public_exec, "{name}: EXECUTE must be revoked from PUBLIC");
-        if name == "contact_eligible_raw" {
+        if name == "contact_eligible_raw" || name == "contact_reaches_raw" {
             // Internal (Plan 6 S2): only the other definer functions call it; a client's session
             // must never be able to ask it anything.
             assert!(!app_exec, "{name}: xp_app must not hold EXECUTE");

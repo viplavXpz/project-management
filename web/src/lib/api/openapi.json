@@ -12176,7 +12176,7 @@
       },
       "NeedItem": {
         "type": "object",
-        "description": "One thing waiting on the client (D2-D6). Kind-specific keys are present only for their\nkind; restricted keys are absent, never null.",
+        "description": "One thing waiting on the client (D2-D6). Kind-specific keys are present only for their\nkind; restricted keys are absent, never null.\n\nKeys (Plan 7 contract): `confirm_plan:{project}:{version}`, `decide_date_change:{request}`,\n`review:{version}`, and `review:{version}:{reopen_epoch}` for a review a Lead reopened\n(Unix seconds of the reopen; gate C-1).",
         "required": [
           "key",
           "kind",
@@ -12187,7 +12187,9 @@
           "can_act",
           "can_finish",
           "blocked_by_plan",
-          "href"
+          "href",
+          "can_open",
+          "client_lead_present"
         ],
         "properties": {
           "blocked_by_plan": {
@@ -12202,6 +12204,10 @@
             "type": "boolean",
             "description": "The caller can finish it here; otherwise a client lead does, or the studio records it."
           },
+          "can_open": {
+            "type": "boolean",
+            "description": "The caller can open `href` (gate C-2): `false` for a review when the person lacks\n`version.view_shared` (the version page would be a 404). The page then shows the item\nwithout a link. Plan and date-change items are always `true`."
+          },
           "change_kind": {
             "oneOf": [
               {
@@ -12211,6 +12217,10 @@
                 "$ref": "#/components/schemas/ChangeKind"
               }
             ]
+          },
+          "client_lead_present": {
+            "type": "boolean",
+            "description": "Some active client member can finish the item (gate P-2). `false`: nobody at the client\ncan, so the page says the studio is waiting to hear from the team rather than \"Waiting for\nyour client lead\"."
           },
           "client_number": {
             "type": [
@@ -12245,7 +12255,7 @@
           },
           "href": {
             "type": "string",
-            "description": "Where the item leads (D5); also Plan 7's message link."
+            "description": "Where the item leads (D5); also Plan 7's message link. Always present; whether the\ncaller may follow it is `can_open`."
           },
           "key": {
             "type": "string",

@@ -180,7 +180,9 @@ async fn contact_must_be_eligible(pool: PgPool) {
 async fn set_contact_needs_project_edit_and_is_audited(pool: PgPool) {
     let w = world(pool, false).await;
     // An artist may read it (project.view) but neither set it nor see the candidates.
-    let (status, view) = w.call(Method::GET, &w.contact_uri(), &w.artist_s, None).await;
+    let (status, view) = w
+        .call(Method::GET, &w.contact_uri(), &w.artist_s, None)
+        .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["can_set"], false);
     assert!(view["candidates"].is_null());
@@ -421,4 +423,65 @@ async fn progress_carries_the_contact_only(pool: PgPool) {
         .unwrap();
     let (_, gone) = w.call(Method::GET, &uri, &w.riya_s, None).await;
     assert!(gone.get("contact").is_none());
+}
+
+/// Gate C-4: the refusal order (R-S2-3). `invalid_note` comes first; then a switched-off feature
+/// wins over every project-state refusal, so it never hints at the project's state.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn refusal_order_flag_off_wins(pool: PgPool) {
+    let w = world(pool, false).await;
+    // Too long and the feature off: the text is checked first.
+    let (status, body) = w.put_note(&w.lena_s, &"x".repeat(201), Some(true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "invalid_note");
+    // Empty (nothing_to_send when on) and the feature off: off wins.
+    let (status, body) = w.put_note(&w.lena_s, "   ", Some(true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"], "note_sending_off");
+    // No client login (no_client_login when on) and the feature off: off wins.
+    let company = w.h.studio.client_company("Falcon").await.unwrap();
+    let lonely = w.h.studio.project(company, "FAL-1", "Beta").await.unwrap();
+    for text in ["Hello", "   "] {
+        let (status, body) = w
+            .call(
+                Method::PUT,
+                &format!("/api/projects/{lonely}/note"),
+                &w.lena_s,
+                Some(json!({ "body": text, "send_to_client": true })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text:?}");
+        assert_eq!(body["error"], "note_sending_off", "{text:?}");
+    }
+    let rows: i64 = sqlx::query_scalar("select count(*) from app.studio_notes")
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+/// Gate C-4, the feature on: an empty body on a project without a client login is
+/// `nothing_to_send` (checked before the login), and a too-long one is still `invalid_note`.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn refusal_order_when_on(pool: PgPool) {
+    let w = world(pool, true).await;
+    let company = w.h.studio.client_company("Falcon").await.unwrap();
+    let lonely = w.h.studio.project(company, "FAL-1", "Beta").await.unwrap();
+    let uri = format!("/api/projects/{lonely}/note");
+    for (text, code) in [
+        ("   ".to_string(), "nothing_to_send"),
+        ("x".repeat(201), "invalid_note"),
+        ("Hello".to_string(), "no_client_login"),
+    ] {
+        let (status, body) = w
+            .call(
+                Method::PUT,
+                &uri,
+                &w.lena_s,
+                Some(json!({ "body": text, "send_to_client": true })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{code}");
+        assert_eq!(body["error"], code);
+    }
 }
