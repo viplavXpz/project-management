@@ -83,6 +83,12 @@ pub async fn create_challenge<'e>(
         .await
 }
 
+/// A challenge id for a request that stores no challenge (over the send limits): drawn from the
+/// same Postgres generator as real ids (`uuidv7()`), so it looks the same, and matches nothing.
+pub async fn unstored_challenge_id<'e>(ex: impl PgExecutor<'e>) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar("select uuidv7()").fetch_one(ex).await
+}
+
 /// What a successfully verified challenge was for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedChallenge {
@@ -91,9 +97,32 @@ pub struct VerifiedChallenge {
     pub channel: Channel,
 }
 
-/// One verification attempt at `now`. `Some` (and the challenge consumed) only when the code
+/// `(outcome, studio_id, identifier, channel)` of `app.auth_verify_otp` with a cap.
+type VerifyRow = (String, Option<Uuid>, Option<String>, Option<String>);
+
+/// What one verification attempt came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerifyOutcome {
+    /// The code and browser binding matched; the challenge is consumed.
+    Verified(VerifiedChallenge),
+    /// Unknown, consumed or expired challenge, or a wrong code (counted).
+    Failed,
+    /// The identifier already reached the daily ceiling of wrong codes; nothing was counted.
+    TooManyAttempts,
+}
+
+/// The daily ceiling of [`verify`]: at most `max` wrong codes per identifier within `window`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailureCap {
+    pub max: i64,
+    pub window: Duration,
+}
+
+/// One verification attempt at `now`. `Verified` (and the challenge consumed) only when the code
 /// hash and the browser binding both match an unexpired, unconsumed challenge. Every attempt on
-/// a live challenge counts; the `max_attempts`-th failure burns it.
+/// a live challenge counts; the `max_attempts`-th failure burns it. Once the challenge's
+/// identifier has `cap.max` wrong codes within `cap.window` (across codes, decoys included),
+/// every attempt is `TooManyAttempts` and changes nothing.
 ///
 /// Run it on the pool (autocommit), never inside a transaction that may roll back, or the
 /// attempt count is lost.
@@ -104,22 +133,31 @@ pub async fn verify<'e>(
     browser_binding: &[u8],
     now: DateTime<Utc>,
     max_attempts: i32,
-) -> Result<Option<VerifiedChallenge>, sqlx::Error> {
-    let row: Option<(Uuid, String, String)> = sqlx::query_as(
-        "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, $5)",
+    cap: FailureCap,
+) -> Result<VerifyOutcome, sqlx::Error> {
+    let row: Option<VerifyRow> = sqlx::query_as(
+        "select outcome, studio_id, identifier, channel          from app.auth_verify_otp($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(challenge_id)
     .bind(code_hash)
     .bind(browser_binding)
     .bind(now)
     .bind(max_attempts)
+    .bind(i32::try_from(cap.max).unwrap_or(i32::MAX))
+    .bind(cap.window)
     .fetch_optional(ex)
     .await?;
-    Ok(row.and_then(|(studio, identifier, channel)| {
-        Some(VerifiedChallenge {
-            studio_id: StudioId(studio),
-            identifier,
-            channel: Channel::parse(&channel)?,
-        })
-    }))
+    Ok(match row {
+        Some((outcome, _, _, _)) if outcome == "capped" => VerifyOutcome::TooManyAttempts,
+        Some((_, Some(studio), Some(identifier), Some(channel))) => Channel::parse(&channel)
+            .map(|channel| {
+                VerifyOutcome::Verified(VerifiedChallenge {
+                    studio_id: StudioId(studio),
+                    identifier,
+                    channel,
+                })
+            })
+            .unwrap_or(VerifyOutcome::Failed),
+        _ => VerifyOutcome::Failed,
+    })
 }

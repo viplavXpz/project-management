@@ -7,7 +7,8 @@
 //! - [`tick`] (every pool, every 30 s): requeues jobs whose lease expired and fails the files
 //!   of jobs that went to the dead letter.
 //! - [`schedule`] (general pool, every minute) also deletes finished jobs past their retention
-//!   (`db::worker_side::purge_old_jobs`: 30 days, 90 for failed and dead ones).
+//!   (`db::worker_side::purge_old_jobs`: 30 days, 90 for failed and dead ones) and sign-in rows
+//!   past theirs (`db::auth_hygiene::purge`, Plan 8 H6).
 
 use std::sync::Arc;
 
@@ -176,6 +177,17 @@ pub async fn schedule(db: &PgPool, now: DateTime<Utc>) -> Result<usize, sqlx::Er
     let expired = sweep_exports(db, now).await?;
     if expired > 0 {
         tracing::info!(expired, "deleted expired decision-history exports");
+    }
+    // Plan 8 H6: sign-in rows past their retention (README launch blocker).
+    let auth = db::auth_hygiene::purge(db, now).await?;
+    if auth.total() > 0 {
+        tracing::info!(
+            challenges = auth.challenges,
+            send_log = auth.send_log,
+            sessions = auth.sessions,
+            invite_log = auth.invite_log,
+            "deleted sign-in rows past their retention"
+        );
     }
     let studios = worker_side::studios(db).await?;
 

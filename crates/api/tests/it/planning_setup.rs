@@ -358,17 +358,18 @@ async fn control_characters_in_free_text_are_refused_not_a_500(pool: PgPool) {
         (
             "/api/projects",
             json!({ "company_id": company, "code": "QA-N1", "name": "bad\u{0}name" }),
-            "invalid_name",
+            // Plan 8 H6: refused for every route before the handler (`security::json_strings`).
+            "bad_characters",
         ),
         (
             "/api/projects",
             json!({ "company_id": company, "code": "QA\u{0}N2", "name": "ok" }),
-            "invalid_code",
+            "bad_characters",
         ),
         (
             "/api/companies",
             json!({ "name": "Bad\u{0}Co" }),
-            "invalid_name",
+            "bad_characters",
         ),
     ];
     for (uri, body, code) in cases {

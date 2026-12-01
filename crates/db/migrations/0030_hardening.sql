@@ -904,3 +904,153 @@ begin
     end if;
 end
 $$;
+
+------------------------------------------------------------------------------------------
+-- H6: sign-in hygiene (README launch blockers) and security hardening.
+------------------------------------------------------------------------------------------
+--
+-- * A daily ceiling on wrong codes per identifier, across codes: `otp_challenges` counts its
+--   failed attempts apart from the successful one, and the capped verification
+--   `app.auth_verify_otp(…, p_max_failures, p_failure_window)` refuses ('capped') once the
+--   identifier has p_max_failures failures in the window, even with a fresh, right code. It
+--   counts decoy challenges (unknown, staff, malformed identifiers) the same way, so the answer
+--   reveals nothing about who has an account. The window is judged on `expires_at` (set from the
+--   API's injected clock); a challenge lives 10 minutes, so it is the window plus 10 minutes.
+-- * `app.auth_purge(now)`: the worker deletes expired challenges after 24 h, send-log rows after
+--   48 h, ended sessions after 30 days and invitation throttle rows after 7 days. Every window
+--   that reads those rows is shorter (15 min / 1 h / 24 h send and failure windows, 1 h / 24 h
+--   invitation windows).
+-- * Functions created later by the owner in `app` are not executable by PUBLIC by default.
+
+alter table app.otp_challenges
+    add column failed_attempts integer not null default 0 check (failed_attempts >= 0);
+-- Before this column, an unconsumed challenge's attempts were all failures.
+update app.otp_challenges set failed_attempts = attempts where consumed_at is null;
+
+create index otp_challenges_identifier_idx on app.otp_challenges (studio_id, identifier, expires_at);
+create index otp_challenges_expires_idx on app.otp_challenges (expires_at);
+create index otp_send_log_sent_idx on app.otp_send_log (sent_at);
+create index sessions_expires_idx on app.sessions (expires_at);
+create index invite_throttle_log_at_idx on app.invite_throttle_log (at);
+
+-- Wrong codes for p_identifier within p_window before p_now (decoys included).
+create function app.otp_failures_today(
+    p_studio uuid, p_identifier text, p_now timestamptz, p_window interval
+) returns bigint
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select coalesce(sum(c.failed_attempts), 0)::bigint
+    from app.otp_challenges c
+    where c.studio_id = p_studio
+      and c.identifier = p_identifier
+      and c.expires_at > p_now - p_window
+$$;
+
+-- The earlier verification keeps its contract (an older API image may still call it during a
+-- release) and now also counts its failures.
+create or replace function app.auth_verify_otp(
+    p_challenge_id uuid, p_code_hash bytea, p_browser_binding bytea, p_now timestamptz,
+    p_max_attempts integer
+) returns table (studio_id uuid, identifier text, channel text)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+#variable_conflict use_column
+begin
+    return query
+    select v.studio_id, v.identifier, v.channel
+    from app.auth_verify_otp(p_challenge_id, p_code_hash, p_browser_binding, p_now,
+                             p_max_attempts, null, null) v
+    where v.outcome = 'ok';
+end
+$$;
+
+-- One verification attempt at p_now, with the daily ceiling. Returns
+--   ('ok', studio, identifier, channel): the code and browser binding match; consumed;
+--   ('capped', null, null, null): the identifier already has p_max_failures wrong codes within
+--      p_failure_window; nothing is counted or consumed;
+--   no row: unknown, consumed or expired challenge, or a wrong code (counted; the attempt that
+--      reaches p_max_attempts burns the challenge).
+-- A null p_max_failures disables the ceiling. Run on the pool (autocommit).
+create function app.auth_verify_otp(
+    p_challenge_id uuid, p_code_hash bytea, p_browser_binding bytea, p_now timestamptz,
+    p_max_attempts integer, p_max_failures integer, p_failure_window interval
+) returns table (outcome text, studio_id uuid, identifier text, channel text)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+#variable_conflict use_column
+declare
+    v app.otp_challenges%rowtype;
+    v_attempts integer;
+begin
+    select * into v
+    from app.otp_challenges c
+    where c.id = p_challenge_id
+      and c.consumed_at is null
+    for update;
+    if not found or v.expires_at <= p_now then
+        return;
+    end if;
+
+    if p_max_failures is not null then
+        -- Serialise attempts on one identifier so concurrent guesses cannot pass the ceiling.
+        perform pg_advisory_xact_lock(
+            hashtextextended('xp_otp_failures:' || v.studio_id::text || ':' || v.identifier, 0));
+        if app.otp_failures_today(v.studio_id, v.identifier, p_now, p_failure_window)
+           >= p_max_failures then
+            return query select 'capped'::text, null::uuid, null::text, null::text;
+            return;
+        end if;
+    end if;
+
+    v_attempts := v.attempts + 1;
+    if v.code_hash = p_code_hash and v.browser_binding = p_browser_binding then
+        update app.otp_challenges c
+        set attempts = v_attempts, consumed_at = p_now
+        where c.id = v.id;
+        return query select 'ok'::text, v.studio_id, v.identifier, v.channel;
+        return;
+    end if;
+
+    update app.otp_challenges c
+    set attempts = v_attempts,
+        failed_attempts = c.failed_attempts + 1,
+        consumed_at = case when v_attempts >= p_max_attempts then p_now end
+    where c.id = v.id;
+end
+$$;
+
+-- Delete sign-in rows past their retention at p_now; returns how many of each.
+create function app.auth_purge(p_now timestamptz)
+returns table (challenges bigint, send_log bigint, sessions bigint, invite_log bigint)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_challenges bigint;
+    v_send_log bigint;
+    v_sessions bigint;
+    v_invite_log bigint;
+begin
+    delete from app.otp_challenges c where c.expires_at < p_now - interval '24 hours';
+    get diagnostics v_challenges = row_count;
+    delete from app.otp_send_log l where l.sent_at < p_now - interval '48 hours';
+    get diagnostics v_send_log = row_count;
+    delete from app.sessions s where s.expires_at < p_now - interval '30 days';
+    get diagnostics v_sessions = row_count;
+    delete from app.invite_throttle_log l where l.at < p_now - interval '7 days';
+    get diagnostics v_invite_log = row_count;
+    return query select v_challenges, v_send_log, v_sessions, v_invite_log;
+end
+$$;
+
+revoke all on function app.otp_failures_today(uuid, text, timestamptz, interval) from public;
+revoke all on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval) from public;
+revoke all on function app.auth_purge(timestamptz) from public;
+grant execute on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval) to xp_app;
+grant execute on function app.auth_purge(timestamptz) to xp_worker;
+
+-- Functions the owner creates in `app` from now on are not executable by PUBLIC unless granted.
+alter default privileges for role xp_migrator in schema app revoke execute on functions from public;

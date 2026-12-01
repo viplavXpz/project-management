@@ -807,3 +807,47 @@ async fn start_without_google_configuration_does_not_redirect_to_google(pool: Pg
     assert_eq!(location(&res), "/sign-in?error=google_unavailable");
     assert!(set_cookies(&res).is_empty());
 }
+
+// ---------------------------------------------------------------------------------------------
+// Plan 8 H6: the verified address must be at a Workspace domain; no tokens from the future
+// ---------------------------------------------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn google_email_domain_must_match(pool: PgPool) {
+    let h = harness(pool).await;
+    let admin = h.admin_user().await;
+    let (meera, _) = h.invited_staff("Meera", "meera@xperie.nz", admin).await;
+    // A Workspace account (hd matches) whose verified address is elsewhere.
+    let res = flow(&h, None, |n| {
+        valid_claims(n, "sub-meera", "meera@gmail.com", t0())
+    })
+    .await;
+    assert_not_invited(&res);
+    assert_eq!(session_count(&h).await, 0);
+    assert_eq!(user_row(&h, meera).await.1, None, "not bound");
+    // The same account with its Workspace address signs in.
+    let res = flow(&h, None, good("sub-meera", "meera@xperie.nz", t0())).await;
+    assert_eq!(location(&res), "/");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn google_iat_in_future_refused(pool: PgPool) {
+    let h = harness(pool).await;
+    let admin = h.admin_user().await;
+    h.invited_staff("Meera", "meera@xperie.nz", admin).await;
+    let res = flow(&h, None, |n| {
+        let mut c = valid_claims(n, "sub-meera", "meera@xperie.nz", t0());
+        c.iat = Some((t0() + chrono::Duration::minutes(6)).timestamp());
+        c
+    })
+    .await;
+    assert_not_invited(&res);
+    assert_eq!(session_count(&h).await, 0);
+    let res = flow(&h, None, |n| {
+        let mut c = valid_claims(n, "sub-meera", "meera@xperie.nz", t0());
+        c.iat = Some((t0() + chrono::Duration::minutes(4)).timestamp());
+        c
+    })
+    .await;
+    assert_eq!(location(&res), "/", "within the clock skew");
+}

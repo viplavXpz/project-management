@@ -35,8 +35,10 @@ mod versions;
 mod worker_gate;
 mod worker_side;
 // Plan 8:
+mod auth_hygiene;
 mod media_delete;
 mod privacy;
 mod exports;
 // Plan 8 H8:
 mod backup_runs;
+mod security_checklist;

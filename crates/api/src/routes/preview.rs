@@ -25,8 +25,9 @@ use serde_json::json;
 use super::auth::{bad_random, user_agent};
 use crate::{AppState, cookies, error::ApiError, extract::Authed};
 
-/// Cookie holding the Admin's real session token while a preview is active.
-pub const ADMIN_COOKIE: &str = "xp_session_admin";
+// The cookie holding the Admin's real session token while a preview is active is
+// `Config::admin_cookie_name()` (the session cookie's name plus `_admin`; `__Host-` prefixed on
+// https origins, Plan 8 H6).
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -170,7 +171,7 @@ async fn start(
     append(
         &mut res,
         cookies::set(
-            ADMIN_COOKIE,
+            &state.config.admin_cookie_name(),
             &admin_cookie,
             "/",
             SESSION_MAX_AGE_SECS,
@@ -192,7 +193,10 @@ fn signed_out(state: &AppState) -> Result<Response, ApiError> {
         &mut res,
         cookies::set(&state.config.session_cookie_name, "", "/", 0, secure)?,
     );
-    append(&mut res, cookies::set(ADMIN_COOKIE, "", "/", 0, secure)?);
+    append(
+        &mut res,
+        cookies::set(&state.config.admin_cookie_name(), "", "/", 0, secure)?,
+    );
     Ok(res)
 }
 
@@ -203,7 +207,7 @@ fn signed_out(state: &AppState) -> Result<Response, ApiError> {
 async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let name = state.config.session_cookie_name.as_str();
     let now = state.clock.now();
-    let admin_raw = cookies::get(&headers, ADMIN_COOKIE);
+    let admin_raw = cookies::get(&headers, &state.config.admin_cookie_name());
     let Some(admin_token) = admin_raw.as_deref().and_then(SessionToken::decode) else {
         // No preview to leave (it ended in another tab): an ordinary, live session is left as it
         // is, so a stale "Exit preview" button never signs anyone out.
@@ -270,7 +274,10 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
         &mut res,
         cookies::set(name, &restored, "/", SESSION_MAX_AGE_SECS, secure)?,
     );
-    append(&mut res, cookies::set(ADMIN_COOKIE, "", "/", 0, secure)?);
+    append(
+        &mut res,
+        cookies::set(&state.config.admin_cookie_name(), "", "/", 0, secure)?,
+    );
     Ok(res)
 }
 

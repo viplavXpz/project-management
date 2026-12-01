@@ -54,7 +54,11 @@
 				await invalidateAll();
 				return;
 			}
-			message = "That code didn't work. Check it and try again, or ask for a new one.";
+			const error = res.status === 422 ? (await res.json().catch(() => null))?.error : null;
+			message =
+				error === 'too_many_attempts'
+					? 'Too many wrong codes today. Try again tomorrow or ask the studio.'
+					: "That code didn't work. Check it and try again, or ask for a new one.";
 			code = '';
 			input?.focus();
 		} catch {

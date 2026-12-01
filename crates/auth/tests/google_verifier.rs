@@ -314,3 +314,21 @@ async fn unreachable_endpoints_are_errors() {
         GoogleError::Exchange
     );
 }
+
+/// Plan 8 H6: a JWKS that also lists a key type this library cannot read (a future algorithm)
+/// still verifies tokens signed by the RSA key next to it.
+#[tokio::test]
+async fn jwks_with_unknown_key_type_still_works() {
+    let (mock, v) = setup().await;
+    *mock.jwks.lock().unwrap() = Some(json!({"keys": [
+        {"kty": "ML-DSA", "alg": "ML-DSA-65", "kid": "pq-1", "pub": "AAAA"},
+        {"kty": "EC", "kid": 7, "crv": "P-256", "x": "AA", "y": "AA"},
+        jwk("kid-a", N_A)
+    ]}));
+    *mock.id_token.lock().unwrap() = Some(sign(&claims_json(exp_ok()), Some("kid-a"), KEY_A));
+    let claims = v.verify_code("c", "v").await.unwrap();
+    assert_eq!(claims.sub, "1122334455");
+    // The unreadable key is never used.
+    *mock.id_token.lock().unwrap() = Some(sign(&claims_json(exp_ok()), Some("pq-1"), KEY_A));
+    assert!(v.verify_code("c", "v").await.is_err());
+}

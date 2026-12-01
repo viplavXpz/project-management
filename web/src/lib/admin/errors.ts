@@ -427,3 +427,8 @@ Object.assign(MESSAGES, {
 	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
 	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
 });
+// Plan 8 H6: security hardening (`bad_characters` is Plan 4's sentence, shared)
+Object.assign(MESSAGES, {
+	too_many_attempts: 'Too many wrong codes today. Try again tomorrow or ask the studio.',
+	cross_site: 'This request came from another site and was blocked. Reload the page and try again.'
+});
