@@ -111,7 +111,7 @@ test('alert_link_opens_prefiltered', async ({ page }) => {
 	await open(page, `/admin/audit?recorded=1&group=plans&project=${seed.project_visible}&source=schedule`);
 	await expect(page.getByLabel('Recorded for the client')).toBeChecked();
 	await expect(page.getByRole('button', { name: 'Plans' })).toHaveAttribute('aria-pressed', 'true');
-	await expect(page.getByRole('button', { name: 'Review' })).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByLabel('Project')).toHaveValue(seed.project_visible);
 	await expect(page.getByLabel('Source')).toHaveValue('schedule');
 });
@@ -124,7 +124,11 @@ test('lead_gets_not_found', async ({ page }) => {
 	expect(api.status()).toBe(404);
 });
 
-test('phone_cards_no_horizontal_scroll', async ({ page }) => {
+test('phone_cards_no_horizontal_scroll', async ({ page, browser }) => {
+	// A fresh seed has no audit entries: the Lead records one so the page has cards to measure.
+	const lead = await leadPage(browser);
+	await recordConfirmation(lead.request, 'Riya agreed the dates on the Monday call.');
+	await lead.context().close();
 	await page.setViewportSize({ width: 375, height: 812 });
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/audit');
