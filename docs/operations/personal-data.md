@@ -42,6 +42,14 @@ functions, so no other path can change a recorded note.
 3. Send it to the person through a channel you know is theirs. The download is recorded in the
    audit log (`privacy.exported`, with section counts only) and in the privacy ledger.
 
+## Removing a single note
+
+When one agreement note holds someone's personal details but the person is not being erased (or
+was erased earlier), use Admin → People → the person → **Personal data** → the note → **Remove
+this note**, with a reason (no names or contact details in it). The note is replaced everywhere
+it is copied, exactly as in an erasure, and the privacy ledger and audit log record it
+(`privacy.note_redacted`, ids only). It is refused once the hourly privacy limit is reached.
+
 ## Answering an erasure request ("delete my data")
 
 1. Admin → People → the person → **Personal data** → **Erase their data…**
@@ -52,6 +60,8 @@ functions, so no other path can change a recorded note.
 3. Write why (for example "Asked by email on 1 Dec"). Leave their name and contact details out:
    the reason is kept after the erasure, and the portal refuses a reason that contains them.
 4. Type their name to confirm, then **Erase their data**.
+5. Decision-history exports (CSV and PDF) of projects they were on are deleted at once, and their
+   files are queued for removal from storage, so no copy of the erased details stays in a download.
 
 What happens, in one transaction: they are deactivated and signed out; their name, contacts and
 sign-in state go; the history's copies of their name and contact values in the audit log are

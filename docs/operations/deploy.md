@@ -243,6 +243,18 @@ None of these block the build; all block launch.
   external uptime monitor on `https://<APP_HOST>/api/health/ready` (`docs/operations/alerts.md`).
 - **Run the drill** and record the RTO in the launch checklist: `deploy/backup/drill.sh`.
 
+## Clear sign-in lock
+
+After 20 wrong sign-in codes, sign-in from that browser is paused for a day (another browser, or
+the person's other email or WhatsApp number, still works). To lift it at once: Admin → People →
+the person → **Clear sign-in lock** (also a button on the People list; needs `users.manage`). It
+resets the wrong-code count on their email and phone challenges and is audited
+(`user.sign_in_lock_cleared`). Admins get one alert a day when a person reaches 20 failures: if
+you did not expect it, someone may be guessing codes for that person.
+
+The correction guide for decisions recorded by mistake is in the portal at
+`/help/correcting-recorded-decisions` (Admins, and people who record decisions for clients).
+
 ## Rehearsal (what was run locally, and what was not)
 
 Rehearsed on a workstation, with a local S3 server standing in for B2: the postgres image build,

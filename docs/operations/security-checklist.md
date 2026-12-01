@@ -42,6 +42,16 @@ These close the "launch blockers" the README listed.
 - [ ] api `ipv6_limited_per_64`: IPv6 clients are limited by /64.
 - [ ] api `daily_failure_cap`: the 21st wrong guess in a day gives `too_many_attempts`, even with a fresh code.
 - [ ] api `cap_message_is_generic`: unknown identifiers answer the same, so nothing leaks who has an account.
+- [ ] db `ceiling_is_per_browser` and api `attacker_browser_capped_while_real_browser_signs_in`: the
+  wrong-code cap counts per person and per browser, so a stranger cannot lock the real person out.
+- [ ] api `identifier_threshold_alerts_admins`: 20 wrong codes on one person raise one Admin alert a day.
+- [ ] api `admin_clears_sign_in_lock`: an Admin's "Clear sign-in lock" resets it, and is audited
+  (`user.sign_in_lock_cleared`).
+- [ ] api `control_characters_in_path_or_query_are_422`: control characters in the path or query are
+  refused on every method.
+- [ ] api `data_export_refuses_cross_site` and `erasure_drops_live_exports_of_their_projects`: the
+  personal-data export is guarded, and an erasure deletes the decision-history exports it touches.
+- [ ] api `admin_redacts_one_note_after_erasure`: a single agreement note can be removed on its own.
 
 ## 3. Request and cookie guards (H6, api `security.rs`) (verify after merge)
 
