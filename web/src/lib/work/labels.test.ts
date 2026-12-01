@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, placeholderLabel, startLabel } from './labels';
+import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {
 	it('says started for a start before today', () => {
@@ -57,5 +57,26 @@ describe('placeholderLabel', () => {
 	it('says dates are not set for template dates only', () => {
 		expect(placeholderLabel({ is_placeholder: true })).toBe('Dates not set yet');
 		expect(placeholderLabel({ is_placeholder: false })).toBeNull();
+	});
+});
+
+describe('fixSourceLabel', () => {
+	it('reads from the clients call, with the day', () => {
+		expect(fixSourceLabel({ via: 'call', agreed_on: '2026-12-02' })).toBe("From the client's call, 2 Dec");
+		expect(fixSourceLabel({ via: 'meeting', agreed_on: '2026-12-02' })).toBe("From the client's meeting, 2 Dec");
+		expect(fixSourceLabel({ via: 'email', agreed_on: '2026-12-02' })).toBe("From the client's email, 2 Dec");
+		expect(fixSourceLabel({ via: 'whatsapp', agreed_on: '2026-12-02' })).toBe("From the client's WhatsApp message, 2 Dec");
+		expect(fixSourceLabel({ via: 'other', agreed_on: '2026-12-02' })).toBe('From the client, 2 Dec');
+	});
+	it('says plainly it is the clients when nothing was recorded', () => {
+		expect(fixSourceLabel(undefined)).toBe("From the client's review");
+	});
+});
+
+describe('fixPlaceLabel', () => {
+	it('names the number and the frame or pin', () => {
+		expect(fixPlaceLabel({ number: 4, frame: 120, is_pin: false })).toBe('Fix #4, frame 121');
+		expect(fixPlaceLabel({ number: 5, is_pin: true })).toBe('Fix #5, 3D pin');
+		expect(fixPlaceLabel({ is_pin: false })).toBe('Fix');
 	});
 });

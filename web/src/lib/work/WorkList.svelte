@@ -9,7 +9,8 @@
 	import { sendJson } from '$lib/api/client';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { GROUP_KEYS, GROUP_LABEL, type GroupKey, type WorkStatusValue } from './labels';
-	import type { WorkItemData, WorkView } from './types';
+	import type { WorkFixData, WorkItemData, WorkView } from './types';
+	import FixItem from './FixItem.svelte';
 	import WorkItem from './WorkItem.svelte';
 
 	let { view }: { view: WorkView } = $props();
@@ -45,9 +46,10 @@
 	}
 
 	const groups = $derived.by(() => {
-		const out: { key: GroupKey; items: WorkItemData[] }[] = [];
+		const out: { key: GroupKey; items: WorkItemData[]; fixes: WorkFixData[] }[] = [];
 		for (const key of GROUP_KEYS) {
 			const fromServer = view.groups.find((g) => g.group === key)?.items ?? [];
+			const fixes = view.groups.find((g) => g.group === key)?.fixes ?? [];
 			const have = new Set(fromServer.map((i) => i.id));
 			const extra = Object.values(kept)
 				.filter((k) => k.group === key && !have.has(k.item.id))
@@ -58,11 +60,11 @@
 					a.start.localeCompare(b.start) ||
 					a.project.code.localeCompare(b.project.code)
 			);
-			out.push({ key, items: hideFinished ? all.filter((i) => statusOf(i) !== 'done') : all });
+			out.push({ key, items: hideFinished ? all.filter((i) => statusOf(i) !== 'done') : all, fixes });
 		}
 		return out;
 	});
-	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0));
+	const total = $derived(groups.reduce((n, g) => n + g.items.length + g.fixes.length, 0));
 
 	async function change(key: GroupKey, item: WorkItemData, status: WorkStatusValue): Promise<boolean> {
 		errors[item.id] = '';
@@ -111,11 +113,11 @@
 {/if}
 
 {#each groups as g (g.key)}
-	{#if g.items.length}
+	{#if g.items.length + g.fixes.length}
 		<section class="group" aria-labelledby={`g-${g.key}`} data-work-group={g.key}>
 			<h2 id={`g-${g.key}`}>
 				{GROUP_LABEL[g.key]}
-				<span class="count" data-testid={`count-${g.key}`}>{g.items.length}</span>
+				<span class="count" data-testid={`count-${g.key}`}>{g.items.length + g.fixes.length}</span>
 			</h2>
 			<ul>
 				{#each g.items as item (item.id)}
@@ -129,6 +131,9 @@
 							onstatus={(s) => change(g.key, item, s)}
 						/>
 					</li>
+				{/each}
+				{#each g.fixes as fix (fix.comment_id)}
+					<li><FixItem {fix} today={view.today} /></li>
 				{/each}
 			</ul>
 		</section>

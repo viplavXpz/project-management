@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{CommentId, ProjectId, UserId, VersionId, VersionItemId};
 use domain::review::CommentStatus;
 use serde_json::json;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::approval_requests::pending_for_comment;
@@ -206,11 +206,20 @@ pub async fn clear_for_user(
     Ok(gone.len() as u64)
 }
 
+/// How the client's feedback reached the studio when the studio logged it for them and
+/// recorded it (Plan 3B on-behalf): the channel key (`call`, `email`, ...) and the day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixRecorded {
+    pub via: String,
+    pub agreed_on: NaiveDate,
+}
+
 /// One row of the My work feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixRow {
     pub comment_id: CommentId,
     pub project_id: ProjectId,
+    pub project_code: String,
     pub project_name: String,
     pub milestone_name: String,
     pub version_id: VersionId,
@@ -218,65 +227,66 @@ pub struct FixRow {
     pub file_id: Uuid,
     pub number: Option<i32>,
     pub status: CommentStatus,
+    /// What the comment says.
+    pub body: String,
     /// The video frame, when the comment is on one.
     pub frame: Option<u64>,
-    /// The milestone's planned end: when the studio means to be done.
+    /// The comment is a 3D pin.
+    pub is_pin: bool,
+    /// The worker has made a snapshot of what was commented on (studio only).
+    pub has_snapshot: bool,
+    /// The day it is due (Plan 5 D17): the version's `feedback_due_on` when set, else the
+    /// milestone's planned end.
     pub due: Option<NaiveDate>,
+    /// The due day is a template's placeholder (the milestone's dates promise nothing).
+    pub due_is_placeholder: bool,
+    /// Set when the studio logged it for the client and recorded the round.
+    pub recorded: Option<FixRecorded>,
     pub assigned_at: DateTime<Utc>,
 }
 
 /// The open, in-progress and reopened comments assigned to `user` on projects they can see,
 /// oldest assignment first (Plan 5 My work). Always the caller's own: any other `user` gets
-/// nothing, whatever the studio policy would let them read.
+/// nothing, whatever the studio policy would let them read. A logged comment that is not
+/// recorded yet (status `logged`) is never listed (Plan 4 D38).
 pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixRow>, sqlx::Error> {
-    type Raw = (
-        Uuid,
-        Uuid,
-        String,
-        String,
-        Uuid,
-        Uuid,
-        Uuid,
-        Option<i32>,
-        String,
-        Option<i64>,
-        NaiveDate,
-        DateTime<Utc>,
-    );
-    let rows: Vec<Raw> = sqlx::query_as(
-        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id, \
-                c.number, c.status, c.frame_index, m.planned_end, ca.assigned_at \
-         from app.comment_assignments ca \
-         join app.comments c on c.id = ca.comment_id \
-         join app.projects p on p.id = c.project_id \
-         join app.milestones m on m.id = c.milestone_id \
-         where ca.assignee_id = $1 and $1 = app.current_user_id() \
-           and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened') \
-           and p.archived_at is null \
-         order by ca.assigned_at, c.id",
+    let rows = sqlx::query(
+        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code          from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
     )
     .bind(user.as_uuid())
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(
-            |(id, project, pname, mname, version, item, file, number, status, frame, due, at)| {
-                Some(FixRow {
-                    comment_id: CommentId(id),
-                    project_id: ProjectId(project),
-                    project_name: pname,
-                    milestone_name: mname,
-                    version_id: VersionId(version),
-                    item_id: VersionItemId(item),
-                    file_id: file,
-                    number,
-                    status: CommentStatus::parse(&status)?,
-                    frame: frame.and_then(|f| u64::try_from(f).ok()),
-                    due: Some(due),
-                    assigned_at: at,
-                })
-            },
-        )
-        .collect())
+    let mut out = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let status: String = r.try_get(8)?;
+        let Some(status) = CommentStatus::parse(&status) else {
+            continue;
+        };
+        let via: Option<String> = r.try_get(15)?;
+        let agreed_on: Option<NaiveDate> = r.try_get(16)?;
+        let frame: Option<i64> = r.try_get(10)?;
+        out.push(FixRow {
+            comment_id: CommentId(r.try_get(0)?),
+            project_id: ProjectId(r.try_get(1)?),
+            project_code: r.try_get(18)?,
+            project_name: r.try_get(2)?,
+            milestone_name: r.try_get(3)?,
+            version_id: VersionId(r.try_get(4)?),
+            item_id: VersionItemId(r.try_get(5)?),
+            file_id: r.try_get(6)?,
+            number: r.try_get(7)?,
+            status,
+            body: r.try_get(9)?,
+            frame: frame.and_then(|f| u64::try_from(f).ok()),
+            is_pin: r.try_get(11)?,
+            has_snapshot: r.try_get(12)?,
+            due: Some(r.try_get(13)?),
+            due_is_placeholder: r.try_get(14)?,
+            recorded: via
+                .zip(agreed_on)
+                .map(|(via, agreed_on)| FixRecorded { via, agreed_on }),
+            assigned_at: r.try_get(17)?,
+        });
+    }
+    Ok(out)
 }

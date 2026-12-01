@@ -4585,9 +4585,55 @@ export interface components {
             reason: string;
             withdrawn_at: string;
         };
+        /**
+         * @description One client comment assigned to the caller: open, in progress or reopened. Carries what the
+         *     card shows and the link to the frame; no author (a client's name is not needed to fix it).
+         */
+        WorkFix: {
+            body: string;
+            /** Format: uuid */
+            comment_id: string;
+            /**
+             * Format: date
+             * @description The day it is due: the version's feedback day, else the milestone's end.
+             */
+            due: string;
+            /** Format: int64 */
+            frame?: number | null;
+            /** @description A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it. */
+            has_snapshot: boolean;
+            is_pin: boolean;
+            /** @description The due day is a template's placeholder: listed under Later, never Overdue. */
+            is_placeholder: boolean;
+            /** @description `/projects/{p}/versions/{v}?item={file}&comment={id}`. */
+            link: string;
+            milestone_name: string;
+            /** Format: int32 */
+            number?: number | null;
+            project: components["schemas"]["WorkProject"];
+            recorded?: null | components["schemas"]["WorkFixRecorded"];
+            status: components["schemas"]["CommentStatus"];
+            /**
+             * Format: int32
+             * @description Working days from today to the due day; 0 once overdue.
+             */
+            working_days_left: number;
+        };
+        /**
+         * @description How the studio got the client's feedback when it logged it for them and recorded the round.
+         *     The card reads "From the client's call, 2 Dec", never a client's name.
+         */
+        WorkFixRecorded: {
+            /** Format: date */
+            agreed_on: string;
+            /** @description `call | meeting | email | whatsapp | other`. */
+            via: string;
+        };
         /** @enum {string} */
         WorkGroupKey: "overdue" | "today" | "this_week" | "later";
         WorkGroupView: {
+            /** @description Client fixes assigned to the caller that are due in this group (Plan 5 D17). */
+            fixes: components["schemas"]["WorkFix"][];
             group: components["schemas"]["WorkGroupKey"];
             items: components["schemas"]["WorkItem"][];
         };

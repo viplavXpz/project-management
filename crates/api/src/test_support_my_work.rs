@@ -13,9 +13,15 @@
 //!   finishes from My work;
 //! - plus her existing Layout review (a review milestone: Versions link, no status buttons).
 //!
+//! With `{"fixes": true}` it also adds the review state S5 needs: a review milestone "Hero
+//! review" on SCH-A (ends in 3 days) with one shared version, and a client fix that the studio
+//! logged and recorded on a call yesterday (comment #4, "Make the cap darker"), assigned to
+//! Meera. Answers its ids under `fix`.
+//!
 //! Answers the ids and Meera's email.
 
 use axum::{Json, Router, extract::State, routing::post};
+use db::testing::{NewComment, NewFile, NewVersion, Recorded};
 use chrono::Duration;
 use db::testing::StudioFixture;
 use domain::ids::{MilestoneId, ProjectId, StudioId, UserId};
@@ -30,7 +36,11 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/test/my-work-fixture", post(my_work_fixture))
 }
 
-async fn my_work_fixture(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+async fn my_work_fixture(
+    State(state): State<AppState>,
+    body: Option<Json<Value>>,
+) -> Result<Json<Value>, ApiError> {
+    let with_fixes = body.is_some_and(|Json(b)| b["fixes"] == json!(true));
     if !crate::test_support::allowed_origin(&state.config.app_origin)
         || state.config.migrator_database_url.is_empty()
     {
@@ -133,7 +143,72 @@ async fn my_work_fixture(State(state): State<AppState>) -> Result<Json<Value>, A
         .task(retouch, 0, "Clean plates", day(12), day(15), Some(meera))
         .await?;
 
+    let fix = if with_fixes {
+        let lena: Uuid = sqlx::query_scalar(
+            "select id from app.users where studio_id = $1 and email = 'lena@xperie.nz'",
+        )
+        .bind(studio)
+        .fetch_one(&admin)
+        .await?;
+        let lena = UserId(lena);
+        let review = s
+            .milestone(
+                project,
+                position + 3,
+                "Hero review",
+                MilestoneKind::Review,
+                day(-3),
+                day(3),
+            )
+            .await?;
+        let slot = s.slot(review, 0, "Hero 16:9", lena).await?;
+        let file = s
+            .file(NewFile {
+                media_kind: "image",
+                source_format: "png",
+                content_type: "image/png",
+                ..NewFile::ready(project, "review", "hero.png", lena)
+            })
+            .await?;
+        let version = s
+            .version(NewVersion {
+                shared_as: Some(1),
+                items: &[(slot, file)],
+                ..NewVersion::internal(review, 1, lena)
+            })
+            .await?;
+        let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+            .bind(version)
+            .fetch_one(&admin)
+            .await?;
+        let round = s
+            .round(version, 1, lena, false, Some(Recorded::call(day(-1), lena)))
+            .await?;
+        let comment = s
+            .comment(NewComment {
+                status: "open",
+                round: Some(round),
+                number: Some(4),
+                logged_by: Some(lena),
+                body: "Make the cap darker",
+                ..NewComment::draft(item, lena)
+            })
+            .await?;
+        sqlx::query(
+            "insert into app.comment_assignments              (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at)              select id, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
+        )
+        .bind(comment)
+        .bind(meera.as_uuid())
+        .bind(lena.as_uuid())
+        .execute(&admin)
+        .await?;
+        json!({ "comment": comment, "version": version, "file": file, "milestone": review })
+    } else {
+        Value::Null
+    };
+
     Ok(Json(json!({
+        "fix": fix,
         "today": today,
         "artist_email": "meera@xperie.nz",
         "project": project,

@@ -6,7 +6,7 @@ use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use db::assignments::{assign, assignable, clear_for_user, fixes_for};
 use db::comment_status::studio_action;
 use db::roles::{BuiltinRoles, seed_builtin_roles};
-use db::testing::{MemberStatus, NewComment, NewFile, NewVersion, StudioFixture, TestDb};
+use db::testing::{MemberStatus, NewComment, NewFile, NewVersion, Recorded, StudioFixture, TestDb};
 use db::tx::with_user;
 use db::versions::Outcome;
 use domain::ids::{CommentId, MilestoneId, ProjectId, UserId, VersionItemId};
@@ -541,4 +541,104 @@ async fn review_complete_answers_only_for_visible_milestones(pool: PgPool) {
         !ask(stranger).await,
         "another studio's milestone answers false"
     );
+}
+
+// Plan 5 S5 (D17): the feed carries the version's feedback day, the recorded-call wording and
+// whether a snapshot exists, and never an unrecorded logged comment.
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fixes_join_my_work_groups(pool: PgPool) {
+    let w = w(pool).await;
+    let c = w.sent(1).await;
+    w.assign(w.lead, c, Some(w.arun)).await;
+    let rows = |w: &W| {
+        let (db, arun) = (w.db.app.clone(), w.arun);
+        async move {
+            with_user(&db, arun, async |conn| fixes_for(conn, arun).await)
+                .await
+                .unwrap()
+        }
+    };
+    // No feedback day on the version: the milestone's date.
+    let fix = rows(&w).await.remove(0);
+    assert_eq!(fix.due, Some(d(12, 9)));
+    assert!(!fix.due_is_placeholder);
+    // The version's feedback day wins when set.
+    sqlx::query("update app.versions set feedback_due_on = $1 where id = $2")
+        .bind(d(12, 5))
+        .bind(fix.version_id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(rows(&w).await[0].due, Some(d(12, 5)));
+    // The body and the snapshot flag come along.
+    let fix = rows(&w).await.remove(0);
+    assert!(!fix.body.is_empty());
+    assert!(!fix.has_snapshot);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_feedback_reads_from_the_clients_call(pool: PgPool) {
+    let w = w(pool).await;
+    let v: Uuid = sqlx::query_scalar("select version_id from app.version_items where id = $1")
+        .bind(w.item.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let recorded = w
+        .s
+        .round(v, 2, w.lead, false, Some(Recorded::call(d(12, 2), w.lead)))
+        .await
+        .unwrap();
+    let logged = CommentId(
+        w.s.comment(NewComment {
+            side: "client",
+            status: "open",
+            round: Some(recorded),
+            number: Some(7),
+            logged_by: Some(w.lead),
+            ..NewComment::draft(w.item.as_uuid(), w.lead)
+        })
+        .await
+        .unwrap(),
+    );
+    let own = w.sent(1).await;
+    w.assign(w.lead, logged, Some(w.arun)).await;
+    w.assign(w.lead, own, Some(w.arun)).await;
+    let rows = with_user(&w.db.app, w.arun, async |conn| fixes_for(conn, w.arun).await)
+        .await
+        .unwrap();
+    let by = |c: CommentId| rows.iter().find(|r| r.comment_id == c).unwrap();
+    let r = by(logged).recorded.as_ref().expect("recorded on a call");
+    assert_eq!((r.via.as_str(), r.agreed_on), ("call", d(12, 2)));
+    assert!(by(own).recorded.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unrecorded_logged_comments_never_appear(pool: PgPool) {
+    let w = w(pool).await;
+    let logged = CommentId(
+        w.s.comment(NewComment {
+            side: "client",
+            status: "logged",
+            logged_by: Some(w.lead),
+            ..NewComment::draft(w.item.as_uuid(), w.lead)
+        })
+        .await
+        .unwrap(),
+    );
+    // Even a stray assignment row (the API refuses one: comment_not_sent) shows nothing.
+    sqlx::query(
+        "insert into app.comment_assignments (comment_id, studio_id, project_id, assignee_id, assigned_by, assigned_at)          select $1, studio_id, project_id, $2, $3, now() from app.comments where id = $1",
+    )
+    .bind(logged.as_uuid())
+    .bind(w.arun.as_uuid())
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let rows = with_user(&w.db.app, w.arun, async |conn| fixes_for(conn, w.arun).await)
+        .await
+        .unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
 }
