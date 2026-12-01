@@ -105,8 +105,10 @@ test('reviewer_reads_the_lead_sentence', async ({ page }) => {
 	await open(page, `/projects/${fx.projects.epsilon}`);
 	const eps = action(page);
 	await expect(eps.getByRole('heading', { level: 2 })).toHaveText('Your action');
+	// P-2: Riya is Epsilon's only member and not a lead, so no active client lead could finish
+	// it: the sentence says the studio is waiting for the client's team, not for "a client lead".
 	await expect(eps.getByTestId('action-review').getByTestId('cannot-finish')).toHaveText(
-		'A client lead approves or sends the feedback here, or tells the studio, who records it for you.'
+		'Waiting for the studio to hear from your team'
 	);
 	await expect(eps.getByRole('link', { name: 'Open the review' })).toBeVisible();
 });

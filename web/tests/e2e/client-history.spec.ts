@@ -193,9 +193,8 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 
 	await signInAs(page, seed.client_email);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-plan')).toContainText(
-		'A client lead confirms this here, or tells the studio, who records it for you.'
-	);
+	// P-2: she was the only lead, so no active client lead remains: the studio is waiting.
+	await expect(page.getByTestId('action-plan')).toContainText('Waiting for the studio to hear from your team');
 	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
 
 	// The plan is agreed (recorded); then the studio asks to move a date.
@@ -207,9 +206,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	});
 	expect(asked.status()).toBe(201);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-date-change')).toContainText(
-		'A client lead decides this here, or tells the studio, who records it for you.'
-	);
+	await expect(page.getByTestId('action-date-change')).toContainText('Waiting for the studio to hear from your team');
 	await expect(page.getByRole('button', { name: 'Decline' })).toHaveCount(0);
 	await lead.context().close();
 });
