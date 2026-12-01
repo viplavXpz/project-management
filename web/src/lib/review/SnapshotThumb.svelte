@@ -15,6 +15,7 @@
 	import { fetchManifest } from '$lib/media/manifest';
 	import { timecode } from '$lib/media/frames';
 	import type { Comment } from './types';
+	import { hasSnapshot } from './review-rules';
 
 	let { comment }: { comment: Comment } = $props();
 
@@ -41,15 +42,18 @@
 	onMount(() => {
 		let cancelled = false;
 		(async () => {
-			try {
-				const res = await api(fetch, `/api/projects/${encodeURIComponent(project)}/comments/${encodeURIComponent(comment.id)}/snapshot`);
-				if (res.ok) {
-					const body = (await res.json()) as { url: string };
-					if (!cancelled) src = body.url;
-					return;
+			// QA-7: ask for the snapshot only when there is one (no 404 in the console for the rest).
+			if (hasSnapshot(comment)) {
+				try {
+					const res = await api(fetch, `/api/projects/${encodeURIComponent(project)}/comments/${encodeURIComponent(comment.id)}/snapshot`);
+					if (res.ok) {
+						const body = (await res.json()) as { url: string };
+						if (!cancelled) src = body.url;
+						return;
+					}
+				} catch {
+					// Fall through to the file's own picture.
 				}
-			} catch {
-				// Fall through to the file's own picture.
 			}
 			if (cancelled || !item) return;
 			try {

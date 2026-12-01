@@ -22,6 +22,8 @@
 	import MarkerLayer from '$lib/review/MarkerLayer.svelte';
 	import CommentPanel from '$lib/review/CommentPanel.svelte';
 	import Composer from '$lib/review/Composer.svelte';
+	import ComposerSheet from '$lib/review/ComposerSheet.svelte';
+	import { leavesMarkMode, markModeAfterSave } from '$lib/review/review-rules';
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import ReviewActions from '$lib/review/ReviewActions.svelte';
 	import CompareToggle, { compareFrame } from '$lib/review/CompareToggle.svelte';
@@ -272,6 +274,26 @@
 	let composeRange = $state<[number, number] | null>(null);
 	let composeError = $state('');
 	let pendingSeek = $state<number | null>(null);
+	/** QA-1: text typed in a composer that was hidden (Escape, a click outside) comes back instead of vanishing. */
+	let draftText = $state('');
+	/** QA-6 and P-15: a phone-sized screen and a touch pointer (read in the browser). */
+	let phone = $state(false);
+	let coarse = $state(false);
+	onMount(() => {
+		const narrow = matchMedia('(max-width: 767px)');
+		const touch = matchMedia('(pointer: coarse)');
+		const read = () => {
+			phone = narrow.matches;
+			coarse = touch.matches;
+		};
+		read();
+		narrow.addEventListener('change', read);
+		touch.addEventListener('change', read);
+		return () => {
+			narrow.removeEventListener('change', read);
+			touch.removeEventListener('change', read);
+		};
+	});
 
 
 	const kind = $derived(shown?.file.media_kind ?? null);
@@ -369,6 +391,8 @@
 		if (result.status === 'ok') {
 			composing = false;
 			pending = null;
+			draftText = '';
+			markMode = markModeAfterSave(markMode, coarse);
 			const id = (result.data as { id?: string } | null)?.id;
 			if (id) store.select(id);
 		} else {
@@ -376,10 +400,17 @@
 		}
 	}
 
-	function cancel() {
+	/** Hide the composer and keep what was typed (Escape, a click outside, another item). */
+	function hide() {
 		composing = false;
 		pending = null;
 		reopening = null;
+	}
+
+	/** Discard: close and forget the text. */
+	function cancel() {
+		hide();
+		draftText = '';
 	}
 
 	// "Still needs work" on an addressed comment (D16): the composer opens with the old mark and
@@ -468,7 +499,7 @@
 	$effect(() => {
 		void current;
 		untrack(() => {
-			if (composing) cancel();
+			if (composing) hide();
 			markMode = 'off';
 			pinMode = false;
 		});
@@ -489,11 +520,21 @@
 		}
 	});
 
+	const composerLabel = $derived(
+		writeAs === 'log' ? 'Log the client feedback' : writeAs === 'draft' ? 'New draft comment' : 'New studio comment'
+	);
 	const studioItem = $derived(studio && shown ? (shown as ItemStudio) : null);
 	const status = $derived(studioItem ? fileStatus(studioItem.file) : null);
 	const backHref = $derived(studio ? `/projects/${data.id}/versions` : `/projects/${data.id}`);
 	const backLabel = $derived(studio ? 'All versions' : data.project.name);
 </script>
+
+<svelte:window
+	onkeydown={(e) => {
+		// P-15: Escape leaves mark mode (not while the composer or a dialog is open: they take their own Escape).
+		if (leavesMarkMode(e.key, markMode, composing || !!document.querySelector('[role="dialog"]'))) markMode = 'off';
+	}}
+/>
 
 <svelte:head>
 	<title>{shortTitle} · {data.project.name} · Xperienz</title>
@@ -694,27 +735,40 @@
 			</aside>
 		</div>
 
-		{#if pending}
+		{#snippet composer()}
+			<Composer
+				mode={writeAs}
+				summary={markSummary({ ...pending!.anchor, range: composeRange, fps: shown?.file.fps ?? null })}
+				video={kind === 'video'}
+				{frame}
+				bind:range={composeRange}
+				busy={mutator.busy}
+				error={composeError}
+				initial={reopening ? '' : draftText}
+				restored={!reopening && draftText !== ''}
+				onbody={(t) => {
+					if (!reopening) draftText = t;
+				}}
+				onsave={save}
+				onhide={hide}
+				oncancel={cancel}
+			/>
+		{/snippet}
+		{#if pending && phone}
+			<ComposerSheet label={composerLabel} at={pending.at} onclose={hide}>
+				{@render composer()}
+			</ComposerSheet>
+		{:else if pending}
 			<Popover
 				bind:open={composing}
-				label={writeAs === 'log' ? 'Log the client feedback' : writeAs === 'draft' ? 'New draft comment' : 'New studio comment'}
+				label={composerLabel}
 				anchor={pending.at}
 				keepOpenWithin={kind === 'video' ? '[data-testid="video-player"]' : undefined}
 				onOpenChange={(o) => {
 					if (!o) pending = null;
 				}}
 			>
-				<Composer
-					mode={writeAs}
-					summary={markSummary({ ...pending.anchor, range: composeRange, fps: shown?.file.fps ?? null })}
-					video={kind === 'video'}
-					{frame}
-					bind:range={composeRange}
-					busy={mutator.busy}
-					error={composeError}
-					onsave={save}
-					oncancel={cancel}
-				/>
+				{@render composer()}
 			</Popover>
 		{/if}
 
@@ -734,7 +788,7 @@
 		<!-- /slice B: actions -->
 
 		{#if items.length > 1}
-			<nav class="bottom-bar" aria-label="Move between items" data-testid="bottom-bar">
+			<nav class="bottom-bar" aria-label="Move between items" data-testid="bottom-bar" data-bottom-bar>
 				<button type="button" class="btn secondary" aria-disabled={index === 0 ? 'true' : undefined} onclick={() => step(-1)}>
 					<span aria-hidden="true">←</span> Previous<span class="sr-only"> item</span>
 				</button>

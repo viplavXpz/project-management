@@ -13,7 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import AssigneePicker from './AssigneePicker.svelte';
-	import { allowedActions } from './board';
+	import { allowedActions, reopenLabel } from './board';
 	import { getStudioContext } from './studio-context';
 	import type { CommentStudio } from './types';
 
@@ -135,7 +135,7 @@
 					{/if}
 					{#if actions.reopen}
 						<button type="button" class="btn secondary small" aria-disabled={mutator.busy} onclick={(e) => !mutator.busy && act('reopen', e.currentTarget)}>
-							Reopen
+							{reopenLabel(comment.status)}
 						</button>
 					{/if}
 					{#if actions.resolve}

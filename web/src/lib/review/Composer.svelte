@@ -3,6 +3,11 @@
 	save button whose words say what happens: "Save draft" (client: only their team sees it),
 	"Add comment" (studio, internal), "Log for the client" (the studio's Log mode, D38). On video it
 	also sets an in–out range (I and O, or the buttons) at the current frame.
+
+	Typed text is never discarded silently (QA-1): Escape, the Close button and a click outside
+	only hide the composer, and the page keeps the text (`onbody`) as an unsaved local draft that
+	comes back, prefilled, the next time the composer opens (`restored`). Only the explicit
+	"Discard" button (or a successful save) clears it.
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
@@ -17,7 +22,10 @@
 		busy = false,
 		error = '',
 		initial = '',
+		restored = false,
 		onsave,
+		onbody,
+		onhide,
 		oncancel
 	}: {
 		mode: 'draft' | 'studio' | 'log';
@@ -30,7 +38,14 @@
 		busy?: boolean;
 		error?: string;
 		initial?: string;
+		/** `initial` is unsaved text from an earlier, hidden composer: say so. */
+		restored?: boolean;
 		onsave: (body: string) => void;
+		/** Every change of the text, so the page can keep it if the composer is hidden. */
+		onbody?: (body: string) => void;
+		/** Escape: hide the composer, keeping the text. */
+		onhide?: () => void;
+		/** Discard: close and forget the text. */
 		oncancel: () => void;
 	} = $props();
 
@@ -48,6 +63,9 @@
 
 	$effect(() => {
 		textarea?.focus();
+	});
+	$effect(() => {
+		onbody?.(body);
 	});
 
 	function setIn() {
@@ -68,6 +86,9 @@
 
 <form class="composer" onsubmit={submit} data-testid="composer" aria-label="New comment">
 	<p class="summary" data-testid="composer-summary">{summary}</p>
+	{#if restored && body.trim() !== ''}
+		<p class="muted hint" role="status" data-testid="composer-restored">Your unsaved text from before is back. Discard it if you do not want it.</p>
+	{/if}
 	<label class="sr-only" for="composer-body">Comment</label>
 	<textarea
 		id="composer-body"
@@ -81,7 +102,7 @@
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
 				e.stopPropagation();
-				oncancel();
+				(onhide ?? oncancel)();
 			}
 		}}
 	></textarea>
@@ -105,7 +126,9 @@
 		<button type="submit" class="btn" aria-disabled={busy || length === 0 || length > MAX_BODY ? 'true' : undefined} data-testid="composer-save">
 			{label}
 		</button>
-		<button type="button" class="btn secondary" onclick={oncancel}>Cancel</button>
+		<button type="button" class="btn secondary" onclick={oncancel} data-testid="composer-discard">
+			{length > 0 ? 'Discard' : 'Cancel'}
+		</button>
 	</div>
 </form>
 

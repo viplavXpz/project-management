@@ -211,6 +211,7 @@
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
+		z-index: 1;
 	}
 	.annotate.on {
 		pointer-events: auto;

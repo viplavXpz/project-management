@@ -14,14 +14,20 @@ export interface RoundNextView {
 }
 
 /** "Round 2 of 3"; an extra round; or, with a limit of 0, "Every feedback round needs the studio's OK". */
-export function roundLine(next: RoundNextView): string {
+export function roundLine(next: RoundNextView, audience: 'client' | 'studio' = 'client'): string {
 	if (next.limit === 0) return "Every feedback round needs the studio's OK";
 	if (next.extra) {
 		const used =
 			next.limit === 1 ? 'the 1 included round is used' : `all ${next.limit} included rounds are used`;
 		return `Extra round: ${used}; the studio accepts it before work starts`;
 	}
-	return `Round ${next.number} of ${next.limit}`;
+	// QA-11: the studio reads the client's NEXT round, so "Round 2 of 3" must not look like rounds used.
+	return audience === 'studio' ? `Next client round: ${next.number} of ${next.limit}` : `Round ${next.number} of ${next.limit}`;
+}
+
+/** The studio's record button: "Record as round 2", "Record as extra round 4" (P-16). */
+export function recordLabel(next: RoundNextView): string {
+	return next.extra ? `Record as extra round ${next.number}` : `Record as round ${next.number}`;
 }
 
 /** What the send dialog says before sending (D4: a second send on one version is another round). */
@@ -88,7 +94,7 @@ export interface RoundLineRow {
 const EXTRA_DECLINED = 'Extra round not accepted: ';
 
 /**
- * "Round 2 · sent by Asha Rao · Thu 4 Dec (2 days late) · 9 comments · 1 item approved · counted";
+ * "Round 2 · sent by Asha Rao · Thu 4 Dec (2 days late, studio only) · 9 comments · 1 item approved · counted";
  * a recorded round reads "sent by the studio on your behalf · agreed on a call, 2 Dec" for the
  * client and "recorded for the client by Lena · …" for the studio.
  */
@@ -105,7 +111,8 @@ export function roundHistoryLine(row: RoundLineRow, audience: 'client' | 'studio
 		parts.push(agreedLine(row.on_behalf));
 	} else {
 		let day = shortDay(row.arrived_on);
-		if (row.feedback_due_on) {
+		// P-6: how late the client was is the studio's information.
+		if (audience === 'studio' && row.feedback_due_on) {
 			const late = Math.round((utc(row.arrived_on).getTime() - utc(row.feedback_due_on).getTime()) / 86_400_000);
 			if (late > 0) day += ` (${late} ${late === 1 ? 'day' : 'days'} late)`;
 		}
@@ -114,12 +121,13 @@ export function roundHistoryLine(row: RoundLineRow, audience: 'client' | 'studio
 	parts.push(`${row.comment_count} ${row.comment_count === 1 ? 'comment' : 'comments'}`);
 	if (row.approved_count > 0)
 		parts.push(`${row.approved_count} ${row.approved_count === 1 ? 'item' : 'items'} approved`);
-	parts.push(countLine(row));
+	parts.push(countLine(row, audience));
 	return parts.join(' · ');
 }
 
-function countLine(row: RoundLineRow): string {
-	if (row.extra && row.extra_status === 'pending') return 'extra round, waiting for a Lead';
+function countLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
+	if (row.extra && row.extra_status === 'pending')
+		return audience === 'client' ? "extra round, waiting for the studio's OK" : 'extra round, waiting for a Lead';
 	if (row.extra && row.extra_status === 'declined') {
 		const reason = row.not_counted_reason ?? '';
 		const note = reason.startsWith(EXTRA_DECLINED) ? reason.slice(EXTRA_DECLINED.length) : reason;
@@ -127,4 +135,14 @@ function countLine(row: RoundLineRow): string {
 	}
 	if (!row.counted) return "not counted (studio's call)";
 	return row.extra ? 'extra round, counted' : 'counted';
+}
+
+/**
+ * "Rounds used 1 of 3", "Rounds used 3 of 3 + 1 extra". `rounds_used` counts approved extra
+ * rounds as well, so the included rounds used are `rounds_used - extra_rounds` (P-7).
+ */
+export function roundsUsedLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
+	const included = Math.max(0, p.rounds_used - p.extra_rounds);
+	if (p.round_limit === 0) return `Rounds used ${included} · every feedback round needs the studio's OK`;
+	return `Rounds used ${included} of ${p.round_limit}${p.extra_rounds > 0 ? ` + ${p.extra_rounds} extra` : ''}`;
 }

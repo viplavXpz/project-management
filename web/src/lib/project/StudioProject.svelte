@@ -16,6 +16,7 @@
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ProjectSettings from './ProjectSettings.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
+	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
 		ChangeKind,
 		DateChange,
@@ -570,9 +571,7 @@
 	<div class="badges">
 		<HealthBadge health={project.health} />
 		<TurnBadge turn={project.turn} />
-		<span class="muted" data-testid="rounds-used"
-			>Rounds used {project.rounds_used} of {project.round_limit}{project.extra_rounds > 0 ? ` (+${project.extra_rounds} extra)` : ''}</span
-		>
+		<span class="muted" data-testid="rounds-used">{roundsUsedLine(project)}</span>
 		{#if project.client_overdue_days}
 			<span class="overdue" data-testid="client-overdue"
 				><span aria-hidden="true">⚠ </span>Client · {project.client_overdue_days}

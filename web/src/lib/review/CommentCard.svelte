@@ -8,6 +8,7 @@
 	import type { Fps } from '$lib/media/frames';
 	import { istToday } from '$lib/format';
 	import { clientStatusText, loggedLine, markSummary, studioStatusText } from './vocabulary';
+	import { noteDetail } from './review-rules';
 	import { authorName, isStudioComment, isUnsent, type Comment } from './types';
 	import SnapshotThumb from './SnapshotThumb.svelte';
 	import StudioCardActions from './StudioCardActions.svelte';
@@ -81,6 +82,9 @@
 	</p>
 	{#if !isStudioComment(c) && c.logged}
 		<p class="muted small" data-testid="logged-line">{loggedLine(c.logged, istToday())}</p>
+		{#if noteDetail(c.logged.note)}
+			<p class="muted small" data-testid="logged-note">{noteDetail(c.logged.note)}</p>
+		{/if}
 	{/if}
 	{#if held}
 		<p class="muted small" data-testid="held-back">Left out by {held}</p>

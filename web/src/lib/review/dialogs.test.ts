@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recordPayload, sendPayload, submitBatch, type BatchShown } from './dialogs';
+import { approveBoxLabel, checkedLine, recordPayload, sendPayload, submitBatch, type BatchShown } from './dialogs';
 
 const agreed = { via: 'call' as const, agreed_on: '2026-12-02', note: 'Agreed on the call.' };
 
@@ -60,5 +60,16 @@ describe('batch_changed_rerenders', () => {
 			})) as unknown as typeof fetch;
 		const r = await submitBatch(fetchFn, '/record', {}, 'logged');
 		expect(r.changed).toEqual({ comments: ['l2'], verdicts: ['a1'] });
+	});
+});
+
+describe('send_dialog_wording', () => {
+	it('has no double colon in a check line and one shape for every approve box (P-16, QA-8)', () => {
+		const line = checkedLine('#4 · Riya: Make the cap darker');
+		expect(line).toBe('Looks good · #4 · Riya: Make the cap darker');
+		expect(line.match(/:/g)).toHaveLength(1);
+		expect(approveBoxLabel('Hero 16:9', true)).toBe('Hero 16:9');
+		expect(approveBoxLabel('Packshot', false)).toBe('Packshot (no comments yet)');
+		expect(approveBoxLabel('Packshot', false)).not.toMatch(/: /);
 	});
 });

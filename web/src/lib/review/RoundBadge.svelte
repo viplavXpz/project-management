@@ -5,10 +5,10 @@
 <script lang="ts">
 	import { roundLine, type RoundNextView } from './round-lines';
 
-	let { next }: { next: RoundNextView } = $props();
+	let { next, audience = 'client' }: { next: RoundNextView; audience?: 'client' | 'studio' } = $props();
 </script>
 
-<span class="round-badge" class:extra={next.extra} data-testid="round-badge">{roundLine(next)}</span>
+<span class="round-badge" class:extra={next.extra} data-testid="round-badge">{roundLine(next, audience)}</span>
 
 <style>
 	.round-badge {
