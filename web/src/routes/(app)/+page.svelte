@@ -206,7 +206,7 @@
 		font-weight: 600;
 	}
 	.overdue {
-		color: var(--warn, #9a5b00);
+		color: var(--warning);
 	}
 	.counters {
 		display: flex;

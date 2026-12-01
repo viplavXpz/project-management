@@ -183,13 +183,13 @@
 		overflow-wrap: anywhere;
 	}
 	.line.warn {
-		color: var(--warn, #9a5b00);
+		color: var(--warning);
 	}
 	.line.good {
-		color: var(--good, #1d6b3a);
+		color: var(--success);
 	}
 	.detail {
-		color: var(--muted, #555);
+		color: var(--text-2);
 		font-size: 0.9em;
 	}
 	.actions {

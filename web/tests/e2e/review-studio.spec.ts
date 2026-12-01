@@ -51,8 +51,11 @@ test('lead_assigns_and_artist_sees_fix_in_me_fixes', async ({ page, browser }) =
 	await expect(page.getByTestId('board-row')).toHaveCount(3);
 	const first = row(page, 1);
 	await first.getByRole('button', { name: /Assign/ }).first().click();
-	await first.getByRole('combobox').fill('Arun');
-	await page.getByRole('option', { name: /Arun|Artist/ }).first().click();
+	// Typed with real key events, as the combobox opens on them (fill sends none).
+	await first.getByRole('combobox').focus();
+	await page.keyboard.type('Artist 1');
+	// The board's own Assignee filter is a native select with the same names: pick from the open list.
+	await page.getByRole('listbox').getByRole('option', { name: /Artist 1/ }).first().click();
 	await expect(first.getByTestId('row-assignee')).not.toHaveText('Not assigned');
 
 	const artist = await (await browser.newContext({ baseURL: WEB })).newPage();

@@ -195,7 +195,7 @@ export function createMutator(): Mutator {
 		} catch {
 			code = null;
 		}
-		const message = await errorText(res, options.messages);
+		const message = await errorText(res.clone(), options.messages);
 		if (isStale(res.status, code)) await reload();
 		return { status: 'error', message, code, res };
 	}

@@ -10,6 +10,12 @@ import { API, WEB } from './stack';
 // plan's one full browser run after every slice has merged (not run in the lane).
 test.use({ baseURL: WEB });
 
+// Each fixture adds a project named "Review fixture" to the worker's database; the Projects home
+// test reads the first such row, so every test starts from an empty database.
+test.beforeEach(async ({ request }) => {
+	expect((await request.post(`${API}/api/test/seed`)).ok(), 'the test seed must succeed').toBeTruthy();
+});
+
 interface Person {
 	user_id: string;
 	email: string;
@@ -92,8 +98,7 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', round_limit: 0 });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	const details = page.locator('details', { hasText: 'Project details' }).first();
-	if (await details.count()) await details.locator('summary').click();
+	await page.getByRole('button', { name: 'Edit details' }).click();
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Anyone at the client (default)');
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Only client leads');
 	await expect(page.getByTestId('rounds-help')).toContainText('Every feedback round needs your OK');
@@ -142,7 +147,7 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await expect(page.getByRole('button', { name: /override/i })).toHaveCount(0);
 	await gate.getByRole('button', { name: 'Record their approval' }).click();
 	const record = page.getByRole('dialog', { name: "Record the client's approval" });
-	await record.getByLabel(/How did they agree/i).selectOption({ label: 'Call' }).catch(() => {});
+	await record.getByRole('radio', { name: 'Call' }).check();
 	await record.getByLabel(/Note/i).fill('Riya approved it on the call.');
 	await record.getByRole('button', { name: 'Record approval' }).click();
 	await expect(page.getByText(/Released to the client/)).toBeVisible();
