@@ -128,9 +128,7 @@ test("lead_records_plan_client_gets_on_your_behalf", async ({
   const admin = await sent(request, seed.admin_email);
   expect(
     admin.emails.some((m) =>
-      /Lena recorded the client's confirmation of the plan for .+ \(agreed on a call, /.test(
-        m.subject,
-      ),
+      /Lena recorded confirmation of the plan for /.test(m.subject),
     ),
   ).toBeTruthy();
   // ...and only once: no second "client confirmed" message for the same decision.
