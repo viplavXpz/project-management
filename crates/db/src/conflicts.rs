@@ -108,13 +108,13 @@ pub async fn flag(
         Err(code) => return Ok(Outcome::Refused(code)),
     };
     let id = ConflictFlagId::new();
-    // The active pair is unique (also when the other side flagged it and this side cannot read
-    // that flag): `do nothing` keeps the transaction usable and gives the same answer.
+    // The active pair is unique per side (migration 0023: a studio flag of the same pair never
+    // blocks or reveals itself to a client): `do nothing` keeps the transaction usable.
     let res = sqlx::query(
         "insert into app.conflict_flags (id, studio_id, project_id, milestone_id, comment_a, \
          comment_b, side, note, flagged_by, created_at) \
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-         on conflict (comment_a, comment_b) where cleared_at is null do nothing",
+         on conflict (comment_a, comment_b, side) where cleared_at is null do nothing",
     )
     .bind(id.as_uuid())
     .bind(locked.studio.as_uuid())

@@ -900,6 +900,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "can_create_projects",
         "client_draft_marks",
         "client_mate_user_ids",
+        "client_review_started",
         "create_default_calendar",
         "current_side",
         "current_studio_id",

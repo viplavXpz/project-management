@@ -545,15 +545,11 @@ async fn send_vs_unshare_race(pool: PgPool) {
         .unwrap()
     };
     let (o, u) = tokio::join!(w.send_raw(w.cl, LEAD, input, t(1)), unshare);
-    assert_eq!(u, Outcome::Done(()));
-    // Serialised on the project lock: either the round was made while the version was shared,
-    // or the send found it unshared (invisible to the client) and wrote nothing.
-    let rounds = w.n("select count(*) from app.rounds").await;
-    match o {
-        SendOutcome::Sent { .. } => assert_eq!(rounds, 1),
-        SendOutcome::NotFound => assert_eq!(rounds, 0),
-        other => panic!("{other:?}"),
-    }
+    // Serialised on the project lock. The client had started (a draft), so the unshare is
+    // refused either way (Plan 4 D24) and the send makes its one round.
+    assert_eq!(u, Outcome::Refused("client_reviewing"));
+    assert!(matches!(o, SendOutcome::Sent { .. }), "{o:?}");
+    assert_eq!(w.n("select count(*) from app.rounds").await, 1);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

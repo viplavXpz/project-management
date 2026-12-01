@@ -558,10 +558,11 @@ async fn task_outside_milestone_is_refused(pool: PgPool) {
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn milestone_with_tasks_cannot_be_set_done_directly(pool: PgPool) {
+    // An internal milestone: a review milestone's status is automatic (Plan 4 D18).
     let w = world(pool).await;
     let out = with_user(&w.db.app, w.lead, async |c| {
-        db::tasks::create(c, w.review, "Blocking", d(12, 6), d(12, 8), None, t0()).await?;
-        db::milestones::set_status(c, w.review, WorkStatus::Done, t0()).await
+        db::tasks::create(c, w.internal, "Blocking", d(12, 2), d(12, 4), None, t0()).await?;
+        db::milestones::set_status(c, w.internal, WorkStatus::Done, t0()).await
     })
     .await
     .unwrap();

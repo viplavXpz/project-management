@@ -21,8 +21,9 @@ use domain::media::{
     VersionFacts, VersionKind, WatermarkMode, can_delete, can_edit_items, can_release, can_share,
     can_unshare, can_withdraw, validate_withdraw_reason,
 };
-use domain::planning::{MilestoneKind, today_ist};
+use domain::planning::{MilestoneKind, WorkStatus, is_working_day, today_ist};
 use domain::principal::Side;
+use domain::review::{ReviewEvent, feedback_due, release_gate};
 use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -33,6 +34,7 @@ use crate::files::{
     FILE_CLIENT_COLS, FILE_COLS, FileClientSummary, FileSummary, client_summary_from, summary_from,
 };
 use crate::history::{self, HistoryKind, NewHistory};
+use crate::review_core::{apply_review_status, is_complete};
 
 /// The result of a media write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1119,6 +1121,16 @@ pub async fn share(
     if let Err(code) = can_share(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
+    // D19: no new share on a review milestone whose review is Done until a Lead reopens it.
+    let (m_status, m_due): (String, chrono::NaiveDate) = sqlx::query_as(
+        "select status, coalesce(agreed_date, planned_end) from app.milestones where id = $1",
+    )
+    .bind(v.milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if v.facts.milestone_kind == MilestoneKind::Review && m_status == WorkStatus::Done.as_str() {
+        return Ok(Outcome::Refused("review_approved"));
+    }
     let client_number = match v.client_number {
         Some(n) => n,
         None => next_client_number(conn, v.milestone).await?,
@@ -1131,6 +1143,22 @@ pub async fn share(
     .bind(client_number)
     .bind(now)
     .bind(by.as_uuid())
+    .execute(&mut *conn)
+    .await?;
+    // D20: the review opens at the first share, with the client's feedback due on
+    // max(milestone due, next working day after the share day); a re-share keeps both.
+    let calendar = crate::calendar::get(conn).await?;
+    let holidays: Vec<chrono::NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+    let due = feedback_due(m_due, today_ist(now), |d| {
+        is_working_day(d, &calendar.weekdays, &holidays)
+    });
+    sqlx::query(
+        "update app.versions set review_opened_at = coalesce(review_opened_at, $2), \
+                feedback_due_on = coalesce(feedback_due_on, $3) where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(now)
+    .bind(due)
     .execute(&mut *conn)
     .await?;
     // D15 (Plan 4 Slice B): the "addressed in" ticks reach the client with the share.
@@ -1152,6 +1180,12 @@ pub async fn share(
         ),
     )
     .await?;
+    // D18, last in the lock order: the first share starts the review milestone. A version
+    // whose every item is already approved (carried over after a reopen) completes it at once.
+    apply_review_status(conn, v.milestone, ReviewEvent::Shared, by, now).await?;
+    if is_complete(conn, v.milestone).await? {
+        apply_review_status(conn, v.milestone, ReviewEvent::Completed, by, now).await?;
+    }
     Ok(Outcome::Done(client_number))
 }
 
@@ -1168,6 +1202,22 @@ pub async fn unshare(
     };
     if let Err(code) = can_unshare(&v.facts) {
         return Ok(Outcome::Refused(code));
+    }
+    // D24: once the client has answered in any way (one bit, no count or content), or while
+    // the studio holds logged feedback on it, the version stays with the client.
+    let (started, logged): (bool, bool) = sqlx::query_as(
+        "select app.client_review_started($1), \
+                exists (select 1 from app.comments where version_id = $1 \
+                        and status = 'logged' and deleted_at is null)",
+    )
+    .bind(id.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if started {
+        return Ok(Outcome::Refused("client_reviewing"));
+    }
+    if logged {
+        return Ok(Outcome::Refused("logged_feedback_pending"));
     }
     sqlx::query(
         "update app.versions set visibility = 'internal', unshared_at = $2, updated_at = $2 \
@@ -1215,6 +1265,15 @@ pub async fn release(
     if let Err(code) = can_release(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
+    // D23: only after approval of the final review (given or recorded); no override.
+    let (facts, _) = crate::review_state::release_facts(conn, project, v.milestone).await?;
+    if let Err(code) = release_gate(&facts) {
+        return Ok(Outcome::Refused(code));
+    }
+    // B2-7: releasing delivers the project, which needs a plan the client confirmed once.
+    if !crate::plans::ever_confirmed(conn, project).await? {
+        return Ok(Outcome::Refused("plan_not_confirmed"));
+    }
     let rerelease = v.facts.withdrawn;
     let client_number = match v.client_number {
         Some(n) => n,
@@ -1253,6 +1312,17 @@ pub async fn release(
     record(
         conn,
         audit_entry(by, "version.released", "version", id.as_uuid(), data, now),
+    )
+    .await?;
+    // D23: the release finishes the Delivery milestone (last in the lock order).
+    delivery_status(
+        conn,
+        project,
+        v.milestone,
+        WorkStatus::Done,
+        "release",
+        by,
+        now,
     )
     .await?;
     Ok(Outcome::Done(()))
@@ -1320,7 +1390,75 @@ pub async fn withdraw(
         ),
     )
     .await?;
+    // D23: a withdrawal reopens a finished delivery (and clears `delivered_at`), unless another
+    // final of the milestone is still released.
+    let still_released: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.versions where milestone_id = $1 and id <> $2 \
+                        and kind = 'final' and released_at is not null and deleted_at is null)",
+    )
+    .bind(v.milestone.as_uuid())
+    .bind(id.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !still_released {
+        delivery_status(
+            conn,
+            project,
+            v.milestone,
+            WorkStatus::InProgress,
+            "withdraw",
+            by,
+            now,
+        )
+        .await?;
+    }
     Ok(Outcome::Done(()))
+}
+
+/// Move the Delivery milestone of a release (`Done`) or a withdrawal (`InProgress`, only from
+/// Done) and audit it (`milestone.status`, `data.by` = the cause). `milestones::write_status`
+/// stamps or clears `projects.delivered_at` with it.
+async fn delivery_status(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    to: WorkStatus,
+    cause: &'static str,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let before: Option<String> =
+        sqlx::query_scalar("select status from app.milestones where id = $1 and kind = 'delivery'")
+            .bind(milestone.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(before) = before else {
+        return Ok(());
+    };
+    if to == WorkStatus::InProgress && before != WorkStatus::Done.as_str() {
+        return Ok(());
+    }
+    if !crate::milestones::write_status(conn, milestone, to, now).await? {
+        return Ok(());
+    }
+    record(
+        conn,
+        audit_entry(
+            by,
+            "milestone.status",
+            "milestone",
+            milestone.as_uuid(),
+            json!({
+                "project": project,
+                "by": cause,
+                "before": { "status": before },
+                "after": { "status": to.as_str() },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(())
 }
 
 /// A studio event about a final in the client-safe history (D10), dated the IST day of `now`.

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use domain::ids::{ClientCompanyId, ProjectId};
-use domain::planning::{MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus};
+use domain::planning::{ClientReview, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -206,6 +206,11 @@ pub struct PlanFacts {
     pub ever_sent: bool,
     /// The client confirmed a plan at least once.
     pub ever_confirmed: bool,
+    /// The review milestones the client holds now (Plan 4 D21).
+    pub client_reviews: Vec<ClientReview>,
+    /// Rounds used (counted rounds, D4) and approved extra rounds.
+    pub rounds_used: u32,
+    pub extra_rounds: u32,
 }
 
 type MilestoneFactsRow = (
@@ -247,6 +252,9 @@ async fn load_facts(
                     pending_date_change: false,
                     ever_sent,
                     ever_confirmed,
+                    client_reviews: Vec::new(),
+                    rounds_used: 0,
+                    extra_rounds: 0,
                 },
             )
         })
@@ -291,11 +299,26 @@ async fn load_facts(
          where status = 'pending' and ($1::uuid is null or project_id = $1)",
     )
     .bind(only)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
     for project in pending {
         if let Some(facts) = out.get_mut(&project) {
             facts.pending_date_change = true;
+        }
+    }
+    for (project, reviews) in
+        crate::review_state::client_reviews(&mut *conn, only.map(ProjectId)).await?
+    {
+        if let Some(facts) = out.get_mut(&project) {
+            facts.client_reviews = reviews;
+        }
+    }
+    for (project, (used, extra)) in
+        crate::review_state::round_counts(&mut *conn, only.map(ProjectId)).await?
+    {
+        if let Some(facts) = out.get_mut(&project) {
+            facts.rounds_used = used;
+            facts.extra_rounds = extra;
         }
     }
     Ok(out)
