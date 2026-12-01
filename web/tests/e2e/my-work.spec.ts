@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
 // Plan 5 S4: My work. Every test starts from the test seed, the small schedule fixture and the
@@ -66,23 +66,27 @@ test('artist_sees_groups_in_order', async ({ page }) => {
 	expect(axe.violations).toEqual([]);
 });
 
+// The status control is a segmented control: three buttons, `aria-pressed`, each one an explicit save.
+const seg = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
+
 test('marks_task_in_progress_and_done', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
 	await expect(card).toContainText('Task of Final delivery');
-	const group = card.getByRole('radiogroup').or(card.locator('fieldset'));
-	await expect(group.getByLabel('Not started')).toBeChecked();
-	await group.getByLabel('In progress').click();
-	await expect(group.getByLabel('In progress')).toBeChecked();
+	const group = card.getByRole('group', { name: /^Status of/ });
+	await expect(seg(group, 'Not started')).toHaveAttribute('aria-pressed', 'true');
+	await seg(group, 'In progress').click();
+	await expect(seg(group, 'In progress')).toHaveAttribute('aria-pressed', 'true');
+	await expect(seg(group, 'Not started')).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByText('Status updated')).toBeVisible();
 	// The change is real: a reload keeps it.
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(card.getByLabel('In progress')).toBeChecked();
+	await expect(seg(card, 'In progress')).toHaveAttribute('aria-pressed', 'true');
 	// Done greys the card and keeps it in place; Hide finished hides it.
-	await card.getByLabel('Done').click();
-	await expect(card.getByLabel('Done')).toBeChecked();
+	await seg(card, 'Done').click();
+	await expect(seg(card, 'Done')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card).toContainText('Done');
 	await expect(card).toHaveCSS('opacity', '0.7');
 	await page.getByLabel('Hide finished').check();
@@ -91,10 +95,10 @@ test('marks_task_in_progress_and_done', async ({ page }) => {
 	await expect(card).toBeVisible();
 	// An internal milestone can be set too; a review milestone has no buttons.
 	const colour = page.locator(`[data-work-item="${fx.milestones.colour_pass}"]`);
-	await colour.getByLabel('In progress').click();
-	await expect(colour.getByLabel('In progress')).toBeChecked();
+	await seg(colour, 'In progress').click();
+	await expect(seg(colour, 'In progress')).toHaveAttribute('aria-pressed', 'true');
 	const review = page.locator('[data-work-item]', { hasText: 'Layout review' });
-	await expect(review.getByLabel('In progress')).toHaveCount(0);
+	await expect(seg(review, 'In progress')).toHaveCount(0);
 	await expect(review).toContainText('Status: Not started');
 });
 
@@ -126,23 +130,31 @@ test('phone_375_no_horizontal_scroll', async ({ page }) => {
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
 	// The status buttons are at least 44 px tall.
-	const box = await page.locator('[data-work-item] fieldset label').first().boundingBox();
+	const box = await page.locator('[data-work-item] .seg').first().boundingBox();
 	expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
 });
 
-test('keyboard_status_radio_group', async ({ page }) => {
+test('keyboard_status_buttons_save_only_on_activation', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
-	await card.getByLabel('Not started').focus();
+	const puts: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'PUT' && r.url().includes('/status')) puts.push(r.url());
+	});
+	await seg(card, 'Not started').focus();
+	// Arrow keys move nothing and save nothing: only an explicit press does.
 	await page.keyboard.press('ArrowRight');
-	await expect(card.getByLabel('In progress')).toBeChecked();
-	await expect(card.getByLabel('In progress')).toBeFocused();
-	await expect(page.getByText('Status updated')).toBeVisible();
 	await page.keyboard.press('ArrowRight');
-	await expect(card.getByLabel('Done')).toBeChecked();
 	await page.keyboard.press('ArrowLeft');
-	await expect(card.getByLabel('In progress')).toBeChecked();
+	await expect(seg(card, 'Not started')).toHaveAttribute('aria-pressed', 'true');
+	expect(puts).toEqual([]);
+	await page.keyboard.press('Tab');
+	await expect(seg(card, 'In progress')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(seg(card, 'In progress')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByText('Status updated')).toBeVisible();
+	expect(puts).toHaveLength(1);
 });
 
 test('lead_with_nothing_assigned_sees_the_empty_state', async ({ page }) => {

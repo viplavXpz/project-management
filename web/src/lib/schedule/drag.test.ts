@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRAG_THRESHOLD, changeFromDrop, reduce, type DragState } from './drag';
+import { DRAG_THRESHOLD, changeFromDrop, reduce, targetFromElements, type DragState } from './drag';
 import { DAY_WIDTH, ZOOMS } from './types';
 
 const grab = (mode: 'shift' | 'start' | 'end' = 'shift') =>
@@ -140,5 +140,53 @@ describe('targetAt', () => {
 		} finally {
 			(globalThis as { document?: unknown }).document = prev;
 		}
+	});
+});
+
+describe('dropping outside the grid cancels (QA-1)', () => {
+	const bar = { start: '2026-12-08', end: '2026-12-12', people: ['a'], kind: 'task' as const };
+	const outside = { kind: 'outside' } as const;
+
+	// A stand-in for an element: `closest(selector)` answers the element when it is inside one.
+	const el = (inside: Record<string, { dataset: Record<string, string> }>) => ({
+		closest: (sel: string) => inside[sel] ?? null
+	});
+	const row = (id: string) => ({ '[data-row-id]': { dataset: { rowId: id } } });
+
+	it('a drop on the header band, the name column or empty space is not a change', () => {
+		for (const target of [outside]) {
+			let s = reduce({ phase: 'idle' }, grab());
+			s = reduce(s, { type: 'move', x: 100 + 64, y: 50, dayWidth: 32, target });
+			expect(changeFromDrop(reduce(s, { type: 'release' }), bar, 'person')).toBeNull();
+			expect(changeFromDrop(reduce(s, { type: 'release' }), bar, 'project')).toBeNull();
+		}
+	});
+
+	it('the header band wins over the row scrolled under it', () => {
+		const t = targetFromElements([el({ '[data-timeline-header]': { dataset: {} } }), el(row('person:x'))]);
+		expect(t).toEqual(outside);
+	});
+
+	it('the name column is outside, though it sits inside its row', () => {
+		const t = targetFromElements([el({ '[data-row-head]': { dataset: {} }, ...row('person:x') })]);
+		expect(t).toEqual(outside);
+	});
+
+	it('below the rows (nothing but the page) is outside; a row and the tray are targets', () => {
+		expect(targetFromElements([])).toEqual(outside);
+		expect(targetFromElements([el({})])).toEqual(outside);
+		expect(targetFromElements([el(row('person:x'))])).toEqual({ kind: 'row', id: 'person:x' });
+		expect(targetFromElements([el({ '[data-tray-drop]': { dataset: {} } })])).toEqual({ kind: 'tray' });
+	});
+
+	it('looks through the bar being dragged', () => {
+		const t = targetFromElements([el({ '[data-dragging]': { dataset: {} }, ...row('person:a') }), el(row('person:b'))]);
+		expect(t).toEqual({ kind: 'row', id: 'person:b' });
+	});
+
+	it('a bar that cannot be given to someone else never reassigns, whatever row it lands on', () => {
+		let s = reduce({ phase: 'idle' }, grab());
+		s = reduce(s, { type: 'move', x: 101, y: 90, dayWidth: 32, target: { kind: 'row', id: 'person:b' } });
+		expect(changeFromDrop(reduce(s, { type: 'release' }), { ...bar, canAssign: false }, 'person')).toBeNull();
 	});
 });

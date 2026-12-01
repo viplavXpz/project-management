@@ -5,7 +5,9 @@ import {
 	freePeople,
 	pendingSentence,
 	stackLanes,
+	DOUBLE_STRIP,
 	LANE_HEIGHT,
+	PROJECT_ROW_MIN,
 	ROW_PADDING
 } from './layout';
 import type { ScheduleView } from './types';
@@ -122,7 +124,10 @@ describe('by person', () => {
 		// Only for the person it is about.
 		expect(rows[1].bars[0].doubleBooked).toBe(false);
 		expect(asha.overbooked).toHaveLength(1);
-		expect(asha.height).toBe(asha.lanes * LANE_HEIGHT + ROW_PADDING);
+		// A strip under the bars carries the "Double-booked" text, so it never overprints a bar (QA-7).
+		expect(asha.height).toBe(asha.lanes * LANE_HEIGHT + ROW_PADDING + DOUBLE_STRIP);
+		// A freelancer's note needs a second line in the name column.
+		expect(rows[1].height).toBeGreaterThanOrEqual(rows[1].lanes * LANE_HEIGHT + ROW_PADDING);
 	});
 
 	it('the tray holds unassigned open work by project', () => {
@@ -225,5 +230,36 @@ describe('who is free', () => {
 
 	it('leaves out a freelancer whose access ends before the span ends', () => {
 		expect(freePeople(view(), { start: '2026-12-21', end: '2026-12-22' })).toEqual([ASHA]);
+	});
+});
+
+describe('row heights (QA-6)', () => {
+	it('a project row is tall enough for its name, health and turn, even with one lane of bars', () => {
+		const { rows } = buildLayout(view(), 'project', { hideFinished: false });
+		for (const r of rows) expect(r.height).toBeGreaterThanOrEqual(PROJECT_ROW_MIN);
+		// An empty project row too.
+		const empty = buildLayout({ ...view(), milestones: [], tasks: [] }, 'project', { hideFinished: false });
+		for (const r of empty.rows) expect(r.height).toBe(PROJECT_ROW_MIN);
+	});
+});
+
+describe('layout cost (QA-10)', () => {
+	it('grouping a big window by project is one pass: 250 projects x 5,000 items builds fast', () => {
+		const projects = Array.from({ length: 250 }, (_, i) => ({ id: `p${i}`, code: `P${i}`, name: `Project ${i}` }));
+		const milestones = Array.from({ length: 2000 }, (_, i) => ({
+			...ms(`m${i}`, `p${i % 250}`, `M${i}`, '2026-12-01', '2026-12-10', []),
+			task_count: 1
+		}));
+		const tasks = Array.from({ length: 3000 }, (_, i) =>
+			task(`t${i}`, `m${i % 2000}`, `p${(i % 2000) % 250}`, `T${i}`, '2026-12-02', '2026-12-05', null)
+		);
+		const big = { ...view(), projects, milestones, tasks, overbooked: [] } as unknown as ScheduleView;
+		const t0 = performance.now();
+		const { rows } = buildLayout(big, 'project', { hideFinished: false });
+		const ms_ = performance.now() - t0;
+		expect(rows).toHaveLength(250);
+		expect(rows.reduce((n, r) => n + r.bars.length, 0)).toBe(5000);
+		// Generous bound (the old per-project scans of every item took far longer on any machine).
+		expect(ms_).toBeLessThan(150);
 	});
 });

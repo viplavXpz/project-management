@@ -21,6 +21,7 @@
 		canvasStartN,
 		fromN,
 		toN,
+		viewLeftN,
 		dayWidth,
 		nameWidth,
 		focusKey,
@@ -38,6 +39,8 @@
 		/** The rendered days, as day numbers. */
 		fromN: number;
 		toN: number;
+		/** The first day in view (day number): a bar starting before it keeps its name in view. */
+		viewLeftN: number;
 		dayWidth: number;
 		nameWidth: number;
 		/** The bar key in the tab order when it is in this row, else null. */
@@ -88,7 +91,7 @@
 	class:drop={drag?.target?.kind === 'row' && drag.target.id === row.key}
 	style="top:{top}px;height:{row.height}px;width:{width}px"
 >
-	<div class="head" style="width:{nameWidth}px">
+	<div class="head" data-row-head style="width:{nameWidth}px">
 		{@render header()}
 	</div>
 	{#each bands as o (o.start)}
@@ -97,7 +100,9 @@
 			style="left:{x(o.s)}px;width:{(o.e - o.s + 1) * dayWidth}px"
 			data-double-booked={o.start}
 		>
-			<span class="double-text">Double-booked {formatRange(o.start, o.end)}</span>
+			{#if (o.e - o.s + 1) * dayWidth >= 84}
+				<span class="double-text">Double-booked{(o.e - o.s + 1) * dayWidth >= 170 ? ` ${formatRange(o.start, o.end)}` : ''}</span>
+			{/if}
 		</div>
 	{/each}
 	{#each diamonds as { bar } (bar.key)}
@@ -110,6 +115,7 @@
 			width={Math.max(4, (to - from + 1) * dayWidth - 2)}
 			top={ROW_PADDING / 2 + bar.lane * LANE_HEIGHT + 2}
 			focusable={bar.key === focusKey}
+			labelMax={from < viewLeftN ? (to - viewLeftN + 1) * dayWidth - 8 : undefined}
 			clippedStart={from > bar.startN && !drag?.for(bar.key)}
 			clippedEnd={to < bar.endN && !drag?.for(bar.key)}
 			{onopen}
@@ -158,11 +164,15 @@
 		);
 		pointer-events: none;
 	}
+	/* In the strip under the bars (the row is taller by DOUBLE_STRIP), so it never overprints one. */
 	.double-text {
 		position: absolute;
-		right: 2px;
+		left: 2px;
 		bottom: 0;
+		max-width: calc(100% - 4px);
+		overflow: hidden;
 		padding: 0 4px;
+		line-height: 12px;
 		background: var(--bg);
 		color: var(--danger);
 		font-size: 0.68rem;

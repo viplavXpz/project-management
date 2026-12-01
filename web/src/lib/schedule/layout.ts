@@ -25,6 +25,13 @@ import type {
 /** Height of one lane of bars, and the padding of a row (pixels). */
 export const LANE_HEIGHT = 30;
 export const ROW_PADDING = 12;
+/** A strip under the bars of a row with double-booked stretches: their text sits there, not on the bars. */
+export const DOUBLE_STRIP = 12;
+/** A project row's name column holds its name, a health pill and who has the turn. */
+export const PROJECT_ROW_MIN = 68;
+/** One line of a person's name column (name, freelancer note, double-booked note) and its padding. */
+const NAME_LINE = 18;
+const NAME_PAD = 8;
 
 export type BarKind = 'milestone' | 'task' | 'band';
 
@@ -171,6 +178,18 @@ function label(
 	return parts.join(', ');
 }
 
+/**
+ * The bar with its accessible name worked out on first use: only the bars in view are ever read
+ * (a big window has thousands, and building every sentence was a visible share of the layout).
+ */
+function withLabel(ctx: Context, bar: Omit<BarModel, 'label'>, kindWord: string): BarModel {
+	let memo: string | undefined;
+	return Object.defineProperty(bar, 'label', {
+		enumerable: true,
+		get: () => (memo ??= label(ctx, bar, kindWord))
+	}) as BarModel;
+}
+
 function milestoneBar(
 	ctx: Context,
 	m: ScheduleMilestone,
@@ -204,7 +223,7 @@ function milestoneBar(
 		datesPlaceholder: m.dates_placeholder,
 		doubleBooked
 	};
-	return { ...base, key, lane: 0, label: label(ctx, base, KIND_WORD[m.kind]) };
+	return withLabel(ctx, { ...base, key, lane: 0 }, KIND_WORD[m.kind]);
 }
 
 function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: string): BarModel {
@@ -233,11 +252,12 @@ function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: stri
 		datesPlaceholder: m?.dates_placeholder ?? false,
 		doubleBooked
 	};
-	return { ...base, key, lane: 0, label: label(ctx, base, 'task') };
+	return withLabel(ctx, { ...base, key, lane: 0 }, 'task');
 }
 
-function rowHeight(lanes: number): number {
-	return Math.max(1, lanes) * LANE_HEIGHT + ROW_PADDING;
+/** The bars' lanes, plus what the name column needs at least (so its text is never clipped). */
+function rowHeight(lanes: number, extra = 0, minimum = 0): number {
+	return Math.max(Math.max(1, lanes) * LANE_HEIGHT + ROW_PADDING + extra, minimum);
 }
 
 function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
@@ -254,8 +274,10 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			bars.get(person)?.push(milestoneBar(ctx, m, 'milestone', booked(m.id, person), `m:${m.id}`));
 		}
 	}
+	const overbookedOf = groupBy(view.overbooked, (o) => o.person);
 	return view.people.map((p, i) => {
 		const row = bars.get(p.id) ?? [];
+		const mine = overbookedOf.get(p.id) ?? [];
 		const lanes = stackLanes(row);
 		return {
 			key: `person:${p.id}`,
@@ -264,28 +286,41 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			label: view.names_visible && p.name ? p.name : `Person ${i + 1}`,
 			bars: row,
 			lanes,
-			height: rowHeight(lanes),
-			overbooked: view.overbooked
-				.filter((o) => o.person === p.id)
-				.map((o) => ({ start: o.start, end: o.end })),
+			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0))),
+			overbooked: mine.map((o) => ({ start: o.start, end: o.end })),
 			isFreelancer: p.is_freelancer,
 			accessEndsOn: p.access_ends_on ?? undefined
 		};
 	});
 }
 
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+	const out = new Map<string, T[]>();
+	for (const item of items) {
+		const k = key(item);
+		const list = out.get(k);
+		if (list) list.push(item);
+		else out.set(k, [item]);
+	}
+	return out;
+}
+
 function byProject(ctx: Context, hideFinished: boolean): RowModel[] {
 	const { view } = ctx;
 	const anyone = (item: string) => (ctx.overbookedItems.get(item)?.size ?? 0) > 0;
+	// One pass over the milestones and the tasks (not one per project: 250 projects x 5,000 items
+	// was the year zoom's 1.1 s long task).
+	const milestonesOf = groupBy(view.milestones, (m) => m.project_id);
+	const tasksOf = groupBy(view.tasks, (t) => t.project_id);
 	return view.projects.map((p) => {
 		const top: BarModel[] = [];
-		for (const m of view.milestones) {
-			if (m.project_id !== p.id || (hideFinished && m.status === 'done')) continue;
+		for (const m of milestonesOf.get(p.id) ?? []) {
+			if (hideFinished && m.status === 'done') continue;
 			top.push(milestoneBar(ctx, m, m.task_count > 0 ? 'band' : 'milestone', anyone(m.id), `m:${m.id}`));
 		}
 		const tasks: BarModel[] = [];
-		for (const t of view.tasks) {
-			if (t.project_id !== p.id || (hideFinished && t.status === 'done')) continue;
+		for (const t of tasksOf.get(p.id) ?? []) {
+			if (hideFinished && t.status === 'done') continue;
 			tasks.push(taskBar(ctx, t, anyone(t.id), `t:${t.id}`));
 		}
 		const topLanes = stackLanes(top);
@@ -298,7 +333,7 @@ function byProject(ctx: Context, hideFinished: boolean): RowModel[] {
 			label: `${p.code} · ${p.name}`,
 			bars: [...top, ...tasks],
 			lanes,
-			height: rowHeight(lanes),
+			height: rowHeight(lanes, 0, PROJECT_ROW_MIN),
 			overbooked: []
 		};
 	});

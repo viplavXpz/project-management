@@ -13,6 +13,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
 	import BarDetails from './BarDetails.svelte';
+	import { assigneeChange, replacementOptions } from './assign';
 	import { addDays, daysBetween, formatRange } from './dates';
 	import type { ChangeFlow } from './change.svelte';
 	import type { ChangeParts } from './drag';
@@ -46,20 +47,15 @@
 	// A milestone with several people: which one the picker replaces.
 	// svelte-ignore state_referenced_locally
 	let replacing = $state(bar.people[0] ?? '');
+	// With several people the "With" picker starts empty and offers only people not on it yet.
 	// svelte-ignore state_referenced_locally
-	let person = $state(bar.people[0] ?? '');
+	let person = $state(bar.people.length > 1 ? '' : (bar.people[0] ?? ''));
 	let message = $state('');
 	let attempt = $state(0);
 
-	const NONE = '';
 	const canDates = $derived(bar.editable);
 	const canPerson = $derived(bar.canAssign);
-	const options = $derived([
-		{ value: NONE, label: 'No one (unassigned)' },
-		...people
-			.filter((p) => !p.access_ends_on || p.access_ends_on >= today || p.id === person)
-			.map((p, i) => ({ value: p.id, label: p.name ?? `Person ${i + 1}` }))
-	]);
+	const options = $derived(replacementOptions(people, bar.people.length > 1 ? bar.people : [], today, person));
 	const replaceOptions = $derived(
 		bar.people.map((id, i) => ({ value: id, label: names.get(id) ?? `Person ${i + 1}` }))
 	);
@@ -77,9 +73,8 @@
 		const out: ChangeParts = {};
 		if (canDates && (start !== bar.start || end !== bar.end)) out.dates = { start, end };
 		if (canPerson) {
-			const from = bar.people.length > 1 ? replacing : (bar.people[0] ?? null);
-			const to = person === NONE ? null : person;
-			if (to !== from && !(bar.people.length > 1 && from === to)) out.assignee = { from: from || null, to };
+			const change = assigneeChange({ people: bar.people, replacing, to: person });
+			if (change) out.assignee = change;
 		}
 		return out.dates || out.assignee ? out : null;
 	}

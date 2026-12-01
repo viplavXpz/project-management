@@ -91,10 +91,11 @@ test('drag_moves_an_internal_milestone_and_its_tasks', async ({ page }) => {
 	// The delivery band of SCH-A, two days earlier (earlier is always free): its tasks go too.
 	const band = bar(page, /^Final delivery,/);
 	await drag(page, band, -2 * DAY);
+	// The toast says what moved with it (P-7), not just "Saved". It lasts a few seconds: look first.
+	await expect(page.getByTestId('toast').filter({ hasText: /Moved Final delivery and its \d+ tasks?/ })).toBeVisible();
 	const start = addDays(fx.today, 8);
 	await expect(bar(page, /^Final delivery,/)).toHaveAttribute('aria-label', new RegExp(words(start, addDays(fx.today, 14))));
 	await expect(bar(page, /^Lighting,/)).toHaveAttribute('aria-label', new RegExp(words(start, addDays(fx.today, 11))));
-	await expect(page.getByText('Saved').first()).toBeVisible();
 });
 
 test('resize_end_and_snap_back_on_refusal', async ({ page }) => {
@@ -169,7 +170,64 @@ test('double_booking_warning_after_move', async ({ page }) => {
 	const kavya = page.getByRole('group', { name: 'Kavya' });
 	const dy = (await centreOf(meera)) - (await centreOf(kavya));
 	await drag(page, bar(page, /^Storyboard,/), 0, dy);
-	await expect(page.getByTestId('toast').filter({ hasText: /Meera is now double-booked/ })).toBeVisible();
+	const warning = page.getByTestId('toast').filter({ hasText: /Meera is now double-booked/ });
+	await expect(warning).toBeVisible();
+	// A warning, not an error (the change is saved), and one that names people waits to be dismissed (P-4).
+	await expect(warning).toHaveClass(/warning/);
+	await expect(warning).not.toHaveClass(/error/);
+	await warning.getByRole('button', { name: 'Dismiss' }).click();
+	await expect(warning).toHaveCount(0);
+});
+
+// QA-1: letting go outside the grid (the header band, the name column, below the rows) cancels.
+async function dropAt(page: Page, from: Locator, to: { x: number; y: number }) {
+	await from.scrollIntoViewIfNeeded();
+	const box = (await from.boundingBox())!;
+	const x = box.x + box.width / 2;
+	const y = box.y + box.height / 2;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	for (let i = 1; i <= 8; i++) await page.mouse.move(x + ((to.x - x) * i) / 8, y + ((to.y - y) * i) / 8);
+	await page.mouse.up();
+}
+
+for (const where of ['header band', 'name column', 'below the rows'] as const) {
+	test(`drop_on_${where.replace(/ /g, '_')}_cancels_with_no_write`, async ({ page }) => {
+		const fx = await fixture(page);
+		await signIn(page);
+		await open(page, fx.today, 'person');
+		const writes: string[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && r.url().includes('/schedule/change')) writes.push(r.url());
+		});
+		const storyboard = bar(page, /^Storyboard,/);
+		const before = await storyboard.getAttribute('aria-label');
+		const scroller = (await page.locator('[data-timeline]').boundingBox())!;
+		const header = (await page.locator('[data-timeline-header]').boundingBox())!;
+		const rowName = (await page.getByRole('group', { name: 'Meera' }).locator('[data-row-head]').boundingBox())!;
+		const point =
+			where === 'header band'
+				? { x: scroller.x + 600, y: header.y + header.height / 2 }
+				: where === 'name column'
+					? { x: rowName.x + rowName.width / 2, y: rowName.y + rowName.height / 2 }
+					: { x: scroller.x + 600, y: scroller.y + scroller.height - 3 };
+		await dropAt(page, storyboard, point);
+		await page.waitForTimeout(700);
+		expect(writes, 'nothing may be written').toEqual([]);
+		await expect(storyboard).toHaveAttribute('aria-label', before!);
+		await expect(page.getByTestId('toast')).toHaveCount(0);
+	});
+}
+
+test('legend_has_the_keyboard_hint_and_narrow_bars_have_a_tooltip', async ({ page }) => {
+	const fx = await fixture(page);
+	await signIn(page);
+	await page.goto(`/schedule?view=project&zoom=year&from=${addDays(fx.today, -3)}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByText('Use arrow keys to move between bars; Enter to change.')).toBeVisible();
+	// At the year zoom a bar is only a few pixels wide: its name is in its tooltip.
+	const narrow = page.locator('[data-timeline] [data-bar][title]').first();
+	await expect(narrow).toHaveAttribute('title', /of /);
 });
 
 test('two_tabs_second_save_refreshes', async ({ page, context }) => {

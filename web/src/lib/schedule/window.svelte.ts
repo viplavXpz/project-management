@@ -15,7 +15,9 @@ const DEBOUNCE_MS = 150;
 const REFRESH_MS = 60_000;
 
 export class ScheduleWindow {
-	data = $state<ScheduleView | null>(null);
+	// Raw: a window is replaced whole, never edited, so it needs no deep reactive proxy (reading
+	// 5,000 bars through one cost most of the year zoom's layout time).
+	data = $state.raw<ScheduleView | null>(null);
 	/** A sentence when the last fetch failed (the data shown is the previous window). */
 	error = $state<string | null>(null);
 	loading = $state(false);

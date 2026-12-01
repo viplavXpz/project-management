@@ -1,4 +1,4 @@
-import { error, redirect } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
 import type { components } from '$lib/api/schema';
@@ -9,6 +9,10 @@ import { MAX_WINDOW_DAYS, wantedWindow } from '$lib/schedule/virtual';
 import type { PageServerLoad } from './$types';
 
 type Studio = components['schemas']['ProjectSummaryStudio'];
+
+type Board =
+	| { ok: true; schedule: ScheduleView; projectInfo: Record<string, ProjectInfo> }
+	| { ok: false; message: string; signIn?: string };
 
 /** The timeline width the first window is fetched for (the browser refetches as it scrolls). */
 const ASSUMED_WIDTH_PX = 1000;
@@ -45,18 +49,29 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 		last = first + MAX_WINDOW_DAYS - 1;
 	}
 
-	const res = await api(fetch, `/api/schedule?from=${dayFromNumber(first)}&to=${dayFromNumber(last)}`, { cookie });
-	if (res.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`);
-	if (res.status === 404) error(404, 'Not found');
-	if (!res.ok) error(res.status === 422 ? 422 : 500, await errorText(res));
-	const schedule = (await res.json()) as ScheduleView;
+	// The window and the projects' health are fetched together and streamed: the page's frame is
+	// sent at once (first paint) and the window, which is large, follows it. The permission was
+	// checked above, so a failure here is shown in the page, not as an error page.
+	const window = `/api/schedule?from=${dayFromNumber(first)}&to=${dayFromNumber(last)}`;
+	const board = Promise.all([api(fetch, window, { cookie }), api(fetch, '/api/projects', { cookie })]).then(
+		async ([res, projects]): Promise<Board> => {
+			if (res.status === 401) {
+				return {
+					ok: false,
+					message: 'Your session has ended.',
+					signIn: `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`
+				};
+			}
+			if (!res.ok) return { ok: false, message: await errorText(res) };
+			const schedule = (await res.json()) as ScheduleView;
+			// Health and whose turn (D11) come from the projects list, joined here.
+			const projectInfo: Record<string, ProjectInfo> = {};
+			if (projects.ok) {
+				for (const p of (await projects.json()) as Studio[]) projectInfo[p.id] = { health: p.health, turn: p.turn };
+			}
+			return { ok: true, schedule, projectInfo };
+		}
+	).catch((): Board => ({ ok: false, message: 'Could not load the schedule. Reload the page to try again.' }));
 
-	// Health and whose turn (D11) come from the projects list, joined here.
-	const projectInfo: Record<string, ProjectInfo> = {};
-	const projects = await api(fetch, '/api/projects', { cookie });
-	if (projects.ok) {
-		for (const p of (await projects.json()) as Studio[]) projectInfo[p.id] = { health: p.health, turn: p.turn };
-	}
-
-	return { schedule, projectInfo, view, zoom, from, list, listFrom: weekStart(from) };
+	return { board, view, zoom, from, list, listFrom: weekStart(from) };
 };

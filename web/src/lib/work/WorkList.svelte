@@ -92,10 +92,19 @@
 	<p class="muted small">Dates are IST.</p>
 </div>
 
-{#if total === 0 && !hideFinished}
-	<p class="empty" data-testid="my-work-empty">Nothing assigned to you right now.</p>
-{:else if total === 0}
-	<p class="empty" data-testid="my-work-empty">Nothing left to do: finished work is hidden.</p>
+{#if total === 0}
+	<div class="empty">
+		{#if hideFinished}
+			<p class="empty-title" data-testid="my-work-empty">Nothing left to do: finished work is hidden.</p>
+			<p class="muted">Untick "Hide finished" to see what you completed.</p>
+		{:else}
+			<p class="empty-title" data-testid="my-work-empty">Nothing assigned to you right now.</p>
+			<p class="muted">
+				When a lead gives you a milestone or a task, it shows up here with its dates and how many working days are left.
+				This page refreshes when you come back to it.
+			</p>
+		{/if}
+	</div>
 {/if}
 {#if view.truncated}
 	<p class="muted" role="status">Showing the first 500 items. Finish some to see the rest.</p>
@@ -146,7 +155,21 @@
 		margin: 0;
 	}
 	.empty {
-		padding: var(--space-4) 0;
+		margin-top: var(--space-4);
+		padding: var(--space-5) var(--space-4);
+		border: 1px dashed var(--border);
+		border-radius: var(--radius-input);
+		text-align: center;
+	}
+	.empty p {
+		margin: 0 auto;
+		max-width: 36rem;
+	}
+	.empty-title {
+		font-size: 1.1rem;
+		font-weight: 600;
+		color: var(--text-strong);
+		margin-bottom: var(--space-2) !important;
 	}
 	.group {
 		margin-top: var(--space-4);
@@ -170,5 +193,7 @@
 		padding: 0;
 		display: grid;
 		gap: var(--space-2);
+		/* Wide screens: cards up to 40rem, two across when they fit, so the page is not a thin strip. */
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 40rem));
 	}
 </style>
