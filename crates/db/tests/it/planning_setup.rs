@@ -334,9 +334,9 @@ async fn note_clears_with_empty_body_and_caps_at_200_chars(pool: PgPool) {
     .unwrap();
     let later = t0() + chrono::Duration::hours(1);
     let (first, cleared) = with_user(&w.db.app, w.lead, async |c| {
-        db::notes::post(c, pid, "Render queue is busy", w.lead, t0()).await?;
+        db::notes::post(c, pid, "Render queue is busy", w.lead, t0(), false).await?;
         let first = db::notes::current(c, pid).await?;
-        db::notes::post(c, pid, "", w.lead, later).await?;
+        db::notes::post(c, pid, "", w.lead, later, false).await?;
         let cleared = db::notes::current(c, pid).await?;
         Ok::<_, sqlx::Error>((first, cleared))
     })
@@ -346,7 +346,7 @@ async fn note_clears_with_empty_body_and_caps_at_200_chars(pool: PgPool) {
     assert_eq!(cleared, None);
     let too_long = "x".repeat(201);
     let err = with_user(&w.db.app, w.lead, async |c| {
-        db::notes::post(c, pid, &too_long, w.lead, later).await
+        db::notes::post(c, pid, &too_long, w.lead, later, false).await
     })
     .await
     .unwrap_err();

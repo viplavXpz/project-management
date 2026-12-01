@@ -7,6 +7,7 @@ mod client_aware_rls;
 mod client_decisions_schema;
 mod client_progress;
 mod comments;
+mod contact;
 mod deliveries;
 mod finals_withdraw;
 mod gate3;

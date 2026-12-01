@@ -92,6 +92,17 @@ pub struct ClientProgress {
     /// The progress line (D16, S4): every milestone the client sees in plan order, internal ones
     /// included, with the first one not done marked `current`.
     pub steps: Vec<ProgressStep>,
+    /// The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<ContactItem>,
+}
+
+/// What a client may see of the project's contact.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContactItem {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// Where an item leads (D5): the plan and date changes on the project page, a review on its
@@ -183,13 +194,14 @@ async fn progress(
     }
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
-    let (facts, milestones) = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (facts, milestones, contact) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
         let Some(facts) = db::client_progress::needs_facts(c, project).await? else {
             return Ok::<_, sqlx::Error>(None);
         };
         let milestones = db::milestones::list_client(c, project).await?;
-        Ok(Some((facts, milestones)))
+        let contact = db::contact::for_client(c, project).await?;
+        Ok(Some((facts, milestones, contact)))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -202,6 +214,10 @@ async fn progress(
             .map(|n| need_item(n, preview))
             .collect(),
         steps: progress_steps(milestones.iter().map(|m| (m.name.as_str(), m.status))),
+        contact: contact.map(|c| ContactItem {
+            name: c.name,
+            email: c.email,
+        }),
     }))
 }
 
@@ -209,6 +225,6 @@ async fn progress(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(progress),
-    components(schemas(ClientProgress, NeedItem, NeedKind, ProgressStep))
+    components(schemas(ClientProgress, NeedItem, NeedKind, ProgressStep, ContactItem))
 )]
 pub struct Doc;
