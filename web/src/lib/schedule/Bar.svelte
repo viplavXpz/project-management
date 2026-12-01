@@ -23,7 +23,8 @@
 		onpress,
 		drag = null,
 		saving = false,
-		dy = 0
+		dy = 0,
+		labelMax
 	}: {
 		bar: BarModel;
 		left: number;
@@ -41,6 +42,8 @@
 		drag?: { mode: string; start: string; end: string } | null;
 		saving?: boolean;
 		dy?: number;
+		/** The width of the bar still in view when it starts left of the view: the name is cut to it. */
+		labelMax?: number;
 	} = $props();
 
 	const EDGE = 8;
@@ -57,6 +60,8 @@
 	const text = $derived(
 		width >= 90 ? `${bar.projectCode} · ${bar.name}` : width >= 34 ? bar.projectCode : ''
 	);
+	// A bar too narrow to carry its name says it in a tooltip (the year zoom).
+	const tip = $derived(width < 90 && bar.kind !== 'band' ? bar.label : undefined);
 </script>
 
 <button
@@ -75,6 +80,7 @@
 	data-id={bar.id}
 	tabindex={focusable ? 0 : -1}
 	aria-label={bar.label}
+	title={tip}
 	style="left:{left}px;width:{width}px;top:{top}px;--bar-bg:{colour.bg};{dy ? `transform:translateY(${dy}px);` : ''}"
 	onpointerdown={press}
 	onclick={(e) => onopen(bar, e.currentTarget)}
@@ -87,7 +93,7 @@
 		aria-hidden="true"
 		style="left:{left}px;width:{width}px;top:{top}px;--bar-text:{colour.text};{dy ? `transform:translateY(${dy}px);` : ''}"
 	>
-		{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag">⧗</span>{/if}{text}
+		<span class="inner" style:max-width={labelMax !== undefined ? `${labelMax}px` : undefined} style:display={labelMax !== undefined && labelMax < 28 ? 'none' : undefined}>{#if saving}<span class="tag">Saving…</span>{/if}{#if bar.done}<span class="tag">Done</span>{/if}{#if bar.pendingChange}<span class="tag">⧗</span>{/if}{text}</span>
 	</span>
 {/if}
 
@@ -153,16 +159,27 @@
 	.text {
 		position: absolute;
 		height: 24px;
-		padding: 0 6px;
 		color: var(--bar-text);
 		font-size: 0.78rem;
 		font-weight: 600;
 		line-height: 24px;
-		overflow: hidden;
+		/* `clip`, not `hidden`: a scroll container would stop the label sticking to the timeline. */
+		overflow: clip;
 		white-space: nowrap;
-		text-overflow: ellipsis;
 		pointer-events: none;
 		z-index: 1;
+	}
+	/* A bar that starts left of the view keeps its name in view, just right of the name column. */
+	.inner {
+		position: sticky;
+		left: calc(var(--name-w, 0px) + 6px);
+		display: block;
+		box-sizing: border-box;
+		max-width: calc(100% - 6px);
+		padding: 0 6px 0 0;
+		margin-left: 6px;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.text.done {
 		color: var(--text);

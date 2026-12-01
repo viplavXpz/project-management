@@ -1,11 +1,12 @@
 <script lang="ts">
 	/**
 	 * The timeline's sticky day header (D9, D12): only the days in view are drawn. Month names
-	 * label the top line; the day numbers and weekday initials show when there is room. Holidays
+	 * label the top line (one cell per month, the name cut to fit); the day numbers and weekday initials show when there is room. Holidays
 	 * carry their name in a tooltip (and, as text, in the legend and the list view).
 	 */
 	import Tooltip from '$lib/ui/Tooltip.svelte';
-	import { dayFromNumber, formatDay, isWorking, monthLabel, shortWeekday } from './dates';
+	import { dayFromNumber, formatDay, isWorking, shortWeekday } from './dates';
+	import { monthSegments } from './header';
 
 	let {
 		canvasStartN,
@@ -33,7 +34,6 @@
 		day: string;
 		working: boolean;
 		holiday?: string;
-		monthStart: boolean;
 		weekStart: boolean;
 	}
 	const cells = $derived.by(() => {
@@ -45,22 +45,21 @@
 				day,
 				working: isWorking(day, weekdays, holidays.has(day) ? [day] : []),
 				holiday: holidays.get(day),
-				monthStart: day.endsWith('-01') || i === first,
 				weekStart: shortWeekday(day) === 'Mon'
 			});
 		}
 		return out;
 	});
+	// One segment per month, each as wide as its own days, so names never overprint.
+	const months = $derived(monthSegments(canvasStartN, first, last, dayWidth));
 	const showNumbers = $derived(dayWidth >= 20);
 	const showWeekday = $derived(dayWidth >= 32);
 	const showWeeks = $derived(dayWidth >= 8 && dayWidth < 20);
 </script>
 
 <div class="labels" aria-hidden="true">
-	{#each cells as c (c.i)}
-		{#if c.monthStart}
-			<span class="month" style="left:{nameWidth + c.i * dayWidth}px">{monthLabel(c.day)}</span>
-		{/if}
+	{#each months as m (m.index)}
+		<span class="month" style="left:{nameWidth + m.index * dayWidth}px;width:{m.days * dayWidth}px">{m.text}</span>
 	{/each}
 </div>
 <div class="days">
@@ -106,7 +105,10 @@
 	.month {
 		position: absolute;
 		top: 2px;
+		box-sizing: border-box;
+		height: 20px;
 		padding-left: 4px;
+		overflow: hidden;
 		font-size: 0.78rem;
 		font-weight: 600;
 		color: var(--text-strong);

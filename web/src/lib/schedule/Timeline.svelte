@@ -86,8 +86,29 @@
 	let focusRow = $state<number | null>(null);
 	let focusKey = $state<string | null>(null);
 
+	// The first paint of the rows is split in two tasks: the first rows at once, the rest on the
+	// next turn (a big window's whole viewport of bars in one task was over 200 ms).
+	const FIRST_ROWS = 7;
+	let rowCap = $state(FIRST_ROWS);
+	$effect(() => {
+		if (vw === 0 || rowCap === Infinity) return;
+		const t = setTimeout(() => (rowCap = Infinity), 0);
+		return () => clearTimeout(t);
+	});
+
 	const rendered = $derived.by(() => {
 		if (vw === 0 && typeof window !== 'undefined') return [] as number[];
+		return capRows(wanted(), rowCap, focusRow);
+	});
+
+	function capRows(idx: number[], cap: number, keep: number | null): number[] {
+		if (idx.length <= cap) return idx;
+		const out = idx.slice(0, cap);
+		if (keep != null && idx.includes(keep) && !out.includes(keep)) out.push(keep);
+		return out;
+	}
+
+	function wanted(): number[] {
 		const viewport = Math.max(0, (vh || 600) - HEADER_H);
 		for (const overscan of [6, 2, 0]) {
 			const idx = visibleRows(offsets, scrollTop, viewport, overscan, focusRow);
@@ -96,7 +117,7 @@
 			if (count <= MAX_DOM_BARS || overscan === 0) return idx;
 		}
 		return [] as number[];
-	});
+	}
 
 	// With nothing focused yet, Tab enters at the first bar in view.
 	const entry = $derived.by(() => {
@@ -273,9 +294,10 @@
 	{onscroll}
 	data-timeline
 	data-zoom={zoom}
+	style="--name-w:{NAME_W}px;--header-h:{HEADER_H}px"
 >
 	<div class="canvas" style="width:{totalW}px;height:{HEADER_H + totalH}px">
-		<div class="header" style="width:{totalW}px;height:{HEADER_H}px">
+		<div class="header" data-timeline-header style="width:{totalW}px;height:{HEADER_H}px">
 			<div class="corner" style="width:{NAME_W}px">
 				<span class="muted">Dates are IST</span>
 			</div>
@@ -314,6 +336,7 @@
 					{canvasStartN}
 					{fromN}
 					{toN}
+					viewLeftN={canvasStartN + days.first}
 					dayWidth={dw}
 					nameWidth={NAME_W}
 					focusKey={entry?.row === i ? entry.key : null}
@@ -410,10 +433,15 @@
 		pointer-events: none;
 	}
 	.today-label {
+		/* Beside the line, on one line, just under the sticky header. */
 		position: sticky;
-		top: 0;
-		display: inline-block;
+		top: var(--header-h);
+		display: block;
+		width: max-content;
+		margin-left: 2px;
 		padding: 0 4px;
+		white-space: nowrap;
+		border-radius: 0 3px 3px 0;
 		background: var(--accent);
 		color: var(--on-accent);
 		font-size: 0.68rem;

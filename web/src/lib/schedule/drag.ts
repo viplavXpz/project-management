@@ -20,7 +20,32 @@ import type { ViewMode } from './types';
 export const DRAG_THRESHOLD = 4;
 
 export type GrabMode = 'shift' | 'start' | 'end';
-export type Target = { kind: 'row'; id: string } | { kind: 'tray' } | null;
+/**
+ * What is under the pointer: a row, the tray, or `outside` (the header band, the name column,
+ * the space below the rows, off the page): dropping there cancels.
+ */
+export type Target = { kind: 'row'; id: string } | { kind: 'tray' } | { kind: 'outside' } | null;
+
+/** The part of an element `targetFromElements` needs (so it is tested without a browser). */
+interface Hit {
+	closest?: (selector: string) => { dataset?: DOMStringMap | Record<string, string> } | null;
+}
+
+/**
+ * The target for the elements under a point, top first (`document.elementsFromPoint`). The bar
+ * being dragged is looked through. The first thing that is not it decides: the sticky header band
+ * and a row's name column are `outside` even though a row lies under or around them.
+ */
+export function targetFromElements(els: readonly Hit[]): Target {
+	for (const el of els) {
+		if (el.closest?.('[data-dragging]')) continue;
+		if (el.closest?.('[data-timeline-header]') || el.closest?.('[data-row-head]')) return { kind: 'outside' };
+		const row = el.closest?.('[data-row-id]');
+		if (row?.dataset?.rowId) return { kind: 'row', id: row.dataset.rowId };
+		if (el.closest?.('[data-tray-drop]')) return { kind: 'tray' };
+	}
+	return { kind: 'outside' };
+}
 
 export type DragState =
 	| { phase: 'idle' }
@@ -135,6 +160,8 @@ export interface BarFacts {
 	/** Whole-milestone assignees, or the task's one assignee. */
 	people: string[];
 	kind: 'milestone' | 'task' | 'band';
+	/** Whether it may go to someone else; left out, it may. */
+	canAssign?: boolean;
 }
 
 export interface ChangeParts {
@@ -149,14 +176,16 @@ export function personOf(rowId: string | null): string | null {
 
 /**
  * What a finished drag asks for, or `null` when it asks for nothing (not dropped, back where it
- * started, a row change by project, a tray dropped on the tray).
+ * started, a row change by project, a tray dropped on the tray, a drop outside the grid).
  */
 export function changeFromDrop(state: DragState, bar: BarFacts, view: ViewMode): ChangeParts | null {
 	if (state.phase !== 'dropped') return null;
+	// Let go outside the grid (header band, name column, below the rows): nothing is written.
+	if (state.target?.kind === 'outside') return null;
 	const out: ChangeParts = {};
 	const dates = draggedDates(state.mode, state.start, state.end, state.deltaDays);
 	if (dates.start !== state.start || dates.end !== state.end) out.dates = dates;
-	if (view === 'person' && state.target) {
+	if (view === 'person' && bar.canAssign !== false && state.target) {
 		const here = personOf(state.origin);
 		// A milestone with several assignees: the one whose row it was dragged from.
 		const from = here ?? bar.people[0] ?? null;

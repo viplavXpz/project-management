@@ -28,6 +28,7 @@ import {
 	type CrossingChoice
 } from './change';
 import { askedSentence, recordedSentence } from './crossing';
+import { savedSentence, staysUntilDismissed } from './toasts';
 import type { ChangeParts } from './drag';
 
 export interface Pending {
@@ -72,7 +73,7 @@ export class ChangeFlow {
 		crossing?: CrossingChoice
 	): Promise<Answer | null> {
 		const was = this.pending?.crossing;
-		const got: { answer: Answer | null } = { answer: null };
+		const got: { answer: Answer | null; shifted: number } = { answer: null, shifted: 0 };
 		this.saving = bar.key;
 		this.error = null;
 		this.pending = null;
@@ -84,6 +85,10 @@ export class ChangeFlow {
 					buildBody(bar, parts, accept, crossing)
 				);
 				got.answer = await interpret(res.clone());
+				if (res.ok) {
+					// `shifted_tasks`: the tasks that moved with a milestone (the toast says how many).
+					got.shifted = ((await res.clone().json().catch(() => ({}))) as { shifted_tasks?: number }).shifted_tasks ?? 0;
+				}
 				return res;
 			},
 			{ invalidate: false }
@@ -101,10 +106,11 @@ export class ChangeFlow {
 		switch (a.kind) {
 			case 'applied': {
 				this.#host.refresh();
-				const said = a.requested && was ? askedSentence(was) : a.recorded && was ? recordedSentence(was) : 'Saved';
+				const said = a.requested && was ? askedSentence(was) : a.recorded && was ? recordedSentence(was) : savedSentence(bar.name, got.shifted);
 				toast(said);
 				const texts = warningSentences(a.warnings, this.#host.names(), this.#host.itemNames(), this.#host.free);
-				for (const t of texts) toast(t, 'error', 8000);
+				// A warning is not a failure: the change is saved. Ones that name people wait to be dismissed.
+				texts.forEach((t, i) => toast(t, 'warning', a.warnings[i] && staysUntilDismissed(a.warnings[i]) ? 0 : 8000));
 				for (const r of a.released) toast(`${r.name ?? 'Someone'} has no work left on this project and no longer has access to it.`, 'ok', 8000);
 				this.announcement = [said.endsWith('.') ? said : `${said}.`, ...texts].join(' ');
 				break;

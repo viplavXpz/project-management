@@ -1,4 +1,4 @@
-import { error, redirect } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { errorText } from '$lib/admin/errors';
 import type { components } from '$lib/api/schema';
@@ -9,6 +9,10 @@ import { MAX_WINDOW_DAYS, wantedWindow } from '$lib/schedule/virtual';
 import type { PageServerLoad } from './$types';
 
 type Studio = components['schemas']['ProjectSummaryStudio'];
+
+type Board =
+	| { ok: true; schedule: ScheduleView; projectInfo: Record<string, ProjectInfo>; from?: string }
+	| { ok: false; message: string; signIn?: string };
 
 /** The timeline width the first window is fetched for (the browser refetches as it scrolls). */
 const ASSUMED_WIDTH_PX = 1000;
@@ -49,29 +53,44 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const asked = q.get('from') ?? '';
 	const given =
 		/^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(dayNumber(asked)) && asked >= '2000-01-01' && asked <= '2100-12-31';
-	let from = given ? asked : weekStart(istToday());
+	const from = given ? asked : weekStart(istToday());
 
-	const fetchWindow = async (start: string): Promise<ScheduleView> => {
+	const fetchWindow = (start: string) => {
 		const { first, last } = firstWindow(start, zoom);
-		const res = await api(fetch, `/api/schedule?from=${dayFromNumber(first)}&to=${dayFromNumber(last)}`, { cookie });
-		if (res.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`);
-		if (res.status === 404) error(404, 'Not found');
-		if (!res.ok) error(res.status === 422 ? 422 : 500, await errorText(res));
-		return (await res.json()) as ScheduleView;
+		return api(fetch, `/api/schedule?from=${dayFromNumber(first)}&to=${dayFromNumber(last)}`, { cookie });
 	};
-	let schedule = await fetchWindow(from);
-	// The default first day follows the API's today, not this server's clock.
-	if (!given && weekStart(schedule.today) !== from) {
-		from = weekStart(schedule.today);
-		schedule = await fetchWindow(from);
-	}
 
-	// Health and whose turn (D11) come from the projects list, joined here.
-	const projectInfo: Record<string, ProjectInfo> = {};
-	const projects = await api(fetch, '/api/projects', { cookie });
-	if (projects.ok) {
-		for (const p of (await projects.json()) as Studio[]) projectInfo[p.id] = { health: p.health, turn: p.turn };
-	}
+	// The window and the projects' health are fetched together and streamed: the page's frame is
+	// sent at once (first paint) and the window, which is large, follows it. The permission was
+	// checked above, so a failure here is shown in the page, not as an error page.
+	const board = Promise.all([fetchWindow(from), api(fetch, '/api/projects', { cookie })]).then(
+		async ([first, projects]): Promise<Board> => {
+			let res = first;
+			if (res.status === 401) {
+				return {
+					ok: false,
+					message: 'Your session has ended.',
+					signIn: `/sign-in?return_to=${encodeURIComponent(url.pathname + url.search)}`
+				};
+			}
+			if (!res.ok) return { ok: false, message: await errorText(res) };
+			let schedule = (await res.json()) as ScheduleView;
+			// The default first day follows the API's today, not this server's clock (gate C-8).
+			let corrected: string | undefined;
+			if (!given && weekStart(schedule.today) !== from) {
+				corrected = weekStart(schedule.today);
+				res = await fetchWindow(corrected);
+				if (!res.ok) return { ok: false, message: await errorText(res) };
+				schedule = (await res.json()) as ScheduleView;
+			}
+			// Health and whose turn (D11) come from the projects list, joined here.
+			const projectInfo: Record<string, ProjectInfo> = {};
+			if (projects.ok) {
+				for (const p of (await projects.json()) as Studio[]) projectInfo[p.id] = { health: p.health, turn: p.turn };
+			}
+			return { ok: true, schedule, projectInfo, from: corrected };
+		}
+	).catch((): Board => ({ ok: false, message: 'Could not load the schedule. Reload the page to try again.' }));
 
-	return { schedule, projectInfo, view, zoom, from, list, listFrom: weekStart(from) };
+	return { board, view, zoom, from, list, listFrom: weekStart(from) };
 };

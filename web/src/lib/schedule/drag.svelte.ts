@@ -11,6 +11,7 @@ import type { BarModel } from './layout';
 import {
 	changeFromDrop,
 	reduce,
+	targetFromElements,
 	type ChangeParts,
 	type DragState,
 	type GrabMode,
@@ -27,17 +28,9 @@ export interface DragHost {
 	onchange: (bar: BarModel, parts: ChangeParts) => Promise<void>;
 }
 
-/** The row, or the tray, under a point (not counting the bar being dragged). */
+/** The row, the tray, or `outside`, under a point (not counting the bar being dragged). */
 export function targetAt(x: number, y: number): Target {
-	for (const el of document.elementsFromPoint(x, y)) {
-		// The bar being dragged follows the pointer and sits on top: look through it, or the row it
-		// started in would always win.
-		if ((el as HTMLElement).closest?.('[data-dragging]')) continue;
-		const row = (el as HTMLElement).closest?.('[data-row-id]') as HTMLElement | null;
-		if (row?.dataset.rowId) return { kind: 'row', id: row.dataset.rowId };
-		if ((el as HTMLElement).closest?.('[data-tray-drop]')) return { kind: 'tray' };
-	}
-	return null;
+	return targetFromElements(document.elementsFromPoint(x, y));
 }
 
 /** Whether the pointer is a fine one (a mouse): touch devices change dates in the dialog. */
@@ -105,8 +98,7 @@ export class DragController {
 		const bar = this.bar;
 		if (!bar) return;
 		const scrolled = (this.#host.scroller()?.scrollLeft ?? 0) - this.#scroll0;
-		const target =
-			bar.canAssign && this.#host.view() === 'person' ? targetAt(this.#x, this.#y) : null;
+		const target = targetAt(this.#x, this.#y);
 		this.state = reduce(this.state, {
 			type: 'move',
 			x: this.#x + scrolled,

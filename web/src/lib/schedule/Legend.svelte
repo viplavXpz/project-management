@@ -13,6 +13,7 @@
 	<span><span aria-hidden="true">⧗</span> Change waiting for the client</span>
 	<span><span class="swatch off" aria-hidden="true"></span> Non-working day</span>
 	<span class="muted">Dates are IST.</span>
+	<span class="hint muted">Use arrow keys to move between bars; Enter to change.</span>
 	{#if holidays.length}
 		<span class="holidays">
 			Holidays: {#each holidays as h, i (h.date)}{i ? ', ' : ''}{formatDay(h.date)} {h.name}{/each}

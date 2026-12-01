@@ -25,7 +25,7 @@
 
 <style>
 	.page {
-		max-width: 40rem;
+		max-width: 64rem;
 	}
 	h1 {
 		margin-top: 0;
