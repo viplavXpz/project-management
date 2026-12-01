@@ -1,0 +1,85 @@
+name: ghcr-cleanup
+# Plan 8 fix round (P-5): keeps the container registry inside the GitHub plan's package storage.
+# For each image xperienz-{api,web,worker,render,postgres} it keeps the newest KEEP versions that
+# carry a tag (each published commit is one version tagged :<sha>) plus the version tagged :main,
+# and deletes the older tagged versions. Untagged versions (the per-platform manifest and the
+# build attestation that belong to a tagged image) are deleted only when they are more than an
+# hour older than the oldest version kept, so a kept image never loses a part.
+#
+# A release that is still running on the server is unaffected (its images are on the server);
+# rolling back to a deleted tag needs `release.sh <tag> --build`. Keep KEEP above the number of
+# releases you might roll back across.
+#
+# Runs weekly; run it by hand with dry_run=true first (prints what it would delete). The
+# GITHUB_TOKEN can delete only if each package grants this repository the Admin role
+# (package settings > Manage Actions access): an owner task, docs/operations/launch-checklist.md.
+# No third-party action: the GitHub CLI preinstalled on the runner calls the REST API.
+on:
+  schedule:
+    - cron: "0 22 * * 0" # Sunday 22:00 UTC (Monday 03:30 IST)
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: "Tagged versions to keep per image (besides :main)"
+        default: "15"
+        required: true
+      dry_run:
+        description: "Only print what would be deleted"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ghcr-cleanup
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  prune:
+    if: ${{ vars.REGISTRY != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      KEEP: ${{ inputs.keep || '15' }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+    steps:
+      - name: Prune old image versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$KEEP" =~ ^[0-9]+$ ]] || ((KEEP < 3)); then echo "keep must be a number >= 3" >&2; exit 1; fi
+          if [[ "$(gh api "users/$OWNER" --jq .type)" == "Organization" ]]; then
+            base="orgs/$OWNER/packages/container"
+          else
+            base="users/$OWNER/packages/container"
+          fi
+          for pkg in xperienz-api xperienz-web xperienz-worker xperienz-render xperienz-postgres; do
+            if ! gh api --paginate "$base/$pkg/versions?per_page=100" --jq '.[]' >versions.jsonl 2>/dev/null; then
+              echo "$pkg: not found or not readable (skipped)"
+              continue
+            fi
+            # Ids to delete: tagged versions beyond the newest $KEEP (never :main), then untagged
+            # versions created more than an hour before the oldest kept version.
+            jq -rs --argjson keep "$KEEP" '
+              (map(select((.metadata.container.tags | length) > 0)) | sort_by(.created_at) | reverse) as $tagged
+              | ($tagged[:$keep] + map(select(.metadata.container.tags | index("main")))) as $kept
+              | ($kept | map(.created_at | fromdateiso8601) | min) as $oldest
+              | ($tagged[$keep:] | map(select((.metadata.container.tags | index("main")) | not)))
+                + map(select((.metadata.container.tags | length) == 0
+                             and $oldest != null
+                             and (.created_at | fromdateiso8601) < ($oldest - 3600)))
+              | .[] | "\(.id) \(.metadata.container.tags | join(",") | if . == "" then "(untagged)" else . end)"
+            ' versions.jsonl >delete.txt
+            echo "$pkg: $(wc -l <versions.jsonl) versions, $(wc -l <delete.txt) to delete"
+            while read -r id tags; do
+              if [[ "$DRY_RUN" == "true" ]]; then
+                echo "  would delete $id $tags"
+              else
+                gh api -X DELETE "$base/$pkg/versions/$id" >/dev/null && echo "  deleted $id $tags"
+              fi
+            done <delete.txt
+          done

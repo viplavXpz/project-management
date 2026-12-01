@@ -231,7 +231,8 @@ export async function errorText(
 		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 	try {
 		const body = await res.json();
-		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;
+		const code = rateLimitKey(body);
+		return overrides[code] ?? overrides[body?.error] ?? MESSAGES[code] ?? MESSAGES[body?.error] ?? FALLBACK;
 	} catch {
 		return FALLBACK;
 	}
@@ -414,4 +415,63 @@ Object.assign(MESSAGES, {
 	no_phone: 'WhatsApp needs a phone number on your account. Ask the studio to add yours.',
 	invalid_time_zone: 'That time zone is not one we know. Choose one from the list.',
 	too_many_tests: 'You have sent three test messages in the last hour. Try again a little later.'
+});
+// Plan 8: personal data and project media
+Object.assign(MESSAGES, {
+	cannot_erase_self: "You can't erase your own data. Ask another Admin.",
+	confirm_mismatch: "That doesn't match. Type it exactly as shown.",
+	not_on_their_projects: 'Only notes on their own projects can be removed with their data.',
+	already_erased: "This person's data has already been erased.",
+	invalid_reason: 'Say why, in up to 300 characters.',
+	reason_has_personal_data: "Leave their name and contact details out of the reason: it is kept after they're erased.",
+	person_erased: "This person's data was erased, so they can't be reactivated. Invite them again if they come back.",
+	project_not_archived: 'Archive the project first. Media can only be deleted from archived projects.',
+	nothing_to_restore: 'There is no deleted media to restore.',
+	too_late_to_restore:
+		'Too late to restore here: the files are already being removed from storage. For 30 more days they can still be recovered from the storage safety copy (see docs/operations/personal-data.md).',
+	// H3: decision-history export
+	history_too_large:
+		'This project has more than 5,000 history entries, too many for one export. Ask an Admin to export it from the database.',
+	unsupported_format: 'Choose CSV or PDF.',
+	// H2: the audit viewer
+	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
+	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
+});
+/** Too many wrong sign-in codes from this browser (gate P-2, P-6): for how long, and the three
+ *  ways out (an Admin's "Clear sign-in lock" is the third). */
+export const TOO_MANY_CODES_TEXT =
+	'Too many wrong codes from this browser, so sign-in here is paused for the next day. Try again tomorrow, sign in with your other email or WhatsApp number, or ask the studio to clear it.';
+/** The record limit (gate P-6); screens add the link to the correction document (P-1). */
+export const RECORD_LIMIT_TEXT =
+	"You've recorded 30 client decisions in the last hour, the most allowed. Spread a catch-up over a few hours.";
+// Plan 8 H6: security hardening (`bad_characters` is Plan 4's sentence, shared)
+Object.assign(MESSAGES, {
+	too_many_attempts: TOO_MANY_CODES_TEXT,
+	cross_site: 'This request came from another site and was blocked. Reload the page and try again.'
+});
+// Plan 8 H4: which limit answered `429 rate_limited` (the body's `limit`), each with its own words.
+Object.assign(MESSAGES, {
+	rate_limited_record: RECORD_LIMIT_TEXT,
+	rate_limited_schedule: "You're changing the schedule very quickly. Wait a second and try again.",
+	rate_limited_export:
+		"You've exported 20 decision histories in the last hour. Wait a little and try again.",
+	rate_limited_privacy:
+		"You've made 10 personal-data exports or erasures in the last hour. Wait a little and try again."
+});
+
+/** `rate_limited_{limit}` for a 429 that says which limit refused it; otherwise the code itself. */
+export function rateLimitKey(body: unknown): string {
+	const b = (body ?? {}) as { error?: unknown; limit?: unknown };
+	const error = typeof b.error === 'string' ? b.error : '';
+	if (error === 'rate_limited' && typeof b.limit === 'string' && /^[a-z]+$/.test(b.limit)) {
+		return `rate_limited_${b.limit}`;
+	}
+	return error;
+}
+// Plan 6: client home and progress
+Object.assign(MESSAGES, {
+	contact_not_eligible: 'That person cannot be the client contact. Choose a studio lead who can post notes.',
+	note_sending_off: 'Sending notes to the client is not switched on yet.',
+	nothing_to_send: 'Write a note first: an empty note cannot be sent.',
+	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.'
 });

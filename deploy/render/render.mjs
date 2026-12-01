@@ -8,7 +8,17 @@
 //                 look?: {mode,lighting,exposure}, pin?: {number?,mesh_path,local_point,target}}
 //     -> the image bytes (200), or {"error": code} (400 bad request, 422 the model would not load,
 //        503 busy, 504 too slow).
+//   POST /pdf {html_path}   (Plan 8 H3, D6: a decision-history export)
+//     -> the PDF bytes (200, A4, "Page n of m" in the footer), or {"error": code} (400 bad
+//        request, 422 the page would not print, 503 busy, 504 too slow).
 //   GET /healthz -> 200 once the browser is up.
+//
+// `/pdf` follows the same rules as `/render`: the same token, `html_path` an absolute path of a
+// regular `.html` file under the render scratch (no `..`, no links out of it), the internal page
+// server, one job at a time and the 60 s limit. The document is the API's own self-contained
+// HTML, but it carries client- and studio-written text, so it is opened with JavaScript OFF and
+// every request other than the document itself is aborted (no images, fonts, styles or frames
+// from anywhere; file:// is never opened directly).
 //
 // Safety (Plan 4 gate S-1): the service has no published ports and sits alone with
 // worker-general on an `internal: true` network (no route to the internet, no Postgres, no
@@ -88,6 +98,9 @@ const PAGE = `<!doctype html>
 
 /** GLBs a request has registered, by one-time token. */
 const registered = new Map();
+/** Export documents a /pdf request has registered, by one-time token (Plan 8 H3). */
+const documents = new Map();
+const MAX_HTML_BYTES = 32 * 1024 * 1024;
 
 function sendJson(res, status, body) {
   const text = JSON.stringify(body);
@@ -118,6 +131,18 @@ const pageServer = createServer(async (req, res) => {
       const size = (await stat(path)).size;
       res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': size });
       return void createReadStream(path).pipe(res);
+    }
+    // Plan 8 H3: an export document, by one-time token.
+    const doc = /^\/doc\/([0-9a-f-]{36})$/.exec(url.pathname);
+    if (doc && documents.has(doc[1])) {
+      const html = await readFile(documents.get(doc[1]));
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': html.length,
+        // Belt and braces next to JavaScript off and the request interception.
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+      });
+      return void res.end(html);
     }
     res.writeHead(404).end();
   } catch {
@@ -195,6 +220,65 @@ async function validate(body) {
   return { real, format };
 }
 
+/** Plan 8 H3: `{html_path}` of a /pdf request, under the same path rules as a GLB. */
+async function validatePdf(body) {
+  const bad = (code) => Object.assign(new Error(code), { status: 400, code });
+  if (typeof body?.html_path !== 'string' || body.html_path.includes('\0')) throw bad('bad_html_path');
+  const wanted = resolve(body.html_path);
+  if (wanted !== body.html_path || !wanted.startsWith(SCRATCH_ROOT + sep) || !wanted.endsWith('.html')) {
+    throw bad('bad_html_path');
+  }
+  let real;
+  try {
+    real = await realpath(wanted);
+  } catch {
+    throw bad('html_missing');
+  }
+  if (!real.startsWith((await realpath(SCRATCH_ROOT)) + sep)) throw bad('bad_html_path');
+  const info = await stat(real);
+  if (!info.isFile() || info.size === 0 || info.size > MAX_HTML_BYTES) throw bad('bad_html_path');
+  const extra = Object.keys(body).filter((k) => k !== 'html_path');
+  if (extra.length) throw bad('bad_request');
+  return real;
+}
+
+// --- one PDF (Plan 8 H3) -----------------------------------------------------------------------
+async function printPdf(real) {
+  const token = randomUUID();
+  documents.set(token, real);
+  const docUrl = `${PAGE_ORIGIN}/doc/${token}`;
+  const b = await getBrowser();
+  const page = await b.newPage();
+  try {
+    // The document is data: no script runs, and nothing but the document itself is fetched.
+    await page.setJavaScriptEnabled(false);
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.url() === docUrl) r.continue();
+      else r.abort();
+    });
+    const res = await page.goto(docUrl, { waitUntil: 'load' });
+    if (!res || !res.ok()) {
+      throw Object.assign(new Error('document not served'), { status: 422, code: 'not_printed' });
+    }
+    return await page.pdf({
+      format: 'A4',
+      landscape: true,
+      printBackground: true,
+      preferCSSPageSize: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate:
+        '<div style="width:100%;font-size:8px;text-align:center;color:#444;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+      margin: { top: '14mm', bottom: '16mm', left: '10mm', right: '10mm' },
+      timeout: REQUEST_LIMIT_MS,
+    });
+  } finally {
+    documents.delete(token);
+    await page.close().catch(() => {});
+  }
+}
+
 // --- one render ------------------------------------------------------------------------------
 async function render(body, real, format) {
   const token = randomUUID();
@@ -250,7 +334,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200).end('ok');
       return;
     }
-    if (req.method !== 'POST' || req.url !== '/render') return void res.writeHead(404).end();
+    if (req.method !== 'POST' || (req.url !== '/render' && req.url !== '/pdf')) return void res.writeHead(404).end();
     if (!authorised(req)) return sendJson(res, 401, { error: 'unauthorised' });
     const chunks = [];
     let size = 0;
@@ -264,6 +348,15 @@ const server = createServer(async (req, res) => {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
       return sendJson(res, 400, { error: 'bad_json' });
+    }
+    if (req.url === '/pdf') {
+      const html = await validatePdf(body);
+      const pdf = await Promise.race([
+        enqueue(() => printPdf(html)),
+        new Promise((_, no) => setTimeout(() => no(Object.assign(new Error('slow'), { status: 504, code: 'timeout' })), REQUEST_LIMIT_MS)),
+      ]);
+      res.writeHead(200, { 'content-type': 'application/pdf', 'content-length': pdf.length });
+      return void res.end(pdf);
     }
     const { real, format } = await validate(body);
     const image = await Promise.race([

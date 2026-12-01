@@ -4,10 +4,15 @@
 mod access_lifecycle;
 mod admin_jobs;
 mod admin_notify;
+mod audit;
 mod bootstrap;
 mod briefs;
+mod client_home;
+mod client_progress;
+mod client_standing;
 mod comments;
 mod common;
+mod contact_note;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]
 mod decisions_fixture;
@@ -53,3 +58,11 @@ mod schedule_read;
 mod uploads;
 mod versions;
 mod withdraw;
+// Plan 8:
+mod auth_hygiene;
+mod exports;
+mod logs;
+mod media_delete;
+mod privacy;
+mod record_limit;
+mod security;

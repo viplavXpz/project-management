@@ -7,15 +7,15 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::ids::{MilestoneId, OnBehalfId, ProjectId, VersionId};
+use domain::ids::{MilestoneId, ProjectId, VersionId};
 use domain::planning::{ClientReview, MilestoneKind, WorkStatus, today_ist};
 use domain::principal::Side;
-use domain::review::{FinalReview, ReleaseFacts, ReviewState, review_state};
-use sqlx::PgConnection;
+use domain::review::{FinalReview, ReleaseFacts, ReviewFacts, ReviewState, review_state};
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::on_behalf::{self, OnBehalfRow};
-use crate::review_core::{current_review_version, is_complete, review_facts};
+use crate::review_core::is_complete;
 
 /// The review of one client-facing milestone (a review milestone, or the Delivery milestone,
 /// whose review is the final review when it has one, D23).
@@ -33,6 +33,8 @@ pub struct MilestoneReview {
     pub state: ReviewState,
     /// The IST day the current version was first shared ("With client since").
     pub with_client_since: Option<NaiveDate>,
+    /// The instant behind `with_client_since` (Plan 6 C-1: was a reopen after it?).
+    pub opened_at: Option<DateTime<Utc>>,
     pub feedback_due_on: Option<NaiveDate>,
     pub items_total: u32,
     pub items_approved: u32,
@@ -58,16 +60,6 @@ pub struct MilestoneReview {
     pub reopened: bool,
 }
 
-type MilestoneRaw = (
-    Uuid,
-    String,
-    String,
-    String,
-    i32,
-    Option<DateTime<Utc>>,
-    Option<String>,
-);
-
 fn count(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -79,33 +71,81 @@ pub async fn for_project(
     project: ProjectId,
     side: Side,
 ) -> Result<Vec<MilestoneReview>, sqlx::Error> {
-    let rows: Vec<MilestoneRaw> = sqlx::query_as(
-        "select id, name, kind, status, position, review_reopened_at, review_reopen_reason \
-         from app.milestones where project_id = $1 and kind in ('review', 'delivery') \
-         order by position, id",
+    Ok(for_projects(conn, &[project], side)
+        .await?
+        .remove(&project.as_uuid())
+        .unwrap_or_default())
+}
+
+/// [`for_project`] for several projects at once, with a fixed number of statements (the milestones
+/// with their current version and its counts in one, the completing approvals and their
+/// on-behalf records in two more). The rules live here once: `for_project` is this with one id.
+/// Projects the caller cannot see are absent from the map.
+pub async fn for_projects(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+    side: Side,
+) -> Result<HashMap<Uuid, Vec<MilestoneReview>>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows = sqlx::query(
+        "select m.project_id, m.id, m.name, m.kind, m.status, m.position, \
+                m.review_reopened_at, m.review_reopen_reason, p.archived_at is not null as archived, \
+                v.id as version_id, v.client_number, coalesce(v.review_opened_at, v.shared_at) as opened, \
+                v.feedback_due_on, \
+                (select count(*) from app.version_items where version_id = v.id) as items_total, \
+                (select count(*) from app.version_items vi where vi.version_id = v.id \
+                   and exists (select 1 from app.approvals a where a.milestone_id = m.id \
+                               and a.slot_id = vi.slot_id and a.file_id = vi.file_id)) as items_approved, \
+                (select count(*) from app.comments where addressed_in_version_id = v.id \
+                   and side = 'client') as addressed_total, \
+                (select count(*) from app.comments where addressed_in_version_id = v.id \
+                   and side = 'client' and status in ('verified', 'reopened')) as addressed_checked, \
+                (select count(*) from app.comments where version_id = v.id \
+                   and side = 'client' and status = 'pending' and deleted_at is null) as drafts, \
+                (select max(number) from app.rounds where version_id = v.id) as last_round, \
+                (select count(*) from app.rounds r where r.version_id = v.id \
+                   and (not (m.kind = 'review' and m.status <> 'done' and m.review_reopened_at is not null) \
+                        or r.sent_at > m.review_reopened_at)) as sends, \
+                exists (select 1 from app.approval_requests q join app.rounds r on r.id = q.round_id \
+                        where r.version_id = v.id and q.status = 'pending') as extra_pending \
+         from app.milestones m \
+         join app.projects p on p.id = m.project_id \
+         left join lateral ( \
+             select id, client_number, review_opened_at, shared_at, feedback_due_on \
+             from app.versions where milestone_id = m.id and kind = 'review' \
+               and visibility = 'shared' and deleted_at is null \
+             order by client_number desc limit 1) v on true \
+         where m.project_id = any($1) and m.kind in ('review', 'delivery') \
+         order by m.project_id, m.position, m.id",
     )
-    .bind(project.as_uuid())
+    .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (id, name, kind, status, position, reopened_at, reopen_reason) in rows {
+
+    let mut out: HashMap<Uuid, Vec<MilestoneReview>> = HashMap::new();
+    let mut approved_versions: Vec<Uuid> = Vec::new();
+    for row in &rows {
+        let kind: String = row.try_get("kind")?;
+        let status: String = row.try_get("status")?;
         let (Some(kind), Some(status)) = (MilestoneKind::parse(&kind), WorkStatus::parse(&status))
         else {
             continue;
         };
-        let milestone = MilestoneId(id);
+        let reopened_at: Option<DateTime<Utc>> = row.try_get("review_reopened_at")?;
+        let reopen_reason: Option<String> = row.try_get("review_reopen_reason")?;
         let reopened =
             kind == MilestoneKind::Review && status != WorkStatus::Done && reopened_at.is_some();
         let mut r = MilestoneReview {
-            milestone_id: milestone,
-            milestone_name: name,
+            milestone_id: MilestoneId(row.try_get("id")?),
+            milestone_name: row.try_get("name")?,
             milestone_kind: kind,
             milestone_status: status,
-            position,
+            position: row.try_get("position")?,
             current_version: None,
             client_number: None,
             state: ReviewState::NotShared,
             with_client_since: None,
+            opened_at: None,
             feedback_due_on: None,
             items_total: 0,
             items_approved: 0,
@@ -127,81 +167,74 @@ pub async fn for_project(
             },
             reopened,
         };
-        let Some(current) = current_review_version(conn, milestone).await? else {
-            out.push(r);
-            continue;
-        };
-        r.current_version = Some(current);
-        if let Some(facts) = review_facts(conn, current).await? {
-            r.state = review_state(&facts);
+        if let Some(version) = row.try_get::<Option<Uuid>, _>("version_id")? {
+            r.current_version = Some(VersionId(version));
+            let total: i64 = row.try_get("items_total")?;
+            let approved: i64 = row.try_get("items_approved")?;
+            let sends: i64 = row.try_get("sends")?;
+            // Complete: every item has an approved pair and the review was not reopened since
+            // (`review_core::is_complete`); an empty version is never complete.
+            let complete = total > 0 && approved == total && !reopened;
+            r.state = review_state(&ReviewFacts {
+                version_shared: true,
+                is_current: true,
+                complete,
+                sends_on_version: u32::try_from(sends).unwrap_or(u32::MAX),
+                extra_pending: row.try_get("extra_pending")?,
+                archived: row.try_get("archived")?,
+            });
+            r.client_number = row.try_get("client_number")?;
+            r.opened_at = row.try_get::<Option<DateTime<Utc>>, _>("opened")?;
+            r.with_client_since = r.opened_at.map(today_ist);
+            r.feedback_due_on = row.try_get("feedback_due_on")?;
+            r.items_total = count(total);
+            r.items_approved = count(approved);
+            r.addressed_total = count(row.try_get("addressed_total")?);
+            r.addressed_checked = count(row.try_get("addressed_checked")?);
+            r.drafts = if side == Side::Client {
+                count(row.try_get("drafts")?)
+            } else {
+                0
+            };
+            r.last_round = row.try_get("last_round")?;
+            if r.state == ReviewState::Approved {
+                approved_versions.push(version);
+            }
         }
-        let (client_number, opened, due): (Option<i32>, Option<DateTime<Utc>>, Option<NaiveDate>) =
-            sqlx::query_as(
-                "select client_number, coalesce(review_opened_at, shared_at), feedback_due_on \
-                 from app.versions where id = $1",
-            )
-            .bind(current.as_uuid())
-            .fetch_one(&mut *conn)
-            .await?;
-        r.client_number = client_number;
-        r.with_client_since = opened.map(today_ist);
-        r.feedback_due_on = due;
-        let (total, approved, addressed, checked, drafts, last_round): (
-            i64,
-            i64,
-            i64,
-            i64,
-            i64,
-            Option<i32>,
-        ) = sqlx::query_as(
-            "select (select count(*) from app.version_items where version_id = $1), \
-                    (select count(*) from app.version_items vi where vi.version_id = $1 \
-                       and exists (select 1 from app.approvals a where a.milestone_id = $2 \
-                                   and a.slot_id = vi.slot_id and a.file_id = vi.file_id)), \
-                    (select count(*) from app.comments where addressed_in_version_id = $1 \
-                       and side = 'client'), \
-                    (select count(*) from app.comments where addressed_in_version_id = $1 \
-                       and side = 'client' and status in ('verified', 'reopened')), \
-                    (select count(*) from app.comments where version_id = $1 \
-                       and side = 'client' and status = 'pending' and deleted_at is null), \
-                    (select max(number) from app.rounds where version_id = $1)",
+        let project: Uuid = row.try_get("project_id")?;
+        out.entry(project).or_default().push(r);
+    }
+
+    if !approved_versions.is_empty() {
+        // The approval that completed each: the latest of the version's items.
+        let last: Vec<(Uuid, DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
+            "select distinct on (vi.version_id) vi.version_id, a.approved_at, a.on_behalf_id \
+             from app.approvals a \
+             join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
+             join app.versions v on v.id = vi.version_id and v.milestone_id = a.milestone_id \
+             where vi.version_id = any($1) \
+             order by vi.version_id, a.approved_at desc, a.id desc",
         )
-        .bind(current.as_uuid())
-        .bind(milestone.as_uuid())
-        .fetch_one(&mut *conn)
+        .bind(&approved_versions)
+        .fetch_all(&mut *conn)
         .await?;
-        r.items_total = count(total);
-        r.items_approved = count(approved);
-        r.addressed_total = count(addressed);
-        r.addressed_checked = count(checked);
-        r.drafts = if side == Side::Client {
-            count(drafts)
-        } else {
-            0
-        };
-        r.last_round = last_round;
-        if r.state == ReviewState::Approved {
-            // The approval that completed it: the latest of the version's items.
-            let last: Option<(DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
-                "select a.approved_at, a.on_behalf_id from app.approvals a \
-                 join app.version_items vi on vi.slot_id = a.slot_id and vi.file_id = a.file_id \
-                 where vi.version_id = $1 and a.milestone_id = $2 \
-                 order by a.approved_at desc, a.id desc limit 1",
-            )
-            .bind(current.as_uuid())
-            .bind(milestone.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-            if let Some((at, record)) = last {
-                let record = match record {
-                    Some(id) => on_behalf::get(conn, OnBehalfId(id)).await?,
-                    None => None,
-                };
-                r.approved_on = Some(record.as_ref().map_or(today_ist(at), |o| o.agreed_on));
+        let record_ids: Vec<Uuid> = last.iter().filter_map(|(_, _, r)| *r).collect();
+        let records = on_behalf::get_many(conn, &record_ids).await?;
+        let last: HashMap<Uuid, (DateTime<Utc>, Option<Uuid>)> =
+            last.into_iter().map(|(v, at, r)| (v, (at, r))).collect();
+        for r in out.values_mut().flatten() {
+            let Some(version) = r
+                .current_version
+                .filter(|_| r.state == ReviewState::Approved)
+            else {
+                continue;
+            };
+            if let Some((at, record)) = last.get(&version.as_uuid()) {
+                let record = record.and_then(|id| records.get(&id).cloned());
+                r.approved_on = Some(record.as_ref().map_or(today_ist(*at), |o| o.agreed_on));
                 r.approved_on_behalf = record;
             }
         }
-        out.push(r);
     }
     Ok(out)
 }

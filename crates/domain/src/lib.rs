@@ -2,15 +2,19 @@ pub mod approval;
 pub mod can;
 pub mod capability;
 pub mod clock;
+// Plan 8: H3 decision-history export wording.
+pub mod history_text;
 pub mod identifier;
 pub mod ids;
 pub mod media;
 pub mod my_work;
 // Plan 7
 pub mod notify;
+pub mod needs_you;
 pub mod on_behalf;
 pub mod planning;
 pub mod principal;
+pub mod progress;
 pub mod review;
 pub mod schedule;
 pub mod text;

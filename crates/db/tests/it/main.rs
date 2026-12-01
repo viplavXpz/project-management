@@ -2,10 +2,13 @@
 //! would be linked on its own, and linking dominates the build time.
 
 mod assignments;
+mod audit_read;
 mod auth_data;
 mod client_aware_rls;
 mod client_decisions_schema;
+mod client_progress;
 mod comments;
+mod contact;
 mod deliveries;
 mod finals_withdraw;
 mod gate3;
@@ -36,3 +39,12 @@ mod worker_side;
 // Plan 7
 mod live_events;
 mod notify_schema;
+// Plan 8:
+mod auth_hygiene;
+mod exports;
+mod media_delete;
+mod privacy;
+// Plan 8 H8:
+mod backup_runs;
+mod record_limit;
+mod security_checklist;

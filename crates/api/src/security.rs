@@ -1,0 +1,282 @@
+//! Request-level hardening (Plan 8 H6).
+//!
+//! - [`layer`] (outermost, inside the request log):
+//!   - **cross-site guard:** a state-changing request (any method but GET, HEAD and OPTIONS)
+//!     under `/api/` is refused with `403 {"error":"cross_site"}` when the browser says it came
+//!     from another site: a `Sec-Fetch-Site` other than `same-origin` or `none`, or, without
+//!     that header, an `Origin` other than `APP_ORIGIN` (`Origin: null` included). This covers
+//!     the body-less POSTs (preview start and exit, resend, sign-out) that a JSON content type
+//!     cannot protect. A request with neither header is not from a browser (the web server's own
+//!     server-side calls, scripts) and cannot carry a victim's cookies, so it passes.
+//!     `/api/test/*` (debug builds only) is exempt.
+//!   - **exports by GET** (gate S-5): the CSV history export and the personal-data export are
+//!     GETs that write the audit log (and spend an allowance), so they are refused the same way
+//!     when `Sec-Fetch-Site` is `cross-site` or `same-site` ([`is_writing_get`]). A link or
+//!     image on another site cannot start one with the victim's cookies.
+//!   - **no-store:** every `/api/` response without a `Cache-Control` gets `no-store`, so no
+//!     browser or proxy keeps personal data.
+//! - [`json_strings`] (inside the request timeout): a JSON request body with a NUL or another
+//!   C0 control character (other than tab, line feed and carriage return) in any string or key
+//!   is refused with `422 {"error":"bad_characters"}` before any handler runs. Postgres cannot
+//!   store NUL in text, which used to surface as a `500`. The same answer, for every method,
+//!   when the percent-decoded path or query holds any C0 control character (gate S-6): no
+//!   path or filter value needs one.
+
+use axum::{
+    Json,
+    body::{Body, to_bytes},
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+
+use crate::AppState;
+
+/// The largest JSON body read by [`json_strings`]; the same as axum's default `Json` limit, so
+/// no route sees a different ceiling.
+pub const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+fn is_safe_method(m: &Method) -> bool {
+    m == Method::GET || m == Method::HEAD || m == Method::OPTIONS
+}
+
+fn exempt(path: &str) -> bool {
+    path.starts_with("/api/test/") || path == "/api/auth/google/callback"
+}
+
+/// A GET that writes (an audit entry, an allowance): the CSV history export and the
+/// personal-data export (gate S-5).
+pub fn is_writing_get(method: &Method, path: &str) -> bool {
+    method == Method::GET
+        && ((path.starts_with("/api/projects/") && path.ends_with("/history/export.csv"))
+            || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export")))
+}
+
+/// Whether `Sec-Fetch-Site` says another site (or a sibling subdomain) started the request.
+fn fetched_from_another_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .map(|v| {
+            matches!(
+                v.to_str().map(str::trim),
+                Ok("cross-site" | "same-site") | Err(_)
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// Whether the percent-decoded `text` (a path or a query) holds a C0 control character.
+pub fn decodes_to_control(text: &str) -> bool {
+    let b = text.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut i = 0;
+    while i < b.len() {
+        let byte = if b[i] == b'%' && i + 2 < b.len() {
+            match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    i += 2;
+                    (h * 16 + l) as u8
+                }
+                _ => b[i],
+            }
+        } else {
+            b[i]
+        };
+        if byte < 0x20 {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn same_origin(origin: &str, app_origin: &str) -> bool {
+    origin
+        .trim()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(app_origin.trim().trim_end_matches('/'))
+}
+
+/// Whether the browser's own headers say this request came from another site.
+pub fn is_cross_site(headers: &HeaderMap, app_origin: &str) -> bool {
+    let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap_or("\u{0}"));
+    match header("sec-fetch-site") {
+        Some(site) => !matches!(site.trim(), "same-origin" | "none"),
+        None => match header(header::ORIGIN.as_str()) {
+            Some(origin) => !same_origin(origin, app_origin),
+            None => false,
+        },
+    }
+}
+
+fn refuse(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({ "error": code }))).into_response()
+}
+
+/// The cross-site guard and the `no-store` default. See the module documentation.
+pub async fn layer(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    if api
+        && !is_safe_method(req.method())
+        && !exempt(req.uri().path())
+        && is_cross_site(req.headers(), &state.config.app_origin)
+    {
+        return with_no_store(refuse(StatusCode::FORBIDDEN, "cross_site"));
+    }
+    if is_writing_get(req.method(), req.uri().path()) && fetched_from_another_site(req.headers()) {
+        return with_no_store(refuse(StatusCode::FORBIDDEN, "cross_site"));
+    }
+    let res = next.run(req).await;
+    if api { with_no_store(res) } else { res }
+}
+
+fn with_no_store(mut res: Response) -> Response {
+    if !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    res
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .map(|m| {
+            let m = m.trim().to_ascii_lowercase();
+            m == "application/json" || (m.starts_with("application/") && m.ends_with("+json"))
+        })
+        .unwrap_or(false)
+}
+
+/// A character Postgres text or the app should never receive: NUL and the other C0 controls,
+/// except tab, line feed and carriage return.
+pub fn is_bad_char(c: char) -> bool {
+    c < '\u{20}' && !matches!(c, '\t' | '\n' | '\r')
+}
+
+/// Whether any string or object key in `v` holds a [`is_bad_char`] character.
+pub fn has_bad_strings(v: &Value) -> bool {
+    match v {
+        Value::String(s) => s.chars().any(is_bad_char),
+        Value::Array(items) => items.iter().any(has_bad_strings),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| k.chars().any(is_bad_char) || has_bad_strings(v)),
+        _ => false,
+    }
+}
+
+/// Refuse JSON bodies with control characters in any string. See the module documentation.
+pub async fn json_strings(req: Request, next: Next) -> Response {
+    if decodes_to_control(req.uri().path()) || req.uri().query().is_some_and(decodes_to_control) {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_characters");
+    }
+    if is_safe_method(req.method()) || !is_json(req.headers()) {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let Ok(bytes) = to_bytes(body, JSON_BODY_LIMIT).await else {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
+    };
+    // Malformed JSON is the handler's to answer (`400`), as before.
+    if let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+        && has_bad_strings(&value)
+    {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_characters");
+    }
+    next.run(Request::from_parts(parts, Body::from(bytes)))
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    const APP: &str = "https://portal.example.com";
+
+    #[test]
+    fn fetch_metadata_decides_first() {
+        assert!(!is_cross_site(
+            &headers(&[("sec-fetch-site", "same-origin")]),
+            APP
+        ));
+        assert!(!is_cross_site(&headers(&[("sec-fetch-site", "none")]), APP));
+        for site in ["same-site", "cross-site", "bogus"] {
+            let mut h = headers(&[("origin", "https://portal.example.com")]);
+            h.insert("sec-fetch-site", HeaderValue::from_str(site).unwrap());
+            assert!(is_cross_site(&h, APP), "{site}");
+        }
+    }
+
+    #[test]
+    fn origin_decides_without_fetch_metadata() {
+        assert!(!is_cross_site(
+            &headers(&[("origin", "https://Portal.example.com/")]),
+            APP
+        ));
+        assert!(is_cross_site(
+            &headers(&[("origin", "https://evil.example")]),
+            APP
+        ));
+        assert!(is_cross_site(&headers(&[("origin", "null")]), APP));
+        assert!(!is_cross_site(&HeaderMap::new(), APP));
+    }
+
+    #[test]
+    fn decoded_controls_in_path_or_query() {
+        for bad in ["/a%00b", "x=%1b", "%0A", "%09", "a%1F", "%00"] {
+            assert!(decodes_to_control(bad), "{bad}");
+        }
+        for ok in [
+            "/api/me",
+            "x=a%20b%2Fc",
+            "%",
+            "%2",
+            "%zz",
+            "100%",
+            "%7F",
+            "a+b",
+        ] {
+            assert!(!decodes_to_control(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn writing_gets() {
+        assert!(is_writing_get(
+            &Method::GET,
+            "/api/projects/x/history/export.csv"
+        ));
+        assert!(is_writing_get(
+            &Method::GET,
+            "/api/admin/people/x/data-export"
+        ));
+        assert!(!is_writing_get(&Method::GET, "/api/projects/x/history"));
+        assert!(!is_writing_get(
+            &Method::HEAD,
+            "/api/admin/people/x/data-export"
+        ));
+    }
+
+    #[test]
+    fn control_characters_anywhere() {
+        assert!(has_bad_strings(&json!({"a": "x\u{0}y"})));
+        assert!(has_bad_strings(&json!({"a": ["ok", {"b": "\u{1b}"}]})));
+        assert!(has_bad_strings(&json!({"k\u{0}": 1})));
+        assert!(!has_bad_strings(
+            &json!({"a": "line\nnext\ttab\r\n", "n": 1, "z": null})
+        ));
+    }
+}

@@ -69,7 +69,7 @@ async function fillAndRecord(page: Page, how: string, note: string, confirmLabel
 	await expect(dialog).toBeHidden();
 }
 
-test('lead_records_confirmation_on_a_project_without_client_login', async ({ page }) => {
+test('lead_records_confirmation_on_a_project_without_client_login @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
@@ -149,7 +149,7 @@ test('record_with_changed_plan_shows_the_reload_sentence', async ({ page, contex
 	await expect(dialog).toContainText('22 Mar 2030');
 });
 
-test('lead_records_approval_of_a_pending_request', async ({ page }) => {
+test('lead_records_approval_of_a_pending_request @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'request_pending');
 	await open(page);
@@ -204,7 +204,7 @@ test('lead_records_an_agreed_change_in_one_step', async ({ page }) => {
 	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Agreed date')).toHaveValue('2030-03-17');
 });
 
-test('artist_sees_no_record_buttons', async ({ page }) => {
+test('artist_sees_no_record_buttons @ci', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	// A draft plan: nothing to record for an artist.
 	await open(page);

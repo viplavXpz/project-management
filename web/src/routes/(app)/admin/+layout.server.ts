@@ -15,6 +15,7 @@ export const load: LayoutServerLoad = async ({ parent }) => {
 		canManageClients: access.clients,
 		canManageCalendar: access.calendar,
 		canManageJobs: access.jobs,
-		canSeeNotifications: access.notifications
+		canSeeNotifications: access.notifications,
+		canViewAudit: access.audit
 	};
 };

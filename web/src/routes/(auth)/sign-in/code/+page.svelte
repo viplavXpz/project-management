@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { TOO_MANY_CODES_TEXT } from '$lib/admin/errors';
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
-	import { safeReturnTo } from '$lib/auth/return-to';
+	import { safeReturnTo, withFragment } from '$lib/auth/return-to';
 
 	const RESEND_AFTER_SECONDS = 30;
 
@@ -17,7 +18,9 @@
 	let ready = $state(false);
 	let input: HTMLInputElement | undefined = $state();
 
-	const returnTo = $derived(safeReturnTo(page.url.searchParams.get('return_to')));
+	// A fragment on this address (a reload, a link) is kept too.
+	let hash = $state('');
+	const returnTo = $derived(withFragment(safeReturnTo(page.url.searchParams.get('return_to')), hash));
 
 	/** Where the code went (from the sign-in page, kept in this tab only). */
 	let sentTo = $state('');
@@ -27,6 +30,7 @@
 	}
 
 	onMount(() => {
+		hash = location.hash;
 		ready = true;
 		input?.focus();
 		try {
@@ -54,7 +58,11 @@
 				await invalidateAll();
 				return;
 			}
-			message = "That code didn't work. Check it and try again, or ask for a new one.";
+			const error = res.status === 422 ? (await res.json().catch(() => null))?.error : null;
+			message =
+				error === 'too_many_attempts'
+					? TOO_MANY_CODES_TEXT
+					: "That code didn't work. Check it and try again, or ask for a new one.";
 			code = '';
 			input?.focus();
 		} catch {

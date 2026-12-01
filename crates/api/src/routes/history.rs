@@ -395,7 +395,7 @@ fn client_name(row: &HistoryRow) -> String {
         .to_string()
 }
 
-fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiError> {
+pub(crate) fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiError> {
     let facts = facts_of(&row)?;
     let by = match row.actor_side {
         Side::Client => HistoryActorClient::Client {

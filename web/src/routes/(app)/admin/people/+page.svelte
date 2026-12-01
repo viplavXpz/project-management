@@ -8,6 +8,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
+	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data'; // Plan 8
 
 	type User = components['schemas']['AdminUserView'];
 	type Role = components['schemas']['RoleView'];
@@ -47,6 +48,7 @@
 	const roleOptions = (u: User) => data.roles.filter((r) => r.id === u.role_id || within(r.id));
 
 	function status(u: User): string {
+		if (isErased(u)) return 'Data erased';
 		if (u.status === 'invited' && !u.pending_invitation_id) return 'Invitation cancelled';
 		if (u.status === 'active' && u.access_ended) return 'Access ended';
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
@@ -90,6 +92,19 @@
 		});
 		if (ok)
 			await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`, { confirmed: true });
+	}
+
+	/** Gate P-2: forget the wrong sign-in codes on their email and phone (audited). */
+	async function clearLock(u: User) {
+		if (mutator.busy) return;
+		await run(
+			() => api(fetch, clearLockHref(u.id), { method: 'POST' }),
+			'',
+			{
+				done: (d) => lockClearedText(u.display_name, (d as { cleared?: number } | null)?.cleared ?? 0),
+				invalidate: false
+			}
+		);
 	}
 
 	async function previewAs(u: User) {
@@ -305,7 +320,7 @@
 						{/if}
 						{#if u.status === 'active'}
 							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
-						{:else if u.status === 'deactivated'}
+						{:else if u.status === 'deactivated' && !isErased(u)}
 							<button
 								type="button"
 								class="btn secondary slim"
@@ -315,6 +330,18 @@
 								>Reactivate</button
 							>
 						{/if}
+						{#if !isErased(u) && u.status !== 'deactivated'}
+							<button
+								type="button"
+								class="btn secondary slim"
+								aria-disabled={waiting}
+								aria-label="Clear sign-in lock for {u.display_name}"
+								data-testid="clear-sign-in-lock"
+								onclick={() => clearLock(u)}>Clear sign-in lock</button
+							>
+						{/if}
+						<!-- Plan 8: a person's data (export and erasure) -->
+						<a class="btn secondary slim" href="/admin/people/{u.id}/data" aria-label="Personal data of {u.display_name}">Personal data</a>
 						{/if}
 					</td>
 				</tr>

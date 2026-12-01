@@ -43,7 +43,7 @@ async function apiCall(page: Page, method: 'post' | 'put' | 'patch', path: strin
 	return res;
 }
 
-test('lead creates a project from a template', async ({ page }) => {
+test('lead creates a project from a template @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/');
 	await page.getByRole('link', { name: 'New project' }).click();
@@ -139,7 +139,7 @@ async function sendPlan(page: Page) {
 	await expect(dialog).toBeHidden();
 }
 
-test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
+test('lead builds a plan, assigns an artist and sends it @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
@@ -175,7 +175,7 @@ test('lead builds a plan, assigns an artist and sends it', async ({ page }) => {
 	await expect(page.getByTestId('plan-status')).toContainText('waiting for the client');
 });
 
-test('an agreed date is locked after the client confirms', async ({ page, playwright }) => {
+test('an agreed date is locked after the client confirms @ci', async ({ page, playwright }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await sendPlan(page);
@@ -310,7 +310,7 @@ test.describe('on a 375px phone', () => {
 		// A binding decision asks once more.
 		await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click();
 		await expect(action).toContainText('Nothing is waiting for you');
-		await expect(page.getByRole('region', { name: 'Progress' })).toContainText('Agreed');
+		await expect(page.getByRole('region', { name: 'Where things stand' })).toContainText('Agreed');
 	});
 });
 
@@ -349,13 +349,13 @@ test('a client declines a date change and the old date stands', async ({ page, p
 	await action.getByRole('button', { name: 'Decline' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Decline' }).click();
 	await expect(action).toContainText('Nothing is waiting for you');
-	const progress = page.getByRole('region', { name: 'Progress' });
+	const progress = page.getByRole('region', { name: 'Where things stand' });
 	await expect(progress).toContainText('Thu, 14 Mar 2030');
 	// Decisions are in the client's History (Plan 3B): the 'Date changes' list is gone.
 	await expect(page.getByRole('region', { name: 'History' })).toContainText('New date for Layout review declined: 14 Mar 2030 → 18 Mar 2030 · by Riya');
 });
 
-test('a client never sees artist names, tasks or the dates of internal work', async ({ page, playwright }) => {
+test('a client never sees artist names, tasks or the dates of internal work @ci', async ({ page, playwright }) => {
 	const lead = await leadSession(playwright);
 	const list = await (await lead.get(`/api/projects/${seed.project_visible}/milestones`)).json();
 	const review = list.find((m: { name: string }) => m.name === 'Layout review');
@@ -375,10 +375,10 @@ test('a client never sees artist names, tasks or the dates of internal work', as
 	await expect(body).not.toContainText('Arjun');
 	await expect(body).not.toContainText('Blocking pass');
 	// The internal milestone shows by name and status only: no date next to it.
-	await expect(page.getByRole('region', { name: 'Progress' }).getByRole('listitem').filter({ hasText: 'Modelling' })).not.toContainText('2030');
+	await expect(page.getByRole('region', { name: 'Where things stand' }).getByRole('listitem').filter({ hasText: 'Modelling' })).not.toContainText('2030');
 });
 
-test('a client cannot open the admin screens', async ({ page }) => {
+test('a client cannot open the admin screens @ci', async ({ page }) => {
 	await signInAs(page, seed.client_email);
 	for (const url of ['/admin/calendar', '/admin/clients']) {
 		await page.goto(url);

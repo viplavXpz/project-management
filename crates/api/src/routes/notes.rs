@@ -1,7 +1,12 @@
 //! The one-line studio note on a project (`studio_note.post`).
 //!
-//! - `PUT /api/projects/{id}/note {body}`: `204`. An empty body clears the note; more than 200
+//! - `PUT /api/projects/{id}/note {body, send_to_client?}`: `204`. An empty body clears the note; more than 200
 //!   characters is `422 invalid_note`. Both audiences read it with the project.
+//! - `send_to_client: true` records the intent to tell the client (Plan 7 sends it) and is refused
+//!   with `422 note_sending_off` (`CLIENT_NOTIFICATIONS` is off), `nothing_to_send` (empty body) or
+//!   `no_client_login` (no active client member). The intent is the note row and the audit entry
+//!   `studio_note.posted {cleared, send_to_client, note_id}`, written in one transaction. The note
+//!   text is never in the audit row.
 
 use axum::{
     Json, Router,
@@ -32,6 +37,9 @@ const NOTE_MAX_CHARS: usize = 200;
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct NoteBody {
     pub body: String,
+    /// "Also send to the client". Absent means false.
+    #[serde(default)]
+    pub send_to_client: bool,
 }
 
 #[utoipa::path(
@@ -56,12 +64,22 @@ async fn replace(
     if crate::scope::has_control(text) || text.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
+    let send = body.send_to_client;
+    if send && !state.config.client_notifications {
+        return Err(ApiError::Unprocessable("note_sending_off"));
+    }
+    if send && text.is_empty() {
+        return Err(ApiError::Unprocessable("nothing_to_send"));
+    }
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         if db::projects::get_studio(c, project).await?.is_none() {
             return Err(ApiError::NotFound);
         }
-        db::notes::post(c, project, text, p.user_id, now).await?;
+        if send && db::contact::client_logins(c, project).await? == 0 {
+            return Err(ApiError::Unprocessable("no_client_login"));
+        }
+        let note_id = db::notes::post(c, project, text, p.user_id, now, send).await?;
         record(
             c,
             AuditEntry {
@@ -70,7 +88,7 @@ async fn replace(
                 action: "studio_note.posted",
                 target_type: "project",
                 target_id: Some(project.as_uuid()),
-                data: json!({ "cleared": text.is_empty() }),
+                data: json!({ "cleared": text.is_empty(), "send_to_client": send, "note_id": note_id }),
                 at: now,
             },
         )

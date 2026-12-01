@@ -145,56 +145,89 @@ pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Vec<MilestoneClientRow>, sqlx::Error> {
+    Ok(list_client_many(conn, &[project])
+        .await?
+        .remove(&project.as_uuid())
+        .unwrap_or_default())
+}
+
+/// [`list_client`] for several projects: the same rules, the live read in one statement. A
+/// project whose plan is being changed after it was sent (Draft, with a snapshot) is read from
+/// its snapshot, one project at a time (`from_snapshot`); the other projects cost nothing extra.
+pub async fn list_client_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<std::collections::HashMap<Uuid, Vec<MilestoneClientRow>>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let mut out: std::collections::HashMap<Uuid, Vec<MilestoneClientRow>> =
+        std::collections::HashMap::new();
     // While a plan that was sent before is being changed (Draft), the client keeps seeing the
     // plan they were last sent: renames, removals and new milestones stay hidden until the next
     // send (review P-14). Work statuses and agreed dates are live: they are facts, not drafts.
-    let plan: Option<String> =
-        sqlx::query_scalar("select plan_status from app.projects where id = $1")
-            .bind(project.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await?;
-    if plan.as_deref() == Some("draft")
-        && let Some((sent, sent_at)) = crate::plans::last_sent(conn, project).await?
-    {
-        return from_snapshot(conn, project, sent, sent_at).await;
+    let drafts_sent: Vec<Uuid> = sqlx::query_scalar(
+        "select p.id from app.projects p where p.id = any($1) and p.plan_status = 'draft'            and exists (select 1 from app.plan_snapshots s where s.project_id = p.id)",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for id in &drafts_sent {
+        if let Some((sent, sent_at)) = crate::plans::last_sent(conn, ProjectId(*id)).await? {
+            out.insert(
+                *id,
+                from_snapshot(conn, ProjectId(*id), sent, sent_at).await?,
+            );
+        }
     }
-    let rows: Vec<ClientRaw> =
-        sqlx::query_as(
-            // A plan that was never sent is the studio's private draft: the client sees no
-            // milestones at all. Once it has been sent, names and statuses show; dates show
-            // for client-facing milestones only when agreed or when the plan is not a draft.
-            "select m.id, m.position, m.name, m.kind, m.status, \
-                    case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft') \
-                         then m.planned_start end, \
-                    case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft') \
-                         then coalesce(m.agreed_date, m.planned_end) end, \
-                    (m.kind <> 'internal' and m.agreed_date is not null) \
-             from app.milestones m join app.projects p on p.id = m.project_id \
-             where m.project_id = $1 \
-               and (p.plan_status <> 'draft' \
-                    or exists (select 1 from app.plan_snapshots s where s.project_id = p.id)) \
-             order by m.position",
-        )
-        .bind(project.as_uuid())
-        .fetch_all(conn)
-        .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(
-            |(id, position, name, kind, status, planned_start, due_date, agreed)| {
-                Some(MilestoneClientRow {
-                    id: MilestoneId(id),
-                    position,
-                    name,
-                    kind: MilestoneKind::parse(&kind)?,
-                    status: WorkStatus::parse(&status)?,
-                    planned_start,
-                    due_date,
-                    agreed,
-                })
-            },
-        )
-        .collect())
+    let live: Vec<Uuid> = ids
+        .iter()
+        .copied()
+        .filter(|id| !out.contains_key(id))
+        .collect();
+    let rows: Vec<(Uuid, ClientRaw)> = sqlx::query(
+        // A plan that was never sent is the studio's private draft: the client sees no
+        // milestones at all. Once it has been sent, names and statuses show; dates show
+        // for client-facing milestones only when agreed or when the plan is not a draft.
+        "select m.project_id, m.id, m.position, m.name, m.kind, m.status,                 case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft')                      then m.planned_start end,                 case when m.kind <> 'internal' and (m.agreed_date is not null or p.plan_status <> 'draft')                      then coalesce(m.agreed_date, m.planned_end) end,                 (m.kind <> 'internal' and m.agreed_date is not null)          from app.milestones m join app.projects p on p.id = m.project_id          where m.project_id = any($1)            and (p.plan_status <> 'draft'                 or exists (select 1 from app.plan_snapshots s where s.project_id = p.id))          order by m.project_id, m.position",
+    )
+    .bind(&live)
+    .try_map(|row: sqlx::postgres::PgRow| {
+        use sqlx::Row;
+        Ok((
+            row.try_get::<Uuid, _>(0)?,
+            (
+                row.try_get(1)?,
+                row.try_get(2)?,
+                row.try_get(3)?,
+                row.try_get(4)?,
+                row.try_get(5)?,
+                row.try_get(6)?,
+                row.try_get(7)?,
+                row.try_get(8)?,
+            ),
+        ))
+    })
+    .fetch_all(&mut *conn)
+    .await?;
+    for id in live {
+        out.entry(id).or_default();
+    }
+    for (project, (id, position, name, kind, status, planned_start, due_date, agreed)) in rows {
+        let (Some(kind), Some(status)) = (MilestoneKind::parse(&kind), WorkStatus::parse(&status))
+        else {
+            continue;
+        };
+        out.entry(project).or_default().push(MilestoneClientRow {
+            id: MilestoneId(id),
+            position,
+            name,
+            kind,
+            status,
+            planned_start,
+            due_date,
+            agreed,
+        });
+    }
+    Ok(out)
 }
 
 /// The client's view of a plan being changed: the snapshot they were last sent, with live

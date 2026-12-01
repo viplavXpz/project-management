@@ -706,6 +706,21 @@ pub async fn ever_confirmed(
     .await
 }
 
+/// [`ever_confirmed`] for several projects in one statement: the ids where it is true.
+pub async fn ever_confirmed_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        "select p.id from app.projects p where p.id = any($1)            and (p.plan_status = 'confirmed'                 or exists (select 1 from app.plan_snapshots s                            where s.project_id = p.id and s.confirmed_at is not null))",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// [`last_sent_content`] and when it was sent.
 pub async fn last_sent(
     conn: &mut PgConnection,
@@ -780,30 +795,40 @@ pub async fn current_for_client(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<ClientSnapshotRow>, sqlx::Error> {
-    let row = sqlx::query(
-        "select s.version, s.status, s.content, s.sent_at, s.confirmed_at, \
-                r.via, r.agreed_on, r.note \
-         from app.plan_snapshots s \
-         left join app.on_behalf_records r on r.id = s.on_behalf_id \
-         where s.project_id = $1 and s.status in ('sent', 'confirmed') \
-         order by s.version desc limit 1",
+    Ok(current_for_client_many(conn, &[project])
+        .await?
+        .remove(&project.as_uuid()))
+}
+
+/// [`current_for_client`] for several projects in one statement, by project id.
+pub async fn current_for_client_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<std::collections::HashMap<Uuid, ClientSnapshotRow>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows = sqlx::query(
+        "select distinct on (s.project_id) s.project_id, s.version, s.status, s.content,                 s.sent_at, s.confirmed_at, r.via, r.agreed_on, r.note          from app.plan_snapshots s          left join app.on_behalf_records r on r.id = s.on_behalf_id          where s.project_id = any($1) and s.status in ('sent', 'confirmed')          order by s.project_id, s.version desc",
     )
-    .bind(project.as_uuid())
-    .fetch_optional(conn)
+    .bind(&ids)
+    .fetch_all(conn)
     .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    Ok(Some(ClientSnapshotRow {
-        version: row.try_get("version")?,
-        status: row.try_get("status")?,
-        milestones: content_of(row.try_get("content")?),
-        sent_at: row.try_get("sent_at")?,
-        confirmed_at: row.try_get("confirmed_at")?,
-        on_behalf: client_view(
-            row.try_get("via")?,
-            row.try_get("agreed_on")?,
-            row.try_get("note")?,
-        )?,
-    }))
+    let mut out = std::collections::HashMap::new();
+    for row in rows {
+        out.insert(
+            row.try_get("project_id")?,
+            ClientSnapshotRow {
+                version: row.try_get("version")?,
+                status: row.try_get("status")?,
+                milestones: content_of(row.try_get("content")?),
+                sent_at: row.try_get("sent_at")?,
+                confirmed_at: row.try_get("confirmed_at")?,
+                on_behalf: client_view(
+                    row.try_get("via")?,
+                    row.try_get("agreed_on")?,
+                    row.try_get("note")?,
+                )?,
+            },
+        );
+    }
+    Ok(out)
 }

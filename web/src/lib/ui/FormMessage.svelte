@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { page } from '$app/state';
-	import { SESSION_ENDED } from '$lib/admin/errors';
+	import { RECORD_LIMIT_TEXT, SESSION_ENDED } from '$lib/admin/errors';
+	import { CORRECTION_HELP } from '$lib/help/links';
 
 	/**
 	 * The error for one form or card, shown right next to it (never at the top of the page).
@@ -27,6 +28,11 @@
 			<span class="mark" aria-hidden="true">!</span>
 			{#if message === SESSION_ENDED}
 				<span>Your session has ended. <a href={signIn} data-sveltekit-reload>Sign in again</a></span>
+			{:else if message === RECORD_LIMIT_TEXT}
+				<span
+					>{message}
+					<a href={CORRECTION_HELP} data-testid="record-limit-help">How to correct a decision recorded by mistake</a></span
+				>
 			{:else}
 				<span>{message}</span>
 			{/if}

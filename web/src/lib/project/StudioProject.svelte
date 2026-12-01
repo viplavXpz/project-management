@@ -8,17 +8,20 @@
 	import { NOTICE_TEXT, NOTICE_TEXT_PLAIN, errorText } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { fieldCopy, messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { outcomeOf, recordDecision } from '$lib/ui/record.svelte';
 	import History from './History.svelte';
 	import { viaPhrase } from './history';
 	import MilestoneCard from './MilestoneCard.svelte';
+	import ClientContactSetting from './ClientContactSetting.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
+	import StudioNote from './StudioNote.svelte';
 	import ProjectSettings from './ProjectSettings.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
 	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
 		ChangeKind,
+		ContactView,
 		DateChange,
 		DelayFlag,
 		HistoryEntryStudio,
@@ -41,6 +44,7 @@
 		people,
 		projectPeople,
 		history = [],
+		contact = null,
 		can
 	}: {
 		id: string;
@@ -53,6 +57,8 @@
 		projectPeople: PeopleStudio | null;
 		/** The project's history (`GET …/history`), newest first. */
 		history?: HistoryEntryStudio[];
+		/** `GET …/contact`: the client contact and whether the note can be sent (Plan 6 S2). */
+		contact?: ContactView | null;
 		can: string[];
 	} = $props();
 
@@ -546,20 +552,6 @@
 		);
 		flagMessage = messageOf(result);
 	}
-
-	// ---- studio note: an untouched note follows what another producer saved.
-	const noteCopy = fieldCopy(() => ({ body: project.studio_note?.body ?? '' }));
-	let noteMessage = $state('');
-	async function saveNote(event?: SubmitEvent, text = noteCopy.draft.body.trim()) {
-		event?.preventDefault();
-		noteMessage = '';
-		const result = await mutator.run(() => sendJson(fetch, 'PUT', `${api}/note`, { body: text }), {
-			done: text ? 'Note saved.' : 'Note cleared.'
-		});
-		// Saved: the field shows what the client sees (trimmed). Refused or skipped: keep the typing.
-		if (result.status === 'ok') noteCopy.reset();
-		noteMessage = messageOf(result);
-	}
 </script>
 
 <p><a class="back" href="/">← All projects</a></p>
@@ -670,29 +662,10 @@
 	/>
 {/if}
 
-<section class="card note" aria-label="Studio note">
-	<h2>Note to the client</h2>
-	{#if has('studio_note.post')}
-		<form onsubmit={saveNote} oninput={() => (noteMessage = '')} novalidate>
-			<label for="note" class="muted">One line the client sees on their project page</label>
-			<div class="inline">
-				<input id="note" class="field" type="text" maxlength="200" bind:value={noteCopy.draft.body} />
-				<button type="submit" class="btn secondary" disabled={!ready} aria-disabled={waiting}>Save note</button>
-				<button
-					type="button"
-					class="btn secondary"
-					disabled={!ready || !project.studio_note}
-					aria-disabled={waiting}
-					onclick={() => void saveNote(undefined, '')}>Clear</button
-				>
-			</div>
-			<p class="hint">{noteCopy.draft.body.length}/200</p>
-			<FormMessage message={noteMessage} />
-		</form>
-	{:else}
-		<p>{project.studio_note?.body ?? 'No note.'}</p>
-	{/if}
-</section>
+<StudioNote {id} note={project.studio_note} canPost={has('studio_note.post')} {contact} />
+{#if contact}
+	<ClientContactSetting {id} {contact} />
+{/if}
 
 <section aria-label="Milestones">
 	<h2>Milestones</h2>
@@ -887,6 +860,11 @@
 	<h2>History</h2>
 	<p class="muted">What the client decided, or the studio recorded for them, and the finals released or taken back.</p>
 	<History entries={history} audience="studio" />
+	<!-- Plan 8 H3: the full history with its CSV and PDF export. -->
+	{#if has('history.export')}
+		<p><a class="history-link" href="/projects/{id}/history" data-testid="decision-history-link">Decision history →</a></p>
+	{/if}
+	<p><a class="history-page" href="/projects/{id}/history">Open as a page</a></p>
 </section>
 
 {#if has('delay_flag.view')}
@@ -931,6 +909,13 @@
 {/if}
 
 <style>
+	.history-page {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+		font-weight: 600;
+	}
 	.media-link {
 		display: flex;
 		flex-wrap: wrap;
@@ -976,10 +961,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-3);
-	}
-	.inline .field {
-		flex: 1;
-		min-width: 12rem;
 	}
 	.plan-update {
 		border-left: 3px solid var(--warning);

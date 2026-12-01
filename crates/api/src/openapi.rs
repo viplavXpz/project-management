@@ -45,6 +45,7 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("briefs", routes::briefs::Doc::openapi()),
         ("finals", routes::finals::Doc::openapi()),
         ("admin_jobs", routes::admin_jobs::Doc::openapi()),
+        ("audit", routes::audit::Doc::openapi()),
         // Plan 4 review (registered once by Foundation F4).
         ("comments", routes::comments::Doc::openapi()),
         ("conflicts", routes::conflicts::Doc::openapi()),
@@ -67,6 +68,18 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("notify_prefs", routes::notify_prefs::Doc::openapi()),
         ("hooks", routes::hooks::Doc::openapi()),
         ("admin_notify", routes::admin_notify::Doc::openapi()),
+        // Plan 8:
+        ("privacy", routes::privacy::Doc::openapi()),
+        (
+            "project_media_admin",
+            routes::project_media_admin::Doc::openapi(),
+        ),
+        // Plan 8
+        ("exports", routes::exports::Doc::openapi()),
+        ("contact", routes::contact::Doc::openapi()),
+        // Plan 6 client home and progress.
+        ("client_progress", routes::client_progress::Doc::openapi()),
+        ("client_home", routes::client_home::Doc::openapi()),
     ]
 }
 

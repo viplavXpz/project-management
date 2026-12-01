@@ -18,6 +18,8 @@ notify.workspace = true
 providers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Plan 8 H3: export fingerprints.
+sha2.workspace = true
 sqlx.workspace = true
 storage.workspace = true
 # Plan 7 (S5): the settings page lists every category.

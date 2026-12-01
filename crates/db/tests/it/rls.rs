@@ -72,6 +72,15 @@ const ALL_TABLES: &[&str] = &[
     "versions",
     "whatsapp_consent",
     "working_calendar",
+    // Plan 8:
+    "media_batch",
+    "privacy_requests",
+    // Plan 8 H3:
+    "decision_exports",
+    // Plan 8 H8:
+    "ops_backup_runs",
+    // Plan 8 fix round (gate S-1/P-2): the per-person sign-in alert rows.
+    "ops_sign_in_alerts",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -85,6 +94,8 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "notify_outbox",
     "notify_provider_events",
     "otp_challenges",
+    "ops_backup_runs",
+    "ops_sign_in_alerts",
     "otp_send_log",
     "sessions",
 ];
@@ -550,6 +561,52 @@ async fn populate_everything(w: &World) {
             .await
             .unwrap();
     }
+    // Plan 8 H8: a backup outcome.
+    sqlx::query(
+        "insert into app.ops_backup_runs (kind, ok, bytes, detail) values ('dump', true, 1, 'seed')",
+    )
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // Plan 8 fix round (gate S-1/P-2): a sign-in alert row.
+    sqlx::query(
+        "insert into app.ops_sign_in_alerts (studio_id, user_id, day, failures, at) \
+         values ($1, $2, current_date, 20, now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.riya.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // Plan 8 H5: a privacy ledger row and a media batch.
+    sqlx::query(
+        "insert into app.privacy_requests (studio_id, kind, subject_user, at, by_user, reason)          values ($1, 'export', $2, now(), $3, 'Personal data export')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.riya.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.media_batch (studio_id, project_id, file_ids, bytes, deleted_at, deleted_by)          values ($1, $2, array[gen_random_uuid()], 1, now(), $3)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // Plan 8 H3: a queued PDF export.
+    sqlx::query(
+        "insert into app.decision_exports (studio_id, project_id, requested_by, format, rows, fingerprint, created_at, expires_at)          values ($1, $2, $3, 'pdf', 1, repeat('a', 64), now(), now() + interval '1 day')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -919,8 +976,14 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .unwrap();
     let expected_definers = [
         "admin_delete_invitee",
+        // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
+        "audit_backfill_projects",
+        "audit_derive_project",
+        "audit_project_of",
         "auth_accept_invitation",
         "auth_bind_google_sub",
+        // Plan 8 fix round (gate P-2): an Admin clears a person's sign-in lock.
+        "auth_clear_sign_in_lock",
         "auth_create_otp_challenge",
         "auth_create_session",
         "auth_delete_session",
@@ -929,16 +992,23 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_find_user_by_google_sub",
         "auth_find_user_by_identifier",
         "auth_otp_reserve_send",
+        "auth_purge",
         "auth_single_studio_id",
         "auth_touch_session",
+        "auth_verify_otp",
+        // Plan 8 H6: the capped overload (7 arguments).
         "auth_verify_otp",
         "can_create_projects",
         "client_draft_marks",
         "client_mate_user_ids",
         "client_review_started",
+        "contact_eligible",
+        "contact_eligible_raw",
+        "contact_reaches_raw",
         "create_default_calendar",
         "current_side",
         "current_studio_id",
+        "current_user_has_studio_cap",
         "delivery_attempt",
         "delivery_start",
         "gc_rejected_original",
@@ -959,6 +1029,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "live_session_gone",
         "live_version_audience",
         "lock_media_project",
+        "media_delete_project",
+        "media_restore_project",
         "milestone_people",
         "my_company_ids",
         "next_version_number",
@@ -974,7 +1046,26 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "notify_unsubscribe",
         "notify_whatsapp_event",
         "on_behalf_matches",
+        // Plan 8 H4: the record limit's own count (xp_app), the burst query (owner; H7 grants xp_ops).
+        "on_behalf_recorded_since",
         "on_behalf_subject_open",
+        // Plan 8 H8: backup outcomes (owner and superuser only).
+        "ops_backup_status",
+        "ops_record_backup",
+        "ops_record_bursts",
+        "otp_failures_today",
+        "privacy_drop_exports",
+        "privacy_erase_core",
+        "privacy_erase_user",
+        "privacy_log_export",
+        "privacy_note_is_theirs",
+        "privacy_reapply",
+        "privacy_redact_core",
+        "privacy_redact_note",
+        "privacy_session_summary",
+        "project_contact",
+        "projects_contact_guard",
+        "projects_default_contact",
         "recording_decision",
         "release_unassigned",
         "review_complete",
@@ -986,6 +1077,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_slot",
         "soft_delete_version",
         "visible_project_ids",
+        // Plan 8 H3: the render worker's checked entry points (xp_worker only).
+        "worker_export_done",
+        "worker_export_source",
+        "worker_exports_sweep",
         "write_review_status",
     ];
     let mut definers = Vec::new();
@@ -999,12 +1094,41 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         let app_exec: bool = r.get(6);
         assert_eq!(owner, "xp_migrator", "{name}: owner");
         assert!(!public_exec, "{name}: EXECUTE must be revoked from PUBLIC");
-        // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
-        if name == "live_prune" {
-            assert!(!app_exec, "{name}: notifier only");
-        } else {
-            assert!(app_exec, "{name}: xp_app needs EXECUTE");
-        }
+        // Plan 8 H5: the privacy cores and the restore replay are the owner's alone.
+        let owner_only = [
+            "privacy_erase_core",
+            "privacy_reapply",
+            "privacy_redact_core",
+            "privacy_scrub",
+            // Plan 8 H2: run by the audit_events trigger, never called by xp_app.
+            "audit_derive_project",
+            "audit_project_of",
+            // Plan 8 fix round: the 0030 backfill (C-6) and the export drop of erasures (S-4).
+            "audit_backfill_projects",
+            "privacy_drop_exports",
+            // Plan 8 H3: granted to xp_worker, not xp_app.
+            "worker_export_done",
+            "worker_export_source",
+            "worker_exports_sweep",
+            // Plan 8 H8: the backup scripts call these as the superuser; xp_app never may.
+            "ops_backup_status",
+            "ops_record_backup",
+            // Plan 8 H6: the worker's purge and the ceiling count (used inside verification).
+            "auth_purge",
+            "otp_failures_today",
+            // Plan 8 H4: the burst query is for the watchdog (xp_ops), never xp_app.
+            "ops_record_bursts",
+            // Plan 6 S2: internal to the other definer functions; a client session may not ask.
+            "contact_eligible_raw",
+            "contact_reaches_raw",
+            // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
+            "live_prune",
+        ];
+        assert_eq!(
+            app_exec,
+            !owner_only.contains(&name.as_str()),
+            "{name}: xp_app EXECUTE"
+        );
         if secdef {
             assert_eq!(
                 config,

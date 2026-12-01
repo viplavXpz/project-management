@@ -18,7 +18,8 @@
 # Versions are pinned: the Node image to a minor, puppeteer-core in deploy/render/package.json,
 # the browser below. Bump the browser and puppeteer-core together.
 
-ARG NODE_IMAGE=node:24.22-bookworm-slim
+# node:24.22-bookworm-slim
+ARG NODE_IMAGE=node:24.22-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
 
 FROM ${NODE_IMAGE} AS viewer
 WORKDIR /app

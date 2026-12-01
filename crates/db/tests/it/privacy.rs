@@ -1,0 +1,796 @@
+//! Plan 8 H5: personal-data export, erasure as anonymisation, note redaction and its re-apply
+//! after a restore. Under the real `xp_app` login, with the built-in roles.
+
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use db::privacy::{EraseInput, EraseOutcome, erase, export_person};
+use db::roles::{BuiltinRoles, seed_builtin_roles};
+use db::testing::{MemberStatus, NewUser, StudioFixture, TestDb, UserStatus};
+use db::tx::with_user;
+use domain::ids::{OnBehalfId, ProjectId, UserId};
+use domain::principal::Side;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 2, 6, 0, 0).single().unwrap()
+}
+
+fn d(m: u32, day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, m, day).unwrap()
+}
+
+/// One `app.privacy_requests` row as restore.sh carries it.
+type LedgerRow = (
+    Uuid,
+    Uuid,
+    String,
+    Option<Uuid>,
+    Vec<Uuid>,
+    DateTime<Utc>,
+    Uuid,
+    String,
+);
+
+const REDACTED: &str = "[Removed at the person's request on 2 Dec 2026]";
+
+struct World {
+    db: TestDb,
+    s: StudioFixture,
+    roles: BuiltinRoles,
+    admin: UserId,
+    lead: UserId,
+    artist: UserId,
+    ravi: UserId,
+    p1: ProjectId,
+    p2: ProjectId,
+    /// A note on p1 naming Ravi; the record is in the audit and history too.
+    named: Uuid,
+    /// A note on p1 not naming him.
+    plain: Uuid,
+    /// A note on p2, where Ravi is not a member.
+    elsewhere: Uuid,
+}
+
+async fn world(pool: PgPool) -> World {
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let mut conn = db.admin.acquire().await.unwrap();
+    let roles = seed_builtin_roles(&mut conn, s.id).await.unwrap();
+    drop(conn);
+    let admin = s
+        .staff("Asha", "asha@xperie.nz", roles.admin)
+        .await
+        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", roles.lead).await.unwrap();
+    let artist = s
+        .staff("Arun", "arun@xperie.nz", roles.artist)
+        .await
+        .unwrap();
+    let company = s.client_company("Lumen").await.unwrap();
+    let ravi = s
+        .user(NewUser {
+            side: Side::Client,
+            display_name: "Ravi Kumar",
+            email: Some("ravi@lumen.in"),
+            phone: Some("+919812345678"),
+            google_sub: None,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    s.link_client(ravi, company).await.unwrap();
+    let p1 = s.project(company, "LUM-1", "Lobby").await.unwrap();
+    let p2 = s.project(company, "LUM-2", "Tower").await.unwrap();
+    s.member(p1, ravi, Some(roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    s.assign(p1, artist).await.unwrap();
+
+    let subject = Uuid::now_v7();
+    let named = s
+        .on_behalf(
+            p1,
+            "plan_confirmation",
+            subject,
+            "call",
+            d(11, 30),
+            "Ravi Kumar agreed on the call (ravi@lumen.in)",
+            lead,
+        )
+        .await
+        .unwrap();
+    let plain = s
+        .on_behalf(
+            p1,
+            "plan_confirmation",
+            Uuid::now_v7(),
+            "email",
+            d(11, 29),
+            "Agreed by email",
+            lead,
+        )
+        .await
+        .unwrap();
+    let elsewhere = s
+        .on_behalf(
+            p2,
+            "plan_confirmation",
+            Uuid::now_v7(),
+            "call",
+            d(11, 28),
+            "Ravi Kumar said yes",
+            lead,
+        )
+        .await
+        .unwrap();
+    // The record's copies: the audit entry and the history row.
+    sqlx::query(
+        "insert into app.audit_events (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+         values ($1, $2, 'plan.confirmation_recorded', 'plan_snapshot', $3, $4, now())",
+    )
+    .bind(s.id.as_uuid())
+    .bind(lead.as_uuid())
+    .bind(subject)
+    .bind(json!({"project": p1, "on_behalf": {"id": named, "via": "call", "agreed_on": "2026-11-30",
+                  "note": "Ravi Kumar agreed on the call (ravi@lumen.in)"}}))
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    s.history_row(
+        p1,
+        "plan_confirmed",
+        "studio",
+        Some(lead),
+        Some(named),
+        subject,
+        d(11, 30),
+        json!({"version": 1}),
+    )
+    .await
+    .unwrap();
+    // Ravi's own decision in the portal, with his name copied.
+    s.history_row(
+        p1,
+        "plan_confirmed",
+        "client",
+        Some(ravi),
+        None,
+        Uuid::now_v7(),
+        d(11, 20),
+        json!({"version": 0, "actor_name": "Ravi Kumar"}),
+    )
+    .await
+    .unwrap();
+    // An audit entry carrying his contact.
+    sqlx::query(
+        "insert into app.audit_events (studio_id, actor_user_id, action, target_type, target_id, data, at) \
+         values ($1, $2, 'user.contact_changed', 'user', $3, $4, now())",
+    )
+    .bind(s.id.as_uuid())
+    .bind(admin.as_uuid())
+    .bind(ravi.as_uuid())
+    .bind(json!({"before": {"email": "RAVI@lumen.in", "phone": "+919812345678"},
+                 "after": {"display_name": "Ravi Kumar"}, "other": {"email": "x@y.in"}}))
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    // Sign-in state: a session, a code challenge and the send log.
+    sqlx::query(
+        "insert into app.sessions (studio_id, user_id, token_hash, expires_at, last_seen_at) \
+         values ($1, $2, decode(repeat('ab', 32), 'hex'), now() + interval '1 day', now())",
+    )
+    .bind(s.id.as_uuid())
+    .bind(ravi.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.otp_challenges (studio_id, identifier, channel, code_hash, browser_binding, expires_at) \
+         values ($1, 'ravi@lumen.in', 'email', '\\x00', '\\x00', now())",
+    )
+    .bind(s.id.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.otp_send_log (studio_id, identifier, sent_at) values ($1, '+919812345678', now())",
+    )
+    .bind(s.id.as_uuid())
+    .execute(&db.admin)
+    .await
+    .unwrap();
+    World {
+        db,
+        s,
+        roles,
+        admin,
+        lead,
+        artist,
+        ravi,
+        p1,
+        p2,
+        named,
+        plain,
+        elsewhere,
+    }
+}
+
+fn input(w: &World, redact: &[Uuid]) -> EraseInput {
+    EraseInput {
+        user: w.ravi,
+        confirm_name: "Ravi Kumar".into(),
+        reason: "Client asked by email on 1 Dec".into(),
+        redact: redact.iter().copied().map(OnBehalfId).collect(),
+    }
+}
+
+async fn erase_as(w: &World, by: UserId, i: EraseInput) -> Result<EraseOutcome, sqlx::Error> {
+    with_user(&w.db.app, by, async |c| erase(c, by, &i, t0()).await).await
+}
+
+async fn note_of(w: &World, id: Uuid) -> String {
+    sqlx::query_scalar("select note from app.on_behalf_records where id = $1")
+        .bind(id)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn export_has_every_section(pool: PgPool) {
+    let w = world(pool).await;
+    let out = with_user(&w.db.app, w.admin, async |c| export_person(c, w.ravi).await)
+        .await
+        .unwrap()
+        .expect("visible");
+    let keys: Vec<&str> = out
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    for k in [
+        "profile",
+        "studio_membership",
+        "project_memberships",
+        "invitations",
+        "sessions",
+        "comments_authored",
+        "decisions_in_portal",
+        "notes_mentioning",
+        "audit_as_actor",
+        "downloads",
+    ] {
+        assert!(keys.contains(&k), "missing section {k}: {keys:?}");
+    }
+    assert_eq!(out["profile"]["email"], "ravi@lumen.in");
+    assert_eq!(out["project_memberships"][0]["project_code"], "LUM-1");
+    assert_eq!(out["sessions"]["signed_in_sessions"], 1);
+    assert_eq!(out["decisions_in_portal"].as_array().unwrap().len(), 1);
+    // Never a token, never a code hash.
+    let text = out.to_string();
+    assert!(
+        !text.contains("token") && !text.contains("code_hash"),
+        "{text}"
+    );
+    // An unknown person is None.
+    let none = with_user(&w.db.app, w.admin, async |c| {
+        export_person(c, UserId(Uuid::now_v7())).await
+    })
+    .await
+    .unwrap();
+    assert!(none.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn notes_mentioning_finds_name_email_phone(pool: PgPool) {
+    let w = world(pool).await;
+    // A third note naming him only by phone, without the plus.
+    let by_phone =
+        w.s.on_behalf(
+            w.p1,
+            "plan_confirmation",
+            Uuid::now_v7(),
+            "whatsapp",
+            d(11, 27),
+            "Confirmed from 919812345678",
+            w.lead,
+        )
+        .await
+        .unwrap();
+    let out = with_user(&w.db.app, w.admin, async |c| export_person(c, w.ravi).await)
+        .await
+        .unwrap()
+        .unwrap();
+    let ids: Vec<String> = out["notes_mentioning"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["record_id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(ids.contains(&w.named.to_string()));
+    assert!(ids.contains(&by_phone.to_string()));
+    // Not the plain note, and not a note on a project he is not on.
+    assert!(!ids.contains(&w.plain.to_string()));
+    assert!(!ids.contains(&w.elsewhere.to_string()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erase_anonymises_and_ends_sessions(pool: PgPool) {
+    let w = world(pool).await;
+    let out = erase_as(&w, w.admin, input(&w, &[])).await.unwrap();
+    assert_eq!(out, EraseOutcome::Erased { redacted: 0 });
+    let (name, email, phone, status, erased): (String, Option<String>, Option<String>, String, bool) =
+        sqlx::query_as(
+            "select display_name, email::text, phone, status, erased_at is not null from app.users where id = $1",
+        )
+        .bind(w.ravi.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(name, "Former client member");
+    assert_eq!((email, phone), (None, None));
+    assert_eq!(status, "deactivated");
+    assert!(erased);
+    for (table, cond) in [
+        ("app.sessions", "user_id = $1"),
+        (
+            "app.otp_challenges",
+            "identifier = 'ravi@lumen.in' and $1 is not null",
+        ),
+        (
+            "app.otp_send_log",
+            "identifier = '+919812345678' and $1 is not null",
+        ),
+        ("app.invitations", "user_id = $1"),
+    ] {
+        let n: i64 = sqlx::query_scalar(&format!("select count(*) from {table} where {cond}"))
+            .bind(w.ravi.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(n, 0, "{table} still holds the person");
+    }
+    // An erased person can never be made active again.
+    let back =
+        sqlx::query("update app.users set status = 'active', deactivated_at = null where id = $1")
+            .bind(w.ravi.as_uuid())
+            .execute(&w.db.admin)
+            .await;
+    assert!(back.is_err(), "an erased person was reactivated");
+    // A second erasure is refused.
+    let again = erase_as(
+        &w,
+        w.admin,
+        EraseInput {
+            confirm_name: "Former client member".into(),
+            ..input(&w, &[])
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, EraseOutcome::Refused("already_erased"));
+    // The audit has the erasure, ids only.
+    let data: Value = sqlx::query_scalar(
+        "select data from app.audit_events where action = 'privacy.erased' and target_id = $1",
+    )
+    .bind(w.ravi.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(data, json!({"redacted": []}));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erase_refusals(pool: PgPool) {
+    let w = world(pool).await;
+    assert_eq!(
+        erase_as(
+            &w,
+            w.admin,
+            EraseInput {
+                confirm_name: "Ravi".into(),
+                ..input(&w, &[])
+            }
+        )
+        .await
+        .unwrap(),
+        EraseOutcome::Refused("confirm_mismatch")
+    );
+    assert_eq!(
+        erase_as(
+            &w,
+            w.admin,
+            EraseInput {
+                user: w.admin,
+                confirm_name: "Asha".into(),
+                ..input(&w, &[])
+            }
+        )
+        .await
+        .unwrap(),
+        EraseOutcome::Refused("cannot_erase_self")
+    );
+    assert_eq!(
+        erase_as(
+            &w,
+            w.admin,
+            EraseInput {
+                reason: "Ravi Kumar asked".into(),
+                ..input(&w, &[])
+            }
+        )
+        .await
+        .unwrap(),
+        EraseOutcome::Refused("reason_has_personal_data")
+    );
+    assert_eq!(
+        erase_as(&w, w.admin, input(&w, &[w.elsewhere]))
+            .await
+            .unwrap(),
+        EraseOutcome::Refused("not_on_their_projects")
+    );
+    // The only Admin, erased by a second Admin-class person who is not counted (a freelancer
+    // would not be): make a second admin, then erase the first, then the second cannot go.
+    let asha2 =
+        w.s.staff("Bea", "bea@xperie.nz", w.roles.admin)
+            .await
+            .unwrap();
+    assert!(matches!(
+        erase_as(
+            &w,
+            asha2,
+            EraseInput {
+                user: w.admin,
+                confirm_name: "Asha".into(),
+                ..input(&w, &[])
+            }
+        )
+        .await
+        .unwrap(),
+        EraseOutcome::Erased { .. }
+    ));
+    // Now Bea is the last Admin: someone else with users.manage cannot erase her.
+    let people =
+        w.s.role(
+            Side::Studio,
+            "People",
+            Some(domain::principal::ProjectScope::All),
+            &[
+                domain::capability::Cap::UsersManage,
+                domain::capability::Cap::ProjectView,
+            ],
+        )
+        .await
+        .unwrap();
+    let hr = w.s.staff("Hari", "hari@xperie.nz", people).await.unwrap();
+    assert_eq!(
+        erase_as(
+            &w,
+            hr,
+            EraseInput {
+                user: asha2,
+                confirm_name: "Bea".into(),
+                ..input(&w, &[])
+            }
+        )
+        .await
+        .unwrap(),
+        EraseOutcome::Refused("last_admin")
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erase_rewrites_history_actor_name(pool: PgPool) {
+    let w = world(pool).await;
+    erase_as(&w, w.admin, input(&w, &[])).await.unwrap();
+    let names: Vec<String> = sqlx::query_scalar(
+        "select facts ->> 'actor_name' from app.project_history where actor_id = $1",
+    )
+    .bind(w.ravi.as_uuid())
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(names, vec!["Former client member".to_string()]);
+    // The history reads still work for the studio (the decision stays).
+    let rows = with_user(&w.db.app, w.lead, async |c| {
+        db::history::list(c, w.p1, 50).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erase_scrubs_contact_values_in_audit_data(pool: PgPool) {
+    let w = world(pool).await;
+    erase_as(&w, w.admin, input(&w, &[])).await.unwrap();
+    let data: Value = sqlx::query_scalar(
+        "select data from app.audit_events where action = 'user.contact_changed'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        data,
+        json!({"before": {"email": "[erased]", "phone": "[erased]"},
+               "after": {"display_name": "Former client member"}, "other": {"email": "x@y.in"}})
+    );
+    // Contact values under contact keys are gone everywhere; an agreement note quoting them
+    // changes only when the Admin picks it for redaction (the next test).
+    let all: Vec<String> =
+        sqlx::query_scalar("select data::text from app.audit_events where not data ? 'on_behalf'")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    for t in all {
+        assert!(
+            !t.to_lowercase().contains("ravi@lumen.in") && !t.contains("+919812345678"),
+            "{t}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn redaction_updates_audit_and_history_copies(pool: PgPool) {
+    let w = world(pool).await;
+    let out = erase_as(&w, w.admin, input(&w, &[w.named])).await.unwrap();
+    assert_eq!(out, EraseOutcome::Erased { redacted: 1 });
+    assert_eq!(note_of(&w, w.named).await, REDACTED);
+    assert_eq!(note_of(&w, w.plain).await, "Agreed by email");
+    assert_eq!(note_of(&w, w.elsewhere).await, "Ravi Kumar said yes");
+    let audit_note: String = sqlx::query_scalar(
+        "select data -> 'on_behalf' ->> 'note' from app.audit_events where action = 'plan.confirmation_recorded'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(audit_note, REDACTED);
+    // The redaction is audited (ids only) and the history read shows the replacement.
+    let n: i64 = sqlx::query_scalar(
+        "select count(*) from app.audit_events where action = 'privacy.note_redacted' and target_id = $1 and data = '{}'",
+    )
+    .bind(w.named)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(n, 1);
+    let rows = with_user(&w.db.app, w.lead, async |c| {
+        db::history::list(c, w.p1, 50).await
+    })
+    .await
+    .unwrap();
+    let recorded = rows.iter().find_map(|r| r.on_behalf.as_ref()).unwrap();
+    assert_eq!(recorded.note, REDACTED);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn redaction_is_admin_only_and_note_only(pool: PgPool) {
+    let w = world(pool).await;
+    let call = async |who: UserId, sql: &'static str| {
+        with_user(&w.db.app, who, async |c| {
+            sqlx::query(sql)
+                .bind(w.named)
+                .bind(w.ravi.as_uuid())
+                .bind(t0())
+                .execute(c)
+                .await
+        })
+        .await
+    };
+    let redact = "select app.privacy_redact_note($2, $1, $3, 'asked')";
+    let erase_fn = "select app.privacy_erase_user($2, $3, 'asked', array[$1::uuid])";
+    for who in [w.ravi, w.artist, w.lead] {
+        for sql in [redact, erase_fn] {
+            let e = call(who, sql).await.expect_err("refused");
+            assert_eq!(
+                e.as_database_error().and_then(|d| d.code()).as_deref(),
+                Some("42501"),
+                "{sql} by {who:?}"
+            );
+        }
+    }
+    // Without a context at all.
+    let e = sqlx::query("select app.privacy_redact_note($2, $1, now(), 'x')")
+        .bind(w.named)
+        .bind(w.ravi.as_uuid())
+        .execute(&w.db.app)
+        .await
+        .expect_err("refused");
+    assert_eq!(
+        e.as_database_error().and_then(|d| d.code()).as_deref(),
+        Some("42501")
+    );
+    // A forged id (another project's note) through the erasure is refused.
+    let forged = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("select app.privacy_erase_user($1, $2, 'asked', array[$3::uuid])")
+            .bind(w.ravi.as_uuid())
+            .bind(t0())
+            .bind(w.elsewhere)
+            .execute(c)
+            .await
+    })
+    .await
+    .expect_err("refused");
+    assert_eq!(
+        forged.as_database_error().and_then(|d| d.code()).as_deref(),
+        Some("42501")
+    );
+    // The internal cores are not callable by the app at all.
+    for sql in [
+        "select app.privacy_redact_core($1, now()) where $2::uuid is not null and $3::timestamptz is not null",
+        "select app.privacy_erase_core($2, $3) where $1::uuid is not null",
+        "select app.privacy_reapply() where $1::uuid is not null and $2::uuid is not null and $3::timestamptz is not null",
+    ] {
+        let e = call(w.admin, sql).await.expect_err("not executable");
+        assert_eq!(
+            e.as_database_error().and_then(|d| d.code()).as_deref(),
+            Some("42501"),
+            "{sql}"
+        );
+    }
+    let before: (String, String, NaiveDate, Uuid) = sqlx::query_as(
+        "select subject_kind, via, agreed_on, recorded_by from app.on_behalf_records where id = $1",
+    )
+    .bind(w.named)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    // The Admin's redaction changes the note to the fixed text and nothing else.
+    call(w.admin, redact).await.unwrap();
+    assert_eq!(note_of(&w, w.named).await, REDACTED);
+    let after: (String, String, NaiveDate, Uuid) = sqlx::query_as(
+        "select subject_kind, via, agreed_on, recorded_by from app.on_behalf_records where id = $1",
+    )
+    .bind(w.named)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(before, after);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn append_only_still_refused_for_everything_else(pool: PgPool) {
+    let w = world(pool).await;
+    for sql in [
+        "update app.on_behalf_records set note = 'changed' where id = $1",
+        "update app.on_behalf_records set via = 'other' where id = $1",
+        "delete from app.on_behalf_records where id = $1",
+        "update app.project_history set facts = '{}' where on_behalf_id = $1",
+        "delete from app.project_history where on_behalf_id = $1",
+        "update app.audit_events set data = '{}' where data -> 'on_behalf' ->> 'id' = $1::text",
+        "delete from app.audit_events where data -> 'on_behalf' ->> 'id' = $1::text",
+        "update app.privacy_requests set reason = 'x' where $1::uuid is not null",
+        "insert into app.privacy_requests (studio_id, kind, subject_user, at, by_user, reason) \
+         select studio_id, 'erasure', id, now(), id, 'x' from app.users where id <> $1",
+    ] {
+        let res = with_user(&w.db.app, w.admin, async |c| {
+            sqlx::query(sql).bind(w.named).execute(c).await
+        })
+        .await;
+        match res {
+            Err(_) => {}
+            Ok(r) => assert_eq!(r.rows_affected(), 0, "{sql} changed rows"),
+        }
+    }
+    assert_eq!(
+        note_of(&w, w.named).await,
+        "Ravi Kumar agreed on the call (ravi@lumen.in)"
+    );
+    // After an erasure the ledger is still append-only for the app.
+    erase_as(&w, w.admin, input(&w, &[w.named])).await.unwrap();
+    let r = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("delete from app.privacy_requests")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert!(r.is_err() || r.unwrap().rows_affected() == 0);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reapply_after_restore_is_idempotent(pool: PgPool) {
+    let w = world(pool).await;
+    // "Dump": the database as it is. Erase in a transaction, keep the ledger the erasure
+    // wrote (restore.sh carries the ledger across), then roll back: the old values are back,
+    // as after restoring the dump.
+    let mut tx = w.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, w.admin).await.unwrap();
+    let i = input(&w, &[w.named]);
+    erase(&mut tx, w.admin, &i, t0()).await.unwrap();
+    let ledger: Vec<LedgerRow> =
+        sqlx::query_as(
+            "select id, studio_id, kind, subject_user, record_ids, at, by_user, reason from app.privacy_requests",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(ledger.len(), 1);
+    assert_eq!(
+        note_of(&w, w.named).await,
+        "Ravi Kumar agreed on the call (ravi@lumen.in)"
+    );
+
+    // The restore: put the ledger back (as restore.sh does) and re-apply, twice.
+    for (id, studio, kind, subject, records, at, by, reason) in &ledger {
+        sqlx::query(
+            "insert into app.privacy_requests (id, studio_id, kind, subject_user, record_ids, at, by_user, reason) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (id) do nothing",
+        )
+        .bind(id).bind(studio).bind(kind).bind(subject).bind(records).bind(at).bind(by).bind(reason)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let snapshot = async || -> (String, Option<String>, String, String, i64, i64) {
+        sqlx::query_as(
+            "select u.display_name, u.email::text, u.status, \
+                    (select note from app.on_behalf_records where id = $2), \
+                    (select count(*) from app.sessions where user_id = u.id), \
+                    (select count(*) from app.audit_events where data::text like '%ravi@lumen.in%') \
+             from app.users u where u.id = $1",
+        )
+        .bind(w.ravi.as_uuid())
+        .bind(w.named)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    let n: i32 = sqlx::query_scalar("select app.privacy_reapply()")
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let first = snapshot().await;
+    assert_eq!(
+        first,
+        (
+            "Former client member".into(),
+            None,
+            "deactivated".into(),
+            REDACTED.into(),
+            0,
+            0
+        )
+    );
+    sqlx::query("select app.privacy_reapply()")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(snapshot().await, first);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn privacy_requests_hold_no_personal_data(pool: PgPool) {
+    let w = world(pool).await;
+    with_user(&w.db.app, w.admin, async |c| {
+        db::privacy::log_export(c, w.ravi, t0()).await
+    })
+    .await
+    .unwrap();
+    erase_as(&w, w.admin, input(&w, &[w.named])).await.unwrap();
+    let rows: Vec<String> =
+        sqlx::query_scalar("select row_to_json(r)::text from app.privacy_requests r")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 2);
+    for r in rows {
+        let l = r.to_lowercase();
+        for needle in ["ravi", "lumen.in", "919812345678", "agreed on the call"] {
+            assert!(!l.contains(needle), "{needle} in {r}");
+        }
+    }
+    // The ledger is readable by users.manage only.
+    let lead_sees: i64 = with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query_scalar("select count(*) from app.privacy_requests")
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(lead_sees, 0);
+    let _ = (w.p2, w.plain);
+}

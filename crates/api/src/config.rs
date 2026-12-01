@@ -62,6 +62,9 @@ fn clean(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// The session cookie's name on an https origin (Plan 8 H6).
+pub const HOST_SESSION_COOKIE: &str = "__Host-xp_session";
+
 /// Runtime configuration. `Debug` redacts the secrets (`otp_hmac_secret`,
 /// `google_client_secret`, `whatsapp_token`, `storage_secret_access_key`) and the database
 /// URLs (which embed passwords).
@@ -145,6 +148,9 @@ pub struct Config {
     pub whatsapp_daily_unique_limit: u32,
     /// `WHATSAPP_APPROVED_TEMPLATES` (comma-separated), shown on the admin page.
     pub whatsapp_approved_templates: Vec<String>,
+    /// `CLIENT_NOTIFICATIONS` (`on` | `off`, default `off`): whether the studio note offers "Also
+    /// send to the client". Plan 7 switches it on when its sender is live (Plan 6 S2).
+    pub client_notifications: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -206,6 +212,7 @@ impl std::fmt::Debug for Config {
                 "whatsapp_approved_templates",
                 &self.whatsapp_approved_templates,
             )
+            .field("client_notifications", &self.client_notifications)
             .finish()
     }
 }
@@ -389,7 +396,17 @@ impl Config {
             // is not given them, so a compromised API process cannot bypass row-level security.
             migrator_database_url: opt("MIGRATOR_DATABASE_URL", ""),
             app_origin,
-            session_cookie_name: opt("SESSION_COOKIE_NAME", "xp_session"),
+            // Plan 8 H6: on https the session cookie is `__Host-` prefixed (Secure, Path=/, no
+            // Domain: no sub-domain can set or shadow it). Browsers refuse such a cookie
+            // without Secure, so plain-http development keeps the bare name.
+            session_cookie_name: opt(
+                "SESSION_COOKIE_NAME",
+                if https {
+                    HOST_SESSION_COOKIE
+                } else {
+                    "xp_session"
+                },
+            ),
             otp_hmac_secret,
             google_client_id: opt("GOOGLE_CLIENT_ID", ""),
             google_client_secret: opt("GOOGLE_CLIENT_SECRET", ""),
@@ -456,6 +473,11 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect(),
+            client_notifications: match opt("CLIENT_NOTIFICATIONS", "off").as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", other.into())),
+            },
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {
@@ -503,6 +525,14 @@ impl Config {
                 "must be https:// when APP_ORIGIN is https (browsers block http media on an \
                  https page)"
                     .into(),
+            ));
+        }
+        // Browsers drop a `__Host-` cookie that is not Secure, and cookies are Secure only on
+        // https (Plan 8 H6).
+        if config.session_cookie_name.starts_with("__Host-") && !https {
+            return Err(ConfigError::Invalid(
+                "SESSION_COOKIE_NAME",
+                "a __Host- cookie needs an https APP_ORIGIN".into(),
             ));
         }
         // On a public origin the stand-in providers would answer "sent" and deliver nothing.
@@ -583,6 +613,12 @@ impl Config {
             "{}/api/auth/google/callback",
             self.app_origin.trim_end_matches('/')
         )
+    }
+
+    /// The cookie holding an Admin's own session during a preview: the session cookie's name
+    /// plus `_admin` (so `__Host-` prefixed on https too).
+    pub fn admin_cookie_name(&self) -> String {
+        format!("{}_admin", self.session_cookie_name)
     }
 
     /// Cookies get `Secure` iff the app origin is https (ruling R10).
@@ -696,6 +732,25 @@ mod tests {
     }
 
     #[test]
+    fn session_cookie_is_host_prefixed_on_https() {
+        let c = Config::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(c.session_cookie_name, "__Host-xp_session");
+        assert_eq!(c.admin_cookie_name(), "__Host-xp_session_admin");
+        let dev = Config::test_default();
+        assert_eq!(dev.session_cookie_name, "xp_session");
+        assert_eq!(dev.admin_cookie_name(), "xp_session_admin");
+        // A __Host- name on plain http would be dropped by every browser: refused at start.
+        let r = Config::from_lookup(lookup(&[
+            ("APP_ORIGIN", "http://localhost:5173"),
+            ("SESSION_COOKIE_NAME", "__Host-xp_session"),
+        ]));
+        assert!(matches!(
+            r,
+            Err(ConfigError::Invalid("SESSION_COOKIE_NAME", _))
+        ));
+    }
+
+    #[test]
     fn real_providers_need_their_settings() {
         let r = Config::from_lookup(lookup(&[("EMAIL_PROVIDER", "ses")]));
         assert!(matches!(r, Err(ConfigError::Missing("SES_REGION"))));
@@ -752,7 +807,7 @@ mod tests {
             ("TRUST_PROXY", ""),
         ]))
         .unwrap();
-        assert_eq!(c.session_cookie_name, "xp_session");
+        assert_eq!(c.session_cookie_name, "__Host-xp_session");
         assert_eq!(c.email_provider, EmailProvider::Ses);
         assert_eq!(c.ses_region, "ap-south-1");
         assert_eq!(c.ses_from, "codes@xperie.nz");

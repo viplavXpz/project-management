@@ -132,6 +132,25 @@ pub async fn get(
     row.map(from_raw).transpose()
 }
 
+/// [`get`] for several records at once (the ones the caller can see), by id.
+pub async fn get_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, OnBehalfRow>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows: Vec<RawRow> = sqlx::query_as(&format!(
+        "select {RECORD_COLUMNS} from app.on_behalf_records where id = any($1)"
+    ))
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+    rows.into_iter()
+        .map(|r| from_raw(r).map(|o| (o.id.as_uuid(), o)))
+        .collect()
+}
+
 /// The IST day the project was created (the earliest day an agreement may carry), if the
 /// caller can see the project.
 pub async fn project_created_ist(
@@ -154,4 +173,20 @@ pub fn audit_value(id: OnBehalfId, a: &Agreement) -> serde_json::Value {
         "agreed_on": a.agreed_on,
         "note": a.note,
     })
+}
+
+/// How many on-behalf records `user` wrote after `since`, across every project of their
+/// studio (Plan 8 H4, D7: the record limit). Only the caller's own count: for any other user
+/// it is 0 (`app.on_behalf_recorded_since`, a definer function, so a project the recorder no
+/// longer sees still counts).
+pub async fn recorded_since(
+    conn: &mut PgConnection,
+    user: UserId,
+    since: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("select app.on_behalf_recorded_since($1, $2)")
+        .bind(user.as_uuid())
+        .bind(since)
+        .fetch_one(conn)
+        .await
 }

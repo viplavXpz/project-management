@@ -73,6 +73,8 @@ pub fn valid_claims(nonce: &str, sub: &str, email: &str, now: DateTime<Utc>) -> 
         aud: vec![CLIENT_ID.into()],
         azp: None,
         exp: (now + chrono::Duration::hours(1)).timestamp(),
+        iat: Some(now.timestamp()),
+        nbf: None,
         nonce: Some(nonce.into()),
         sub: sub.into(),
         email: Some(email.into()),

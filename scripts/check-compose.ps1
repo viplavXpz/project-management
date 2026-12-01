@@ -4,6 +4,9 @@
 # (never deploy/.env) and starts nothing. Exit 0 = pass, 1 = fail.
 #
 #   powershell -File scripts/check-compose.ps1        (or: pwsh -File scripts/check-compose.ps1)
+#   pwsh -File scripts/check-compose.ps1 -EmitEnv <path>   writes the placeholder env file and stops
+#                                                          (CI validates the compose file with it)
+param([string]$EmitEnv = "")
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $composeFile = Join-Path $root "deploy\docker-compose.yml"
@@ -12,7 +15,10 @@ $workers = @("worker-video", "worker-general")
 $required = @(
   "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD", "NOTIFY_UNSUBSCRIBE_SECRET",
   "STORAGE_ENDPOINT", "STORAGE_PUBLIC_ENDPOINT", "STORAGE_REGION", "STORAGE_BUCKET",
-  "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET"
+  "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET",
+  # Plan 8 H8: certificate contact and the WAL-G backup target and key.
+  "ACME_EMAIL", "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID",
+  "BACKUP_S3_SECRET_ACCESS_KEY", "WALG_LIBSODIUM_KEY"
 )
 # Every variable the stack needs, with a harmless placeholder.
 $placeholders = [ordered]@{
@@ -21,6 +27,14 @@ $placeholders = [ordered]@{
   GOOGLE_WORKSPACE_DOMAIN = "example.com"; STORAGE_ENDPOINT = "https://s3.example.com"
   STORAGE_PUBLIC_ENDPOINT = "https://s3.example.com"; STORAGE_REGION = "r"; STORAGE_BUCKET = "b"
   STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"; RENDER_SECRET = "r"
+  ACME_EMAIL = "ops@example.com"; BACKUP_S3_ENDPOINT = "https://s3.backup.example.com"; BACKUP_S3_BUCKET = "bk"
+  BACKUP_S3_ACCESS_KEY_ID = "bk"; BACKUP_S3_SECRET_ACCESS_KEY = "bs"; WALG_LIBSODIUM_KEY = ("a" * 64)
+}
+
+if ($EmitEnv) {
+  [System.IO.File]::WriteAllLines($EmitEnv, [string[]]@(foreach ($k in $placeholders.Keys) { "$k=$($placeholders[$k])" }))
+  Write-Host "check-compose: wrote $($placeholders.Count) placeholder variables to $EmitEnv"
+  exit 0
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -42,7 +56,14 @@ function Invoke-Config([System.Collections.IDictionary]$vars, [string[]]$extra) 
   }
   try {
     $ErrorActionPreference = "Continue"
-    $out = & docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    if ($PSVersionTable.PSEdition -eq "Core" -and -not $IsWindows) {
+      # .NET on Linux/macOS passes a variable set to $null on as an EMPTY value, which compose
+      # prefers over the env file; `env -u` really removes them.
+      $unset = foreach ($k in $placeholders.Keys) { "-u"; $k }
+      $out = & env @unset docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    } else {
+      $out = & docker compose -f $composeFile --env-file $envFile config @extra 2>&1 | Out-String
+    }
     return @{ Exit = $LASTEXITCODE; Out = $out }
   } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
@@ -118,6 +139,59 @@ try {
     }
     if ($names -contains "postgres" -and -not $cfg.services.postgres.environment.NOTIFIER_DB_PASSWORD) {
       Add-Failure "postgres lacks NOTIFIER_DB_PASSWORD for initdb-prod/01-roles.sh"
+    }
+
+    # Plan 8 H8 ------------------------------------------------------------------------------
+    # Images: every application image comes from the registry variable with a tag variable, so a
+    # release can pull a tagged build (release.sh); the database image has its own tag.
+    $composeText = Get-Content -Raw -LiteralPath $composeFile
+    foreach ($img in @("api", "web", "worker", "render")) {
+      if ($composeText -notmatch ('image:\s*\$\{XP_REGISTRY:-\}xperienz-' + $img + ':\$\{XP_IMAGE_TAG:-latest\}')) {
+        Add-Failure "image xperienz-${img} must be image: `${XP_REGISTRY:-}xperienz-${img}:`${XP_IMAGE_TAG:-latest}"
+      }
+    }
+    if ($composeText -notmatch 'image:\s*\$\{XP_REGISTRY:-\}xperienz-postgres:\$\{XP_POSTGRES_TAG:-latest\}') {
+      Add-Failure "postgres must be image: `${XP_REGISTRY:-}xperienz-postgres:`${XP_POSTGRES_TAG:-latest}"
+    }
+    if ($composeText -match '(?m)^\s*image:\s*(postgres|caddy):[^@\s]*\s*$') {
+      Add-Failure "an upstream image is not pinned by digest (image: name:tag@sha256:...)"
+    }
+    # Postgres: built from the WAL-G image, continuous archiving on, the WAL-G key and target guarded.
+    if ($names -contains "postgres") {
+      $pg = $cfg.services.postgres
+      if (-not $pg.build -or "$($pg.build.dockerfile)" -ne "postgres.Dockerfile") { Add-Failure "postgres is not built from deploy/postgres.Dockerfile" }
+      foreach ($k in @("WALG_S3_PREFIX", "WALG_LIBSODIUM_KEY", "AWS_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")) {
+        if (-not $pg.environment.$k) { Add-Failure "postgres environment lacks $k (WAL-G)" }
+      }
+      if ($pg.command -and ("$($pg.command)" -match "archive_mode|archive_command")) {
+        Add-Failure "postgres overrides the archive settings on its command line (they live in deploy/postgres/conf.d/archive.conf)"
+      }
+      $archive = Get-Content -Raw -LiteralPath (Join-Path $root "deploy\postgres\conf.d\archive.conf")
+      if ($archive -notmatch '(?m)^\s*archive_mode\s*=\s*on' -or $archive -notmatch '(?m)^\s*archive_command\s*=.*wal-push' -or
+          $archive -notmatch '(?m)^\s*archive_timeout\s*=\s*300') {
+        Add-Failure "deploy/postgres/conf.d/archive.conf must set archive_mode = on, a wal-push archive_command and archive_timeout = 300"
+      }
+      $hard = Get-Content -Raw -LiteralPath (Join-Path $root "deploy\postgres\conf.d\hardening.conf")
+      foreach ($setting in @("log_error_verbosity = terse", "log_min_error_statement = panic", "log_statement = 'none'")) {
+        if ($hard -notmatch [regex]::Escape($setting)) { Add-Failure "deploy/postgres/conf.d/hardening.conf lacks $setting" }
+      }
+    }
+    # Only Caddy publishes ports (Docker publishes around ufw): 80/tcp, 443/tcp and 443/udp, nothing else.
+    foreach ($n in $names) {
+      if ($n -eq "caddy") { continue }
+      if ($cfg.services.$n.ports) { Add-Failure "only_caddy_publishes_ports: $n publishes ports" }
+    }
+    if ($names -contains "caddy") {
+      $published = @($cfg.services.caddy.ports | ForEach-Object { "$($_.published)/$($_.protocol)" } | Sort-Object)
+      if (($published -join ",") -ne "443/tcp,443/udp,80/tcp") { Add-Failure "caddy must publish exactly 80/tcp, 443/tcp and 443/udp (has: $($published -join ', '))" }
+      foreach ($k in @("APP_HOST", "ACME_EMAIL", "ACME_CA")) {
+        if (-not $cfg.services.caddy.environment.$k) { Add-Failure "caddy environment lacks $k" }
+      }
+      $caddyfile = Get-Content -Raw -LiteralPath (Join-Path $root "deploy\Caddyfile")
+      if ($caddyfile -notmatch 'email\s+\{\$ACME_EMAIL\}') { Add-Failure "Caddyfile lacks the global 'email {`$ACME_EMAIL}'" }
+      if (([regex]::Matches($caddyfile, 'lb_try_duration\s+30s')).Count -lt 2 -or ([regex]::Matches($caddyfile, 'lb_try_interval\s+250ms')).Count -lt 2) {
+        Add-Failure "both reverse_proxy blocks need lb_try_duration 30s and lb_try_interval 250ms"
+      }
     }
 
     # The render service (Plan 4 gate S-1): headless Chromium on a network of its own that is

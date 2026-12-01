@@ -373,6 +373,20 @@ async fn milestone_crud_reorder_and_status_are_audited(pool: PgPool) {
             1,
             "{action}"
         );
+        // Gate C-6: every milestone entry names its project, the deleted milestone's and the
+        // reorder's included (the audit viewer filters by project).
+        assert_eq!(
+            scalar_i64(
+                &w,
+                &format!(
+                    "select count(*) from app.audit_events where action = '{action}'                      and project_id = '{}' and data ->> 'project' = '{}'",
+                    w.p1, w.p1
+                )
+            )
+            .await,
+            1,
+            "{action} names its project"
+        );
     }
 }
 

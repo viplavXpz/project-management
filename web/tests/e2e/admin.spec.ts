@@ -26,7 +26,7 @@ async function open(page: Page, url: string) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-test('admin invites a freelancer with an end date', async ({ page }) => {
+test('admin invites a freelancer with an end date @ci', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
 	await page.getByRole('link', { name: 'Invite someone' }).click();
@@ -64,7 +64,7 @@ test('client role editor never shows locked capabilities', async ({ page }) => {
 	}
 });
 
-test('last admin error is shown in plain language', async ({ page }) => {
+test('last admin error is shown in plain language @ci', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
 	const row = page.getByRole('row', { name: /Asha/ });

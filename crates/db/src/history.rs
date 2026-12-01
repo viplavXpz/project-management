@@ -204,37 +204,64 @@ pub async fn page(
     .bind(before.map(|b| b.as_uuid()))
     .fetch_all(conn)
     .await?;
-    rows.into_iter()
-        .map(|row| {
-            let kind: String = row.try_get("kind")?;
-            let side: String = row.try_get("actor_side")?;
-            let record_id: Option<Uuid> = row.try_get("r_id")?;
-            let on_behalf = match record_id {
-                Some(id) => Some(from_raw((
-                    id,
-                    row.try_get("subject_kind")?,
-                    row.try_get("subject_id")?,
-                    row.try_get("via")?,
-                    row.try_get("agreed_on")?,
-                    row.try_get("note")?,
-                    row.try_get("recorded_by")?,
-                    row.try_get("recorded_at")?,
-                ))?),
-                None => None,
-            };
-            Ok(HistoryRow {
-                id: HistoryEntryId(row.try_get("id")?),
-                kind: HistoryKind::parse(&kind).ok_or_else(|| decode("kind", &kind))?,
-                at: row.try_get("at")?,
-                happened_on: row.try_get("happened_on")?,
-                actor_side: parse_side(&side).ok_or_else(|| decode("actor_side", &side))?,
-                actor: row.try_get::<Option<Uuid>, _>("actor_id")?.map(UserId),
-                facts: row.try_get("facts")?,
-                on_behalf,
-            })
-        })
+    rows.iter()
+        .map(row_of)
         .collect::<Result<Vec<_>, sqlx::Error>>()
         .map(Some)
+}
+
+/// The newest `limit` entries of each of `projects` (the order of [`page`] without a cursor),
+/// in one statement, by project id.
+pub async fn recent_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+    limit: i64,
+) -> Result<std::collections::HashMap<Uuid, Vec<HistoryRow>>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows = sqlx::query(
+        "select * from (            select h.project_id, h.id, h.kind, h.at, h.happened_on, h.actor_side, h.actor_id, h.facts,                   r.id as r_id, r.subject_kind, r.subject_id, r.via, r.agreed_on, r.note,                   r.recorded_by, r.recorded_at,                   row_number() over (partition by h.project_id                       order by h.happened_on desc, h.at desc, h.id desc) as rn            from app.project_history h            left join app.on_behalf_records r on r.id = h.on_behalf_id            where h.project_id = any($1)) x          where rn <= $2 order by project_id, rn",
+    )
+    .bind(&ids)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    let mut out: std::collections::HashMap<Uuid, Vec<HistoryRow>> =
+        std::collections::HashMap::new();
+    for row in &rows {
+        out.entry(row.try_get("project_id")?)
+            .or_default()
+            .push(row_of(row)?);
+    }
+    Ok(out)
+}
+
+fn row_of(row: &sqlx::postgres::PgRow) -> Result<HistoryRow, sqlx::Error> {
+    let kind: String = row.try_get("kind")?;
+    let side: String = row.try_get("actor_side")?;
+    let record_id: Option<Uuid> = row.try_get("r_id")?;
+    let on_behalf = match record_id {
+        Some(id) => Some(from_raw((
+            id,
+            row.try_get("subject_kind")?,
+            row.try_get("subject_id")?,
+            row.try_get("via")?,
+            row.try_get("agreed_on")?,
+            row.try_get("note")?,
+            row.try_get("recorded_by")?,
+            row.try_get("recorded_at")?,
+        ))?),
+        None => None,
+    };
+    Ok(HistoryRow {
+        id: HistoryEntryId(row.try_get("id")?),
+        kind: HistoryKind::parse(&kind).ok_or_else(|| decode("kind", &kind))?,
+        at: row.try_get("at")?,
+        happened_on: row.try_get("happened_on")?,
+        actor_side: parse_side(&side).ok_or_else(|| decode("actor_side", &side))?,
+        actor: row.try_get::<Option<Uuid>, _>("actor_id")?.map(UserId),
+        facts: row.try_get("facts")?,
+        on_behalf,
+    })
 }
 
 fn decode(column: &str, value: &str) -> sqlx::Error {

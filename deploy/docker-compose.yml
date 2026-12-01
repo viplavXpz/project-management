@@ -44,7 +44,7 @@ x-worker-build: &worker-build
 # 0, Postgres -800), and a killed job is re-run from its lease. No swap: memswap = mem_limit.
 x-worker: &worker
   build: *worker-build
-  image: xperienz-worker
+  image: ${XP_REGISTRY:-}xperienz-worker:${XP_IMAGE_TAG:-latest}
   restart: unless-stopped
   logging: *logging
   # SIGTERM: stop claiming, kill the tools, release the lease (the job is re-queued).
@@ -132,7 +132,15 @@ x-api-env: &api-env
 
 services:
   postgres:
-    image: postgres:18.7
+    # Plan 8 H8: the official Postgres plus WAL-G (deploy/postgres.Dockerfile). The logging
+    # settings of H5 (D14) and the archive settings (continuous WAL archiving, D20) are baked
+    # into the image (deploy/postgres/conf.d). It has its OWN tag, XP_POSTGRES_TAG: a normal
+    # release (XP_IMAGE_TAG) never restarts the database; changing the database image is a
+    # deliberate step (docs/operations/deploy.md).
+    build:
+      context: .
+      dockerfile: postgres.Dockerfile
+    image: ${XP_REGISTRY:-}xperienz-postgres:${XP_POSTGRES_TAG:-latest}
     restart: unless-stopped
     init: true
     logging: *logging
@@ -151,6 +159,15 @@ services:
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}
       # Plan 7: role xp_notifier (the notification service).
       NOTIFIER_DB_PASSWORD: ${NOTIFIER_DB_PASSWORD:?set NOTIFIER_DB_PASSWORD in deploy/.env}
+      # WAL-G (deploy/postgres/walg-env.sh): continuous archiving and base backups to the PRIVATE
+      # backup bucket, encrypted with WALG_LIBSODIUM_KEY (64 hex characters; keep a copy in the
+      # password manager: without it no backup can be read).
+      WALG_S3_PREFIX: s3://${BACKUP_S3_BUCKET:?set BACKUP_S3_BUCKET in deploy/.env}/${WALG_PREFIX:-wal-g}
+      AWS_ENDPOINT: ${BACKUP_S3_ENDPOINT:?set BACKUP_S3_ENDPOINT in deploy/.env}
+      AWS_REGION: ${BACKUP_S3_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:?set BACKUP_S3_ACCESS_KEY_ID in deploy/.env}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:?set BACKUP_S3_SECRET_ACCESS_KEY in deploy/.env}
+      WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY:?set WALG_LIBSODIUM_KEY (openssl rand -hex 32) in deploy/.env}
     volumes:
       - pgdata:/var/lib/postgresql
       - ./initdb-prod:/docker-entrypoint-initdb.d:ro
@@ -166,7 +183,7 @@ services:
   # One-shot: applies the schema migrations as the schema owner, then exits.
   migrate:
     build: *api-build
-    image: xperienz-api
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
     command: ["migrate"]
     init: true
     logging: *logging
@@ -181,7 +198,7 @@ services:
 
   api:
     build: *api-build
-    image: xperienz-api
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
     restart: unless-stopped
     # tini as PID 1: forwards SIGTERM to the API and reaps children. The API then stops
     # accepting connections, finishes requests in flight (each at most REQUEST_TIMEOUT_SECS)
@@ -207,7 +224,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/web.Dockerfile
-    image: xperienz-web
+    image: ${XP_REGISTRY:-}xperienz-web:${XP_IMAGE_TAG:-latest}
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
@@ -354,7 +371,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/render.Dockerfile
-    image: xperienz-render
+    image: ${XP_REGISTRY:-}xperienz-render:${XP_IMAGE_TAG:-latest}
     restart: unless-stopped
     logging: *logging
     mem_limit: ${RENDER_MEM:-1536m}
@@ -378,7 +395,8 @@ services:
       - render_scratch:/render-scratch:ro
 
   caddy:
-    image: caddy:2.11
+    # caddy:2.11
+    image: caddy:2.11@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     restart: unless-stopped
     logging: *logging
     mem_limit: ${CADDY_MEM_LIMIT:-256m}
@@ -389,6 +407,10 @@ services:
       - "443:443/udp"
     environment:
       APP_HOST: ${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
+      # Plan 8 H8: the address Let's Encrypt sends expiry and problem notices to, and the ACME
+      # directory (Let's Encrypt staging for a rehearsal: see docs/operations/deploy.md).
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (a monitored mailbox) in deploy/.env}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -402,7 +424,7 @@ services:
   # On demand: first-run setup (studio, built-in roles, first Admin invitation).
   bootstrap:
     build: *api-build
-    image: xperienz-api
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
     entrypoint: ["bootstrap"]
     profiles: ["tools"]
     init: true

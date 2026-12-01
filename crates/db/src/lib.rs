@@ -19,12 +19,15 @@ pub mod approval_requests;
 pub mod approvals;
 pub mod assignments;
 pub mod audit;
+pub mod audit_read;
 pub mod briefs;
 pub mod calendar;
+pub mod client_progress;
 pub mod comment_status;
 pub mod comments;
 pub mod companies;
 pub mod conflicts;
+pub mod contact;
 pub mod date_changes;
 pub mod delay_flags;
 pub mod deliveries;
@@ -64,9 +67,17 @@ pub mod users;
 pub mod verdicts;
 pub mod versions;
 pub mod worker_side;
+// Plan 8:
+pub mod auth_hygiene;
+pub mod exports;
+pub mod privacy;
+// Plan 8 H4 (H7 extends):
+pub mod ops;
 
 #[cfg(feature = "testing")]
 pub mod testing;
+#[cfg(feature = "testing")]
+pub mod testing_client_home;
 
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};

@@ -1,0 +1,202 @@
+//! The project's client contact, studio side (Plan 6 S2). Clients read it inside the project
+//! progress (name and email only); this is where the studio sees and sets it.
+//!
+//! - `GET /api/projects/{id}/contact` (`project.view`): the current contact, whether the caller may
+//!   set it, who can be chosen, how many client logins the project has and whether the note's
+//!   "Also send to the client" is on.
+//! - `PUT /api/projects/{id}/contact {user_id: uuid | null}` (`project.edit`; choosing a person
+//!   also needs `people.view_artist_names`, since the picker lists names): `204`, `404`,
+//!   `403 preview_read_only` (the preview guard), `422 contact_not_eligible`.
+//!
+//! Eligible: an active studio user, not a freelancer, who holds `studio_note.post` on the project.
+//! An unknown id gives the same `422` as an ineligible one, so nothing is learned from it.
+//! Owner override (1 Dec 2026): no WhatsApp number; the client sees a name and an email.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use db::audit::{AuditEntry, record};
+use db::contact::SetOutcome;
+use db::tx::with_user;
+use domain::can::can;
+use domain::capability::Cap;
+use domain::ids::UserId;
+use domain::principal::Side;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    error::ApiError,
+    extract::Authed,
+    routes::history::StudioNames,
+    scope::{parse_project_id, require_in},
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/projects/{id}/contact", get(read).put(replace))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContactPerson {
+    /// Absent when the caller may not see studio names (then `name` is "Studio").
+    pub user_id: Option<Uuid>,
+    pub name: String,
+    /// The account is active.
+    pub active: bool,
+    /// Still allowed to be the contact (active, not a freelancer, can post notes).
+    pub eligible: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct Candidate {
+    pub user_id: Uuid,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContactView {
+    pub contact: Option<ContactPerson>,
+    pub can_set: bool,
+    /// Only with `can_set` and `people.view_artist_names`.
+    pub candidates: Option<Vec<Candidate>>,
+    /// Active client members with an active account; "Also send to the client" needs one.
+    pub client_logins: i64,
+    /// `CLIENT_NOTIFICATIONS`: whether "Also send to the client" is offered.
+    pub note_sending: bool,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/contact", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    responses((status = 200, body = ContactView), (status = 404))
+)]
+async fn read(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<ContactView>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::ProjectView, project)?;
+    // Clients hold project.view too, but this is the studio's view: they read the contact in
+    // their project progress (name and email only).
+    if p.side != Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let can_set = can(&p, Cap::ProjectEdit, Some(project));
+    let names_ok = can(&p, Cap::PeopleViewArtistNames, Some(project));
+    let view = with_user(&state.db, p.user_id, async |c| {
+        if db::projects::get_studio(c, project).await?.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        let current = db::contact::current(c, project).await?;
+        let names = StudioNames::load(c, &p, project, current.iter().map(|x| x.user_id)).await?;
+        let contact = current.map(|x| {
+            let who = names.person(x.user_id);
+            ContactPerson {
+                user_id: who.user_id,
+                name: who.name,
+                active: x.active,
+                eligible: x.eligible,
+            }
+        });
+        let candidates = if can_set && names_ok {
+            Some(
+                db::contact::candidates(c)
+                    .await?
+                    .into_iter()
+                    .map(|(id, name)| Candidate {
+                        user_id: id.as_uuid(),
+                        name,
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        Ok::<_, ApiError>(ContactView {
+            contact,
+            can_set,
+            candidates,
+            client_logins: db::contact::client_logins(c, project).await?,
+            note_sending: state.config.client_notifications,
+        })
+    })
+    .await?;
+    Ok(Json(view))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetContact {
+    /// The new contact, or null to clear it.
+    pub user_id: Option<Uuid>,
+}
+
+#[utoipa::path(
+    put, path = "/api/projects/{id}/contact", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = SetContact,
+    responses((status = 204), (status = 403), (status = 404), (status = 422))
+)]
+async fn replace(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<SetContact>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::ProjectEdit, project)?;
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    if body.user_id.is_some() {
+        require_in(&p, Cap::PeopleViewArtistNames, project)?;
+    }
+    let to = body.user_id.map(UserId);
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let outcome = db::contact::set(c, project, to, state.clock.as_ref(), |who| {
+            can(who, Cap::StudioNotePost, Some(project))
+        })
+        .await?;
+        let before = match outcome {
+            SetOutcome::NotFound => return Err(ApiError::NotFound),
+            SetOutcome::NotEligible => return Err(ApiError::Unprocessable("contact_not_eligible")),
+            SetOutcome::Set { before } => before,
+        };
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "project.contact_set",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: json!({
+                    "from": before.map(|u| u.as_uuid()),
+                    "to": to.map(|u| u.as_uuid()),
+                }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(read, replace),
+    components(schemas(ContactPerson, Candidate, ContactView, SetContact))
+)]
+pub struct Doc;
