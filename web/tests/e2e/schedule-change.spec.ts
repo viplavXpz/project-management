@@ -114,6 +114,23 @@ test('resize_end_and_snap_back_on_refusal', async ({ page }) => {
 	await expect(bar(page, /^Final delivery,/)).toHaveAttribute('aria-label', before!);
 });
 
+/**
+ * Gate QA-2: taking someone's last work on a project ends their access to it, so the schedule
+ * asks first (a warning naming them). Confirms it when asked; answers whether it was.
+ */
+async function endAccessIfAsked(page: Page): Promise<boolean> {
+	const dialog = page.getByRole('dialog', { name: 'Before this changes: access ends' });
+	try {
+		await dialog.waitFor({ timeout: 3000 });
+	} catch {
+		return false;
+	}
+	await expect(dialog).toContainText(/has no other work on this project, so this ends their access to it/);
+	await dialog.getByRole('button', { name: 'Confirm and end access' }).click();
+	await expect(dialog).toBeHidden();
+	return true;
+}
+
 test('drag_to_another_person_reassigns', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
@@ -122,6 +139,7 @@ test('drag_to_another_person_reassigns', async ({ page }) => {
 	const meera = page.getByRole('group', { name: 'Meera' });
 	const dy = (await centreOf(meera)) - (await centreOf(page.getByRole('group', { name: 'Ravi' })));
 	await drag(page, lighting, 0, dy);
+	await endAccessIfAsked(page);
 	await expect(page.getByRole('group', { name: 'Meera' }).getByRole('button', { name: /^Lighting,/ })).toBeVisible();
 	await expect(page.getByRole('group', { name: 'Ravi' }).getByRole('button', { name: /^Lighting,/ })).toHaveCount(0);
 });
@@ -151,7 +169,7 @@ test('sent_plan_asks_before_moving', async ({ page }) => {
 	await open(page, fx.today, 'person');
 	await drag(page, bar(page, /^Client review,/), DAY);
 	const dialog = page.getByRole('dialog', { name: 'Before this changes' });
-	await expect(dialog).toContainText('waits for the client');
+	await expect(dialog).toContainText("This project's plan is waiting for the client's confirmation");
 	// Cancel leaves it as it was.
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(bar(page, /^Client review,/)).toHaveAttribute('aria-label', new RegExp(words(addDays(fx.today, 7), addDays(fx.today, 12))));
@@ -169,6 +187,8 @@ test('double_booking_warning_after_move', async ({ page }) => {
 	const kavya = page.getByRole('group', { name: 'Kavya' });
 	const dy = (await centreOf(meera)) - (await centreOf(kavya));
 	await drag(page, bar(page, /^Storyboard,/), 0, dy);
+	// Storyboard is Kavya's only work there: her access ends, and that is asked first.
+	expect(await endAccessIfAsked(page)).toBe(true);
 	await expect(page.getByTestId('toast').filter({ hasText: /Meera is now double-booked/ })).toBeVisible();
 });
 
@@ -225,6 +245,7 @@ test('keyboard_alternative_for_every_drag', async ({ page }) => {
 		await page.keyboard.press('Enter');
 		await press(dialog.getByRole('button', { name: 'Save' }));
 		await expect(dialog).toBeHidden();
+		await endAccessIfAsked(page);
 		if (expectIn) await expect(page.getByRole('group', { name: expectIn }).getByRole('button', { name: /^Storyboard,/ })).toBeVisible();
 		else await expect(page.locator('[data-tray-item]').filter({ hasText: 'Storyboard' })).toBeVisible();
 	}

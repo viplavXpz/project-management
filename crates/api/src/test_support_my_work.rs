@@ -7,7 +7,10 @@
 //!
 //! - "Concept boards": an internal milestone that ended yesterday (Overdue);
 //! - "Colour pass": an internal milestone due today (Today);
-//! - "Master export": a task of the Final delivery milestone (Delivery link, "Upload masters");
+//! - "Master export": a task of the Final delivery milestone (Delivery link, "Upload masters";
+//!   never set Done from My work, gate S-1);
+//! - "Clean plates": a task of the internal milestone "Retouch" (Later): the task an artist
+//!   finishes from My work;
 //! - plus her existing Layout review (a review milestone: Versions link, no status buttons).
 //!
 //! Answers the ids and Meera's email.
@@ -115,11 +118,26 @@ async fn my_work_fixture(State(state): State<AppState>) -> Result<Json<Value>, A
         )
         .await?;
 
+    // An internal milestone split into one task of Meera's: finished from My work (gate S-1).
+    let retouch = s
+        .milestone(
+            project,
+            position + 2,
+            "Retouch",
+            MilestoneKind::Internal,
+            day(12),
+            day(20),
+        )
+        .await?;
+    let clean = s
+        .task(retouch, 0, "Clean plates", day(12), day(15), Some(meera))
+        .await?;
+
     Ok(Json(json!({
         "today": today,
         "artist_email": "meera@xperie.nz",
         "project": project,
         "milestones": { "concept_boards": ids[0], "colour_pass": ids[1], "delivery": delivery },
-        "tasks": { "master_export": task },
+        "tasks": { "master_export": task, "clean_plates": clean },
     })))
 }

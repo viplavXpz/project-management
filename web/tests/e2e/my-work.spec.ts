@@ -4,8 +4,8 @@ import { API, WEB } from './stack';
 
 // Plan 5 S4: My work. Every test starts from the test seed, the small schedule fixture and the
 // My work fixture: Meera (an artist) has one item overdue (Concept boards), one due today
-// (Colour pass), and, besides her schedule work, the delivery task "Master export" on SCH-A and
-// the client-review milestone "Layout review".
+// (Colour pass), and, besides her schedule work, the delivery task "Master export" on SCH-A, the
+// internal task "Clean plates" (Retouch) and the client-review milestone "Layout review".
 test.use({ baseURL: WEB });
 
 interface Fixture {
@@ -69,8 +69,9 @@ test('artist_sees_groups_in_order', async ({ page }) => {
 test('marks_task_in_progress_and_done', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
-	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
-	await expect(card).toContainText('Task of Final delivery');
+	// An internal task: a delivery task is never finished here (gate S-1).
+	const card = page.locator(`[data-work-item="${fx.tasks.clean_plates}"]`);
+	await expect(card).toContainText('Task of Retouch');
 	const group = card.getByRole('radiogroup').or(card.locator('fieldset'));
 	await expect(group.getByLabel('Not started')).toBeChecked();
 	await group.getByLabel('In progress').click();
@@ -133,7 +134,7 @@ test('phone_375_no_horizontal_scroll', async ({ page }) => {
 test('keyboard_status_radio_group', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
-	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
+	const card = page.locator(`[data-work-item="${fx.tasks.clean_plates}"]`);
 	await card.getByLabel('Not started').focus();
 	await page.keyboard.press('ArrowRight');
 	await expect(card.getByLabel('In progress')).toBeChecked();

@@ -86,7 +86,7 @@ test('drag_past_client_date_offers_two_choices', async ({ page }) => {
 	await open(page, fx.today);
 	await pastTheReview(page);
 	const dialog = crossing(page);
-	await expect(dialog).toContainText(/Layout review's client date is .*You moved its end to/);
+	await expect(dialog).toContainText(/Layout review's client date is .*This would move Layout review's end to/);
 	await expect(dialog.getByRole('button', { name: 'Ask the client' })).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'They already agreed: record it' })).toBeVisible();
 	await expect(dialog.getByRole('link', { name: /Split it into tasks/ })).toHaveAttribute(
