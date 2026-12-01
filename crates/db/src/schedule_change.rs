@@ -540,15 +540,15 @@ async fn change_milestone(
             }
         }
     }
-    if let Some(p) = &date_plan {
-        if missing(p, &input.accept) {
-            let warnings = non_working_warnings(conn, current, p.milestone_span.unwrap_or(current)).await?;
-            return Ok(ChangeOutcome::NeedsConsent {
-                needs: p.needs.clone(),
-                crossing: None,
-                warnings,
-            });
-        }
+    if let Some(p) = &date_plan
+        && missing(p, &input.accept)
+    {
+        let warnings = non_working_warnings(conn, current, p.milestone_span.unwrap_or(current)).await?;
+        return Ok(ChangeOutcome::NeedsConsent {
+            needs: p.needs.clone(),
+            crossing: None,
+            warnings,
+        });
     }
 
     // Every check passed: write.
@@ -922,6 +922,9 @@ async fn change_task(
     })
 }
 
+/// A decided request: status, kind, milestone, from and to dates.
+type ApprovedRow = (String, String, Option<Uuid>, NaiveDate, Option<NaiveDate>);
+
 /// Owner answer 3: when the client approves a move to a later date (in the portal, or recorded
 /// for them), the bar extends by itself: the milestone's planned end moves out to the new
 /// client date, its start and tasks stay. Called by the decide routes right after an
@@ -942,7 +945,7 @@ pub async fn extend_after_approval(
         let Some(plan) = lock_project(c, project).await? else {
             return Ok(None);
         };
-        let row: Option<(String, String, Option<Uuid>, NaiveDate, Option<NaiveDate>)> =
+        let row: Option<ApprovedRow> =
             sqlx::query_as(
                 "select status, kind, milestone_id, from_date, to_date \
                  from app.date_change_requests where id = $1",

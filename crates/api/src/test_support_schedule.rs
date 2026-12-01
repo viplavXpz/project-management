@@ -26,7 +26,9 @@ use db::date_changes::{Asked, RequestInput, RequestOutcome};
 use db::plans::{RecordConfirmOutcome, SeenDate, SendOutcome};
 use db::testing::StudioFixture;
 use db::tx::with_user;
+use domain::capability::{Cap, studio_offerable_caps};
 use domain::ids::{MilestoneId, ProjectId, StudioId, UserId};
+use domain::principal::{ProjectScope, Side};
 use domain::on_behalf::{Agreement, Channel};
 use domain::planning::{MilestoneKind, today_ist};
 use serde::Deserialize;
@@ -45,6 +47,10 @@ pub fn router() -> Router<AppState> {
 struct FixtureBody {
     /// `small | big`.
     size: String,
+    /// small only (S3): also "Pia", a planner whose custom role has every Lead right except
+    /// `client_decision.record` (she may ask the client, not record their agreement).
+    #[serde(default)]
+    planner: bool,
 }
 
 async fn owner_pool(state: &AppState) -> Result<PgPool, ApiError> {
@@ -90,7 +96,7 @@ async fn schedule_fixture(
     Json(body): Json<FixtureBody>,
 ) -> Result<Json<Value>, ApiError> {
     match body.size.as_str() {
-        "small" => small(&state).await,
+        "small" => small(&state, body.planner).await,
         "big" => big(&state).await,
         _ => Err(ApiError::Unprocessable("unknown_size")),
     }
@@ -129,7 +135,7 @@ async fn member(s: &StudioFixture, project: ProjectId, user: UserId) -> Result<(
     Ok(())
 }
 
-async fn small(state: &AppState) -> Result<Json<Value>, ApiError> {
+async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiError> {
     let admin = owner_pool(state).await?;
     let (studio, roles) = studio_and_roles(&admin).await?;
     let s = StudioFixture {
@@ -160,6 +166,18 @@ async fn small(state: &AppState) -> Result<Json<Value>, ApiError> {
         .freelancer("Kavya", "kavya@xperie.nz", freelancer, day(10))
         .await?;
     let company = s.client_company("Lumen Studios").await?;
+    let planner = if with_planner {
+        let caps: Vec<Cap> = studio_offerable_caps()
+            .into_iter()
+            .filter(|c| *c != Cap::ClientDecisionRecord)
+            .collect();
+        let role = s
+            .role(Side::Studio, "Planner", Some(ProjectScope::All), &caps)
+            .await?;
+        Some(s.staff("Pia", "pia@xperie.nz", role).await?)
+    } else {
+        None
+    };
 
     // SCH-A: confirmed (recorded on a call), a change waiting on its delivery.
     let a = s.project(company, "SCH-A", "Lumen film").await?;
@@ -269,6 +287,7 @@ async fn small(state: &AppState) -> Result<Json<Value>, ApiError> {
         "today": today,
         "lead_email": lead_email,
         "lead_user_id": lead,
+        "planner": planner.map(|id| json!({ "id": id, "email": "pia@xperie.nz" })),
         "people": {
             "meera": { "id": meera, "email": "meera@xperie.nz" },
             "ravi": { "id": ravi, "email": "ravi@xperie.nz" },
