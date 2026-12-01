@@ -981,8 +981,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // Plan 8 H8: backup outcomes (owner and superuser only).
         "ops_backup_status",
         "ops_record_backup",
-        "otp_failures_today",
         "ops_record_bursts",
+        "otp_failures_today",
         "privacy_erase_core",
         "privacy_erase_user",
         "privacy_log_export",
