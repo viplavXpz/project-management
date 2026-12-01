@@ -72,8 +72,17 @@ export interface NodeLike {
 
 const SLASH = '%2F';
 
+/**
+ * A node's name as one path step: `%` first, then `/`, `[`, `]` and `#` percent-escaped (gate C-10),
+ * so a name can forge neither a step (`a/b`), nor a sibling index (`Cap[1]`), nor an unnamed step (`#0`).
+ */
 function segmentName(n: NodeLike): string {
-	return n.name.replaceAll('%', '%25').replaceAll('/', SLASH);
+	return n.name
+		.replaceAll('%', '%25')
+		.replaceAll('/', SLASH)
+		.replaceAll('[', '%5B')
+		.replaceAll(']', '%5D')
+		.replaceAll('#', '%23');
 }
 
 /**

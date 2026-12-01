@@ -55,6 +55,23 @@ describe('mesh paths', () => {
 		expect(findNode(root, meshPath(odd, root))).toBe(odd);
 	});
 
+	it('names with [ ] or # cannot forge an index or an unnamed step (gate C-10)', () => {
+		const root = new Object3D();
+		// "Cap[1]" as a name next to two real "Cap" siblings, "#0" next to an unnamed node.
+		const capA = named('Cap', root);
+		const capB = named('Cap', root);
+		const fake = named('Cap[1]', root);
+		const unnamed = named('', root);
+		const hash = named('#0', root);
+		const bracket = named('x]y[2', root);
+		for (const n of [capA, capB, fake, unnamed, hash, bracket]) {
+			expect(findNode(root, meshPath(n, root))).toBe(n);
+		}
+		expect(meshPath(fake, root)).not.toBe('Cap[1]');
+		expect(meshPath(hash, root)).not.toBe('#0');
+		expect(new Set([capA, capB, fake, unnamed, hash, bracket].map((n) => meshPath(n, root))).size).toBe(6);
+	});
+
 	it('resolves a pin through its node and falls back when the node is gone', () => {
 		const root = new Object3D();
 		const bottle = named('Bottle', root);

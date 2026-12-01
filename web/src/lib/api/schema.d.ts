@@ -2796,7 +2796,7 @@ export interface components {
          * @description What happened.
          * @enum {string}
          */
-        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened";
+        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened" | "changes_checked";
         HolidayView: {
             /** Format: date */
             date: string;
@@ -3051,6 +3051,13 @@ export interface components {
             milestone_kind: components["schemas"]["MilestoneKind"];
             milestone_name: string;
             milestone_status: components["schemas"]["WorkStatus"];
+            reopen_reason?: string | null;
+            /**
+             * @description Reopened by the studio and not approved again yet (C-6, P-8): the client may comment
+             *     again. With when and why (the reason the project history shows too).
+             */
+            reopened: boolean;
+            reopened_at?: string | null;
             state: components["schemas"]["ReviewState"];
             /** Format: date */
             with_client_since?: string | null;
@@ -3102,6 +3109,8 @@ export interface components {
             milestone_name: string;
             milestone_status: components["schemas"]["WorkStatus"];
             reopen_reason?: string | null;
+            /** @description Reopened and not approved again yet: the review is the client's again (C-6, P-8). */
+            reopened: boolean;
             reopened_at?: string | null;
             state: components["schemas"]["ReviewState"];
             /** Format: date */
@@ -3637,9 +3646,15 @@ export interface components {
          *     `project_history.facts`; every field but the milestone is optional by kind:
          *     `feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,
          *     items_approved), `version_approved` (items_approved), `extra_round_requested` (round),
-         *     `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason).
+         *     `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason),
+         *     `changes_checked` (checked).
          */
         ReviewEventFacts: {
+            /**
+             * Format: int32
+             * @description `changes_checked`: how many changes the answer checked "looks good".
+             */
+            checked?: number | null;
             /** Format: int32 */
             comments?: number | null;
             /** @description `approved | declined` (extra-round decisions). */
@@ -3738,6 +3753,10 @@ export interface components {
             /** Format: uuid */
             milestone_id: string;
             milestone_name: string;
+            /**
+             * @description Only for a declined extra round: "Extra round not accepted: {note}". Any other "not
+             *     counted" reason is the studio's own and never sent.
+             */
             not_counted_reason?: string | null;
             /** Format: int32 */
             number: number;
@@ -6958,7 +6977,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description review_not_complete, note_required, note_too_long */
+            /** @description review_not_complete, note_required, note_too_long, project_archived */
             422: {
                 headers: {
                     [name: string]: unknown;

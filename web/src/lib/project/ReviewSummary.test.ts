@@ -169,3 +169,19 @@ describe('projects_home_turn_and_rounds_cells', () => {
 		expect(roundsText({ rounds_used: 4, round_limit: 3, extra_rounds: 1 })).toBe('4/3 (+1 extra)');
 	});
 });
+
+describe('reopened review (gate P-8, C-6)', () => {
+	const reopened = { reopened: true, reopened_at: '2026-12-04T06:30:00Z', reopen_reason: 'The brand colour changed.' };
+
+	it('both sides read it as reopened, with the reason, never as approved', () => {
+		const s = reviewLine(studio({ ...reopened, milestone_status: 'in_progress' }), 'studio', TODAY);
+		expect(s.text).toMatch(/^Reopened /);
+		expect(s.text).toContain('with the client again');
+		expect(s.detail).toBe('“The brand colour changed.”');
+		const c = reviewLine(client({ ...reopened }), 'client', TODAY);
+		expect(c.text).toMatch(/^Reopened by the studio /);
+		expect(c.text).toContain('you can comment again');
+		expect(c.detail).toBe('“The brand colour changed.”');
+		expect(`${s.text} ${c.text}`).not.toContain('Approved');
+	});
+});

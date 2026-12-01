@@ -3489,7 +3489,7 @@
             "description": ""
           },
           "422": {
-            "description": "review_not_complete, note_required, note_too_long"
+            "description": "review_not_complete, note_required, note_too_long, project_archived"
           }
         },
         "security": [
@@ -9935,7 +9935,8 @@
           "version_approved",
           "extra_round_requested",
           "extra_round_decided",
-          "review_reopened"
+          "review_reopened",
+          "changes_checked"
         ]
       },
       "HolidayView": {
@@ -10706,7 +10707,8 @@
           "items_approved",
           "addressed_total",
           "addressed_checked",
-          "drafts"
+          "drafts",
+          "reopened"
         ],
         "properties": {
           "addressed_checked": {
@@ -10794,6 +10796,22 @@
           "milestone_status": {
             "$ref": "#/components/schemas/WorkStatus"
           },
+          "reopen_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reopened": {
+            "type": "boolean",
+            "description": "Reopened by the studio and not approved again yet (C-6, P-8): the client may comment\nagain. With when and why (the reason the project history shows too)."
+          },
+          "reopened_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
           },
@@ -10819,6 +10837,7 @@
           "items_approved",
           "addressed_total",
           "addressed_checked",
+          "reopened",
           "logged_count",
           "client_started"
         ],
@@ -10933,6 +10952,10 @@
               "string",
               "null"
             ]
+          },
+          "reopened": {
+            "type": "boolean",
+            "description": "Reopened and not approved again yet: the review is the client's again (C-6, P-8)."
           },
           "reopened_at": {
             "type": [
@@ -12545,11 +12568,19 @@
       },
       "ReviewEventFacts": {
         "type": "object",
-        "description": "A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in\n`project_history.facts`; every field but the milestone is optional by kind:\n`feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,\nitems_approved), `version_approved` (items_approved), `extra_round_requested` (round),\n`extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason).",
+        "description": "A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in\n`project_history.facts`; every field but the milestone is optional by kind:\n`feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,\nitems_approved), `version_approved` (items_approved), `extra_round_requested` (round),\n`extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason),\n`changes_checked` (checked).",
         "required": [
           "milestone_name"
         ],
         "properties": {
+          "checked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`changes_checked`: how many changes the answer checked \"looks good\"."
+          },
           "comments": {
             "type": [
               "integer",
@@ -12926,7 +12957,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Only for a declined extra round: \"Extra round not accepted: {note}\". Any other \"not\ncounted\" reason is the studio's own and never sent."
           },
           "number": {
             "type": "integer",

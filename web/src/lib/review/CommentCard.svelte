@@ -24,6 +24,8 @@
 		busy = false,
 		projectId,
 		onreopen,
+		onlog,
+		versionId,
 		onchanged,
 		onselect,
 		onhold,
@@ -40,6 +42,9 @@
 		/** With `onreopen`: the client's check of an addressed comment (D16). */
 		projectId?: string;
 		onreopen?: (commentId: string) => void;
+		/** Studio, Log mode (gate P-1): log the client's "still needs work" on a change of `versionId`. */
+		onlog?: (commentId: string) => void;
+		versionId?: string;
 		onchanged?: () => void;
 		onselect: (id: string) => void;
 		onhold?: (held: boolean) => void;
@@ -112,6 +117,9 @@
 		<!-- slice C: snapshot thumb, slice E: studio card actions (one line each) -->
 		{#if c.number != null && !unsent}<SnapshotThumb comment={c} />{/if}
 		{#if isStudioComment(c)}<StudioCardActions comment={c} />{/if}
+		{#if onlog && projectId && isStudioComment(c) && c.side === 'client' && c.status === 'addressed' && c.addressed_in === versionId}
+			<VerdictButtons {projectId} commentId={c.id} label={tag} mode="log" {onlog} />
+		{/if}
 		{#if isStudioComment(c) && c.logged_by}
 			<p class="muted small">Logged by {c.logged_by.name}</p>
 		{/if}

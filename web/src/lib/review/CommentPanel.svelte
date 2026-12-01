@@ -21,7 +21,9 @@
 		items,
 		shownItem,
 		onopen,
-		onreopen
+		onreopen,
+		onlog,
+		versionId
 	}: {
 		store: CommentStore;
 		side: 'client' | 'studio';
@@ -32,6 +34,10 @@
 		onopen: (c: Comment) => void;
 		/** Client: "Still needs work" on an addressed comment opens the composer. */
 		onreopen?: (commentId: string) => void;
+		/** Studio, Log mode (gate P-1): log "still needs work" on a change this version made. */
+		onlog?: (commentId: string) => void;
+		/** The version on the page (Log mode offers a check only on what it addressed). */
+		versionId?: string;
 	} = $props();
 
 	const m = useMutator();
@@ -197,6 +203,8 @@
 							conflicted={conflicted.has(c.id)}
 							projectId={store.project}
 							{onreopen}
+							{onlog}
+							{versionId}
 							onchanged={() => store.refresh()}
 							onselect={select}
 						/>

@@ -3,7 +3,9 @@
 	comments and the addressed changes the client checked ("looks good"), per-item Approve boxes,
 	the round line ("This becomes round 3 of 3" / "This is an extra round: the client asked for
 	it"), then Plan 3B's `recordDecision()` asks how and when the client agreed. It sends exactly
-	what it showed (D9); on `409 batch_changed` it shows the current lists again.
+	what it showed (D9); on `409 batch_changed` it shows the current lists again. With nothing
+	logged (gate P-2), it records the client's answer of checks or item approvals only: no round,
+	like the client's own send of that shape.
 -->
 <script lang="ts">
 	import Dialog from '$lib/ui/Dialog.svelte';
@@ -11,6 +13,7 @@
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { outcomeOf, recordDecision } from '$lib/ui/record.svelte';
 	import {
+		recordKind,
 		recordPayload,
 		submitBatch,
 		type BatchShown,
@@ -62,17 +65,25 @@
 	const byId = $derived(new Map(comments.map((c) => [c.id, c])));
 	const describe = (id: string): ListedComment => byId.get(id) ?? { id, label: 'Comment', item: '' };
 	const approvable = $derived(items.filter((i) => !i.approved));
+	const kind = $derived(recordKind(shown, checks, approve));
+	const ANSWER_NOTICE = 'This is not a round: it records only what the client checked or approved.';
 
 	async function next() {
 		message = '';
 		changedNote = '';
 		const box: { changed: BatchShown | null; answer: SentAnswer | null } = { changed: null, answer: null };
+		const round = kind === 'round';
+		const listed = [
+			...shown.comments.map((id) => describe(id).label),
+			...shown.verdicts.filter((id) => checks[id]).map((id) => `Looks good: ${describe(id).label}`),
+			...approvable.filter((i) => approve[i.id]).map((i) => `Approved: ${i.name}`)
+		];
 		open = false;
 		await recordDecision({
-			title: 'Record the round for the client',
-			summary: recordNotice(panel.round_next),
-			items: shown.comments.map((id) => describe(id).label),
-			confirmLabel: 'Record the round',
+			title: round ? 'Record the round for the client' : "Record the client's answer",
+			summary: round ? recordNotice(panel.round_next) : ANSWER_NOTICE,
+			items: listed,
+			confirmLabel: round ? 'Record the round' : 'Record the answer',
 			min,
 			submit: async (agreed) => {
 				const result = await mutator.run<SentAnswer>(
@@ -88,7 +99,7 @@
 					},
 					{
 						invalidate: false,
-						done: (d) => `Recorded for the client as round ${d?.number ?? ''}.`.replace(' .', '.')
+						done: (d) => (d?.number ? `Recorded for the client as round ${d.number}.` : 'Recorded for the client.')
 					}
 				);
 				if (result.status === 'ok') box.answer = result.data;
@@ -105,13 +116,21 @@
 	}
 </script>
 
-<Dialog bind:open title="Record as round {panel.round_next.number}" size="lg" class="record-feedback-dialog">
+<Dialog
+	bind:open
+	title={shown.comments.length > 0 ? `Record as round ${panel.round_next.number}` : "Record the client's answer"}
+	size="lg"
+	class="record-feedback-dialog"
+>
 	{#if changedNote}
 		<p class="changed" role="status">{changedNote}</p>
 	{/if}
 	<h3 class="sub">Logged feedback ({shown.comments.length})</h3>
 	{#if shown.comments.length === 0}
-		<p class="muted">Nothing is logged yet. Log what the client told you first.</p>
+		<p class="muted">
+			Nothing is logged. To record comments, log what the client told you first; you can still record the changes
+			they checked or the items they approved.
+		</p>
 	{:else}
 		<ul class="list">
 			{#each shown.comments as id (id)}
@@ -135,15 +154,15 @@
 			{/each}
 		</fieldset>
 	{/if}
-	<p><strong>{recordNotice(panel.round_next)}</strong></p>
+	<p><strong>{kind === 'round' ? recordNotice(panel.round_next) : kind === 'answer' ? ANSWER_NOTICE : ''}</strong></p>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>
 		<button
 			type="button"
 			class="btn primary"
-			aria-disabled={shown.comments.length === 0}
-			onclick={() => shown.comments.length > 0 && next()}
+			aria-disabled={kind === 'nothing'}
+			onclick={() => kind !== 'nothing' && next()}
 			data-testid="record-feedback-next">Next: how they agreed</button
 		>
 	</div>

@@ -267,6 +267,24 @@ describe('history_lines_review_kinds', () => {
 		expect(line(forStudio, 'studio').text).toBe('Version 2 of Hero film approved for the client by Lena Ortiz · agreed on a call');
 	});
 
+	it('words an answer of checks only, the client’s own or recorded with the note verbatim (gate C-2, P-2)', () => {
+		expect(line(client({ kind: 'changes_checked', by: riya, facts: { ...hero, checked: 2 } }), 'client')).toEqual({
+			text: '2 changes checked on Version 2 of Hero film by Riya Shah'
+		});
+		const recorded = client({
+			kind: 'changes_checked',
+			by: { side: 'studio' },
+			at: '2026-12-04T10:00:00Z',
+			happened_on: '2026-12-04',
+			on_behalf: { via: 'call', agreed_on: '2026-12-04', note: 'Riya said the cap looks right now.' },
+			facts: { ...hero, checked: 1 }
+		});
+		expect(line(recorded, 'client')).toEqual({
+			text: '1 change checked on Version 2 of Hero film by the studio on your behalf · agreed on a call',
+			detail: '“Riya said the cap looks right now.”'
+		});
+	});
+
 	it('words the studio’s own review events for both audiences', () => {
 		const declined = { kind: 'extra_round_decided' as const, facts: { ...hero, round: 4, decision: 'declined', reason: 'Out of scope.' } };
 		expect(line(client({ ...declined, by: { side: 'studio' } }), 'client')).toEqual({

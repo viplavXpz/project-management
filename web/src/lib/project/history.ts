@@ -111,6 +111,10 @@ function reviewLine(
 		}
 		case 'version_approved':
 			return line(`${target} approved ${who}`, note);
+		case 'changes_checked': {
+			const n = f.checked ?? 0;
+			return line(`${n} ${n === 1 ? 'change' : 'changes'} checked on ${target} ${who}`, note);
+		}
 		case 'extra_round_requested':
 			return line(`Extra round asked for on ${target}${round} ${who}`, note);
 		case 'extra_round_decided': {

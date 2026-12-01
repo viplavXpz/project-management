@@ -364,6 +364,7 @@ Object.assign(MESSAGES, {
 		'Your client lead approves, or tells the studio, who records it for you.',
 	item_not_in_version: "That item isn't part of this version. Reload the page.",
 	pending_comments: 'Send or delete your draft comments first.',
+	send_comments_first: 'Send your comments first, or approve after the studio answers.',
 	already_not_counted: 'This round is already marked as not counted.',
 	batch_changed: 'Your team changed the drafts. Check the list again before sending.',
 	// Review status, sharing and release
@@ -378,9 +379,11 @@ Object.assign(MESSAGES, {
 		"Nothing has been shared for review yet. Share the final version, then get or record the client's approval before releasing.",
 	// Feedback logged by the studio (Plan 3B)
 	not_logged: 'This feedback has already been recorded, so it can no longer be changed.',
-	nothing_to_record: 'There is nothing to record yet. Log what the client said, or check a change.',
+	nothing_to_record:
+		'There is nothing to record yet. Log what the client said, or tick a change they checked or an item they approved.',
 	logged_feedback_pending: 'Record or discard the logged feedback first.',
 	// Never expected: the server refused a decision without its record (a bug, not a person's
 	// mistake).
-	client_decision_unrecorded: 'Something went wrong on our side. Please try again.'
+	client_decision_unrecorded: 'Something went wrong on our side. Please try again.',
+	comment_not_recorded: 'Something went wrong on our side. Please try again.'
 });

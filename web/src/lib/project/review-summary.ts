@@ -5,6 +5,7 @@
  * it to the studio and "on your behalf" to the client, never a studio name (D41).
  */
 import type { components } from '$lib/api/schema';
+import { istToday } from '$lib/format';
 import { dayText, viaPhrase } from './history';
 
 type S = components['schemas'];
@@ -48,6 +49,13 @@ export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 
 	const version = m.client_number ? `Version ${m.client_number}` : 'The version';
 	switch (m.state) {
 		case 'with_client': {
+			// Gate P-8 / C-6: a reopened review is the client's again until it is approved again.
+			if (m.reopened) {
+				const on = m.reopened_at ? ` ${dayText(istToday(new Date(m.reopened_at)), today)}` : '';
+				return audience === 'studio'
+					? line(`Reopened${on} · with the client again`, 'neutral', quoted(m.reopen_reason))
+					: line(`Reopened by the studio${on} · you can comment again`, 'neutral', quoted(m.reopen_reason));
+			}
 			if (audience === 'studio') {
 				const s = m as ReviewStudio;
 				const since = s.with_client_since ? `With client since ${shortDay(s.with_client_since)}` : 'With client';

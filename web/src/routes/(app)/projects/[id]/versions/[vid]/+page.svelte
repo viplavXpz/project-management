@@ -384,8 +384,10 @@
 
 	// "Still needs work" on an addressed comment (D16): the composer opens with the old mark and
 	// posts a draft that reopens the original at the next send.
-	let reopening = $state<{ id: string; item: string } | null>(null);
-	async function reopenComment(id: string) {
+	// Studio, Log mode (gate P-1): the client said "still needs work" outside the portal; the
+	// composer opens on the old mark and logs a comment that reopens the original when recorded.
+	let reopening = $state<{ id: string; item: string; log: boolean } | null>(null);
+	async function reopenComment(id: string, log = false) {
 		const old = (store.comments as Comment[]).find((c) => c.id === id);
 		const item = old && items.find((i) => i.slot_name === old.slot_name);
 		if (!old || !item) {
@@ -401,7 +403,7 @@
 		const anchor: AnchorBody = { kind: a.kind, x: a.x, y: a.y, w: a.w, h: a.h, frame: a.frame, range: a.range, pin: a.pin };
 		composeError = '';
 		composeRange = null;
-		reopening = { id, item: item.id };
+		reopening = { id, item: item.id, log };
 		pending = { anchor, at: trigger ?? { x: 200, y: 200 } };
 		composing = true;
 	}
@@ -409,14 +411,25 @@
 	async function saveReopen(body: string) {
 		if (!pending || !reopening) return;
 		const target = reopening;
+		const project = encodeURIComponent(data.id);
 		const result = await mutator.run(
 			() =>
-				sendJson(fetch, 'POST', `/api/projects/${encodeURIComponent(data.id)}/comments/${encodeURIComponent(target.id)}/reopen`, {
-					item_id: target.item,
-					body,
-					anchor: pending!.anchor
-				}),
-			{ invalidate: false, done: 'Draft saved. Only your team sees it.' }
+				target.log
+					? sendJson(fetch, 'POST', `/api/projects/${project}/versions/${encodeURIComponent(data.version.id)}/logged-comments`, {
+							item_id: target.item,
+							body,
+							anchor: pending!.anchor,
+							reopens: target.id
+						})
+					: sendJson(fetch, 'POST', `/api/projects/${project}/comments/${encodeURIComponent(target.id)}/reopen`, {
+							item_id: target.item,
+							body,
+							anchor: pending!.anchor
+						}),
+			{
+				invalidate: false,
+				done: target.log ? 'Logged. It reopens the change when you record the round.' : 'Draft saved. Only your team sees it.'
+			}
 		);
 		if (result.status === 'ok') {
 			composing = false;
@@ -689,7 +702,16 @@
 					</p>
 				{/if}
 				<section aria-labelledby="comments-title">
-					<CommentPanel {store} side={data.side} items={panelItems} shownItem={shown?.id ?? null} onopen={openComment} onreopen={reopenComment} />
+					<CommentPanel
+						{store}
+						side={data.side}
+						items={panelItems}
+						shownItem={shown?.id ?? null}
+						onopen={openComment}
+						onreopen={reopenComment}
+						onlog={logMode && store.mayLog && store.log.allowed ? (id) => reopenComment(id, true) : undefined}
+						versionId={data.version.id}
+					/>
 				</section>
 			</aside>
 		</div>

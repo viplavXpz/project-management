@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recordPayload, sendPayload, submitBatch, type BatchShown } from './dialogs';
+import { recordKind, recordPayload, sendPayload, submitBatch, type BatchShown } from './dialogs';
 
 const agreed = { via: 'call' as const, agreed_on: '2026-12-02', note: 'Agreed on the call.' };
 
@@ -60,5 +60,16 @@ describe('batch_changed_rerenders', () => {
 			})) as unknown as typeof fetch;
 		const r = await submitBatch(fetchFn, '/record', {}, 'logged');
 		expect(r.changed).toEqual({ comments: ['l2'], verdicts: ['a1'] });
+	});
+});
+
+describe('recorded answer without comments (gate P-2)', () => {
+	it('records a round with logged comments, an answer with checks or approvals only, else nothing', () => {
+		expect(recordKind({ comments: ['l1'], verdicts: [] }, {}, {})).toBe('round');
+		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: true }, {})).toBe('answer');
+		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: false }, { i1: true })).toBe('answer');
+		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: false }, { i1: false })).toBe('nothing');
+		// A tick on a comment the dialog no longer lists does not count.
+		expect(recordKind({ comments: [], verdicts: [] }, { gone: true }, {})).toBe('nothing');
 	});
 });

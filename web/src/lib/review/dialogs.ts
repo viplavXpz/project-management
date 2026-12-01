@@ -40,6 +40,21 @@ export function recordPayload(
 	};
 }
 
+/**
+ * What a record-feedback press records (gate P-2): a `round` when logged comments are listed;
+ * otherwise the client's `answer` of checks or item approvals only (no round, as the client's
+ * own send of that shape); `nothing` when nothing is ticked.
+ */
+export function recordKind(
+	shown: BatchShown,
+	checks: Record<string, boolean>,
+	approve: Record<string, boolean>
+): 'round' | 'answer' | 'nothing' {
+	if (shown.comments.length > 0) return 'round';
+	const checked = shown.verdicts.some((id) => checks[id]);
+	return checked || ticked(approve).length > 0 ? 'answer' : 'nothing';
+}
+
 /** The answer of a send, with the current lists when the batch changed. */
 export interface BatchAnswer {
 	res: Response;
