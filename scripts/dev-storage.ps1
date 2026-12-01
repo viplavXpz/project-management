@@ -1,7 +1,7 @@
 # Starts the local S3-compatible storage (Garage, container xp-test-garage) on localhost:3900
 # and initialises it idempotently: single-node layout, the dev key from .env.example, the
 # bucket xperienz-dev, and the bucket's CORS (http://localhost:5173-5176, one per parallel browser-test
-# worker, and :4173, each at the E2E_PORT_OFFSETs 0, 200 and 400: storage::dev_app_origins) and lifecycle.
+# worker, and :4173, each at the E2E_PORT_OFFSETs 0, 200, 400, 600 and 800: storage::dev_app_origins) and lifecycle.
 # Dev and tests only; production uses Backblaze B2. Safe to re-run.
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
