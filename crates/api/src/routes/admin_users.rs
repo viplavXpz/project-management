@@ -405,6 +405,17 @@ async fn update(
         {
             return Err(unprocessable("never_accepted"));
         }
+        // Plan 8 H5: an erased person has no name or contact left and never comes back.
+        if body.status == Some(StatusIn::Active) && before.status != AccountStatus::Active {
+            let erased: bool =
+                sqlx::query_scalar("select erased_at is not null from app.users where id = $1")
+                    .bind(target.as_uuid())
+                    .fetch_one(&mut *conn)
+                    .await?;
+            if erased {
+                return Err(unprocessable("person_erased"));
+            }
+        }
 
         // Apply.
         if let Some(role) = new_role

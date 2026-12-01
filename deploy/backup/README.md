@@ -76,6 +76,14 @@ says where the safety dump is (the newest file in `deploy/backup/local/`): resto
 get back to where you were. Everyone stays signed in only if their session existed at the time
 of the dump. Media objects are not restored: see "Restore and media" in section 7.
 
+**Erasures survive a restore (Plan 8 H5).** Before dropping the database, `restore.sh` copies
+the privacy ledger (`app.privacy_requests`: ids, kinds, instants and reasons, no personal data)
+to `deploy/backup/local/privacy-ledger-*.copy`; after `pg_restore` it puts those rows back and
+runs `select app.privacy_reapply()`, which erases again everyone erased after the dump and
+removes again every agreement note redacted after it (idempotent). The script prints how many it
+re-applied. Backups themselves keep the old details until they age out (30 days); that is what
+the erasure dialog tells the Admin. See `docs/operations/personal-data.md`.
+
 If the server itself is gone: provision a new one, check out the same release, restore
 `deploy/.env` from the password manager, `xp up -d postgres` (first start creates the roles from
 the same passwords), then run the restore as above and `xp up -d`.

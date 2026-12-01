@@ -116,6 +116,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/people/{id}/data-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["erase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/preview/exit": {
         parameters: {
             query?: never;
@@ -142,6 +190,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2762,6 +2858,14 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
+        EraseBody: {
+            /** @description The person's name, typed by the Admin. */
+            confirm_name: string;
+            /** @description Why (1–300 characters, without the person's name or contact details). */
+            reason: string;
+            /** @description Agreement notes (on-behalf record ids) to replace; each on one of their projects. */
+            redact_notes?: string[];
+        };
         ExtraRoundDecideBody: {
             decision: components["schemas"]["Decision"];
             /** @description Required to decline (the client reads it); 1–500 characters. */
@@ -3072,6 +3176,28 @@ export interface components {
             studio_caps: string[];
             user_id: components["schemas"]["UserId"];
         };
+        MediaDeleteBody: {
+            /** @description The project code, typed by the Admin (case-insensitive). */
+            confirm_code: string;
+        };
+        MediaDeleted: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int32 */
+            files: number;
+        };
+        /** @description The newest deletion of the project's media that is not undone. */
+        MediaDeletionView: {
+            /** Format: int64 */
+            bytes: number;
+            deleted_at: string;
+            deleted_by: string;
+            /** Format: int32 */
+            files: number;
+            restorable: boolean;
+            /** @description After this instant the objects are queued for purge and it cannot be undone. */
+            restore_until: string;
+        };
         /**
          * @description What kind of media a file is; decides its pipeline and player.
          * @enum {string}
@@ -3137,6 +3263,10 @@ export interface components {
         };
         MediaPoster: {
             url: string;
+        };
+        MediaRestored: {
+            /** Format: int32 */
+            files: number;
         };
         MediaSettingsBody: {
             /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
@@ -3434,6 +3564,19 @@ export interface components {
             /** @description Project names. */
             projects: string[];
         };
+        /** @description The person as the personal-data page shows them. */
+        PersonPrivacyView: {
+            display_name: string;
+            /** @description Set once the person has been erased. */
+            erased_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Notes mentioning them first, then the other notes on their projects. */
+            notes: components["schemas"]["PrivacyNoteView"][];
+            /** @description `studio | client`. */
+            side: string;
+            status: string;
+        };
         PersonRef: {
             name: string;
             /** Format: uuid */
@@ -3527,6 +3670,21 @@ export interface components {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
         };
+        /** @description An agreement note on one of the person's projects. */
+        PrivacyNoteView: {
+            /** Format: date */
+            agreed_on: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The note contains the person's name, email or phone. */
+            mentions: boolean;
+            note: string;
+            project_code: string;
+            project_name: string;
+            recorded_at: string;
+            /** @description Already removed at someone's request. */
+            redacted: boolean;
+        };
         ProjectBody: {
             display_name: string;
             email?: string | null;
@@ -3547,6 +3705,14 @@ export interface components {
          *     client users (per-audience projections; data is removed, never hidden).
          */
         ProjectListDoc: components["schemas"]["ProjectSummaryStudio"][] | components["schemas"]["ProjectSummaryClient"][];
+        ProjectMediaView: {
+            archived: boolean;
+            deleted?: null | components["schemas"]["MediaDeletionView"];
+            /** Format: int64 */
+            live_bytes: number;
+            /** Format: int64 */
+            live_files: number;
+        };
         ProjectPeopleClient: {
             people: components["schemas"]["ProjectPersonClient"][];
             roles: components["schemas"]["RoleChoice"][];
@@ -5002,6 +5168,112 @@ export interface operations {
             };
         };
     };
+    export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's data as a JSON attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    erase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EraseBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description cannot_erase_self, last_admin, confirm_mismatch, not_on_their_projects, already_erased, invalid_reason, reason_has_personal_data, role_exceeds_actor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonPrivacyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     exit: {
         parameters: {
             query?: never;
@@ -5060,6 +5332,126 @@ export interface operations {
                 content?: never;
             };
             /** @description preview_needs_all_projects, preview_target_stronger, preview_access_ended */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMediaView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaDeleteBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaDeleted"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_not_archived, confirm_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRestored"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description nothing_to_restore, too_late_to_restore */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -62,6 +62,9 @@ const ALL_TABLES: &[&str] = &[
     "version_items",
     "versions",
     "working_calendar",
+    // Plan 8:
+    "media_batch",
+    "privacy_requests",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -515,6 +518,25 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // Plan 8 H5: a privacy ledger row and a media batch.
+    sqlx::query(
+        "insert into app.privacy_requests (studio_id, kind, subject_user, at, by_user, reason)          values ($1, 'export', $2, now(), $3, 'Personal data export')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.riya.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.media_batch (studio_id, project_id, file_ids, bytes, deleted_at, deleted_by)          values ($1, $2, array[gen_random_uuid()], 1, now(), $3)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -904,6 +926,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "create_default_calendar",
         "current_side",
         "current_studio_id",
+        "current_user_has_studio_cap",
         "delivery_attempt",
         "delivery_start",
         "gc_rejected_original",
@@ -918,11 +941,21 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_reserve_request",
         "job_enqueue",
         "lock_media_project",
+        "media_delete_project",
+        "media_restore_project",
         "milestone_people",
         "my_company_ids",
         "next_version_number",
         "on_behalf_matches",
         "on_behalf_subject_open",
+        "privacy_erase_core",
+        "privacy_erase_user",
+        "privacy_log_export",
+        "privacy_note_is_theirs",
+        "privacy_reapply",
+        "privacy_redact_core",
+        "privacy_redact_note",
+        "privacy_session_summary",
         "recording_decision",
         "release_unassigned",
         "review_complete",
@@ -947,7 +980,18 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         let app_exec: bool = r.get(6);
         assert_eq!(owner, "xp_migrator", "{name}: owner");
         assert!(!public_exec, "{name}: EXECUTE must be revoked from PUBLIC");
-        assert!(app_exec, "{name}: xp_app needs EXECUTE");
+        // Plan 8 H5: the privacy cores and the restore replay are the owner's alone.
+        let owner_only = [
+            "privacy_erase_core",
+            "privacy_reapply",
+            "privacy_redact_core",
+            "privacy_scrub",
+        ];
+        assert_eq!(
+            app_exec,
+            !owner_only.contains(&name.as_str()),
+            "{name}: xp_app EXECUTE"
+        );
         if secdef {
             assert_eq!(
                 config,

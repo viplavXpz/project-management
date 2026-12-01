@@ -20,9 +20,9 @@ pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
 #[cfg(feature = "test-endpoints")]
-pub mod test_support_schedule;
-#[cfg(feature = "test-endpoints")]
 pub mod test_support_my_work;
+#[cfg(feature = "test-endpoints")]
+pub mod test_support_schedule;
 
 pub use config::{Config, ConfigError};
 pub use state::AppState;
@@ -79,6 +79,9 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
+        // Plan 8:
+        .merge(routes::privacy::router())
+        .merge(routes::project_media_admin::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app

@@ -406,3 +406,17 @@ Object.assign(MESSAGES, {
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });
+// Plan 8: personal data and project media
+Object.assign(MESSAGES, {
+	cannot_erase_self: "You can't erase your own data. Ask another Admin.",
+	confirm_mismatch: "That doesn't match. Type it exactly as shown.",
+	not_on_their_projects: 'Only notes on their own projects can be removed with their data.',
+	already_erased: "This person's data has already been erased.",
+	invalid_reason: 'Say why, in up to 300 characters.',
+	reason_has_personal_data: "Leave their name and contact details out of the reason: it is kept after they're erased.",
+	person_erased: "This person's data was erased, so they can't be reactivated. Invite them again if they come back.",
+	project_not_archived: 'Archive the project first. Media can only be deleted from archived projects.',
+	nothing_to_restore: 'There is no deleted media to restore.',
+	too_late_to_restore:
+		'Too late to restore here: the files are already being removed from storage. For 30 more days they can still be recovered from the storage safety copy (see docs/operations/personal-data.md).'
+});
