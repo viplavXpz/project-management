@@ -13,7 +13,9 @@
 	then calls `onchanged`, so the player never reloads while someone writes.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
+	import { istToday } from '$lib/format';
+	import { versionDueLine } from '$lib/project/review-summary';
 	import { api, sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -31,7 +33,8 @@
 		type RoundPanelClient,
 		type RoundPanelStudio
 	} from './dialogs';
-	import { addressedLine, agreedLine, dayMonth } from './round-lines';
+	import { addressedLine, agreedLine, dayMonth, recordLabel } from './round-lines';
+	import { noteDetail } from './review-rules';
 
 	let {
 		projectId,
@@ -72,6 +75,20 @@
 	let recordedNotice = $state('');
 	/** The label `/requests` gives the pending extra round: "Extra round 4 · Layout review". */
 	let requestLabels = $state<Record<string, string>>({});
+	/** P-10: "Feedback due Tue 8 Dec" while this version waits on the client (both audiences). */
+	let dueText = $state('');
+
+	async function loadDue() {
+		try {
+			const res = await api(fetch, `/api/projects/${projectId}/review`);
+			if (!res.ok) return;
+			const body = (await res.json()) as { milestones?: Parameters<typeof versionDueLine>[0] };
+			dueText = versionDueLine(body.milestones ?? [], versionId, istToday());
+		} catch {
+			// Extra information: the bar works without it.
+		}
+	}
+	onMount(() => void loadDue());
 
 	export async function refresh() {
 		const res = await api(fetch, `/api/projects/${projectId}/versions/${versionId}/round`);
@@ -105,6 +122,7 @@
 	}
 
 	async function changed() {
+		void loadDue();
 		await refresh();
 		onchanged?.();
 	}
@@ -145,10 +163,13 @@
 </script>
 
 {#if panel}
-	<div class="review-actions" data-testid="review-actions">
+	<div class="review-actions" data-testid="review-actions" data-bottom-bar>
 		<div class="bar">
-			{#if writable}
-				<RoundBadge next={panel.round_next} />
+			{#if writable && !(client && panel.extra_pending)}
+				<RoundBadge next={panel.round_next} audience={studio ? 'studio' : 'client'} />
+			{/if}
+			{#if dueText}
+				<p class="hint" data-testid="due-line">{dueText}</p>
 			{/if}
 			{#if client && client.addressed_total > 0}
 				<p class="hint" data-testid="addressed-line">{addressedLine(client.addressed_total, client.addressed_total + client.carried_open)}</p>
@@ -174,7 +195,7 @@
 			{:else if studio}
 				{#if writable && studio.may_record}
 					<button type="button" class="btn primary" onclick={() => (recordOpen = true)} data-testid="record-round">
-						Record as round {studio.round_next.number}
+						{recordLabel(studio.round_next, studio.logged.length)}
 					</button>
 					<button
 						type="button"
@@ -207,6 +228,9 @@
 				{#if client}
 					{#if client.approved?.on_behalf}
 						Approved for you by the studio · {agreedLine(client.approved.on_behalf)}.
+						{#if noteDetail(client.approved.on_behalf.note)}
+							<span class="detail" data-testid="approval-note">{noteDetail(client.approved.on_behalf.note)}</span>
+						{/if}
 						{#if client.drafts.length > 0}
 							The studio recorded your approval on {dayMonth(client.approved.on)}; your unsent comments were not sent.
 						{/if}
@@ -215,6 +239,9 @@
 					{/if}
 				{:else if studio?.approved?.on_behalf}
 					Approved for the client by {studio.approved.on_behalf.recorded_by.name} · {agreedLine(studio.approved.on_behalf)}.
+					{#if noteDetail(studio.approved.on_behalf.note)}
+						<span class="detail" data-testid="approval-note">{noteDetail(studio.approved.on_behalf.note)}</span>
+					{/if}
 				{:else if studio?.approved}
 					Approved by the client on {dayMonth(studio.approved.on)}.
 				{/if}
@@ -293,6 +320,10 @@
 		border: 1px solid var(--border);
 		border-radius: 0.5rem;
 	}
+	.detail {
+		display: block;
+		color: var(--text-2);
+	}
 	@media (max-width: 767px) {
 		.review-actions {
 			position: sticky;
@@ -301,6 +332,12 @@
 			padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
 			border-top: 1px solid var(--border);
 			z-index: 5;
+		}
+		/* P-3: with several items the page's fixed item bar (about 64 px tall, z 50) sits at the
+		   bottom, so these actions stick just above it instead of under it. */
+		:global(.review:has(.bottom-bar)) .review-actions {
+			bottom: calc(64px + env(safe-area-inset-bottom));
+			padding-bottom: 0.5rem;
 		}
 	}
 </style>

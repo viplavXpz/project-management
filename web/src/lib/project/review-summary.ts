@@ -7,6 +7,7 @@
 import type { components } from '$lib/api/schema';
 import { istToday } from '$lib/format';
 import { dayText, viaPhrase } from './history';
+import { dueLine } from '$lib/review/vocabulary';
 
 type S = components['schemas'];
 export type ReviewStudio = S['MilestoneReviewStudio'];
@@ -102,7 +103,7 @@ export interface ActionItem {
 	action?: string;
 }
 
-/** The client's "Your action" items from the reviews: what to review, drafts to send, extra rounds waiting. */
+/** The client's "Your action" items from the reviews: what to review and drafts to send. */
 export function clientActions(
 	projectId: string,
 	reviews: ReviewClient[],
@@ -123,15 +124,14 @@ export function clientActions(
 			});
 		}
 		if (powers.send && m.drafts > 0 && m.state !== 'approved') {
+			// P-12: the reminder opens the version where the drafts are. (A pending extra round is the
+			// studio's move, not the client's action: the review line says so, P-5.)
 			out.push({
 				key: `drafts-${m.milestone_id}`,
-				text: `Your team has ${m.drafts} draft ${m.drafts === 1 ? 'comment' : 'comments'} waiting to be sent`
-			});
-		}
-		if (m.state === 'extra_pending') {
-			out.push({
-				key: `extra-${m.milestone_id}`,
-				text: `Waiting for the studio to accept your extra round (${m.milestone_name})`
+				text: `Your team has ${m.drafts} draft ${m.drafts === 1 ? 'comment' : 'comments'} waiting to be sent`,
+				...(m.current_version
+					? { href: `/projects/${projectId}/versions/${m.current_version}`, action: 'Open the drafts' }
+					: {})
 			});
 		}
 	}
@@ -160,7 +160,24 @@ export function turnText(
 	return left === 1 ? 'Client · due tomorrow' : `Client · due in ${left} days`;
 }
 
-/** The Projects home "Rounds" cell: "1/3", "4/3 (+1 extra)". */
+/**
+ * The Projects home "Rounds" cell: "1/3", "3/3 (+1 extra)". `rounds_used` counts the approved
+ * extra rounds too, so the included rounds used are `rounds_used - extra_rounds` (P-7).
+ */
 export function roundsText(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
-	return `${p.rounds_used}/${p.round_limit}${p.extra_rounds > 0 ? ` (+${p.extra_rounds} extra)` : ''}`;
+	return `${Math.max(0, p.rounds_used - p.extra_rounds)}/${p.round_limit}${p.extra_rounds > 0 ? ` (+${p.extra_rounds} extra)` : ''}`;
+}
+
+/**
+ * P-10: the review page's feedback due line ("Feedback due Tue 8 Dec", "Feedback was due …") for
+ * both audiences. Only while the version waits on the client, and only for the milestone's
+ * current version; '' otherwise.
+ */
+export function versionDueLine(
+	milestones: { current_version?: string | null; state: string; feedback_due_on?: string | null }[],
+	versionId: string,
+	today: string
+): string {
+	const m = milestones.find((x) => x.current_version === versionId && x.state === 'with_client');
+	return m ? dueLine(m.feedback_due_on, today) : '';
 }

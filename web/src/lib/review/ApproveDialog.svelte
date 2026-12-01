@@ -8,6 +8,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { RoundPanelClient } from './dialogs';
+	import { approveNotes } from './review-rules';
 
 	let {
 		open = $bindable(false),
@@ -34,6 +35,8 @@
 	let message = $state('');
 	const drafts = $derived(panel.drafts.length);
 	const checks = $derived(panel.addressed_total);
+	/** P-11: what approving also does (confirms unchecked changes; the final review is the delivery sign-off). */
+	const notes = $derived(approveNotes(panel.addressed_total, panel.verdicts.length));
 
 	async function approve() {
 		message = '';
@@ -65,6 +68,7 @@
 			This completes the review. {itemCount} {itemCount === 1 ? 'item' : 'items'}{#if checks > 0}, {checks}
 				checked {checks === 1 ? 'change' : 'changes'}{/if}.
 		</p>
+		{#each notes as note (note)}<p data-testid="approve-note">{note}</p>{/each}
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
 			<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>

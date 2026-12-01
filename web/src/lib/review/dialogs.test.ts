@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recordKind, recordPayload, sendPayload, submitBatch, type BatchShown } from './dialogs';
+import {
+	approveBoxLabel,
+	checkedLine,
+	recordKind,
+	recordPayload,
+	sendPayload,
+	submitBatch,
+	type BatchShown
+} from './dialogs';
 
 const agreed = { via: 'call' as const, agreed_on: '2026-12-02', note: 'Agreed on the call.' };
 
@@ -71,5 +79,16 @@ describe('recorded answer without comments (gate P-2)', () => {
 		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: false }, { i1: false })).toBe('nothing');
 		// A tick on a comment the dialog no longer lists does not count.
 		expect(recordKind({ comments: [], verdicts: [] }, { gone: true }, {})).toBe('nothing');
+	});
+});
+
+describe('send_dialog_wording', () => {
+	it('has no double colon in a check line and one shape for every approve box (P-16, QA-8)', () => {
+		const line = checkedLine('#4 · Riya: Make the cap darker');
+		expect(line).toBe('Looks good · #4 · Riya: Make the cap darker');
+		expect(line.match(/:/g)).toHaveLength(1);
+		expect(approveBoxLabel('Hero 16:9', true)).toBe('Hero 16:9');
+		expect(approveBoxLabel('Packshot', false)).toBe('Packshot (no comments yet)');
+		expect(approveBoxLabel('Packshot', false)).not.toMatch(/: /);
 	});
 });

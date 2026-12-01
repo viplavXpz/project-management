@@ -1,0 +1,35 @@
+/**
+ * The toasts' rules, pure so they are tested (QA-5): a repeated identical toast collapses into
+ * one with a count, and the stack sits above any bar fixed to the bottom of the screen.
+ */
+
+export interface ToastLike {
+	id: number;
+	text: string;
+	tone: 'ok' | 'error';
+	count?: number;
+}
+
+/** The index of a toast already showing the same text and tone, or -1. */
+export function findRepeat(list: ToastLike[], text: string, tone: ToastLike['tone']): number {
+	return list.findIndex((t) => t.text === text && t.tone === tone);
+}
+
+/** "Saved" or "Saved (×3)". */
+export function toastText(t: ToastLike): string {
+	return t.count && t.count > 1 ? `${t.text} (×${t.count})` : t.text;
+}
+
+/**
+ * How many pixels the toast stack must be raised so it does not cover the bars stacked at the
+ * bottom edge: `bars` are the bounding boxes (viewport pixels) of the page's bottom bars. A bar
+ * counts when it touches the bottom edge or the top of a bar that does (the item bar with the
+ * review actions stacked on it); bars in the page flow, away from the edge, are ignored.
+ */
+export function toastLift(bars: { top: number; bottom: number }[], viewportHeight: number, gap = 8): number {
+	let edge = viewportHeight;
+	for (const b of [...bars].sort((x, y) => y.bottom - x.bottom)) {
+		if (b.bottom >= edge - 2 && b.top < edge) edge = b.top;
+	}
+	return edge < viewportHeight ? viewportHeight - edge + gap : 0;
+}

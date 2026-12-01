@@ -55,6 +55,19 @@ export function recordKind(
 	return checked || ticked(approve).length > 0 ? 'answer' : 'nothing';
 }
 
+/**
+ * A "looks good" check in the send dialog. The comment's label already holds a colon
+ * ("#4 · Riya: Make the cap darker"), so the line uses a dot, never a second colon (P-16, QA-8).
+ */
+export function checkedLine(label: string): string {
+	return `Looks good · ${label}`;
+}
+
+/** An item's approve box: every box reads the same way; an item nobody commented on says so (QA-8). */
+export function approveBoxLabel(name: string, commented: boolean): string {
+	return commented ? name : `${name} (no comments yet)`;
+}
+
 /** The answer of a send, with the current lists when the batch changed. */
 export interface BatchAnswer {
 	res: Response;

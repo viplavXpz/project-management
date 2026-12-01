@@ -76,10 +76,13 @@
 </div>
 
 <style>
+	/* Above the annotation layer, so a mark stays tappable while marking (P-15); only the marks
+	   take pointer events, the rest of the layer lets them through. */
 	.markers {
 		position: absolute;
 		inset: 0;
 		pointer-events: none;
+		z-index: 2;
 	}
 	.area {
 		position: absolute;

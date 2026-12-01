@@ -13,7 +13,7 @@
 	what is true.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -31,6 +31,7 @@
 		toggleOne,
 		type BoardFilters
 	} from './board';
+	import { shouldRefresh } from './review-rules';
 	import { setStudioContext } from './studio-context';
 	import { markSummary, studioStatusText } from './vocabulary';
 	import type { CommentStudio } from './types';
@@ -63,6 +64,9 @@
 	let filters = $state<BoardFilters>({ round: '', status: '', assignee: '', item: '', mine: false });
 	let selected = $state(new Set<string>());
 	let bulkMessage = $state('');
+	/** P-14: when the board was last read, shown as "Last updated 14:05". */
+	let updatedAt = $state(new Date());
+	let lastRead = Date.now();
 
 	const caps = $derived(new Set(can));
 	const mayAssign = $derived(!previewing && caps.has('comment.assign'));
@@ -80,6 +84,8 @@
 			}
 			board = (await res.json()) as Board;
 			failed = false;
+			updatedAt = new Date();
+			lastRead = Date.now();
 			// Rows that left the list or can no longer be assigned drop out of the selection.
 			const keep = new Set(selectableIds(board.comments, roundsForRules));
 			selected = new Set([...selected].filter((id) => keep.has(id)));
@@ -87,6 +93,20 @@
 			failed = true;
 		}
 	}
+
+	// P-14: the board is read again when the tab comes back (focus, or becoming visible), so a
+	// colleague's change is never a stale row someone then acts on.
+	function comeBack() {
+		if (document.visibilityState === 'visible' && shouldRefresh(lastRead, Date.now())) void refresh();
+	}
+	onMount(() => {
+		window.addEventListener('focus', comeBack);
+		document.addEventListener('visibilitychange', comeBack);
+		return () => {
+			window.removeEventListener('focus', comeBack);
+			document.removeEventListener('visibilitychange', comeBack);
+		};
+	});
 
 	setStudioContext({
 		get projectId() {
@@ -177,6 +197,10 @@
 	{#if failed}
 		<p class="error-text" role="alert">Could not refresh the board. Reload the page to see it as it is now.</p>
 	{/if}
+	<p class="muted small updated" data-testid="board-updated">
+		Last updated {updatedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+		<button type="button" class="link-button" onclick={() => void refresh()}>Refresh</button>
+	</p>
 
 	{#each board.requests as r (r.id)}
 		<RequestCard
@@ -328,7 +352,13 @@
 <style>
 	.board {
 		display: grid;
+		/* A grid item may shrink below its content, so the wide table scrolls inside `.scroll`
+		   and the page itself never scrolls sideways (QA-2). */
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-4);
+	}
+	.updated {
+		margin: 0;
 	}
 	.head h1 {
 		margin-bottom: var(--space-1);
@@ -364,11 +394,32 @@
 		margin-bottom: var(--space-3);
 	}
 	.scroll {
+		/* The containing block of the table's visually hidden labels (`sr-only` is absolute), so
+		   they are clipped here too and do not widen the page. */
+		position: relative;
 		overflow-x: auto;
+		max-width: 100%;
 	}
+	/* QA-3: columns keep a readable width instead of being crushed to one word per line; the
+	   scroll container takes the overflow on a phone. */
 	table {
 		width: 100%;
+		min-width: 64rem;
 		border-collapse: collapse;
+	}
+	th {
+		white-space: nowrap;
+	}
+	td:nth-child(2),
+	td:nth-child(3),
+	td:nth-child(4),
+	td:nth-child(7),
+	td:nth-child(8) {
+		min-width: 6.5rem;
+	}
+	td:nth-child(7),
+	td:nth-child(8) {
+		white-space: nowrap;
 	}
 	th,
 	td {
@@ -383,7 +434,7 @@
 		overflow-wrap: anywhere;
 	}
 	td.actions {
-		min-width: 12rem;
+		min-width: 19rem;
 	}
 	.block {
 		display: block;

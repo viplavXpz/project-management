@@ -13,6 +13,7 @@
 	import ReviewSummary from './ReviewSummary.svelte';
 	import { api } from '$lib/api/client';
 	import { clientActions, type ReviewStateClient } from './review-summary';
+	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
 		ClientMilestone,
 		ClientPlan,
@@ -221,9 +222,7 @@
 	<p class="studio-note" data-testid="plan-update">The studio is updating the plan. You'll be asked to confirm the changes here.</p>
 {/if}
 <p class="muted" data-testid="rounds-used">
-	{project.round_limit === 0
-		? `Rounds used ${project.rounds_used} · every feedback round needs the studio's OK`
-		: `Rounds used ${project.rounds_used} of ${project.round_limit}`}{project.extra_rounds > 0 ? ` (+${project.extra_rounds} extra)` : ''}
+	{roundsUsedLine(project)}
 </p>
 <nav class="media-links" aria-label="Project files">
 	{#if can.includes('version.view_shared')}

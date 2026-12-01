@@ -124,7 +124,7 @@
 		</div>
 	</div>
 	<p class="muted small">
-		J and K move between comments.
+		<span class="kbd-hint">J and K move between comments.</span>
 		{#if store.lastUpdated}Last updated {formatInstant(store.lastUpdated.toISOString()).split(', ')[1] ?? ''}.{/if}
 		{#if store.failed}<span class="error-text">Could not check for new comments; retrying.</span>{/if}
 	</p>
@@ -257,5 +257,11 @@
 	.small {
 		margin: 0;
 		font-size: 0.85rem;
+	}
+	/* P-16: a phone has no J and K keys. */
+	@media (pointer: coarse), (max-width: 767px) {
+		.kbd-hint {
+			display: none;
+		}
 	}
 </style>

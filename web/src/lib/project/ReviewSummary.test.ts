@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clientActions, reviewLine, roundsText, shortDay, turnText, type ReviewClient, type ReviewStudio } from './review-summary';
+import { versionDueLine, clientActions, reviewLine, roundsText, shortDay, turnText, type ReviewClient, type ReviewStudio } from './review-summary';
 
 const TODAY = '2026-12-05';
 
@@ -122,7 +122,7 @@ describe('review_summary_lines', () => {
 
 describe('client_your_action_items', () => {
 	const powers = { comment: true, send: true, approve: true, request_extra: true };
-	it('lists the review to do, the drafts to send and the extra round waiting', () => {
+	it('lists the review to do and the drafts to send; a pending extra round is the studio move, not an action (P-5)', () => {
 		const items = clientActions(
 			'p1',
 			[
@@ -140,8 +140,12 @@ describe('client_your_action_items', () => {
 				href: '/projects/p1/versions/v3',
 				action: 'Open the review'
 			},
-			{ key: 'drafts-m1', text: 'Your team has 5 draft comments waiting to be sent' },
-			{ key: 'extra-m2', text: 'Waiting for the studio to accept your extra round (Packshots)' }
+			{
+				key: 'drafts-m1',
+				text: 'Your team has 5 draft comments waiting to be sent',
+				href: '/projects/p1/versions/v3',
+				action: 'Open the drafts'
+			}
 		]);
 	});
 
@@ -166,7 +170,21 @@ describe('projects_home_turn_and_rounds_cells', () => {
 
 	it('rounds as 1/3 with the approved extra rounds', () => {
 		expect(roundsText({ rounds_used: 1, round_limit: 3, extra_rounds: 0 })).toBe('1/3');
-		expect(roundsText({ rounds_used: 4, round_limit: 3, extra_rounds: 1 })).toBe('4/3 (+1 extra)');
+		expect(roundsText({ rounds_used: 4, round_limit: 3, extra_rounds: 1 })).toBe('3/3 (+1 extra)');
+	});
+});
+
+describe('review_page_due_line', () => {
+	const ms = [
+		{ current_version: 'v3', state: 'with_client', feedback_due_on: '2026-12-08' },
+		{ current_version: 'v9', state: 'approved', feedback_due_on: '2026-12-08' }
+	];
+	it('shows the due day while the version waits on the client, for the current version only (P-10)', () => {
+		expect(versionDueLine(ms, 'v3', TODAY)).toBe('Feedback due Tue 8 Dec');
+		expect(versionDueLine(ms, 'v3', '2026-12-10')).toBe('Feedback was due Tue 8 Dec');
+		expect(versionDueLine(ms, 'v9', TODAY)).toBe('');
+		expect(versionDueLine(ms, 'v1', TODAY)).toBe('');
+		expect(versionDueLine([{ current_version: 'v3', state: 'with_client' }], 'v3', TODAY)).toBe('');
 	});
 });
 

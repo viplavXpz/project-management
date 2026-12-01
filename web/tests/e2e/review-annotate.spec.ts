@@ -73,10 +73,11 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	const drag = async (body: string) => {
+	// Marks stay tappable while marking (P-15), so the second drag starts away from the first mark.
+	const drag = async (body: string, top = 0.4) => {
 		await markOn(page);
-		const a = await screenPoint(page, 0.4, 0.4);
-		const b = await screenPoint(page, 0.6, 0.6);
+		const a = await screenPoint(page, 0.4, top);
+		const b = await screenPoint(page, 0.6, top + 0.1);
 		await page.mouse.move(a.x, a.y);
 		await page.mouse.down();
 		await page.mouse.move(b.x, b.y, { steps: 5 });
@@ -85,7 +86,7 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 	};
 	await drag('At fit');
 	await page.getByRole('button', { name: 'Actual size' }).click();
-	await drag('At 100 %');
+	await drag('At 100 %', 0.55);
 	const rects = (await comments(page, f)).map((c) => c.anchor);
 	expect(rects).toHaveLength(2);
 	for (const r of rects) {

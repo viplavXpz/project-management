@@ -13,6 +13,7 @@
 	import { useMutator } from '$lib/ui/mutate.svelte';
 	import { outcomeOf, recordDecision } from '$lib/ui/record.svelte';
 	import {
+		checkedLine,
 		recordKind,
 		recordPayload,
 		submitBatch,
@@ -75,7 +76,7 @@
 		const round = kind === 'round';
 		const listed = [
 			...shown.comments.map((id) => describe(id).label),
-			...shown.verdicts.filter((id) => checks[id]).map((id) => `Looks good: ${describe(id).label}`),
+			...shown.verdicts.filter((id) => checks[id]).map((id) => checkedLine(describe(id).label)),
 			...approvable.filter((i) => approve[i.id]).map((i) => `Approved: ${i.name}`)
 		];
 		open = false;
@@ -118,7 +119,7 @@
 
 <Dialog
 	bind:open
-	title={shown.comments.length > 0 ? `Record as round ${panel.round_next.number}` : "Record the client's answer"}
+	title={shown.comments.length > 0 ? `Record as round ${panel.round_next.number}` : 'Record their answer'}
 	size="lg"
 	class="record-feedback-dialog"
 >
@@ -142,7 +143,7 @@
 		<fieldset class="boxes">
 			<legend>Changes the client checked</legend>
 			{#each shown.verdicts as id (id)}
-				<label><input type="checkbox" bind:checked={checks[id]} /> Looks good: {describe(id).label}</label>
+				<label><input type="checkbox" bind:checked={checks[id]} /> {checkedLine(describe(id).label)}</label>
 			{/each}
 		</fieldset>
 	{/if}

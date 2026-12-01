@@ -4,6 +4,7 @@ import {
 	allowedActions,
 	filterBoard,
 	isWaiting,
+	reopenLabel,
 	selectableIds,
 	toggleAll,
 	toggleOne,
@@ -92,5 +93,15 @@ describe('board_filters_and_bulk_selection', () => {
 		expect([...sel].sort()).toEqual(['a', 'b']);
 		sel = toggleAll(sel, ids);
 		expect(sel.size).toBe(0);
+	});
+});
+
+describe('reopen_label_by_status', () => {
+	it('only resolved and not-changing comments are "Reopened"; an in-progress one is a start taken back (QA-10)', () => {
+		expect(reopenLabel('resolved')).toBe('Reopen');
+		expect(reopenLabel('not_changing')).toBe('Reopen');
+		// The transition table (`Reopen = undo not_changing/in_progress`) still allows the move.
+		expect(reopenLabel('in_progress')).toBe('Undo start');
+		expect(allowedActions(row('p', { status: 'in_progress' }), true, []).reopen).toBe(true);
 	});
 });

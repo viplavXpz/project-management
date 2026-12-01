@@ -82,6 +82,15 @@ export function allowedActions(c: BoardComment, mayAssign: boolean, rounds: Boar
 	};
 }
 
+/**
+ * The words of the reopen button. The transition table lets a studio undo `in_progress` as well
+ * as `not_changing` (`Reopen = undo → open`), but a comment someone is working on is not
+ * "reopened": it reads "Undo start" (QA-10).
+ */
+export function reopenLabel(status: CommentStatus): string {
+	return status === 'in_progress' ? 'Undo start' : 'Reopen';
+}
+
 /** The rows a bulk assign may take: those that can be given to someone now. */
 export function selectableIds(rows: BoardComment[], rounds: BoardRound[]): string[] {
 	return rows.filter((r) => allowedActions(r, true, rounds).assign).map((r) => r.id);

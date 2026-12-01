@@ -11,6 +11,7 @@
 	import { sendJson } from '$lib/api/client';
 	import type { RoundClient, RoundStudio } from './dialogs';
 	import { roundHistoryLine, type RoundLineRow } from './round-lines';
+	import { noteDetail } from './review-rules';
 
 	let {
 		projectId,
@@ -75,6 +76,9 @@
 			{#each rounds as r (r.id)}
 				<li>
 					<span>{roundHistoryLine(row(r), audience)}</span>
+					{#if noteDetail(row(r).on_behalf?.note)}
+						<span class="detail" data-testid="round-note">{noteDetail(row(r).on_behalf?.note)}</span>
+					{/if}
 					{#if audience === 'studio' && canMarkNotCounted && r.counted && !(r.extra && r.extra_status === 'pending')}
 						<button type="button" class="link-button" onclick={() => ask(r.id)}>
 							Mark not counted<span class="sr-only"> (round {r.number})</span>
@@ -115,6 +119,11 @@
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: baseline;
+	}
+	.detail {
+		flex-basis: 100%;
+		color: var(--text-2);
+		font-size: 0.9em;
 	}
 	.field {
 		display: grid;

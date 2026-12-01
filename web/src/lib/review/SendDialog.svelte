@@ -11,6 +11,8 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import {
+		approveBoxLabel,
+		checkedLine,
 		sendPayload,
 		submitBatch,
 		type BatchShown,
@@ -127,7 +129,7 @@
 		<h3 class="sub">Changes you checked ({shown.verdicts.length})</h3>
 		<ul class="list">
 			{#each shown.verdicts as id (id)}
-				<li>Looks good: {describe(id).label}</li>
+				<li>{checkedLine(describe(id).label)}</li>
 			{/each}
 		</ul>
 	{/if}
@@ -137,7 +139,7 @@
 			{#each approvable as item (item.id)}
 				<label>
 					<input type="checkbox" bind:checked={approve[item.id]} />
-					{item.name}{#if !commented.has(item.name)}<span class="muted">: no comments: approve?</span>{/if}
+					{approveBoxLabel(item.name, commented.has(item.name))}
 				</label>
 			{/each}
 		</fieldset>
