@@ -191,8 +191,21 @@ pub async fn still_true(
                 Relevance::Cancelled("note_replaced")
             }
         }
-        // S4 adds Reminder ("no_longer_waiting"). Decisions, releases, withdrawals, alerts and
-        // tests are always true.
+        EventKey::Reminder => {
+            // Approved, confirmed, answered, recorded or withdrawn since the scan: stop.
+            let (Some(key), Some(project)) =
+                (data.get("key").and_then(Value::as_str), send.project)
+            else {
+                return Ok(Relevance::True);
+            };
+            if crate::waiting::still_waiting(conn, send.studio, project, key).await? {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("no_longer_waiting")
+            }
+        }
+        // Decisions, releases, withdrawals, the digest, clashes, alerts and tests are always
+        // true.
         _ => Relevance::True,
     })
 }

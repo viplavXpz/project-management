@@ -15,8 +15,10 @@
 //! scans.
 
 pub mod alerts;
+pub mod clashes;
 pub mod config;
 pub mod deliver;
+pub mod digest;
 pub mod facts;
 pub mod fanout;
 pub mod links;
@@ -24,8 +26,10 @@ pub mod maintenance;
 pub mod outbox;
 pub mod recipients;
 pub mod relevance;
+pub mod reminders;
 pub mod runner;
 pub mod senders;
+pub mod waiting;
 
 /// What can stop a pass of the engine (a single row's trouble never does: it is recorded on
 /// the row and retried).
