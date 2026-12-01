@@ -2,7 +2,7 @@
 //! no notifier service: they drain the engine in this process with the fake senders and read
 //! what was "sent".
 //!
-//! - `POST /api/test/notify/drain {now?}`: fan out and deliver until nothing is due at `now`
+//! - `POST /api/test/notify/drain {now?, scan?}`: fan out and deliver until nothing is due at `now`
 //!   (default: the app clock) → `{fanout, deliver}`.
 //! - `GET  /api/test/notify/sent?to=<email|+phone>` → `{emails: [...], whatsapp: [...]}`.
 //! - `POST /api/test/notify/informed {user_id? | email?, phone?}`: record that the person saw
@@ -87,6 +87,9 @@ async fn notifier_pool(state: &AppState) -> Result<&'static PgPool, ApiError> {
 #[derive(Deserialize, Default)]
 struct DrainBody {
     now: Option<DateTime<Utc>>,
+    /// Run the day's reminder, digest and double-booking scans at `now` first (S4).
+    #[serde(default)]
+    scan: bool,
 }
 
 async fn drain(
@@ -94,10 +97,14 @@ async fn drain(
     body: Option<Json<DrainBody>>,
 ) -> Result<Json<Value>, ApiError> {
     let db = notifier_pool(&state).await?;
-    let now = body
-        .and_then(|Json(b)| b.now)
-        .unwrap_or_else(|| state.clock.now());
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let now = body.now.unwrap_or_else(|| state.clock.now());
     let cfg = NotifierConfig::for_tests(&state.config.app_origin);
+    if body.scan {
+        notify::runner::Scans::default()
+            .run(db, &state.config.app_origin, now)
+            .await;
+    }
     let senders = Senders::fakes(&EMAIL, &WHATSAPP);
     let (fanout, deliver) = drain_engine(db, &senders, &cfg, now)
         .await

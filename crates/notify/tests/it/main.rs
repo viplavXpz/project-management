@@ -3,6 +3,8 @@
 mod catalogue;
 mod common;
 mod deliver;
+mod digest;
 mod fanout;
 mod outbox;
 mod recipients;
+mod reminders;

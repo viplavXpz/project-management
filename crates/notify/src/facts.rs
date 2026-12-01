@@ -947,7 +947,11 @@ pub async fn load(
                 links::project_page(p),
             ))
         }
-        // The scanners' events (S4) and the WhatsApp reply (S3) bring their own facts.
+        // The scanners' events (S4): their facts ride in the outbox row's data.
+        EventKey::Reminder => crate::reminders::load(row, project, label),
+        EventKey::DoubleBooked => crate::clashes::load(row),
+        EventKey::Digest => crate::digest::load(row),
+        // The WhatsApp reply (S3) brings its own facts.
         _ => None,
     })
 }

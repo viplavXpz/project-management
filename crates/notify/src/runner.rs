@@ -8,12 +8,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::clock::Clock;
+use domain::planning::today_ist;
 use sqlx::PgPool;
 use sqlx::postgres::{PgListener, PgPoolOptions};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::NotifierConfig;
+use crate::{clashes, digest, reminders};
 use crate::deliver::drain;
 use crate::maintenance;
 use crate::senders::Senders;
@@ -25,6 +28,51 @@ pub const MAINTENANCE_EVERY: Duration = Duration::from_secs(60);
 const ALIVE_EVERY: Duration = Duration::from_secs(15);
 /// The loop must have made progress this recently for the heartbeat file to be touched.
 const LOOP_MAX_AGE_SECS: i64 = 60;
+
+/// The IST day each daily scan last finished (in memory: after a restart the scan runs again
+/// and its dedupe keys make that harmless, which is also how a missed 09:30 is caught up).
+#[derive(Debug, Default)]
+pub struct Scans {
+    clashes: Option<NaiveDate>,
+    digest: Option<NaiveDate>,
+    reminders: Option<NaiveDate>,
+}
+
+impl Scans {
+    /// Run every scan that is due and has not finished today. Called each maintenance tick
+    /// (every 60 s); a scan acts only at or after its IST time (digest 09:00, clashes 09:15,
+    /// reminders 09:30) and only on studio working days.
+    pub async fn run(&mut self, db: &PgPool, origin: &str, now: DateTime<Utc>) {
+        let today = today_ist(now);
+        if self.digest != Some(today) && digest::due_now(now) {
+            match digest::scan(db, origin, now).await {
+                Ok(n) => {
+                    self.digest = Some(today);
+                    tracing::info!(rows = n, "digest scan");
+                }
+                Err(e) => tracing::warn!("digest scan failed: {e}"),
+            }
+        }
+        if self.clashes != Some(today) && clashes::due_now(now) {
+            match clashes::scan(db, now).await {
+                Ok(n) => {
+                    self.clashes = Some(today);
+                    tracing::info!(rows = n, "double-booking scan");
+                }
+                Err(e) => tracing::warn!("double-booking scan failed: {e}"),
+            }
+        }
+        if self.reminders != Some(today) && reminders::due_now(now) {
+            match reminders::scan(db, now).await {
+                Ok(n) => {
+                    self.reminders = Some(today);
+                    tracing::info!(rows = n, "reminder scan");
+                }
+                Err(e) => tracing::warn!("reminder scan failed: {e}"),
+            }
+        }
+    }
+}
 
 /// A pool that logs in as `xp_notifier` (and refuses any other role).
 pub async fn connect(url: &str, max: u32) -> Result<PgPool, String> {
@@ -71,6 +119,7 @@ pub async fn run(
         shutdown.clone(),
     ));
     let mut last_maintenance: Option<tokio::time::Instant> = None;
+    let mut scans = Scans::default();
     tracing::info!(
         email_live = cfg.email_live,
         whatsapp_live = cfg.whatsapp_live,
@@ -101,7 +150,7 @@ pub async fn run(
                 Ok(_) => last_maintenance = Some(tokio::time::Instant::now()),
                 Err(e) => tracing::warn!("notify maintenance failed: {e}"),
             }
-            // S4: the reminder, digest and double-booking scans run here (every 60 s).
+            scans.run(&db, &cfg.app_origin, clock.now()).await;
         }
         tokio::select! {
             n = listener.recv() => {
