@@ -1,7 +1,8 @@
 /**
- * The review of each milestone as one sentence per audience (Plan 4 Slice D), and the client's
- * "Your action" items it brings. The studio reads how late the client is; the client reads only
- * when feedback was due, never a lateness penalty (D21). A recorded approval says who recorded
+ * The review of each milestone as one sentence per audience (Plan 4 Slice D). The client's
+ * "Your action" items come from the server's one rule (Plan 6 `GET …/progress`). The studio
+ * reads how late the client is; the client reads only when feedback was due, never a lateness
+ * penalty (D21). A recorded approval says who recorded
  * it to the studio and "on your behalf" to the client, never a studio name (D41).
  */
 import type { components } from '$lib/api/schema';
@@ -94,48 +95,6 @@ export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 
 		default:
 			return line('Nothing shared for review yet', 'neutral');
 	}
-}
-
-export interface ActionItem {
-	key: string;
-	text: string;
-	href?: string;
-	action?: string;
-}
-
-/** The client's "Your action" items from the reviews: what to review and drafts to send. */
-export function clientActions(
-	projectId: string,
-	reviews: ReviewClient[],
-	powers: ClientPowers,
-	today: string
-): ActionItem[] {
-	const out: ActionItem[] = [];
-	for (const m of reviews) {
-		if (m.state === 'with_client' && m.current_version) {
-			const due = m.feedback_due_on
-				? ` · ${m.feedback_due_on < today ? 'feedback was due' : 'feedback due'} ${shortDay(m.feedback_due_on)}`
-				: '';
-			out.push({
-				key: `review-${m.milestone_id}`,
-				text: `Review Version ${m.client_number ?? ''} of ${m.milestone_name}${due}`.replace('Version  of', 'the version of'),
-				href: `/projects/${projectId}/versions/${m.current_version}`,
-				action: 'Open the review'
-			});
-		}
-		if (powers.send && m.drafts > 0 && m.state !== 'approved') {
-			// P-12: the reminder opens the version where the drafts are. (A pending extra round is the
-			// studio's move, not the client's action: the review line says so, P-5.)
-			out.push({
-				key: `drafts-${m.milestone_id}`,
-				text: `Your team has ${m.drafts} draft ${m.drafts === 1 ? 'comment' : 'comments'} waiting to be sent`,
-				...(m.current_version
-					? { href: `/projects/${projectId}/versions/${m.current_version}`, action: 'Open the drafts' }
-					: {})
-			});
-		}
-	}
-	return out;
 }
 
 function daysBetween(from: string, to: string): number {

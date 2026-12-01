@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { invalidate } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
@@ -11,8 +12,8 @@
 	import { dayText, viaPhrase } from './history';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
-	import { api } from '$lib/api/client';
-	import { clientActions, type ReviewStateClient } from './review-summary';
+	import { cannotFinishLine, draftsLine, needButton, needLine, needsHeading } from '$lib/home/needs';
+	import type { ClientProgress, NeedItem } from '$lib/home/types';
 	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
 		ClientMilestone,
@@ -32,6 +33,7 @@
 		dateChanges,
 		projectPeople,
 		history,
+		progress,
 		can
 	}: {
 		id: string;
@@ -42,42 +44,36 @@
 		projectPeople: PeopleClient | null;
 		/** What was decided on this project, newest first (`GET …/history`). */
 		history: HistoryEntryClient[];
+		/** What waits on the client, from the server's one rule (`GET …/progress`, Plan 6 D7). */
+		progress: ClientProgress;
 		can: string[];
 	} = $props();
 
 	let ready = $state(false);
-	onMount(() => (ready = true));
+	onMount(() => {
+		ready = true;
+		// Plan 6 D18: until live updates (Plan 7), coming back to the window reloads what waits.
+		const refresh = () => {
+			if (document.visibilityState === 'visible') invalidate('app:client-progress');
+		};
+		document.addEventListener('visibilitychange', refresh);
+		return () => document.removeEventListener('visibilitychange', refresh);
+	});
 	const mutator = useMutator();
 	const busy = $derived(mutator.busy);
 	const waiting = $derived(busy ? 'true' : undefined);
 	let message = $state('');
 	let notes = $state<Record<string, string>>({});
 
-	const awaitingPlan = $derived(plan.plan_status === 'sent' && !!plan.snapshot);
-	const pending = $derived(dateChanges.filter((c) => c.status === 'pending'));
-	// Plan 4 Slice D: the reviews waiting on the client join "Your action".
-	let review = $state<ReviewStateClient | null>(null);
-	const reviewActions = $derived(
-		review && !project.archived ? clientActions(id, review.milestones, review.powers, istToday()) : []
-	);
-	onMount(async () => {
-		try {
-			const res = await api(fetch, `/api/projects/${encodeURIComponent(id)}/review`);
-			if (res.ok) review = (await res.json()) as ReviewStateClient;
-		} catch {
-			// Extra information: "Your action" keeps the plan and date items.
-		}
-	});
-	const needsYou = $derived(awaitingPlan || pending.length > 0 || reviewActions.length > 0);
-	// Whether anything waiting is something this person can do themself.
-	const canActOnSomething = $derived(
-		(awaitingPlan && can.includes('plan.confirm')) ||
-			(pending.length > 0 && can.includes('date_change.decide')) ||
-			reviewActions.length > 0
-	);
+	// "Your action" is the server's list, in its order (D7): nothing here decides what waits.
+	const needs = $derived(progress.needs_you);
+	const needsYou = $derived(needs.length > 0);
+	const today = $derived(progress.today);
+	/** The request a date-change item is about (its details, reason and note field). */
+	function requestOf(n: NeedItem): DateChange | undefined {
+		return dateChanges.find((c) => c.id === n.subject_id);
+	}
 	let working = $state('');
-	const canConfirm = $derived(can.includes('plan.confirm'));
-	const canDecide = $derived(can.includes('date_change.decide'));
 	// A plan the studio confirmed for the client: how and when they agreed, and the note (verbatim).
 	const recorded = $derived(plan.plan_status === 'confirmed' ? (plan.snapshot?.on_behalf ?? null) : null);
 	const planDates = $derived((plan.snapshot?.milestones ?? []).filter((m) => m.kind !== 'internal'));
@@ -93,7 +89,7 @@
 		message = messageOf(result, { confirmed: true });
 	}
 
-	async function confirmPlan() {
+	async function confirmPlan(version: number | null | undefined) {
 		if (busy) return;
 		const ok = await confirmAction({
 			title: 'Confirm the plan?',
@@ -103,7 +99,7 @@
 		if (!ok) return;
 		working = 'confirm';
 		await act(
-			() => sendJson(fetch, 'POST', `/api/projects/${id}/plan/confirm`, { version: plan.snapshot?.version }),
+			() => sendJson(fetch, 'POST', `/api/projects/${id}/plan/confirm`, { version: version ?? plan.snapshot?.version }),
 			'Thank you. The plan is confirmed and the dates are agreed.'
 		);
 	}
@@ -240,74 +236,83 @@
 	</p>
 {/if}
 
-<section class="action card" class:needs={needsYou} aria-label="Your action">
-	<h2>{!needsYou ? 'Nothing is waiting for you' : canActOnSomething ? 'Your action' : 'Waiting for your client lead'}</h2>
+<section id="needs-you" class="action card" class:needs={needsYou} aria-label="Your action">
+	<h2>{needsHeading(needs)}</h2>
 
-	{#if awaitingPlan}
-		<div class="item" data-testid="action-plan">
-			<h3>{project.plan_update === 'waiting_for_client' ? 'Please confirm the updated plan' : 'Please confirm the plan'}</h3>
-			<p class="muted">These are the dates we are agreeing with you. Once you confirm, they are fixed; moving one later needs your approval.</p>
-			<ul class="dates">
-				{#each planDates as m (m.position)}
-					<li><span>{m.name}</span> <strong>{formatDay(m.due_date)}</strong></li>
-				{/each}
-			</ul>
-			{#if canConfirm}
-				<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={confirmPlan}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
-			{:else}
-				<p class="muted">A client lead confirms the plan here, or tells the studio, who records it for you.</p>
-			{/if}
-		</div>
-	{/if}
-
-	{#each pending as c (c.id)}
-		<div class="item" data-testid="action-date-change">
-			<h3>{heading(c)}</h3>
-			{#if c.kind === 'move'}
-				<p>
-					<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → <strong>{formatDay(c.to_date)}</strong>
-				</p>
-			{:else}
-				<p>
-					<strong>{c.milestone_name}</strong> is agreed for {formatDay(c.from_date)}.
-					{c.kind === 'remove'
-						? 'If you approve, it comes off the plan.'
-						: 'If you approve, it becomes studio work without a date agreed with you.'}
-					Nothing changes unless you approve.
-				</p>
-			{/if}
-			<p class="muted">“{c.reason}”</p>
-			{#if canDecide}
-				<label>Add a note (optional)
-					<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
-				</label>
-				{#if awaitingPlan}
-					<!-- Approving waits for the plan (the API refuses it: plan_sent); declining does not. -->
-					<p class="muted" data-testid="decide-wait">
-						{canConfirm
-							? 'Confirm the plan above first; then you can approve this request.'
-							: 'The plan above needs confirming first; then this request can be approved.'}
-					</p>
+	{#each needs as n (n.key)}
+		{#if n.kind === 'confirm_plan'}
+			<div class="item" id="plan" data-testid="action-plan" data-key={n.key}>
+				<h3>{needLine(n, today)}</h3>
+				<p class="muted">These are the dates we are agreeing with you. Once you confirm, they are fixed; moving one later needs your approval.</p>
+				<ul class="dates">
+					{#each planDates as m (m.position)}
+						<li><span>{m.name}</span> <strong>{formatDay(m.due_date)}</strong></li>
+					{/each}
+				</ul>
+				{#if n.can_finish}
+					<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => confirmPlan(n.plan_version)}>{working === 'confirm' ? 'Confirming…' : 'Confirm plan'}</button>
+				{:else}
+					<p class="muted" data-testid="cannot-finish">{cannotFinishLine(n)}</p>
 				{/if}
-				<div class="buttons">
-					{#if !awaitingPlan}
-						<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, true)}>
-							{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
-						</button>
+			</div>
+		{:else if n.kind === 'decide_date_change'}
+			{@const c = requestOf(n)}
+			<div class="item" id="change-{n.subject_id}" data-testid="action-date-change" data-key={n.key}>
+				<h3>{c ? heading(c) : needLine(n, today)}</h3>
+				{#if c}
+					{#if c.kind === 'move'}
+						<p>
+							<strong>{c.milestone_name}</strong>: {formatDay(c.from_date)} → <strong>{formatDay(c.to_date)}</strong>
+						</p>
+					{:else}
+						<p>
+							<strong>{c.milestone_name}</strong> is agreed for {formatDay(c.from_date)}.
+							{c.kind === 'remove'
+								? 'If you approve, it comes off the plan.'
+								: 'If you approve, it becomes studio work without a date agreed with you.'}
+							Nothing changes unless you approve.
+						</p>
 					{/if}
-					<button type="button" class="btn big secondary" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, false)}>Decline</button>
-				</div>
-			{:else}
-				<p class="muted">A client lead decides this here, or tells the studio, who records it for you.</p>
-			{/if}
-		</div>
-	{/each}
-
-	{#each reviewActions as a (a.key)}
-		<div class="item" data-testid="action-review">
-			<p>{a.text}</p>
-			{#if a.href}<a class="btn big" href={a.href}>{a.action}</a>{/if}
-		</div>
+					<p class="muted">“{c.reason}”</p>
+				{/if}
+				{#if n.can_finish && c}
+					<label>Add a note (optional)
+						<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
+					</label>
+					{#if n.blocked_by_plan}
+						<!-- Approving waits for the plan (the API refuses it: plan_sent); declining does not. -->
+						<p class="muted" data-testid="decide-wait">
+							{needs.some((x) => x.kind === 'confirm_plan' && x.can_finish)
+								? 'Confirm the plan above first; then you can approve this request.'
+								: 'The plan above needs confirming first; then this request can be approved.'}
+						</p>
+					{/if}
+					<div class="buttons">
+						{#if !n.blocked_by_plan}
+							<button type="button" class="btn big" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, true)}>
+								{c.kind === 'remove' ? 'Approve removal' : c.kind === 'make_internal' ? 'Approve change' : 'Approve new date'}
+							</button>
+						{/if}
+						<button type="button" class="btn big secondary" disabled={!ready} aria-disabled={waiting} onclick={() => decide(c, false)}>Decline</button>
+					</div>
+				{:else if !n.can_finish}
+					<p class="muted" data-testid="cannot-finish">{cannotFinishLine(n)}</p>
+				{/if}
+			</div>
+		{:else}
+			<div class="item" data-testid="action-review" data-key={n.key}>
+				<p>{needLine(n, today)}</p>
+				{#if draftsLine(n)}
+					<p class="muted" data-testid="action-drafts">{draftsLine(n)}</p>
+				{/if}
+				{#if !n.can_finish}
+					<p class="muted" data-testid="cannot-finish">{cannotFinishLine(n)}</p>
+				{/if}
+				{#if can.includes('version.view_shared')}
+					<a class="btn big" href={n.href}>{needButton(n)}</a>
+				{/if}
+			</div>
+		{/if}
 	{/each}
 
 	{#if !needsYou}
@@ -316,9 +321,7 @@
 	<FormMessage {message} />
 </section>
 
-{#if review}
-	<ReviewSummary projectId={id} audience="client" {can} archived={project.archived} {review} />
-{/if}
+<ReviewSummary projectId={id} audience="client" {can} archived={project.archived} />
 
 <section aria-label="Progress">
 	<h2>Where things stand</h2>
@@ -400,6 +403,11 @@
 	}
 	.action.needs h2 {
 		color: var(--accent);
+	}
+	/* The hash links of "Needs you" (#needs-you, #plan, #change-{id}) land clear of the header. */
+	.action,
+	.item {
+		scroll-margin-top: 5rem;
 	}
 	.item + .item {
 		margin-top: var(--space-5);

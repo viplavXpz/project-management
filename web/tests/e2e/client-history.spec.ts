@@ -194,7 +194,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	await signInAs(page, seed.client_email);
 	await open(page, projectPage());
 	await expect(page.getByTestId('action-plan')).toContainText(
-		'A client lead confirms the plan here, or tells the studio, who records it for you.'
+		'A client lead confirms this here, or tells the studio, who records it for you.'
 	);
 	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
 

@@ -4536,6 +4536,46 @@
         ]
       }
     },
+    "/api/projects/{id}/progress": {
+      "get": {
+        "tags": [
+          "client"
+        ],
+        "operationId": "progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientProgress"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/requests": {
       "get": {
         "tags": [
@@ -8275,6 +8315,28 @@
           }
         }
       },
+      "ClientProgress": {
+        "type": "object",
+        "description": "The client's progress on one project. Plan 6 S2 and S3 add their fields.",
+        "required": [
+          "today",
+          "needs_you"
+        ],
+        "properties": {
+          "needs_you": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedItem"
+            },
+            "description": "What waits on the client, in the within-project order (D4)."
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the answer was computed for."
+          }
+        }
+      },
       "ClientStatus": {
         "type": "string",
         "description": "What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·\nYou confirmed · Reopened · Not changing: {reason}.",
@@ -11699,6 +11761,148 @@
             "description": "`studio` | `softbox` | `daylight`."
           }
         }
+      },
+      "NeedItem": {
+        "type": "object",
+        "description": "One thing waiting on the client (D2-D6). Kind-specific keys are present only for their\nkind; restricted keys are absent, never null.",
+        "required": [
+          "key",
+          "kind",
+          "project_id",
+          "project_name",
+          "subject_id",
+          "since_on",
+          "can_act",
+          "can_finish",
+          "blocked_by_plan",
+          "href"
+        ],
+        "properties": {
+          "blocked_by_plan": {
+            "type": "boolean",
+            "description": "A date change while the plan waits: approving waits for the plan."
+          },
+          "can_act": {
+            "type": "boolean",
+            "description": "The caller can do something about it here."
+          },
+          "can_finish": {
+            "type": "boolean",
+            "description": "The caller can finish it here; otherwise a client lead does, or the studio records it."
+          },
+          "change_kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeKind"
+              }
+            ]
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "drafts": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Draft comments of the team waiting to be sent (people who can send only).",
+            "minimum": 0
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Reviews only: when feedback is due. Never a lateness count."
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "href": {
+            "type": "string",
+            "description": "Where the item leads (D5); also Plan 7's message link."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable while the thing waits (Plan 7's reminders key on it)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NeedKind"
+          },
+          "milestone_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plan_update": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The plan was confirmed before: this is an update to it."
+          },
+          "plan_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "since_on": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day it started waiting."
+          },
+          "subject_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The plan item: the project id; a date change: the request id; a review: the version id."
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "NeedKind": {
+        "type": "string",
+        "description": "What an item asks of the client.",
+        "enum": [
+          "confirm_plan",
+          "decide_date_change",
+          "review"
+        ]
       },
       "NewCommentBody": {
         "type": "object",

@@ -21,6 +21,7 @@ pub mod assignments;
 pub mod audit;
 pub mod briefs;
 pub mod calendar;
+pub mod client_progress;
 pub mod comment_status;
 pub mod comments;
 pub mod companies;
@@ -64,6 +65,8 @@ pub mod worker_side;
 
 #[cfg(feature = "testing")]
 pub mod testing;
+#[cfg(feature = "testing")]
+pub mod testing_client_home;
 
 use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};

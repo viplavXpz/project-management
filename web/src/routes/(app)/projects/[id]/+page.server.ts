@@ -16,10 +16,11 @@ import type {
 	StudioProject,
 	StudioProjectPerson
 } from '$lib/project/types';
+import type { ClientProgress } from '$lib/home/types';
 import type { PageServerLoad } from './$types';
 
 /** One project: the studio's workspace, or the client's view of how it is going. */
-export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
+export const load: PageServerLoad = async ({ fetch, request, params, locals, depends }) => {
 	const cookie = request.headers.get('cookie');
 	const base = `/api/projects/${encodeURIComponent(params.id)}`;
 	const signIn = `/sign-in?return_to=${encodeURIComponent(`/projects/${params.id}`)}`;
@@ -72,13 +73,29 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 		};
 	}
 
+	// Plan 6 D18: the client's page reloads with `invalidate('app:client-progress')` (on window
+	// focus now; Plan 7's live updates later).
+	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, plan, dateChanges, projectPeople, history] = await Promise.all([
+	const [milestones, plan, dateChanges, projectPeople, history, progress] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<ClientPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
 		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null,
-		get<HistoryEntryClient[]>('/history').then((x) => x ?? [])
+		get<HistoryEntryClient[]>('/history').then((x) => x ?? []),
+		// What waits on the client: the server's one rule (Plan 6 D7).
+		get<ClientProgress>('/progress').then((x) => x!)
 	]);
-	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, history, can };
+	return {
+		side: 'client' as const,
+		id: params.id,
+		project,
+		milestones,
+		plan,
+		dateChanges,
+		projectPeople,
+		history,
+		progress,
+		can
+	};
 };

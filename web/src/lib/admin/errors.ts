@@ -406,3 +406,6 @@ Object.assign(MESSAGES, {
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });
+// Plan 6: client home and progress (S1 adds no refusal codes; later slices add theirs here)
+Object.assign(MESSAGES, {
+});

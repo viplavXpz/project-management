@@ -41,6 +41,7 @@
 			projectPeople={data.projectPeople}
 			project={data.project}
 			history={data.history}
+			progress={data.progress}
 			milestones={data.milestones}
 			plan={data.plan}
 			dateChanges={data.dateChanges}
