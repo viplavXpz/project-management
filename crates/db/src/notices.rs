@@ -382,3 +382,12 @@ pub async fn enqueue_test(
         .fetch_one(conn)
         .await
 }
+
+/// The context user's own email address and phone (E.164), for the settings page.
+pub async fn contact(
+    conn: &mut PgConnection,
+) -> Result<(Option<String>, Option<String>), sqlx::Error> {
+    sqlx::query_as("select email::text, phone from app.users where id = app.current_user_id()")
+        .fetch_one(conn)
+        .await
+}

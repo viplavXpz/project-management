@@ -20,6 +20,8 @@ serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 storage.workspace = true
+# Plan 7 (S5): the settings page lists every category.
+strum.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
 # Plan 7: server-sent events (S6).

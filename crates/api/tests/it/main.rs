@@ -29,7 +29,9 @@ mod my_work;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
+mod notices;
 mod notify_drain;
+mod notify_prefs;
 mod openapi;
 mod ops;
 mod otp_sign_in;

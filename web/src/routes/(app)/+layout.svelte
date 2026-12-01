@@ -1,10 +1,16 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
-	import { api } from '$lib/api/client';
+	import { onMount } from 'svelte';
+	import { api, sendJson } from '$lib/api/client';
 	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
 	// Plan 7 (S6): live updates and the offline line.
 	import LiveInvalidator from '$lib/live/LiveInvalidator.svelte';
 	import LiveStatus from '$lib/live/LiveStatus.svelte';
+	// Plan 7 (S5): the bell, the first-sign-in WhatsApp notice and the time zone.
+	import NoticeBell from '$lib/notify/NoticeBell.svelte';
+	import WhatsAppNotice from '$lib/notify/WhatsAppNotice.svelte';
+	import { detectTimeZone, shouldSendTimeZone } from '$lib/notify/timezone';
+	import type { NotifySettings } from '$lib/notify/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { page } from '$app/state';
 
@@ -14,9 +20,32 @@
 	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
 	const inAdmin = $derived(page.url.pathname.startsWith('/admin'));
 	const inSchedule = $derived(page.url.pathname.startsWith('/schedule'));
+	const inSettings = $derived(page.url.pathname.startsWith('/settings'));
 	const inMyWork = $derived(page.url.pathname.startsWith('/my-work'));
 	// Plan 5: the studio schedule, for people who may see the whole of it.
 	const canSchedule = $derived(data.me.studio_caps.includes('schedule.view_all'));
+
+	// Once per visit: send the browser's time zone when it differs from what we hold (never over
+	// one the person chose), and show the WhatsApp notice to someone with a phone who has not
+	// seen it. A preview is read-only and shows neither.
+	let whatsappPhone = $state<string | null>(null);
+	onMount(() => {
+		if (data.me.preview_of) return;
+		void (async () => {
+			try {
+				const res = await api(fetch, '/api/me/notify');
+				if (!res.ok) return;
+				const s = (await res.json()) as NotifySettings;
+				const detected = detectTimeZone();
+				if (detected && shouldSendTimeZone(detected, s.time_zone)) {
+					await sendJson(fetch, 'PUT', '/api/me/time-zone', { tz: detected, source: 'browser' });
+				}
+				if (s.whatsapp.available && !s.whatsapp.informed) whatsappPhone = s.whatsapp.phone ?? '';
+			} catch {
+				// Offline or restarting: the next visit tries again.
+			}
+		})();
+	});
 
 	async function signOut() {
 		await api(fetch, '/api/auth/sign-out', { method: 'POST' });
@@ -62,12 +91,17 @@
 				{/if}
 			</nav>
 			<div class="who">
+				<NoticeBell readOnly={!!data.me.preview_of} />
+				<a class="settings-link" href="/settings/notifications" aria-current={inSettings ? 'page' : undefined}>Settings</a>
 				<span class="muted name" title={data.me.display_name}>{data.me.display_name}</span>
 				<button type="button" class="btn secondary small" onclick={signOut}>Sign out</button>
 			</div>
 		</div>
 	</header>
 	<LiveStatus />
+	{#if whatsappPhone !== null}
+		<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
+	{/if}
 	<main class="content" id="main" tabindex="-1">
 		{@render children()}
 	</main>
@@ -138,6 +172,18 @@
 	}
 	nav {
 		min-width: max-content;
+	}
+	.settings-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--text-2);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.settings-link:hover,
+	.settings-link[aria-current='page'] {
+		color: var(--accent);
 	}
 	.name {
 		max-width: 12rem;
