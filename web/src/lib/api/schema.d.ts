@@ -356,6 +356,38 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/admin/system": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/system/test-alert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test_alert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/users": {
         parameters: {
             query?: never;
@@ -2558,6 +2590,16 @@ export interface components {
             on: string;
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
         };
+        ArchiveView: {
+            /** Format: int64 */
+            archived_count: number;
+            /** @description WAL archiving is switched on in Postgres. */
+            enabled: boolean;
+            /** Format: int64 */
+            failed_count: number;
+            last_archived_at?: string | null;
+            last_failed_at?: string | null;
+        };
         /** @description A studio person comments can be assigned to. */
         Assignable: {
             name: string;
@@ -2609,6 +2651,15 @@ export interface components {
             /** Format: uuid */
             target_id?: string | null;
             target_type: string;
+        };
+        BackupView: {
+            /** @description `dump`, `base` or `drill`. */
+            kind: string;
+            last_at?: string | null;
+            /** Format: int64 */
+            last_bytes?: number | null;
+            last_ok?: boolean | null;
+            last_ok_at?: string | null;
         };
         /** @description `409 batch_changed` with the current lists (D9). */
         BatchChanged: {
@@ -3387,6 +3438,20 @@ export interface components {
         DeliveryStudio: {
             downloads: components["schemas"]["DownloadLogEntry"][];
             finals: components["schemas"]["FinalVersionStudio"][];
+        };
+        DiskView: {
+            at: string;
+            /** Format: int64 */
+            free_bytes: number;
+            /**
+             * Format: double
+             * @description Share of the disk that is free, 0 to 100.
+             */
+            free_percent: number;
+            /** @description `docker`, `scratch:video`, `scratch:general`. */
+            name: string;
+            /** Format: int64 */
+            total_bytes: number;
         };
         DownloadLink: {
             expires_at: string;
@@ -5368,6 +5433,30 @@ export interface components {
             /** @description `bounce` or `complaint`. */
             reason: string;
         };
+        SystemCheckView: {
+            checked_at: string;
+            /** @description One short line, no personal data. */
+            detail: string;
+            /** @description `site`, `disk`, `backups`, `archive`, `jobs`, `tls`, `notifier`, `database`, `watchdog`. */
+            kind: string;
+            ok: boolean;
+            /** @description When `ok` last changed. */
+            since: string;
+        };
+        SystemView: {
+            archive?: null | components["schemas"]["ArchiveView"];
+            backups: components["schemas"]["BackupView"][];
+            checks: components["schemas"]["SystemCheckView"][];
+            disks: components["schemas"]["DiskView"][];
+            /** @description The 20 latest Admin alerts, newest first. */
+            recent_alerts: components["schemas"]["RecentAlertView"][];
+            /**
+             * Format: int64
+             * @description Test alerts left this hour for the person asking.
+             */
+            test_alerts_left: number;
+            watchdog: components["schemas"]["WatchdogView"];
+        };
         /** Format: uuid */
         TaskId: string;
         TaskStatusBody: {
@@ -5619,6 +5708,11 @@ export interface components {
         VersionWatermarkBody: {
             /** @description `inherit` follows the project's setting; `off` switches the overlay off for this version. */
             mode: components["schemas"]["WatermarkMode"];
+        };
+        WatchdogView: {
+            /** @description The watchdog checked in within the last five minutes. */
+            alive: boolean;
+            last_seen?: string | null;
         };
         /**
          * @description A version either follows the project's watermark setting or switches it off.
@@ -6714,6 +6808,60 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    test_alert: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

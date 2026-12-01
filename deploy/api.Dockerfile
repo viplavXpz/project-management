@@ -2,7 +2,8 @@
 # (The syntax directive only works as the very first line.)
 #
 # The API plus its one-shot commands (`migrate`, `bootstrap`) and the notification service
-# (`xp-notifier`, Plan 7: compose service `notifier`). Build context: the repository root.
+# (`xp-notifier`, Plan 7: compose service `notifier`) and the watchdog (`watchdog`, Plan 8 H7:
+# compose service `watchdog`). Build context: the repository root.
 # Base images are pinned to a minor version (bump them deliberately); the Rust version matches
 # rust-toolchain.toml.
 
@@ -22,7 +23,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin xperienz
 COPY --from=build /src/target/release/api /src/target/release/migrate /src/target/release/bootstrap \
-     /src/target/release/xp-notifier /usr/local/bin/
+     /src/target/release/xp-notifier /src/target/release/watchdog /usr/local/bin/
 # Never run as root.
 USER 10001
 ENV BIND_ADDR=0.0.0.0:8080

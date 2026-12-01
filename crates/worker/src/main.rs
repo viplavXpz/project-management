@@ -128,6 +128,7 @@ async fn run(config: Config) -> Result<(), String> {
         db.clone(),
         clock.clone(),
         config.pool,
+        config.scratch_dir.clone(),
         shutdown.clone(),
     ));
     let runner = Arc::new(Runner::new(
@@ -210,12 +211,16 @@ async fn maintenance_loop(
     db: sqlx::PgPool,
     clock: Arc<dyn Clock>,
     pool: Pool,
+    scratch_root: std::path::PathBuf,
     shutdown: CancellationToken,
 ) {
     let mut last_schedule: Option<tokio::time::Instant> = None;
     while !shutdown.is_cancelled() {
         if let Err(e) = maintenance::tick(&db, clock.now()).await {
             tracing::warn!(error = %e, "maintenance tick failed");
+        }
+        if let Err(e) = maintenance::report_scratch(&db, pool, &scratch_root).await {
+            tracing::warn!(error = %e, "could not report the scratch disk");
         }
         let due = last_schedule.is_none_or(|t| t.elapsed() >= SCHEDULE_EVERY);
         if pool == Pool::General && due {

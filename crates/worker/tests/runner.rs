@@ -695,3 +695,31 @@ async fn tool_timeout_kills_process_group() {
         tokio::time::sleep(StdDuration::from_millis(50)).await;
     }
 }
+
+/// Plan 8 H7: each tick the worker reports how much room its scratch disk has, through
+/// `app.ops_disk_report` (the one ops function `xp_worker` may run), for the watchdog's DiskLow.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn scratch_disk_is_reported_for_the_watchdog(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    let worker = db.worker_pool().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    worker::maintenance::report_scratch(&worker, Pool::General, dir.path())
+        .await
+        .unwrap();
+    let rows: Vec<(String, i64, i64)> =
+        sqlx::query_as("select name, free_bytes, total_bytes from app.ops_samples")
+            .fetch_all(&db.admin)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "scratch:general");
+    assert!(rows[0].2 > 0 && rows[0].1 <= rows[0].2, "{rows:?}");
+    // A missing directory is an error the loop logs, not a panic or a bogus sample (on Linux;
+    // Windows answers for the parent volume).
+    #[cfg(unix)]
+    assert!(
+        worker::maintenance::report_scratch(&worker, Pool::Video, &dir.path().join("missing"))
+            .await
+            .is_err()
+    );
+}

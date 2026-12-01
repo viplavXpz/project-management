@@ -822,6 +822,8 @@ pub async fn failures_today(conn: &mut PgConnection, studio: StudioId, identifie
 
 ### H7: Monitoring and alerts (Sonnet, lane H)
 
+> **As built (cross-plan ruling 4, ledger H7-R1..R9):** alerts go only through Plan 7's `notify::alerts::raise` (template `xp_admin_alert`, capability `alerts.receive`). The `AlertSink`/`DirectSink`/`xp_ops_alert`/`ops_alerts`/`ops_alert_recipients`/`notify_whatsapp_allowed` parts below were not built. The one thing Plan 8 adds is the fallback email `ALERT_FALLBACK_EMAIL` (DB or notifier down). `docs/operations/alerts.md` is the operator's description.
+
 **Files:**
 - Create:
   - the H7 section of 0030 (role grants for `xp_ops`; `app.ops_alerts`, `app.ops_samples`; the functions `ops_alert_recipients`, `ops_alert_should_send`, `ops_alert_sent`, `ops_disk_report`, `ops_dead_jobs_since`, `ops_archiver`; execute grants to `xp_ops` and, for `ops_disk_report`, `xp_worker`);

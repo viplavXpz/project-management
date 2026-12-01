@@ -10,6 +10,8 @@ export interface AdminAccess {
 	notifications: boolean;
 	/** The audit log (Plan 8). */
 	audit: boolean;
+	/** System health: checks, disks, backups, alerts (Plan 8 H7). */
+	system: boolean;
 }
 
 export function adminAccess(studioCaps: string[]): AdminAccess {
@@ -21,7 +23,8 @@ export function adminAccess(studioCaps: string[]): AdminAccess {
 		calendar: studioCaps.includes('settings.manage'),
 		jobs: studioCaps.includes('settings.manage'),
 		notifications: studioCaps.includes('settings.manage') || studioCaps.includes('users.manage'),
-		audit: studioCaps.includes('audit.view')
+		audit: studioCaps.includes('audit.view'),
+		system: studioCaps.includes('settings.manage')
 	};
 }
 
@@ -34,5 +37,6 @@ export function firstAdminPage(a: AdminAccess): string | null {
 	if (a.jobs) return '/admin/jobs';
 	if (a.notifications) return '/admin/notifications';
 	if (a.audit) return '/admin/audit';
+	if (a.system) return '/admin/system';
 	return null;
 }

@@ -40,8 +40,9 @@ command still matches.
   `deploy/.env` in the **team password manager**. Verify: a second person can find both.
   Losing the key makes every backup unreadable.
 - [ ] **Password manager** entry created and shared before the first backup runs. Second person: ____________
-- [ ] **healthchecks.io** (free) check created; its URL goes in `BACKUP_ALERT_URL`. Optional: an
-  external uptime monitor on `https://<APP_HOST>/api/health/ready`.
+- [ ] **healthchecks.io** (free) checks created: one for `BACKUP_ALERT_URL` (nightly backup), one for
+  `WATCHDOG_HEARTBEAT_URL` (5-minute heartbeat). Optional: an external uptime monitor on
+  `https://<APP_HOST>/api/health/ready` (`docs/operations/alerts.md`).
 - [ ] **ACME_EMAIL** mailbox exists and is read.
 - [ ] **Google Cloud:** redirect URI `https://<APP_HOST>/api/auth/google/callback` registered.
 - [ ] **`GOOGLE_WORKSPACE_DOMAIN`** in `deploy/.env` lists every studio Workspace domain (comma
@@ -64,8 +65,10 @@ command still matches.
 - [ ] **Notifier secrets in `deploy/.env`:** `NOTIFIER_DB_PASSWORD` (before the next stack rebuild;
   on an existing cluster also run `deploy/roles/add-notifier-role.sql`) and `RENDER_SECRET`
   (the compose check fails without it). Key names only; never paste values into chat. (verify after merge)
-- [ ] **Alert recipients** confirmed: which Admins, their WhatsApp numbers; `ALERT_EMAIL_TO`,
-  `ALERT_WHATSAPP_TO` if used. (verify after merge)
+- [ ] **Alert recipients** confirmed: every Admin has the right email and WhatsApp number (alerts go
+  to the holders of `alerts.receive`, the Admin role). `ALERT_FALLBACK_EMAIL` set to addresses that
+  do not depend on this server (`docs/operations/alerts.md`); `WATCHDOG_DB_PASSWORD` in `deploy/.env`
+  (existing cluster: `deploy/roles/add-ops-role.sql` first).
 - [ ] **Real-device phones** named or lent (section 9).
 
 ## 2. Server (Builder)
@@ -113,12 +116,13 @@ command still matches.
   and re-apply, the person is still erased (`deploy/backup/README.md` section 1, "Erasures
   survive a restore: the check").
 
-## 6. Alerts (Builder) (verify after merge, H7)
+## 6. Alerts (Builder)
 
 - [ ] "Send a test alert" reaches every Admin by WhatsApp and by email.
 - [ ] Stop `api`: SiteDown arrives, then SiteRecovered after starting it.
 - [ ] Fill a test disk (staging only): DiskLow arrives.
-- [ ] External uptime check set up (optional); heartbeat (`BACKUP_ALERT_URL`) set up and seen green.
+- [ ] External uptime check set up (optional); heartbeats (`BACKUP_ALERT_URL`, `WATCHDOG_HEARTBEAT_URL`) set up and seen green.
+- [ ] Stop `postgres` for three minutes (staging only): the `ALERT_FALLBACK_EMAIL` addresses get "The database does not answer".
 - [ ] Alerts ignore quiet hours and mutes (an Admin alert sent at night still arrives at once).
 
 ## 7. Sign-in (Builder, Owner)

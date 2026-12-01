@@ -218,6 +218,20 @@ pub async fn schedule(db: &PgPool, now: DateTime<Utc>) -> Result<usize, sqlx::Er
     Ok(studios.len())
 }
 
+/// Tell the watchdog how much room this pool's scratch disk has (`app.ops_disk_report`, the one
+/// ops function `xp_worker` may call; Plan 8 H7). Alerting on it is the watchdog's job.
+pub async fn report_scratch(
+    db: &PgPool,
+    pool: domain::media::Pool,
+    root: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let free = i64::try_from(fs2::available_space(root)?)?;
+    let total = i64::try_from(fs2::total_space(root)?)?.max(1);
+    let mut conn = db.acquire().await?;
+    db::ops::report_disk(&mut conn, &format!("scratch:{}", pool.key()), free, total).await?;
+    Ok(())
+}
+
 /// Requeue expired leases and fail the files of dead jobs.
 pub async fn tick(db: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
     let reaped = jobs::reap_expired(db, now).await?;

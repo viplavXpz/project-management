@@ -161,6 +161,8 @@ services:
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}
       # Plan 7: role xp_notifier (the notification service).
       NOTIFIER_DB_PASSWORD: ${NOTIFIER_DB_PASSWORD:?set NOTIFIER_DB_PASSWORD in deploy/.env}
+      # Plan 8 H7: role xp_ops (the watchdog).
+      WATCHDOG_DB_PASSWORD: ${WATCHDOG_DB_PASSWORD:?set WATCHDOG_DB_PASSWORD in deploy/.env}
       # WAL-G (deploy/postgres/walg-env.sh): continuous archiving and base backups to the PRIVATE
       # backup bucket, encrypted with WALG_LIBSODIUM_KEY (64 hex characters; keep a copy in the
       # password manager: without it no backup can be read).
@@ -305,7 +307,7 @@ services:
   # smoke test); in-app notices work either way.
   notifier:
     build: *api-build
-    image: xperienz-api
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
     command: ["xp-notifier"]
     restart: unless-stopped
     init: true
@@ -361,6 +363,61 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  # Plan 8 H7: the watchdog (D16). Every minute it checks the site, the disks, the TLS certificate,
+  # the backups and the WAL archive, dead jobs, record bursts and sign-in lockouts, and raises
+  # Admin alerts through the notifier's one interface (an alert row the notifier sends to every
+  # Admin by email and WhatsApp). It logs in as xp_ops, which has no table rights: it executes a
+  # short list of functions (migration 0031). It needs only Postgres to start, so it still runs
+  # when the API cannot; ALERT_FALLBACK_EMAIL is emailed directly (SES) when the database or the
+  # notifier cannot carry an alert. Default network only: no ports, never the render network.
+  watchdog:
+    build: *api-build
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
+    command: ["watchdog"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    logging: *logging
+    mem_limit: 128m
+    oom_score_adj: 0
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      WATCHDOG_DATABASE_URL: postgres://xp_ops:${WATCHDOG_DB_PASSWORD:?set WATCHDOG_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
+      APP_ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
+      WATCHDOG_API_URL: http://api:8080
+      WATCHDOG_WEB_URL: http://web:3000
+      # The certificate Caddy serves for APP_HOST (read over the compose network, not the internet).
+      WATCHDOG_TLS_ADDR: caddy:443
+      # A dead-man's switch (healthchecks.io or similar), pinged every 5 minutes while the watchdog
+      # can reach the database. Empty = off. See docs/operations/alerts.md.
+      WATCHDOG_HEARTBEAT_URL: ${WATCHDOG_HEARTBEAT_URL:-}
+      # Backups and the WAL archive are expected in this stack: alert when they are missing.
+      WATCHDOG_EXPECT_BACKUPS: ${WATCHDOG_EXPECT_BACKUPS:-on}
+      # Where an alert is emailed directly when the database or the notifier cannot carry it
+      # (comma separated). The only alert setting the watchdog adds to the notifier's.
+      ALERT_FALLBACK_EMAIL: ${ALERT_FALLBACK_EMAIL:-}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
+      SES_REGION: ${SES_REGION:-${AWS_SES_REGION:-}}
+      SES_FROM: ${SES_FROM:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-${AWS_SES_ACCESS_KEY_ID:-}}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-${AWS_SES_SECRET_ACCESS_KEY:-}}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      RUST_LOG: ${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD", "watchdog", "healthcheck"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # The 3D render service (Plan 4, D30): posters of models and pin snapshots, drawn by the viewer
   # core in headless Chromium. Gate S-1: it sits alone with worker-general on the `render`

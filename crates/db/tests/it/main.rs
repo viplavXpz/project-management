@@ -46,5 +46,7 @@ mod media_delete;
 mod privacy;
 // Plan 8 H8:
 mod backup_runs;
+// Plan 8 H7:
+mod ops;
 mod record_limit;
 mod security_checklist;

@@ -121,7 +121,7 @@
 			<p data-testid="alerts-none">No alerts lately.</p>
 		{:else}
 			<ul class="alerts" data-testid="alerts-list">
-				{#each o.recent_alerts as a (a.at + a.title)}
+				{#each o.recent_alerts as a, i (i)}
 					<li>
 						<strong>{a.title}</strong>
 						<span class="muted">{formatInstant(a.at)}</span>

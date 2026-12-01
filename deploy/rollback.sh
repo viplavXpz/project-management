@@ -73,7 +73,7 @@ fi
 check_env
 export XP_IMAGE_TAG="$target"
 say "rolling back ${failed:-$current} -> $target"
-"${compose[@]}" pull api web worker-video worker-general render || say "pull failed: using the images already on this server"
+"${compose[@]}" pull api web worker-video worker-general render notifier watchdog || say "pull failed: using the images already on this server"
 roll_services
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"

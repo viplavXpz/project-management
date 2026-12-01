@@ -4,15 +4,15 @@
 //! - `xp-notifier healthcheck`: exit 0 when the database answers and the heartbeat file is
 //!   younger than 90 s.
 //! - `xp-notifier alert --kind <k> --title <t> --detail <d> [--dedupe <key>]`: raise an admin
-//!   alert (cross-plan ruling 4). Plan 8 adds the direct-email fallback
-//!   (`ALERT_FALLBACK_EMAIL`) for when the database is down.
+//!   alert (cross-plan ruling 4). When the database cannot take it, the alert is emailed
+//!   directly to `ALERT_FALLBACK_EMAIL` (Plan 8 H7).
 
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use domain::clock::{Clock, SystemClock};
-use notify::alerts::{AdminAlert, AlertKind, raise};
+use notify::alerts::{AdminAlert, AlertKind, RaiseOutcome, raise_or_email};
 use notify::config::NotifierConfig;
 use notify::runner;
 use notify::senders::Senders;
@@ -100,10 +100,24 @@ async fn alert(cfg: &NotifierConfig, args: &[String]) -> Result<(), String> {
     let title = flag(args, "--title").ok_or("--title is required")?;
     let detail = flag(args, "--detail").unwrap_or_default();
     let dedupe = flag(args, "--dedupe").map_or_else(|| kind.as_str().to_string(), str::to_string);
-    let db = runner::connect(&cfg.database_url, 1).await?;
-    let mut conn = db.acquire().await.map_err(|e| format!("database: {e}"))?;
-    let raised = raise(
-        &mut conn,
+    // Lazy: a database that is down is the fallback's case, not a start-up error.
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect_lazy(&cfg.database_url)
+        .map_err(|e| format!("database: {e}"))?;
+    let email: Arc<dyn providers::EmailSender> = match cfg.email_provider {
+        notify::config::EmailProvider::Ses => {
+            Arc::new(providers::SesEmail::new(&cfg.ses_region, &cfg.ses_notify_from).await)
+        }
+        notify::config::EmailProvider::Capture => Arc::new(providers::CaptureEmail::new()),
+    };
+    let from = (!cfg.ses_notify_from.is_empty()).then_some(cfg.ses_notify_from.as_str());
+    let outcome = raise_or_email(
+        &db,
+        email.as_ref(),
+        &cfg.alert_fallback_to,
+        from,
         &AdminAlert {
             kind,
             dedupe_key: dedupe,
@@ -112,14 +126,14 @@ async fn alert(cfg: &NotifierConfig, args: &[String]) -> Result<(), String> {
         },
         SystemClock.now(),
     )
-    .await
-    .map_err(|e| format!("database: {e}"))?;
+    .await?;
     println!(
         "{}",
-        if raised {
-            "raised"
-        } else {
-            "deduped (same key within 6 hours)"
+        match outcome {
+            RaiseOutcome::Raised => "raised".to_string(),
+            RaiseOutcome::Deduped => "deduped (same key within 6 hours)".to_string(),
+            RaiseOutcome::Emailed(n) =>
+                format!("database unavailable: emailed {n} fallback address(es) directly"),
         }
     );
     Ok(())

@@ -11,3 +11,6 @@ grant xp_worker to xp_migrator; -- lets migrations grant to it and tests run `SE
 -- Plan 7: xp_notifier is the notification service: reads what recipients and wording need, writes notification tables only.
 create role xp_notifier login password 'xp_notifier_dev' nosuperuser nobypassrls;
 grant xp_notifier to xp_migrator; -- lets migrations grant to it and tests run `SET ROLE xp_notifier`
+-- Plan 8 H7: xp_ops is the watchdog: executes the ops functions only, no table rights at all.
+create role xp_ops login password 'xp_ops_dev' nosuperuser nobypassrls;
+grant xp_ops to xp_migrator; -- lets migrations grant to it and tests run `SET ROLE xp_ops`

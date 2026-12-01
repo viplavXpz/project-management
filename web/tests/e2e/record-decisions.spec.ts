@@ -49,10 +49,14 @@ async function open(page: Page, url = `/projects/${seed.project_visible}`) {
 }
 
 /** Today and tomorrow as `YYYY-MM-DD` in the browser's (this machine's) zone. */
+/** A day in the studio's zone (IST), as the dialog and the server read "today": the runner's own zone (UTC in CI) is a day behind for 5.5 hours every night. */
 function localDay(offsetDays = 0): string {
-	const d = new Date(Date.now() + offsetDays * 86_400_000);
-	const p = (n: number) => String(n).padStart(2, '0');
-	return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+	const parts = Object.fromEntries(
+		new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' })
+			.formatToParts(new Date(Date.now() + offsetDays * 86_400_000))
+			.map((p) => [p.type, p.value])
+	);
+	return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 const planRegion = (page: Page) => page.getByRole('region', { name: 'Plan' });

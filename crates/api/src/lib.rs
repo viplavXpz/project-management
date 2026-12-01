@@ -36,6 +36,7 @@ pub mod test_support_my_work;
 pub mod test_support_notify;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_schedule;
+pub mod watchdog;
 
 pub use config::{Config, ConfigError};
 pub use state::AppState;
@@ -101,6 +102,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         // Plan 7 (S3): webhooks, one-click unsubscribe, the admin notification page.
         .merge(routes::hooks::router())
         .merge(routes::admin_notify::router())
+        .merge(routes::admin_system::router())
         // Plan 8:
         .merge(routes::privacy::router())
         .merge(routes::project_media_admin::router())

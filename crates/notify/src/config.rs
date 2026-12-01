@@ -72,6 +72,9 @@ pub struct NotifierConfig {
     /// `ALLOW_FAKE_PROVIDERS=1`: stand-in providers on a public origin (their sends fail with
     /// `stand_in_provider`, review O3-2).
     pub allow_fake_providers: bool,
+    /// `ALERT_FALLBACK_EMAIL` (Plan 8 H7): where `xp-notifier alert` emails directly when the
+    /// database cannot take the alert. Comma or semicolon separated.
+    pub alert_fallback_to: Vec<String>,
 }
 
 impl std::fmt::Debug for NotifierConfig {
@@ -102,6 +105,7 @@ impl std::fmt::Debug for NotifierConfig {
             .field("whatsapp_token", &R)
             .field("whatsapp_api_version", &self.whatsapp_api_version)
             .field("allow_fake_providers", &self.allow_fake_providers)
+            .field("alert_fallback_recipients", &self.alert_fallback_to.len())
             .finish()
     }
 }
@@ -254,6 +258,9 @@ impl NotifierConfig {
             whatsapp_token: opt("WHATSAPP_TOKEN", ""),
             whatsapp_api_version: opt("WHATSAPP_API_VERSION", "v23.0"),
             allow_fake_providers,
+            alert_fallback_to: get("ALERT_FALLBACK_EMAIL")
+                .map(|v| crate::alerts::parse_fallback_recipients(&v))
+                .unwrap_or_default(),
         };
         if cfg.email_provider == EmailProvider::Ses {
             if cfg.ses_region.is_empty() {
@@ -331,6 +338,7 @@ impl NotifierConfig {
             whatsapp_token: String::new(),
             whatsapp_api_version: "v23.0".into(),
             allow_fake_providers: false,
+            alert_fallback_to: Vec::new(),
         }
     }
 

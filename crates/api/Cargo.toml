@@ -13,6 +13,13 @@ auth.workspace = true
 axum.workspace = true
 chrono.workspace = true
 db.workspace = true
+# Plan 8 H7: the watchdog's disk probe, site probes and TLS certificate probe.
+fs2 = "0.4.3"
+reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-util = "0.7.20"
+x509-cert.workspace = true
 domain.workspace = true
 notify.workspace = true
 providers.workspace = true
@@ -45,6 +52,4 @@ strum.workspace = true
 url.workspace = true
 db = { workspace = true, features = ["testing"] }
 http-body-util.workspace = true
-# Plan 7: the live-stream tests read a real server's event stream.
-reqwest.workspace = true
 tower = { workspace = true, features = ["util"] }

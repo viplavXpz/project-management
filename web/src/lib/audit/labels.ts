@@ -120,7 +120,8 @@ export const LABELS: Record<string, string> = {
 	'project.media_restored': "Restored an archived project's media",
 
 	// Operations
-	'job.replayed': 'Ran a background job again'
+	'job.replayed': 'Ran a background job again',
+	'ops.test_alert': 'Sent a test alert from the System page'
 };
 
 /**

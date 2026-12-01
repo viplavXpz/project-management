@@ -57,7 +57,7 @@ check_env
 previous="$(field "$(last_release)" tag)"
 previous="${previous:-none}"
 export XP_IMAGE_TAG="$tag"
-app_services=(api web worker-video worker-general render)
+app_services=(api web worker-video worker-general render notifier watchdog)
 
 stage="before the migration"
 on_exit() {

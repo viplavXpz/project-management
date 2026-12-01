@@ -26,6 +26,7 @@ pub mod history;
 pub mod invitations;
 // Plan 7
 pub mod admin_notify;
+pub mod admin_system;
 pub mod hooks;
 pub mod live;
 pub mod me;

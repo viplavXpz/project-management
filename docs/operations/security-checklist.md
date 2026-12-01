@@ -105,10 +105,13 @@ These close the "launch blockers" the README listed.
 - [ ] Media bucket private, CORS exactly `https://<APP_HOST>`, 30-day hidden-file lifecycle
   (`b2-bucket.ps1 -Check`); backup bucket private with no CORS.
 
-## 8. Monitoring role (H7) (verify after merge)
+## 8. Monitoring role (H7)
 
-- [ ] The `xp_ops` role (watchdog) has only the grants listed for H7 in migration 0030; the
-  watchdog cannot read project data.
+- [ ] The `xp_ops` role (watchdog) has no table privileges and only the function grants listed in
+  migration 0031 (db `ops::ops_role_can_only_execute_ops_functions`); the watchdog cannot read
+  project data, people or the audit log. The compose service has no ports, no volumes, a read-only
+  root and is not on the render network (`check-compose.ps1`).
+- [ ] No alert text carries a note, a comment or a client name (api `watchdog::bursts_link_prefilters_audit_and_the_text_has_no_notes`).
 - [ ] Admin alerts cannot be muted and ignore quiet hours (F-R5); `alerts.receive` is held by Admins only.
 
 ## 9. Notifications and client-facing data (Plans 6 and 7) (verify after merge)

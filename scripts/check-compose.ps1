@@ -13,7 +13,7 @@ $composeFile = Join-Path $root "deploy\docker-compose.yml"
 $workers = @("worker-video", "worker-general")
 # Must stop `docker compose` when missing or empty.
 $required = @(
-  "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD", "NOTIFY_UNSUBSCRIBE_SECRET",
+  "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD", "WATCHDOG_DB_PASSWORD", "NOTIFY_UNSUBSCRIBE_SECRET",
   "STORAGE_ENDPOINT", "STORAGE_PUBLIC_ENDPOINT", "STORAGE_REGION", "STORAGE_BUCKET",
   "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET",
   # Plan 8 H8: certificate contact and the WAL-G backup target and key.
@@ -23,7 +23,7 @@ $required = @(
 # Every variable the stack needs, with a harmless placeholder.
 $placeholders = [ordered]@{
   APP_HOST = "ci.example.com"; POSTGRES_PASSWORD = "x"; APP_DB_PASSWORD = "x"; MIGRATOR_DB_PASSWORD = "x"
-  WORKER_DB_PASSWORD = "x"; NOTIFIER_DB_PASSWORD = "x"; OTP_HMAC_SECRET = "x"; NOTIFY_UNSUBSCRIBE_SECRET = "x"; GOOGLE_CLIENT_ID = "x"; GOOGLE_CLIENT_SECRET = "x"
+  WORKER_DB_PASSWORD = "x"; NOTIFIER_DB_PASSWORD = "x"; WATCHDOG_DB_PASSWORD = "x"; OTP_HMAC_SECRET = "x"; NOTIFY_UNSUBSCRIBE_SECRET = "x"; GOOGLE_CLIENT_ID = "x"; GOOGLE_CLIENT_SECRET = "x"
   GOOGLE_WORKSPACE_DOMAIN = "example.com"; STORAGE_ENDPOINT = "https://s3.example.com"
   STORAGE_PUBLIC_ENDPOINT = "https://s3.example.com"; STORAGE_REGION = "r"; STORAGE_BUCKET = "b"
   STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"; RENDER_SECRET = "r"
@@ -139,6 +139,49 @@ try {
     }
     if ($names -contains "postgres" -and -not $cfg.services.postgres.environment.NOTIFIER_DB_PASSWORD) {
       Add-Failure "postgres lacks NOTIFIER_DB_PASSWORD for initdb-prod/01-roles.sh"
+    }
+
+    # Plan 8 H7: the watchdog -------------------------------------------------------------------
+    if ($names -contains "postgres" -and -not $cfg.services.postgres.environment.WATCHDOG_DB_PASSWORD) {
+      Add-Failure "postgres lacks WATCHDOG_DB_PASSWORD for initdb-prod/01-roles.sh"
+    }
+    if ($names -notcontains "watchdog") { Add-Failure "service watchdog is missing" }
+    else {
+      $wd = $cfg.services.watchdog
+      if ($wd.ports) { Add-Failure "watchdog publishes ports" }
+      if ($wd.read_only -ne $true) { Add-Failure "watchdog is not read_only" }
+      if (@($wd.cap_drop) -notcontains "ALL") { Add-Failure "watchdog does not drop all capabilities" }
+      if (@($wd.security_opt) -notcontains "no-new-privileges:true" -and @($wd.security_opt) -notcontains "no-new-privileges") {
+        Add-Failure "watchdog lacks no-new-privileges"
+      }
+      if (-not $wd.mem_limit) { Add-Failure "watchdog has no mem_limit" }
+      if (-not $wd.logging -or $wd.logging.options.'max-size' -ne "10m") { Add-Failure "watchdog has no log rotation" }
+      if ("$($wd.environment.WATCHDOG_DATABASE_URL)" -notmatch "^postgres://xp_ops:") { Add-Failure "watchdog must connect as xp_ops" }
+      foreach ($k in @("WATCHDOG_DATABASE_URL", "APP_ORIGIN", "WATCHDOG_API_URL", "WATCHDOG_WEB_URL", "WATCHDOG_TLS_ADDR", "ALERT_FALLBACK_EMAIL")) {
+        if (-not ($wd.environment.PSObject.Properties.Name -contains $k)) { Add-Failure "watchdog environment lacks $k" }
+      }
+      # Its own network is the default one: never the render network, no volumes at all (it must
+      # not see the database files or the scratch disks).
+      if (@($wd.networks.PSObject.Properties.Name) -contains "render") { Add-Failure "watchdog is on the render network" }
+      if ($wd.volumes) { Add-Failure "watchdog mounts volumes" }
+      # It must start without the API (it is what notices the API is down): Postgres only.
+      $deps = @($wd.depends_on.PSObject.Properties.Name)
+      if (($deps -join ",") -ne "postgres") { Add-Failure "watchdog must depend on postgres only (has: $($deps -join ', '))" }
+      if (-not $wd.healthcheck) { Add-Failure "watchdog has no health check" }
+    }
+    # One name per alert setting, everywhere (cross-plan ruling 4): the stale spellings of the
+    # plan's first draft must not come back into the stack's files or the operator's documents.
+    $stale = @("ALERT_EMAIL_TO", "ALERT_WHATSAPP_TO", "WHATSAPP_ALERT_TEMPLATE", "xp_ops_alert")
+    $scanFiles = @((Join-Path $root "deploy\.env.example"), $composeFile) + @(Get-ChildItem -LiteralPath (Join-Path $root "docs\operations") -Filter *.md | ForEach-Object { $_.FullName })
+    foreach ($f in $scanFiles) {
+      $text = Get-Content -Raw -LiteralPath $f
+      foreach ($s in $stale) {
+        if ($text -match [regex]::Escape($s)) { Add-Failure "$([System.IO.Path]::GetFileName($f)) mentions $s (the alert settings are ALERT_FALLBACK_EMAIL and the notifier's; template xp_admin_alert)" }
+      }
+    }
+    $envExample = Get-Content -Raw -LiteralPath (Join-Path $root "deploy\.env.example")
+    foreach ($k in @("ALERT_FALLBACK_EMAIL", "WATCHDOG_DB_PASSWORD", "WATCHDOG_HEARTBEAT_URL")) {
+      if ($envExample -notmatch ('(?m)^#?\s*' + $k + '=')) { Add-Failure ".env.example does not list $k" }
     }
 
     # Plan 8 H8 ------------------------------------------------------------------------------

@@ -26,6 +26,9 @@
 	{#if data.canViewAudit}
 		<a href="/admin/audit" aria-current={page.url.pathname.startsWith('/admin/audit') ? 'page' : undefined}>Audit</a>
 	{/if}
+	{#if data.canSeeSystem}
+		<a href="/admin/system" aria-current={page.url.pathname.startsWith('/admin/system') ? 'page' : undefined}>System</a>
+	{/if}
 </nav>
 
 {@render children()}

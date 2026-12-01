@@ -53,7 +53,7 @@ fi
 case "${1:-}" in
 config)
 	if [[ " $* " == *" --services "* ]]; then
-		printf '%s\n' postgres migrate api web worker-video worker-general render caddy
+		printf '%s\n' postgres migrate api web worker-video worker-general render notifier watchdog caddy
 	fi
 	;;
 ps)

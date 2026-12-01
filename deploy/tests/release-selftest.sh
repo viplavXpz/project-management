@@ -87,6 +87,39 @@ case_failed_migrate() {
 	pass release_stops_on_failed_migrate
 }
 
+# --- release_and_rollback_roll_notifier_and_watchdog --------------------------------------------
+# They run the api image: a release (and a rollback) must replace them too, with the new tag.
+case_roll_all_api_image_services() {
+	local d svc
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	if ((status != 0)); then fail release_and_rollback_roll_notifier_and_watchdog "release failed: $out"; return; fi
+	for svc in notifier watchdog; do
+		grep -F "up -d --no-deps $svc" <<<"$log" | grep -q "tag=abc123" ||
+			{ fail release_and_rollback_roll_notifier_and_watchdog "release did not start $svc with the new tag"; return; }
+	done
+	grep -F "pull " <<<"$log" | grep -q "notifier" || { fail release_and_rollback_roll_notifier_and_watchdog "release did not pull notifier"; return; }
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	if ((status != 0)); then fail release_and_rollback_roll_notifier_and_watchdog "rollback failed: $out"; return; fi
+	for svc in notifier watchdog; do
+		grep -F "up -d --no-deps $svc" <<<"$log" | grep -q "tag=aaa111" ||
+			{ fail release_and_rollback_roll_notifier_and_watchdog "rollback did not start $svc with aaa111"; return; }
+	done
+	# The compose file gives them the registry/tag image form, like api.
+	local f="$deploy_src/docker-compose.yml"
+	for svc in notifier watchdog; do
+		awk -v s="  $svc:" '$0==s{on=1;next} on&&/^  [a-z]/{on=0} on&&/image:/{print}' "$f" |
+			grep -qF 'image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}' ||
+			{ fail release_and_rollback_roll_notifier_and_watchdog "$svc image is not the registry/tag form"; return; }
+	done
+	pass release_and_rollback_roll_notifier_and_watchdog
+}
+
 # --- release_waits_for_health_in_order --------------------------------------------------------
 case_order() {
 	local d
@@ -470,6 +503,7 @@ case_backup_secret() {
 
 case_failed_migrate
 case_order
+case_roll_all_api_image_services
 case_rollback
 case_rollback_contract
 case_bad_env

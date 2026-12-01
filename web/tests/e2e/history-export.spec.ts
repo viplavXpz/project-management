@@ -100,6 +100,7 @@ test('lead_downloads_csv_with_recorded_row @ci', async ({ browser }) => {
 });
 
 test('pdf_becomes_ready_and_downloads @pipeline', async ({ browser }) => {
+	test.skip(process.env.E2E_PIPELINE !== '1', 'needs the worker and the render service');
 	const lead = await signedIn(browser, seed.lead_email);
 	await recordedApproval(lead.request, 'Riya agreed on the call');
 	await open(lead, historyPage());

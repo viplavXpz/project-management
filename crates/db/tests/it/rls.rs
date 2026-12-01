@@ -79,6 +79,9 @@ const ALL_TABLES: &[&str] = &[
     "decision_exports",
     // Plan 8 H8:
     "ops_backup_runs",
+    // Plan 8 H7: the watchdog's checks and disk samples.
+    "ops_checks",
+    "ops_samples",
     // Plan 8 fix round (gate S-1/P-2): the per-person sign-in alert rows.
     "ops_sign_in_alerts",
     // Plan 7 x 8 (C7-3): hashes of opted-out numbers of erased people.
@@ -98,6 +101,8 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "notify_whatsapp_tombstones",
     "otp_challenges",
     "ops_backup_runs",
+    "ops_checks",
+    "ops_samples",
     "ops_sign_in_alerts",
     "otp_send_log",
     "sessions",
@@ -565,6 +570,17 @@ async fn populate_everything(w: &World) {
             .await
             .unwrap();
     }
+    // Plan 8 H7: a check result and a disk sample.
+    sqlx::query("select app.ops_check_report('site', true, 'seed', now())")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.ops_samples (name, free_bytes, total_bytes) values ('docker', 1, 2)",
+    )
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     // Plan 8 H8: a backup outcome.
     sqlx::query(
         "insert into app.ops_backup_runs (kind, ok, bytes, detail) values ('dump', true, 1, 'seed')",
@@ -1056,10 +1072,23 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // Plan 8 H4: the record limit's own count (xp_app), the burst query (owner; H7 grants xp_ops).
         "on_behalf_recorded_since",
         "on_behalf_subject_open",
-        // Plan 8 H8: backup outcomes (owner and superuser only).
+        // Plan 8 H7: the watchdog's (xp_ops) and the System page's (xp_app) functions; H8:
+        // backup outcomes (owner and superuser only); H4: the burst query.
+        "ops_archiver",
         "ops_backup_status",
+        "ops_check_report",
+        "ops_check_since",
+        "ops_dead_jobs",
+        "ops_disk_latest",
+        "ops_disk_report",
         "ops_record_backup",
         "ops_record_bursts",
+        "ops_sign_in_alerts_since",
+        "ops_stuck_alerts",
+        "ops_system_archiver",
+        "ops_system_backups",
+        "ops_system_checks",
+        "ops_system_disk",
         "otp_failures_today",
         "privacy_drop_exports",
         "privacy_erase_core",
@@ -1125,6 +1154,15 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "otp_failures_today",
             // Plan 8 H4: the burst query is for the watchdog (xp_ops), never xp_app.
             "ops_record_bursts",
+            // Plan 8 H7: the watchdog's functions (xp_ops; the worker also reports disks).
+            "ops_archiver",
+            "ops_check_report",
+            "ops_check_since",
+            "ops_dead_jobs",
+            "ops_disk_latest",
+            "ops_disk_report",
+            "ops_sign_in_alerts_since",
+            "ops_stuck_alerts",
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.
             "contact_eligible_raw",
             "contact_reaches_raw",

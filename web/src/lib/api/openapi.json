@@ -1102,6 +1102,58 @@
         ]
       }
     },
+    "/api/admin/system": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "overview",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/system/test-alert": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "test_alert",
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/users": {
       "get": {
         "tags": [
@@ -9019,6 +9071,40 @@
           }
         }
       },
+      "ArchiveView": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "archived_count",
+          "failed_count"
+        ],
+        "properties": {
+          "archived_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "WAL archiving is switched on in Postgres."
+          },
+          "failed_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_archived_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Assignable": {
         "type": "object",
         "description": "A studio person comments can be assigned to.",
@@ -9209,6 +9295,43 @@
           },
           "target_type": {
             "type": "string"
+          }
+        }
+      },
+      "BackupView": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`dump`, `base` or `drill`."
+          },
+          "last_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "last_ok_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -11737,6 +11860,38 @@
             "items": {
               "$ref": "#/components/schemas/FinalVersionStudio"
             }
+          }
+        }
+      },
+      "DiskView": {
+        "type": "object",
+        "required": [
+          "name",
+          "free_bytes",
+          "total_bytes",
+          "free_percent",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "free_percent": {
+            "type": "number",
+            "format": "double",
+            "description": "Share of the disk that is free, 0 to 100."
+          },
+          "name": {
+            "type": "string",
+            "description": "`docker`, `scratch:video`, `scratch:general`."
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -17956,6 +18111,92 @@
           }
         }
       },
+      "SystemCheckView": {
+        "type": "object",
+        "required": [
+          "kind",
+          "ok",
+          "since",
+          "checked_at",
+          "detail"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "One short line, no personal data."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`site`, `disk`, `backups`, `archive`, `jobs`, `tls`, `notifier`, `database`, `watchdog`."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "since": {
+            "type": "string",
+            "description": "When `ok` last changed."
+          }
+        }
+      },
+      "SystemView": {
+        "type": "object",
+        "required": [
+          "watchdog",
+          "checks",
+          "disks",
+          "backups",
+          "recent_alerts",
+          "test_alerts_left"
+        ],
+        "properties": {
+          "archive": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ArchiveView"
+              }
+            ]
+          },
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupView"
+            }
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SystemCheckView"
+            }
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskView"
+            }
+          },
+          "recent_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentAlertView"
+            },
+            "description": "The 20 latest Admin alerts, newest first."
+          },
+          "test_alerts_left": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Test alerts left this hour for the person asking."
+          },
+          "watchdog": {
+            "$ref": "#/components/schemas/WatchdogView"
+          }
+        }
+      },
       "TaskId": {
         "type": "string",
         "format": "uuid"
@@ -18764,6 +19005,24 @@
           "mode": {
             "$ref": "#/components/schemas/WatermarkMode",
             "description": "`inherit` follows the project's setting; `off` switches the overlay off for this version."
+          }
+        }
+      },
+      "WatchdogView": {
+        "type": "object",
+        "required": [
+          "alive"
+        ],
+        "properties": {
+          "alive": {
+            "type": "boolean",
+            "description": "The watchdog checked in within the last five minutes."
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

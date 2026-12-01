@@ -77,7 +77,7 @@ wait_healthy() {
 	done
 }
 
-# Services of this stack that exist in the compose file (the watchdog arrives with H7).
+# Services of this stack that exist in the compose file (an older stack may lack the notifier or the watchdog).
 has_service() { "${compose[@]}" config --services 2>/dev/null | grep -qx "$1"; }
 
 # Replace the app services one at a time, each after the previous is healthy, then check the
@@ -88,8 +88,9 @@ roll_services() {
 	wait_healthy api
 	"${compose[@]}" up -d --no-deps web
 	wait_healthy web
-	for svc in worker-video worker-general render watchdog; do
-		if [[ "$svc" == "watchdog" ]] && ! has_service watchdog; then continue; fi
+	# notifier and watchdog run the api image: they roll with it (after the media services).
+	for svc in worker-video worker-general render notifier watchdog; do
+		if [[ "$svc" == "notifier" || "$svc" == "watchdog" ]] && ! has_service "$svc"; then continue; fi
 		"${compose[@]}" up -d --no-deps "$svc"
 		wait_healthy "$svc"
 	done

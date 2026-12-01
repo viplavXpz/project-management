@@ -4,6 +4,7 @@
 mod access_lifecycle;
 mod admin_jobs;
 mod admin_notify;
+mod admin_system;
 mod audit;
 mod bootstrap;
 mod briefs;
@@ -57,6 +58,8 @@ mod schedule_crossing;
 mod schedule_read;
 mod uploads;
 mod versions;
+// Plan 8 H7
+mod watchdog;
 mod withdraw;
 // Plan 8:
 mod auth_hygiene;

@@ -314,15 +314,9 @@ pub fn burst_alert(b: &Burst, app_origin: &str, now: DateTime<Utc>) -> AdminAler
 
 /// Raises an Admin alert.
 ///
-/// **Integration note (Plan 7).** Owner ruling 4 makes Plan 7's
-/// `notify::alerts::raise(conn, &AdminAlert { kind, dedupe_key, title, detail }, now)` the one
-/// way to alert Admins. When Plan 7 merges:
-/// 1. implement this trait for a `Plan7Alerts` type whose `raise` builds
-///    `AdminAlert { kind: AlertKind::ManyDecisionsRecorded, dedupe_key, title, detail }` from the
-///    draft and returns `notify::alerts::raise(conn, &alert, now)` (Plan 7 drops a repeated
-///    `dedupe_key` within 6 h, so the per-hour key gives at most one alert per hour);
-/// 2. use it in place of [`LogOnly`] where H7's watchdog calls [`raise_bursts`] every minute
-///    (as `xp_ops`, which H7 grants `app.ops_record_bursts` and Plan 7's `app.notify_raise_alert`).
+/// Cross-plan ruling 4: Plan 7's `notify::alerts::raise` is the one way to alert Admins, and
+/// [`Plan7Alerts`] is its implementation (the API's sign-in lockout, the watchdog's bursts and
+/// checks). [`LogOnly`] is only the fallback when raising itself fails.
 pub trait RaiseAlert: Send + Sync {
     /// `Ok(true)` when the alert was raised, `Ok(false)` when it was a duplicate.
     fn raise<'a>(
@@ -336,7 +330,7 @@ pub trait RaiseAlert: Send + Sync {
 /// What [`RaiseAlert::raise`] returns (a boxed future keeps the trait usable as `dyn`).
 pub type RaiseFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, sqlx::Error>> + Send + 'a>>;
 
-/// The stand-in until Plan 7: a warning in the log with the dedupe key and the count only
+/// The last resort when an alert cannot be raised (an unknown kind): a warning in the log with the dedupe key and the count only
 /// ([`log_fields`]); the title and the detail may carry a person's name, so neither reaches the
 /// log (gate S-9).
 #[derive(Debug, Default, Clone, Copy)]
@@ -355,11 +349,7 @@ impl RaiseAlert for LogOnly {
         _now: DateTime<Utc>,
     ) -> RaiseFuture<'a> {
         let (dedupe_key, count) = log_fields(alert);
-        tracing::warn!(
-            dedupe_key,
-            count,
-            "admin alert (no alert channel until Plan 7 merges)"
-        );
+        tracing::warn!(dedupe_key, count, "admin alert could not be raised");
         Box::pin(async { Ok(true) })
     }
 }
@@ -373,6 +363,18 @@ pub fn plan7_kind(name: &str) -> Option<notify::alerts::AlertKind> {
     match name {
         MANY_DECISIONS_RECORDED => Some(AlertKind::ManyDecisionsRecorded),
         MANY_SIGN_IN_FAILURES => Some(AlertKind::ManySignInFailures),
+        // Plan 8 H7: the watchdog's kinds (`watchdog::checks`) and the System page's test.
+        "SiteDown" => Some(AlertKind::SiteDown),
+        "SiteRecovered" => Some(AlertKind::SiteRecovered),
+        "DiskLow" => Some(AlertKind::DiskLow),
+        "DiskFull" => Some(AlertKind::DiskFull),
+        "BackupFailed" => Some(AlertKind::BackupFailed),
+        "BackupMissing" => Some(AlertKind::BackupMissing),
+        "JobsDead" => Some(AlertKind::JobsDead),
+        "TlsExpiring" => Some(AlertKind::TlsExpiring),
+        "ArchiverFailing" => Some(AlertKind::ArchiverFailing),
+        "NotifierStalled" => Some(AlertKind::NotifierStalled),
+        "OpsTest" => Some(AlertKind::OpsTest),
         _ => None,
     }
 }
