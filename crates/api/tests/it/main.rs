@@ -22,6 +22,8 @@ mod health;
 mod history;
 mod invitations;
 mod isolation;
+// Plan 7
+mod live;
 mod media_access;
 mod my_work;
 #[cfg(feature = "test-endpoints")]

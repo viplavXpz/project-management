@@ -24,6 +24,7 @@ use tower::ServiceExt;
 
 fn app_with_store(pool: PgPool, storage: Arc<dyn ObjectStore>) -> axum::Router {
     build_app(AppState {
+        live: api::live::Hub::new(pool.clone()),
         db: pool,
         config: Arc::new(Config::test_default()),
         clock: Arc::new(FixedClock::new(

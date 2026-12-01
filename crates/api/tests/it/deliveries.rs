@@ -65,6 +65,7 @@ async fn harness_with_email(pool: PgPool, email: Scripted) -> Harness {
     config.google_workspace_domain = "xperie.nz".into();
     h.app = build_app(AppState {
         db: h.db.app.clone(),
+        live: api::live::Hub::new(h.db.app.clone()),
         config: Arc::new(config),
         clock: h.clock.clone(),
         email: Arc::new(email),

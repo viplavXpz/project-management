@@ -20,4 +20,7 @@ pub struct AppState {
     /// The object store (S3/B2, or a `MemoryStore` in tests). Mint a signed URL only after
     /// the capability and row checks.
     pub storage: Arc<dyn ObjectStore>,
+    /// Plan 7 (S6): the live-updates hub (`GET /api/live`). Its reader starts with the first
+    /// stream; stop it on shutdown so open streams end.
+    pub live: Arc<crate::live::Hub>,
 }

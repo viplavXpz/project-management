@@ -802,6 +802,7 @@ async fn storage_down_is_503_and_nothing_written(pool: PgPool) {
     });
     w.h.app = build_app(AppState {
         db: w.h.db.app.clone(),
+        live: api::live::Hub::new(w.h.db.app.clone()),
         config: Arc::new(api::Config::test_default()),
         clock: w.h.clock.clone(),
         email: Arc::new(w.h.email.clone()),

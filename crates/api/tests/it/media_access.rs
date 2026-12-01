@@ -169,6 +169,7 @@ pub async fn world(pool: PgPool) -> MediaWorld {
     let rec = Arc::new(RecordingStore::default());
     let state = AppState {
         db: h.db.app.clone(),
+        live: api::live::Hub::new(h.db.app.clone()),
         config: Arc::new(Config::test_default()),
         clock: h.clock.clone(),
         email: Arc::new(h.email.clone()),

@@ -61,6 +61,7 @@ async fn world(pool: PgPool) -> World {
     let p2 = studio.project(company, "KES-2", "Beta").await.unwrap();
     let state = AppState {
         db: db.app.clone(),
+        live: api::live::Hub::new(db.app.clone()),
         config: Arc::new(Config::test_default()),
         clock: Arc::new(FixedClock::new(t0())),
         email: Arc::new(CaptureEmail::new()),

@@ -2,11 +2,17 @@
  * The comment store's pure parts (D28), kept free of runes so they are unit-tested in Node:
  * merging a poll page into the list, and the poll schedule (every 20 s while the tab is
  * visible, at once on focus or when the tab comes back).
+ *
+ * Plan 7 (D24): while the live stream is healthy, a live hint wakes the poller at once and the
+ * timer is only a slow fallback (every 5 minutes); after 30 s without live it is every 20 s
+ * again.
  */
 import type { Comment } from './types';
 
 /** How often the review page asks for changes while visible. */
 export const POLL_MS = 20_000;
+/** The fallback pace while live updates are healthy (Plan 7 D24). */
+export const LIVE_POLL_MS = 300_000;
 
 export type Row = Comment;
 
@@ -43,17 +49,29 @@ export interface PollerOptions {
 	/** Also listen here (the document, for `visibilitychange`). */
 	extra?: EventTarget;
 	intervalMs?: number;
+	/** Whether live updates are healthy now (then the timer polls only every 5 minutes). */
+	live?: () => boolean;
+	/** Subscribe to live hints for this data: `fn` polls at once. Returns the unsubscribe. */
+	wake?: (fn: () => void) => () => void;
 }
 
 /** Start polling; returns the function that stops it. */
 export function createPoller(o: PollerOptions): () => void {
 	const every = o.intervalMs ?? POLL_MS;
+	let last = Date.now();
+	const tick = () => {
+		last = Date.now();
+		o.tick();
+	};
 	const timer = setInterval(() => {
-		if (o.visible()) o.tick();
+		if (!o.visible()) return;
+		if (o.live?.() && Date.now() - last < LIVE_POLL_MS) return;
+		tick();
 	}, every);
 	const now = () => {
-		if (o.visible()) o.tick();
+		if (o.visible()) tick();
 	};
+	const unwake = o.wake?.(now);
 	const targets = [o.target, ...(o.extra ? [o.extra] : [])];
 	for (const t of targets) {
 		t.addEventListener('focus', now);
@@ -61,6 +79,7 @@ export function createPoller(o: PollerOptions): () => void {
 	}
 	return () => {
 		clearInterval(timer);
+		unwake?.();
 		for (const t of targets) {
 			t.removeEventListener('focus', now);
 			t.removeEventListener('visibilitychange', now);
