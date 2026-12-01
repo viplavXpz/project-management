@@ -447,6 +447,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["home"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/uploads": {
         parameters: {
             query?: never;
@@ -2301,6 +2317,20 @@ export interface components {
         Channel: "call" | "meeting" | "email" | "whatsapp" | "other";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
+        /** @description The client home. */
+        ClientHome: {
+            first_name: string;
+            needs_you: components["schemas"]["NeedItem"][];
+            projects: components["schemas"]["HomeProjectView"][];
+            recent: components["schemas"]["RecentEntry"][];
+            /**
+             * Format: date
+             * @description The IST day the answer was computed for.
+             */
+            today: string;
+            /** @description More projects than the 30 with detail: the others have no progress line. */
+            truncated: boolean;
+        };
         /** @description What a client person may do in the review of a project. */
         ClientPowers: {
             approve: boolean;
@@ -2313,6 +2343,11 @@ export interface components {
             contact?: null | components["schemas"]["ContactItem"];
             /** @description What waits on the client, in the within-project order (D4). */
             needs_you: components["schemas"]["NeedItem"][];
+            /**
+             * @description The progress line (D16, S4): every milestone the client sees in plan order, internal ones
+             *     included, with the first one not done marked `current`.
+             */
+            steps: components["schemas"]["ProgressStep"][];
             /**
              * Format: date
              * @description The IST day the answer was computed for.
@@ -3066,6 +3101,21 @@ export interface components {
             date: string;
             name: string;
         };
+        /** @description One project card's server side: the progress line and the count of items waiting. */
+        HomeProjectView: {
+            /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
+            detailed: boolean;
+            /**
+             * Format: int32
+             * @description Items waiting on the client in this project, of every kind; the page words them from
+             *     `needs_you`.
+             */
+            needs: number;
+            /** Format: uuid */
+            project_id: string;
+            /** @description Empty when the project is not `detailed`. */
+            steps: components["schemas"]["ProgressStep"][];
+        };
         /** @description `{id, expires_at}`: the same for every audience. */
         InvitationResponse: {
             expires_at: string;
@@ -3666,6 +3716,15 @@ export interface components {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
         };
+        /**
+         * @description One milestone on the progress line. `current` marks the first milestone that is not done;
+         *     when everything is done none is current.
+         */
+        ProgressStep: {
+            current: boolean;
+            name: string;
+            status: components["schemas"]["WorkStatus"];
+        };
         ProjectBody: {
             display_name: string;
             email?: string | null;
@@ -3820,6 +3879,13 @@ export interface components {
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        /** @description One of the newest decisions across projects. */
+        RecentEntry: {
+            entry: components["schemas"]["HistoryEntryClient"];
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
         };
         RecordApprovalBody: {
             agreed: components["schemas"]["AgreementBody"];
@@ -5848,6 +5914,39 @@ export interface operations {
                     "application/json": components["schemas"]["Fix"][];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    home: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientHome"];
+                };
+            };
+            /** @description signed_out */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description studio callers */
             404: {
                 headers: {
                     [name: string]: unknown;

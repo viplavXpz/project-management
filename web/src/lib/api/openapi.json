@@ -1107,6 +1107,37 @@
         ]
       }
     },
+    "/api/me/home": {
+      "get": {
+        "tags": [
+          "client"
+        ],
+        "operationId": "home",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientHome"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "signed_out"
+          },
+          "404": {
+            "description": "studio callers"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me/uploads": {
       "get": {
         "tags": [
@@ -8394,6 +8425,50 @@
           "whatsapp"
         ]
       },
+      "ClientHome": {
+        "type": "object",
+        "description": "The client home.",
+        "required": [
+          "today",
+          "first_name",
+          "needs_you",
+          "truncated",
+          "projects",
+          "recent"
+        ],
+        "properties": {
+          "first_name": {
+            "type": "string"
+          },
+          "needs_you": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeedItem"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HomeProjectView"
+            }
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentEntry"
+            }
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The IST day the answer was computed for."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "More projects than the 30 with detail: the others have no progress line."
+          }
+        }
+      },
       "ClientPowers": {
         "type": "object",
         "description": "What a client person may do in the review of a project.",
@@ -8423,7 +8498,8 @@
         "description": "The client's progress on one project. Plan 6 S2 and S3 add their fields.",
         "required": [
           "today",
-          "needs_you"
+          "needs_you",
+          "steps"
         ],
         "properties": {
           "contact": {
@@ -8443,6 +8519,13 @@
               "$ref": "#/components/schemas/NeedItem"
             },
             "description": "What waits on the client, in the within-project order (D4)."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgressStep"
+            },
+            "description": "The progress line (D16, S4): every milestone the client sees in plan order, internal ones\nincluded, with the first one not done marked `current`."
           },
           "today": {
             "type": "string",
@@ -10844,6 +10927,39 @@
           }
         }
       },
+      "HomeProjectView": {
+        "type": "object",
+        "description": "One project card's server side: the progress line and the count of items waiting.",
+        "required": [
+          "project_id",
+          "steps",
+          "needs",
+          "detailed"
+        ],
+        "properties": {
+          "detailed": {
+            "type": "boolean",
+            "description": "`false` beyond the 30 most recently active projects: no steps, no items (D19)."
+          },
+          "needs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Items waiting on the client in this project, of every kind; the page words them from\n`needs_you`.",
+            "minimum": 0
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProgressStep"
+            },
+            "description": "Empty when the project is not `detailed`."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "`{id, expires_at}`: the same for every audience.",
@@ -12704,6 +12820,26 @@
           }
         }
       },
+      "ProgressStep": {
+        "type": "object",
+        "description": "One milestone on the progress line. `current` marks the first milestone that is not done;\nwhen everything is done none is current.",
+        "required": [
+          "name",
+          "status",
+          "current"
+        ],
+        "properties": {
+          "current": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
       "ProjectBody": {
         "type": "object",
         "required": [
@@ -13156,6 +13292,27 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "RecentEntry": {
+        "type": "object",
+        "description": "One of the newest decisions across projects.",
+        "required": [
+          "project_id",
+          "project_name",
+          "entry"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/HistoryEntryClient"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
           }
         }
       },
