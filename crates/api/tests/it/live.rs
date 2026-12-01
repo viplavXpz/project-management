@@ -199,9 +199,21 @@ impl World {
     }
 
     /// Open a stream as `user` and read through `hello`.
+    ///
+    /// The hub starts at the cluster-wide snapshot horizon, which a transaction running in
+    /// another database (parallel tests share one server) holds back; the setup's own hints
+    /// are then replayed once. They are real hints, not leaks, but a test about what the
+    /// stream carries after this point must not see them, so read past them first.
     async fn open(&self, user: UserId) -> Sse {
         let session = self.session(user).await;
-        self.open_session(&session, "").await
+        let mut sse = self.open_session(&session, "").await;
+        let start = sse.hello.as_deref().and_then(api::live::parse_cursor);
+        if let (Some(start), Some(last)) = (start, self.last_txid().await)
+            && start <= last
+        {
+            sse.until_cursor_past(last).await;
+        }
+        sse
     }
 
     async fn open_session(&self, session: &str, query: &str) -> Sse {
