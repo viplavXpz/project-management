@@ -59,7 +59,11 @@ fn os(items: &[&str]) -> Vec<OsString> {
 /// ffmpeg arguments for the snapshot of `frame` of the proxy `src`, 480 px wide.
 pub fn video_frame_args(src: &Path, out: &Path, frame: u64, fps: Fps) -> Vec<OsString> {
     let (start, k) = frame_seek(frame, fps);
-    let filter = format!("select=eq(n\\,{k}),scale={SNAPSHOT_WIDTH}:-2:flags=bicubic,setsar=1");
+    // Full-range output named explicitly: after an input seek the first frame arrives without a
+    // colour range, and the JPEG encoder refuses limited-range YUV it was not told to convert.
+    let filter = format!(
+        "select=eq(n\\,{k}),scale={SNAPSHOT_WIDTH}:-2:flags=bicubic:out_range=full,format=yuvj420p,setsar=1"
+    );
     let mut a = os(&["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
     a.extend(os(&["-threads", &tools::threads().to_string()]));
     a.extend(os(INPUT_OPTIONS));

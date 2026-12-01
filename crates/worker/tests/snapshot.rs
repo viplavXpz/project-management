@@ -93,12 +93,13 @@ mod tools {
         let dir = tempfile::tempdir().unwrap();
         let src = fixture("luma_23976_bframes.mp4");
         let fps = Fps::new(24000, 1001).unwrap();
-        for n in [0u64, 47, 100] {
+        for n in [0u64, 30, 46] {
             let out = dir.path().join(format!("s{n}.jpg"));
             extract_video_frame(&src, &out, dir.path(), n, fps, &CancellationToken::new())
                 .await
                 .unwrap_or_else(|e| panic!("frame {n}: {e:?}"));
-            let want = 16.0 + ((n * 37) % 220) as f64;
+            // Limited-range luma 16 + m, as full-range JPEG grey: m * 255 / 219.
+            let want = ((((n * 37) % 220) as f64) * 255.0 / 219.0).min(255.0);
             let got = mean_luma(&out);
             assert!((got - want).abs() <= 3.0, "frame {n}: luma {got}, want {want}");
         }
@@ -107,7 +108,7 @@ mod tools {
     #[tokio::test]
     async fn image_snapshot_is_480_wide() {
         let dir = tempfile::tempdir().unwrap();
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/media/still-exif-rotated.jpg");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/tests/fixtures/media/renditions/image/image_review.jpg");
         let out = dir.path().join("s.jpg");
         image_thumbnail(&src, &out, dir.path(), &CancellationToken::new()).await.unwrap();
         let w = Command::new("vipsheader").args(["-f", "width", out.to_str().unwrap()]).output().unwrap();

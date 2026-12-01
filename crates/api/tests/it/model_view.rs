@@ -353,3 +353,70 @@ async fn poster_in_manifest_when_ready(pool: sqlx::PgPool) {
     }
     assert!(m.w.rec.gets().iter().any(|g| g.content_type == "image/png"));
 }
+
+#[cfg(feature = "test-endpoints")]
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fixture_model_pinned_reads_back(pool: sqlx::PgPool) {
+    let name: String = sqlx::query_scalar("select current_database()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let _ = dotenvy::dotenv();
+    let base = std::env::var("MIGRATOR_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .unwrap();
+    let mut url = url::Url::parse(&base).unwrap();
+    url.set_path(&name);
+    let h = harness_with(pool.clone(), |c| c.migrator_database_url = url.to_string()).await;
+    let fixture = async |body: Value| {
+        let res = h
+            .call(Method::POST, "/api/test/review-fixture", None, Some(body))
+            .await;
+        let status = res.status();
+        (status, body_json(res).await)
+    };
+    // Not a model: refused with its reason.
+    let (s, body) = fixture(json!({"state": "model_pinned", "kind": "video"})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"], "model_pinned_needs_kind_model");
+
+    let (s, body) = fixture(json!({"state": "model_pinned", "kind": "model"})).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let comment = body["pin_comment"].as_str().unwrap();
+    let project = body["project_id"].as_str().unwrap();
+    let version = body["version_id"].as_str().unwrap();
+    // The client reads its sent pin comment with the pin on the glb_web rendition.
+    let client = h
+        .session_for(
+            serde_json::from_value::<domain::ids::UserId>(body["client_lead"]["user_id"].clone())
+                .unwrap(),
+        )
+        .await;
+    let res = h
+        .call(
+            Method::GET,
+            &format!("/api/projects/{project}/versions/{version}/comments"),
+            Some(&client),
+            None,
+        )
+        .await;
+    let list = body_json(res).await;
+    let found = list["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == comment)
+        .unwrap_or_else(|| panic!("{list}"));
+    assert_eq!(found["anchor"]["kind"], "pin");
+    assert_eq!(found["anchor"]["pin"]["rendition_id"], body["glb_web_rendition"]);
+    assert_eq!(found["number"], 1);
+    // Its snapshot job is queued, once.
+    let queued: i64 = sqlx::query_scalar(
+        "select count(*) from app.jobs where kind = 'comment_snapshot' and idempotency_key = $1",
+    )
+    .bind(format!("snapshot:{comment}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1);
+}

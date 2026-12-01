@@ -251,7 +251,36 @@ services:
       WORKER_CONCURRENCY: "2"
       SCRATCH_DIR: /scratch/general
       TOOL_THREADS: ${WORKER_GENERAL_TOOL_THREADS:-1}
+      RENDER_URL: http://render:8090
 
+
+  # The 3D render service (Plan 4, D30): posters of models and pin snapshots, drawn by the viewer
+  # core in headless Chromium. Internal network only (no ports, never reached from outside), a
+  # read-only root, no capabilities, and the workers' scratch volume read-only: the worker puts a
+  # GLB there and sends the path. The general worker reaches it as http://render:8090.
+  render:
+    build:
+      context: ..
+      dockerfile: deploy/render.Dockerfile
+    image: xperienz-render
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: ${RENDER_MEM:-1536m}
+    memswap_limit: ${RENDER_MEM:-1536m}
+    cpus: ${RENDER_CPUS:-2}
+    pids_limit: 256
+    oom_score_adj: 500
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      SCRATCH_ROOT: /scratch
+    volumes:
+      - ${XP_SCRATCH_HOST_PATH:-worker_scratch}:/scratch:ro
 
   caddy:
     image: caddy:2.11

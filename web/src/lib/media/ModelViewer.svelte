@@ -75,6 +75,10 @@
 	let lighting = $state<LookSetting['lighting']>('studio');
 	let exposure = $state(1);
 	let savingLook = $state(false);
+	/** The camera as last drawn, mirrored to `data-camera` (browser tests read the view back). */
+	let camera = $state('');
+	/** Which geometry is shown: `web`, or `mobile` on a phone (pins then use the precise one). */
+	let source = $state('');
 	// The studio controls start from what clients see.
 	$effect(() => {
 		if (!look) return;
@@ -147,6 +151,7 @@
 					src: urls.src,
 					mobileSrc: urls.mobileSrc,
 					overlay,
+					onview: (v) => (camera = JSON.stringify(v)),
 					onpinselect: (id) => onselectpin?.(id),
 					look: {
 						mode,
@@ -160,6 +165,7 @@
 				}
 				viewer = v;
 				phase = 'ready';
+				source = urls?.mobileSrc && v.loadedSrc === urls.mobileSrc ? 'mobile' : 'web';
 				viewer.setPins(pins);
 				status = 'The 3D model is ready. Drag or use the arrow keys to orbit.';
 				observer = new ResizeObserver(() => viewer?.resize());
@@ -319,7 +325,14 @@
 	}
 </script>
 
-<div class="viewer" data-testid="model-viewer" data-state={phase}>
+<div
+	class="viewer"
+	data-testid="model-viewer"
+	data-state={phase}
+	data-camera={camera}
+	data-source={source}
+	data-pin-mode={pinMode ? 'true' : 'false'}
+>
 	<div class="screen">
 		{#if phase !== 'fallback'}
 			<!-- A focusable orbit surface: it takes the arrow, + − and R keys itself. -->

@@ -51,6 +51,8 @@ export interface ViewerOptions {
 	/** Where the numbered pin badges go (an element over the canvas; clicks reach `onpinselect`). */
 	overlay?: HTMLElement;
 	onpinselect?: (id: string) => void;
+	/** Called after every drawn frame with the camera (the page mirrors it for tests and pins). */
+	onview?: (view: CameraView) => void;
 	/** The renderer's pixel ratio (default: the device's, at most 2; the render service uses 1). */
 	pixelRatio?: number;
 }
@@ -205,10 +207,16 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	const raycaster = new Raycaster();
 	let flight = 0;
 
+	const readView = (): CameraView => ({
+		eye: [camera.position.x, camera.position.y, camera.position.z],
+		target: [controls.target.x, controls.target.y, controls.target.z],
+		fov: camera.fov
+	});
 	const render = () => {
 		if (disposed) return;
 		renderer.render(scene, camera);
 		placeBadges();
+		opts.onview?.(readView());
 	};
 	const resize = () => {
 		const w = canvas.clientWidth || 1;
@@ -407,13 +415,7 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 			controls.update();
 			render();
 		},
-		view(): CameraView {
-			return {
-				eye: [camera.position.x, camera.position.y, camera.position.z],
-				target: [controls.target.x, controls.target.y, controls.target.z],
-				fov: camera.fov
-			};
-		},
+		view: readView,
 		flyTo(to, o) {
 			cancelAnimationFrame(flight);
 			const from = viewer.view();
