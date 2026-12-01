@@ -460,7 +460,8 @@ pub async fn deliver_once(
         let mut conn = db.acquire().await?;
         let mut windows: std::collections::HashMap<StudioId, Vec<Uuid>> = Default::default();
         // Each project's contact email for the Reply-To, read once per pass.
-        let mut reply_tos: std::collections::HashMap<ProjectId, Option<String>> = Default::default();
+        let mut reply_tos: std::collections::HashMap<ProjectId, Option<String>> =
+            Default::default();
         for mut send in claimed {
             if send.attempts > MAX_ATTEMPTS {
                 decided.push((send, None, Outcome::Failed("lease_lost".into())));
@@ -588,9 +589,10 @@ pub async fn deliver_once(
                 _ => None,
             };
             let message = match send.channel {
-                Channel::Email => contact.email.as_deref().map(|to| {
-                    Message::Email(build_email(cfg, &send, &send.payload, to, reply_to))
-                }),
+                Channel::Email => contact
+                    .email
+                    .as_deref()
+                    .map(|to| Message::Email(build_email(cfg, &send, &send.payload, to, reply_to))),
                 _ => contact
                     .phone
                     .as_deref()

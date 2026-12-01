@@ -716,10 +716,26 @@ mod tests {
         let cfg = |extra: &[(&'static str, &'static str)]| Config::from_lookup(lookup(extra));
         assert!(!cfg(&[]).unwrap().client_notifications);
         assert!(cfg(&[("NOTIFY_EMAIL", "on")]).unwrap().client_notifications);
-        assert!(cfg(&[("NOTIFY_WHATSAPP", "on")]).unwrap().client_notifications);
-        assert!(cfg(&[("CLIENT_NOTIFICATIONS", "")]).map(|c| !c.client_notifications).unwrap());
-        assert!(cfg(&[("CLIENT_NOTIFICATIONS", "on")]).unwrap().client_notifications);
-        assert!(!cfg(&[("CLIENT_NOTIFICATIONS", "off")]).unwrap().client_notifications);
+        assert!(
+            cfg(&[("NOTIFY_WHATSAPP", "on")])
+                .unwrap()
+                .client_notifications
+        );
+        assert!(
+            cfg(&[("CLIENT_NOTIFICATIONS", "")])
+                .map(|c| !c.client_notifications)
+                .unwrap()
+        );
+        assert!(
+            cfg(&[("CLIENT_NOTIFICATIONS", "on")])
+                .unwrap()
+                .client_notifications
+        );
+        assert!(
+            !cfg(&[("CLIENT_NOTIFICATIONS", "off")])
+                .unwrap()
+                .client_notifications
+        );
         assert!(matches!(
             cfg(&[("NOTIFY_EMAIL", "on"), ("CLIENT_NOTIFICATIONS", "off")]),
             Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", _))

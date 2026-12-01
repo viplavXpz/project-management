@@ -185,8 +185,7 @@ pub async fn json_strings(req: Request, next: Next) -> Response {
     if decodes_to_control(req.uri().path()) || req.uri().query().is_some_and(decodes_to_control) {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_characters");
     }
-    if is_safe_method(req.method()) || !is_json(req.headers()) || provider_post(req.uri().path())
-    {
+    if is_safe_method(req.method()) || !is_json(req.headers()) || provider_post(req.uri().path()) {
         return next.run(req).await;
     }
     let (parts, body) = req.into_parts();

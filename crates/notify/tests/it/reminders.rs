@@ -474,7 +474,10 @@ async fn needs_you_and_reminders_agree(pool: PgPool) {
     assert_eq!(api.len(), 3, "plan, date change, review: {api:?}");
     assert_eq!(notifier_side(&w).await, api);
     // Riya and Lou can finish all three; the viewer none.
-    assert!(api.values().all(|f| f.contains(&w.riya) && !f.contains(&w.viewer)));
+    assert!(
+        api.values()
+            .all(|f| f.contains(&w.riya) && !f.contains(&w.viewer))
+    );
 
     // A reopen after the version started waiting: a new key on both sides.
     sqlx::query("update app.milestones set review_reopened_at = $2 where id = $1")
@@ -485,7 +488,10 @@ async fn needs_you_and_reminders_agree(pool: PgPool) {
         .unwrap();
     let api = api_side(&w).await;
     let epoch = ist(2, 10, 0).timestamp();
-    assert!(api.contains_key(&format!("review:{}:{epoch}", w.version)), "{api:?}");
+    assert!(
+        api.contains_key(&format!("review:{}:{epoch}", w.version)),
+        "{api:?}"
+    );
     assert_eq!(notifier_side(&w).await, api);
 
     // Nobody at the client can finish the plan: Needs-you says so (client_lead_present
@@ -530,9 +536,7 @@ fn reminder_template_reads_well_for_one_or_many() {
         }
         out
     };
-    let item = |title: &str, project: &str, what: &str, when: &str, due: &str| {
-        json!({"title": title, "project": project, "what": what, "when": when, "due_on": due})
-    };
+    let item = |title: &str, project: &str, what: &str, when: &str, due: &str| json!({"title": title, "project": project, "what": what, "when": when, "due_on": due});
     let one = [item(
         "Kestrel film: your feedback on Lighting V3 is due tomorrow",
         "Kestrel film",

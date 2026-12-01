@@ -226,13 +226,14 @@ pub fn load(
         _ => return None,
     };
     // Rows written since the Plan 6 merge name their people; older rows resolve by capability.
-    let named: Option<Vec<crate::recipients::Who>> = d.get("to").and_then(Value::as_array).map(|to| {
-        to.iter()
-            .filter_map(Value::as_str)
-            .filter_map(|s| Uuid::parse_str(s).ok())
-            .map(|u| crate::recipients::Who::User(domain::ids::UserId(u)))
-            .collect()
-    });
+    let named: Option<Vec<crate::recipients::Who>> =
+        d.get("to").and_then(Value::as_array).map(|to| {
+            to.iter()
+                .filter_map(Value::as_str)
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .map(|u| crate::recipients::Who::User(domain::ids::UserId(u)))
+                .collect()
+        });
     let else_client_all = named.is_none();
     let who = named.unwrap_or(who);
     let facts = EventFacts::Reminder {

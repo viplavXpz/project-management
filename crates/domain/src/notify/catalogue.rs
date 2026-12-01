@@ -657,10 +657,7 @@ mod tests {
         );
 
         // Milestone done is not announced (ruling S2-R3).
-        assert_eq!(
-            audit("milestone.status", json!({"status": "done"})),
-            vec![]
-        );
+        assert_eq!(audit("milestone.status", json!({"status": "done"})), vec![]);
         assert!(!AUDIT_ACTIONS.contains(&"milestone.status"));
 
         // Assignments.

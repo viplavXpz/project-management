@@ -864,9 +864,8 @@ async fn notifications_are_exported_and_forgotten(pool: PgPool) {
         assert_eq!(n, 0, "{table} still holds the person");
     }
     // The number stays opted out for whoever has it next.
-    let next = w
-        .s
-        .user(NewUser {
+    let next =
+        w.s.user(NewUser {
             side: Side::Client,
             display_name: "New Person",
             email: Some("new@lumen.in"),
@@ -877,8 +876,13 @@ async fn notifications_are_exported_and_forgotten(pool: PgPool) {
         .await
         .unwrap();
     let mut conn = w.db.notifier_pool().await.unwrap().acquire().await.unwrap();
-    let c = db::notify_side::contacts(&mut conn, &[next], t0()).await.unwrap();
-    assert!(c[0].whatsapp_opted_out, "the tombstone keeps the number opted out");
+    let c = db::notify_side::contacts(&mut conn, &[next], t0())
+        .await
+        .unwrap();
+    assert!(
+        c[0].whatsapp_opted_out,
+        "the tombstone keeps the number opted out"
+    );
     let stored: Vec<String> =
         sqlx::query_scalar("select phone_sha256 from app.notify_whatsapp_tombstones")
             .fetch_all(&w.db.admin)

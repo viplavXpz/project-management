@@ -422,11 +422,7 @@ async fn plan8_guards_let_provider_and_one_click_posts_through(pool: PgPool) {
     // Meta posts JSON; a client's reply may hold a control character (and even NUL, which
     // Postgres cannot store): acknowledged, and the reply is queued without it.
     for (n, text) in ["Ring me \u{7} later", "Nul \u{0} here"].iter().enumerate() {
-        let body = meta_body(text)
-            .iter()
-            .copied()
-            .collect::<Vec<u8>>();
-        let body = String::from_utf8(body)
+        let body = String::from_utf8(meta_body(text))
             .unwrap()
             .replace("wamid.IN1", &format!("wamid.CTRL{n}"))
             .into_bytes();
