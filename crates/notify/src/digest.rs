@@ -431,6 +431,7 @@ pub fn load(row: &OutboxRow) -> Option<Loaded> {
         exclude: vec![],
         target: "/".to_string(),
         dedupe_by_subject: false,
+        inbox: false,
         batch_item: None,
     })
 }

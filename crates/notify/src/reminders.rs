@@ -169,6 +169,7 @@ pub fn load(
         exclude: vec![],
         target,
         dedupe_by_subject: false,
+        inbox: false,
         batch_item: None,
     })
 }

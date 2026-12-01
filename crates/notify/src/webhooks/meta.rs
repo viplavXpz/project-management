@@ -1,0 +1,207 @@
+//! Meta's WhatsApp Cloud API webhook (D16): the signature, message statuses, and inbound
+//! replies (STOP opt-out, everything else forwarded to the studio).
+
+use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
+use serde_json::{Value, json};
+use sha2::Sha256;
+use sqlx::PgConnection;
+
+use super::WebhookError;
+
+/// `X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body, key = app secret>`,
+/// compared in constant time. A missing header, an empty secret or a malformed value fails.
+pub fn verify_signature(body: &[u8], header: Option<&str>, app_secret: &[u8]) -> bool {
+    if app_secret.is_empty() {
+        return false;
+    }
+    let Some(hex) = header.and_then(|h| h.trim().strip_prefix("sha256=")) else {
+        return false;
+    };
+    let Some(given) = unhex(hex) else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(app_secret) else {
+        return false;
+    };
+    mac.update(body);
+    // `verify_slice` compares in constant time.
+    mac.verify_slice(&given).is_ok()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// What Meta reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MetaEvent {
+    /// A message of ours: `sent`, `delivered`, `read` or `failed` (with Meta's error code).
+    Status {
+        message_id: String,
+        status: String,
+        error_code: Option<i64>,
+    },
+    /// A person's reply. `from_e164` is `+<digits>`.
+    Inbound {
+        message_id: String,
+        from_e164: String,
+        text: String,
+    },
+}
+
+/// The events in a webhook body. Unknown shapes and fields are ignored; a body that is not
+/// JSON is an error.
+pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
+    let v: Value = serde_json::from_slice(body).map_err(|_| WebhookError::Malformed("not json"))?;
+    let mut out = vec![];
+    let entries = v.get("entry").and_then(Value::as_array);
+    for entry in entries.into_iter().flatten() {
+        for change in entry
+            .get("changes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(value) = change.get("value") else {
+                continue;
+            };
+            for s in value
+                .get("statuses")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let (Some(id), Some(status)) = (
+                    s.get("id").and_then(Value::as_str),
+                    s.get("status").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                out.push(MetaEvent::Status {
+                    message_id: id.to_string(),
+                    status: status.to_ascii_lowercase(),
+                    error_code: s
+                        .get("errors")
+                        .and_then(Value::as_array)
+                        .and_then(|e| e.first())
+                        .and_then(|e| e.get("code"))
+                        .and_then(Value::as_i64),
+                });
+            }
+            for m in value
+                .get("messages")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let (Some(id), Some(from)) = (
+                    m.get("id").and_then(Value::as_str),
+                    m.get("from").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let digits: String = from.chars().filter(char::is_ascii_digit).collect();
+                if digits.is_empty() {
+                    continue;
+                }
+                // Buttons and quick replies carry their text elsewhere; pictures and the like
+                // have none: the studio is told a message came and can look in WhatsApp.
+                let text = m
+                    .get("text")
+                    .and_then(|t| t.get("body"))
+                    .or_else(|| m.get("button").and_then(|b| b.get("text")))
+                    .and_then(Value::as_str)
+                    .map_or_else(
+                        || {
+                            format!(
+                                "(a {} message)",
+                                m.get("type").and_then(Value::as_str).unwrap_or("non-text")
+                            )
+                        },
+                        str::to_string,
+                    );
+                out.push(MetaEvent::Inbound {
+                    message_id: id.to_string(),
+                    from_e164: format!("+{digits}"),
+                    text,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A STOP reply: "stop", "unsubscribe" or "stop all", trimmed, any case (D6).
+pub fn is_stop(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    matches!(t.as_str(), "stop" | "unsubscribe" | "stop all")
+}
+
+/// The most of a reply the studio is shown.
+pub const MAX_REPLY_CHARS: usize = 1000;
+
+/// Apply an event on an `xp_app` connection (the definer functions of 0028):
+/// - status `sent`/`delivered`/`read` update the send; `failed` ends it as failed (the
+///   notifier then creates the email fallback, [`super::fallback_failed_whatsapp`]); error
+///   131026 (undeliverable) also marks the number unreachable for 30 days;
+/// - a STOP reply opts the person out and appends `stop_received` to their consent history;
+///   no reply is sent;
+/// - any other reply becomes an outbox row (`whatsapp.inbound`) the notifier forwards.
+pub async fn apply_meta(
+    conn: &mut PgConnection,
+    e: &MetaEvent,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    match e {
+        MetaEvent::Status {
+            message_id,
+            status,
+            error_code,
+        } => {
+            if !matches!(status.as_str(), "sent" | "delivered" | "read" | "failed") {
+                return Ok(());
+            }
+            let code = error_code.map(|c| c.to_string());
+            sqlx::query_scalar::<_, bool>(
+                "select app.notify_apply_provider_event('meta', $1, $2, $3, $4)",
+            )
+            .bind(message_id)
+            .bind(status)
+            .bind(code)
+            .bind(now)
+            .fetch_one(conn)
+            .await?;
+        }
+        MetaEvent::Inbound {
+            message_id,
+            from_e164,
+            text,
+        } => {
+            if is_stop(text) {
+                sqlx::query_scalar::<_, i32>("select app.notify_whatsapp_event($1, 'stop', $2)")
+                    .bind(from_e164)
+                    .bind(now)
+                    .fetch_one(conn)
+                    .await?;
+            } else {
+                let text: String = text.chars().take(MAX_REPLY_CHARS).collect();
+                sqlx::query_scalar::<_, bool>(
+                    "select app.notify_apply_provider_event('meta', $1, 'inbound', null, $2, $3)",
+                )
+                .bind(message_id)
+                .bind(now)
+                .bind(json!({"from": from_e164, "text": text}))
+                .fetch_one(conn)
+                .await?;
+            }
+        }
+    }
+    Ok(())
+}

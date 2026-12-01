@@ -106,6 +106,17 @@ x-api-env: &api-env
   WHATSAPP_OTP_TEMPLATE_LANGUAGE: ${WHATSAPP_OTP_TEMPLATE_LANGUAGE:-en}
   # Empty: the invitation template uses the OTP template's language.
   WHATSAPP_INVITE_LANGUAGE: ${WHATSAPP_INVITE_LANGUAGE:-}
+  # Plan 7 webhooks (S3): SES bounces and complaints arrive from SNS at /api/hooks/ses, Meta's
+  # statuses and replies at /api/hooks/whatsapp. Each refuses everything until its secret is set.
+  SES_SNS_TOPIC_ARN: ${SES_SNS_TOPIC_ARN:-}
+  AWS_SES_ACCOUNT_ID: ${AWS_SES_ACCOUNT_ID:-}
+  WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+  WHATSAPP_WEBHOOK_VERIFY_TOKEN: ${WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}
+  # What the admin notification page shows (the notifier reads the same names).
+  NOTIFY_EMAIL: ${NOTIFY_EMAIL:-off}
+  NOTIFY_WHATSAPP: ${NOTIFY_WHATSAPP:-off}
+  WHATSAPP_APPROVED_TEMPLATES: ${WHATSAPP_APPROVED_TEMPLATES:-}
+  WHATSAPP_DAILY_UNIQUE_LIMIT: ${WHATSAPP_DAILY_UNIQUE_LIMIT:-250}
   # The API refuses EMAIL_PROVIDER=capture / WHATSAPP_PROVIDER=fake on this public origin
   # (they answer "sent" and deliver nothing) unless this is 1.
   ALLOW_FAKE_PROVIDERS: ${ALLOW_FAKE_PROVIDERS:-0}

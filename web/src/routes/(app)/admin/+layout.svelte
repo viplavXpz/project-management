@@ -20,6 +20,9 @@
 	{#if data.canManageJobs}
 		<a href="/admin/jobs" aria-current={page.url.pathname.startsWith('/admin/jobs') ? 'page' : undefined}>Jobs</a>
 	{/if}
+	{#if data.canSeeNotifications}
+		<a href="/admin/notifications" aria-current={page.url.pathname.startsWith('/admin/notifications') ? 'page' : undefined}>Notifications</a>
+	{/if}
 </nav>
 
 {@render children()}

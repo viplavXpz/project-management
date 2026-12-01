@@ -887,7 +887,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             projects,
             text,
         } => (
-            format!("WhatsApp from {client_name} ({})", projects.join(", ")),
+            if projects.is_empty() {
+                format!("WhatsApp from {client_name}")
+            } else {
+                format!("WhatsApp from {client_name} ({})", projects.join(", "))
+            },
             format!("\"{text}\""),
             None,
         ),

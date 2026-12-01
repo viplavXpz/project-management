@@ -483,6 +483,7 @@ async fn fan_event(
         .facts
         .project()
         .map(|project| json!({"code": project.code, "name": project.name}));
+    let mut inbox_done = false;
     for c in contacts(conn, &users, now).await? {
         if dedupe && already_announced(conn, row, event, c.user).await? {
             continue;
@@ -538,7 +539,7 @@ async fn fan_event(
             .map_or_else(|| json!([]), |i| json!([i]));
 
         let mut channels: Vec<(Channel, Option<&'static str>)> = vec![];
-        if spec.email {
+        if spec.email && !loaded.inbox {
             channels.push((
                 Channel::Email,
                 email_skip(
@@ -555,6 +556,49 @@ async fn fan_event(
                 Channel::WhatsApp,
                 whatsapp_skip(cfg.whatsapp_live, &c, spec.category, spec.ignores_mutes),
             ));
+        }
+        // S3: a WhatsApp reply nobody is the contact for goes to the studio inbox, once.
+        if loaded.inbox && !inbox_done && cfg.reply_to.is_some() {
+            inbox_done = true;
+            let skip = if paused {
+                Some("email_paused")
+            } else if !cfg.email_live {
+                Some("channel_off")
+            } else {
+                None
+            };
+            let mut inbox_body = body.clone();
+            if let Some(o) = inbox_body.as_object_mut() {
+                o.insert("inbox".into(), Value::Bool(true));
+            }
+            let inserted = insert_send(
+                conn,
+                NewSend {
+                    studio: row.studio,
+                    outbox: Some(row.id),
+                    notice: notice_id,
+                    event,
+                    user: c.user,
+                    channel: Channel::Email,
+                    category: spec.category,
+                    project: loaded.project,
+                    key: format!("{}:{}:inbox:email", row.id, event.as_str()),
+                    skip,
+                    send_after: row.at,
+                    held: false,
+                    batch_key: None,
+                    batch_items: json!([]),
+                    fallback_of: None,
+                    payload: &inbox_body,
+                    now,
+                },
+            )
+            .await?;
+            match (inserted, skip) {
+                (Some(_), Some(_)) => report.skipped += 1,
+                (Some(_), None) => report.sends += 1,
+                (None, _) => {}
+            }
         }
         let mut email_active = false;
         for (channel, skip) in channels {

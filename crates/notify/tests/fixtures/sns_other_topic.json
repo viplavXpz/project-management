@@ -1,0 +1,10 @@
+{
+  "Type": "Notification",
+  "MessageId": "n-6",
+  "TopicArn": "arn:aws:sns:ap-south-1:999999999999:other",
+  "Message": "{}",
+  "Timestamp": "2026-12-01T03:30:00.000Z",
+  "SignatureVersion": "2",
+  "Signature": "yydK2pfFqqoP+xbUQhkG1qhRCAyNTJ3V1MSp7keg3qYAXku2SHWSotFQnMDsAvfbI+0k35Z5wXeAbuRalcaQ2pajcfmKnoE9W1S1Sfe9wLk72QZXK9Km+4asQNDVOPH7u7taC2y+LU7kpsIuxE5J0oGRtNZNIksatTmIp+WfY09TivizjNPOsRBF1IkdttIiwfEsT5bul9k0QCMkHjNVGTEagZiTQ1RNzKprtXUdcm5d0ZrnHJKLdo1ysaYyj07Zettd28A4pr4WSN0URGemXkrUgH+QCJQmJjLtw3QpJ+OHX4CEDz3D2QfiBKhBROhdqrqx+xPe4rbuF1Ep0Vb41A==",
+  "SigningCertURL": "https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-test.pem"
+}

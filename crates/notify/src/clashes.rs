@@ -226,6 +226,7 @@ pub fn load(row: &OutboxRow) -> Option<Loaded> {
         exclude: booked.into_iter().collect(),
         target: "/schedule".to_string(),
         dedupe_by_subject: false,
+        inbox: false,
         batch_item: None,
     })
 }

@@ -151,6 +151,10 @@ pub async fn run(
                 Err(e) => tracing::warn!("notify maintenance failed: {e}"),
             }
             scans.run(&db, &cfg.app_origin, clock.now()).await;
+            // S3: pause notification email when bounces or complaints near SES's limits.
+            if let Err(e) = maintenance::email_guard(&db, clock.now()).await {
+                tracing::warn!("email rate guard failed: {e}");
+            }
         }
         tokio::select! {
             n = listener.recv() => {
