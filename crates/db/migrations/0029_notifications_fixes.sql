@@ -305,6 +305,20 @@ alter table app.notifications add constraint notifications_category_check check 
     'clashes', 'digest', 'admin_alerts'));
 
 ------------------------------------------------------------------------------------------
+-- Final merge (Plan 7 x 8): Plan 8's sign-in alert is an Admin alert kind (appended; the
+-- order is notify::alerts::AlertKind::ALL).
+------------------------------------------------------------------------------------------
+
+create or replace function app.notify_alert_kinds() returns text[]
+language sql immutable
+as $$
+    select array[
+        'site_down', 'disk_full', 'backup_failed', 'many_decisions_recorded',
+        'email_paused', 'whatsapp_limit_near', 'delivery_failing', 'many_sign_in_failures'
+    ]::text[]
+$$;
+
+------------------------------------------------------------------------------------------
 -- Final merge (Plan 6 x 7): the notifier's read of a project's client contact. Plan 6's
 -- `app.project_contact()` is the client's read (name and email, inside the caller's visible
 -- projects); the notifier has no user context and needs the person, so this is its studio-side

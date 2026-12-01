@@ -366,11 +366,26 @@ async fn identifier_threshold_alerts_admins(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(alerts, vec![(riya_id, 20)]);
+    // Plan 7 x 8: the alert reaches Admins through Plan 7's one interface (an `alert` outbox
+    // row of kind many_sign_in_failures), not only the log.
+    let raised = |h: &Harness| {
+        let db = h.db.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, String>(
+                "select action from app.notify_outbox where source = 'alert' order by at, id",
+            )
+            .fetch_all(&db)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(raised(&h).await, vec!["many_sign_in_failures".to_string()]);
 
     // More failures the same day do not alert again; an unknown identifier never alerts.
     twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
     twenty_wrong_codes(&h, "nobody@example.com", false).await;
     assert_eq!(rows(&h, "ops_sign_in_alerts").await, 1);
+    assert_eq!(raised(&h).await.len(), 1);
 }
 
 /// Gate P-2: an Admin clears a person's sign-in lock (audited); the person signs in again from

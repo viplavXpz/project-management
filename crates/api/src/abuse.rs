@@ -20,8 +20,8 @@
 //!   single-note redaction is refused at the limit too, but not counted).
 //! - **Bursts** ([`raise_bursts`]): recorders with [`BURST_THRESHOLD`] or more records in
 //!   [`burst_window`] are raised as the Admin alert `ManyDecisionsRecorded` through
-//!   [`RaiseAlert`]. Until Plan 7 merges, the only implementation is [`LogOnly`]; see the
-//!   integration note on [`RaiseAlert`].
+//!   [`RaiseAlert`]: [`Plan7Alerts`] (Plan 7's `notify::alerts::raise`, ruling 4); [`LogOnly`]
+//!   stays for tests and tools without the notification tables.
 //! - **Wrong sign-in codes** ([`sign_in_alert`]): the code verification raises
 //!   `ManySignInFailures` when a person's email or phone reaches the daily number of wrong codes
 //!   across browsers (gate S-1/P-2; the database records it once per person and IST day).
@@ -62,7 +62,7 @@ pub const SCHEDULE_CHANGE_PER_SECOND: f64 = 10.0;
 pub const SCHEDULE_CHANGE_BURST: f64 = 20.0;
 /// A recorder with this many records within [`burst_window`] raises the burst alert (D9).
 pub const BURST_THRESHOLD: i32 = 10;
-/// Plan 7's `AlertKind::ManyDecisionsRecorded`, by name until Plan 7 merges.
+/// Plan 7's `AlertKind::ManyDecisionsRecorded`, by name ([`Plan7Alerts`] maps it).
 pub const MANY_DECISIONS_RECORDED: &str = "ManyDecisionsRecorded";
 
 /// The rolling window of the record limit: one hour.
@@ -364,8 +364,49 @@ impl RaiseAlert for LogOnly {
     }
 }
 
-/// The alert kind of [`sign_in_alert`] (Plan 7 adds it to `AlertKind` at merge).
+/// The alert kind of [`sign_in_alert`] (`AlertKind::ManySignInFailures`).
 pub const MANY_SIGN_IN_FAILURES: &str = "ManySignInFailures";
+
+/// Plan 7's alert kind for a draft's kind name (`None` for a name it does not know).
+pub fn plan7_kind(name: &str) -> Option<notify::alerts::AlertKind> {
+    use notify::alerts::AlertKind;
+    match name {
+        MANY_DECISIONS_RECORDED => Some(AlertKind::ManyDecisionsRecorded),
+        MANY_SIGN_IN_FAILURES => Some(AlertKind::ManySignInFailures),
+        _ => None,
+    }
+}
+
+/// The real sink (cross-plan ruling 4): Plan 7's `notify::alerts::raise`, which files an
+/// `alert` outbox row the notifier sends to every `alerts.receive` holder at once (in-app,
+/// email, WhatsApp), dropping a repeated `dedupe_key` within 6 hours. The row is written in
+/// `conn`'s transaction when it has one.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Plan7Alerts;
+
+impl RaiseAlert for Plan7Alerts {
+    fn raise<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        alert: &'a AdminAlertDraft,
+        now: DateTime<Utc>,
+    ) -> RaiseFuture<'a> {
+        Box::pin(async move {
+            let Some(kind) = plan7_kind(alert.kind) else {
+                // A kind Plan 7 does not know cannot be stored: say so in the log (key and
+                // count only, as LogOnly) rather than lose it silently.
+                return LogOnly.raise(conn, alert, now).await;
+            };
+            let a = notify::alerts::AdminAlert {
+                kind,
+                dedupe_key: alert.dedupe_key.clone(),
+                title: alert.title.clone(),
+                detail: alert.detail.clone(),
+            };
+            notify::alerts::raise(conn, &a, now).await
+        })
+    }
+}
 
 /// The Admin alert for a person whose email or phone got `failures` wrong sign-in codes today,
 /// across browsers (gate S-1/P-2). Their own browser can still sign in; the link opens their

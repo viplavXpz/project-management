@@ -438,3 +438,41 @@ fn correcting_doc_exists_and_is_linked() {
         "the web image carries the document it shows"
     );
 }
+
+/// Plan 7 x 8 (ruling 4): a recording burst reaches Admins through Plan 7's one interface:
+/// `Plan7Alerts` raises `many_decisions_recorded` (an `alert` outbox row the notifier sends),
+/// once per recorder and hour.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn record_burst_raises_a_plan_7_alert(pool: PgPool) {
+    let w = world(pool).await;
+    seed_records(&w, w.p1, w.lena, i64::from(abuse::BURST_THRESHOLD)).await;
+    let now = w.h.clock.now();
+    let mut conn = w.h.db.admin.acquire().await.unwrap();
+    let origin = "https://portal.example.com";
+    assert_eq!(
+        abuse::raise_bursts(&mut conn, &abuse::Plan7Alerts, origin, now)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        abuse::raise_bursts(&mut conn, &abuse::Plan7Alerts, origin, now)
+            .await
+            .unwrap(),
+        0,
+        "one alert per recorder and hour"
+    );
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "select action, data ->> 'title' from app.notify_outbox where source = 'alert'",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        vec![(
+            "many_decisions_recorded".to_string(),
+            "Many client decisions recorded quickly".to_string()
+        )]
+    );
+}

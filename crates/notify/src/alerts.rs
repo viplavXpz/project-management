@@ -23,10 +23,13 @@ pub enum AlertKind {
     EmailPaused,
     WhatsAppLimitNear,
     DeliveryFailing,
+    /// Plan 8 (gate S-1/P-2): one person's email or phone got the day's number of wrong
+    /// sign-in codes across browsers (appended at the Plan 7 x 8 merge).
+    ManySignInFailures,
 }
 
 impl AlertKind {
-    pub const ALL: [AlertKind; 7] = [
+    pub const ALL: [AlertKind; 8] = [
         AlertKind::SiteDown,
         AlertKind::DiskFull,
         AlertKind::BackupFailed,
@@ -34,6 +37,7 @@ impl AlertKind {
         AlertKind::EmailPaused,
         AlertKind::WhatsAppLimitNear,
         AlertKind::DeliveryFailing,
+        AlertKind::ManySignInFailures,
     ];
 
     /// The stored name (`app.notify_alert_kinds()`), also the CLI's `--kind`.
@@ -46,6 +50,7 @@ impl AlertKind {
             AlertKind::EmailPaused => "email_paused",
             AlertKind::WhatsAppLimitNear => "whatsapp_limit_near",
             AlertKind::DeliveryFailing => "delivery_failing",
+            AlertKind::ManySignInFailures => "many_sign_in_failures",
         }
     }
 
