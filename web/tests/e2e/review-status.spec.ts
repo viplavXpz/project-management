@@ -150,7 +150,8 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await record.getByRole('radio', { name: 'Call' }).check();
 	await record.getByLabel(/Note/i).fill('Riya approved it on the call.');
 	await record.getByRole('button', { name: 'Record approval' }).click();
-	await expect(page.getByText(/Released to the client/)).toBeVisible();
+	// The delivery page's state line (the toast says the same words, so match the line's check mark).
+	await expect(page.getByText(/✓ Released to the client/)).toBeVisible();
 });
 
 test('release_refused_without_final_review', async ({ page }) => {
