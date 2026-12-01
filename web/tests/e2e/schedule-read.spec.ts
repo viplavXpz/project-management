@@ -55,7 +55,7 @@ function addDays(day: string, n: number): string {
 	return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-test('lead_sees_people_rows_and_double_booking_text', async ({ page }) => {
+test('lead_sees_people_rows_and_double_booking_text @ci', async ({ page }) => {
 	const fx = await fixture<Small>(page, 'small');
 	await signInAs(page, seed.lead_email);
 	await open(page, `?from=${addDays(fx.today, -3)}`);
@@ -134,7 +134,7 @@ test('holiday_is_shaded_and_named', async ({ page }) => {
 	await expect(page.getByRole('note', { name: 'Legend' })).toContainText(`${short(fx.holiday)} Studio holiday`);
 });
 
-test('artist_gets_not_found', async ({ page }) => {
+test('artist_gets_not_found @ci', async ({ page }) => {
 	await fixture<Small>(page, 'small');
 	await signInAs(page, seed.artist_email);
 	await page.goto('/');

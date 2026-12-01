@@ -60,7 +60,7 @@ async function draft(page: Page, f: Fixture, body: string, item = f.items[0].ite
 const actions = (page: Page) => page.getByTestId('review-actions');
 const sendDialog = (page: Page) => page.getByRole('dialog', { name: 'Send feedback to the studio' });
 
-test('reviewer_drafts_lead_reviews_and_sends', async ({ page }) => {
+test('reviewer_drafts_lead_reviews_and_sends @ci', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared' });
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'Make the cap darker');
@@ -117,7 +117,7 @@ test('colleague_draft_during_send_shows_batch_changed', async ({ page }) => {
 	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
 });
 
-test('partial_approval_then_carry_over_stays_approved', async ({ page }) => {
+test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', items: 2 });
 	await signInAs(page, f.client_lead!.email);
 	const changeId = await draft(page, f, 'Only the second one', f.items[1].item_id);

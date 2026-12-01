@@ -56,7 +56,7 @@ async function signIn(page: Page, request: APIRequestContext, email: string) {
 test.describe('on a 375px phone', () => {
 	test.use({ viewport: { width: 375, height: 812 } });
 
-	test('client signs in on a phone and lands on return_to', async ({ page, request }) => {
+	test('client signs in on a phone and lands on return_to @ci', async ({ page, request }) => {
 		await open(page, `/projects/${seed.project_visible}`);
 		await expect(page).toHaveURL(/\/sign-in\?return_to=/);
 		await signIn(page, request, seed.client_email);
@@ -68,7 +68,7 @@ test.describe('on a 375px phone', () => {
 		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
 	});
 
-	test('an unknown identifier looks exactly like a known one', async ({ page, playwright }) => {
+	test('an unknown identifier looks exactly like a known one @ci', async ({ page, playwright }) => {
 		/** What the API answers, and what the next page says, for one address. */
 		async function attempt(identifier: string) {
 			const ctx = await playwright.request.newContext({ baseURL: WEB });
@@ -125,7 +125,7 @@ test('a project the client is not on is the plain not-found page', async ({ page
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
 
-test('studio button starts the Google flow', async ({ page }) => {
+test('studio button starts the Google flow @ci', async ({ page }) => {
 	await page.route('**/api/auth/google/start**', (route) =>
 		route.fulfill({ status: 200, contentType: 'text/plain', body: 'google' })
 	);
@@ -176,7 +176,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 	await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
 });
 
-test('return_to can never leave the site', async ({ page, request }) => {
+test('return_to can never leave the site @ci', async ({ page, request }) => {
 	await open(page, '/sign-in?return_to=//evil.example');
 	await signIn(page, request, seed.client_email);
 	await expect(page).toHaveURL(`${WEB}/`);

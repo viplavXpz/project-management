@@ -1,0 +1,130 @@
+name: nightly
+# The full browser suite, the media-tool worker tests, and dependency audits (report only).
+# 21:30 UTC is 03:00 IST.
+on:
+  schedule:
+    - cron: "30 21 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
+  APP_DATABASE_URL: postgres://xp_app:xp_app_dev@127.0.0.1:5544/xperienz
+  MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
+
+jobs:
+  # Every Playwright test (no @ci subset) against the dev server, with real Garage storage.
+  e2e-full:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Create roles and database
+        working-directory: .
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Start and initialise Garage
+        working-directory: .
+        run: sh deploy/garage/init.sh
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Browser tests, the whole suite
+        run: npx playwright test
+      - name: Keep the failure traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-results
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Worker tests that need the media tools, inside the worker's `test` image.
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Create roles and database
+        run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
+      - name: Build the worker test image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/worker.Dockerfile
+          target: test
+          load: true
+          push: false
+          tags: xperienz-worker-test:nightly
+          cache-from: type=gha,scope=worker-test
+      - name: Worker tests with the media tools
+        run: |
+          docker run --rm --network host -v "$PWD:/src" -w /src \
+            -e CARGO_TARGET_DIR=/src/target/worker-media \
+            -e DATABASE_URL -e APP_DATABASE_URL -e MIGRATOR_DATABASE_URL \
+            -e WORKER_DATABASE_URL=postgres://xp_worker:xp_worker_dev@127.0.0.1:5544/xperienz \
+            -e WORKER_POOL=general -e SCRATCH_DIR=/tmp/scratch \
+            xperienz-worker-test:nightly cargo test --locked -p worker --features media-tools
+
+  # Report only: a finding is read in the run, it does not fail the night.
+  audit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: cargo audit
+        continue-on-error: true
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.22
+      - name: npm audit (production dependencies, high and above)
+        continue-on-error: true
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high

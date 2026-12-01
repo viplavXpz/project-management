@@ -4,6 +4,9 @@
 # (never deploy/.env) and starts nothing. Exit 0 = pass, 1 = fail.
 #
 #   powershell -File scripts/check-compose.ps1        (or: pwsh -File scripts/check-compose.ps1)
+#   pwsh -File scripts/check-compose.ps1 -EmitEnv <path>   writes the placeholder env file and stops
+#                                                          (CI validates the compose file with it)
+param([string]$EmitEnv = "")
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $composeFile = Join-Path $root "deploy\docker-compose.yml"
@@ -21,6 +24,12 @@ $placeholders = [ordered]@{
   GOOGLE_WORKSPACE_DOMAIN = "example.com"; STORAGE_ENDPOINT = "https://s3.example.com"
   STORAGE_PUBLIC_ENDPOINT = "https://s3.example.com"; STORAGE_REGION = "r"; STORAGE_BUCKET = "b"
   STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"; RENDER_SECRET = "r"
+}
+
+if ($EmitEnv) {
+  [System.IO.File]::WriteAllLines($EmitEnv, [string[]]@(foreach ($k in $placeholders.Keys) { "$k=$($placeholders[$k])" }))
+  Write-Host "check-compose: wrote $($placeholders.Count) placeholder variables to $EmitEnv"
+  exit 0
 }
 
 $failures = New-Object System.Collections.Generic.List[string]

@@ -96,7 +96,7 @@ test('a lost connection says so, keeps what was typed and leaves the button usab
 	await expect(page.getByRole('button', { name: 'Save note' })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
-test('a lost session links to sign-in and back to this page', async ({ page }) => {
+test('a lost session links to sign-in and back to this page @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await page.route('**/api/projects/*/note', (route) =>

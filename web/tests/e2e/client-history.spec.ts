@@ -121,7 +121,7 @@ test('client_sees_a_recorded_confirmation_in_history_on_a_phone', async ({ page,
 	await lead.context().close();
 });
 
-test('client_sees_own_and_recorded_decisions_in_order', async ({ page, browser }) => {
+test('client_sees_own_and_recorded_decisions_in_order @ci', async ({ page, browser }) => {
 	const lead = await leadPage(browser);
 	// Riya confirms the plan herself; then the studio asks to move Final delivery a week.
 	const { request_id } = await fixture(lead.request, 'request_pending');
