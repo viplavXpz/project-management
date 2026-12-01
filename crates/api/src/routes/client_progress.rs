@@ -21,6 +21,7 @@ use domain::capability::Cap;
 use domain::needs_you::{Need, NeedDetail, NeedKind, needs, powers_of};
 use domain::planning::{ChangeKind, today_ist};
 use domain::principal::Side;
+use domain::progress::{ProgressStep, progress_steps};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -88,6 +89,9 @@ pub struct ClientProgress {
     pub today: NaiveDate,
     /// What waits on the client, in the within-project order (D4).
     pub needs_you: Vec<NeedItem>,
+    /// The progress line (D16, S4): every milestone the client sees in plan order, internal ones
+    /// included, with the first one not done marked `current`.
+    pub steps: Vec<ProgressStep>,
 }
 
 /// Where an item leads (D5): the plan and date changes on the project page, a review on its
@@ -179,9 +183,13 @@ async fn progress(
     }
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
-    let facts = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (facts, milestones) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
-        db::client_progress::needs_facts(c, project).await
+        let Some(facts) = db::client_progress::needs_facts(c, project).await? else {
+            return Ok::<_, sqlx::Error>(None);
+        };
+        let milestones = db::milestones::list_client(c, project).await?;
+        Ok(Some((facts, milestones)))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
@@ -193,6 +201,7 @@ async fn progress(
             .into_iter()
             .map(|n| need_item(n, preview))
             .collect(),
+        steps: progress_steps(milestones.iter().map(|m| (m.name.as_str(), m.status))),
     }))
 }
 
@@ -200,6 +209,6 @@ async fn progress(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(progress),
-    components(schemas(ClientProgress, NeedItem, NeedKind))
+    components(schemas(ClientProgress, NeedItem, NeedKind, ProgressStep))
 )]
 pub struct Doc;

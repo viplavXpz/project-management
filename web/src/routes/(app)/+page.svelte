@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ClientHome from '$lib/home/ClientHome.svelte';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
@@ -40,25 +41,7 @@
 </svelte:head>
 
 {#if data.side === 'client'}
-	<h1>Your projects</h1>
-	{#if data.clientProjects.length === 0}
-		<p class="muted">You don't have any projects yet.</p>
-	{:else}
-		<ul class="cards">
-			{#each data.clientProjects as project (project.id)}
-				<li class="card">
-					<h2><a href={`/projects/${project.id}`}>{project.name}</a></h2>
-					<StageSteps stage={project.stage} compact client />
-					<p class="row">
-						<HealthBadge health={project.health} />
-						<span class="muted">
-							{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}
-						</span>
-					</p>
-				</li>
-			{/each}
-		</ul>
-	{/if}
+	<ClientHome home={data.home} projects={data.clientProjects} />
 {:else}
 	<div class="head">
 		<h1>Projects</h1>
@@ -237,16 +220,12 @@
 		margin: 0 0 var(--space-4);
 	}
 	.rows,
-	.cards,
 	.board ul {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
 		gap: var(--space-3);
-	}
-	.cards {
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
 	}
 	.row-card {
 		display: grid;
@@ -298,12 +277,6 @@
 	}
 	p {
 		margin: 0 0 var(--space-2);
-	}
-	.row {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-3);
-		align-items: center;
 	}
 	/* Four equal columns on wide screens, two by two on tablets, one under another on phones. */
 	.board {

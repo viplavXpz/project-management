@@ -6,6 +6,7 @@ pub mod assignments;
 pub mod auth;
 pub mod briefs;
 pub mod calendar;
+pub mod client_home;
 pub mod client_progress;
 pub mod comment_status;
 pub mod comments;

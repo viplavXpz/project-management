@@ -8,3 +8,9 @@ type S = components['schemas'];
 export type ClientProgress = S['ClientProgress'];
 export type NeedItem = S['NeedItem'];
 export type NeedKind = S['NeedKind'];
+
+// The client home (S4).
+export type ClientHome = S['ClientHome'];
+export type HomeProjectView = S['HomeProjectView'];
+export type RecentEntry = S['RecentEntry'];
+export type ProgressStep = S['ProgressStep'];

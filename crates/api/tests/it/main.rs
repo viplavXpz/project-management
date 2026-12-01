@@ -5,6 +5,7 @@ mod access_lifecycle;
 mod admin_jobs;
 mod bootstrap;
 mod briefs;
+mod client_home;
 mod client_progress;
 mod comments;
 mod common;

@@ -9,6 +9,7 @@
 //! Everything runs in the caller's RLS context: a client sees only its own projects. Plan 7's
 //! reminder job reads [`needs_facts_all`] in a context of its choosing (contract).
 
+use chrono::{DateTime, Utc};
 use domain::ids::ProjectId;
 use domain::needs_you::{
     ChangeWaiting, NeedsFacts, PlanWaiting, ReviewWaiting, change_waits, plan_waits, review_waits,
@@ -16,8 +17,9 @@ use domain::needs_you::{
 use domain::planning::{PlanStatus, today_ist};
 use domain::principal::Side;
 use sqlx::PgConnection;
+use uuid::Uuid;
 
-use crate::{date_changes, plans, projects, review_state, rounds};
+use crate::{date_changes, history, milestones, plans, projects, review_state, rounds};
 
 /// What waits on the client in `project`, from live state. `None` when the caller cannot see
 /// the project. An archived project gives its facts with `archived: true` (and no items).
@@ -100,6 +102,85 @@ pub async fn needs_facts_all(conn: &mut PgConnection) -> Result<Vec<NeedsFacts>,
         {
             out.push(f);
         }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// S4: the client home
+// ---------------------------------------------------------------------------------------------
+
+/// One project of the client home with everything the home shows, loaded by the existing
+/// per-project loaders (their rules live once): what waits, the milestones the client sees
+/// (draft-plan privacy included) and the newest history entries.
+#[derive(Debug, Clone)]
+pub struct HomeProject {
+    pub id: ProjectId,
+    pub name: String,
+    pub needs: NeedsFacts,
+    pub milestones: Vec<crate::milestones::MilestoneClientRow>,
+    /// Up to [`HOME_RECENT`] entries, newest first.
+    pub recent: Vec<crate::history::HistoryRow>,
+    pub last_activity: DateTime<Utc>,
+}
+
+/// The client's visible projects split by the detail limit.
+#[derive(Debug, Clone, Default)]
+pub struct HomeProjects {
+    /// The most recently active projects, newest first, with full detail.
+    pub detailed: Vec<HomeProject>,
+    /// The rest, newest first: id and name only (D19).
+    pub plain: Vec<(ProjectId, String)>,
+}
+
+impl HomeProjects {
+    pub fn truncated(&self) -> bool {
+        !self.plain.is_empty()
+    }
+}
+
+/// How many history entries each project contributes to, and the home shows of, "Recent decisions".
+pub const HOME_RECENT: i64 = 5;
+
+/// The caller's active, non-archived projects by most recent activity (the newest history
+/// entry or the newest share, whichever is later; then the project name), the first `limit`
+/// with their detail, the rest as plain entries.
+pub async fn home_projects(
+    conn: &mut PgConnection,
+    limit: usize,
+) -> Result<HomeProjects, sqlx::Error> {
+    let ordered: Vec<(Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+        "select p.id, p.name, coalesce(greatest( \
+             (select max(h.at) from app.project_history h where h.project_id = p.id), \
+             (select max(v.shared_at) from app.versions v where v.project_id = p.id)), \
+             'epoch'::timestamptz) as last_activity \
+         from app.projects p where p.archived_at is null \
+         order by last_activity desc, p.name, p.id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = HomeProjects::default();
+    for (n, (id, name, last_activity)) in ordered.into_iter().enumerate() {
+        let id = ProjectId(id);
+        if n >= limit {
+            out.plain.push((id, name));
+            continue;
+        }
+        let Some(needs) = needs_facts(conn, id).await? else {
+            continue;
+        };
+        let milestones = milestones::list_client(conn, id).await?;
+        let recent = history::page(conn, id, HOME_RECENT, None)
+            .await?
+            .unwrap_or_default();
+        out.detailed.push(HomeProject {
+            id,
+            name,
+            needs,
+            milestones,
+            recent,
+            last_activity,
+        });
     }
     Ok(out)
 }
