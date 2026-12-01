@@ -99,7 +99,9 @@ async fn world(pool: PgPool) -> World {
             project,
             1,
             "Layout review",
-            MilestoneKind::Review,
+            // Plan 4 D18: a review milestone's status follows the review, never its tasks or
+            // a manual write; these roll-up and locking tests need one that does.
+            MilestoneKind::Internal,
             d(12, 6),
             d(12, 10),
         )

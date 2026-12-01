@@ -1,0 +1,10 @@
+{
+  "name": "xperienz-render",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Renders 3D model posters and pin snapshots with the viewer core in headless Chromium (Plan 4, D30).",
+  "dependencies": {
+    "puppeteer-core": "24.12.1"
+  }
+}

@@ -14,6 +14,8 @@
 //!   Jobs browser tests; a real one needs the worker to fail five times)
 //! - `POST /api/test/decisions-fixture` `{project_id, state}`: a project in a state the
 //!   recorded-decision browser tests start from (Plan 3B); see [`decisions_fixture`]
+//! - `POST /api/test/review-fixture`   a review in a given state (Plan 4); see
+//!   `crate::review_fixture`
 
 use std::path::PathBuf;
 use std::sync::{LazyLock, OnceLock};
@@ -95,7 +97,10 @@ pub fn allowed_origin(origin: &str) -> bool {
 }
 
 /// A pool as the schema owner, only for a local origin and only when the owner URL is set.
-async fn owner_pool(state: &AppState, max_connections: u32) -> Result<sqlx::PgPool, ApiError> {
+pub(crate) async fn owner_pool(
+    state: &AppState,
+    max_connections: u32,
+) -> Result<sqlx::PgPool, ApiError> {
     if !allowed_origin(&state.config.app_origin) || state.config.migrator_database_url.is_empty() {
         return Err(ApiError::NotFound);
     }
@@ -114,6 +119,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/media-fixture", post(media_fixture))
         .route("/api/test/dead-job", post(dead_job))
         .route("/api/test/decisions-fixture", post(decisions_fixture))
+        .route(
+            "/api/test/review-fixture",
+            post(crate::review_fixture::review_fixture),
+        )
 }
 
 #[derive(Deserialize)]
@@ -189,6 +198,7 @@ async fn decisions_fixture(
         "sent",
         "request_pending",
         "released_final",
+        "ready_to_release",
     ]
     .contains(&body.state.as_str())
     {
@@ -243,6 +253,15 @@ async fn decisions_fixture(
                 })
                 .await?;
             }
+        }
+        // Plan 4 D23: what a release needs (a confirmed plan and the final review approved),
+        // for specs that release a final on a seeded project.
+        "ready_to_release" => {
+            let fixture = StudioFixture {
+                admin: admin.clone(),
+                id: StudioId(studio),
+            };
+            fixture.ready_to_release(project, lead).await?;
         }
         "sent" => plan_version = Some(fixture_send(&state, project, lead).await?),
         "request_pending" => {
@@ -339,6 +358,9 @@ async fn decisions_fixture(
             let file = fixture
                 .file(NewFile::ready(project, "final", "master.mp4", lead))
                 .await?;
+            // Plan 4 D23: finals are released only after the final review's approval (and a
+            // plan confirmed once, B2-7).
+            fixture.ready_to_release(project, lead).await?;
             let version = with_user(&state.db, lead, async |c| {
                 let slot =
                     done(db::slots::create(c, project, delivery, "Master film", lead, now).await?)?;
@@ -649,20 +671,20 @@ fn fixtures_dir() -> PathBuf {
 pub const MEDIA_FIXTURES: &[&str] = &["video", "image", "image_alpha", "model"];
 
 #[derive(Deserialize)]
-struct MediaFixtureBody {
-    project_id: Uuid,
+pub(crate) struct MediaFixtureBody {
+    pub(crate) project_id: Uuid,
     /// Adds the file to this version (of the project) as a new slot's item. The version must not
     /// be frozen yet (never shared or released).
-    version_id: Option<Uuid>,
+    pub(crate) version_id: Option<Uuid>,
     /// The file's purpose: `review | final | brief`. Default: `final` on a final version,
     /// otherwise `review`.
-    kind: Option<String>,
+    pub(crate) kind: Option<String>,
     /// `video | image | image_alpha | model`.
-    fixture: String,
+    pub(crate) fixture: String,
     /// The new slot's name (default: the fixture's name and a number).
-    slot_name: Option<String>,
+    pub(crate) slot_name: Option<String>,
     /// The uploader (default: the version's creator, else the studio's first studio user).
-    uploaded_by: Option<Uuid>,
+    pub(crate) uploaded_by: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -705,7 +727,7 @@ struct FixtureRendition {
 /// (D4 keys, the pipeline's metadata). With `version_id` the file also becomes the item of a new
 /// slot on that version's milestone. `200 {file_id, slot_id, item_id}` (the last two `null`
 /// without a version). Local origins only, like the other destructive test endpoints.
-async fn media_fixture(
+pub(crate) async fn media_fixture(
     State(state): State<AppState>,
     Json(body): Json<MediaFixtureBody>,
 ) -> Result<Json<Value>, ApiError> {

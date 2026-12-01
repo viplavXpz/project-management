@@ -270,6 +270,96 @@ impl NewVersion<'_> {
     }
 }
 
+/// A Plan 4 comment row (written by the owner; no guard applies). Start from
+/// [`NewComment::draft`], [`NewComment::studio`] or [`NewComment::sent`] and override fields.
+/// The milestone, version, slot and file are taken from the item; the anchor is `whole` (with
+/// frame 0 and the file's fps on a video file).
+#[derive(Debug, Clone)]
+pub struct NewComment<'a> {
+    /// The `version_items` row commented on.
+    pub item: Uuid,
+    /// `'client' | 'studio'`.
+    pub side: &'a str,
+    pub author: UserId,
+    /// The stored status (`'pending'`, `'logged'`, `'open'`, ...).
+    pub status: &'a str,
+    pub body: &'a str,
+    /// The round of a sent client comment (with its number).
+    pub round: Option<Uuid>,
+    pub number: Option<i32>,
+    /// Set for logged comments (equal to the author).
+    pub logged_by: Option<UserId>,
+    pub reopens: Option<Uuid>,
+    pub addressed_in: Option<Uuid>,
+    pub not_changing_reason: Option<&'a str>,
+    /// `pending_verdict = 'verified'` (an addressed comment the client checked as a draft).
+    pub pending_verdict: bool,
+    pub held_back_by: Option<UserId>,
+}
+
+impl NewComment<'_> {
+    /// A client draft (`pending`).
+    pub fn draft(item: Uuid, author: UserId) -> Self {
+        NewComment {
+            item,
+            side: "client",
+            author,
+            status: "pending",
+            body: "Make the cap darker",
+            round: None,
+            number: None,
+            logged_by: None,
+            reopens: None,
+            addressed_in: None,
+            not_changing_reason: None,
+            pending_verdict: false,
+            held_back_by: None,
+        }
+    }
+
+    /// An open studio comment.
+    pub fn studio(item: Uuid, author: UserId) -> Self {
+        NewComment {
+            side: "studio",
+            status: "open",
+            body: "Internal: check the cap mesh",
+            ..NewComment::draft(item, author)
+        }
+    }
+
+    /// A client comment sent in `round` as `#number`, status `open`.
+    pub fn sent(item: Uuid, author: UserId, round: Uuid, number: i32) -> Self {
+        NewComment {
+            status: "open",
+            round: Some(round),
+            number: Some(number),
+            ..NewComment::draft(item, author)
+        }
+    }
+}
+
+/// How and when the client agreed, for a fixture recorded on their behalf (Plan 3B record).
+#[derive(Debug, Clone, Copy)]
+pub struct Recorded<'a> {
+    /// A channel key (`'call'`, `'email'`, ...).
+    pub via: &'a str,
+    pub agreed_on: NaiveDate,
+    pub note: &'a str,
+    pub by: UserId,
+}
+
+impl Recorded<'static> {
+    /// Agreed on a call on `agreed_on`, recorded by `by`.
+    pub fn call(agreed_on: NaiveDate, by: UserId) -> Self {
+        Recorded {
+            via: "call",
+            agreed_on,
+            note: "Agreed on the review call.",
+            by,
+        }
+    }
+}
+
 /// Fixture handle for one studio. All writes go through the owner pool.
 #[derive(Clone)]
 pub struct StudioFixture {
@@ -846,5 +936,258 @@ impl StudioFixture {
         .execute(&self.admin)
         .await?;
         Ok(id)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Plan 4 review fixtures (F3). Written by the owner, so no guard or policy applies: they
+    // set up states, they never test the code under test.
+    // -----------------------------------------------------------------------------------------
+
+    /// A comment (see [`NewComment`]). Returns its id.
+    pub async fn comment(&self, c: NewComment<'_>) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let sent = c.round.is_some();
+        sqlx::query(
+            "insert into app.comments (id, studio_id, project_id, milestone_id, version_id, \
+             version_item_id, slot_id, file_id, side, author_id, logged_by, body, anchor_kind, \
+             frame_index, fps_num, fps_den, status, number, round_id, sent_at, held_back_by, \
+             held_back_at, pending_verdict, reopens_comment_id, not_changing_reason, \
+             addressed_in_version_id, created_at, updated_at) \
+             select $1, vi.studio_id, vi.project_id, v.milestone_id, vi.version_id, vi.id, \
+             vi.slot_id, vi.file_id, $3, $4, $5, $6, 'whole', \
+             case when f.media_kind = 'video' then 0 end, \
+             case when f.media_kind = 'video' then f.fps_num end, \
+             case when f.media_kind = 'video' then f.fps_den end, \
+             $7, $8, $9, case when $10 then now() end, $11, \
+             case when $11::uuid is not null then now() end, \
+             case when $12 then 'verified' end, $13, $14, $15, now(), now() \
+             from app.version_items vi join app.versions v on v.id = vi.version_id \
+             join app.files f on f.id = vi.file_id where vi.id = $2",
+        )
+        .bind(id)
+        .bind(c.item)
+        .bind(c.side)
+        .bind(c.author.as_uuid())
+        .bind(c.logged_by.map(|u| u.as_uuid()))
+        .bind(c.body)
+        .bind(c.status)
+        .bind(c.number)
+        .bind(c.round)
+        .bind(sent)
+        .bind(c.held_back_by.map(|u| u.as_uuid()))
+        .bind(c.pending_verdict)
+        .bind(c.reopens)
+        .bind(c.not_changing_reason)
+        .bind(c.addressed_in)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// Client feedback logged by the studio (`logged`, D38), not recorded yet.
+    pub async fn logged_comment(&self, item: Uuid, by: UserId, body: &str) -> sqlx::Result<Uuid> {
+        self.comment(NewComment {
+            status: "logged",
+            body,
+            logged_by: Some(by),
+            ..NewComment::draft(item, by)
+        })
+        .await
+    }
+
+    /// An on-behalf record of `kind` about `subject`, or the existing one (one record covers a
+    /// round and the approvals made in it). Returns its id.
+    async fn review_record(
+        &self,
+        project: Uuid,
+        kind: &str,
+        subject: Uuid,
+        r: Recorded<'_>,
+    ) -> sqlx::Result<Uuid> {
+        let existing: Option<Uuid> = sqlx::query_scalar(
+            "select id from app.on_behalf_records where subject_kind = $1 and subject_id = $2",
+        )
+        .bind(kind)
+        .bind(subject)
+        .fetch_optional(&self.admin)
+        .await?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+        self.on_behalf(
+            ProjectId(project),
+            kind,
+            subject,
+            r.via,
+            r.agreed_on,
+            r.note,
+            r.by,
+        )
+        .await
+    }
+
+    /// A counted round on `version` (its milestone and project), number `number`, sent by
+    /// `sent_by`; with `recorded`, recorded on the client's behalf (a `round` record first, as
+    /// the recorded paths write it, and `arrived_on` the day agreed). Returns the round id.
+    pub async fn round(
+        &self,
+        version: Uuid,
+        number: i32,
+        sent_by: UserId,
+        extra: bool,
+        recorded: Option<Recorded<'_>>,
+    ) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let project: Uuid = sqlx::query_scalar("select project_id from app.versions where id = $1")
+            .bind(version)
+            .fetch_one(&self.admin)
+            .await?;
+        let record = match recorded {
+            Some(r) => Some(self.review_record(project, "round", id, r).await?),
+            None => None,
+        };
+        let arrived = recorded.map(|r| r.agreed_on);
+        sqlx::query(
+            "insert into app.rounds (id, studio_id, project_id, milestone_id, version_id, number, \
+             extra, sent_by, sent_at, feedback_due_on, arrived_on, on_behalf_id) \
+             select $1, v.studio_id, v.project_id, v.milestone_id, v.id, $3, $4, $5, now(), \
+             v.feedback_due_on, coalesce($6, (now() at time zone 'Asia/Kolkata')::date), $7 \
+             from app.versions v where v.id = $2",
+        )
+        .bind(id)
+        .bind(version)
+        .bind(number)
+        .bind(extra)
+        .bind(sent_by.as_uuid())
+        .bind(arrived)
+        .bind(record)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// An approval of an item's (slot, file), optionally made in `round`; with `recorded`,
+    /// linked to the round's record (in a round) or to the version's `approval` record (a
+    /// recorded whole-version approval). Returns its id.
+    pub async fn approval(
+        &self,
+        item: Uuid,
+        approved_by: UserId,
+        round: Option<Uuid>,
+        recorded: Option<Recorded<'_>>,
+    ) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        let (project, version): (Uuid, Uuid) =
+            sqlx::query_as("select project_id, version_id from app.version_items where id = $1")
+                .bind(item)
+                .fetch_one(&self.admin)
+                .await?;
+        let record = match (recorded, round) {
+            (None, _) => None,
+            (Some(r), Some(round)) => Some(self.review_record(project, "round", round, r).await?),
+            (Some(r), None) => Some(self.review_record(project, "approval", version, r).await?),
+        };
+        sqlx::query(
+            "insert into app.approvals (id, studio_id, project_id, milestone_id, version_id, \
+             slot_id, file_id, round_id, approved_by, approved_at, on_behalf_id) \
+             select $1, vi.studio_id, vi.project_id, v.milestone_id, vi.version_id, vi.slot_id, \
+             vi.file_id, $3, $4, now(), $5 \
+             from app.version_items vi join app.versions v on v.id = vi.version_id where vi.id = $2",
+        )
+        .bind(id)
+        .bind(item)
+        .bind(round)
+        .bind(approved_by.as_uuid())
+        .bind(record)
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// A pending extra-round request for `round` (which should be `extra`), carrying the
+    /// round's record when the round was recorded (D6). Returns its id.
+    pub async fn extra_request(&self, round: Uuid, requested_by: UserId) -> sqlx::Result<Uuid> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "insert into app.approval_requests (id, studio_id, project_id, kind, round_id, \
+             requested_by, requested_at, on_behalf_id) \
+             select $1, r.studio_id, r.project_id, 'extra_round', r.id, $3, now(), r.on_behalf_id \
+             from app.rounds r where r.id = $2",
+        )
+        .bind(id)
+        .bind(round)
+        .bind(requested_by.as_uuid())
+        .execute(&self.admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// Make `project` releasable (Plan 4 D23, B2-7), the way a Lead gets there: the plan is
+    /// confirmed, and the final review (the last review milestone by position, else the
+    /// Delivery milestone) gets a review version with one ready item, shared with the client
+    /// and approved by `by`. Using a review milestone when there is one leaves the Delivery
+    /// milestone's client numbers to the finals. Returns that review version. Written by the
+    /// owner.
+    pub async fn ready_to_release(&self, project: ProjectId, by: UserId) -> sqlx::Result<Uuid> {
+        sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+            .bind(project.as_uuid())
+            .execute(&self.admin)
+            .await?;
+        let delivery: Uuid = sqlx::query_scalar(
+            "select id from app.milestones where project_id = $1 \
+             and kind in ('review', 'delivery') \
+             order by kind = 'review' desc, position desc limit 1",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&self.admin)
+        .await?;
+        let (number, client_number): (i32, i32) = sqlx::query_as(
+            "select coalesce(max(number), 0) + 1, coalesce(max(client_number), 0) + 1 \
+             from app.versions where milestone_id = $1",
+        )
+        .bind(delivery)
+        .fetch_one(&self.admin)
+        .await?;
+        let slot = self
+            .slot(
+                MilestoneId(delivery),
+                100,
+                &format!(
+                    "Final review {}",
+                    &Uuid::now_v7().simple().to_string()[20..]
+                ),
+                by,
+            )
+            .await?;
+        let file = self
+            .file(NewFile::ready(project, "review", "final_review.mp4", by))
+            .await?;
+        let version = self
+            .version(NewVersion {
+                shared_as: Some(client_number),
+                items: &[(slot, file)],
+                ..NewVersion::internal(MilestoneId(delivery), number, by)
+            })
+            .await?;
+        let item: Uuid =
+            sqlx::query_scalar("select id from app.version_items where version_id = $1")
+                .bind(version)
+                .fetch_one(&self.admin)
+                .await?;
+        self.approval(item, by, None, None).await?;
+        Ok(version)
+    }
+
+    /// Set a version's feedback due date (D20), as a share stamps it.
+    pub async fn set_feedback_due(&self, version: Uuid, due: NaiveDate) -> sqlx::Result<()> {
+        sqlx::query(
+            "update app.versions set feedback_due_on = $2, \
+             review_opened_at = coalesce(review_opened_at, shared_at, now()) where id = $1",
+        )
+        .bind(version)
+        .bind(due)
+        .execute(&self.admin)
+        .await?;
+        Ok(())
     }
 }

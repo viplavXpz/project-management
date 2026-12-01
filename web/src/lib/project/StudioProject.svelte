@@ -15,6 +15,8 @@
 	import MilestoneCard from './MilestoneCard.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ProjectSettings from './ProjectSettings.svelte';
+	import ReviewSummary from './ReviewSummary.svelte';
+	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
 		ChangeKind,
 		DateChange,
@@ -569,7 +571,13 @@
 	<div class="badges">
 		<HealthBadge health={project.health} />
 		<TurnBadge turn={project.turn} />
-		<span class="muted">Review rounds {project.rounds_used} of {project.round_limit}</span>
+		<span class="muted" data-testid="rounds-used">{roundsUsedLine(project)}</span>
+		{#if project.client_overdue_days}
+			<span class="overdue" data-testid="client-overdue"
+				><span aria-hidden="true">⚠ </span>Client · {project.client_overdue_days}
+				{project.client_overdue_days === 1 ? 'day' : 'days'} overdue</span
+			>
+		{/if}
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'No delivery date yet'}</span>
 	</div>
 </div>
@@ -590,6 +598,8 @@
 {/if}
 
 <ProjectSettings {project} canEdit={has('project.edit')} canArchive={has('project.archive')} {ready} />
+
+<ReviewSummary projectId={id} audience="studio" {can} archived={project.archived} />
 
 <section class="card" aria-label="Plan">
 	<h2>Plan</h2>

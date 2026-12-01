@@ -36,8 +36,17 @@ text_enum!(
     Channel { Call = "call", Meeting = "meeting", Email = "email", Whatsapp = "whatsapp", Other = "other" }
 );
 text_enum!(
-    /// What a record decides. Plan 4 adds rounds, approvals and extra-round requests.
-    SubjectKind { PlanConfirmation = "plan_confirmation", DateChangeDecision = "date_change_decision" }
+    /// What a record decides. Plan 4 (migration 0022): a recorded round (its subject is the
+    /// round; approvals made in it and its extra-round request link the same record), a
+    /// recorded whole-version approval (its subject is the version), and `extra_round_request`
+    /// (reserved: a request's own record, subject the request).
+    SubjectKind {
+        PlanConfirmation = "plan_confirmation",
+        DateChangeDecision = "date_change_decision",
+        Round = "round",
+        Approval = "approval",
+        ExtraRoundRequest = "extra_round_request",
+    }
 );
 
 /// The most characters an agreement note may have, after trimming.
@@ -300,12 +309,15 @@ mod tests {
         for (key, kind) in [
             ("plan_confirmation", SubjectKind::PlanConfirmation),
             ("date_change_decision", SubjectKind::DateChangeDecision),
+            ("round", SubjectKind::Round),
+            ("approval", SubjectKind::Approval),
+            ("extra_round_request", SubjectKind::ExtraRoundRequest),
         ] {
             assert_eq!(SubjectKind::parse(key), Some(kind));
             assert_eq!(kind.as_str(), key);
             assert_eq!(serde_json::to_string(&kind).unwrap(), format!("\"{key}\""));
         }
-        assert_eq!(SubjectKind::parse("round"), None);
+        assert_eq!(SubjectKind::parse("nonsense"), None);
     }
 
     #[test]

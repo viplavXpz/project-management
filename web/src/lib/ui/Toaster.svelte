@@ -1,13 +1,30 @@
 <script lang="ts">
 	import { dismiss, toasts } from './toast.svelte';
+	import { toastLift, toastText } from './toast-rules';
+
+	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`: the review page's item bar
+	// and action bar on a phone) must stay usable, so the stack sits above them.
+	let lift = $state(0);
+	function measure() {
+		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
+			.map((el) => el.getBoundingClientRect())
+			.filter((r) => r.height > 0);
+		lift = toastLift(bars, window.innerHeight);
+	}
+	$effect(() => {
+		void toasts.length;
+		measure();
+	});
 </script>
 
+<svelte:window onresize={measure} onscroll={measure} />
+
 <!-- One live region for the whole app; it exists from the start so screen readers announce changes. -->
-<div class="toaster" role="status" aria-live="polite">
+<div class="toaster" role="status" aria-live="polite" style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
 	{#each toasts as t (t.id)}
 		<p class="toast {t.tone}" data-testid="toast">
 			<span aria-hidden="true">{t.tone === 'ok' ? '✓' : '!'}</span>
-			<span class="text">{t.text}</span>
+			<span class="text">{toastText(t)}</span>
 			{#if t.sticky}
 				<button type="button" class="dismiss" onclick={() => dismiss(t.id)}>Dismiss</button>
 			{/if}
@@ -19,7 +36,7 @@
 	.toaster {
 		position: fixed;
 		left: 50%;
-		bottom: var(--space-5);
+		bottom: var(--toast-lift, var(--space-5));
 		transform: translateX(-50%);
 		display: grid;
 		gap: var(--space-2);

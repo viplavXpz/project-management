@@ -41,7 +41,10 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::maintenance;
-use crate::pipelines::{Finished, JobCtx, PipelineError, Processor, SCRATCH_FULL, image, verify};
+use crate::pipelines::{
+    Finished, JobCtx, PipelineError, Processor, RenderCtx, Rendered, SCRATCH_FULL, image,
+    model_render, snapshot, verify,
+};
 use crate::scratch::{Scratch, estimate};
 
 /// Rendition keys stay out of garbage collection this long while their run commits.
@@ -76,7 +79,8 @@ pub struct RunnerOptions {
 }
 
 impl RunnerOptions {
-    /// The kinds of `pool` (the 3D poster job belongs to the separate render image).
+    /// The kinds of `pool`. The 3D poster and the comment snapshots run in the general pool;
+    /// the 3D ones call the render service (`RENDER_URL`) over the internal network.
     pub fn for_pool(pool: Pool, owner: &str) -> RunnerOptions {
         let kinds = [
             JobKind::ProcessVideo,
@@ -84,6 +88,8 @@ impl RunnerOptions {
             JobKind::ProcessModel,
             JobKind::ProcessFinal,
             JobKind::ProcessBrief,
+            JobKind::RenderModelPoster,
+            JobKind::CommentSnapshot,
             JobKind::ExpireUploads,
             JobKind::GcObjects,
         ]
@@ -262,6 +268,12 @@ impl Runner {
         if matches!(job.kind, JobKind::ExpireUploads | JobKind::GcObjects) {
             return Ok(Step::Done(self.maintenance(job).await?));
         }
+        if matches!(
+            job.kind,
+            JobKind::RenderModelPoster | JobKind::CommentSnapshot
+        ) {
+            return Ok(Step::Done(Box::pin(self.render_job(job)).await?));
+        }
         let Some(file_id) = file_id_of(&job) else {
             return Ok(Step::Done(
                 self.fail_job(&job, PipelineError::Permanent("bad_payload", String::new()))
@@ -389,6 +401,278 @@ impl Runner {
                 Ok(Step::Done(self.fail_job(&job, e).await?))
             }
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Snapshots and posters (Plan 4 Slice C)
+    // ---------------------------------------------------------------------------------------
+
+    /// Run a snapshot or poster job to its commit. These jobs make one image: they never touch
+    /// the file's status or flags, and every failure is the job's own (the lists then show the
+    /// icon, and the dead letter can be replayed from the admin jobs page).
+    async fn render_job(&self, job: Claimed) -> Result<Report, RunnerError> {
+        let needed = estimate::needed(
+            job.kind,
+            domain::media::MediaKind::Model,
+            SourceFormat::Glb,
+            0,
+            None,
+            0,
+        );
+        let total = self.scratch.total()?;
+        if needed > total {
+            let err = PipelineError::Permanent(
+                "too_large_for_scratch",
+                format!("needs {needed} bytes of scratch; this worker has {total}"),
+            );
+            return self.fail_render(&job, err).await;
+        }
+        let Some(reservation) = self.scratch.admit(job.id, needed)? else {
+            return self.defer(&job, needed).await;
+        };
+        let cancel = self.shutdown.child_token();
+        let heartbeat = self.start_heartbeat(&job, cancel.clone());
+        let dir = self.scratch.job_dir(job.id)?;
+        let ctx = RenderCtx {
+            job: &job,
+            db: &self.db,
+            dir: &dir,
+            store: self.store.as_ref(),
+            cancel: cancel.clone(),
+            clock: self.clock.as_ref(),
+            scratch: Some(&reservation),
+        };
+        let limit = domain::media::tool_timeout(job.kind, SourceFormat::Glb, 0, None, 1);
+        let result = tokio::select! {
+            r = Box::pin(self.render_work(&ctx)) => r,
+            _ = tokio::time::sleep(limit) => {
+                cancel.cancel();
+                Err(PipelineError::Transient(
+                    "processing_timeout",
+                    format!("no result after {} s", limit.as_secs()),
+                ))
+            }
+        };
+        if self.shutdown.is_cancelled() {
+            drop(heartbeat);
+            jobs::release(&self.db, job.id, job.lease_token, self.clock.now()).await?;
+            return Ok(Report::Released);
+        }
+        if heartbeat.lost() {
+            return Ok(Report::LeaseLost);
+        }
+        let work = match result {
+            Ok(w) => w,
+            Err(e) if e.code() == SCRATCH_FULL => {
+                drop(heartbeat);
+                return self.defer(&job, reservation.reserved()).await;
+            }
+            Err(e) => {
+                drop(heartbeat);
+                return self.fail_render(&job, e).await;
+            }
+        };
+        let (target, rendered) = match work {
+            RenderWork::Skip(reason) => {
+                drop(heartbeat);
+                return Ok(
+                    if worker_side::cancel_job_for(&self.db, &job, reason, self.clock.now()).await?
+                    {
+                        Report::FileDeleted
+                    } else {
+                        Report::LeaseLost
+                    },
+                );
+            }
+            RenderWork::Done(target, rendered) => (target, rendered),
+        };
+        let uploaded = self.upload_render(&target, &rendered, &cancel).await?;
+        drop(heartbeat);
+        let (key, size) = match uploaded {
+            Ok(u) => u,
+            Err(e) => {
+                if self.shutdown.is_cancelled() {
+                    jobs::release(&self.db, job.id, job.lease_token, self.clock.now()).await?;
+                    return Ok(Report::Released);
+                }
+                return self.fail_render(&job, e).await;
+            }
+        };
+        let now = self.clock.now();
+        let (w, h) = (
+            i32::try_from(rendered.width).unwrap_or(i32::MAX),
+            i32::try_from(rendered.height).unwrap_or(i32::MAX),
+        );
+        let got = match &target {
+            RenderTarget::Snapshot { comment, .. } => {
+                worker_side::commit_snapshot(&self.db, &job, *comment, &key, w, h, now).await?
+            }
+            RenderTarget::Poster {
+                file,
+                rendition,
+                source,
+                ..
+            } => {
+                worker_side::commit_poster(
+                    &self.db, &job, *file, *rendition, *source, &key, size, w, h, now,
+                )
+                .await?
+            }
+        };
+        Ok(match got {
+            CommitResult::Committed => Report::Committed,
+            CommitResult::FileDeleted => Report::FileDeleted,
+            CommitResult::Superseded => Report::Superseded,
+            CommitResult::LeaseLost => {
+                worker_side::queue_gc(&self.db, target.studio(), &[key], "fenced_out", now).await?;
+                Report::LeaseLost
+            }
+        })
+    }
+
+    /// Decide what the job is for and make its image.
+    async fn render_work(&self, ctx: &RenderCtx<'_>) -> Result<RenderWork, PipelineError> {
+        let db = |e: sqlx::Error| PipelineError::Transient("database", e.to_string());
+        let id = |key: &str| {
+            ctx.job
+                .payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| PipelineError::Permanent("bad_payload", format!("no {key}")))
+        };
+        match ctx.job.kind {
+            JobKind::CommentSnapshot => {
+                let comment = domain::ids::CommentId(id("comment_id")?);
+                // A draft, an unrecorded logged comment or a deleted one is never snapshotted.
+                let Some(c) = worker_side::comment_for_snapshot(ctx.db, comment)
+                    .await
+                    .map_err(db)?
+                else {
+                    return Ok(RenderWork::Skip("comment_not_snapshotable"));
+                };
+                let rendered = Box::pin(snapshot::run_snapshot(ctx, &c)).await?;
+                Ok(RenderWork::Done(
+                    RenderTarget::Snapshot {
+                        comment,
+                        studio: c.studio,
+                        key: snapshot::snapshot_key(c.studio, c.project, comment, Uuid::now_v7()),
+                    },
+                    rendered,
+                ))
+            }
+            JobKind::RenderModelPoster => {
+                let file = FileId(id("file_id")?);
+                let Some(f) = worker_side::file_for_job(ctx.db, file).await.map_err(db)? else {
+                    return Ok(RenderWork::Skip("file_missing"));
+                };
+                if f.deleted {
+                    return Ok(RenderWork::Skip("file_deleted"));
+                }
+                let Some((source, key)) =
+                    worker_side::current_rendition(ctx.db, file, domain::media::Rendition::GlbWeb)
+                        .await
+                        .map_err(db)?
+                else {
+                    return Ok(RenderWork::Skip("no_glb_web"));
+                };
+                // The render service reads only the render scratch (fix S-1).
+                let (glb, _guard) = model_render::glb_target(ctx)?;
+                snapshot::download(ctx, &key, &glb).await?;
+                let rendered = model_render::run_poster(ctx, &glb).await?;
+                let rendition = RenditionId::new();
+                Ok(RenderWork::Done(
+                    RenderTarget::Poster {
+                        file,
+                        rendition,
+                        source,
+                        studio: f.studio_id,
+                        key: object_key_rendition(
+                            f.studio_id,
+                            f.project_id,
+                            file,
+                            rendition,
+                            "poster.png",
+                        ),
+                    },
+                    rendered,
+                ))
+            }
+            other => Err(PipelineError::Permanent(
+                "unsupported_type",
+                format!("{} is not a render job", other.key()),
+            )),
+        }
+    }
+
+    /// Upload the image to its key, queueing the key for collection first (write-ahead).
+    /// Returns the key and its size.
+    async fn upload_render(
+        &self,
+        target: &RenderTarget,
+        rendered: &Rendered,
+        cancel: &CancellationToken,
+    ) -> Result<Result<(String, u64), PipelineError>, RunnerError> {
+        let key = target.key().to_string();
+        let size = match tokio::fs::metadata(&rendered.local).await {
+            Ok(m) => m.len(),
+            Err(e) => {
+                return Ok(Err(PipelineError::Transient(
+                    "scratch_io",
+                    format!("the image is missing: {e}"),
+                )));
+            }
+        };
+        let now = self.clock.now();
+        worker_side::queue_gc(
+            &self.db,
+            target.studio(),
+            std::slice::from_ref(&key),
+            "pending_commit",
+            now + WRITE_AHEAD_GRACE,
+        )
+        .await?;
+        let put = tokio::select! {
+            res = self.store.put_file(&key, &rendered.local, rendered.content_type) => res,
+            _ = cancel.cancelled() => {
+                worker_side::queue_gc(&self.db, target.studio(), &[key], "upload_failed", now).await?;
+                return Ok(Err(PipelineError::Transient("cancelled", String::new())));
+            }
+        };
+        if let Err(e) = put {
+            worker_side::queue_gc(&self.db, target.studio(), &[key], "upload_failed", now).await?;
+            return Ok(Err(PipelineError::Transient(
+                "storage_unavailable",
+                e.to_string(),
+            )));
+        }
+        Ok(Ok((key, size)))
+    }
+
+    /// A render job failed: back off, or stop for good. The file is never touched.
+    async fn fail_render(&self, job: &Claimed, err: PipelineError) -> Result<Report, RunnerError> {
+        let code = err.code();
+        tracing::warn!(job = %job.id, kind = job.kind.key(), code, attempt = job.attempt, "render job failed");
+        let class = if err.is_permanent() {
+            FailureClass::Permanent
+        } else {
+            FailureClass::Transient
+        };
+        let outcome = jobs::fail(
+            &self.db,
+            job.id,
+            job.lease_token,
+            code,
+            err.detail(),
+            class,
+            self.clock.now(),
+            jitter(),
+        )
+        .await?;
+        Ok(match outcome {
+            JobOutcome::LeaseLost => Report::LeaseLost,
+            other => Report::Failed { code, job: other },
+        })
     }
 
     /// Not enough scratch now: back in the queue in `defer_by`, attempt not counted.
@@ -677,6 +961,44 @@ impl Runner {
             }
         });
         Heartbeat { handle, lost }
+    }
+}
+
+/// What a render job decided to do.
+enum RenderWork {
+    /// Nothing to make (the comment is a draft, the file is gone): the job is cancelled.
+    Skip(&'static str),
+    Done(RenderTarget, Rendered),
+}
+
+/// Where a made image goes.
+enum RenderTarget {
+    Snapshot {
+        comment: domain::ids::CommentId,
+        studio: domain::ids::StudioId,
+        key: String,
+    },
+    Poster {
+        file: FileId,
+        rendition: RenditionId,
+        /// The `glb_web` rendition the poster was rendered from (fix C-7).
+        source: RenditionId,
+        studio: domain::ids::StudioId,
+        key: String,
+    },
+}
+
+impl RenderTarget {
+    fn key(&self) -> &str {
+        match self {
+            RenderTarget::Snapshot { key, .. } | RenderTarget::Poster { key, .. } => key,
+        }
+    }
+
+    fn studio(&self) -> domain::ids::StudioId {
+        match self {
+            RenderTarget::Snapshot { studio, .. } | RenderTarget::Poster { studio, .. } => *studio,
+        }
     }
 }
 

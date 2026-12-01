@@ -39,6 +39,11 @@ services:
   # the Garage service above. `worker-dev` runs the general pool (stills, models, finals,
   # briefs, maintenance); videos need `worker-dev-video` as well:
   #   docker compose -f deploy/docker-compose.dev.yml --profile worker up -d worker-dev worker-dev-video
+  #
+  # The render service's shared secret (gate S-1) is generated, never committed: run
+  #   powershell -File scripts/dev-render-secret.ps1
+  # once; it writes deploy/.env.render (git-ignored), which worker-dev, worker-test and render
+  # read. Without it the render service refuses to start.
   worker-dev:
     build:
       context: ..
@@ -48,10 +53,19 @@ services:
     profiles: ["worker"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # The default network (the host's database, Garage) and the render network.
+    networks:
+      - default
+      - render
+    env_file:
+      - path: ./.env.render
+        required: false
     environment: &worker-dev-env
       WORKER_DATABASE_URL: postgres://xp_worker:xp_worker_dev@host.docker.internal:5544/xperienz
       WORKER_POOL: ${WORKER_POOL:-general}
       SCRATCH_DIR: /scratch/dev
+      RENDER_URL: http://render:8090
+      RENDER_SCRATCH_DIR: /render-scratch
       STORAGE_PROVIDER: s3
       STORAGE_ENDPOINT: http://garage:3900
       STORAGE_PUBLIC_ENDPOINT: http://localhost:3900
@@ -70,6 +84,7 @@ services:
       - /tmp:size=256m
     volumes:
       - worker-dev-scratch:/scratch
+      - render-dev-scratch:/render-scratch
     depends_on:
       garage:
         condition: service_healthy
@@ -99,8 +114,37 @@ services:
       worker-dev:
         # worker-dev builds the image both use.
         condition: service_started
+  # The 3D render service for dev and tests (Plan 4, D30). As in production (gate S-1): alone
+  # with the workers on the internal `render` network (no ports, no route out, no database), the
+  # render scratch volume only, read-only, and the shared secret of deploy/.env.render:
+  #   docker compose -f deploy/docker-compose.dev.yml --profile worker up -d render
+  render:
+    build:
+      context: ..
+      dockerfile: deploy/render.Dockerfile
+    image: xp-test-render
+    container_name: xp-test-render
+    profiles: ["worker"]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - render
+    env_file:
+      - path: ./.env.render
+        required: false
+    environment:
+      SCRATCH_ROOT: /render-scratch
+    volumes:
+      - render-dev-scratch:/render-scratch:ro
   # Worker tests that need the media tools (Unix-only and pipeline tests), inside the same tool
-
   # image as production, with the source mounted and a cached target directory:
   #   docker compose -f deploy/docker-compose.dev.yml run --rm worker-test
   worker-test:
@@ -112,6 +156,12 @@ services:
     profiles: ["worker"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      - render
+    env_file:
+      - path: ./.env.render
+        required: false
     environment:
       <<: *worker-dev-env
       # sqlx test databases (the migrator creates them) and the worker role on the host cluster.
@@ -128,13 +178,20 @@ services:
       - worker-test-target:/target
       - worker-test-cargo:/usr/local/cargo/registry
       - worker-dev-scratch:/scratch
+      - render-dev-scratch:/render-scratch
     depends_on:
       garage:
         condition: service_healthy
+networks:
+  default:
+  # Gate S-1: the render service and the workers that call it; internal (no route out).
+  render:
+    internal: true
 volumes:
   pgdata:
   garage-meta:
   garage-data:
   worker-dev-scratch:
+  render-dev-scratch:
   worker-test-target:
   worker-test-cargo:

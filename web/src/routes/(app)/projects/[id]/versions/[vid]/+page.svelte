@@ -1,12 +1,39 @@
 <!--
 	The review page of one version. Desktop: the stage (about 70 %) with the filmstrip under it,
-	and a panel with the version switcher and the shown file's details; the studio also sees where
-	comments will go (Plan 4). Phone: the stage on top, the filmstrip as a row, the player's
+	and a panel with the version switcher, the comments and the shown file's details. Phone: the stage on top, the filmstrip as a row, the player's
 	frame-step buttons, and a fixed bottom bar to move between items. Clients see their own
 	numbering ("Version 1"), item names only, never file names or people.
+
+	Comments (Plan 4 Slice A): "Mark on the picture" turns the stage into the annotation layer (a
+	click places a point, a drag a rectangle, Enter starts the keyboard crosshair); the composer
+	opens in a popover at the mark. "Comment on this frame / item" comments without a mark. Clients
+	write drafts only their team sees; the studio writes internal notes, and with
+	`client_decision.record` switches on "Log client feedback" to write the client's feedback down
+	for a recorded round (D38). Writes go through the comment store (`invalidate: false`), so the
+	player never reloads. Deep links `?item=<file>&comment=<id>` open the item, seek to the
+	comment's frame and select it. Two regions belong to other slices: `slice B: actions` and
+	`slice C: stage`.
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
+	import { provideMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import Popover from '$lib/ui/Popover.svelte';
+	import AnnotationLayer, { type PlacedMark } from '$lib/review/AnnotationLayer.svelte';
+	import MarkerLayer from '$lib/review/MarkerLayer.svelte';
+	import CommentPanel from '$lib/review/CommentPanel.svelte';
+	import Composer from '$lib/review/Composer.svelte';
+	import ComposerSheet from '$lib/review/ComposerSheet.svelte';
+	import { leavesMarkMode, markModeAfterSave } from '$lib/review/review-rules';
+	import { createCommentStore } from '$lib/review/store.svelte';
+	import ReviewActions from '$lib/review/ReviewActions.svelte';
+	import CompareToggle, { compareFrame } from '$lib/review/CompareToggle.svelte';
+	import { setStudioContext } from '$lib/review/studio-context';
+	import type { ListedComment, ListedItem } from '$lib/review/dialogs';
+	import { markSummary } from '$lib/review/vocabulary';
+	import { sendJson } from '$lib/api/client';
+	import { authorName, type AnchorBody, type Comment } from '$lib/review/types';
+	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
+	import type { ContentBox } from '$lib/review/anchors';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { flagSentences } from '$lib/admin/errors';
@@ -15,7 +42,7 @@
 	import { formatBytes, formatDuration } from '$lib/media/format';
 	import { ManifestError, fetchManifest, loadManifest, type ManifestHandle } from '$lib/media/manifest';
 	import type { ItemClient, ItemStudio, MediaManifest, VersionClient, VersionStudio } from '$lib/media/types';
-	import { KIND_LABEL } from '$lib/format';
+	import { KIND_LABEL, addYears } from '$lib/format';
 	import {
 		clientFullTitle,
 		clientReviewVersions,
@@ -28,6 +55,7 @@
 	} from '$lib/project/versions';
 
 	let { data } = $props();
+	const mutator = provideMutator();
 
 	const studio = $derived(data.side === 'studio');
 	const items = $derived<(ItemStudio | ItemClient)[]>(data.version.items);
@@ -45,6 +73,12 @@
 	);
 	const shortTitle = $derived(
 		data.side === 'studio' ? studioTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)
+	);
+	/** What the dialogs call this version: the client's number ("Version 3"), also for the studio recording for them. */
+	const dialogLabel = $derived(
+		(data.version as { client_number?: number | null }).client_number
+			? `Version ${(data.version as { client_number: number }).client_number}`
+			: shortTitle
 	);
 
 	/** The switcher: the milestone's versions the caller sees, newest first. */
@@ -75,6 +109,30 @@
 	});
 	const index = $derived(Math.max(0, items.findIndex((i) => i.file.id === current)));
 	const shown = $derived(items[index] ?? null);
+
+	// Compare (key C, slice E): the same item's file in the version before this one, at the same frame.
+	let comparing = $state(false);
+	const compareWith = $derived.by(() => {
+		if (!shown) return null;
+		const vs = data.siblings as (VersionStudio | VersionClient)[];
+		const num = (v: VersionStudio | VersionClient) =>
+			data.side === 'client' ? (v as VersionClient).client_number : (v as VersionStudio).number;
+		const mine = num(data.version as VersionStudio | VersionClient);
+		for (const v of vs.filter((x) => num(x) < mine).sort((a, b) => num(b) - num(a))) {
+			const it = (v.items as (ItemStudio | ItemClient)[]).find((i) => i.slot_id === shown.slot_id);
+			if (it) {
+				return {
+					label: data.side === 'client' ? clientTitle(v as VersionClient) : studioTitle(v as VersionStudio),
+					fileId: it.file.id,
+					frames: it.file.frame_count ?? null
+				};
+			}
+		}
+		return null;
+	});
+	/** The file on stage: the item's own, or its earlier version's while comparing. */
+	const stageFile = $derived(comparing && compareWith ? compareWith.fileId : current);
+	let compareNote = $state<string | null>(null);
 
 	function select(id: string) {
 		current = id;
@@ -116,11 +174,18 @@
 
 	$effect(() => {
 		const project = data.id;
-		const file = current;
+		const file = stageFile;
 		if (!file) return;
 		let cancelled = false;
 		problem = '';
+		const keep = untrack(() => (comparing ? frame : 0));
 		frame = 0;
+		compareNote = null;
+		if (keep > 0) {
+			const kept = compareFrame(keep, untrack(() => compareWith?.frames));
+			pendingSeek = kept.frame;
+			compareNote = kept.note;
+		}
 		void loadManifest(fetch, project, file, { onChange: (m) => (manifest = m) })
 			.then((h) => {
 				if (cancelled) return h.dispose();
@@ -149,11 +214,340 @@
 		if (next) select(next.file.id);
 	}
 
+	// -------------------------------------------------------------------------------------------
+	// Comments
+	// -------------------------------------------------------------------------------------------
+
+	const store = $derived.by(() =>
+		createCommentStore({
+			project: data.id,
+			version: data.version.id,
+			side: data.side,
+			fetch,
+			initial: untrack(() => data.comments)
+		})
+	);
+	$effect(() => store.start());
+
+	// Slice E: the studio's controls inside each comment card read the page through a context.
+	let waitingRounds = $state(new Set<string>());
+	const myId = $derived(data.side === 'studio' ? data.me : '');
+	const writable = $derived(data.side === 'studio' && !data.previewing);
+	setStudioContext({
+		get projectId() {
+			return data.id;
+		},
+		get me() {
+			return myId ?? '';
+		},
+		get mayAssign() {
+			return writable && data.can.includes('comment.assign');
+		},
+		get mayResolveAny() {
+			return writable && data.can.includes('comment.resolve_any');
+		},
+		get mayResolveOwn() {
+			return writable && data.can.includes('comment.resolve_own');
+		},
+		get canSeeNames() {
+			return data.can.includes('people.view_artist_names');
+		},
+		get waitingRounds() {
+			return waitingRounds;
+		},
+		changed: () => void store.refresh()
+	});
+	/** Where a recorded decision can be dated from: the project was created at most a year later. */
+	const recordMin = $derived(
+		data.side === 'studio' && 'created_on' in data.project && data.project.created_on
+			? addYears(data.project.created_on as string, -1)
+			: undefined
+	);
+
+	let stageRef: MediaStage | undefined = $state();
+	let exact = $state(false);
+	let markMode = $state<'off' | 'point' | 'rect'>('off');
+	/** Studio: the annotation tools write logged client feedback (D38). */
+	let logMode = $state(false);
+	let pending = $state<{ anchor: AnchorBody; at: { x: number; y: number } | HTMLElement } | null>(null);
+	let composing = $state(false);
+	let composeRange = $state<[number, number] | null>(null);
+	let composeError = $state('');
+	let pendingSeek = $state<number | null>(null);
+	/** QA-1: text typed in a composer that was hidden (Escape, a click outside) comes back instead of vanishing. */
+	let draftText = $state('');
+	/** QA-6 and P-15: a phone-sized screen and a touch pointer (read in the browser). */
+	let phone = $state(false);
+	let coarse = $state(false);
+	onMount(() => {
+		const narrow = matchMedia('(max-width: 767px)');
+		const touch = matchMedia('(pointer: coarse)');
+		const read = () => {
+			phone = narrow.matches;
+			coarse = touch.matches;
+		};
+		read();
+		narrow.addEventListener('change', read);
+		touch.addEventListener('change', read);
+		return () => {
+			narrow.removeEventListener('change', read);
+			touch.removeEventListener('change', read);
+		};
+	});
+
+
+	const kind = $derived(shown?.file.media_kind ?? null);
+	const authorLabel = (c: Comment) => ('author' in c ? c.author.name : c.author_name);
+	const markable = $derived(kind === 'video' || kind === 'image');
+	const writeAs = $derived<'draft' | 'studio' | 'log'>(data.side === 'client' ? 'draft' : logMode ? 'log' : 'studio');
+	const gate = $derived(writeAs === 'log' ? store.log : store.composer);
+	const canWrite = $derived(gate.allowed);
+	const shownComments = $derived(shown ? (store.byItem(shown.id) as Comment[]) : []);
+	const ticks = $derived(shownComments.map((c) => c.anchor.frame).filter((f): f is number => f != null));
+	const selectedComment = $derived((store.comments as Comment[]).find((c) => c.id === store.selected) ?? null);
+	const shownRange = $derived<[number, number] | null>(
+		composing && composeRange
+			? composeRange
+			: selectedComment?.anchor.range && selectedComment.item_id === shown?.id
+				? [selectedComment.anchor.range[0], selectedComment.anchor.range[1]]
+				: null
+	);
+	const panelItems = $derived(items.map((i) => ({ id: i.id, name: i.slot_name, fps: i.file.fps ?? null })));
+	// Slice B: what the send, approve and record dialogs list.
+	const actionComments = $derived<ListedComment[]>(
+		(store.comments as Comment[]).map((c) => ({
+			id: c.id,
+			label: `${c.number ? `#${c.number}` : data.side === 'studio' ? 'Logged' : 'Draft'} · ${authorName(c)}: ${c.body}`,
+			item: c.slot_name
+		}))
+	);
+	const actionItems = $derived<ListedItem[]>(items.map((i) => ({ id: i.id, name: i.slot_name })));
+	const frameWhere = $derived(kind === 'video' ? `, frame ${frame + 1}` : '');
+
+	// 3D pins (Slice C): the pin button, the badges, the studio look tools.
+	let pinMode = $state(false);
+	let pinButton: HTMLButtonElement | undefined = $state();
+	const pinnable = $derived(
+		kind === 'model' && !!manifest?.sources.some((s) => s.rendition === 'glb_web' && s.rendition_id)
+	);
+	const pinMarkers = $derived<PinMarker[]>(
+		kind === 'model'
+			? shownComments
+					.filter((c) => c.anchor.kind === 'pin' && c.anchor.pin)
+					.map((c) => ({
+						id: c.id,
+						number: c.number ?? null,
+						pin: c.anchor.pin as unknown as PinData,
+						label: `${c.number != null ? `Comment #${c.number}` : 'Draft pin'} by ${authorLabel(c)}`
+					}))
+			: []
+	);
+	const selectedPin = $derived(
+		store.selected && pinMarkers.some((m) => m.id === store.selected) ? store.selected : null
+	);
+	const studioTools = $derived(data.side === 'studio' && data.can.includes('version.upload'));
+
+	function onpin(pin: PinData) {
+		pinMode = false;
+		startCompose({ kind: 'pin', pin } as unknown as AnchorBody, pinButton ?? { x: 24, y: 120 });
+	}
+
+	async function saveLook(look: { lighting: LookSetting['lighting']; exposure: number }) {
+		const file = shown?.file.id;
+		if (!file) return;
+		const url = `/api/projects/${encodeURIComponent(data.id)}/files/${encodeURIComponent(file)}/model-view`;
+		const result = await mutator.run(() => sendJson(fetch, 'PUT', url, look), {
+			done: 'Clients now see the model with this lighting.',
+			invalidate: false
+		});
+		if (result.status === 'ok') await handle?.refresh();
+	}
+
+	function startCompose(anchor: AnchorBody, at: { x: number; y: number } | HTMLElement) {
+		composeError = '';
+		composeRange = null;
+		pending = { anchor, at };
+		composing = true;
+	}
+
+	function onplace(m: PlacedMark, at: { x: number; y: number }) {
+		startCompose({ ...m, frame: kind === 'video' ? frame : null }, at);
+	}
+
+	function commentWhole(e: MouseEvent) {
+		startCompose({ kind: 'whole', frame: kind === 'video' ? frame : null }, e.currentTarget as HTMLElement);
+	}
+
+	async function save(body: string) {
+		if (reopening) return saveReopen(body);
+		if (!pending || !shown) return;
+		const anchor: AnchorBody = { ...pending.anchor };
+		if (kind === 'video') {
+			const f = pending.anchor.frame ?? frame;
+			anchor.frame = f;
+			if (composeRange) anchor.range = [Math.min(composeRange[0], f), Math.max(composeRange[1], f)];
+		}
+		const result = await store.create(mutator, { item_id: shown.id, body, anchor }, writeAs === 'log');
+		if (result.status === 'ok') {
+			composing = false;
+			pending = null;
+			draftText = '';
+			markMode = markModeAfterSave(markMode, coarse);
+			const id = (result.data as { id?: string } | null)?.id;
+			if (id) store.select(id);
+		} else {
+			composeError = messageOf(result);
+		}
+	}
+
+	/** Hide the composer and keep what was typed (Escape, a click outside, another item). */
+	function hide() {
+		composing = false;
+		pending = null;
+		reopening = null;
+	}
+
+	/** Discard: close and forget the text. */
+	function cancel() {
+		hide();
+		draftText = '';
+	}
+
+	// "Still needs work" on an addressed comment (D16): the composer opens with the old mark and
+	// posts a draft that reopens the original at the next send.
+	// Studio, Log mode (gate P-1): the client said "still needs work" outside the portal; the
+	// composer opens on the old mark and logs a comment that reopens the original when recorded.
+	let reopening = $state<{ id: string; item: string; log: boolean } | null>(null);
+	async function reopenComment(id: string, log = false) {
+		const old = (store.comments as Comment[]).find((c) => c.id === id);
+		const item = old && items.find((i) => i.slot_name === old.slot_name);
+		if (!old || !item) {
+			composeError = 'That item is not part of this version, so it cannot be reopened here.';
+			return;
+		}
+		const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		if (item.file.id !== current) {
+			select(item.file.id);
+			await tick();
+		}
+		const a = old.anchor;
+		const anchor: AnchorBody = { kind: a.kind, x: a.x, y: a.y, w: a.w, h: a.h, frame: a.frame, range: a.range, pin: a.pin };
+		composeError = '';
+		composeRange = null;
+		reopening = { id, item: item.id, log };
+		pending = { anchor, at: trigger ?? { x: 200, y: 200 } };
+		composing = true;
+	}
+
+	async function saveReopen(body: string) {
+		if (!pending || !reopening) return;
+		const target = reopening;
+		const project = encodeURIComponent(data.id);
+		const result = await mutator.run(
+			() =>
+				target.log
+					? sendJson(fetch, 'POST', `/api/projects/${project}/versions/${encodeURIComponent(data.version.id)}/logged-comments`, {
+							item_id: target.item,
+							body,
+							anchor: pending!.anchor,
+							reopens: target.id
+						})
+					: sendJson(fetch, 'POST', `/api/projects/${project}/comments/${encodeURIComponent(target.id)}/reopen`, {
+							item_id: target.item,
+							body,
+							anchor: pending!.anchor
+						}),
+			{
+				invalidate: false,
+				done: target.log ? 'Logged. It reopens the change when you record the round.' : 'Draft saved. Only your team sees it.'
+			}
+		);
+		if (result.status === 'ok') {
+			composing = false;
+			pending = null;
+			reopening = null;
+			await store.refresh();
+		} else if (result.status === 'error') {
+			composeError = messageOf(result);
+		}
+	}
+
+	function onrangekey(which: 'in' | 'out') {
+		if (!composing) return;
+		const [a, b] = composeRange ?? [frame, frame];
+		composeRange = which === 'in' ? [frame, Math.max(b, frame)] : [Math.min(a, frame), frame];
+	}
+
+	/** Show a comment: its item, then its frame. */
+	function openComment(c: Comment) {
+		const item = items.find((i) => i.id === c.item_id);
+		if (!item) return;
+		const here = item.file.id === current;
+		if (!here) select(item.file.id);
+		if (c.anchor.frame != null) {
+			if (here && stageRef) stageRef.seek(c.anchor.frame);
+			else pendingSeek = c.anchor.frame;
+		}
+	}
+
+	// A seek waiting for the item's player (deep links, the list).
+	$effect(() => {
+		const n = pendingSeek;
+		if (n == null || !stageRef || manifest?.file_id !== stageFile) return;
+		pendingSeek = null;
+		stageRef.seek(n);
+	});
+
+	// `?comment=<id>`: select it and show its frame, once.
+	onMount(() => {
+		const id = page.url.searchParams.get('comment');
+		if (!id) return;
+		const c = (store.comments as Comment[]).find((x) => x.id === id);
+		if (!c) return;
+		store.select(id);
+		openComment(c);
+	});
+
+	// Another item closes a half-written comment and leaves marking.
+	$effect(() => {
+		void current;
+		untrack(() => {
+			if (composing) hide();
+			markMode = 'off';
+			pinMode = false;
+		});
+	});
+
+	const closedWhy = $derived.by(() => {
+		switch (gate.reason) {
+			case 'project_archived':
+				return 'This project is archived: comments can be read, not added.';
+			case 'review_approved':
+				return 'This review is approved: comments can be read, not added.';
+			case 'not_current_review':
+				return 'This is an earlier version.';
+			case 'cannot_comment':
+				return writeAs === 'log' ? '' : 'Your role can read comments but not add them.';
+			default:
+				return '';
+		}
+	});
+
+	const composerLabel = $derived(
+		writeAs === 'log' ? 'Log the client feedback' : writeAs === 'draft' ? 'New draft comment' : 'New studio comment'
+	);
 	const studioItem = $derived(studio && shown ? (shown as ItemStudio) : null);
 	const status = $derived(studioItem ? fileStatus(studioItem.file) : null);
 	const backHref = $derived(studio ? `/projects/${data.id}/versions` : `/projects/${data.id}`);
 	const backLabel = $derived(studio ? 'All versions' : data.project.name);
 </script>
+
+<svelte:window
+	onkeydown={(e) => {
+		// P-15: Escape leaves mark mode (not while the composer or a dialog is open: they take their own Escape).
+		if (leavesMarkMode(e.key, markMode, composing || !!document.querySelector('[role="dialog"]'))) markMode = 'off';
+	}}
+/>
 
 <svelte:head>
 	<title>{shortTitle} · {data.project.name} · Xperienz</title>
@@ -176,12 +570,94 @@
 				<section class="stage-area" aria-label="Viewer">
 					{#if problem}
 						<p class="card error-text" role="alert">{problem}</p>
-					{:else if manifest && manifest.file_id === current}
-						<MediaStage {manifest} refresh={() => handle?.refresh() ?? Promise.resolve()} label={shown?.slot_name ?? 'Media'} bind:frame />
+					{:else if manifest && manifest.file_id === stageFile}
+						<!-- slice C: stage: pins, pin mode and the studio look reach the 3D viewer -->
+						<MediaStage
+							pins={pinMarkers}
+							pinMode={pinMode && !composing}
+							{onpin}
+							onselectpin={(id) => store.select(id)}
+							{selectedPin}
+							{studioTools}
+							onsavelook={saveLook}
+							bind:this={stageRef}
+							{manifest}
+							refresh={() => handle?.refresh() ?? Promise.resolve()}
+							label={shown?.slot_name ?? 'Media'}
+							bind:frame
+							bind:exact
+							{ticks}
+							range={shownRange}
+							{onrangekey}
+						>
+							{#snippet overlay(box: ContentBox)}
+								<MarkerLayer
+									comments={shownComments}
+									{box}
+									frame={kind === 'video' ? frame : null}
+									selected={store.selected}
+									onselect={(id) => store.select(id)}
+								/>
+								<AnnotationLayer
+									mode={composing ? 'off' : markMode}
+									{box}
+									where={frameWhere}
+									{onplace}
+									oncancel={() => (markMode = 'off')}
+								/>
+							{/snippet}
+						</MediaStage>
 					{:else}
 						<p class="loading muted" role="status">Loading {shown?.slot_name ?? 'the file'}…</p>
 					{/if}
 				</section>
+				{#if compareWith}
+					<CompareToggle bind:comparing otherLabel={compareWith.label} />
+					{#if comparing && compareNote}<p class="muted small" role="status">{compareNote}</p>{/if}
+				{/if}
+				{#if canWrite && shown}
+					<div class="comment-bar" data-testid="comment-bar">
+						{#if markable}
+							<button
+								type="button"
+								class="btn"
+								aria-pressed={markMode !== 'off'}
+								data-testid="mark-mode"
+								onclick={() => (markMode = markMode === 'off' ? 'point' : 'off')}
+							>
+								{markMode === 'off' ? 'Mark on the picture' : 'Stop marking'}
+							</button>
+						{/if}
+						{#if pinnable}
+							<button
+								type="button"
+								class="btn"
+								bind:this={pinButton}
+								aria-pressed={pinMode}
+								data-testid="pin-mode"
+								onclick={() => (pinMode = !pinMode)}
+							>
+								{pinMode ? 'Stop pinning' : 'Pin on the model'}
+							</button>
+						{/if}
+						<button type="button" class="btn secondary" data-testid="comment-whole" onclick={commentWhole}>
+							{kind === 'video' ? 'Comment on this frame' : 'Comment on this item'}
+						</button>
+						{#if kind === 'video'}
+							<span class="muted small" data-testid="exact-readout">{exact ? 'Exact frame' : 'Frame from the player'}</span>
+						{/if}
+					</div>
+					{#if pinMode}
+						<p class="muted small" role="status" data-testid="pin-hint">
+							Click the spot on the model to pin your comment there. With the keyboard, focus the model and press Enter to pin the centre of the picture.
+						</p>
+					{/if}
+					{#if markMode !== 'off'}
+						<p class="muted small" role="status">
+							Click the picture to place a point, or drag for a rectangle. With the keyboard, focus the picture and press Enter.
+						</p>
+					{/if}
+				{/if}
 				{#if items.length > 1}
 					<Filmstrip items={filmstrip} {current} onselect={select} label="Items in {shortTitle}" />
 				{/if}
@@ -246,26 +722,95 @@
 					</section>
 				{/if}
 
-				{#if studio}
-					<section class="comments-soon" aria-labelledby="comments-title" data-testid="comments-placeholder">
-						<h2 id="comments-title">Comments</h2>
-						<p class="muted">Comments arrive soon: frame and point comments, and review rounds, come in the next update.</p>
-					</section>
-				{:else}
-					<!-- P-6: until comments arrive, say how feedback reaches the studio. -->
-					<section class="comments-soon" aria-labelledby="feedback-title" data-testid="feedback-for-now">
-						<h2 id="feedback-title">Feedback</h2>
-						<p class="muted">
-							Comments on the picture arrive soon. For now, send your feedback to your contact at the studio, by email or
-							message, naming the item and the time or frame.
+				{#if store.mayLog}
+					<label class="log-toggle" data-testid="log-toggle">
+						<input type="checkbox" bind:checked={logMode} />
+						<span>Log client feedback</span>
+					</label>
+					{#if logMode}
+						<p class="muted small">
+							What you mark now is written down as the client's feedback ("Logged · not recorded yet"). Record it as a
+							round when you have everything.
 						</p>
-					</section>
+					{/if}
 				{/if}
+				{#if closedWhy}
+					<p class="closed" data-testid="composer-closed">
+						{closedWhy}
+						{#if gate.reason === 'not_current_review' && store.currentVersion}
+							<a href="/projects/{data.id}/versions/{store.currentVersion.id}">Comment on Version {store.currentVersion.client_number}</a>
+						{/if}
+					</p>
+				{/if}
+				<section aria-labelledby="comments-title">
+					<CommentPanel
+						{store}
+						side={data.side}
+						items={panelItems}
+						shownItem={shown?.id ?? null}
+						onopen={openComment}
+						onreopen={reopenComment}
+						onlog={logMode && store.mayLog && store.log.allowed ? (id) => reopenComment(id, true) : undefined}
+						versionId={data.version.id}
+					/>
+				</section>
 			</aside>
 		</div>
 
+		{#snippet composer()}
+			<Composer
+				mode={writeAs}
+				summary={markSummary({ ...pending!.anchor, range: composeRange, fps: shown?.file.fps ?? null })}
+				video={kind === 'video'}
+				{frame}
+				bind:range={composeRange}
+				busy={mutator.busy}
+				error={composeError}
+				initial={reopening ? '' : draftText}
+				restored={!reopening && draftText !== ''}
+				onbody={(t) => {
+					if (!reopening) draftText = t;
+				}}
+				onsave={save}
+				onhide={hide}
+				oncancel={cancel}
+			/>
+		{/snippet}
+		{#if pending && phone}
+			<ComposerSheet label={composerLabel} at={pending.at} onclose={hide}>
+				{@render composer()}
+			</ComposerSheet>
+		{:else if pending}
+			<Popover
+				bind:open={composing}
+				label={composerLabel}
+				anchor={pending.at}
+				keepOpenWithin={kind === 'video' ? '[data-testid="video-player"]' : undefined}
+				onOpenChange={(o) => {
+					if (!o) pending = null;
+				}}
+			>
+				{@render composer()}
+			</Popover>
+		{/if}
+
+		<!-- slice B: actions -->
+		<ReviewActions
+			projectId={data.id}
+			versionId={data.version.id}
+			versionLabel={dialogLabel}
+			{milestoneName}
+			comments={actionComments}
+			items={actionItems}
+			canDecideExtra={data.can.includes('extra_round.decide')}
+			{recordMin}
+			onrequests={(rs) => (waitingRounds = new Set(rs.map((r) => r.round_id).filter((x): x is string => !!x)))}
+			onchanged={() => store.refresh()}
+		/>
+		<!-- /slice B: actions -->
+
 		{#if items.length > 1}
-			<nav class="bottom-bar" aria-label="Move between items" data-testid="bottom-bar">
+			<nav class="bottom-bar" aria-label="Move between items" data-testid="bottom-bar" data-bottom-bar>
 				<button type="button" class="btn secondary" aria-disabled={index === 0 ? 'true' : undefined} onclick={() => step(-1)}>
 					<span aria-hidden="true">←</span> Previous<span class="sr-only"> item</span>
 				</button>
@@ -383,13 +928,35 @@
 	.tone-bad {
 		color: var(--danger);
 	}
-	.comments-soon {
-		padding: var(--space-4);
-		border: 1px dashed var(--border);
-		border-radius: var(--radius-input);
+	.comment-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
 	}
-	.comments-soon p {
+	.comment-bar .btn {
+		min-height: 44px;
+	}
+	.small {
 		margin: 0;
+		font-size: 0.85rem;
+	}
+	.log-toggle {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 44px;
+		font-weight: 600;
+	}
+	.log-toggle input {
+		width: 22px;
+		height: 22px;
+	}
+	.closed {
+		margin: 0;
+		padding: var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
 	}
 	.bottom-bar {
 		display: none;

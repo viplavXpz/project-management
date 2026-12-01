@@ -5,14 +5,13 @@
 //! time through the last moment of its due day and late from the first moment of the next.
 
 use chrono::{DateTime, NaiveDate, Utc, Weekday};
-use serde::{Deserialize, Serialize};
 
 use crate::clock::studio_tz;
 
 macro_rules! text_enum {
     ($(#[$m:meta])* $name:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
         $(#[$m])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::serde::Serialize, ::serde::Deserialize, utoipa::ToSchema)]
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($variant),+ }
 
@@ -28,6 +27,7 @@ macro_rules! text_enum {
         }
     };
 }
+pub(crate) use text_enum;
 
 text_enum!(
     /// What a milestone is for. Review and Delivery are what the client sees dates for.
@@ -69,14 +69,25 @@ pub struct MilestoneFacts {
     pub dates_placeholder: bool,
 }
 
+/// A review milestone whose move it is for the client (Plan 4 D21): a shared review version
+/// waits for the client's feedback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientReview {
+    /// The milestone's position (identifies it among `ProjectFacts::milestones`).
+    pub position: i32,
+    /// When the client's feedback is due (`versions.feedback_due_on`, D20).
+    pub feedback_due: NaiveDate,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectFacts<'a> {
     pub plan: PlanStatus,
     pub milestones: &'a [MilestoneFacts],
     /// A date-change request is waiting for the client.
     pub pending_date_change: bool,
-    /// A review is with the client (Plan 4 supplies this; false until then).
-    pub awaiting_client_review: bool,
+    /// The review milestones the client currently holds (Plan 4 D21). A milestone listed here
+    /// never makes the project Late or At risk, for either audience.
+    pub client_reviews: &'a [ClientReview],
     /// A plan was sent to the client at least once (a Draft plan may have been sent before).
     pub ever_sent: bool,
     /// The client confirmed a plan at least once (the plan may be reopened since).
@@ -93,6 +104,30 @@ fn due(m: &MilestoneFacts) -> NaiveDate {
     m.agreed_date.unwrap_or(m.planned_end)
 }
 
+/// Whether the client holds this milestone's review (its lateness is the client's, D21).
+fn held_by_client(f: &ProjectFacts, m: &MilestoneFacts) -> bool {
+    f.client_reviews.iter().any(|r| r.position == m.position)
+}
+
+/// How many days the client's feedback is overdue, at most over the reviews they hold
+/// (studio-only, D21); `None` when nothing they hold is past its due day.
+pub fn client_overdue_days(f: &ProjectFacts, today: NaiveDate) -> Option<i64> {
+    f.client_reviews
+        .iter()
+        .map(|r| (today - r.feedback_due).num_days())
+        .filter(|days| *days > 0)
+        .max()
+}
+
+/// The day the client's move is due: the earliest feedback due date when it is the client's
+/// turn and they hold a review.
+pub fn turn_due(f: &ProjectFacts) -> Option<NaiveDate> {
+    if turn(f) != Turn::Client {
+        return None;
+    }
+    f.client_reviews.iter().map(|r| r.feedback_due).min()
+}
+
 /// Health as the studio sees it. Late is about client-facing dates only, and only once a plan
 /// was sent (a never-sent draft promised nothing); any overrun, internal ones included, is At
 /// risk: the studio's own early warning.
@@ -102,9 +137,9 @@ pub fn health(f: &ProjectFacts, today: NaiveDate) -> Health {
         return Health::OnTrack;
     }
     let not_done = || {
-        f.milestones
-            .iter()
-            .filter(|m| m.status != WorkStatus::Done && !m.dates_placeholder)
+        f.milestones.iter().filter(|m| {
+            m.status != WorkStatus::Done && !m.dates_placeholder && !held_by_client(f, m)
+        })
     };
     if f.ever_sent && not_done().any(|m| m.kind.client_facing() && today > due(m)) {
         Health::Late
@@ -126,6 +161,7 @@ pub fn client_health(f: &ProjectFacts, today: NaiveDate) -> Health {
     let shown = |m: &&MilestoneFacts| {
         m.kind.client_facing()
             && m.status != WorkStatus::Done
+            && !held_by_client(f, m)
             && match f.plan {
                 PlanStatus::Draft => m.agreed_date.is_some(),
                 PlanStatus::Sent | PlanStatus::Confirmed => true,
@@ -151,7 +187,7 @@ pub fn stage(f: &ProjectFacts) -> Stage {
     } else if f.plan != PlanStatus::Confirmed && !f.ever_confirmed {
         // A plan confirmed once and reopened since stays In production (review P-2).
         Stage::SettingUp
-    } else if f.pending_date_change || f.awaiting_client_review {
+    } else if f.pending_date_change || !f.client_reviews.is_empty() {
         Stage::WithClient
     } else {
         Stage::InProduction
@@ -159,7 +195,7 @@ pub fn stage(f: &ProjectFacts) -> Stage {
 }
 
 pub fn turn(f: &ProjectFacts) -> Turn {
-    if f.plan == PlanStatus::Sent || f.pending_date_change || f.awaiting_client_review {
+    if f.plan == PlanStatus::Sent || f.pending_date_change || !f.client_reviews.is_empty() {
         Turn::Client
     } else {
         Turn::Studio
@@ -361,7 +397,7 @@ mod tests {
             plan,
             milestones,
             pending_date_change: false,
-            awaiting_client_review: false,
+            client_reviews: &[],
             ever_sent: plan != PlanStatus::Draft,
             ever_confirmed: plan == PlanStatus::Confirmed,
         }
@@ -678,17 +714,132 @@ mod tests {
         f.pending_date_change = true;
         assert_eq!((stage(&f), turn(&f)), (Stage::WithClient, Turn::Client));
         f.pending_date_change = false;
-        f.awaiting_client_review = true;
+        let held = [ClientReview {
+            position: 1,
+            feedback_due: d(2026, 12, 20),
+        }];
+        f.client_reviews = &held;
         assert_eq!((stage(&f), turn(&f)), (Stage::WithClient, Turn::Client));
 
         let mut g = facts(PlanStatus::Confirmed, &done);
-        g.awaiting_client_review = true;
+        g.client_reviews = &held;
         assert_eq!(stage(&g), Stage::Delivered);
         assert_eq!(delivery_date(&g), Some(d(2026, 12, 20)));
         assert_eq!(
             delivery_date(&facts(PlanStatus::Draft, &open)),
             Some(d(2026, 12, 20))
         );
+    }
+
+    #[test]
+    fn client_held_review_is_never_late() {
+        // P-3/B-8 (Plan 4 D21): a review milestone 5 days past due, held by the client.
+        let m = [
+            ms(
+                1,
+                Review,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                Some(d(2026, 12, 5)),
+            ),
+            ms(
+                2,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 30),
+                Some(d(2026, 12, 30)),
+            ),
+        ];
+        let held = [ClientReview {
+            position: 1,
+            feedback_due: d(2026, 12, 5),
+        }];
+        let mut f = facts(PlanStatus::Confirmed, &m);
+        f.client_reviews = &held;
+        let today = d(2026, 12, 10);
+        assert_eq!(health(&f, today), Health::OnTrack);
+        assert_eq!(client_health(&f, today), Health::OnTrack);
+        assert_eq!(turn(&f), Turn::Client);
+        assert_eq!(stage(&f), Stage::WithClient);
+        assert_eq!(client_overdue_days(&f, today), Some(5));
+        assert_eq!(
+            client_overdue_days(&f, d(2026, 12, 5)),
+            None,
+            "due today is not overdue"
+        );
+    }
+
+    #[test]
+    fn studio_late_when_not_yet_shared() {
+        let m = [
+            ms(
+                1,
+                Review,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, 5),
+                Some(d(2026, 12, 5)),
+            ),
+            ms(
+                2,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 6),
+                d(2026, 12, 30),
+                Some(d(2026, 12, 30)),
+            ),
+        ];
+        let f = facts(PlanStatus::Confirmed, &m);
+        let today = d(2026, 12, 10);
+        assert_eq!(health(&f, today), Health::Late);
+        assert_eq!(client_health(&f, today), Health::Late);
+        assert_eq!(turn(&f), Turn::Studio);
+        assert_eq!(client_overdue_days(&f, today), None);
+        assert_eq!(turn_due(&f), None);
+        // Another milestone held by the client does not excuse this one.
+        let held = [ClientReview {
+            position: 7,
+            feedback_due: d(2026, 12, 5),
+        }];
+        let mut g = facts(PlanStatus::Confirmed, &m);
+        g.client_reviews = &held;
+        assert_eq!(health(&g, today), Health::Late);
+    }
+
+    #[test]
+    fn turn_due_is_earliest_feedback_due() {
+        let m = [
+            ms(1, Review, InProgress, d(2026, 12, 1), d(2026, 12, 5), None),
+            ms(2, Review, InProgress, d(2026, 12, 1), d(2026, 12, 8), None),
+            ms(
+                3,
+                Delivery,
+                NotStarted,
+                d(2026, 12, 9),
+                d(2026, 12, 30),
+                None,
+            ),
+        ];
+        let held = [
+            ClientReview {
+                position: 2,
+                feedback_due: d(2026, 12, 9),
+            },
+            ClientReview {
+                position: 1,
+                feedback_due: d(2026, 12, 6),
+            },
+        ];
+        let mut f = facts(PlanStatus::Confirmed, &m);
+        f.client_reviews = &held;
+        assert_eq!(turn_due(&f), Some(d(2026, 12, 6)));
+        assert_eq!(client_overdue_days(&f, d(2026, 12, 10)), Some(4));
+        // A plan waiting for the client is the client's turn with no review due date.
+        let mut g = facts(PlanStatus::Sent, &m);
+        g.client_reviews = &[];
+        assert_eq!(turn_due(&g), None);
     }
 
     fn base(kind: MilestoneKind, agreed: Option<NaiveDate>) -> MilestoneFacts {

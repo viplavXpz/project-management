@@ -66,6 +66,8 @@ async fn scenario(w: &World) {
             })
             .await
             .unwrap();
+    // Plan 4 D23: releasable once the final review is approved (and a plan confirmed).
+    w.h.studio.ready_to_release(w.p1, w.lena).await.unwrap();
     let (status, body) = call(
         w,
         Method::POST,

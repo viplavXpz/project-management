@@ -37,6 +37,7 @@
     "@internationalized/date": "3.12.4",
     "bits-ui": "2.21.0",
     "hash-wasm": "4.13.0",
+    "mediabunny": "1.66.0",
     "three": "0.187.0"
   }
 }

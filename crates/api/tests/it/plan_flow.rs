@@ -435,9 +435,11 @@ async fn tasks_assignees_and_status_flow(pool: PgPool) {
         .iter()
         .find(|m| m["name"] == "Layout review")
         .unwrap();
+    // Plan 4 D18: a review milestone's status follows the review, never its tasks (an
+    // internal milestone still rolls up, db planning_edit::milestone_done_when_all_tasks_done).
     assert_eq!(
-        review["status"], "done",
-        "a milestone is done when its tasks are"
+        review["status"], "not_started",
+        "a review milestone does not follow its tasks"
     );
     assert_eq!(review["tasks"][0]["assignee"]["name"], "Arun");
     // Milestone-level assignment and the has_tasks rule.
@@ -459,7 +461,8 @@ async fn tasks_assignees_and_status_flow(pool: PgPool) {
             Some(json!({ "status": "in_progress" }))
         )
         .await,
-        refused("has_tasks")
+        // Plan 4 D18: a review milestone's status is automatic, tasks or not.
+        refused("review_status_automatic")
     );
     let (status, _) = call(
         &w,

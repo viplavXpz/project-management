@@ -18,7 +18,9 @@ use uuid::Uuid;
 
 use crate::on_behalf::{OnBehalfRow, from_raw};
 
-/// What happened. Plan 4 adds the review kinds.
+/// What happened. The review kinds (Plan 4 D41, migration 0022) have these subjects:
+/// `FeedbackSent`, `ItemsApproved`, `ExtraRoundRequested` the round; `VersionApproved` the
+/// version; `ExtraRoundDecided` the request; `ReviewReopened` the milestone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryKind {
@@ -27,6 +29,15 @@ pub enum HistoryKind {
     DateChangeDeclined,
     FinalsReleased,
     FinalsWithdrawn,
+    FeedbackSent,
+    ItemsApproved,
+    VersionApproved,
+    ExtraRoundRequested,
+    ExtraRoundDecided,
+    ReviewReopened,
+    /// Fix round A (C-2, P-2): an answer of "looks good" checks only (no comments, no
+    /// approvals), the client's own or recorded; the subject is the version.
+    ChangesChecked,
 }
 
 impl HistoryKind {
@@ -38,6 +49,13 @@ impl HistoryKind {
             HistoryKind::DateChangeDeclined => "date_change_declined",
             HistoryKind::FinalsReleased => "finals_released",
             HistoryKind::FinalsWithdrawn => "finals_withdrawn",
+            HistoryKind::FeedbackSent => "feedback_sent",
+            HistoryKind::ItemsApproved => "items_approved",
+            HistoryKind::VersionApproved => "version_approved",
+            HistoryKind::ExtraRoundRequested => "extra_round_requested",
+            HistoryKind::ExtraRoundDecided => "extra_round_decided",
+            HistoryKind::ReviewReopened => "review_reopened",
+            HistoryKind::ChangesChecked => "changes_checked",
         }
     }
 
@@ -48,6 +66,13 @@ impl HistoryKind {
             "date_change_declined" => Some(HistoryKind::DateChangeDeclined),
             "finals_released" => Some(HistoryKind::FinalsReleased),
             "finals_withdrawn" => Some(HistoryKind::FinalsWithdrawn),
+            "feedback_sent" => Some(HistoryKind::FeedbackSent),
+            "items_approved" => Some(HistoryKind::ItemsApproved),
+            "version_approved" => Some(HistoryKind::VersionApproved),
+            "extra_round_requested" => Some(HistoryKind::ExtraRoundRequested),
+            "extra_round_decided" => Some(HistoryKind::ExtraRoundDecided),
+            "review_reopened" => Some(HistoryKind::ReviewReopened),
+            "changes_checked" => Some(HistoryKind::ChangesChecked),
             _ => None,
         }
     }

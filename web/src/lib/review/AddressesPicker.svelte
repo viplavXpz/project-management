@@ -1,0 +1,102 @@
+<!--
+	"This version addresses…" (D15), in the version editor: the open comments of the milestone
+	made on earlier versions, the caller's assignments first. Each tick is one PUT and each untick
+	one DELETE (never a whole-list save). Once the version was shared the ticks are frozen and the
+	list says why; the client sees "8 of 9 changes made" from the share on.
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { api, sendJson } from '$lib/api/client';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import type { AddressesView } from './dialogs';
+
+	let { projectId, versionId }: { projectId: string; versionId: string } = $props();
+
+	const mutator = useMutator();
+	let view = $state<AddressesView | null>(null);
+	let loadError = $state('');
+	let message = $state('');
+	const base = $derived(`/api/projects/${projectId}/versions/${versionId}/addresses`);
+
+	async function load() {
+		const res = await api(fetch, base);
+		if (res.ok) {
+			view = (await res.json()) as AddressesView;
+			loadError = '';
+		} else {
+			loadError = 'The comments could not be loaded.';
+		}
+	}
+
+	onMount(load);
+
+	async function toggle(id: string, on: boolean) {
+		message = '';
+		const result = await mutator.run(() => sendJson(fetch, on ? 'PUT' : 'DELETE', `${base}/${id}`), {
+			invalidate: false
+		});
+		if (result.status === 'error') message = messageOf(result);
+		await load();
+	}
+</script>
+
+<section class="addresses" aria-labelledby="addresses-{versionId}" data-testid="addresses-picker">
+	<h3 id="addresses-{versionId}">This version addresses</h3>
+	{#if loadError}
+		<p class="muted">{loadError}</p>
+	{:else if view}
+		{#if !view.editable}
+			<p class="muted">
+				{view.reason === 'version_frozen'
+					? 'This version was shared: the changes it addresses are fixed.'
+					: 'This project is archived.'}
+			</p>
+		{/if}
+		{#if view.candidates.length === 0}
+			<p class="muted">No open client comments from earlier versions.</p>
+		{:else}
+			<ul class="list">
+				{#each view.candidates as c (c.comment_id)}
+					<li>
+						<label>
+							<input
+								type="checkbox"
+								checked={c.ticked}
+								disabled={!view.editable}
+								onchange={(e) => toggle(c.comment_id, (e.currentTarget as HTMLInputElement).checked)}
+							/>
+							<span>
+								{c.number ? `#${c.number}` : 'Comment'} · {c.slot_name}: {c.body}
+								{#if c.assigned_to_me}<span class="mine"> · assigned to you</span>{/if}
+							</span>
+						</label>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+		<FormMessage {message} />
+	{/if}
+</section>
+
+<style>
+	.addresses h3 {
+		font-size: 1rem;
+		margin: 0;
+	}
+	.list {
+		list-style: none;
+		padding: 0;
+		display: grid;
+		gap: 0.25rem;
+	}
+	.list label {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		min-height: 44px;
+	}
+	.mine {
+		font-weight: 600;
+	}
+</style>

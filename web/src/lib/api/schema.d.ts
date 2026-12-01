@@ -431,6 +431,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/fixes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/uploads": {
         parameters: {
             query?: never;
@@ -559,6 +575,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/assignable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["assignable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/assignable-people": {
         parameters: {
             query?: never;
@@ -605,6 +637,150 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["set_note"];
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_one"];
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch: operations["edit"];
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/assignee": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_assignee"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/held-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["held_back"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["act"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/comments/{cid}/verdict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["verdict"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/conflicts/{fid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/projects/{id}/date-changes": {
@@ -671,6 +847,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["board"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/files/unattached": {
         parameters: {
             query?: never;
@@ -728,6 +920,22 @@ export interface paths {
         };
         get: operations["manifest"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/files/{fid}/model-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_look"];
         post?: never;
         delete?: never;
         options?: never;
@@ -857,6 +1065,22 @@ export interface paths {
         get?: never;
         put: operations["assign"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/milestones/{mid}/review/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reopen"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1071,6 +1295,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/requests/{rqid}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/rounds/{rid}/not-counted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["not_counted"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/schedule/change": {
         parameters: {
             query?: never;
@@ -1199,6 +1503,70 @@ export interface paths {
         patch: operations["update"];
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/addresses/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["mark"];
+        post?: never;
+        delete: operations["unmark"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/versions/{vid}/items": {
         parameters: {
             query?: never;
@@ -1231,6 +1599,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/logged-comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_logged"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/logged-comments/{cid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_logged"];
+        options?: never;
+        head?: never;
+        patch: operations["edit_logged"];
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/record-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_approval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/record-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_feedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/versions/{vid}/release": {
         parameters: {
             query?: never;
@@ -1241,6 +1673,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/round": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["panel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/versions/{vid}/send-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["send_feedback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1437,6 +1901,28 @@ export interface components {
             /** Format: uuid */
             user_id?: string | null;
         };
+        AddressCandidate: {
+            assigned_to_me: boolean;
+            body: string;
+            /** Format: uuid */
+            comment_id: string;
+            /** Format: int32 */
+            number?: number | null;
+            slot_name: string;
+            status: string;
+            ticked: boolean;
+            /**
+             * Format: int32
+             * @description The studio number of the version the comment was made on.
+             */
+            version_number: number;
+        };
+        AddressesView: {
+            candidates: components["schemas"]["AddressCandidate"][];
+            editable: boolean;
+            /** @description Why ticks cannot change: `version_frozen` | `project_archived`. */
+            reason?: string | null;
+        };
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
         AdminUserView: {
             /**
@@ -1493,6 +1979,45 @@ export interface components {
             /** @description `call | meeting | email | whatsapp | other`. */
             via: string;
         };
+        /** @description A mark as the browser sends it. There is no frame rate: the server copies it from the file. */
+        AnchorBody: {
+            /**
+             * Format: int64
+             * @description The frame index (video only; required there).
+             */
+            frame?: number | null;
+            /** Format: double */
+            h?: number | null;
+            kind: components["schemas"]["AnchorKind"];
+            pin?: null | components["schemas"]["Pin"];
+            /** @description An in–out range of frames, both inclusive, containing `frame` (video only). */
+            range?: number[] | null;
+            /** Format: double */
+            w?: number | null;
+            /** Format: double */
+            x?: number | null;
+            /** Format: double */
+            y?: number | null;
+        };
+        /** @enum {string} */
+        AnchorKind: "whole" | "point" | "rect" | "pin";
+        /** @description A stored mark, with the file's frame rate on video. */
+        AnchorView: {
+            fps?: null | components["schemas"]["FpsView"];
+            /** Format: int64 */
+            frame?: number | null;
+            /** Format: double */
+            h?: number | null;
+            kind: components["schemas"]["AnchorKind"];
+            pin?: null | components["schemas"]["Pin"];
+            range?: number[] | null;
+            /** Format: double */
+            w?: number | null;
+            /** Format: double */
+            x?: number | null;
+            /** Format: double */
+            y?: number | null;
+        };
         ApplyBody: {
             /**
              * Format: date
@@ -1500,8 +2025,48 @@ export interface components {
              */
             start_date?: string | null;
         };
+        /** @enum {string} */
+        ApprovalStatus: "pending" | "approved" | "declined" | "withdrawn";
+        ApprovedAnswer: {
+            milestone_done: boolean;
+        };
+        /** @description The approval of the version's review, when complete. */
+        ApprovedClient: {
+            /** Format: date */
+            on: string;
+            on_behalf?: null | components["schemas"]["OnBehalfClient"];
+        };
+        ApprovedStudio: {
+            /** Format: date */
+            on: string;
+            on_behalf?: null | components["schemas"]["OnBehalfStudio"];
+        };
+        /** @description A studio person comments can be assigned to. */
+        Assignable: {
+            name: string;
+            /** Format: uuid */
+            user_id: string;
+        };
+        AssigneeBody: {
+            /**
+             * Format: uuid
+             * @description The studio person to give the comment to; `null` takes it back.
+             */
+            user_id?: string | null;
+        };
         AssigneesBody: {
             user_ids: string[];
+        };
+        /** @description `409 batch_changed` with the current lists (D9). */
+        BatchChanged: {
+            /** @description Client sends: the sendable drafts now. */
+            drafts?: string[] | null;
+            /** @description Always `batch_changed`. */
+            error: string;
+            /** @description Recorded rounds: the logged comments now. */
+            logged?: string[] | null;
+            /** @description The checks now (client sends) or the checkable addressed comments (recorded rounds). */
+            verdicts: string[];
         };
         BeginUpload: {
             filename: string;
@@ -1699,9 +2264,163 @@ export interface components {
         Channel: "call" | "meeting" | "email" | "whatsapp" | "other";
         /** @enum {string} */
         ChannelIn: "email" | "whatsapp";
+        /** @description What a client person may do in the review of a project. */
+        ClientPowers: {
+            approve: boolean;
+            comment: boolean;
+            request_extra: boolean;
+            send: boolean;
+        };
+        /**
+         * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
+         *     You confirmed · Reopened · Not changing: {reason}.
+         * @enum {string}
+         */
+        ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
         CodeRequest: {
             channel: components["schemas"]["ChannelIn"];
             identifier: string;
+        };
+        /** @description Who wrote a comment, as the studio reads it. */
+        CommentAuthor: components["schemas"]["ActorRef"] & {
+            /** @description `client` or `studio`. */
+            side: components["schemas"]["CommentSide"];
+        };
+        /**
+         * @description A comment as client users read it. No assignee, studio person, round sender, snapshot,
+         *     studio version number or `logged_by`: a logged comment's author is "the studio", and
+         *     `logged` says how and when the client agreed it.
+         */
+        CommentClient: {
+            /** Format: int32 */
+            addressed_in_client_number?: number | null;
+            anchor: components["schemas"]["AnchorView"];
+            author_name: string;
+            body: string;
+            created_at: string;
+            /** @description A draft someone left out of the next send (D8). */
+            held_back_by_name?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            logged?: null | components["schemas"]["OnBehalfClient"];
+            /** Format: uuid */
+            milestone_id: string;
+            mine: boolean;
+            not_changing_reason?: string | null;
+            /** Format: int32 */
+            number?: number | null;
+            /** @description "Looks good" given as a draft verdict (D16), applied at the next send. */
+            pending_verdict: boolean;
+            /** Format: uuid */
+            reopens?: string | null;
+            sent_at?: string | null;
+            slot_name: string;
+            status: components["schemas"]["ClientStatus"];
+            updated_at: string;
+            /** Format: int32 */
+            version_client_number: number;
+            /** Format: uuid */
+            version_id: string;
+        };
+        CommentCreated: {
+            /** Format: uuid */
+            id: string;
+        };
+        /**
+         * @description Whose comment it is: the client's feedback (drafts, sent and logged comments) or the
+         *     studio's internal note.
+         * @enum {string}
+         */
+        CommentSide: "client" | "studio";
+        /**
+         * @description The stored status. Client comments: `pending` (a draft, client-only) → `open` →
+         *     `in_progress` → `addressed` → `verified` | `reopened`, or `not_changing`; `logged` is
+         *     client feedback the studio wrote down and has not recorded yet (studio-only, D38).
+         *     Studio comments: `open` → `resolved`.
+         * @enum {string}
+         */
+        CommentStatus: "pending" | "logged" | "open" | "in_progress" | "addressed" | "verified" | "reopened" | "not_changing" | "resolved";
+        CommentStatusAnswer: {
+            status: components["schemas"]["CommentStatus"];
+        };
+        CommentStatusBody: {
+            action: components["schemas"]["StudioAction"];
+            /** @description Required for `not_changing` (1-600 characters; the client reads it). */
+            reason?: string | null;
+        };
+        /** @description A comment as studio users read it (never a client draft). */
+        CommentStudio: {
+            /** Format: uuid */
+            addressed_in?: string | null;
+            anchor: components["schemas"]["AnchorView"];
+            assignee?: null | components["schemas"]["ActorRef"];
+            author: components["schemas"]["CommentAuthor"];
+            body: string;
+            created_at: string;
+            /** Format: uuid */
+            file_id: string;
+            has_snapshot: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            item_id: string;
+            logged_by?: null | components["schemas"]["ActorRef"];
+            /** Format: uuid */
+            milestone_id: string;
+            /** @description Whether the caller wrote it (they may edit it while open). */
+            mine: boolean;
+            not_changing_reason?: string | null;
+            /**
+             * Format: int32
+             * @description `#n`, given at send (client comments only).
+             */
+            number?: number | null;
+            /** Format: uuid */
+            reopens?: string | null;
+            /** Format: uuid */
+            round_id?: string | null;
+            sent_at?: string | null;
+            side: components["schemas"]["CommentSide"];
+            /** Format: uuid */
+            slot_id: string;
+            slot_name: string;
+            status: components["schemas"]["CommentStatus"];
+            updated_at: string;
+            /** Format: int32 */
+            version_client_number?: number | null;
+            /** Format: uuid */
+            version_id: string;
+            /** Format: int32 */
+            version_number: number;
+        };
+        CommentsClient: {
+            comments: components["schemas"]["CommentClient"][];
+            composer: components["schemas"]["Composer"];
+            conflicts: components["schemas"]["ConflictFlag"][];
+            current_version?: null | components["schemas"]["CurrentVersion"];
+            /** @description Pass as `since` on the next poll. */
+            cursor: string;
+            /** @description `true` when `comments` is the whole list (no `since`), `false` for changes only. */
+            full: boolean;
+            /** @description The caller may leave drafts out of the send (D8: they may send). */
+            may_hold_back: boolean;
+            /** @description Drafts deleted since `since` (only with `since`). */
+            removed: string[];
+        };
+        CommentsStudio: {
+            comments: components["schemas"]["CommentStudio"][];
+            composer: components["schemas"]["Composer"];
+            conflicts: components["schemas"]["ConflictFlag"][];
+            current_version?: null | components["schemas"]["CurrentVersion"];
+            cursor: string;
+            /** @description Always `true`: the studio list is whole on every poll. */
+            full: boolean;
+            /** @description Whether logging is possible on this version now (D10). */
+            log: components["schemas"]["Composer"];
+            /** @description The caller holds `client_decision.record` (the "Log client feedback" mode). */
+            may_log: boolean;
         };
         CompanyView: {
             /** Format: uuid */
@@ -1715,6 +2434,12 @@ export interface components {
              */
             sha256?: string | null;
         };
+        /** @description Whether the caller may write here now, and why not. */
+        Composer: {
+            allowed: boolean;
+            /** @description `cannot_comment | project_archived | not_current_review | review_approved`. */
+            reason?: string | null;
+        };
         ConfirmBody: {
             /** Format: int32 */
             version: number;
@@ -1722,6 +2447,24 @@ export interface components {
         ConfirmResult: {
             /** @description How many milestones got an agreed date. */
             locked: number;
+        };
+        ConflictCreated: {
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description An active conflict flag between two comments (stored ordered: `a < b`). */
+        ConflictFlag: {
+            /** Format: uuid */
+            a: string;
+            /** Format: uuid */
+            b: string;
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Whether the caller flagged it (they may clear it). */
+            mine: boolean;
+            note?: string | null;
+            side: components["schemas"]["CommentSide"];
         };
         /**
          * @description What the person must accept before a change is written (D4). The web asks, then re-sends
@@ -1733,6 +2476,11 @@ export interface components {
         Counters: {
             /** Format: int32 */
             at_risk: number;
+            /**
+             * Format: int32
+             * @description Projects whose client feedback is overdue (D21).
+             */
+            client_overdue: number;
             /** Format: int32 */
             due_this_week: number;
             /** Format: int32 */
@@ -1862,6 +2610,13 @@ export interface components {
             /** @description What the client reads in their history; the agreement's note when absent. */
             reason?: string | null;
         };
+        /** @description The milestone's current review version, when the one asked for is an older one. */
+        CurrentVersion: {
+            /** Format: int32 */
+            client_number: number;
+            /** Format: uuid */
+            id: string;
+        };
         /** @description A request as client users see it: never who asked, decided or recorded. */
         DateChangeClientView: {
             decided_at?: string | null;
@@ -1955,6 +2710,8 @@ export interface components {
             approve: boolean;
             note?: string | null;
         };
+        /** @enum {string} */
+        Decision: "approve" | "decline";
         DelayFlagView: {
             /** Format: date */
             arrived_on: string;
@@ -1997,9 +2754,25 @@ export interface components {
             /** @description The downloader's name (studio names need `people.view_artist_names`, otherwise "Studio"). */
             who: string;
         };
+        EditCommentBody: {
+            anchor?: null | components["schemas"]["AnchorBody"];
+            body?: string | null;
+        };
         /** @description The plan state after an edit. */
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
+        };
+        ExtraRoundDecideBody: {
+            decision: components["schemas"]["Decision"];
+            /** @description Required to decline (the client reads it); 1–500 characters. */
+            note?: string | null;
+        };
+        /** @description The board: what the studio works from. */
+        FeedbackBoard: {
+            comments: components["schemas"]["CommentStudio"][];
+            /** @description Open extra-round requests (a Lead accepts or declines them). */
+            requests: components["schemas"]["RequestStudio"][];
+            rounds: components["schemas"]["RoundStudio"][];
         };
         /** @description A file as clients see it: what a player needs and nothing else (D20). */
         FileClient: {
@@ -2075,6 +2848,19 @@ export interface components {
             /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
             status: string;
         };
+        /** @description The review whose approval releases the finals (Plan 4 D23). */
+        FinalReviewRef: {
+            /**
+             * Format: int32
+             * @description "Version 2" as the client knows it.
+             */
+            client_number: number;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /** Format: uuid */
+            version_id: string;
+        };
         FinalVersionClient: {
             /** Format: int32 */
             client_number: number;
@@ -2112,6 +2898,33 @@ export interface components {
             /** @description Withdrawals only. */
             reason?: string | null;
         };
+        Fix: {
+            assigned_at: string;
+            /** Format: uuid */
+            comment_id: string;
+            /** Format: date */
+            due?: string | null;
+            /** Format: uuid */
+            file_id: string;
+            /**
+             * Format: int64
+             * @description The video frame, when the comment is on one.
+             */
+            frame?: number | null;
+            /** Format: uuid */
+            item_id: string;
+            /** @description `/projects/{p}/versions/{v}?item={file}&comment={id}`. */
+            link: string;
+            milestone_name: string;
+            /** Format: int32 */
+            number?: number | null;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            status: components["schemas"]["CommentStatus"];
+            /** Format: uuid */
+            version_id: string;
+        };
         FpsView: {
             /** Format: int32 */
             den: number;
@@ -2120,6 +2933,9 @@ export interface components {
         };
         /** @enum {string} */
         Health: "on_track" | "at_risk" | "late";
+        HeldBackBody: {
+            held: boolean;
+        };
         /** @description Who acted, as the client reads it: a client person by name, or "the studio". */
         HistoryActorClient: {
             name: string;
@@ -2161,12 +2977,12 @@ export interface components {
             on_behalf?: null | components["schemas"]["OnBehalfStudio"];
         };
         /** @description The facts of one entry, by kind. Client-safe values only; the same for both audiences. */
-        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"];
+        HistoryFactsClient: components["schemas"]["PlanConfirmedFacts"] | components["schemas"]["DateChangeFacts"] | components["schemas"]["FinalsFacts"] | components["schemas"]["ReviewEventFacts"];
         /**
          * @description What happened.
          * @enum {string}
          */
-        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn";
+        HistoryKind: "plan_confirmed" | "date_change_approved" | "date_change_declined" | "finals_released" | "finals_withdrawn" | "feedback_sent" | "items_approved" | "version_approved" | "extra_round_requested" | "extra_round_decided" | "review_reopened" | "changes_checked";
         HolidayView: {
             /** Format: date */
             date: string;
@@ -2219,7 +3035,7 @@ export interface components {
             slot_name: string;
         };
         /** @enum {string} */
-        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "expire_uploads" | "gc_objects";
+        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "comment_snapshot" | "expire_uploads" | "gc_objects";
         JobView: {
             /** Format: int32 */
             attempts: number;
@@ -2239,6 +3055,11 @@ export interface components {
             status: string;
             updated_at: string;
         };
+        /**
+         * @description The 3D lighting presets, generated in code (D36).
+         * @enum {string}
+         */
+        Lighting: "studio" | "softbox" | "daylight";
         MeResponse: {
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
@@ -2270,6 +3091,7 @@ export interface components {
             /** Format: int32 */
             height?: number | null;
             media_kind: components["schemas"]["MediaKind"];
+            model_view?: null | components["schemas"]["ModelViewBody"];
             poster?: null | components["schemas"]["MediaPoster"];
             sources: components["schemas"]["MediaSource"][];
             sprite?: null | components["schemas"]["MediaSprite"];
@@ -2296,6 +3118,7 @@ export interface components {
             /** Format: int32 */
             height?: number | null;
             media_kind: components["schemas"]["MediaKind"];
+            model_view?: null | components["schemas"]["ModelViewBody"];
             original_name: string;
             poster?: null | components["schemas"]["MediaPoster"];
             /** @description Scalar facts from processing (codec, colour, statistics); `null` before processing. */
@@ -2333,6 +3156,11 @@ export interface components {
             height?: number | null;
             /** @description `video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`. */
             rendition: string;
+            /**
+             * Format: uuid
+             * @description The rendition's id, for `glb_web` only: a 3D pin names the geometry it was placed on.
+             */
+            rendition_id?: string | null;
             url: string;
             /** Format: int32 */
             width?: number | null;
@@ -2380,6 +3208,102 @@ export interface components {
         MilestoneKind: "review" | "internal" | "delivery";
         /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
         MilestoneListDoc: components["schemas"]["MilestoneStudioView"][] | components["schemas"]["MilestoneClientView"][];
+        /** @description One milestone's review as client users read it. */
+        MilestoneReviewClient: {
+            /** Format: int32 */
+            addressed_checked: number;
+            /** Format: int32 */
+            addressed_total: number;
+            /** Format: date */
+            approved_on?: string | null;
+            approved_on_behalf?: null | components["schemas"]["OnBehalfClient"];
+            /** Format: int32 */
+            client_number?: number | null;
+            /** Format: uuid */
+            current_version?: string | null;
+            /**
+             * Format: int32
+             * @description Draft comments of the client's team on the current version (0 in a preview).
+             */
+            drafts: number;
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: int32 */
+            items_approved: number;
+            /** Format: int32 */
+            items_total: number;
+            /** Format: int32 */
+            last_round?: number | null;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_kind: components["schemas"]["MilestoneKind"];
+            milestone_name: string;
+            milestone_status: components["schemas"]["WorkStatus"];
+            reopen_reason?: string | null;
+            /**
+             * @description Reopened by the studio and not approved again yet (C-6, P-8): the client may comment
+             *     again. With when and why (the reason the project history shows too).
+             */
+            reopened: boolean;
+            reopened_at?: string | null;
+            state: components["schemas"]["ReviewState"];
+            /** Format: date */
+            with_client_since?: string | null;
+        };
+        /** @description One milestone's review as studio users read it. */
+        MilestoneReviewStudio: {
+            /** Format: int32 */
+            addressed_checked: number;
+            /** Format: int32 */
+            addressed_total: number;
+            /** Format: date */
+            approved_on?: string | null;
+            approved_on_behalf?: null | components["schemas"]["OnBehalfStudio"];
+            /** Format: int32 */
+            client_number?: number | null;
+            /**
+             * Format: int64
+             * @description While the client holds it and its feedback is late (studio only, D21).
+             */
+            client_overdue_days?: number | null;
+            /** @description The client has started on the current version (D24: one bit, no count or content). */
+            client_started: boolean;
+            /** Format: uuid */
+            current_version?: string | null;
+            /**
+             * Format: uuid
+             * @description The pending extra-round request of the current version.
+             */
+            extra_request_id?: string | null;
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: int32 */
+            items_approved: number;
+            /** Format: int32 */
+            items_total: number;
+            /**
+             * Format: int32
+             * @description The number of the last round sent on the current version.
+             */
+            last_round?: number | null;
+            /**
+             * Format: int32
+             * @description Logged client feedback on the current version not recorded yet (D38).
+             */
+            logged_count: number;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_kind: components["schemas"]["MilestoneKind"];
+            milestone_name: string;
+            milestone_status: components["schemas"]["WorkStatus"];
+            reopen_reason?: string | null;
+            /** @description Reopened and not approved again yet: the review is the client's again (C-6, P-8). */
+            reopened: boolean;
+            reopened_at?: string | null;
+            state: components["schemas"]["ReviewState"];
+            /** Format: date */
+            with_client_since?: string | null;
+        };
         /** @description A milestone as studio users see it. */
         MilestoneStudioView: {
             /** Format: date */
@@ -2405,6 +3329,52 @@ export interface components {
             status: components["schemas"]["WorkStatus"];
             /** @description Present only for callers who may see internal work. */
             tasks?: components["schemas"]["TaskView"][] | null;
+        };
+        /** @description The look of a model as the manifest carries it. */
+        ModelViewBody: {
+            /**
+             * Format: double
+             * @description 0.25 to 4.
+             */
+            exposure: number;
+            /** @description `studio` | `softbox` | `daylight`. */
+            lighting: components["schemas"]["Lighting"];
+        };
+        NewCommentBody: {
+            anchor: components["schemas"]["AnchorBody"];
+            /** @description 1–4000 characters after trimming. */
+            body: string;
+            /** Format: uuid */
+            item_id: string;
+        };
+        NewConflict: {
+            /** Format: uuid */
+            a: string;
+            /** Format: uuid */
+            b: string;
+            /** @description Up to 300 characters. */
+            note?: string | null;
+        };
+        NewLoggedBody: {
+            anchor: components["schemas"]["AnchorBody"];
+            body: string;
+            /** Format: uuid */
+            item_id: string;
+            /**
+             * Format: uuid
+             * @description An addressed comment of this milestone the client said still needs work (D16).
+             */
+            reopens?: string | null;
+        };
+        /** @description `422` for a release before the final review's approval. */
+        NotApproved: {
+            /** @description Always `not_approved`. */
+            error: string;
+            final_review: components["schemas"]["FinalReviewRef"];
+        };
+        NotCountedBody: {
+            /** @description 1–500 characters. */
+            reason: string;
         };
         NoteBody: {
             body: string;
@@ -2468,6 +3438,33 @@ export interface components {
             name: string;
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`. */
+        Pin: {
+            /** @description Placed on `glb_mobile` when the precise geometry could not load (D12). */
+            approximate: boolean;
+            /** Format: double */
+            exposure: number;
+            eye: number[];
+            /**
+             * Format: int32
+             * @description `None` for an approximate (phone) pin.
+             */
+            face_index?: number | null;
+            /**
+             * Format: double
+             * @description Vertical field of view, degrees (1–179).
+             */
+            fov: number;
+            lighting: components["schemas"]["Lighting"];
+            local_point: number[];
+            /** @description Node names from the root joined with `/` (indices disambiguate duplicates). */
+            mesh_path: string;
+            normal?: number[] | null;
+            render_mode: components["schemas"]["RenderMode"];
+            /** @description A `glb_web` rendition of the commented file (current or superseded), never `glb_mobile`. */
+            rendition_id: components["schemas"]["RenditionId"];
+            target: number[];
         };
         PlanClientView: {
             plan_status: components["schemas"]["PlanStatus"];
@@ -2606,6 +3603,11 @@ export interface components {
             archived: boolean;
             /** Format: date */
             delivery_date?: string | null;
+            /**
+             * Format: int32
+             * @description Approved extra rounds.
+             */
+            extra_rounds: number;
             /** @description Judged on the dates the client was given only. */
             health: components["schemas"]["Health"];
             /** Format: uuid */
@@ -2615,16 +3617,30 @@ export interface components {
             plan_update?: null | components["schemas"]["PlanUpdate"];
             /** Format: int32 */
             round_limit: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Counted rounds (D4).
+             */
             rounds_used: number;
             stage: components["schemas"]["Stage"];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
+            /**
+             * Format: date
+             * @description When it is the client's turn and they hold a review: the earliest feedback due day
+             *     ("Feedback was due Tue 2 Dec": no health penalty, D21).
+             */
+            turn_due_on?: string | null;
         };
         /** @description What studio users see of a project. */
         ProjectSummaryStudio: {
             archived: boolean;
             client_company_name: string;
+            /**
+             * Format: int64
+             * @description Studio only (D21): how many days the client's feedback is overdue, when it is.
+             */
+            client_overdue_days?: number | null;
             code: string;
             /**
              * Format: date
@@ -2634,6 +3650,11 @@ export interface components {
             created_on: string;
             /** Format: date */
             delivery_date?: string | null;
+            /**
+             * Format: int32
+             * @description Approved extra rounds ("1/3 +1 extra").
+             */
+            extra_rounds: number;
             feedback_send_mode: string;
             health: components["schemas"]["Health"];
             /** Format: uuid */
@@ -2646,15 +3667,23 @@ export interface components {
             round_limit: number;
             /**
              * Format: int32
-             * @description Always 0 until Plan 4 (review rounds).
+             * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
              */
             rounds_used: number;
             stage: components["schemas"]["Stage"];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
+            /**
+             * Format: date
+             * @description When it is the client's turn and they hold a review: the earliest feedback due day.
+             */
+            turn_due_on?: string | null;
         };
         ProjectWatermarkBody: {
             enabled: boolean;
+        };
+        RecordApprovalBody: {
+            agreed: components["schemas"]["AgreementBody"];
         };
         RecordChangeBody: {
             agreed: components["schemas"]["AgreementBody"];
@@ -2695,10 +3724,75 @@ export interface components {
             agreed: components["schemas"]["AgreementBody"];
             approve: boolean;
         };
+        RecordFeedbackBody: {
+            agreed: components["schemas"]["AgreementBody"];
+            approve_items?: string[];
+            /** @description The checkable addressed comments the dialog listed. */
+            checkable?: string[];
+            /** @description The logged comments the dialog showed (D9). */
+            logged?: string[];
+            verdicts?: components["schemas"]["RecordedVerdict"][];
+        };
+        RecordedApprovalAnswer: {
+            /**
+             * @description The client had sent or approved something on this version in the portal. Client drafts
+             *     are invisible to the studio, so they never count here.
+             */
+            client_started: boolean;
+            milestone_done: boolean;
+        };
+        /** @description A check recorded for the client. */
+        RecordedVerdict: {
+            /** Format: uuid */
+            comment_id: string;
+            /**
+             * @description `true`: "looks good" (D16). `false` records nothing; "still needs work" is a logged
+             *     comment that reopens the original.
+             */
+            verified: boolean;
+        };
         ReleasedPerson: {
             id: components["schemas"]["UserId"];
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
+        };
+        /** @enum {string} */
+        RenderMode: "shaded" | "clay" | "wireframe";
+        /** Format: uuid */
+        RenditionId: string;
+        /** @description An anchor as the browser sends it (D11). No frame rate: the server copies it from the file. */
+        ReopenAnchorBody: {
+            /** Format: int64 */
+            frame?: number | null;
+            /** Format: double */
+            h?: number | null;
+            kind: components["schemas"]["AnchorKind"];
+            pin?: null | components["schemas"]["Pin"];
+            /** @description `[in, out]`, both inclusive. */
+            range?: number[] | null;
+            /** Format: double */
+            w?: number | null;
+            /** Format: double */
+            x?: number | null;
+            /** Format: double */
+            y?: number | null;
+        };
+        ReopenBody: {
+            anchor: components["schemas"]["ReopenAnchorBody"];
+            body: string;
+            /** Format: uuid */
+            item_id: string;
+        };
+        ReopenReviewBody: {
+            /**
+             * @description Why the review is reopened (1–500 characters after trimming). The client reads it in
+             *     the project history.
+             */
+            reason: string;
+        };
+        ReopenedDraft: {
+            /** Format: uuid */
+            id: string;
         };
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
@@ -2711,6 +3805,89 @@ export interface components {
         ReprocessQueued: {
             /** Format: uuid */
             job_id: string;
+        };
+        /** @description An open request as clients read it. */
+        RequestClient: {
+            /** @description `client` (date changes) or `studio` (extra rounds). */
+            decider_side: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["RequestKind"];
+            label: string;
+            requested_at: string;
+        };
+        /**
+         * @description What a request asks for. The date kinds live in `date_change_requests`; extra rounds in
+         *     `approval_requests`; `app.open_requests` shows both.
+         * @enum {string}
+         */
+        RequestKind: "date_move" | "milestone_remove" | "make_internal" | "extra_round";
+        /** @description An open request as studio users read it. */
+        RequestStudio: {
+            decider_side: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["RequestKind"];
+            label: string;
+            requested_at: string;
+            /** Format: uuid */
+            round_id?: string | null;
+            /** Format: int32 */
+            round_number?: number | null;
+        };
+        RequestsDoc: components["schemas"]["RequestStudio"][] | components["schemas"]["RequestClient"][];
+        /**
+         * @description A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in
+         *     `project_history.facts`; every field but the milestone is optional by kind:
+         *     `feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,
+         *     items_approved), `version_approved` (items_approved), `extra_round_requested` (round),
+         *     `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason),
+         *     `changes_checked` (checked).
+         */
+        ReviewEventFacts: {
+            /**
+             * Format: int32
+             * @description `changes_checked`: how many changes the answer checked "looks good".
+             */
+            checked?: number | null;
+            /** Format: int32 */
+            comments?: number | null;
+            /** @description `approved | declined` (extra-round decisions). */
+            decision?: string | null;
+            extra?: boolean | null;
+            /** Format: int32 */
+            items_approved?: number | null;
+            milestone_name: string;
+            /** @description The decline reason or the reopen reason, as the client reads it. */
+            reason?: string | null;
+            /** Format: int32 */
+            round?: number | null;
+            /**
+             * Format: int32
+             * @description "Version N" as the client numbers it.
+             */
+            version_client_number?: number | null;
+        };
+        /** @enum {string} */
+        ReviewState: "not_shared" | "with_client" | "with_studio" | "extra_pending" | "approved";
+        ReviewStateClient: {
+            milestones: components["schemas"]["MilestoneReviewClient"][];
+            powers: components["schemas"]["ClientPowers"];
+            round_next: components["schemas"]["RoundNext"];
+        };
+        /** @description The response is `ReviewStateStudio` for studio users and `ReviewStateClient` for clients. */
+        ReviewStateDoc: {
+            Studio: components["schemas"]["ReviewStateStudio"];
+        } | {
+            Client: components["schemas"]["ReviewStateClient"];
+        };
+        ReviewStateStudio: {
+            milestones: components["schemas"]["MilestoneReviewStudio"][];
+            /** @description Nobody at the client can approve in the portal: record their approval (D40). */
+            nobody_can_approve: boolean;
+            /** @description Nobody at the client can send feedback in the portal: log what they tell you (D40). */
+            nobody_can_send: boolean;
+            round_next: components["schemas"]["RoundNext"];
         };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
@@ -2753,6 +3930,158 @@ export interface components {
             scope_fixed: boolean;
             side: string;
         };
+        /** @description A round as client users read it: never who recorded it, never studio ids. */
+        RoundClient: {
+            /** Format: int32 */
+            approved_count: number;
+            /** Format: date */
+            arrived_on: string;
+            /** Format: int32 */
+            comment_count: number;
+            counted: boolean;
+            extra: boolean;
+            extra_status?: null | components["schemas"]["ApprovalStatus"];
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /**
+             * @description Only for a declined extra round: "Extra round not accepted: {note}". Any other "not
+             *     counted" reason is the studio's own and never sent.
+             */
+            not_counted_reason?: string | null;
+            /** Format: int32 */
+            number: number;
+            on_behalf?: null | components["schemas"]["OnBehalfClient"];
+            sent_at: string;
+            sent_by: components["schemas"]["RoundSenderClient"];
+            /** Format: int32 */
+            version_client_number: number;
+            /** Format: uuid */
+            version_id: string;
+        };
+        /** @description The next round as people read it before sending: "Round 2 of 3", or an extra round. */
+        RoundNext: {
+            /** @description The next send becomes an extra-round request (D6; every send with a limit of 0). */
+            extra: boolean;
+            /** Format: int32 */
+            limit: number;
+            /** Format: int32 */
+            number: number;
+        };
+        /** @description The review action bar as a client reads it. */
+        RoundPanelClient: {
+            /**
+             * Format: int32
+             * @description Addressed comments of this version, to check (D16).
+             */
+            addressed_total: number;
+            approved?: null | components["schemas"]["ApprovedClient"];
+            /** @description Items of this version whose file is already approved (carried over): no approve box. */
+            approved_items: string[];
+            archived: boolean;
+            /**
+             * Format: int32
+             * @description Earlier comments of this milestone the studio has not addressed yet (still `open` or
+             *     `in_progress`): "8 of 9 changes made" is `addressed_total` of `addressed_total + carried_open`.
+             */
+            carried_open: number;
+            /** @description The sendable drafts of the batch (held-back ones excluded), in creation order. */
+            drafts: string[];
+            extra_pending: boolean;
+            /** @description The milestone's current review version (only it takes feedback). */
+            is_current: boolean;
+            powers: components["schemas"]["ClientPowers"];
+            round_next: components["schemas"]["RoundNext"];
+            state: components["schemas"]["ReviewState"];
+            /** @description Addressed comments checked "looks good" (unsent). */
+            verdicts: string[];
+        };
+        /** @description Documentation-only: the studio or the client shape, by audience. */
+        RoundPanelDoc: components["schemas"]["RoundPanelStudio"] | components["schemas"]["RoundPanelClient"];
+        /** @description The review action bar as the studio reads it. */
+        RoundPanelStudio: {
+            approved?: null | components["schemas"]["ApprovedStudio"];
+            /** @description Items of this version whose file is already approved (carried over): no approve box. */
+            approved_items: string[];
+            archived: boolean;
+            /**
+             * @description Addressed comments of this version still unchecked (a recorded "looks good" applies to
+             *     them).
+             */
+            checkable: string[];
+            /** @description The client sent or approved something on this version in the portal (D24 signal). */
+            client_started: boolean;
+            extra_pending: boolean;
+            is_current: boolean;
+            /** @description Logged comments not recorded yet, in creation order (D38). */
+            logged: string[];
+            /** @description The caller holds `client_decision.record` on the project. */
+            may_record: boolean;
+            /** @description Nobody at the client can approve in the portal (D40: information only). */
+            nobody_can_approve: boolean;
+            /** @description Nobody at the client can send feedback in the portal (D40: information only). */
+            nobody_can_send: boolean;
+            /**
+             * Format: uuid
+             * @description The pending extra-round request of this version.
+             */
+            request_id?: string | null;
+            round_next: components["schemas"]["RoundNext"];
+            state: components["schemas"]["ReviewState"];
+        };
+        /** @description Who sent a round, as the client reads it. */
+        RoundSenderClient: {
+            name: string;
+            /** @enum {string} */
+            side: "client";
+        } | {
+            /** @enum {string} */
+            side: "studio";
+        };
+        /** @description A round as studio users read it. */
+        RoundStudio: {
+            /** Format: int32 */
+            approved_count: number;
+            /** Format: date */
+            arrived_on: string;
+            /** Format: int32 */
+            comment_count: number;
+            counted: boolean;
+            extra: boolean;
+            /** Format: uuid */
+            extra_request_id?: string | null;
+            extra_status?: null | components["schemas"]["ApprovalStatus"];
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            not_counted_reason?: string | null;
+            /** Format: int32 */
+            number: number;
+            on_behalf?: null | components["schemas"]["OnBehalfStudio"];
+            sent_at: string;
+            /**
+             * @description Client senders by name; a recorder by name with `people.view_artist_names`, otherwise
+             *     "Studio" with no id.
+             */
+            sent_by: components["schemas"]["ActorRef"];
+            /** @description `client` or `studio` (recorded for the client). */
+            sent_by_side: string;
+            /** Format: int32 */
+            version_client_number: number;
+            /** Format: uuid */
+            version_id: string;
+            /** Format: int32 */
+            version_number: number;
+        };
+        RoundsDoc: components["schemas"]["RoundStudio"][] | components["schemas"]["RoundClient"][];
         /**
          * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
          *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
@@ -2909,6 +4238,14 @@ export interface components {
             /** @description The name the Lead saw. When given, a different live name is `409 plan_changed`. */
             name?: string | null;
         };
+        SendBody: {
+            /** @description Items approved with this send (`version.approve`). */
+            approve_items?: string[];
+            /** @description The ids of the drafts the dialog showed (D9). */
+            drafts?: string[];
+            /** @description The ids of the "looks good" checks the dialog showed. */
+            verdicts?: string[];
+        };
         SendResult: {
             /**
              * @description Information for the lead, never blocking: `no_client_confirmer` when nobody at the
@@ -2918,6 +4255,19 @@ export interface components {
             /** Format: int32 */
             version: number;
             warnings: components["schemas"]["DateWarning"][];
+        };
+        SentAnswer: {
+            extra: boolean;
+            milestone_done: boolean;
+            /** Format: int32 */
+            number?: number | null;
+            /**
+             * Format: uuid
+             * @description Absent for a send without comments (not a round, D4).
+             */
+            round_id?: string | null;
+            /** Format: int32 */
+            rounds_used: number;
         };
         SetItems: {
             /** @description The version's items, in order. */
@@ -2956,6 +4306,10 @@ export interface components {
             /** Format: int32 */
             position: number;
         };
+        SnapshotUrl: {
+            expires_at: string;
+            url: string;
+        };
         /** @enum {string} */
         Stage: "setting_up" | "in_production" | "with_client" | "delivered";
         StatusBody: {
@@ -2963,6 +4317,12 @@ export interface components {
         };
         /** @enum {string} */
         StatusIn: "active" | "deactivated";
+        /**
+         * @description A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)
+         *     or `resolved` (studio comments) back to `open`.
+         * @enum {string}
+         */
+        StudioAction: "start" | "not_changing" | "reopen" | "resolve";
         StudioBody: {
             /** Format: date */
             access_ends_on?: string | null;
@@ -3132,6 +4492,9 @@ export interface components {
             access_ends_on?: string | null;
             role_id?: null | components["schemas"]["RoleId"];
             status?: null | components["schemas"]["StatusIn"];
+        };
+        VerdictBody: {
+            verified: boolean;
         };
         VerifyRequest: {
             /** Format: uuid */
@@ -4276,6 +5639,31 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Fix"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     mine: {
         parameters: {
             query?: {
@@ -4612,6 +6000,34 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["Assignable"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    assignable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["PersonRef"][];
                 };
             };
@@ -4716,6 +6132,447 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_one: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CommentStudio for studio users, CommentClient for clients */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    edit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCommentBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_assignee: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssigneeBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    held_back: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeldBackBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description The addressed comment */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReopenedDraft"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SnapshotUrl"];
+                };
+            };
+            /** @description Not found, not yet rendered, or not the studio */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    act: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStatusBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentStatusAnswer"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verdict: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerdictBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewConflict"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConflictCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Conflict flag id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4939,6 +6796,51 @@ export interface operations {
             };
         };
     };
+    board: {
+        parameters: {
+            query?: {
+                /** @description Only this milestone */
+                milestone?: string;
+                /** @description Only this round */
+                round?: string;
+                /** @description Only this status */
+                status?: string;
+                /** @description Only this person's comments */
+                assignee?: string;
+                /** @description Only this version item */
+                item?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackBoard"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     unattached: {
         parameters: {
             query: {
@@ -5086,6 +6988,45 @@ export interface operations {
             };
             /** @description storage_unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_look: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description File id */
+                fid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelViewBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bad_exposure | not_a_model | project_archived */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5510,6 +7451,57 @@ export interface operations {
                 };
                 content?: never;
             };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenReviewBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description review_not_complete, note_required, note_too_long, project_archived */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6140,6 +8132,184 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestsDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Request id */
+                rqid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtraRoundDecideBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewStateDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundsDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    not_counted: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Round id */
+                rid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotCountedBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     change: {
         parameters: {
             query?: never;
@@ -6548,6 +8718,228 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressesView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    mark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unmark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovedAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: {
+                /** @description The cursor of the previous answer */
+                since?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CommentsStudio for studio users, CommentsClient for clients */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewCommentBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     set_items: {
         parameters: {
             query?: never;
@@ -6686,6 +9078,240 @@ export interface operations {
             };
         };
     };
+    create_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewLoggedBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    remove_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    edit_logged: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+                /** @description Comment id */
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditCommentBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    record_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordApprovalBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordedApprovalAnswer"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    record_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordFeedbackBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentAnswer"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchChanged"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     release: {
         parameters: {
             query?: never;
@@ -6711,6 +9337,93 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description not_approved names the final review; other codes are {error} */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotApproved"];
+                };
+            };
+        };
+    };
+    panel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundPanelDoc"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    send_feedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentAnswer"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchChanged"];
+                };
             };
             422: {
                 headers: {

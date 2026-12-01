@@ -2,13 +2,19 @@
 //!
 //! - `POST /api/projects/{id}/versions/{vid}/share` (`version.share`): `200 {client_number}`;
 //!   `422 project_archived | final_not_shareable | internal_milestone | already_shared |
-//!   empty_version | files_not_ready`.
-//! - `POST …/versions/{vid}/unshare` (`version.share`): `204`; `422 not_shared`. Allowed on
-//!   archived projects (taking something back from a client is always possible).
+//!   empty_version | files_not_ready | review_approved` (Plan 4 D19). The first share of a
+//!   review version opens the review: feedback due date (D20), milestone In progress (D18).
+//! - `POST …/versions/{vid}/unshare` (`version.share`): `204`; `422 not_shared |
+//!   client_reviewing | logged_feedback_pending` (Plan 4 D24). Allowed on archived projects.
 //! - `POST …/versions/{vid}/release` (`version.share`, finals only): `204`;
 //!   `422 project_archived | not_final | not_delivery_milestone | already_released |
-//!   empty_version | files_not_ready`. Also re-releases a withdrawn final (Plan 3B D11): it
-//!   keeps its client number, and the audit entry carries `rerelease: true`.
+//!   empty_version | files_not_ready | no_final_review | plan_not_confirmed`, or
+//!   `422 {error: "not_approved", final_review: {milestone_id, milestone_name, version_id,
+//!   client_number}}` naming the review whose approval releases it (Plan 4 D23: the client's
+//!   approval is given or recorded; there is no override). Sets the Delivery milestone Done.
+//!   Also re-releases a withdrawn final (Plan 3B D11): it keeps its client number, and the
+//!   audit entry carries `rerelease: true`; a withdrawal sets the Delivery milestone back to
+//!   In progress.
 //! - `POST …/versions/{vid}/withdraw {reason}` (`version.share`, Plan 3B D11): `204`;
 //!   `422 not_final | not_released | withdraw_reason_required | withdraw_reason_too_long`.
 //!   Takes a released final back from the client: the client no longer reaches the version, its
@@ -30,10 +36,12 @@ use axum::{
     routing::{post, put},
 };
 use db::tx::with_user;
+use db::versions::Outcome;
 use domain::capability::Cap;
-use domain::ids::{ProjectId, VersionId};
+use domain::ids::{MilestoneId, ProjectId, VersionId};
 use domain::media::WatermarkMode;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
     AppState,
@@ -114,6 +122,24 @@ async fn unshare(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+/// The review whose approval releases the finals (Plan 4 D23).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct FinalReviewRef {
+    pub milestone_id: Uuid,
+    pub milestone_name: String,
+    pub version_id: Uuid,
+    /// "Version 2" as the client knows it.
+    pub client_number: i32,
+}
+
+/// `422` for a release before the final review's approval.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct NotApproved {
+    /// Always `not_approved`.
+    pub error: String,
+    pub final_review: FinalReviewRef,
+}
+
 #[utoipa::path(
     post, path = "/api/projects/{id}/versions/{vid}/release", tag = "media",
     security(("session" = [])),
@@ -121,7 +147,8 @@ async fn unshare(
         ("id" = uuid::Uuid, Path, description = "Project id"),
         ("vid" = uuid::Uuid, Path, description = "Final version id"),
     ),
-    responses((status = 204), (status = 404), (status = 422))
+    responses((status = 204), (status = 404),
+              (status = 422, body = NotApproved, description = "not_approved names the final review; other codes are {error}"))
 )]
 async fn release(
     State(state): State<AppState>,
@@ -131,11 +158,42 @@ async fn release(
     let (project, version) = ids(&raw_project, &raw_version)?;
     require_in(&p, Cap::VersionShare, project)?;
     let now = state.clock.now();
-    with_user(&state.db, p.user_id, async |c| {
-        outcome(db::versions::release(c, project, version, p.user_id, now).await?)
+    with_user(&state.db, p.user_id, async |c| match db::versions::release(
+        c, project, version, p.user_id, now,
+    )
+    .await?
+    {
+        Outcome::Refused("not_approved") => {
+            let milestone: Uuid =
+                sqlx::query_scalar("select milestone_id from app.versions where id = $1")
+                    .bind(version.as_uuid())
+                    .fetch_one(&mut *c)
+                    .await?;
+            let (_, names) =
+                db::review_state::release_facts(c, project, MilestoneId(milestone)).await?;
+            let Some(n) = names else {
+                return Err(ApiError::Unprocessable("not_approved"));
+            };
+            Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(NotApproved {
+                    error: "not_approved".to_string(),
+                    final_review: FinalReviewRef {
+                        milestone_id: n.milestone.as_uuid(),
+                        milestone_name: n.milestone_name,
+                        version_id: n.version.as_uuid(),
+                        client_number: n.version_client_number,
+                    },
+                }),
+            )
+                .into_response())
+        }
+        other => {
+            outcome(other)?;
+            Ok(StatusCode::NO_CONTENT.into_response())
+        }
     })
-    .await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    .await
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -255,6 +313,13 @@ async fn version_watermark(
         project_watermark,
         version_watermark
     ),
-    components(schemas(Shared, WithdrawBody, ProjectWatermarkBody, VersionWatermarkBody))
+    components(schemas(
+        Shared,
+        WithdrawBody,
+        ProjectWatermarkBody,
+        VersionWatermarkBody,
+        FinalReviewRef,
+        NotApproved
+    ))
 )]
 pub struct Doc;

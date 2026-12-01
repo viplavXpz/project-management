@@ -25,6 +25,8 @@ const REASON: &str = "Wrong grade on the master; a corrected one follows.";
 
 /// A final on P1's Delivery milestone holding one ready master; not released.
 async fn ready_final(w: &World) -> (VersionId, FileId, SlotId) {
+    // Plan 4 D23: releasable only after the final review's approval (and a confirmed plan).
+    w.s.ready_to_release(w.p1, w.lead).await.unwrap();
     let fin = new_version(w, w.m_delivery, VersionKind::Final).await;
     let slot = SlotId(w.s.slot(w.m_delivery, 0, "Master", w.lead).await.unwrap());
     let master = ready_file(w, w.p1, "final", "master_prores.mov").await;
@@ -374,6 +376,7 @@ async fn withdrawn_renditions_are_not_collected(pool: PgPool) {
         file: FileRef::Uploaded(master),
     }];
     assert_eq!(set_items(&w, fin, &items).await, Outcome::Done(()));
+    w.s.ready_to_release(w.p1, w.lead).await.unwrap();
     assert_eq!(release(&w, fin).await, Outcome::Done(()));
     assert_eq!(withdraw(&w, fin, REASON).await, Outcome::Done(()));
 

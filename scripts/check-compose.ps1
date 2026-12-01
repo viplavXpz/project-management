@@ -12,7 +12,7 @@ $workers = @("worker-video", "worker-general")
 $required = @(
   "WORKER_DB_PASSWORD",
   "STORAGE_ENDPOINT", "STORAGE_PUBLIC_ENDPOINT", "STORAGE_REGION", "STORAGE_BUCKET",
-  "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY"
+  "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET"
 )
 # Every variable the stack needs, with a harmless placeholder.
 $placeholders = [ordered]@{
@@ -20,7 +20,7 @@ $placeholders = [ordered]@{
   WORKER_DB_PASSWORD = "x"; OTP_HMAC_SECRET = "x"; GOOGLE_CLIENT_ID = "x"; GOOGLE_CLIENT_SECRET = "x"
   GOOGLE_WORKSPACE_DOMAIN = "example.com"; STORAGE_ENDPOINT = "https://s3.example.com"
   STORAGE_PUBLIC_ENDPOINT = "https://s3.example.com"; STORAGE_REGION = "r"; STORAGE_BUCKET = "b"
-  STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"
+  STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"; RENDER_SECRET = "r"
 }
 
 $failures = New-Object System.Collections.Generic.List[string]
@@ -115,6 +115,48 @@ try {
     }
     if ($names -contains "postgres" -and -not $cfg.services.postgres.environment.WORKER_DB_PASSWORD) {
       Add-Failure "postgres lacks WORKER_DB_PASSWORD for initdb-prod/01-roles.sh"
+    }
+
+    # The render service (Plan 4 gate S-1): headless Chromium on a network of its own that is
+    # internal (no internet, no Postgres), shared with worker-general only; it mounts only the
+    # render scratch volume (never the workers' scratch with the video originals), read-only;
+    # and requests carry a shared secret both sides read from the environment.
+    if ($names -notcontains "render") { Add-Failure "service render is missing" }
+    else {
+      $r = $cfg.services.render
+      $renderNets = @($r.networks.PSObject.Properties.Name)
+      if ($renderNets.Count -ne 1) { Add-Failure "render must be on exactly one network (has: $($renderNets -join ', '))" }
+      foreach ($net in $renderNets) {
+        if ($cfg.networks.$net.internal -ne $true) { Add-Failure "render network $net is not internal: true" }
+        foreach ($n in $names) {
+          if ($n -eq "render" -or $n -eq "worker-general") { continue }
+          if (@($cfg.services.$n.networks.PSObject.Properties.Name) -contains $net) {
+            Add-Failure "$n shares the render network $net (only worker-general may)"
+          }
+        }
+        if (@($cfg.services.'worker-general'.networks.PSObject.Properties.Name) -notcontains $net) {
+          Add-Failure "worker-general is not on the render network $net"
+        }
+      }
+      if ($r.ports) { Add-Failure "render publishes ports" }
+      $rv = @($r.volumes)
+      if ($rv.Count -ne 1) { Add-Failure "render must mount exactly one volume (the render scratch)" }
+      foreach ($v in $rv) {
+        if ($v.target -ne "/render-scratch") { Add-Failure "render mounts $($v.target) (only /render-scratch)" }
+        if ($v.read_only -ne $true) { Add-Failure "render mounts $($v.target) writable" }
+        if ("$($v.source)" -match "worker_scratch" -or "$($v.source)" -match "scratch$" -and "$($v.source)" -notmatch "render") {
+          Add-Failure "render mounts the workers' scratch ($($v.source))"
+        }
+      }
+      if ("$($r.environment.SCRATCH_ROOT)" -ne "/render-scratch") { Add-Failure "render SCRATCH_ROOT must be /render-scratch" }
+      if (-not $r.environment.RENDER_SECRET) { Add-Failure "render environment lacks RENDER_SECRET" }
+      $g = $cfg.services.'worker-general'
+      if (-not $g.environment.RENDER_SECRET) { Add-Failure "worker-general environment lacks RENDER_SECRET" }
+      if ("$($g.environment.RENDER_SCRATCH_DIR)" -ne "/render-scratch") { Add-Failure "worker-general RENDER_SCRATCH_DIR must be /render-scratch" }
+      $gRender = @($g.volumes) | Where-Object { $_.target -eq "/render-scratch" }
+      if (-not $gRender) { Add-Failure "worker-general does not mount the render scratch at /render-scratch" }
+      $video = $cfg.services.'worker-video'
+      if (@($video.volumes) | Where-Object { $_.target -eq "/render-scratch" }) { Add-Failure "worker-video mounts the render scratch" }
     }
   }
 

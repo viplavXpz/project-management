@@ -12,6 +12,8 @@ pub mod extract;
 pub mod openapi;
 pub mod ops;
 pub mod preview_guard;
+#[cfg(feature = "test-endpoints")]
+pub mod review_fixture;
 pub mod routes;
 pub mod scope;
 pub mod state;
@@ -61,6 +63,20 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::briefs::router())
         .merge(routes::finals::router())
         .merge(routes::admin_jobs::router())
+        // Plan 4 review (registered once by Foundation F4; the slices fill the modules).
+        .merge(routes::comments::router())
+        .merge(routes::conflicts::router())
+        .merge(routes::rounds::router())
+        .merge(routes::requests::router())
+        .merge(routes::addresses::router())
+        .merge(routes::verdicts::router())
+        .merge(routes::model_view::router())
+        .merge(routes::snapshots::router())
+        .merge(routes::review_state::router())
+        .merge(routes::assignments::router())
+        .merge(routes::comment_status::router())
+        .merge(routes::feedback::router())
+        .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
         .merge(openapi::router());

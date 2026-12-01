@@ -113,6 +113,7 @@ Generate every value with `openssl rand -hex 32`.
 | `WHATSAPP_TOKEN`, SES keys | issue a new one at Meta / AWS IAM, update `deploy/.env`, `xp up -d api`, revoke the old one |
 | `BACKUP_S3_*` key | create a new B2 application key, update `deploy/.env`, run `backup.sh` once, delete the old key |
 | `WORKER_DB_PASSWORD` (xp_worker) | put the new value in `deploy/.env`, `xp up -d postgres` (the container reads it), then `xp exec -T postgres sh -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v worker_pw="$WORKER_DB_PASSWORD" -f -' < deploy/roles/add-worker-role.sql` (it sets the password of an existing role), `xp up -d worker-video worker-general` |
+| `RENDER_SECRET` (the 3D render service, Plan 4) | Required from the Plan 4 release on (`docker compose` stops without it). Put a new value in `deploy/.env`, then `xp up -d render worker-general` (both read it; renders in flight in between are retried) |
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` (media bucket) | create a second B2 application key for the media bucket (same capabilities: read, write, delete, list, multipart), update `deploy/.env`, `xp up -d api worker-video worker-general`, check an upload and a playback, then delete the old key in B2. Signed URLs already handed out stop working when the old key is deleted (they last at most an hour) |
 
 The `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` and `MIGRATOR_DB_PASSWORD` values in `deploy/.env` are

@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
-use domain::planning::{WorkStatus, check_task_window};
+use domain::planning::{MilestoneKind, WorkStatus, check_task_window};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -191,12 +191,21 @@ async fn completes_unconfirmed_delivery(
 }
 
 /// Re-derive the milestone's status from its tasks: all done is Done, any progress is
-/// InProgress, otherwise NotStarted. A milestone without tasks is left as it is.
+/// InProgress, otherwise NotStarted. A milestone without tasks is left as it is, and so is a
+/// review milestone: its status follows the review (Plan 4 D18; the database refuses any
+/// other writer, `app.guard_review_milestone_status`).
 async fn recompute_milestone(
     conn: &mut PgConnection,
     milestone: MilestoneId,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar("select kind from app.milestones where id = $1")
+        .bind(milestone.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await?;
+    if kind.as_deref() == Some(MilestoneKind::Review.as_str()) {
+        return Ok(());
+    }
     let (total, done, started): (i64, i64, i64) = sqlx::query_as(
         "select count(*), count(*) filter (where status = 'done'), \
                 count(*) filter (where status <> 'not_started') \

@@ -1,9 +1,9 @@
 //! Client delay flags: "feedback was due Tue and arrived Thu". Studio only. Nothing shifts
 //! automatically; the lead decides whether to raise a date-change request or absorb the delay.
-//! Plan 4 will create the same record automatically (`source = 'auto'`).
+//! Plan 4 creates the same record automatically (`source = 'auto'`, [`create_auto`]).
 
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::ids::{DelayFlagId, MilestoneId, ProjectId, UserId};
+use domain::ids::{DelayFlagId, MilestoneId, ProjectId, UserId, VersionId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -109,6 +109,52 @@ pub async fn create(
     )
     .await?;
     Ok(FlagOutcome::Created(id))
+}
+
+/// D22: the automatic flag of a late send or approval ("Feedback was due Tue 2 Dec and arrived
+/// Thu 4 Dec, 2 days late"; a recorded one adds "(recorded by the studio)" and `arrived` is the
+/// day agreed). `None`, and nothing written, when it was not late. Written in the caller's
+/// transaction, after its project lock: by a client inside the review window (policy
+/// `app_insert_client_auto`), or by the studio. The id is generated here and nothing is read
+/// back (a client cannot read flags, so no `RETURNING`). Studio only to read. One per version
+/// (fix round A, C-11): a later late answer on a flagged version writes nothing (the id is then
+/// returned but unused).
+#[allow(clippy::too_many_arguments)]
+pub async fn create_auto(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    version: VersionId,
+    due: NaiveDate,
+    arrived: NaiveDate,
+    recorded: bool,
+    now: DateTime<Utc>,
+) -> Result<Option<DelayFlagId>, sqlx::Error> {
+    let Some(mut note) = domain::review::delay_note(due, arrived) else {
+        return Ok(None);
+    };
+    if recorded {
+        note.push_str(" (recorded by the studio)");
+    }
+    let id = DelayFlagId::new();
+    sqlx::query(
+        "insert into app.client_delay_flags \
+         (id, studio_id, project_id, milestone_id, version_id, expected_on, arrived_on, note, source, \
+          flagged_by, created_at) \
+         values ($1, app.current_studio_id(), $2, $3, $8, $4, $5, $6, 'auto', null, $7) \
+         on conflict do nothing",
+    )
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .bind(milestone.as_uuid())
+    .bind(due)
+    .bind(arrived)
+    .bind(&note)
+    .bind(now)
+    .bind(version.as_uuid())
+    .execute(conn)
+    .await?;
+    Ok(Some(id))
 }
 
 type Raw = (

@@ -22,6 +22,7 @@
 //! history row in the same transaction.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use domain::approval::{self, ApprovalStatus, Decision};
 use domain::ids::{DateChangeId, MilestoneId, OnBehalfId, ProjectId, UserId};
 use domain::on_behalf::{Agreement, SubjectKind};
 use domain::planning::{
@@ -529,10 +530,24 @@ async fn decide_in_window(
     let Some((status, kind, milestone, name, from_date, to_date, reason)) = row else {
         return Ok(DecideOutcome::NotFound);
     };
-    if status != "pending" {
+    let kind = ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move);
+    // The one approval primitive (Plan 4 D7): the state machine and who may decide.
+    let status = ApprovalStatus::parse(&status).unwrap_or(ApprovalStatus::Withdrawn);
+    let decision = if approve {
+        Decision::Approve
+    } else {
+        Decision::Decline
+    };
+    if approval::decide(status, kind.into(), decision, note).is_err() {
         return Ok(DecideOutcome::AlreadyDecided);
     }
-    let kind = ChangeKind::parse(&kind).unwrap_or(ChangeKind::Move);
+    let (actor, recorded) = match who {
+        Who::Client => (Side::Client, false),
+        Who::Record(_) | Who::Recorded(..) => (Side::Studio, true),
+    };
+    if let Err(code) = approval::decider_ok(kind.into(), actor, recorded) {
+        return Ok(DecideOutcome::Refused(code));
+    }
     if approve {
         if plan == PlanStatus::Sent {
             return Ok(DecideOutcome::Refused("plan_sent"));
@@ -708,6 +723,19 @@ pub async fn withdraw(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
+    // The one approval primitive (Plan 4 D7): only a pending request is taken back.
+    let status: Option<String> =
+        sqlx::query_scalar("select status from app.date_change_requests where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let pending = status
+        .as_deref()
+        .and_then(ApprovalStatus::parse)
+        .is_some_and(|s| approval::withdraw(s).is_ok());
+    if !pending {
+        return Ok(false);
+    }
     let changed = sqlx::query(
         "update app.date_change_requests set status = 'withdrawn', decided_by = $2, decided_at = $3 \
          where id = $1 and status = 'pending'",

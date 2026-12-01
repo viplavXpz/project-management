@@ -202,6 +202,14 @@ pub enum HistoryKind {
     DateChangeDeclined,
     FinalsReleased,
     FinalsWithdrawn,
+    FeedbackSent,
+    ItemsApproved,
+    VersionApproved,
+    ExtraRoundRequested,
+    ExtraRoundDecided,
+    ReviewReopened,
+    /// Changes checked ("looks good") without comments or approvals (fix round A).
+    ChangesChecked,
 }
 
 impl From<db::history::HistoryKind> for HistoryKind {
@@ -213,6 +221,13 @@ impl From<db::history::HistoryKind> for HistoryKind {
             K::DateChangeDeclined => HistoryKind::DateChangeDeclined,
             K::FinalsReleased => HistoryKind::FinalsReleased,
             K::FinalsWithdrawn => HistoryKind::FinalsWithdrawn,
+            K::FeedbackSent => HistoryKind::FeedbackSent,
+            K::ItemsApproved => HistoryKind::ItemsApproved,
+            K::VersionApproved => HistoryKind::VersionApproved,
+            K::ExtraRoundRequested => HistoryKind::ExtraRoundRequested,
+            K::ExtraRoundDecided => HistoryKind::ExtraRoundDecided,
+            K::ReviewReopened => HistoryKind::ReviewReopened,
+            K::ChangesChecked => HistoryKind::ChangesChecked,
         }
     }
 }
@@ -256,6 +271,37 @@ pub struct FinalsFacts {
     pub reason: Option<String>,
 }
 
+/// A review event (Plan 4 D41), as both audiences read it. Slices B and D write these keys in
+/// `project_history.facts`; every field but the milestone is optional by kind:
+/// `feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,
+/// items_approved), `version_approved` (items_approved), `extra_round_requested` (round),
+/// `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason),
+/// `changes_checked` (checked).
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ReviewEventFacts {
+    pub milestone_name: String,
+    /// "Version N" as the client numbers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_client_number: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items_approved: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<bool>,
+    /// `changes_checked`: how many changes the answer checked "looks good".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<i32>,
+    /// `approved | declined` (extra-round decisions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    /// The decline reason or the reopen reason, as the client reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// The facts of one entry, by kind. Client-safe values only; the same for both audiences.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(untagged)]
@@ -263,6 +309,7 @@ pub enum HistoryFactsClient {
     PlanConfirmed(PlanConfirmedFacts),
     DateChange(DateChangeFacts),
     Finals(FinalsFacts),
+    Review(ReviewEventFacts),
 }
 
 impl HistoryFactsClient {
@@ -280,6 +327,15 @@ impl HistoryFactsClient {
             K::FinalsReleased | K::FinalsWithdrawn => serde_json::from_value(facts)
                 .ok()
                 .map(HistoryFactsClient::Finals),
+            K::FeedbackSent
+            | K::ItemsApproved
+            | K::VersionApproved
+            | K::ExtraRoundRequested
+            | K::ExtraRoundDecided
+            | K::ReviewReopened
+            | K::ChangesChecked => serde_json::from_value(facts)
+                .ok()
+                .map(HistoryFactsClient::Review),
         }
     }
 }
@@ -471,6 +527,7 @@ async fn list(
         PlanConfirmedFacts,
         DateChangeFacts,
         FinalsFacts,
+        ReviewEventFacts,
         HistoryFactsClient,
         HistoryEntryClient,
         HistoryEntryStudio,

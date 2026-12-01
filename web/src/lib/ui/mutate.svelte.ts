@@ -40,7 +40,13 @@ const STALE_422 = new Set([
 	'milestone_done',
 	'delivery_exists',
 	'plan_not_confirmed',
-	'plan_changed'
+	'plan_changed',
+	// Plan 4 review: the state moved under the page (a colleague sent, approved or shared).
+	'batch_changed',
+	'not_current_review',
+	'review_approved',
+	'client_reviewing',
+	'extra_round_pending'
 ]);
 
 export type MutateResult<T = unknown> =
@@ -189,7 +195,7 @@ export function createMutator(): Mutator {
 		} catch {
 			code = null;
 		}
-		const message = await errorText(res, options.messages);
+		const message = await errorText(res.clone(), options.messages);
 		if (isStale(res.status, code)) await reload();
 		return { status: 'error', message, code, res };
 	}
