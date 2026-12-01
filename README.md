@@ -215,14 +215,16 @@ These were **not verified** here, and need a real check before the first client 
 
 The final review judged these safe to merge but not safe to expose:
 
-- **Unbounded sign-in records.** Every code request writes a row (decoys included, so that
-  responses cannot reveal who has an account), and the malformed-input path is not rate-limited.
-  A flood of requests can fill the database. Add a per-address limiter on `/api/auth/code/request`
-  for all outcomes, and a background job that purges expired `otp_challenges`, `otp_send_log`,
-  `sessions` and `invite_throttle_log` rows (planned with the notifications and jobs plan).
-- **No cap on failed guesses per person across codes.** Each fresh code allows 5 guesses, so about
-  60 guesses an hour are possible against one email. Add a daily ceiling on failures per person
-  (the trade-off: an attacker could also use it to lock someone out of signing in for a while).
+- ~~**Unbounded sign-in records.**~~ Closed by Plan 8 H6 (migration 0030): every code request,
+  malformed ones included, counts toward the per-address (per /64 for IPv6) and per-identifier
+  limits, and a request over them stores and sends nothing. The worker purges expired
+  `otp_challenges` after 24 hours, `otp_send_log` after 48 hours, ended `sessions` after 30 days
+  and `invite_throttle_log` after 7 days.
+- ~~**No cap on failed guesses per person across codes.**~~ Closed by Plan 8 H6: after 20 wrong
+  codes for one email or phone number within 24 hours, every further attempt answers "Too many
+  wrong codes today" (`422 too_many_attempts`), even with a fresh code, and unknown identifiers
+  answer the same. The trade-off stands: someone who keeps guessing can lock a person out of
+  code sign-in for up to a day (Admins and Leads sign in with Google and are not affected).
 - ~~Row-level security covered projects only.~~ Closed by Plan 2 (migrations 0006, 0007 and 0009):
   a client context can no longer read staff users, studio members, other companies, other
   companies' people, invitations, the audit log, or the studio-only planning tables (tasks,
@@ -233,7 +235,10 @@ The final review judged these safe to merge but not safe to expose:
   the opaque ids of studio users on its own projects' decision rows: `recorded_by` of an on-behalf
   record, `actor_id` of a studio entry in the project history, and the decider and sender columns
   of plans and date changes (Plan 3B). The API never sends them to a client, and the studio users
-  themselves (names, contacts) are not readable by clients. The write guard (a transaction-local
+  themselves (names, contacts) are not readable by clients. Re-assessed by Plan 8 H6 and kept (option (a)): a
+  client context can read no studio user, membership or studio invitation, so none of these ids
+  (nor a project's client contact id, Plan 6) can be turned into a person; the test
+  `client_cannot_resolve_recorded_by_to_a_person` holds it. The write guard (a transaction-local
   "change window") stops a mistaken query, not an attacker who can already run arbitrary SQL as
   the app role.
 

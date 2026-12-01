@@ -1,0 +1,272 @@
+//! Plan 8 H6, the README launch blockers: every code request counts toward the send limits
+//! (malformed ones included) and stores nothing over them; IPv6 clients are limited per /64;
+//! a daily ceiling of wrong codes per identifier, with the same answer for unknown identifiers.
+
+use std::time::Duration;
+
+use axum::{
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use chrono::Duration as Span;
+use domain::clock::Clock;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+use crate::common::*;
+
+struct Requested {
+    status: StatusCode,
+    challenge: Value,
+    bind: Option<String>,
+}
+
+async fn request(h: &Harness, identifier: &str, ip: &str) -> Requested {
+    request_bound(h, identifier, ip, None).await
+}
+
+async fn request_bound(h: &Harness, identifier: &str, ip: &str, bind: Option<&str>) -> Requested {
+    let mut req = Request::post("/api/auth/code/request")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", ip);
+    if let Some(b) = bind {
+        req = req.header(header::COOKIE, format!("xp_otp_bind={b}"));
+    }
+    let res = h
+        .send(
+            req.body(Body::from(
+                json!({"identifier": identifier, "channel": "email"}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    let status = res.status();
+    let bind = cookie_value(&set_cookies(&res), "xp_otp_bind");
+    let body = body_json(res).await;
+    Requested {
+        status,
+        challenge: body["challenge_id"].clone(),
+        bind,
+    }
+}
+
+async fn verify(h: &Harness, r: &Requested, code: &str) -> (StatusCode, Value) {
+    let mut req =
+        Request::post("/api/auth/code/verify").header(header::CONTENT_TYPE, "application/json");
+    if let Some(b) = &r.bind {
+        req = req.header(header::COOKIE, format!("xp_otp_bind={b}"));
+    }
+    let res = h
+        .send(
+            req.body(Body::from(
+                json!({"challenge_id": r.challenge, "code": code}).to_string(),
+            ))
+            .unwrap(),
+        )
+        .await;
+    (res.status(), body_json(res).await)
+}
+
+/// Emails captured so far, waiting until `expect` arrived (sends run off the request path).
+async fn emails(h: &Harness, expect: usize) -> Vec<providers::EmailMessage> {
+    for _ in 0..200 {
+        if h.email.sent().len() >= expect {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.email.sent()
+}
+
+fn code_in(text: &str) -> String {
+    let digits: Vec<char> = text.chars().collect();
+    for i in 0..digits.len() {
+        let run: String = digits[i..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if (i == 0 || !digits[i - 1].is_ascii_digit()) && run.len() == 6 {
+            return run;
+        }
+    }
+    panic!("no code in {text:?}");
+}
+
+fn wrong(code: &str) -> String {
+    format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000)
+}
+
+async fn rows(h: &Harness, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("select count(*) from app.{table}"))
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap()
+}
+
+fn advance(h: &Harness, by: Span) {
+    h.clock.set(h.clock.now() + by);
+}
+
+async fn trusted(pool: PgPool) -> Harness {
+    harness_with(pool, |c| c.trust_proxy = true).await
+}
+
+async fn riya(h: &Harness) {
+    let company = h.studio.client_company("Kestrel").await.unwrap();
+    h.studio
+        .client(company, "Riya", "riya@kestrel.com")
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn malformed_identifier_is_limited(pool: PgPool) {
+    let h = trusted(pool).await;
+    // A flood of malformed requests answers normally but stores (and counts) only a few rows.
+    for i in 0..40 {
+        let r = request(&h, &format!("not an address {i}"), "203.0.113.9").await;
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+        assert!(r.challenge.is_string());
+    }
+    assert_eq!(rows(&h, "otp_challenges").await, 3);
+    assert_eq!(rows(&h, "otp_send_log").await, 3);
+    // Unknown identifiers from one address: the per-IP limit stops the writes at 60.
+    for i in 0..70 {
+        request(&h, &format!("nobody{i}@example.com"), "198.51.100.7").await;
+    }
+    assert_eq!(rows(&h, "otp_challenges").await, 3 + 60);
+    assert_eq!(rows(&h, "otp_send_log").await, 3 + 60);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_outcome_counts_toward_limits(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    h.studio
+        .staff("Asha", "asha@xperie.nz", h.roles.admin)
+        .await
+        .unwrap();
+    let ip = "203.0.113.20";
+    // Unknown, staff and malformed requests use up the address's allowance...
+    for i in 0..58 {
+        request(&h, &format!("nobody{i}@example.com"), ip).await;
+    }
+    request(&h, "asha@xperie.nz", ip).await;
+    request(&h, "@@@", ip).await;
+    // ...so an eligible person behind it gets the normal answer and no code, and nothing is
+    // stored for that request.
+    let before = rows(&h, "otp_challenges").await;
+    let r = request(&h, "riya@kestrel.com", ip).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert!(emails(&h, 0).await.is_empty());
+    assert_eq!(rows(&h, "otp_challenges").await, before);
+    // From another address the code is sent.
+    request(&h, "riya@kestrel.com", "203.0.113.21").await;
+    assert_eq!(emails(&h, 1).await.len(), 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn ipv6_limited_per_64(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    // Sixty requests, each from a different address of one /64.
+    for i in 0..60u32 {
+        request(
+            &h,
+            &format!("nobody{i}@example.com"),
+            &format!("2001:db8:1:2:{:x}::{:x}", i + 1, i + 7),
+        )
+        .await;
+    }
+    request(&h, "riya@kestrel.com", "2001:db8:1:2:ffff:ffff:ffff:fffe").await;
+    assert!(emails(&h, 0).await.is_empty(), "same /64: limited");
+    request(&h, "riya@kestrel.com", "2001:db8:1:3::1").await;
+    assert_eq!(emails(&h, 1).await.len(), 1, "next /64: sent");
+    // The log keeps the network, not the address.
+    let ips: Vec<String> =
+        sqlx::query_scalar("select distinct host(ip) from app.otp_send_log order by 1")
+            .fetch_all(&h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(ips, vec!["2001:db8:1:2::", "2001:db8:1:3::"]);
+}
+
+/// Twenty wrong codes for `identifier` across four codes (each burns after five).
+async fn twenty_wrong_codes(h: &Harness, identifier: &str, known: bool) {
+    let mut sent = 0;
+    for round in 0..4 {
+        if round > 0 && round % 3 == 0 {
+            // Three requests per 15 minutes per identifier.
+            advance(h, Span::minutes(16));
+        }
+        let r = request(h, identifier, &format!("203.0.113.{}", 30 + round)).await;
+        let guess = if known {
+            sent += 1;
+            let mails = emails(h, sent).await;
+            wrong(&code_in(&mails.last().unwrap().text))
+        } else {
+            "000000".to_string()
+        };
+        for _ in 0..5 {
+            let (status, body) = verify(h, &r, &guess).await;
+            assert_eq!(
+                (status, body),
+                (StatusCode::BAD_REQUEST, json!({"error": "invalid_code"}))
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn daily_failure_cap(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
+
+    // The 21st guess is refused even with a fresh, right code.
+    advance(&h, Span::minutes(16));
+    let r = request(&h, "riya@kestrel.com", "203.0.113.50").await;
+    let mails = emails(&h, 5).await;
+    assert_eq!(mails.len(), 5);
+    let code = code_in(&mails[4].text);
+    let (status, body) = verify(&h, &r, &code).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body, json!({"error": "too_many_attempts"}));
+    assert_eq!(rows(&h, "sessions").await, 0);
+
+    // A day later it works again.
+    advance(&h, Span::hours(24));
+    let r = request(&h, "riya@kestrel.com", "203.0.113.51").await;
+    let mails = emails(&h, 6).await;
+    let code = code_in(&mails[5].text);
+    let (status, _) = verify(&h, &r, &code).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cap_message_is_generic(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
+    twenty_wrong_codes(&h, "nobody@example.com", false).await;
+    advance(&h, Span::minutes(16));
+    let known = request(&h, "riya@kestrel.com", "203.0.113.60").await;
+    let unknown = request(&h, "nobody@example.com", "203.0.113.61").await;
+    let a = verify(&h, &known, "123456").await;
+    let b = verify(&h, &unknown, "123456").await;
+    assert_eq!(a, b);
+    assert_eq!(
+        a,
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({"error": "too_many_attempts"})
+        )
+    );
+    // Wrong guesses under the ceiling still say only invalid_code, for anyone.
+    let other = request(&h, "other@example.com", "203.0.113.62").await;
+    assert_eq!(
+        verify(&h, &other, "123456").await,
+        (StatusCode::BAD_REQUEST, json!({"error": "invalid_code"}))
+    );
+}

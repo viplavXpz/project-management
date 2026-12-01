@@ -1000,6 +1000,9 @@
           },
           "400": {
             "description": "invalid_code"
+          },
+          "422": {
+            "description": "too_many_attempts: 20 wrong codes for this identifier within 24 hours"
           }
         }
       }

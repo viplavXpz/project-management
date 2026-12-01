@@ -916,8 +916,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_find_user_by_google_sub",
         "auth_find_user_by_identifier",
         "auth_otp_reserve_send",
+        "auth_purge",
         "auth_single_studio_id",
         "auth_touch_session",
+        "auth_verify_otp",
+        // Plan 8 H6: the capped overload (7 arguments).
         "auth_verify_otp",
         "can_create_projects",
         "client_draft_marks",
@@ -948,6 +951,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "next_version_number",
         "on_behalf_matches",
         "on_behalf_subject_open",
+        "otp_failures_today",
         "privacy_erase_core",
         "privacy_erase_user",
         "privacy_log_export",
@@ -986,6 +990,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_reapply",
             "privacy_redact_core",
             "privacy_scrub",
+            // Plan 8 H6: the worker's purge and the ceiling count (used inside verification).
+            "auth_purge",
+            "otp_failures_today",
         ];
         assert_eq!(
             app_exec,

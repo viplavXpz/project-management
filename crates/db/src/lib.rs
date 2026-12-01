@@ -62,6 +62,7 @@ pub mod verdicts;
 pub mod versions;
 pub mod worker_side;
 // Plan 8:
+pub mod auth_hygiene;
 pub mod privacy;
 
 #[cfg(feature = "testing")]

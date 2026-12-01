@@ -5757,6 +5757,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description too_many_attempts: 20 wrong codes for this identifier within 24 hours */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     callback: {

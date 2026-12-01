@@ -1098,13 +1098,16 @@ async fn every_ineligible_request_stores_exactly_one_decoy_row_and_sends_nothing
     assert_eq!(challenge_rows(&h, "asha@xperie.nz").await, 1);
     assert!(h.emails(0).await.is_empty(), "nothing sent to staff");
 
-    // Rate limited: three real sends, then decoys; one row per request regardless.
+    // Rate limited: three real sends; over the limits nothing is stored or sent (Plan 8 H6:
+    // a flood cannot grow the table).
     for _ in 0..3 {
         h.request_code("riya@kestrel.com", "email").await;
     }
     assert_eq!(h.emails(3).await.len(), 3);
-    h.request_code("riya@kestrel.com", "email").await;
-    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 4);
+    let limited = h.request_code("riya@kestrel.com", "email").await;
+    assert_eq!(limited.status, StatusCode::ACCEPTED);
+    assert!(limited.body["challenge_id"].is_string());
+    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 3);
     assert_eq!(
         h.emails(3).await.len(),
         3,
@@ -1117,7 +1120,7 @@ async fn every_ineligible_request_stores_exactly_one_decoy_row_and_sends_nothing
         .await
         .unwrap();
     h.request_code("riya@kestrel.com", "email").await;
-    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 5);
+    assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 4);
     assert_eq!(h.emails(3).await.len(), 3);
     assert!(h.wa.sent().is_empty());
 }
@@ -1177,11 +1180,23 @@ async fn assert_malformed_gets_normal_shape(h: &Harness, identifier: &str) {
     assert!(h.wa.sent().is_empty());
 }
 
+/// Plan 8 H6: a NUL (or another control character) in any JSON string is refused before any
+/// handler with `422 bad_characters`; the answer depends only on the input, so it reveals
+/// nothing about accounts, and nothing is stored.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn malformed_identifier_with_nul_returns_same_202_shape(pool: PgPool) {
+async fn malformed_identifier_with_nul_is_refused_before_anything_is_stored(pool: PgPool) {
     let h = harness(pool).await;
-    assert_malformed_gets_normal_shape(&h, "\u{0}").await;
-    assert_malformed_gets_normal_shape(&h, "a\u{0}b@x.com").await;
+    for identifier in ["\u{0}", "a\u{0}b@x.com", "riya@kestrel.com\u{1}"] {
+        let r = h.request_code(identifier, "email").await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{identifier:?}");
+        assert_eq!(r.body, json!({"error": "bad_characters"}));
+    }
+    let stored: i64 = sqlx::query_scalar("select count(*) from app.otp_challenges")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+    assert!(h.emails(0).await.is_empty());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

@@ -94,7 +94,17 @@ pub enum ClaimError {
     Email,
     #[error("subject missing")]
     Subject,
+    /// The verified email is not at one of the Workspace domains (Plan 8 H6).
+    #[error("email domain mismatch")]
+    EmailDomain,
+    /// Issued (`iat`) or valid from (`nbf`) more than [`CLOCK_SKEW_SECS`] in the future, or no
+    /// `iat` (Plan 8 H6).
+    #[error("token not yet valid")]
+    NotYetValid,
 }
+
+/// How far a token's `iat`/`nbf` may lie ahead of the injected clock (clock skew).
+pub const CLOCK_SKEW_SECS: i64 = 5 * 60;
 
 // ---------------------------------------------------------------------------------------------
 // Claims
@@ -114,6 +124,12 @@ pub struct IdClaims {
     pub azp: Option<String>,
     #[serde(default)]
     pub exp: i64,
+    /// Issued at (seconds). Google always sets it; a token without one is refused.
+    #[serde(default)]
+    pub iat: Option<i64>,
+    /// Not before (seconds), when present.
+    #[serde(default)]
+    pub nbf: Option<i64>,
     #[serde(default)]
     pub nonce: Option<String>,
     #[serde(default)]
@@ -179,8 +195,10 @@ fn ct_eq(a: &str, b: &str) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Accept `claims` only if they are for this client, issued by Google, unexpired at `now`,
-/// bound to `expected.nonce`, from the Workspace domain (`hd`), with a verified email.
+/// Accept `claims` only if they are for this client, issued by Google, unexpired at `now` and
+/// not issued in the future (`iat`, `nbf`, within [`CLOCK_SKEW_SECS`]), bound to
+/// `expected.nonce`, from the Workspace domain (`hd`), with a verified email at a Workspace
+/// domain.
 ///
 /// `now` comes from the injected clock (ruling R8); there is no leeway.
 pub fn validate_claims(
@@ -208,6 +226,14 @@ pub fn validate_claims(
     if claims.exp <= now.timestamp() {
         return Err(ClaimError::Expired);
     }
+    let latest_start = now.timestamp() + CLOCK_SKEW_SECS;
+    match claims.iat {
+        Some(iat) if iat <= latest_start => {}
+        _ => return Err(ClaimError::NotYetValid),
+    }
+    if claims.nbf.is_some_and(|nbf| nbf > latest_start) {
+        return Err(ClaimError::NotYetValid);
+    }
     match claims.nonce.as_deref() {
         Some(n) if !expected.nonce.is_empty() && ct_eq(n, expected.nonce) => {}
         _ => return Err(ClaimError::Nonce),
@@ -225,6 +251,13 @@ pub fn validate_claims(
         .map(|e| e.trim().to_lowercase())
         .filter(|e| !e.is_empty())
         .ok_or(ClaimError::Email)?;
+    // The address itself must be at a Workspace domain too, not only the account (`hd`): a
+    // Workspace account can carry a verified alias at another domain.
+    match email.rsplit_once('@') {
+        Some((local, domain))
+            if !local.is_empty() && domain_listed(expected.workspace_domain, domain) => {}
+        _ => return Err(ClaimError::EmailDomain),
+    }
     if claims.sub.trim().is_empty() {
         return Err(ClaimError::Subject);
     }
@@ -378,7 +411,7 @@ impl GoogleVerifier {
         let body = self
             .get_body(self.http.get(&self.cfg.jwks_endpoint), GoogleError::Keys)
             .await?;
-        serde_json::from_slice(&body).map_err(|_| GoogleError::Keys)
+        parse_jwks(&body)
     }
 
     /// The RSA verification key for `kid`, from the cache or after a (rate-limited) refetch.
@@ -418,6 +451,24 @@ impl GoogleVerifier {
             None => Ok(None),
         }
     }
+}
+
+/// Read a JWKS document leniently (Plan 8 H6): a key this library cannot parse (a new key type
+/// or algorithm Google may publish next to its RSA keys) is skipped instead of failing the whole
+/// set, so sign-in keeps working. Only the keys that parse are kept; a document without a
+/// `keys` array is an error.
+pub fn parse_jwks(body: &[u8]) -> Result<JwkSet, GoogleError> {
+    #[derive(Deserialize)]
+    struct Raw {
+        keys: Vec<serde_json::Value>,
+    }
+    let raw: Raw = serde_json::from_slice(body).map_err(|_| GoogleError::Keys)?;
+    let keys = raw
+        .keys
+        .into_iter()
+        .filter_map(|k| serde_json::from_value(k).ok())
+        .collect();
+    Ok(JwkSet { keys })
 }
 
 #[async_trait]
@@ -696,6 +747,8 @@ mod tests {
             aud: vec!["cid".into()],
             azp: None,
             exp: now().timestamp() + 60,
+            iat: Some(now().timestamp() - 5),
+            nbf: None,
             nonce: Some("n".into()),
             sub: "s".into(),
             email: Some(" Meera@Xperie.NZ ".into()),
@@ -761,6 +814,71 @@ mod tests {
             Err(ClaimError::HostedDomain)
         );
         assert_eq!(with(None, "e@xperie.nz"), Err(ClaimError::HostedDomain));
+    }
+
+    #[test]
+    fn google_email_domain_must_match() {
+        // A Workspace account (hd matches) with a verified address at another domain.
+        for email in [
+            "meera@gmail.com",
+            "meera@xperie.nz.evil.io",
+            "meera@sub.xperie.nz",
+            "@xperie.nz",
+            "meera",
+        ] {
+            let mut c = good_claims();
+            c.email = Some(email.into());
+            assert_eq!(check(&c), Err(ClaimError::EmailDomain), "{email}");
+        }
+        let mut c = good_claims();
+        c.email = Some("Meera@XPERIE.nz".into());
+        assert!(check(&c).is_ok());
+    }
+
+    #[test]
+    fn google_iat_in_future_refused() {
+        let skew = CLOCK_SKEW_SECS;
+        let mut c = good_claims();
+        c.iat = Some(now().timestamp() + skew);
+        assert!(check(&c).is_ok(), "within the allowed skew");
+        c.iat = Some(now().timestamp() + skew + 1);
+        assert_eq!(check(&c), Err(ClaimError::NotYetValid));
+        c.iat = None;
+        assert_eq!(check(&c), Err(ClaimError::NotYetValid));
+        let mut c = good_claims();
+        c.nbf = Some(now().timestamp() + skew + 1);
+        assert_eq!(check(&c), Err(ClaimError::NotYetValid));
+        c.nbf = Some(now().timestamp());
+        assert!(check(&c).is_ok());
+    }
+
+    #[test]
+    fn jwks_with_unknown_key_type_still_works() {
+        // A future key type, and keys whose fields this library cannot read at all (a
+        // non-string kid, key_ops not a list): before H6 any of these failed the whole set.
+        let body = br#"{"keys": [
+            {"kty": "ML-DSA", "kid": "pq-1", "alg": "ML-DSA-65", "pub": "AAAA"},
+            {"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "kid-a", "n": "sXch", "e": "AQAB"},
+            {"kty": "EC", "kid": 7, "crv": "P-256", "x": "AA", "y": "AA"},
+            {"kty": "RSA", "kid": "kid-b", "key_ops": "verify", "n": "sXch", "e": "AQAB"}
+        ]}"#;
+        assert!(
+            serde_json::from_slice::<JwkSet>(body).is_err(),
+            "the whole-set parse fails on these"
+        );
+        let set = parse_jwks(body).unwrap();
+        let kids: Vec<_> = set.keys.iter().map(|k| k.common.key_id.clone()).collect();
+        assert_eq!(
+            kids,
+            vec![Some("pq-1".to_string()), Some("kid-a".to_string())],
+            "unreadable keys are skipped"
+        );
+        assert!(matches!(
+            set.find("kid-a").map(|k| &k.algorithm),
+            Some(AlgorithmParameters::RSA(_))
+        ));
+        assert!(parse_jwks(b"{}").is_err());
+        assert!(parse_jwks(b"not json").is_err());
     }
 
     #[test]

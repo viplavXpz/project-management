@@ -420,3 +420,8 @@ Object.assign(MESSAGES, {
 	too_late_to_restore:
 		'Too late to restore here: the files are already being removed from storage. For 30 more days they can still be recovered from the storage safety copy (see docs/operations/personal-data.md).'
 });
+// Plan 8 H6: security hardening (`bad_characters` is Plan 4's sentence, shared)
+Object.assign(MESSAGES, {
+	too_many_attempts: 'Too many wrong codes today. Try again tomorrow or ask the studio.',
+	cross_site: 'This request came from another site and was blocked. Reload the page and try again.'
+});

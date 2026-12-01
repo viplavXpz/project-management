@@ -11,6 +11,11 @@ if (STORAGE_ORIGINS.length === 0 && process.env.NODE_ENV === 'production') {
 	console.warn('STORAGE_ORIGINS is not set: the Content-Security-Policy will block all media');
 }
 
+/** Part of the session cookie's name in every environment: `__Host-xp_session` on https (Plan 8
+ *  H6) and `xp_session` on plain-http development. Only used to skip `/api/me` for visitors
+ *  without one; the API decides who is signed in. */
+const SESSION_COOKIE_MARK = 'xp_session';
+
 /** Loads the signed-in person (`GET /api/me`) into `event.locals.me`.
  *
  *  Only a 401 means "signed out". Any other failure (a 5xx while the API restarts, a network
@@ -23,7 +28,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.me = null;
 	event.locals.apiUnavailable = false;
 	const cookie = event.request.headers.get('cookie');
-	if (cookie?.includes('xp_session')) {
+	if (cookie?.includes(SESSION_COOKIE_MARK)) {
 		try {
 			const res = await api(event.fetch, '/api/me', { cookie });
 			if (res.ok) event.locals.me = await res.json();

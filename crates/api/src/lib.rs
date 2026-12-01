@@ -16,6 +16,7 @@ pub mod preview_guard;
 pub mod review_fixture;
 pub mod routes;
 pub mod scope;
+pub mod security;
 pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
@@ -31,8 +32,10 @@ use std::time::Duration;
 
 use tower_http::timeout::TimeoutLayer;
 
-/// The whole API. Layers, outermost first: request log, request timeout (a request running
-/// longer is answered `503` and dropped), the session/preview context.
+/// The whole API. Layers, outermost first: request log, the cross-site guard and `no-store`
+/// (`security::layer`), request timeout (a request running longer is answered `503` and
+/// dropped), the JSON control-character check (`security::json_strings`), the session/preview
+/// context.
 pub fn build_app(state: AppState) -> axum::Router {
     let timeout = Duration::from_secs(state.config.request_timeout_secs);
     let app = routes::health::router()
@@ -96,7 +99,15 @@ pub fn build_app(state: AppState) -> axum::Router {
     // request in flight (test_support::SEED_GATE).
     #[cfg(feature = "test-endpoints")]
     let app = app.layer(axum::middleware::from_fn(test_support::seed_gate));
+    // Plan 8 H6: control characters in JSON strings are refused before any handler (inside the
+    // timeout, which bounds reading the body).
+    let app = app.layer(axum::middleware::from_fn(security::json_strings));
     app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
+        // Plan 8 H6: the cross-site guard and `no-store`, outermost after the request log.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::layer,
+        ))
         .layer(ops::trace_layer())
         .with_state(state)
 }
