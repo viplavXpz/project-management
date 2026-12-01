@@ -68,8 +68,12 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// `app.notify_apply_provider_event` marks the send failed and clears its payload, so the
 /// message is recomposed from the outbox row (kept 30 days) as fan-out composed it. Looks at
 /// WhatsApp sends that failed with a provider code in the last two days and have neither a
-/// fallback nor an email for the same event going or gone. Returns the number of fallback
-/// emails created (one skipped for a suppressed address is recorded but not counted). Safe on
+/// fallback nor an email for the same event going or gone (an open batch counts, an old one
+/// that went with the same key does not, C-8). Returns the number of fallback emails created
+/// (one skipped for a suppressed address is recorded but not counted). A send whose message
+/// cannot be recomposed (its subject is gone) gets a `cancelled` marker row (`no_fallback`),
+/// so it never blocks the scan again (C-7). A real delivery failure: the email mute is
+/// ignored (C-3 ruling). Safe on
 /// every tick and from several notifiers: the fallback's idempotency key
 /// (`{whatsapp key}:email`) is unique. A batch recomposes from its first item only.
 pub async fn fallback_failed_whatsapp(
@@ -86,9 +90,10 @@ pub async fn fallback_failed_whatsapp(
            and not exists ( \
                 select 1 from app.notify_sends e \
                 where e.user_id = s.user_id and e.channel = 'email' and e.event = s.event \
-                  and e.status in ('held', 'queued', 'sending', 'sent', 'delivered') \
-                  and (e.outbox_id = s.outbox_id \
-                       or (s.batch_key is not null and e.batch_key = s.batch_key))) \
+                  and ((e.outbox_id = s.outbox_id \
+                        and e.status in ('held', 'queued', 'sending', 'sent', 'delivered')) \
+                       or (s.batch_key is not null and e.batch_key = s.batch_key \
+                           and e.status in ('held', 'queued', 'sending')))) \
          order by s.final_at limit 50",
     )
     .bind(now)
@@ -141,7 +146,20 @@ async fn recompose_fallback(
     };
     let (studio, user) = (StudioId(studio), UserId(user));
     let category = category.as_deref().and_then(Category::parse);
+    let marker = Marker {
+        studio,
+        user,
+        outbox_id,
+        event,
+        category,
+        project: project.map(ProjectId),
+        key: format!("{key}:email"),
+        of: send_id,
+        now,
+    };
     let Some(row) = outbox::load(&mut tx, outbox_id).await? else {
+        marker.write(&mut tx).await?;
+        tx.commit().await?;
         return Ok(false);
     };
     let project = match facts::resolve_project(&mut tx, &row).await? {
@@ -149,9 +167,13 @@ async fn recompose_fallback(
         None => project.map(ProjectId),
     };
     let Some(loaded) = facts::load(&mut tx, event, &row, project).await? else {
+        marker.write(&mut tx).await?;
+        tx.commit().await?;
         return Ok(false);
     };
     let Some(contact) = contacts(&mut tx, &[user], now).await?.pop() else {
+        marker.write(&mut tx).await?;
+        tx.commit().await?;
         return Ok(false);
     };
     let side = spec(event).audience.unwrap_or(contact.side);
@@ -168,7 +190,7 @@ async fn recompose_fallback(
         .map(|p| json!({"code": p.code, "name": p.name}));
     let body = fanout::payload(&composed, &first, project_json.as_ref());
     let paused = email_paused(&mut tx, studio).await?;
-    let skip = email_skip(cfg.email_live, &contact, category, true, paused);
+    let skip = email_skip(cfg.email_live, &contact, category, true);
     let inserted = fanout::insert_send(
         &mut tx,
         NewSend {
@@ -183,7 +205,7 @@ async fn recompose_fallback(
             key: format!("{key}:email"),
             skip,
             send_after: now,
-            held: false,
+            held: paused,
             batch_key: None,
             batch_items: items,
             fallback_of: Some(send_id),
@@ -194,4 +216,41 @@ async fn recompose_fallback(
     .await?;
     tx.commit().await?;
     Ok(inserted.is_some() && skip.is_none())
+}
+
+/// The row that says "no fallback can be made for this failed send" (C-7).
+struct Marker {
+    studio: StudioId,
+    user: UserId,
+    outbox_id: Uuid,
+    event: EventKey,
+    category: Option<Category>,
+    project: Option<ProjectId>,
+    key: String,
+    of: Uuid,
+    now: DateTime<Utc>,
+}
+
+impl Marker {
+    async fn write(&self, conn: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "insert into app.notify_sends \
+               (studio_id, outbox_id, event, user_id, channel, category, project_id, \
+                idempotency_key, status, cancel_reason, send_after, fallback_of, final_at) \
+             values ($1, $2, $3, $4, 'email', $5, $6, $7, 'cancelled', 'no_fallback', $8, $9, $8) \
+             on conflict (idempotency_key) do nothing",
+        )
+        .bind(self.studio.as_uuid())
+        .bind(self.outbox_id)
+        .bind(self.event.as_str())
+        .bind(self.user.as_uuid())
+        .bind(self.category.map(Category::as_str))
+        .bind(self.project.map(|p| p.as_uuid()))
+        .bind(&self.key)
+        .bind(self.now)
+        .bind(self.of)
+        .execute(conn)
+        .await?;
+        Ok(())
+    }
 }

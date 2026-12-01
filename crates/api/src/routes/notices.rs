@@ -194,11 +194,18 @@ async fn link(
         let Some(t) = db::notices::link_target(c, id).await? else {
             return Ok(None);
         };
-        let allowed = match t.project {
-            Some(project) => can(&p, Cap::ProjectView, Some(project)),
-            // A personal target (test message, digest) belongs to its recipient alone.
-            None => t.mine,
-        };
+        // S-7: only a path of this site ("/\host" is another site to a browser).
+        let app_path =
+            t.path.starts_with('/') && !t.path.starts_with("//") && !t.path.contains('\\');
+        // S-6: another person's notice only for someone on the same side who can open the
+        // project; a personal target (test message, digest) belongs to its recipient alone.
+        let allowed = app_path
+            && match t.project {
+                Some(project) => {
+                    (t.mine || t.same_side) && can(&p, Cap::ProjectView, Some(project))
+                }
+                None => t.mine,
+            };
         if !allowed {
             return Ok(None);
         }

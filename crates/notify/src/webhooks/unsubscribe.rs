@@ -3,7 +3,8 @@
 //! recomputes it, so a token only ever stops what it was made for.
 //!
 //! Tokens carry no expiry (the plan's 60-day expiry would break links in old emails, and
-//! stopping a category is harmless to replay). The mute is applied by `app.notify_unsubscribe`.
+//! stopping a category is harmless to replay). The mute is applied by `app.notify_unsubscribe`
+//! (0029: it says why it refused, [`Unsubscribed`]).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -35,19 +36,34 @@ pub fn check(
     mac.verify_slice(&given).is_ok()
 }
 
-/// Mute `category` on `channel` for `user` (`app.notify_unsubscribe`, `xp_app`). `false` when
-/// the user is unknown or inactive, or the category cannot be muted (alerts; the last channel
-/// of "recorded for you").
+/// What a one-click unsubscribe did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsubscribed {
+    /// Muted (or it already was).
+    Done,
+    /// An unknown or inactive person, or a category that cannot be stopped (alerts).
+    NotFound,
+    /// "Recorded for you" whose other channel cannot reach the person now (it is off, or
+    /// there is no working address or number): the settings page's rule (P-7).
+    LastChannel,
+}
+
+/// Mute `category` on `channel` for `user` (`app.notify_unsubscribe`, `xp_app`).
 pub async fn apply(
     conn: &mut PgConnection,
     user: UserId,
     category: Category,
     channel: Channel,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("select app.notify_unsubscribe($1, $2, $3)")
+) -> Result<Unsubscribed, sqlx::Error> {
+    let answer: String = sqlx::query_scalar("select app.notify_unsubscribe($1, $2, $3)")
         .bind(user.as_uuid())
         .bind(category.as_str())
         .bind(channel.as_str())
         .fetch_one(conn)
-        .await
+        .await?;
+    Ok(match answer.as_str() {
+        "ok" => Unsubscribed::Done,
+        "last_channel" => Unsubscribed::LastChannel,
+        _ => Unsubscribed::NotFound,
+    })
 }

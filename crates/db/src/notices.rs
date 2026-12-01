@@ -116,6 +116,9 @@ pub struct NoticeTarget {
     pub project: Option<ProjectId>,
     /// The caller is the notice's recipient (only then is it marked read).
     pub mine: bool,
+    /// The recipient is on the caller's side (gate S-6: only then may another person's notice
+    /// be followed).
+    pub same_side: bool,
 }
 
 /// The target of any notice in the caller's studio, or `None`. The caller must still check
@@ -124,15 +127,17 @@ pub async fn link_target(
     conn: &mut PgConnection,
     id: NoticeId,
 ) -> Result<Option<NoticeTarget>, sqlx::Error> {
-    let row: Option<(String, Option<Uuid>, bool)> =
-        sqlx::query_as("select target, project_id, mine from app.notify_notice_target($1)")
-            .bind(id.as_uuid())
-            .fetch_optional(conn)
-            .await?;
-    Ok(row.map(|(path, project, mine)| NoticeTarget {
+    let row: Option<(String, Option<Uuid>, bool, bool)> = sqlx::query_as(
+        "select target, project_id, mine, same_side from app.notify_notice_target($1)",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(path, project, mine, same_side)| NoticeTarget {
         path,
         project: project.map(ProjectId),
         mine,
+        same_side,
     }))
 }
 

@@ -1,9 +1,12 @@
 //! SES bounce, complaint and delivery events, delivered by SNS (D15).
 //!
-//! [`verify`] accepts a message only when it names our topic and its signature checks out
-//! against the certificate it points to (SignatureVersion 1 = SHA1, 2 = SHA256; the
-//! certificate URL must be `https://sns.<region>.amazonaws.com/….pem`; certificates are cached
-//! for 24 hours). Anything else is [`WebhookError::Forged`] and nothing is done.
+//! [`verify`] accepts a message only when it names our topic, is at most an hour old, and its
+//! signature checks out against the certificate it points to (SignatureVersion 1 = SHA1, 2 =
+//! SHA256). The certificate URL must be `https://sns.<region>.amazonaws.com[.cn]/….pem` with
+//! the region of our topic's ARN (gate S-1: `sns.s3.amazonaws.com` is an S3 bucket). Certificates
+//! are cached for 24 hours, failed fetches for 5 minutes, and at most [`FETCHES_PER_MINUTE`]
+//! uncached fetches go out a minute (S-3). Anything else is [`WebhookError::Forged`] and
+//! nothing is done.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -43,12 +46,50 @@ pub trait CertFetcher: Send + Sync {
 
 /// How long a certificate is kept.
 pub const CERT_CACHE: Duration = Duration::from_secs(24 * 3600);
+/// How long a failed fetch is remembered (the same URL is not fetched again meanwhile).
+pub const FAILED_CACHE: Duration = Duration::from_secs(5 * 60);
+/// Uncached certificate fetches per minute, process-wide (unsigned requests trigger them).
+pub const FETCHES_PER_MINUTE: usize = 10;
+/// The oldest message accepted (S-2: a captured message is not replayed later).
+pub const MAX_AGE: chrono::Duration = chrono::Duration::hours(1);
+
+/// Which uncached fetches may go out: not a URL that failed in the last [`FAILED_CACHE`], and
+/// at most [`FETCHES_PER_MINUTE`] in any minute.
+#[derive(Debug, Default)]
+pub struct FetchLimiter {
+    recent: Vec<Instant>,
+    failed: HashMap<String, Instant>,
+}
+
+impl FetchLimiter {
+    /// Whether `url` may be fetched at `now`; counts the fetch when it may.
+    pub fn allow(&mut self, url: &str, now: Instant) -> bool {
+        self.failed
+            .retain(|_, at| now.saturating_duration_since(*at) < FAILED_CACHE);
+        if self.failed.contains_key(url) {
+            return false;
+        }
+        self.recent
+            .retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+        if self.recent.len() >= FETCHES_PER_MINUTE {
+            return false;
+        }
+        self.recent.push(now);
+        true
+    }
+
+    /// Remember that fetching `url` failed.
+    pub fn failed(&mut self, url: &str, now: Instant) {
+        self.failed.insert(url.to_string(), now);
+    }
+}
 
 /// The real fetcher: HTTPS GET with a short timeout, no redirects, a size limit and a 24 h
 /// cache.
 pub struct HttpCertFetcher {
     client: reqwest::Client,
     cache: Mutex<HashMap<String, (Instant, String)>>,
+    limiter: Mutex<FetchLimiter>,
 }
 
 impl Default for HttpCertFetcher {
@@ -66,18 +107,11 @@ impl HttpCertFetcher {
                 .build()
                 .expect("a plain client builds"),
             cache: Mutex::new(HashMap::new()),
+            limiter: Mutex::new(FetchLimiter::default()),
         }
     }
-}
 
-#[async_trait]
-impl CertFetcher for HttpCertFetcher {
-    async fn pem(&self, url: &str) -> Result<String, WebhookError> {
-        if let Some((at, pem)) = self.cache.lock().expect("cache lock").get(url)
-            && at.elapsed() < CERT_CACHE
-        {
-            return Ok(pem.clone());
-        }
+    async fn fetch(&self, url: &str) -> Result<String, WebhookError> {
         let resp = self
             .client
             .get(url)
@@ -94,8 +128,36 @@ impl CertFetcher for HttpCertFetcher {
         if bytes.len() > 32 * 1024 {
             return Err(WebhookError::Certificate("too large".into()));
         }
-        let pem = String::from_utf8(bytes.to_vec())
-            .map_err(|_| WebhookError::Certificate("not text".into()))?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| WebhookError::Certificate("not text".into()))
+    }
+}
+
+#[async_trait]
+impl CertFetcher for HttpCertFetcher {
+    async fn pem(&self, url: &str) -> Result<String, WebhookError> {
+        if let Some((at, pem)) = self.cache.lock().expect("cache lock").get(url)
+            && at.elapsed() < CERT_CACHE
+        {
+            return Ok(pem.clone());
+        }
+        if !self
+            .limiter
+            .lock()
+            .expect("limiter lock")
+            .allow(url, Instant::now())
+        {
+            return Err(WebhookError::Certificate("fetch refused for now".into()));
+        }
+        let pem = match self.fetch(url).await {
+            Ok(pem) => pem,
+            Err(e) => {
+                self.limiter
+                    .lock()
+                    .expect("limiter lock")
+                    .failed(url, Instant::now());
+                return Err(e);
+            }
+        };
         self.cache
             .lock()
             .expect("cache lock")
@@ -104,24 +166,36 @@ impl CertFetcher for HttpCertFetcher {
     }
 }
 
-/// `https://sns.<region>.amazonaws.com[.cn]/…`: the only hosts SNS certificates and
-/// subscription URLs may come from. No port, no user info, no other host.
-pub fn sns_url_ok(url: &str) -> bool {
+/// The region of an SNS topic ARN (`arn:aws:sns:<region>:<account>:<name>`), when it is one.
+pub fn topic_region(topic_arn: &str) -> Option<&str> {
+    let parts: Vec<&str> = topic_arn.split(':').collect();
+    match parts.as_slice() {
+        ["arn", partition, "sns", region, _, _]
+            if partition.starts_with("aws")
+                && !region.is_empty()
+                && region
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') =>
+        {
+            Some(region)
+        }
+        _ => None,
+    }
+}
+
+/// `https://sns.<region>.amazonaws.com[.cn]/…` for exactly `region` (our topic's): the only
+/// hosts SNS certificates and subscription URLs may come from. No port, no user info, no other
+/// host, no other region (S-1).
+pub fn sns_url_ok(url: &str, region: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if host.is_empty() || host.contains(['@', ':', '\\']) {
+    if region.is_empty() || host.is_empty() || host.contains(['@', ':', '\\']) {
         return false;
     }
-    let Some(host) = host.strip_prefix("sns.") else {
-        return false;
-    };
-    let region = host
-        .strip_suffix(".amazonaws.com")
-        .or_else(|| host.strip_suffix(".amazonaws.com.cn"));
-    matches!(region, Some(r) if !r.is_empty()
-        && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    host == format!("sns.{region}.amazonaws.com")
+        || host == format!("sns.{region}.amazonaws.com.cn")
 }
 
 fn field<'a>(v: &'a Value, k: &'static str) -> Result<&'a str, WebhookError> {
@@ -180,11 +254,12 @@ fn public_key(pem: &str) -> Result<RsaPublicKey, WebhookError> {
         .map_err(|_| WebhookError::Certificate("not an RSA key".into()))
 }
 
-/// Verify an SNS message body for `topic_arn`.
+/// Verify an SNS message body for `topic_arn`, received at `now`.
 pub async fn verify(
     body: &[u8],
     topic_arn: &str,
     certs: &dyn CertFetcher,
+    now: DateTime<Utc>,
 ) -> Result<SnsMessage, WebhookError> {
     let v: Value = serde_json::from_slice(body).map_err(|_| WebhookError::Malformed("not json"))?;
     let kind = field(&v, "Type")?;
@@ -198,8 +273,19 @@ pub async fn verify(
     if topic_arn.is_empty() || field(&v, "TopicArn")? != topic_arn {
         return Err(WebhookError::Forged);
     }
+    let Some(region) = topic_region(topic_arn) else {
+        return Err(WebhookError::Forged);
+    };
+    // A message older than an hour (or from the future) is a replay: refused unchecked.
+    let sent = DateTime::parse_from_rfc3339(field(&v, "Timestamp")?)
+        .map_err(|_| WebhookError::Malformed("Timestamp"))?
+        .with_timezone(&Utc);
+    if sent < now - MAX_AGE || sent > now + MAX_AGE {
+        return Err(WebhookError::Forged);
+    }
     let cert_url = field(&v, "SigningCertURL")?;
-    if !sns_url_ok(cert_url) || !cert_url.ends_with(".pem") || cert_url.contains(['?', '#']) {
+    if !sns_url_ok(cert_url, region) || !cert_url.ends_with(".pem") || cert_url.contains(['?', '#'])
+    {
         return Err(WebhookError::Forged);
     }
     let version = field(&v, "SignatureVersion")?;
@@ -235,7 +321,7 @@ pub async fn verify(
         },
         "SubscriptionConfirmation" => {
             let url = field(&v, "SubscribeURL")?;
-            if !sns_url_ok(url) {
+            if !sns_url_ok(url, region) {
                 return Err(WebhookError::Forged);
             }
             SnsMessage::Confirm {
@@ -247,8 +333,8 @@ pub async fn verify(
 }
 
 /// Confirm a subscription by fetching its (host-checked) URL. No redirects.
-pub async fn confirm(subscribe_url: &str) -> Result<(), WebhookError> {
-    if !sns_url_ok(subscribe_url) {
+pub async fn confirm(subscribe_url: &str, topic_arn: &str) -> Result<(), WebhookError> {
+    if !topic_region(topic_arn).is_some_and(|r| sns_url_ok(subscribe_url, r)) {
         return Err(WebhookError::Forged);
     }
     let client = reqwest::Client::builder()

@@ -56,7 +56,7 @@ pub struct NotifierConfig {
     pub send_concurrency: usize,
     /// `SES_NOTIFY_MAX_PER_SECOND` (default 5).
     pub email_per_second: u32,
-    /// HMAC(OTP_HMAC_SECRET, "notify-unsubscribe"): signs one-click unsubscribe links.
+    /// HMAC(NOTIFY_UNSUBSCRIBE_SECRET, "notify-unsubscribe"): signs one-click unsubscribe links.
     pub unsubscribe_key: [u8; 32],
     /// `NOTIFIER_HEARTBEAT_FILE` (default `/tmp/xp-notifier-heartbeat`).
     pub heartbeat_file: PathBuf,
@@ -178,10 +178,11 @@ impl NotifierConfig {
         let req = |k: &'static str| get(k).ok_or(ConfigError::Missing(k));
         let opt = |k: &str, default: &str| get(k).unwrap_or_else(|| default.to_string());
 
-        let secret = req("OTP_HMAC_SECRET")?;
+        // S-4: a secret of its own; the notifier never holds the sign-in code secret.
+        let secret = req("NOTIFY_UNSUBSCRIBE_SECRET")?;
         if secret.len() < 32 {
             return Err(ConfigError::Invalid(
-                "OTP_HMAC_SECRET",
+                "NOTIFY_UNSUBSCRIBE_SECRET",
                 "must be at least 32 bytes".into(),
             ));
         }
@@ -362,7 +363,10 @@ mod tests {
 
     fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let mut m: HashMap<String, String> = [
-            ("OTP_HMAC_SECRET", "0123456789abcdef0123456789abcdef"),
+            (
+                "NOTIFY_UNSUBSCRIBE_SECRET",
+                "fedcba9876543210fedcba9876543210",
+            ),
             ("APP_ORIGIN", "http://localhost:5173"),
             ("NOTIFIER_DATABASE_URL", "postgres://xp_notifier@db/x"),
         ]
@@ -445,6 +449,29 @@ mod tests {
         assert!(c.stand_in(true) && c.stand_in(false));
         let local = NotifierConfig::from_lookup(lookup(&[])).unwrap();
         assert!(!local.stand_in(true));
+    }
+
+    #[test]
+    fn unsubscribe_links_have_a_secret_of_their_own() {
+        // S-4: the notifier never holds the sign-in code secret.
+        let c = NotifierConfig::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(
+            c.unsubscribe_key,
+            unsubscribe_key("fedcba9876543210fedcba9876543210")
+        );
+        let no_secret = |k: &str| {
+            (k != "NOTIFY_UNSUBSCRIBE_SECRET")
+                .then(|| lookup(&[("OTP_HMAC_SECRET", "0123456789abcdef0123456789abcdef")])(k))
+                .flatten()
+        };
+        assert_eq!(
+            NotifierConfig::from_lookup(no_secret).err(),
+            Some(ConfigError::Missing("NOTIFY_UNSUBSCRIBE_SECRET"))
+        );
+        assert!(matches!(
+            NotifierConfig::from_lookup(lookup(&[("NOTIFY_UNSUBSCRIBE_SECRET", "short")])),
+            Err(ConfigError::Invalid("NOTIFY_UNSUBSCRIBE_SECRET", _))
+        ));
     }
 
     #[test]

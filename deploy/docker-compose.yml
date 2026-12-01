@@ -87,6 +87,8 @@ x-api-env: &api-env
   APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
   APP_ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
   OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET (openssl rand -hex 32) in deploy/.env}
+  # Verifies one-click unsubscribe links (the notifier signs them with the same secret).
+  NOTIFY_UNSUBSCRIBE_SECRET: ${NOTIFY_UNSUBSCRIBE_SECRET:?set NOTIFY_UNSUBSCRIBE_SECRET (openssl rand -hex 32) in deploy/.env}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in deploy/.env}
   GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?set GOOGLE_CLIENT_SECRET in deploy/.env}
   GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN:?set GOOGLE_WORKSPACE_DOMAIN in deploy/.env}
@@ -303,8 +305,9 @@ services:
     environment:
       NOTIFIER_DATABASE_URL: postgres://xp_notifier:${NOTIFIER_DB_PASSWORD:?set NOTIFIER_DB_PASSWORD in deploy/.env}@postgres:5432/xperienz
       APP_ORIGIN: https://${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
-      # Signs one-click unsubscribe links (a key derived from it, never the secret itself).
-      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET (openssl rand -hex 32) in deploy/.env}
+      # Signs one-click unsubscribe links (a key derived from it). Its own secret: the notifier
+      # never holds the sign-in code secret (gate S-4).
+      NOTIFY_UNSUBSCRIBE_SECRET: ${NOTIFY_UNSUBSCRIBE_SECRET:?set NOTIFY_UNSUBSCRIBE_SECRET (openssl rand -hex 32) in deploy/.env}
       NOTIFY_EMAIL: ${NOTIFY_EMAIL:-off}
       NOTIFY_WHATSAPP: ${NOTIFY_WHATSAPP:-off}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}

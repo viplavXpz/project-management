@@ -15,6 +15,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, url }) => {
 	if (!res.ok) error(503, 'This link could not be opened right now. Try again in a moment.');
 	const { href } = (await res.json()) as { href: string };
 	// Only app paths: never another site.
-	if (!href.startsWith('/') || href.startsWith('//')) error(404, 'Not found');
+	// Only app paths: never another site ("//host" and "/\host" are both another site, S-7).
+	if (!href.startsWith('/') || href.startsWith('//') || href.includes('\\')) error(404, 'Not found');
 	redirect(303, href);
 };

@@ -36,7 +36,8 @@ pub struct Loaded {
     /// Announced once per (outbox action, subject), whatever the number of rows: a version
     /// shared again, a round's audit written twice.
     pub dedupe_by_subject: bool,
-    /// A batched event's item (`batch_items`): `{key, kind, id, item}`.
+    /// A batched event's item (`batch_items`): `{key, kind, id, item}`. `key` names the thing
+    /// (`{kind}:{id}`), so the same task or comment twice in one batch counts once (C-12).
     pub batch_item: Option<Value>,
     /// S3, `WhatsAppReply` with no project contact: the in-app notice goes to `who`, and the
     /// one email goes to the studio inbox (`NOTIFY_REPLY_TO`), not to each person.
@@ -356,8 +357,25 @@ pub async fn load(
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or_else(|| u32::try_from(stored_count).unwrap_or(0));
             let recorded_by = recorded.as_ref().map(|(_, n)| n.clone());
+            // QA-8: an over-limit round also asks for an extra round; the people who decide
+            // that hear it once, as the request (`ExtraRoundRequested`), not twice.
+            let mut exclude = exclude.clone();
+            if extra {
+                exclude.extend(
+                    recipients::resolve(
+                        conn,
+                        row.studio,
+                        project,
+                        &[Who::StudioHolders(Cap::ExtraRoundDecide)],
+                        &[],
+                        row.at,
+                    )
+                    .await?,
+                );
+            }
             Some(Loaded {
                 dedupe_by_subject: true,
+                exclude,
                 ..base(
                     EventFacts::FeedbackArrived {
                         project: label,
@@ -404,7 +422,7 @@ pub async fn load(
             };
             Some(Loaded {
                 batch_item: Some(json!({
-                    "key": format!("{}:{}", row.id, event.as_str()),
+                    "key": format!("comment:{comment}"),
                     "kind": "comment",
                     "id": comment,
                     "item": item,
@@ -425,13 +443,13 @@ pub async fn load(
         EventKey::AssignedToYou | EventKey::DatesChanged
             if matches!(
                 row.action.as_str(),
-                "milestone.assigned" | "milestone.updated" | "task.updated"
+                "milestone.assigned" | "milestone.updated" | "task.updated" | "task.created"
             ) =>
         {
             let (Some(label), Some(subject)) = (label, row.subject_id) else {
                 return Ok(None);
             };
-            let task = row.action == "task.updated";
+            let task = matches!(row.action.as_str(), "task.updated" | "task.created");
             // The item: its name and dates now, and who it concerns.
             let (name, start, end, people): (String, NaiveDate, NaiveDate, Who) = if task {
                 let t: Option<(String, NaiveDate, NaiveDate, Option<Uuid>)> = sqlx::query_as(
@@ -472,9 +490,10 @@ pub async fn load(
                 };
                 (name, start, end, who)
             };
+            let kind = if task { "task" } else { "milestone" };
             let item = json!({
-                "key": format!("{}:{}", row.id, event.as_str()),
-                "kind": if task { "task" } else { "milestone" },
+                "key": format!("{kind}:{subject}"),
+                "kind": kind,
                 "id": subject,
                 "item": name,
                 "span": [start, end],
@@ -505,12 +524,19 @@ pub async fn load(
                 return Ok(None);
             };
             let version = row.data.get("version").and_then(Value::as_i64).unwrap_or(1);
+            // The reminders' due day (owner answer Q1): two working days after sending.
+            let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
+            let plan_due = domain::notify::remind::default_due(
+                domain::planning::today_ist(row.at),
+                &calendar.cal(),
+            );
             Some(Loaded {
                 else_client_all: true,
                 ..base(
                     EventFacts::PlanSent {
                         project: label,
                         updated: version > 1,
+                        due_on: Some(plan_due),
                     },
                     vec![Who::ClientHolders(Cap::PlanConfirm)],
                     links::project_page(p),
@@ -789,35 +815,9 @@ pub async fn load(
                 links::project_page(p),
             ))
         }
-        EventKey::MilestoneDone => {
-            let (Some(p), Some(label), Some(milestone)) = (project, label, row.subject_id) else {
-                return Ok(None);
-            };
-            // Review milestones end by the client's approval and deliveries by the release,
-            // which announce themselves; internal milestones are the studio's own.
-            if matches!(
-                str_at(&row.data, &["by"]).as_deref(),
-                Some("review" | "release")
-            ) {
-                return Ok(None);
-            }
-            let m: Option<(String, String)> =
-                sqlx::query_as("select name, kind from app.milestones where id = $1")
-                    .bind(milestone)
-                    .fetch_optional(&mut *conn)
-                    .await?;
-            let Some((name, _)) = m.filter(|(_, k)| k != "internal" && k != "review") else {
-                return Ok(None);
-            };
-            Some(base(
-                EventFacts::MilestoneDone {
-                    project: label,
-                    milestone: name,
-                },
-                vec![Who::ClientAll],
-                links::project_page(p),
-            ))
-        }
+        // Ruling at the gate (S2-R3): a milestone set to Done is not announced at all (review
+        // milestones end by approval, deliveries by their release; the rest is the studio's).
+        EventKey::MilestoneDone => None,
         EventKey::ClientApproved => {
             let (Some(p), Some(label), Some(version)) = (project, label, row.subject_id) else {
                 return Ok(None);
@@ -914,14 +914,14 @@ pub async fn load(
             let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            let r: Option<(String, NaiveDate, Uuid)> = sqlx::query_as(
-                "select milestone_name, to_date, requested_by from app.date_change_requests \
-                 where id = $1",
+            let r: Option<(String, NaiveDate, Uuid, Option<String>)> = sqlx::query_as(
+                "select milestone_name, to_date, requested_by, decision_note \
+                 from app.date_change_requests where id = $1",
             )
             .bind(request)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, to, requester)) = r else {
+            let Some((milestone, to, requester, note)) = r else {
                 return Ok(None);
             };
             Some(base(
@@ -930,6 +930,7 @@ pub async fn load(
                     milestone,
                     to: date_at(&row.data, &["to"]).unwrap_or(to),
                     approved: row.action == "date_change.approved",
+                    note,
                 },
                 vec![
                     Who::User(UserId(requester)),

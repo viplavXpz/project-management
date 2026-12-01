@@ -79,7 +79,9 @@ pub async fn live_stream(
         .map(|t| t.hash())
         .ok_or(ApiError::SignedOut)?;
     let hub = state.live.clone();
-    let Ok(guard) = hub.register(principal.user_id) else {
+    // S-9: streams count against the person signed in: a preview against the Admin, never
+    // against the client being previewed (whose own streams it must not close).
+    let Ok(guard) = hub.register(principal.preview_of.unwrap_or(principal.user_id)) else {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "error": "live_busy" })),

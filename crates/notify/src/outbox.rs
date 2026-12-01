@@ -8,11 +8,24 @@ use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::alerts::{AdminAlert, AlertKind, raise_in};
+
 /// How long a claim holds a row before another notifier may take it.
 pub const LEASE_SECS: i64 = 120;
 /// After this many failed passes a row is given up (marked done with its error), so one bad
-/// row can never block the queue.
+/// row can never block the queue; Admins are told (`delivery_failing`, C-10).
 pub const MAX_ATTEMPTS: i32 = 5;
+
+/// The wait before a failed row is claimed again, after its `attempt`-th failure: 1 min,
+/// 5 min, 30 min, 2 h (C-10: a failing row is not retried every tick).
+pub fn retry_backoff(attempt: i32) -> Duration {
+    Duration::minutes(match attempt {
+        ..=1 => 1,
+        2 => 5,
+        3 => 30,
+        _ => 120,
+    })
+}
 
 /// One claimed outbox row.
 #[derive(Debug, Clone)]
@@ -97,7 +110,8 @@ pub async fn claim(
         "update app.notify_outbox set status = 'leased', lease_token = $1, \
            lease_expires_at = $2 + make_interval(secs => $4), attempts = attempts + 1 \
          where id in (select id from app.notify_outbox \
-                      where status = 'pending' or (status = 'leased' and lease_expires_at < $2) \
+                      where (status = 'pending' and (retry_after is null or retry_after <= $2)) \
+                         or (status = 'leased' and lease_expires_at < $2) \
                       order by created_at, id limit $3 for update skip locked) \
          returning {COLUMNS}"
     ))
@@ -169,8 +183,9 @@ pub async fn mark_done(
     mark_done_in(&mut conn, r, now, None).await
 }
 
-/// Processing failed: record the error and hand the row back (pending), or give it up after
-/// [`MAX_ATTEMPTS`]. Fenced by the lease token.
+/// Processing failed: record the error and hand the row back (pending, retried after
+/// [`retry_backoff`]), or give it up after [`MAX_ATTEMPTS`] and raise `delivery_failing`
+/// (C-10). Fenced by the lease token.
 pub async fn release_failed(
     db: &PgPool,
     r: &OutboxRow,
@@ -180,18 +195,37 @@ pub async fn release_failed(
     let error: String = error.chars().take(2000).collect();
     if r.attempts >= MAX_ATTEMPTS {
         tracing::error!(outbox = %r.id, action = %r.action, "giving up an outbox row: {error}");
-        let mut conn = db.acquire().await?;
-        mark_done_in(&mut conn, r, now, Some(&error)).await?;
+        let mut tx = db.begin().await?;
+        if mark_done_in(&mut tx, r, now, Some(&error)).await? {
+            let day = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+            raise_in(
+                &mut tx,
+                Some(r.studio),
+                &AdminAlert {
+                    kind: AlertKind::DeliveryFailing,
+                    dedupe_key: format!("delivery_failing:outbox:{day}"),
+                    title: "Notifications could not be prepared".into(),
+                    detail: format!(
+                        "A change ({}) was given up after {MAX_ATTEMPTS} tries, so nobody was told about it. The notifier log has the error.",
+                        r.action.chars().take(80).collect::<String>()
+                    ),
+                },
+                now,
+            )
+            .await?;
+        }
+        tx.commit().await?;
         return Ok(());
     }
     sqlx::query(
         "update app.notify_outbox set status = 'pending', lease_token = null, lease_expires_at = null, \
-           last_error = $3 \
+           last_error = $3, retry_after = $4 \
          where id = $1 and status = 'leased' and lease_token = $2",
     )
     .bind(r.id)
     .bind(r.lease_token)
     .bind(error)
+    .bind(now + retry_backoff(r.attempts))
     .execute(db)
     .await?;
     Ok(())

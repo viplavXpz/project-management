@@ -380,8 +380,8 @@ async fn relevance_cancels_stale_sends(pool: PgPool) {
         assert_eq!(s.cancel_reason.as_deref(), Some("version_unshared"));
         assert!(!s.has_payload);
     }
-    // The in-app notices stay.
-    assert_eq!(notices(&w).await.len(), 2);
+    // QA-4: the in-app notices go too (no longer true).
+    assert_eq!(notices(&w).await.len(), 0);
 
     // (2) A plan sent at night and confirmed before its message goes.
     sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
@@ -501,9 +501,13 @@ async fn crash_mid_call_sends_at_most_twice(pool: PgPool) {
         }
     }
     // While the lease runs nothing is sent again.
-    assert_eq!(deliver(&w, t0() + Duration::seconds(30)).await.sent, 0);
+    let lease = notify::deliver::lease_secs(20);
+    assert_eq!(
+        deliver(&w, t0() + Duration::seconds(lease - 1)).await.sent,
+        0
+    );
     // After it expires the send is retried: a second copy at most (documented).
-    let later = t0() + Duration::seconds(61);
+    let later = t0() + Duration::seconds(lease + 1);
     let r = deliver(&w, later).await;
     assert_eq!(r.sent, 2);
     let copies = w

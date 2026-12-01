@@ -194,6 +194,15 @@ pub async fn still_true(
                 Relevance::Cancelled("note_replaced")
             }
         }
+        // A day's list of reminders goes while anything on it still waits (delivery then says
+        // only what still does).
+        EventKey::Reminder if send.batch_count > 1 => {
+            if crate::reminders::items_left(conn, send).await?.is_empty() {
+                Relevance::Cancelled("no_longer_waiting")
+            } else {
+                Relevance::True
+            }
+        }
         EventKey::Reminder => {
             // Approved, confirmed, answered, recorded or withdrawn since the scan: stop.
             let (Some(key), Some(project)) =

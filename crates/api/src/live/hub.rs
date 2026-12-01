@@ -6,6 +6,13 @@
 //! hub also counts streams: 10 per person (the eleventh closes the oldest) and 2,000 per process
 //! (`503 live_busy` beyond).
 //!
+//! **Long transactions stall the horizon (C-13).** `app.live_read` only returns hints below the
+//! oldest transaction still running in the cluster (a hint of a transaction that commits later
+//! must not be skipped). A transaction held open for minutes (a migration, a stuck session,
+//! `idle_in_transaction_session_timeout` is 30 s for the runtime roles) therefore holds every
+//! stream back until it ends: hints arrive late, none is lost. The monitoring line below shows
+//! the streams; a stall shows as hints arriving in one burst.
+//!
 //! The reader starts on the first subscription, so a process (or a test) that never opens a
 //! stream never holds a listening connection. [`Hub::stop`] ends the reader and every stream
 //! (graceful shutdown waits for open connections, and a stream never ends by itself).
@@ -165,8 +172,24 @@ impl Hub {
                 Ok::<(), sqlx::Error>(())
             })
             .await?;
+        Ok(self.subscribe_now())
+    }
+
+    /// A receiver and the horizon, without starting the reader.
+    fn subscribe_now(&self) -> (broadcast::Receiver<HubEvent>, u64) {
         let rx = self.tx.subscribe();
-        Ok((rx, self.horizon()))
+        (rx, self.horizon())
+    }
+
+    /// Move the horizon past a batch the reader read, then broadcast it (C-6: in this order,
+    /// a stream subscribing in between is handed the new horizon and skips the batch it then
+    /// receives; the other order handed it the old horizon and the batch was already gone).
+    fn publish(&self, b: Batch) {
+        self.horizon.store(b.to, Ordering::Release);
+        if !b.hints.is_empty() {
+            // No receivers is fine.
+            let _ = self.tx.send(HubEvent::Batch(Arc::new(b)));
+        }
     }
 
     /// Register a stream of `user`: the eleventh of one person closes their oldest; beyond
@@ -289,12 +312,7 @@ impl Hub {
                     if b.to <= from {
                         return;
                     }
-                    let to = b.to;
-                    if !b.hints.is_empty() {
-                        // No receivers is fine.
-                        let _ = self.tx.send(HubEvent::Batch(Arc::new(b)));
-                    }
-                    self.horizon.store(to, Ordering::Release);
+                    self.publish(b);
                 }
                 Ok(ReadOutcome::TooOld { horizon }) => {
                     tracing::warn!("live: the hub's cursor was pruned; every stream resets");
@@ -308,5 +326,64 @@ impl Hub {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::{Hint, Topic};
+
+    fn hint(txid: u64) -> Hint {
+        Hint {
+            txid,
+            project: None,
+            audience: crate::live::Audience::Both,
+            user: None,
+            topic: Topic::Project,
+            subject: None,
+        }
+    }
+
+    /// C-6: a stream subscribing while the reader publishes gets every batch past the horizon
+    /// it was handed (it never starts at a horizon the reader already broadcast past).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn subscribers_never_miss_a_batch() {
+        let db = PgPool::connect_lazy("postgres://unused@localhost/unused").unwrap();
+        let hub = Hub::new(db);
+        let publisher = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                for n in 0..20_000u64 {
+                    hub.publish(Batch {
+                        from: n,
+                        to: n + 1,
+                        hints: vec![hint(n)],
+                    });
+                }
+            })
+        };
+        let mut gaps = 0;
+        for _ in 0..2_000 {
+            let (mut rx, horizon) = hub.subscribe_now();
+            // The first batch this subscriber sees must start at or before its horizon.
+            let first = loop {
+                match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                    Ok(Ok(HubEvent::Batch(b))) if b.to > horizon => break Some(b),
+                    Ok(Ok(_)) => continue,
+                    _ => break None,
+                }
+            };
+            if let Some(b) = first
+                && b.from > horizon
+            {
+                gaps += 1;
+            }
+            if publisher.is_finished() {
+                break;
+            }
+        }
+        publisher.join().unwrap();
+        assert_eq!(gaps, 0, "subscribers started past a batch they never got");
     }
 }

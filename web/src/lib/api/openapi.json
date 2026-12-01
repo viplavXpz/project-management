@@ -7793,6 +7793,8 @@
         "required": [
           "email",
           "whatsapp",
+          "queue",
+          "recent_alerts",
           "failed_7d"
         ],
         "properties": {
@@ -7814,6 +7816,16 @@
               "$ref": "#/components/schemas/UnreachablePersonView"
             },
             "description": "Only with `users.manage`."
+          },
+          "queue": {
+            "$ref": "#/components/schemas/QueueView"
+          },
+          "recent_alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecentAlertView"
+            },
+            "description": "The 20 latest admin alerts, newest first."
           },
           "whatsapp": {
             "$ref": "#/components/schemas/WhatsAppStatusView"
@@ -12898,7 +12910,9 @@
           "email",
           "time_zone",
           "quiet_hours",
-          "reachable"
+          "reachable",
+          "email_live",
+          "whatsapp_live"
         ],
         "properties": {
           "categories": {
@@ -12909,6 +12923,10 @@
           },
           "email": {
             "$ref": "#/components/schemas/EmailState"
+          },
+          "email_live": {
+            "type": "boolean",
+            "description": "Notification email really goes out (`NOTIFY_EMAIL=on`, P-3). Off: messages are only\nrecorded, and the page must not promise them."
           },
           "quiet_hours": {
             "type": "string",
@@ -12923,6 +12941,10 @@
           },
           "whatsapp": {
             "$ref": "#/components/schemas/WhatsAppState"
+          },
+          "whatsapp_live": {
+            "type": "boolean",
+            "description": "WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3)."
           }
         }
       },
@@ -13875,6 +13897,24 @@
           }
         }
       },
+      "QueueView": {
+        "type": "object",
+        "description": "Messages waiting to go (P-9): held (quiet hours, or email paused) and queued.",
+        "required": [
+          "held",
+          "queued"
+        ],
+        "properties": {
+          "held": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ReadBody": {
         "type": "object",
         "properties": {
@@ -13887,6 +13927,32 @@
               "$ref": "#/components/schemas/NoticeId"
             },
             "description": "Notices to mark read; leave out for all."
+          }
+        }
+      },
+      "RecentAlertView": {
+        "type": "object",
+        "description": "An admin alert raised lately (P-9).",
+        "required": [
+          "kind",
+          "title",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -16870,7 +16936,8 @@
           "available",
           "on",
           "informed",
-          "unreachable"
+          "unreachable",
+          "opted_out_by_reply"
         ],
         "properties": {
           "available": {
@@ -16884,6 +16951,10 @@
           "on": {
             "type": "boolean",
             "description": "WhatsApp messages may be sent (a phone, and not opted out)."
+          },
+          "opted_out_by_reply": {
+            "type": "boolean",
+            "description": "WhatsApp is off because the person replied STOP on WhatsApp (P-8)."
           },
           "phone": {
             "type": [

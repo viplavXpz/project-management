@@ -201,9 +201,10 @@ async fn reminder_stops_when_done(pool: PgPool) {
     assert_eq!(before.len(), 4, "Riya and Lou, email and WhatsApp");
     assert_eq!(before[0].event, "reminder");
 
-    // The client sends feedback between the scan and the send.
+    // The client sends feedback between the scan and the send (the day's reminders gather
+    // for 5 minutes, one message per person).
     w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
-    let r = deliver(&w, now).await;
+    let r = deliver(&w, now + Duration::minutes(5)).await;
     assert!(r.cancelled >= 2, "{r:?}");
     // Lou's messages wait for 09:00 in Los Angeles; they are re-checked when they fall due.
     deliver(&w, now + Duration::days(1)).await;

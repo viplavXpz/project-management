@@ -2195,6 +2195,9 @@ export interface components {
             failed_7d: components["schemas"]["FailureCountView"][];
             /** @description Only with `users.manage`. */
             people?: components["schemas"]["UnreachablePersonView"][] | null;
+            queue: components["schemas"]["QueueView"];
+            /** @description The 20 latest admin alerts, newest first. */
+            recent_alerts: components["schemas"]["RecentAlertView"][];
             whatsapp: components["schemas"]["WhatsAppStatusView"];
         };
         /** @description One user for the Admin. Absent (not null) when it does not apply. */
@@ -3758,12 +3761,19 @@ export interface components {
         NotifySettings: {
             categories: components["schemas"]["CategoryRow"][];
             email: components["schemas"]["EmailState"];
+            /**
+             * @description Notification email really goes out (`NOTIFY_EMAIL=on`, P-3). Off: messages are only
+             *     recorded, and the page must not promise them.
+             */
+            email_live: boolean;
             /** @description Always "21:00-09:00", in the person's own time zone. */
             quiet_hours: string;
             /** @description At least one channel can reach the person now. */
             reachable: boolean;
             time_zone: components["schemas"]["TimeZoneState"];
             whatsapp: components["schemas"]["WhatsAppState"];
+            /** @description WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3). */
+            whatsapp_live: boolean;
         };
         /**
          * @description A decision the studio recorded on the client's behalf, as the client reads it: how, when
@@ -4071,9 +4081,23 @@ export interface components {
         ProjectWatermarkBody: {
             enabled: boolean;
         };
+        /** @description Messages waiting to go (P-9): held (quiet hours, or email paused) and queued. */
+        QueueView: {
+            /** Format: int64 */
+            held: number;
+            /** Format: int64 */
+            queued: number;
+        };
         ReadBody: {
             /** @description Notices to mark read; leave out for all. */
             ids?: components["schemas"]["NoticeId"][] | null;
+        };
+        /** @description An admin alert raised lately (P-9). */
+        RecentAlertView: {
+            at: string;
+            detail?: string | null;
+            kind: string;
+            title: string;
         };
         RecordApprovalBody: {
             agreed: components["schemas"]["AgreementBody"];
@@ -5007,6 +5031,8 @@ export interface components {
             informed: boolean;
             /** @description WhatsApp messages may be sent (a phone, and not opted out). */
             on: boolean;
+            /** @description WhatsApp is off because the person replied STOP on WhatsApp (P-8). */
+            opted_out_by_reply: boolean;
             /** @description The phone, for display (E.164). */
             phone?: string | null;
             /** @description Meta said the number is not on WhatsApp; WhatsApp is skipped for now. */

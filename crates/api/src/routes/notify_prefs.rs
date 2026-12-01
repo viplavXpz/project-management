@@ -88,6 +88,8 @@ pub struct WhatsAppState {
     /// The phone, for display (E.164).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phone: Option<String>,
+    /// WhatsApp is off because the person replied STOP on WhatsApp (P-8).
+    pub opted_out_by_reply: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -124,6 +126,11 @@ pub struct NotifySettings {
     pub quiet_hours: String,
     /// At least one channel can reach the person now.
     pub reachable: bool,
+    /// Notification email really goes out (`NOTIFY_EMAIL=on`, P-3). Off: messages are only
+    /// recorded, and the page must not promise them.
+    pub email_live: bool,
+    /// WhatsApp notifications really go out (`NOTIFY_WHATSAPP=on`, P-3).
+    pub whatsapp_live: bool,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -276,6 +283,8 @@ async fn read(
             informed: profile.whatsapp_informed_at.is_some(),
             unreachable,
             phone,
+            opted_out_by_reply: profile.whatsapp_opted_out_at.is_some()
+                && profile.whatsapp_opt_out_source == Some(ConsentSource::WhatsAppReply),
         },
         email: EmailState {
             address: email,
@@ -287,6 +296,8 @@ async fn read(
         },
         quiet_hours: QUIET_HOURS.to_string(),
         reachable,
+        email_live: state.config.notify_email_on,
+        whatsapp_live: state.config.notify_whatsapp_on,
     }))
 }
 

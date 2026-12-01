@@ -133,6 +133,9 @@ pub struct Config {
     pub aws_ses_account_id: String,
     /// `WHATSAPP_APP_SECRET`: signs Meta's webhook bodies (empty: refused).
     pub whatsapp_app_secret: String,
+    /// `NOTIFY_UNSUBSCRIBE_SECRET`: the notifier's own secret for one-click unsubscribe links
+    /// (gate S-4: never the sign-in code secret). Empty: every unsubscribe link is refused.
+    pub notify_unsubscribe_secret: String,
     /// `WHATSAPP_WEBHOOK_VERIFY_TOKEN`: answered on Meta's `GET` handshake (empty: refused).
     pub whatsapp_webhook_verify_token: String,
     /// `NOTIFY_EMAIL=on|off` / `NOTIFY_WHATSAPP=on|off` (default off): shown on the admin page.
@@ -191,6 +194,7 @@ impl std::fmt::Debug for Config {
             .field("ses_sns_topic_arn", &self.ses_sns_topic_arn)
             .field("aws_ses_account_id", &self.aws_ses_account_id)
             .field("whatsapp_app_secret", &R)
+            .field("notify_unsubscribe_secret", &R)
             .field("whatsapp_webhook_verify_token", &R)
             .field("notify_email_on", &self.notify_email_on)
             .field("notify_whatsapp_on", &self.notify_whatsapp_on)
@@ -437,6 +441,7 @@ impl Config {
             ses_sns_topic_arn: opt("SES_SNS_TOPIC_ARN", ""),
             aws_ses_account_id: opt("AWS_SES_ACCOUNT_ID", ""),
             whatsapp_app_secret: opt("WHATSAPP_APP_SECRET", ""),
+            notify_unsubscribe_secret: opt("NOTIFY_UNSUBSCRIBE_SECRET", ""),
             whatsapp_webhook_verify_token: opt("WHATSAPP_WEBHOOK_VERIFY_TOKEN", ""),
             notify_email_on: on_off("NOTIFY_EMAIL", get("NOTIFY_EMAIL"))?,
             notify_whatsapp_on: on_off("NOTIFY_WHATSAPP", get("NOTIFY_WHATSAPP"))?,
@@ -594,6 +599,10 @@ impl Config {
             ("MIGRATOR_DATABASE_URL", "postgres://unused"),
             ("APP_ORIGIN", "http://localhost:5173"),
             ("OTP_HMAC_SECRET", "test-secret-test-secret-test-secret-00"),
+            (
+                "NOTIFY_UNSUBSCRIBE_SECRET",
+                "test-unsubscribe-secret-test-unsubscribe-00",
+            ),
             // Retries of failed sends without real waiting.
             ("DELIVERY_RETRY_BASE_MS", "5"),
             // The API tests put a `MemoryStore` into the state themselves.

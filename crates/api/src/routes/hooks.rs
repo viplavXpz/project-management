@@ -28,7 +28,7 @@ use domain::notify::catalogue::{Category, Channel};
 use notify::webhooks::{
     MAX_BODY, meta,
     sns::{self, HttpCertFetcher, SnsMessage},
-    unsubscribe,
+    unsubscribe::{self, Unsubscribed},
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -74,7 +74,7 @@ async fn ses(State(state): State<AppState>, body: Bytes) -> Result<Response, Api
     let Some(topic) = topic(&state) else {
         return Ok(forbidden());
     };
-    let message = match sns::verify(&body, topic, &*CERTS).await {
+    let message = match sns::verify(&body, topic, &*CERTS, state.clock.now()).await {
         Ok(m) => m,
         Err(e) => {
             tracing::warn!("ses webhook refused: {e}");
@@ -83,7 +83,7 @@ async fn ses(State(state): State<AppState>, body: Bytes) -> Result<Response, Api
     };
     match message {
         SnsMessage::Confirm { subscribe_url } => {
-            if let Err(e) = sns::confirm(&subscribe_url).await {
+            if let Err(e) = sns::confirm(&subscribe_url, topic).await {
                 tracing::warn!("sns subscription not confirmed: {e}");
                 return Err(ApiError::Internal("sns_confirm_failed"));
             }
@@ -207,7 +207,12 @@ fn link(state: &AppState, q: UnsubscribeQuery) -> Option<Link> {
     {
         return None;
     }
-    let key = notify::config::unsubscribe_key(&state.config.otp_hmac_secret);
+    // S-4: the notifier's own secret; none set, no link is valid.
+    let secret = state.config.notify_unsubscribe_secret.as_str();
+    if secret.is_empty() {
+        return None;
+    }
+    let key = notify::config::unsubscribe_key(secret);
     unsubscribe::check(&key, user, category, channel, &token).then_some(Link {
         user,
         category,
@@ -229,10 +234,11 @@ async fn unsubscribe_one_click(
         return Err(ApiError::NotFound);
     };
     let mut conn = state.db.acquire().await?;
-    if unsubscribe::apply(&mut conn, l.user, l.category, l.channel).await? {
-        Ok(StatusCode::NO_CONTENT.into_response())
-    } else {
-        Err(ApiError::NotFound)
+    match unsubscribe::apply(&mut conn, l.user, l.category, l.channel).await? {
+        Unsubscribed::Done => Ok(StatusCode::NO_CONTENT.into_response()),
+        // P-7: the settings page's rule; the page says why in a sentence of its own.
+        Unsubscribed::LastChannel => Err(ApiError::Unprocessable("last_channel")),
+        Unsubscribed::NotFound => Err(ApiError::NotFound),
     }
 }
 

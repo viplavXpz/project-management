@@ -105,7 +105,8 @@ async fn plan_sent_to_confirmers(pool: PgPool) {
     assert_eq!(ids(&all, "plan_sent"), set(&[w.riya, w.lou]));
     let n = of_event(&all, w.riya, "plan_sent")[0];
     assert_eq!(n.3, "Kestrel film: the plan is ready for you to confirm");
-    assert_eq!(n.4, "Check the dates and confirm the plan.");
+    // QA-10: due two working days after sending (Tue 1 Dec -> Thu 3 Dec).
+    assert_eq!(n.4, "Check the dates and confirm the plan by Thu 3 Dec.");
     assert_eq!(n.5, format!("/projects/{}", w.project));
     assert_eq!(all.len(), 2);
 }
@@ -416,12 +417,12 @@ async fn studio_note_replaced_cancels_the_queued_message(pool: PgPool) {
         assert_eq!(x.status, "cancelled", "{x:?}");
         assert_eq!(x.cancel_reason.as_deref(), Some("note_replaced"));
     }
-    // The in-app notices stay.
-    assert_eq!(ids(&notices(&w).await, "studio_note").len(), 3);
+    // QA-4: what is no longer true leaves the bell too.
+    assert_eq!(ids(&notices(&w).await, "studio_note").len(), 0);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn milestone_done_in_app_only(pool: PgPool) {
+async fn milestone_done_is_never_announced(pool: PgPool) {
     let w = world(pool).await;
     let delivery =
         w.s.milestone(
@@ -445,58 +446,29 @@ async fn milestone_done_in_app_only(pool: PgPool) {
         )
         .await
         .unwrap();
-    // Done from the Planning page on a delivery milestone: announced to the client, in-app.
-    audit(
-        &w,
-        w.lead,
-        "milestone.status",
-        "milestone",
-        delivery.as_uuid(),
-        json!({"project": w.project, "status": "done"}),
-        t0(),
-    )
-    .await;
-    // Internal and review milestones, a status other than done, and a release's own finish
-    // (the release is announced as the finals) say nothing.
-    audit(
-        &w,
-        w.lead,
-        "milestone.status",
-        "milestone",
-        internal.as_uuid(),
-        json!({"project": w.project, "status": "done"}),
-        t0(),
-    )
-    .await;
-    audit(
-        &w,
-        w.lead,
-        "milestone.status",
-        "milestone",
-        w.milestone.as_uuid(),
-        json!({"project": w.project, "by": "review", "after": {"status": "done"}}),
-        t0(),
-    )
-    .await;
-    audit(
-        &w,
-        w.lead,
-        "milestone.status",
-        "milestone",
-        delivery.as_uuid(),
-        json!({"project": w.project, "by": "release", "after": {"status": "done"}}),
-        t0(),
-    )
-    .await;
+    // Gate ruling (S2-R3): a milestone set to Done is never announced, whatever kind.
+    for (m, data) in [
+        (delivery, json!({"project": w.project, "status": "done"})),
+        (internal, json!({"project": w.project, "status": "done"})),
+        (
+            delivery,
+            json!({"project": w.project, "by": "release", "after": {"status": "done"}}),
+        ),
+    ] {
+        audit(
+            &w,
+            w.lead,
+            "milestone.status",
+            "milestone",
+            m.as_uuid(),
+            data,
+            t0(),
+        )
+        .await;
+    }
     fanout(&w, t0()).await;
-    let all = notices(&w).await;
-    assert_eq!(ids(&all, "milestone_done"), set(&[w.riya, w.lou, w.viewer]));
-    assert_eq!(all.len(), 3);
-    assert_eq!(
-        of_event(&all, w.riya, "milestone_done")[0].3,
-        "Kestrel film: Delivery is done"
-    );
-    assert!(sends(&w).await.is_empty(), "in-app only");
+    assert!(notices(&w).await.is_empty());
+    assert!(sends(&w).await.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------

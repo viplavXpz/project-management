@@ -5,6 +5,7 @@ mod common;
 mod deliver;
 mod digest;
 mod fanout;
+mod fixes;
 mod outbox;
 mod recipients;
 mod reminders;

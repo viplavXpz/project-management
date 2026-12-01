@@ -150,3 +150,28 @@ test('client_never_sees_logged_comment_live', async ({ page, browser, request })
 	expect(refetches).toBe(0);
 	await expect(page.locator('body')).not.toContainText(body);
 });
+
+test('project_home_refreshes_from_live_hints', async ({ page, browser }) => {
+	// QA-2: the project page's load fetches the API directly (untracked by SvelteKit); it
+	// declares `app:project:{id}`, which the live invalidator emits for planning changes.
+	const res = await page.request.post(`${API}/api/test/schedule-fixture`, { data: { size: 'small' } });
+	expect(res.ok(), await res.text()).toBeTruthy();
+	const f = (await res.json()) as { lead_email: string; projects: Record<string, string>; milestones: Record<string, string> };
+
+	await signInAs(page, f.lead_email);
+	const opened = liveOpen(page);
+	await page.goto(`/projects/${f.projects.c}`);
+	await page.locator('html[data-hydrated]').waitFor();
+	await opened;
+	await mark(page);
+
+	const tab = await other(browser, f.lead_email);
+	const renamed = 'Storyboard (home live)';
+	const patch = await tab.request.patch(`/api/projects/${f.projects.c}/milestones/${f.milestones.c_storyboard}`, {
+		data: { name: renamed }
+	});
+	expect(patch.ok(), await patch.text()).toBeTruthy();
+
+	await expect(page.getByText(renamed).first()).toBeVisible({ timeout: 5_000 });
+	await notReloaded(page);
+});

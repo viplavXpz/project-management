@@ -8,7 +8,7 @@ use db::notify_side::{Contact, contacts};
 use domain::ids::{ProjectId, StudioId, UserId};
 use domain::notify::catalogue::{Category, Channel, EventKey, Quiet, SourceRef, route, spec};
 use domain::notify::quiet;
-use domain::notify::wording::{Composed, compose};
+use domain::notify::wording::{Composed, EventFacts, compose};
 use domain::principal::Side;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -44,6 +44,40 @@ impl FanoutReport {
 /// A batched send stays open to new items while it goes later than this (Concurrency rule 3:
 /// the delivery claim only takes sends that are due, so the two never overlap).
 pub const BATCH_OPEN_MARGIN_SECS: i64 = 30;
+
+/// Reminders are one message per person per day (owner ruling, gate): the day's scan writes
+/// all its rows at once, and their sends gather in one batch for this long.
+pub const REMINDER_BATCH_MINUTES: u32 = 5;
+
+/// The batch window of `event` in minutes (0 = not batched).
+pub fn batch_minutes(event: EventKey) -> u32 {
+    match event {
+        EventKey::Reminder => REMINDER_BATCH_MINUTES,
+        e => spec(e).batch_minutes,
+    }
+}
+
+/// The batch a send of `event` to `user` joins: per (event, person, project) for batched
+/// events, and per (person, IST day) for reminders, whatever the project.
+pub fn batch_key(
+    event: EventKey,
+    user: UserId,
+    project: Option<ProjectId>,
+    at: DateTime<Utc>,
+) -> Option<String> {
+    match event {
+        EventKey::Reminder => Some(format!(
+            "reminder:{user}:{}",
+            domain::planning::today_ist(at)
+        )),
+        e if spec(e).batch_minutes > 0 => Some(format!(
+            "{}:{user}:{}",
+            e.as_str(),
+            project.map_or_else(|| "-".to_string(), |p| p.to_string())
+        )),
+        _ => None,
+    }
+}
 
 /// Claim up to `limit` outbox rows and fan each out. A row that fails is handed back with its
 /// error (and given up after `outbox::MAX_ATTEMPTS`).
@@ -124,6 +158,7 @@ async fn process(
             facts::resolve_project(&mut tx, row).await?
         };
         let paused = email_paused(&mut tx, row.studio).await?;
+        answered_request(&mut tx, row).await?;
         for event in events {
             if let Some(loaded) = facts::load(&mut tx, event, row, project).await? {
                 fan_event(&mut tx, cfg, row, event, &loaded, paused, now, &mut report).await?;
@@ -133,6 +168,29 @@ async fn process(
     outbox::mark_done_in(&mut tx, row, now, None).await?;
     tx.commit().await?;
     Ok(Some(report))
+}
+
+/// QA-5: once a date-change request is answered, its notices stop asking for an answer.
+async fn answered_request(conn: &mut PgConnection, row: &OutboxRow) -> Result<(), sqlx::Error> {
+    let body = match row.action.as_str() {
+        "date_change.approved" => "This request was approved.",
+        "date_change.declined" => "This request was declined.",
+        _ => return Ok(()),
+    };
+    let Some(request) = row.subject_id else {
+        return Ok(());
+    };
+    sqlx::query(
+        "update app.notifications n set body = $3 from app.notify_outbox o \
+         where o.id = n.outbox_id and o.studio_id = $1 and o.action = 'date_change.requested' \
+           and o.subject_id = $2 and n.event = 'date_change_requested'",
+    )
+    .bind(row.studio.as_uuid())
+    .bind(request)
+    .bind(body)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Whether notification email is paused studio-wide (D15).
@@ -147,13 +205,13 @@ pub async fn email_paused(conn: &mut PgConnection, studio: StudioId) -> Result<b
     .await
 }
 
-/// Why a channel is not used for a person, or `None` when it is.
+/// Why email is not used for a person, or `None` when it is. A studio-wide pause is not a
+/// skip: the send is held until an Admin resumes email (C-14 ruling), then re-checked.
 pub fn email_skip(
     live: bool,
     c: &Contact,
     category: Option<Category>,
     ignore_mute: bool,
-    paused: bool,
 ) -> Option<&'static str> {
     if !ignore_mute && category.is_some_and(|cat| !c.pref(cat, Channel::Email)) {
         return Some("muted");
@@ -163,9 +221,6 @@ pub fn email_skip(
     }
     if c.email_suppressed {
         return Some("suppressed");
-    }
-    if paused {
-        return Some("email_paused");
     }
     if !live {
         return Some("channel_off");
@@ -275,7 +330,9 @@ async fn notice(
 }
 
 /// Whether `user` already heard about this subject from another outbox row (re-shares; a
-/// round's audit row written twice).
+/// round's audit row written twice): a message of an earlier row is going or went, or an
+/// earlier row left a notice and none of its messages was cancelled. A subject whose earlier
+/// messages were all cancelled (unshared before they went, C-2) is announced again.
 async fn already_announced(
     conn: &mut PgConnection,
     row: &OutboxRow,
@@ -283,9 +340,20 @@ async fn already_announced(
     user: UserId,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "select exists (select 1 from app.notifications n join app.notify_outbox o on o.id = n.outbox_id \
-           where n.user_id = $1 and n.event = $2 and o.id <> $3 and o.studio_id = $4 \
-             and o.action = $5 and o.subject_id = $6)",
+        "with earlier as (select o.id from app.notify_outbox o \
+                          where o.id <> $3 and o.studio_id = $4 and o.action = $5 \
+                            and o.subject_id = $6) \
+         select exists (select 1 from app.notify_sends s \
+                        where s.outbox_id in (select id from earlier) and s.user_id = $1 \
+                          and s.event = $2 \
+                          and s.status in ('held', 'queued', 'sending', 'sent', 'delivered')) \
+             or (exists (select 1 from app.notifications n \
+                         where n.outbox_id in (select id from earlier) and n.user_id = $1 \
+                           and n.event = $2) \
+                 and not exists (select 1 from app.notify_sends s \
+                                 where s.outbox_id in (select id from earlier) \
+                                   and s.user_id = $1 and s.event = $2 \
+                                   and s.status = 'cancelled'))",
     )
     .bind(user.as_uuid())
     .bind(event.as_str())
@@ -358,8 +426,58 @@ pub(crate) async fn insert_send(
     .await
 }
 
+/// The payload of a batch holding `items` (`count` of them) for one recipient: the counted
+/// form of the event, or for reminders the day's list (one message per person per day).
+#[allow(clippy::too_many_arguments)]
+fn batch_payload(
+    loaded: &Loaded,
+    side: Side,
+    first_name: &str,
+    items: &[Value],
+    count: i32,
+    project_json: Option<&Value>,
+) -> Value {
+    if matches!(loaded.facts, EventFacts::Reminder { .. }) {
+        let composed = crate::reminders::compose_batch(items, first_name);
+        // Several projects: the footer names none.
+        let one_project = items
+            .iter()
+            .map(|i| i.get("project_id"))
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 1;
+        return payload(
+            &composed,
+            first_name,
+            if one_project { project_json } else { None },
+        );
+    }
+    let composed = compose(
+        &loaded.facts,
+        side,
+        first_name,
+        u32::try_from(count).unwrap_or(u32::MAX),
+    );
+    payload(&composed, first_name, project_json)
+}
+
+/// Serialise every writer of one batch (person, event or day, channel): two notifiers fanning
+/// out rows for the same person cannot both open a batch (C-9).
+async fn lock_batch(
+    conn: &mut PgConnection,
+    batch_key: &str,
+    channel: Channel,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("notify_batch:{batch_key}:{}", channel.as_str()))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Join an open batch of `channel` (D10): `Some(true)` merged, `Some(false)` the item was
-/// already in it (a replay), `None` no open batch.
+/// already in it (a replay, or the same task or comment again: its entry is replaced with the
+/// latest, C-12), `None` no open batch.
 #[allow(clippy::too_many_arguments)]
 async fn merge_into_batch(
     conn: &mut PgConnection,
@@ -372,8 +490,8 @@ async fn merge_into_batch(
     project_json: Option<&Value>,
     now: DateTime<Utc>,
 ) -> Result<Option<bool>, sqlx::Error> {
-    let open: Option<(Uuid, i32, Value)> = sqlx::query_as(
-        "select id, batch_count, batch_items from app.notify_sends \
+    let open: Option<(Uuid, Value)> = sqlx::query_as(
+        "select id, batch_items from app.notify_sends \
          where batch_key = $1 and channel = $2 and status in ('held', 'queued') \
            and send_after > $3 + make_interval(secs => $4) \
          order by created_at desc limit 1 for update",
@@ -384,50 +502,47 @@ async fn merge_into_batch(
     .bind(BATCH_OPEN_MARGIN_SECS as f64)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((id, count, items)) = open else {
+    let Some((id, items)) = open else {
         return Ok(None);
     };
     let key = item.get("key").cloned().unwrap_or(Value::Null);
-    let present = items
-        .as_array()
-        .is_some_and(|a| a.iter().any(|i| i.get("key") == Some(&key)));
-    if present {
-        return Ok(Some(false));
-    }
-    let count = count + 1;
-    let composed = compose(
-        &loaded.facts,
-        side,
-        first_name,
-        u32::try_from(count).unwrap_or(u32::MAX),
-    );
+    let mut items: Vec<Value> = items.as_array().cloned().unwrap_or_default();
+    let merged = match items.iter().position(|i| i.get("key") == Some(&key)) {
+        Some(at) => {
+            items[at] = item.clone();
+            false
+        }
+        None => {
+            items.push(item.clone());
+            true
+        }
+    };
+    let count = i32::try_from(items.len()).unwrap_or(i32::MAX).max(1);
     sqlx::query(
-        "update app.notify_sends set batch_count = $2, batch_items = batch_items || $3, \
+        "update app.notify_sends set batch_count = $2, batch_items = $3, \
            payload = $4, updated_at = now() where id = $1",
     )
     .bind(id)
     .bind(count)
-    .bind(json!([item]))
-    .bind(payload(&composed, first_name, project_json))
+    .bind(Value::Array(items.clone()))
+    .bind(batch_payload(
+        loaded,
+        side,
+        first_name,
+        &items,
+        count,
+        project_json,
+    ))
     .execute(conn)
     .await?;
-    Ok(Some(true))
+    Ok(Some(merged))
 }
 
-/// The idempotency key of a send: `{base}:{event}:{user}:{channel}`, where `base` is the outbox
-/// row, or its (action, subject) for events announced once per subject.
-pub fn send_key(
-    row: &OutboxRow,
-    loaded_dedupe: bool,
-    event: EventKey,
-    user: UserId,
-    channel: Channel,
-) -> String {
-    let base = match (loaded_dedupe, row.subject_id) {
-        (true, Some(subject)) => format!("{}:{subject}", row.action),
-        _ => row.id.to_string(),
-    };
-    format!("{base}:{}:{user}:{}", event.as_str(), channel.as_str())
+/// The idempotency key of a send: `{outbox row}:{event}:{user}:{channel}`. Events announced
+/// once per subject are deduplicated by [`already_announced`] under the subject's lock, so a
+/// subject announced again after its first messages were cancelled gets keys of its own (C-2).
+pub fn send_key(row: &OutboxRow, event: EventKey, user: UserId, channel: Channel) -> String {
+    format!("{}:{}:{user}:{}", row.id, event.as_str(), channel.as_str())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -485,22 +600,17 @@ async fn fan_event(
         .map(|project| json!({"code": project.code, "name": project.name}));
     let mut inbox_done = false;
     for c in contacts(conn, &users, now).await? {
+        // S-8: a message speaks to one side; anyone else resolved by mistake hears nothing.
+        if spec.audience.is_some_and(|a| a != c.side) {
+            continue;
+        }
         if dedupe && already_announced(conn, row, event, c.user).await? {
             continue;
         }
         let side = spec.audience.unwrap_or(c.side);
         let first = c.first_name().to_string();
         let composed = compose(&loaded.facts, side, &first, 1);
-        let batch_key = (spec.batch_minutes > 0).then(|| {
-            format!(
-                "{}:{}:{}",
-                event.as_str(),
-                c.user,
-                loaded
-                    .project
-                    .map_or_else(|| "-".to_string(), |p| p.to_string())
-            )
-        });
+        let batch_key = batch_key(event, c.user, loaded.project, row.at);
         let notice_id = if spec.in_app {
             let (id, new) = notice(
                 conn,
@@ -522,17 +632,26 @@ async fn fan_event(
             None
         };
 
-        let release = match spec.quiet {
-            Quiet::Hold => quiet::release_at(row.at, quiet::time_zone(c.tz.as_deref())),
-            Quiet::Bypass => row.at,
+        // C-1: quiet hours from when the send could go at the earliest (its batch window, and
+        // never before now: a backlog row fanned out at night waits for the morning).
+        let base = (row.at + Duration::minutes(i64::from(batch_minutes(event)))).max(now);
+        let send_after = match spec.quiet {
+            Quiet::Hold => quiet::release_at(base, quiet::time_zone(c.tz.as_deref())),
+            Quiet::Bypass => base,
         };
-        let held = release > row.at;
-        let send_after = if spec.batch_minutes > 0 {
-            release.max(row.at + Duration::minutes(i64::from(spec.batch_minutes)))
-        } else {
-            release
+        let held = send_after > base;
+        let body = match (&loaded.facts, loaded.batch_item.as_ref()) {
+            // A reminder's payload is the day's list from the start (one item so far).
+            (EventFacts::Reminder { .. }, Some(item)) => batch_payload(
+                loaded,
+                side,
+                &first,
+                std::slice::from_ref(item),
+                1,
+                project_json.as_ref(),
+            ),
+            _ => payload(&composed, &first, project_json.as_ref()),
         };
-        let body = payload(&composed, &first, project_json.as_ref());
         let batch_items = loaded
             .batch_item
             .as_ref()
@@ -542,13 +661,7 @@ async fn fan_event(
         if spec.email && !loaded.inbox {
             channels.push((
                 Channel::Email,
-                email_skip(
-                    cfg.email_live,
-                    &c,
-                    spec.category,
-                    spec.ignores_mutes,
-                    paused,
-                ),
+                email_skip(cfg.email_live, &c, spec.category, spec.ignores_mutes),
             ));
         }
         if spec.whatsapp.is_some() && composed.whatsapp.is_some() {
@@ -560,9 +673,8 @@ async fn fan_event(
         // S3: a WhatsApp reply nobody is the contact for goes to the studio inbox, once.
         if loaded.inbox && !inbox_done && cfg.reply_to.is_some() {
             inbox_done = true;
-            let skip = if paused {
-                Some("email_paused")
-            } else if !cfg.email_live {
+            // A pause holds the inbox copy too (C-14).
+            let skip = if !cfg.email_live {
                 Some("channel_off")
             } else {
                 None
@@ -584,8 +696,8 @@ async fn fan_event(
                     project: loaded.project,
                     key: format!("{}:{}:inbox:email", row.id, event.as_str()),
                     skip,
-                    send_after: row.at,
-                    held: false,
+                    send_after: row.at.max(now),
+                    held: paused,
                     batch_key: None,
                     batch_items: json!([]),
                     fallback_of: None,
@@ -602,6 +714,11 @@ async fn fan_event(
         }
         let mut email_active = false;
         for (channel, skip) in channels {
+            if skip.is_none()
+                && let Some(bk) = batch_key.as_deref()
+            {
+                lock_batch(conn, bk, channel).await?;
+            }
             if skip.is_none()
                 && let (Some(bk), Some(item)) = (batch_key.as_deref(), loaded.batch_item.as_ref())
                 && let Some(merged) = merge_into_batch(
@@ -623,7 +740,9 @@ async fn fan_event(
                 email_active |= channel == Channel::Email;
                 continue;
             }
-            let key = send_key(row, dedupe, event, c.user, channel);
+            let key = send_key(row, event, c.user, channel);
+            // C-14: while notification email is paused, email waits (held), never skipped.
+            let held = held || (channel == Channel::Email && paused);
             let inserted = insert_send(
                 conn,
                 NewSend {
@@ -655,17 +774,21 @@ async fn fan_event(
             if channel == Channel::Email && skip.is_none() {
                 email_active = true;
             }
-            // D7: a WhatsApp skip (other than a mute) falls back to email at once.
+            // D7: a WhatsApp skip (other than a mute) falls back to email at once. Not a
+            // delivery failure, so the email mute stands (C-3 ruling); only an email that would
+            // go is written.
             if channel == Channel::WhatsApp
                 && let (Some(wa_id), Some(reason)) = (inserted, skip)
                 && reason != "muted"
                 && !email_active
+                && email_skip(cfg.email_live, &c, spec.category, spec.ignores_mutes).is_none()
             {
-                let email = email_skip(cfg.email_live, &c, spec.category, true, paused);
+                let email = None;
                 // A batched event's fallback joins the person's open email batch.
-                if email.is_none()
-                    && let (Some(bk), Some(item)) =
-                        (batch_key.as_deref(), loaded.batch_item.as_ref())
+                if let Some(bk) = batch_key.as_deref() {
+                    lock_batch(conn, bk, Channel::Email).await?;
+                }
+                if let (Some(bk), Some(item)) = (batch_key.as_deref(), loaded.batch_item.as_ref())
                     && let Some(merged) = merge_into_batch(
                         conn,
                         bk,
@@ -698,7 +821,7 @@ async fn fan_event(
                         key: format!("{key}:email"),
                         skip: email,
                         send_after,
-                        held,
+                        held: held || paused,
                         batch_key: batch_key.as_deref(),
                         batch_items: batch_items.clone(),
                         fallback_of: Some(wa_id),
@@ -708,11 +831,7 @@ async fn fan_event(
                 )
                 .await?;
                 if fb.is_some() {
-                    if email.is_some() {
-                        report.skipped += 1;
-                    } else {
-                        report.sends += 1;
-                    }
+                    report.sends += 1;
                 }
             }
         }

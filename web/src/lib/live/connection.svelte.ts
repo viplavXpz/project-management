@@ -180,7 +180,20 @@ export function startLive(
 			heard();
 			fn(e);
 		};
-		source.addEventListener('hello', mine(() => connected()));
+		source.addEventListener(
+			'hello',
+			mine((e) => {
+				// QA-1: the stream's starting point is a cursor too: a tab that never saw a
+				// `sync` resumes from here instead of starting over without one.
+				try {
+					const c = (JSON.parse(e.data) as { cursor?: unknown }).cursor;
+					if (typeof c === 'string' && c) cursor = c;
+				} catch {
+					/* an unreadable hello keeps the cursor we had */
+				}
+				connected();
+			})
+		);
 		source.addEventListener('ping', mine(() => {}));
 		source.addEventListener(
 			'change',

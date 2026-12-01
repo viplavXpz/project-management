@@ -74,7 +74,7 @@ async fn unsubscribe_link(
     let (Some(user), Some(category)) = (user, Category::parse(&q.category)) else {
         return Err(ApiError::NotFound);
     };
-    let key = notify::config::unsubscribe_key(&state.config.otp_hmac_secret);
+    let key = notify::config::unsubscribe_key(&state.config.notify_unsubscribe_secret);
     let token = notify::links::unsubscribe_token(&key, UserId(user), category, Channel::Email);
     let query = format!("u={user}&c={}&ch=email&t={token}", category.as_str());
     Ok(Json(json!({

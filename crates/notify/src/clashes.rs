@@ -1,7 +1,10 @@
 //! The double-booking scan (catalogue `DoubleBooked`): once a day, at or after 09:15 IST on a
 //! studio working day, over today and the next 30 days, tell the people who edit the schedule
 //! about every interval where one person is booked on two things at once. Never the person
-//! booked. One outbox row per (person, interval, day): `clash:{person}:{start}:{end}:{date}`.
+//! booked. Announced once per (person, interval): `clash:{person}:{start}:{end}` (gate ruling
+//! P-4); a clash whose interval changes is a new one. The daily digest lists every clash that
+//! is still open ([`open_lines`]). Outbox rows are kept 30 days, so a clash still open after a
+//! month is announced once more.
 
 use std::collections::HashMap;
 
@@ -147,11 +150,14 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         if !cal.is_working(today) {
             continue;
         }
-        let Some(window) = Span::new(today, today + Duration::days(LOOK_AHEAD_DAYS)) else {
+        let Some(window) = read_window(today) else {
             continue;
         };
         let (all, labels) = bookings(&mut conn, studio, window).await?;
         for o in overbookings_within(&all, &cal, window) {
+            if !concerns(&o.span, today) {
+                continue;
+            }
             let names: Vec<Value> = o
                 .items
                 .iter()
@@ -181,7 +187,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .bind(data)
             .bind(now)
             .bind(format!(
-                "clash:{}:{}:{}:{today}",
+                "clash:{}:{}:{}",
                 o.person, o.span.start, o.span.end
             ))
             .execute(&mut *conn)
@@ -191,6 +197,57 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         }
     }
     Ok(written)
+}
+
+/// The days bookings are read over: wide on both sides, so a clash's interval is its own and
+/// does not move with the day it is looked at (P-4: announced once per interval).
+fn read_window(today: NaiveDate) -> Option<Span> {
+    Span::new(today - Duration::days(366), today + Duration::days(366))
+}
+
+/// A clash the scan speaks about: not over yet, and starting within [`LOOK_AHEAD_DAYS`].
+fn concerns(span: &Span, today: NaiveDate) -> bool {
+    span.end >= today && span.start <= today + Duration::days(LOOK_AHEAD_DAYS)
+}
+
+/// Every clash of `studio` from `today` over the next [`LOOK_AHEAD_DAYS`], one line each
+/// ("Arjun Artist is double-booked 8–10 Dec: KES: Lighting pass, KES: Look dev"), for the
+/// digest (P-4).
+pub async fn open_lines(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    today: NaiveDate,
+) -> Result<Vec<String>, sqlx::Error> {
+    let calendar = studio_calendar(conn, studio).await?;
+    let cal = calendar.cal();
+    let Some(window) = read_window(today) else {
+        return Ok(vec![]);
+    };
+    let (all, labels) = bookings(conn, studio, window).await?;
+    let mut out = vec![];
+    for o in overbookings_within(&all, &cal, window) {
+        if !concerns(&o.span, today) {
+            continue;
+        }
+        let person: Option<String> =
+            sqlx::query_scalar("select display_name from app.users where id = $1")
+                .bind(o.person.as_uuid())
+                .fetch_optional(&mut *conn)
+                .await?;
+        let items: Vec<&str> = o
+            .items
+            .iter()
+            .filter_map(|i| labels.get(i))
+            .map(String::as_str)
+            .collect();
+        out.push(format!(
+            "{} is double-booked {}: {}",
+            person.unwrap_or_default(),
+            domain::notify::wording::range(o.span.start, o.span.end),
+            items.join(", ")
+        ));
+    }
+    Ok(out)
 }
 
 fn date(v: &Value, key: &str) -> Option<NaiveDate> {

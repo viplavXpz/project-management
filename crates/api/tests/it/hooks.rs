@@ -15,6 +15,8 @@ use domain::notify::catalogue::{Category, Channel};
 const TOPIC: &str = "arn:aws:sns:ap-south-1:123456789012:xp-ses-events";
 const SECRET: &str = "meta-app-secret";
 const VERIFY: &str = "verify-me";
+/// `NOTIFY_UNSUBSCRIBE_SECRET` of `Config::test_default` (S-4: not the sign-in secret).
+const UNSUBSCRIBE_SECRET: &str = "test-unsubscribe-secret-test-unsubscribe-00";
 
 async fn world(pool: PgPool) -> Harness {
     harness_with(pool, |c| {
@@ -246,7 +248,7 @@ async fn unconfigured_hooks_refuse_everything(pool: PgPool) {
 async fn one_click_unsubscribe_mutes_one_category(pool: PgPool) {
     let h = world(pool).await;
     let u = client(&h).await;
-    let key = notify::config::unsubscribe_key("test-secret-test-secret-test-secret-00");
+    let key = notify::config::unsubscribe_key(UNSUBSCRIBE_SECRET);
     let url = |user: UserId, c: Category, ch: Channel, t: &str| {
         format!(
             "/api/notify/unsubscribe?u={user}&c={}&ch={}&t={t}",
@@ -338,4 +340,60 @@ async fn one_click_unsubscribe_mutes_one_category(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(n, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unsubscribe_links_are_signed_with_their_own_secret(pool: PgPool) {
+    // S-4: a token made with the sign-in code secret is worthless; without the unsubscribe
+    // secret the endpoint refuses everything.
+    let h = world(pool).await;
+    let u = client(&h).await;
+    let uri = |key: [u8; 32]| {
+        let t = notify::links::unsubscribe_token(&key, u, Category::Reviews, Channel::Email);
+        format!("/api/notify/unsubscribe?u={u}&c=reviews&ch=email&t={t}")
+    };
+    let otp = notify::config::unsubscribe_key("test-secret-test-secret-test-secret-00");
+    let res = h
+        .send(Request::post(uri(otp)).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let good = notify::config::unsubscribe_key(UNSUBSCRIBE_SECRET);
+    let res = h
+        .send(Request::post(uri(good)).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    let h = harness_with(h.db.admin.clone(), |c| {
+        c.notify_unsubscribe_secret = String::new()
+    })
+    .await;
+    let res = h
+        .send(Request::post(uri(good)).body(Body::empty()).unwrap())
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unsubscribe_keeps_the_last_way_to_reach_someone(pool: PgPool) {
+    // P-7: "recorded for you" by email cannot be stopped when WhatsApp cannot reach the person.
+    let h = world(pool).await;
+    let u = client(&h).await;
+    sqlx::query("update app.users set phone = null where id = $1")
+        .bind(u.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let key = notify::config::unsubscribe_key(UNSUBSCRIBE_SECRET);
+    let t = notify::links::unsubscribe_token(&key, u, Category::RecordedForYou, Channel::Email);
+    let res = h
+        .send(
+            Request::post(format!(
+                "/api/notify/unsubscribe?u={u}&c=recorded_for_you&ch=email&t={t}"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await, json!({"error": "last_channel"}));
 }

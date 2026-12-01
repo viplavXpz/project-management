@@ -398,6 +398,7 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "round.not_counted",
     "round.sent",
     "studio_note.posted",
+    "task.created",
     "task.updated",
     "version.approved",
     "version.shared",
@@ -487,6 +488,15 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
             "milestone.assigned" => {
                 if data.get("to").is_some_and(is_set) {
+                    vec![E::AssignedToYou]
+                } else {
+                    vec![]
+                }
+            }
+            // QA-6: a task created on the Planning page with someone on it.
+            "task.created" => {
+                let to = data.get("after").and_then(|a| a.get("assignee"));
+                if to.is_some_and(is_set) {
                     vec![E::AssignedToYou]
                 } else {
                     vec![]

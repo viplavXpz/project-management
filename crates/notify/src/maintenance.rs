@@ -161,6 +161,11 @@ pub async fn email_guard(db: &PgPool, now: DateTime<Utc>) -> Result<u32, sqlx::E
     for id in studios {
         let studio = StudioId(id);
         let mut tx = db.begin().await?;
+        // Two notifiers checking at once: one decides, the other then sees the pause (C-9).
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("notify_email_guard:{id}"))
+            .execute(&mut *tx)
+            .await?;
         let state: Option<(Option<Instant>, Option<Instant>)> = sqlx::query_as(
             "select paused_at, resumed_at from app.notify_channel_state              where studio_id = $1 and channel = 'email' for update",
         )

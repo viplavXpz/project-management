@@ -166,7 +166,7 @@ async fn digest_sections_on_fixture(pool: PgPool) {
         "Overdue",
         "At risk",
         "Due this week",
-        "Decisions recorded yesterday",
+        "Decisions recorded since the last summary",
     ] {
         assert!(text.contains(&format!("\n{heading}\n")), "{text}");
     }
@@ -262,8 +262,9 @@ async fn recorded_yesterday_uses_ist_day(pool: PgPool) {
     quiet_world(&w).await;
     // 19:00 UTC on Sun 6 Dec is 00:30 IST on Mon 7 Dec: yesterday for Tue 8 Dec.
     let early = Utc.with_ymd_and_hms(2026, 12, 6, 19, 0, 0).unwrap();
-    // 19:00 UTC on Mon 7 Dec is 00:30 IST on Tue 8 Dec: today, not yesterday.
-    let late = Utc.with_ymd_and_hms(2026, 12, 7, 19, 0, 0).unwrap();
+    // 18:00 UTC on Sun 6 Dec is 23:30 IST on Sun 6 Dec: before Monday (the previous working
+    // day, where a first summary starts), so not reported.
+    let late = Utc.with_ymd_and_hms(2026, 12, 6, 18, 0, 0).unwrap();
     record(&w, early, "plan_confirmed", "plan_confirmation").await;
     record(&w, late, "date_change_approved", "date_change_decision").await;
     let s = sections(&w, w.lead, d(12, 8)).await;
@@ -276,7 +277,7 @@ async fn recorded_yesterday_uses_ist_day(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn double_booked_once_per_interval_per_day(pool: PgPool) {
+async fn double_booked_once_per_interval(pool: PgPool) {
     let w = world(pool).await;
     // The artist has two tasks over Tue 8 to Thu 10 Dec.
     w.s.task(
@@ -307,8 +308,8 @@ async fn double_booked_once_per_interval_per_day(pool: PgPool) {
     );
     assert_eq!(clashes::scan(&w.notifier, now).await.unwrap(), 1);
     assert_eq!(clashes::scan(&w.notifier, now).await.unwrap(), 0);
-    // Tomorrow it is told again, once.
-    assert_eq!(clashes::scan(&w.notifier, ist(9, 9, 20)).await.unwrap(), 1);
+    // Not again tomorrow: once per interval (gate ruling P-4).
+    assert_eq!(clashes::scan(&w.notifier, ist(9, 9, 20)).await.unwrap(), 0);
 
     fanout(&w, now).await;
     let all = notices(&w).await;
@@ -334,8 +335,8 @@ async fn runner_scans_each_day_once(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(
-        n, 2,
-        "the Admin's and the Lead's digests (no reminder is due on Tue 8 Dec)"
+        n, 3,
+        "the Admin's and the Lead's digests, and Monday's overdue reminder the scan missed (C-11)"
     );
     // Marked done: a second pass the same day touches nothing (even if the data changed).
     sqlx::query("delete from app.notify_outbox where source = 'scan'")

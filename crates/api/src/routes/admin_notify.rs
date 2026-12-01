@@ -5,6 +5,7 @@
 //!   its daily limit, failed sends by event over 7 days and, with `users.manage` only, the
 //!   people who cannot be reached (a bounced or complained address, a WhatsApp opt-out, an
 //!   undeliverable number).
+//!   Also what waits to go (`queue`: held and queued) and the latest admin alerts (P-9).
 //! - `POST /api/admin/notify/email/resume`: `settings.manage`. Resumes paused notification
 //!   email (`204`, audited `notify.email_resumed`; nothing to resume is also `204`).
 //!
@@ -101,10 +102,30 @@ pub struct UnreachablePersonView {
     pub whatsapp_unreachable: bool,
 }
 
+/// Messages waiting to go (P-9): held (quiet hours, or email paused) and queued.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct QueueView {
+    pub held: i64,
+    pub queued: i64,
+}
+
+/// An admin alert raised lately (P-9).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RecentAlertView {
+    pub kind: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub at: String,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct AdminNotifyView {
     pub email: EmailStatusView,
     pub whatsapp: WhatsAppStatusView,
+    pub queue: QueueView,
+    /// The 20 latest admin alerts, newest first.
+    pub recent_alerts: Vec<RecentAlertView>,
     pub failed_7d: Vec<FailureCountView>,
     /// Only with `users.manage`.
     pub people: Option<Vec<UnreachablePersonView>>,
@@ -154,6 +175,16 @@ async fn overview(
         .bind(now)
         .fetch_all(&mut *c)
         .await?;
+        let (held, queued): (i64, i64) = sqlx::query_as(
+            "select count(*) filter (where status = 'held'),                     count(*) filter (where status = 'queued')              from app.notify_sends where studio_id = $1 and status in ('held', 'queued')",
+        )
+        .bind(studio.as_uuid())
+        .fetch_one(&mut *c)
+        .await?;
+        let alerts: Vec<(String, String, String, DateTime<Utc>)> =
+            sqlx::query_as("select kind, title, detail, at from app.notify_recent_alerts(20)")
+                .fetch_all(&mut *c)
+                .await?;
         let people = if users {
             type Row = (
                 Uuid,
@@ -235,6 +266,16 @@ async fn overview(
                 templates_approved: u32::try_from(approved).unwrap_or(0),
                 templates_total: u32::try_from(total).unwrap_or(0),
             },
+            queue: QueueView { held, queued },
+            recent_alerts: alerts
+                .into_iter()
+                .map(|(kind, title, detail, at)| RecentAlertView {
+                    kind,
+                    title,
+                    detail: (!detail.is_empty()).then_some(detail),
+                    at: instant(at),
+                })
+                .collect(),
             failed_7d: failed
                 .into_iter()
                 .map(|(event, channel, count)| FailureCountView {
@@ -302,6 +343,8 @@ async fn resume_email(
     paths(overview, resume_email),
     components(schemas(
         AdminNotifyView,
+        QueueView,
+        RecentAlertView,
         EmailStatusView,
         EmailPausedView,
         WhatsAppStatusView,

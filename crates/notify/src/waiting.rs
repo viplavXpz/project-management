@@ -50,7 +50,8 @@ pub struct Waiting {
     /// The review milestone's position in its plan (reviews only).
     pub milestone_position: Option<i32>,
     /// A review a Lead reopened: the reopen time in epoch seconds. It starts a fresh cycle
-    /// (new key, `since` = the reopen day, an older feedback day dropped).
+    /// (new key, `since` = the reopen day, an older feedback day dropped). Only a reopen after
+    /// the current version was put in front of the client counts (C-5, Plan 6's rule).
     pub reopen_epoch: Option<i64>,
     /// The client's version number (reviews) or the plan version (plans).
     pub version_number: Option<i32>,
@@ -206,12 +207,14 @@ async fn raw_waiting(
              order by v.milestone_id, v.client_number desc) \
          select cur.project_id, cur.id, m.id, m.name, m.position, cur.client_number, cur.since, \
                 coalesce(cur.feedback_due_on, m.agreed_date, m.planned_end), \
-                case when m.kind = 'review' then m.review_reopened_at end \
+                case when m.kind = 'review' and m.review_reopened_at > cur.since \
+                     then m.review_reopened_at end \
          from cur join app.milestones m on m.id = cur.milestone_id \
          join app.projects p on p.id = cur.project_id and p.archived_at is null \
          where m.kind in ('review', 'delivery') and m.status <> 'done' \
            and not exists (select 1 from app.rounds r where r.version_id = cur.id \
                            and (m.kind <> 'review' or m.review_reopened_at is null \
+                                or m.review_reopened_at <= cur.since \
                                 or r.sent_at > m.review_reopened_at)) \
            and {CLIENT_LOGIN} \
          order by cur.project_id, m.position"

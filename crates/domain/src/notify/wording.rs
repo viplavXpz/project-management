@@ -68,6 +68,8 @@ pub enum EventFacts {
         project: ProjectLabel,
         /// An update of a plan sent before.
         updated: bool,
+        /// When the client is asked to confirm by (QA-10: two working days after sending).
+        due_on: Option<NaiveDate>,
     },
     DateChangeRequested {
         project: ProjectLabel,
@@ -162,6 +164,8 @@ pub enum EventFacts {
         milestone: String,
         to: NaiveDate,
         approved: bool,
+        /// The client's note with the answer (QA-10).
+        note: Option<String>,
     },
     AssignedToYou {
         project: ProjectLabel,
@@ -411,12 +415,28 @@ fn wa(template: &'static str, params: Vec<String>) -> Option<WaMessage> {
     })
 }
 
-/// Turn the `http(s)://` words of already-escaped text into links.
-fn linkify(escaped: &str) -> String {
+/// The `scheme://host` of a URL.
+fn origin_of(url: &str) -> Option<&str> {
+    let scheme_end = url.find("://")? + 3;
+    let host_end = url[scheme_end..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| scheme_end + i);
+    Some(&url[..host_end])
+}
+
+/// Turn the `http(s)://` words of already-escaped text into links, only when they are on the
+/// portal's own origin (`own`, from the URL the notifier built for the button): a project or
+/// person named after another site stays text (S-11).
+fn linkify(escaped: &str, own: Option<&str>) -> String {
     escaped
         .split(' ')
         .map(|w| {
-            if w.starts_with("https://") || w.starts_with("http://") {
+            let ours = own.is_some_and(|o| {
+                origin_of(w) == Some(o)
+                    && w.get(o.len()..)
+                        .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            });
+            if ours && (w.starts_with("https://") || w.starts_with("http://")) {
                 format!("<a href=\"{w}\" style=\"color:#6b6560\">{w}</a>")
             } else {
                 w.to_string()
@@ -455,7 +475,7 @@ pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer
     if !footer.is_empty() {
         out.push_str(&format!(
             "<p style=\"max-width:560px;margin:12px auto 0;font-size:12px;color:#6b6560\">{}</p>",
-            linkify(&escape_html(footer))
+            linkify(&escape_html(footer), origin_of(url))
         ));
     }
     out.push_str("</body></html>");
@@ -492,7 +512,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 ],
             ),
         ),
-        F::PlanSent { project, updated } => (
+        F::PlanSent {
+            project,
+            updated,
+            due_on,
+        } => (
             if *updated {
                 format!(
                     "{}: an updated plan is ready for you to confirm",
@@ -501,7 +525,10 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             } else {
                 format!("{}: the plan is ready for you to confirm", project.name)
             },
-            "Check the dates and confirm the plan.".to_string(),
+            due_on.map_or_else(
+                || "Check the dates and confirm the plan.".to_string(),
+                |d| format!("Check the dates and confirm the plan by {}.", day(d)),
+            ),
             wa("xp_plan_ready", vec![first, project.name.clone()]),
         ),
         F::DateChangeRequested {
@@ -779,7 +806,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 "xp_plan_confirmed",
                 vec![
                     format!("{} {}", project.code, project.name),
-                    client_name.clone(),
+                    // QA-10: a confirmation recorded for the client says so.
+                    match recorded_by {
+                        Some(name) => format!("the client (recorded by {name})"),
+                        None => client_name.clone(),
+                    },
                     day(*confirmed_on),
                 ],
             ),
@@ -789,6 +820,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             milestone,
             to: date,
             approved,
+            note,
         } => {
             let verb = if *approved { "approved" } else { "declined" };
             (
@@ -797,7 +829,10 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     project.code,
                     day(*date)
                 ),
-                String::new(),
+                note.as_deref()
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map_or_else(String::new, |n| format!("Note: \"{n}\"")),
                 wa(
                     "xp_date_change_answered",
                     vec![
@@ -1082,6 +1117,20 @@ mod tests {
         assert!(h.contains("#E26F26"));
         assert!(h.contains("<a href=\"https://p.x/settings\""));
         assert!(!email_html("t", "", "", "", "").contains("<a "));
+    }
+
+    #[test]
+    fn footer_links_only_the_portals_own_urls() {
+        // S-11: a project named after another site stays text; the notifier's links work.
+        let h = email_html(
+            "t",
+            "",
+            "Open",
+            "https://p.x/n/1",
+            "You get this because you're on https://evil.example/login. Change: https://p.x/settings",
+        );
+        assert!(!h.contains("href=\"https://evil.example"), "{h}");
+        assert!(h.contains("<a href=\"https://p.x/settings\""));
     }
 
     #[test]

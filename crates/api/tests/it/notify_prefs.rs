@@ -506,3 +506,53 @@ async fn test_message_rate_limited(pool: PgPool) {
             .unwrap();
     assert_eq!(queued, 4);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn live_switches_and_stop_reply_are_reported(pool: PgPool) {
+    // P-3: the page knows whether messages really go; P-8: why WhatsApp is off.
+    let w = world(pool).await;
+    let v = w.settings(w.client).await;
+    assert_eq!(v["email_live"], json!(false));
+    assert_eq!(v["whatsapp_live"], json!(false));
+    assert_eq!(v["whatsapp"]["opted_out_by_reply"], json!(false));
+    // Riya replied STOP on WhatsApp.
+    sqlx::query("select app.notify_whatsapp_event('+919800000001', 'stop', now())")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let v = w.settings(w.client).await;
+    assert_eq!(v["whatsapp"]["on"], json!(false));
+    assert_eq!(v["whatsapp"]["opted_out_by_reply"], json!(true));
+    // Turned off on the settings page: not a STOP reply.
+    w.call(
+        w.lead,
+        Method::PUT,
+        "/api/me/notify/whatsapp",
+        Some(json!({"on": false})),
+    )
+    .await;
+    assert_eq!(
+        w.settings(w.lead).await["whatsapp"]["opted_out_by_reply"],
+        json!(false)
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn live_switches_follow_the_configuration(pool: PgPool) {
+    let h = harness_with(pool, |c| {
+        c.notify_email_on = true;
+        c.notify_whatsapp_on = true;
+    })
+    .await;
+    let lead = h
+        .studio
+        .staff("Lena", "lena@xperie.nz", h.roles.lead)
+        .await
+        .unwrap();
+    let s = h.session_for(lead).await;
+    let v = body_json(h.call(Method::GET, "/api/me/notify", Some(&s), None).await).await;
+    assert_eq!(
+        (v["email_live"].clone(), v["whatsapp_live"].clone()),
+        (json!(true), json!(true))
+    );
+}

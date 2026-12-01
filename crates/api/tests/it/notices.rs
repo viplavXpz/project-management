@@ -311,10 +311,24 @@ async fn link_needs_access_and_marks_read(pool: PgPool) {
         .await;
     let uri = format!("/api/notify/link/{n}");
 
-    // A studio colleague who can see the project: the link, not marked read.
-    let (status, body) = w.call(w.artist, Method::GET, &uri, None).await;
+    // S-6: a studio person who can see the project does not learn where a client's notice
+    // leads (another side); a studio colleague's notice opens for them (same side), unread.
+    let (status, _) = w.call(w.artist, Method::GET, &uri, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let leads = w
+        .notice(w.lead, "Feedback arrived", Some(w.alpha), &target, 2)
+        .await;
+    let (status, body) = w
+        .call(
+            w.artist,
+            Method::GET,
+            &format!("/api/notify/link/{leads}"),
+            None,
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["href"], json!(target));
+    assert_eq!(w.unread(w.lead).await, 1);
     assert_eq!(w.unread(w.client).await, 1);
 
     // A studio person with no part in the project, and a client of another project: 404.
@@ -374,4 +388,22 @@ async fn link_needs_access_and_marks_read(pool: PgPool) {
     // Signed out: the sign-in flow handles it; the API says so.
     let res = w.h.call(Method::GET, &uri, None, None).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn link_never_leads_off_the_portal(pool: PgPool) {
+    // S-7: "/\host" is another site to a browser.
+    let w = world(pool).await;
+    let n = w
+        .notice(w.client, "Odd", None, "/\\evil.example/x", 1)
+        .await;
+    let (status, _) = w
+        .call(
+            w.client,
+            Method::GET,
+            &format!("/api/notify/link/{n}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -229,11 +229,17 @@ async fn create(
             .await?,
         )?
         .ok_or(ApiError::Internal("task id"))?;
-        record(
-            c,
-            audit(&p, "task.created", created.as_uuid(), project, now),
-        )
-        .await?;
+        // QA-6: the values, so whoever is put on it hears (the notifier's AssignedToYou).
+        let mut entry = audit(&p, "task.created", created.as_uuid(), project, now);
+        entry.data = json!({
+            "project": project,
+            "after": {
+                "start": body.planned_start,
+                "end": body.planned_end,
+                "assignee": body.assignee_user_id,
+            },
+        });
+        record(c, entry).await?;
         Ok::<_, ApiError>(created)
     })
     .await?;

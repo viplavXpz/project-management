@@ -5,7 +5,7 @@ use chrono::Duration;
 use domain::capability::Cap;
 use domain::ids::UserId;
 use domain::principal::{ProjectScope, Side};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::common::*;
@@ -269,4 +269,41 @@ async fn resume_is_audited(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(n, 1);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn overview_shows_the_queue_and_recent_alerts(pool: PgPool) {
+    // P-9: what waits to go, and what Admins were told lately.
+    let w = world(pool).await;
+    sqlx::query(
+        "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, status, \
+            send_after, payload) \
+         select $1, 'review_ready', $2, 'email', 'q:' || g, \
+                case when g <= 2 then 'held' else 'queued' end, $3, '{}'::jsonb \
+         from generate_series(1, 5) g",
+    )
+    .bind(w.h.studio.id.as_uuid())
+    .bind(w.client.as_uuid())
+    .bind(t0())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    for (key, title) in [("a", "Backup failed"), ("b", "Disk nearly full")] {
+        sqlx::query("select app.notify_raise_alert($1, 'disk_full', $2, $3, 'Details here', $4)")
+            .bind(w.h.studio.id.as_uuid())
+            .bind(key)
+            .bind(title)
+            .bind(t0())
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    }
+    let (status, v) = w.get(&w.settings_s).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["queue"], json!({"held": 2, "queued": 3}));
+    let alerts = v["recent_alerts"].as_array().unwrap();
+    assert_eq!(alerts.len(), 2, "{v}");
+    assert!(alerts.iter().any(|a| a["title"] == "Backup failed"));
+    assert_eq!(alerts[0]["detail"], "Details here");
+    assert!(alerts[0]["at"].is_string());
 }

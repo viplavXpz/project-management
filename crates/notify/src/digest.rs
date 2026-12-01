@@ -1,7 +1,9 @@
 //! The daily studio digest (D19): at or after 09:00 IST on studio working days, each active
 //! studio person holding `notify.digest` (built-in Admin and Lead) gets one email over the
-//! projects they can see. Five sections: waiting on the client, overdue, at risk, due this
-//! week, decisions recorded yesterday. Skipped, with no row at all, when all five are empty.
+//! projects they can see. Sections: waiting on the client, overdue, at risk, due this week,
+//! decisions recorded since the person's last summary (P-2: Saturday's decisions reach Monday's
+//! summary), and for people who edit the schedule the clashes still open (P-4). Skipped, with
+//! no row at all, when every section is empty.
 //!
 //! Health, turn and overdue come from `domain::planning` over `db::projects::facts`, the facts
 //! the Projects home uses; nothing here decides them differently. The "waiting" and review due
@@ -52,7 +54,12 @@ pub struct DigestSections {
     pub overdue: Vec<DigestLine>,
     pub at_risk: Vec<DigestLine>,
     pub due_this_week: Vec<DigestLine>,
+    /// Decisions the studio recorded for clients since the person's last summary (P-2; the
+    /// name is kept for the renderer).
     pub recorded_yesterday: Vec<DigestLine>,
+    /// People booked on two things at once, today and the next 30 days (P-4): one line each,
+    /// for people who edit the schedule. They link to `/schedule`.
+    pub clashes: Vec<String>,
 }
 
 pub fn is_empty(s: &DigestSections) -> bool {
@@ -61,6 +68,49 @@ pub fn is_empty(s: &DigestSections) -> bool {
         && s.at_risk.is_empty()
         && s.due_this_week.is_empty()
         && s.recorded_yesterday.is_empty()
+        && s.clashes.is_empty()
+}
+
+/// The instant `day` starts in IST.
+fn ist_start(day: NaiveDate) -> DateTime<Utc> {
+    use chrono::TimeZone;
+    domain::clock::studio_tz()
+        .from_local_datetime(&day.and_time(NaiveTime::MIN))
+        .earliest()
+        .map_or_else(
+            || day.and_time(NaiveTime::MIN).and_utc(),
+            |t| t.with_timezone(&Utc),
+        )
+}
+
+/// Since when `user`'s summary of `today` reports recorded decisions: their last summary
+/// before today, else the start of the previous working day (IST).
+async fn decisions_since(
+    conn: &mut PgConnection,
+    user: &Principal,
+    today: NaiveDate,
+    cal: &domain::schedule::Calendar<'_>,
+) -> Result<DateTime<Utc>, sqlx::Error> {
+    let last: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "select max(at) from app.notify_outbox where studio_id = $1 and source = 'scan' \
+           and action = 'digest' and data ->> 'user' = $2 and at < $3",
+    )
+    .bind(user.studio_id.as_uuid())
+    .bind(user.user_id.to_string())
+    .bind(ist_start(today))
+    .fetch_one(conn)
+    .await?;
+    if let Some(at) = last {
+        return Ok(at);
+    }
+    let mut d = today - Duration::days(1);
+    for _ in 0..31 {
+        if cal.is_working(d) {
+            break;
+        }
+        d -= Duration::days(1);
+    }
+    Ok(ist_start(d))
 }
 
 fn days(n: i64) -> String {
@@ -290,19 +340,20 @@ pub async fn sections_for(
         }
     }
 
-    // Decisions the studio recorded for clients yesterday (IST day).
-    let yesterday = today - Duration::days(1);
+    // Decisions the studio recorded for clients since the person's last summary (P-2).
+    let since = decisions_since(conn, user, today, &calendar.cal()).await?;
     let recorded: Vec<(Uuid, String, Value, String, String)> = sqlx::query_as(
         "select h.project_id, h.kind, h.facts, p.name, u.display_name \
          from app.on_behalf_records r \
          join app.project_history h on h.on_behalf_id = r.id \
          join app.projects p on p.id = h.project_id \
          join app.users u on u.id = r.recorded_by \
-         where r.studio_id = $1 and (r.recorded_at at time zone 'Asia/Kolkata')::date = $2 \
+         where r.studio_id = $1 and r.recorded_at >= $2 and r.recorded_at < $3 \
          order by r.recorded_at, r.id",
     )
     .bind(studio.as_uuid())
-    .bind(yesterday)
+    .bind(since)
+    .bind(ist_start(today + Duration::days(1)))
     .fetch_all(&mut *conn)
     .await?;
     for (project, kind, facts, project_name, recorder) in recorded {
@@ -317,6 +368,11 @@ pub async fn sections_for(
             project,
             text: format!("{code}: {phrase}, recorded by {recorder}"),
         });
+    }
+
+    // Clashes still open, for the people who fix them (P-4).
+    if can(user, Cap::ScheduleEdit, None) {
+        s.clashes = crate::clashes::open_lines(conn, studio, today).await?;
     }
     Ok(s)
 }
@@ -353,10 +409,25 @@ pub fn render(s: &DigestSections, origin: &str) -> String {
     section(&mut out, "Due this week", &s.due_this_week, origin);
     section(
         &mut out,
-        "Decisions recorded yesterday",
+        "Decisions recorded since the last summary",
         &s.recorded_yesterday,
         origin,
     );
+    if !s.clashes.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str("Double-booked\n");
+        for line in s.clashes.iter().take(MAX_ROWS) {
+            out.push_str(&format!(
+                "- {line} ({}/schedule)\n",
+                origin.trim_end_matches('/')
+            ));
+        }
+        if s.clashes.len() > MAX_ROWS {
+            out.push_str(&format!("- and {} more\n", s.clashes.len() - MAX_ROWS));
+        }
+    }
     out.trim_end().to_string()
 }
 

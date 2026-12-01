@@ -11,7 +11,8 @@ use chrono::{DateTime, Utc};
 use db::notify_side::{Contact, contacts};
 use domain::clock::studio_tz;
 use domain::ids::{NoticeId, ProjectId, StudioId, UserId};
-use domain::notify::catalogue::{Category, Channel, EventKey, spec};
+use domain::notify::catalogue::{Category, Channel, EventKey, Quiet, spec};
+use domain::notify::quiet;
 use domain::notify::wording::{EventFacts, ProjectLabel, compose};
 use domain::principal::Side;
 use futures_util::StreamExt;
@@ -29,8 +30,17 @@ use crate::links;
 use crate::relevance::{Relevance, assigned_items_left, still_true};
 use crate::senders::Senders;
 
-/// How long a delivery claim holds a send.
+/// How long a delivery claim holds a send, at the least.
 pub const LEASE_SECS: i64 = 60;
+/// What one send of a pass may take at worst: email is paced at one a second at the slowest
+/// setting (`SES_NOTIFY_MAX_PER_SECOND=1`), and provider calls overlap that wait.
+pub const LEASE_SECS_PER_SEND: i64 = 2;
+
+/// The lease of a claim of `limit` sends: longer than the pass that delivers them, so no other
+/// notifier takes a send back while this one is still calling its provider (C-9).
+pub fn lease_secs(limit: i64) -> i64 {
+    LEASE_SECS + limit.max(1) * LEASE_SECS_PER_SEND
+}
 /// Attempts in all before a transient failure becomes final.
 pub const MAX_ATTEMPTS: i32 = 6;
 
@@ -46,6 +56,8 @@ pub struct DeliverReport {
     pub fell_back: u32,
     pub cancelled: u32,
     pub skipped: u32,
+    /// Put back to wait: quiet hours at the recipient's, or email paused (C-1, C-14).
+    pub held: u32,
 }
 
 impl DeliverReport {
@@ -57,6 +69,7 @@ impl DeliverReport {
         self.fell_back += o.fell_back;
         self.cancelled += o.cancelled;
         self.skipped += o.skipped;
+        self.held += o.held;
     }
 }
 
@@ -143,7 +156,9 @@ fn send_row(r: Raw) -> Option<SendRow> {
 }
 
 /// Return sends whose lease expired in `sending` to `queued` (`lease_lost`), then claim up to
-/// `limit` due sends (`held` or `queued` with `send_after <= now`), committing the lease.
+/// `limit` due sends (`held` or `queued` with `send_after <= now`), committing the lease
+/// ([`lease_secs`]). Email of a studio whose notification email is paused stays where it is
+/// until an Admin resumes it (C-14).
 pub async fn claim_sends(
     db: &PgPool,
     now: DateTime<Utc>,
@@ -161,9 +176,14 @@ pub async fn claim_sends(
         "update app.notify_sends set status = 'sending', lease_token = $2, \
            lease_expires_at = $1 + make_interval(secs => $4), attempts = attempts + 1, \
            updated_at = now() \
-         where id in (select id from app.notify_sends \
-                      where status in ('held', 'queued') and send_after <= $1 \
-                      order by send_after, id limit $3 for update skip locked) \
+         where id in (select s.id from app.notify_sends s \
+                      where s.status in ('held', 'queued') and s.send_after <= $1 \
+                        and not (s.channel = 'email' and exists ( \
+                              select 1 from app.notify_channel_state cs \
+                              where cs.studio_id = s.studio_id and cs.channel = 'email' \
+                                and cs.paused_at is not null \
+                                and (cs.resumed_at is null or cs.resumed_at < cs.paused_at))) \
+                      order by s.send_after, s.id limit $3 for update skip locked) \
          returning id, studio_id, outbox_id, notice_id, event, user_id, channel, category, \
            project_id, idempotency_key, send_after, batch_key, batch_count, batch_items, \
            fallback_of, attempts, lease_token, payload",
@@ -171,7 +191,7 @@ pub async fn claim_sends(
     .bind(now)
     .bind(Uuid::now_v7())
     .bind(limit)
-    .bind(LEASE_SECS as f64)
+    .bind(lease_secs(limit) as f64)
     .fetch_all(db)
     .await?;
     let mut out: Vec<SendRow> = rows.into_iter().filter_map(send_row).collect();
@@ -185,8 +205,12 @@ enum Outcome {
     Sent(String),
     Retry(DateTime<Utc>, String),
     Failed(String),
+    /// Transient failures until the last attempt: failed, and Admins are told (C-10).
+    GaveUp(String),
     Cancelled(&'static str),
     Skipped(&'static str),
+    /// Not now: quiet hours at the recipient's (C-1), or email paused meanwhile (C-14).
+    Held(DateTime<Utc>),
 }
 
 /// A send that passed every check and goes to its provider.
@@ -254,8 +278,9 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
     let open = if to_inbox {
         origin.trim_end_matches('/').to_string()
     } else {
+        // A message with no notice (the digest) opens the home page (QA-7).
         send.notice_id.map_or_else(
-            || links::settings_url(origin),
+            || format!("{}/", origin.trim_end_matches('/')),
             |n| links::notice_url(origin, n),
         )
     };
@@ -446,16 +471,40 @@ pub async fn deliver_once(
                     send.payload = recount(&send, &left);
                 }
             }
+            // The day's reminders: only what still waits is said.
+            if send.event == EventKey::Reminder && send.batch_count > 1 {
+                let left = crate::reminders::items_left(&mut conn, &send).await?;
+                if left.len() != usize::try_from(send.batch_count).unwrap_or(0) {
+                    let first = text(&send.payload, "first_name");
+                    let fresh = crate::reminders::compose_batch(&left, &first);
+                    let project = send.payload.get("project").cloned();
+                    send.payload = fanout::payload(&fresh, &first, project.as_ref());
+                }
+            }
             let Some(contact) = contacts(&mut conn, &[send.user], now).await?.pop() else {
                 decided.push((send, None, Outcome::Cancelled("recipient_gone")));
                 continue;
             };
+            let to_inbox = send.payload.get("inbox").and_then(Value::as_bool) == Some(true);
+            // C-1: quiet hours hold every send that falls due at night (a retry, a fallback, a
+            // backlog), not only the first; the studio inbox's copy is the studio's.
+            if spec(send.event).quiet == Quiet::Hold && !to_inbox {
+                let release = quiet::release_at(now, quiet::time_zone(contact.tz.as_deref()));
+                if release > now {
+                    decided.push((send, Some(contact), Outcome::Held(release)));
+                    continue;
+                }
+            }
             let paused = email_paused(&mut conn, send.studio).await?;
+            if paused && send.channel == Channel::Email {
+                // Paused after the claim: back to waiting (the claim skips it until resumed).
+                decided.push((send, Some(contact), Outcome::Held(now)));
+                continue;
+            }
             // S3: the studio inbox's copy of a WhatsApp reply goes to `NOTIFY_REPLY_TO`, not to
             // the person it is filed under, so their address and switches do not matter.
-            if send.payload.get("inbox").and_then(Value::as_bool) == Some(true) {
+            if to_inbox {
                 let outcome = match &cfg.reply_to {
-                    _ if paused => Outcome::Skipped("email_paused"),
                     _ if !email_live => Outcome::Skipped("channel_off"),
                     _ if s.stand_in_email => Outcome::Failed("stand_in_provider".into()),
                     None => Outcome::Failed("no_inbox".into()),
@@ -474,7 +523,7 @@ pub async fn deliver_once(
             }
             // Mutes were checked by relevance; here the person's addresses and the switches.
             let skip = match send.channel {
-                Channel::Email => email_skip(email_live, &contact, send.category, true, paused),
+                Channel::Email => email_skip(email_live, &contact, send.category, true),
                 Channel::WhatsApp | Channel::InApp => {
                     whatsapp_skip(whatsapp_live, &contact, send.category, true)
                 }
@@ -582,6 +631,9 @@ fn failure(send: &SendRow, e: &ProviderError, now: DateTime<Utc>) -> Outcome {
         let wait = chrono::Duration::from_std(wait).unwrap_or_default();
         return Outcome::Retry(now + wait, code);
     }
+    if e.is_transient() {
+        return Outcome::GaveUp(code);
+    }
     Outcome::Failed(code)
 }
 
@@ -610,9 +662,12 @@ async fn finish(
     let (status, provider_id, retry_at, error, cancel, skip): Columns<'_> = match &outcome {
         Outcome::Sent(id) => ("sent", Some(id.as_str()), None, None, None, None),
         Outcome::Retry(at, code) => ("queued", None, Some(*at), Some(code.as_str()), None, None),
-        Outcome::Failed(code) => ("failed", None, None, Some(code.as_str()), None, None),
+        Outcome::Failed(code) | Outcome::GaveUp(code) => {
+            ("failed", None, None, Some(code.as_str()), None, None)
+        }
         Outcome::Cancelled(reason) => ("cancelled", None, None, None, Some(*reason), None),
         Outcome::Skipped(reason) => ("skipped", None, None, None, None, Some(*reason)),
+        Outcome::Held(at) => ("held", None, Some(*at), None, None, None),
     };
     let written = sqlx::query(
         "update app.notify_sends set status = $3, \
@@ -621,8 +676,9 @@ async fn finish(
            last_error = case when $3 = 'sent' then null else coalesce($6, last_error) end, \
            cancel_reason = $7, skip_reason = $8, \
            sent_at = case when $3 = 'sent' then $9 else sent_at end, \
-           final_at = case when $3 = 'queued' then null else $9 end, \
-           payload = case when $3 = 'queued' then $10 else null end, \
+           final_at = case when $3 in ('queued', 'held') then null else $9 end, \
+           payload = case when $3 in ('queued', 'held') then $10 else null end, \
+           attempts = case when $3 = 'held' then greatest(attempts - 1, 0) else attempts end, \
            lease_token = null, lease_expires_at = null, updated_at = now() \
          where id = $1 and status = 'sending' and lease_token = $2",
     )
@@ -647,19 +703,40 @@ async fn finish(
     match &outcome {
         Outcome::Sent(_) => report.sent += 1,
         Outcome::Retry(..) => report.retried += 1,
-        Outcome::Failed(_) => report.failed += 1,
+        Outcome::Held(_) => report.held += 1,
+        Outcome::Failed(_) | Outcome::GaveUp(_) => report.failed += 1,
         Outcome::Cancelled(_) => report.cancelled += 1,
         Outcome::Skipped(_) => report.skipped += 1,
     }
-    let falls_back = send.channel == Channel::WhatsApp
-        && match &outcome {
-            Outcome::Failed(_) => true,
-            Outcome::Skipped(reason) => *reason != "muted",
-            _ => false,
-        };
-    if falls_back
-        && let Some(c) = contact
-        && fallback(&mut tx, email_live, send, c, now).await?
+    if let Outcome::GaveUp(code) = &outcome {
+        delivery_failing(&mut tx, send, code, now).await?;
+    }
+    // QA-4: what is no longer true leaves the bell too (as S1-R13 at fan-out), unless another
+    // message of that notice is going or went.
+    if let (Outcome::Cancelled(reason), Some(notice)) = (&outcome, send.notice_id)
+        && !matches!(*reason, "muted" | "recipient_gone")
+    {
+        sqlx::query(
+            "delete from app.notifications n where n.id = $1 and not exists ( \
+               select 1 from app.notify_sends s where s.notice_id = n.id \
+                 and s.status in ('held', 'queued', 'sending', 'sent', 'delivered'))",
+        )
+        .bind(notice.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+    }
+    // D7 with the C-3 ruling: a real delivery failure (the provider failed it, the daily limit)
+    // falls back to email despite an email mute; a channel that cannot be used at all (off, no
+    // number, no consent, opted out, unreachable) falls back only where email is not muted.
+    let fall_back = match &outcome {
+        Outcome::Failed(_) | Outcome::GaveUp(_) => Some(true),
+        Outcome::Skipped(reason) if *reason == "daily_limit" => Some(true),
+        Outcome::Skipped(reason) if *reason != "muted" => Some(false),
+        _ => None,
+    };
+    if send.channel == Channel::WhatsApp
+        && let (Some(ignore_mute), Some(c)) = (fall_back, contact)
+        && fallback(&mut tx, email_live, send, c, ignore_mute, now).await?
     {
         report.fell_back += 1;
     }
@@ -667,22 +744,59 @@ async fn finish(
     Ok(())
 }
 
+/// Admins hear once per channel and day that sends give up after their retries (C-10).
+async fn delivery_failing(
+    conn: &mut PgConnection,
+    send: &SendRow,
+    code: &str,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let day = now.with_timezone(&studio_tz()).date_naive();
+    raise_in(
+        conn,
+        Some(send.studio),
+        &AdminAlert {
+            kind: AlertKind::DeliveryFailing,
+            dedupe_key: format!("delivery_failing:{}:{day}", send.channel.as_str()),
+            title: format!("{} notifications are failing", channel_name(send.channel)),
+            detail: format!(
+                "A message failed after {MAX_ATTEMPTS} tries (last error: {}). Check the provider settings and the Notifications admin page.",
+                code.chars().take(100).collect::<String>()
+            ),
+        },
+        now,
+    )
+    .await?;
+    Ok(())
+}
+
+fn channel_name(c: Channel) -> &'static str {
+    match c {
+        Channel::Email => "Email",
+        Channel::WhatsApp => "WhatsApp",
+        Channel::InApp => "In-app",
+    }
+}
+
 /// D7: an email for a WhatsApp send that did not go, unless the person already has an email
-/// for that event that is going or went. Ignores the email mute; never a suppressed address.
-/// Returns whether a fallback was created.
+/// for that event that is going or went (an open batch of theirs counts; an old batch that
+/// went with the same key does not, C-8). `ignore_mute` for real delivery failures only (C-3);
+/// never a suppressed address. Returns whether a fallback was created.
 async fn fallback(
     conn: &mut PgConnection,
     email_live: bool,
     wa: &SendRow,
     c: &Contact,
+    ignore_mute: bool,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
     let sibling = format!("{}email", wa.idempotency_key.trim_end_matches("whatsapp"));
     let covered: bool = sqlx::query_scalar(
         "select exists (select 1 from app.notify_sends where user_id = $1 and channel = 'email' \
-           and status in ('held', 'queued', 'sending', 'sent', 'delivered') \
-           and (idempotency_key = $2 or fallback_of = $3 \
-                or ($4::text is not null and batch_key = $4)))",
+           and ((status in ('held', 'queued', 'sending', 'sent', 'delivered') \
+                 and (idempotency_key = $2 or fallback_of = $3)) \
+                or ($4::text is not null and batch_key = $4 \
+                    and status in ('held', 'queued', 'sending'))))",
     )
     .bind(wa.user.as_uuid())
     .bind(&sibling)
@@ -694,7 +808,10 @@ async fn fallback(
         return Ok(false);
     }
     let paused = email_paused(conn, wa.studio).await?;
-    let skip = email_skip(email_live, c, wa.category, true, paused);
+    let skip = email_skip(email_live, c, wa.category, ignore_mute);
+    if skip == Some("muted") {
+        return Ok(false);
+    }
     let inserted = fanout::insert_send(
         conn,
         NewSend {
@@ -709,7 +826,7 @@ async fn fallback(
             key: format!("{}:email", wa.idempotency_key),
             skip,
             send_after: now,
-            held: false,
+            held: paused,
             batch_key: None,
             batch_items: wa.batch_items.clone(),
             fallback_of: Some(wa.id),

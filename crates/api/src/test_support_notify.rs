@@ -99,7 +99,12 @@ async fn drain(
     let db = notifier_pool(&state).await?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let now = body.now.unwrap_or_else(|| state.clock.now());
-    let cfg = NotifierConfig::for_tests(&state.config.app_origin);
+    let mut cfg = NotifierConfig::for_tests(&state.config.app_origin);
+    // Links in drained emails verify against this API (S-4).
+    if !state.config.notify_unsubscribe_secret.is_empty() {
+        cfg.unsubscribe_key =
+            notify::config::unsubscribe_key(&state.config.notify_unsubscribe_secret);
+    }
     if body.scan {
         notify::runner::Scans::default()
             .run(db, &state.config.app_origin, now)

@@ -593,23 +593,54 @@ async fn assign(
     with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
         let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+        let before: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "select user_id from app.milestone_assignees where milestone_id = $1",
+        )
+        .bind(id.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
         match db::milestones::set_assignees(c, id, &users, today, p.user_id, now).await? {
             AssignOutcome::Applied => {}
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
         }
-        record(
-            c,
-            audit(
-                &p,
-                "milestone.assigned",
-                Some(id.as_uuid()),
-                project,
-                json!({ "count": users.len() }),
-                now,
-            ),
-        )
-        .await?;
+        // QA-6: one entry per person added, naming them (`to`), so the notifier tells each of
+        // them (the schedule's shape); a change that adds nobody is recorded once.
+        let added: Vec<&UserId> = users
+            .iter()
+            .filter(|u| !before.contains(&u.as_uuid()))
+            .collect();
+        if added.is_empty() {
+            record(
+                c,
+                audit(
+                    &p,
+                    "milestone.assigned",
+                    Some(id.as_uuid()),
+                    project,
+                    json!({ "project": project, "count": users.len() }),
+                    now,
+                ),
+            )
+            .await?;
+        }
+        for u in added {
+            record(
+                c,
+                audit(
+                    &p,
+                    "milestone.assigned",
+                    Some(id.as_uuid()),
+                    project,
+                    json!({
+                        "project": project, "source": "planning", "to": u,
+                        "count": users.len(),
+                    }),
+                    now,
+                ),
+            )
+            .await?;
+        }
         Ok::<_, ApiError>(())
     })
     .await?;

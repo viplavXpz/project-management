@@ -758,3 +758,53 @@ async fn signed_out_without_session(pool: PgPool) {
     let res = w.request(Some("not-a-session"), "", None).await;
     assert_eq!(res.status(), 401);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn sign_out_ends_the_stream_at_once(pool: PgPool) {
+    // S-9: the periodic re-check is a minute away; signing out must not wait for it.
+    let w = world(pool).await;
+    let session = w.session(w.lead).await;
+    let mut sse = w.open_session(&session, "").await;
+    let hash = SessionToken::decode(&session).unwrap().hash();
+    db::sessions::delete(&w.db.app, &hash).await.unwrap();
+    let (ended, seen) = sse.ends_within(Duration::from_secs(5)).await;
+    assert!(ended, "{seen:?}");
+    assert!(names(&seen).contains(&"signed_out".to_string()), "{seen:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_preview_counts_against_the_admin_not_the_client(pool: PgPool) {
+    // S-9: an Admin previewing as the client must not close the client's own streams.
+    let timing = LiveTiming {
+        per_user: 1,
+        ..fast()
+    };
+    let w = world_with(pool, timing, |_| {}).await;
+    let admin =
+        w.s.staff("Ada", "ada@xperie.nz", w.roles.admin)
+            .await
+            .unwrap();
+    let mut own = w.open(w.client).await;
+    let token = SessionToken::generate().unwrap();
+    let now = w.clock.now();
+    db::sessions::create(
+        &w.db.app,
+        db::sessions::NewSession {
+            studio_id: w.s.id,
+            user_id: admin,
+            token_hash: &token.hash(),
+            now,
+            expires_at: now + session_ttl(),
+            user_agent: None,
+            preview_target: Some(w.client),
+        },
+    )
+    .await
+    .unwrap();
+    let _preview = w.open_session(&token.encode(), "").await;
+    let (ended, seen) = own.ends_within(Duration::from_millis(800)).await;
+    assert!(
+        !ended,
+        "the client's own stream was closed by a preview: {seen:?}"
+    );
+}

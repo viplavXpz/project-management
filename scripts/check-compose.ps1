@@ -10,14 +10,14 @@ $composeFile = Join-Path $root "deploy\docker-compose.yml"
 $workers = @("worker-video", "worker-general")
 # Must stop `docker compose` when missing or empty.
 $required = @(
-  "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD",
+  "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD", "NOTIFY_UNSUBSCRIBE_SECRET",
   "STORAGE_ENDPOINT", "STORAGE_PUBLIC_ENDPOINT", "STORAGE_REGION", "STORAGE_BUCKET",
   "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET"
 )
 # Every variable the stack needs, with a harmless placeholder.
 $placeholders = [ordered]@{
   APP_HOST = "ci.example.com"; POSTGRES_PASSWORD = "x"; APP_DB_PASSWORD = "x"; MIGRATOR_DB_PASSWORD = "x"
-  WORKER_DB_PASSWORD = "x"; NOTIFIER_DB_PASSWORD = "x"; OTP_HMAC_SECRET = "x"; GOOGLE_CLIENT_ID = "x"; GOOGLE_CLIENT_SECRET = "x"
+  WORKER_DB_PASSWORD = "x"; NOTIFIER_DB_PASSWORD = "x"; OTP_HMAC_SECRET = "x"; NOTIFY_UNSUBSCRIBE_SECRET = "x"; GOOGLE_CLIENT_ID = "x"; GOOGLE_CLIENT_SECRET = "x"
   GOOGLE_WORKSPACE_DOMAIN = "example.com"; STORAGE_ENDPOINT = "https://s3.example.com"
   STORAGE_PUBLIC_ENDPOINT = "https://s3.example.com"; STORAGE_REGION = "r"; STORAGE_BUCKET = "b"
   STORAGE_ACCESS_KEY_ID = "k"; STORAGE_SECRET_ACCESS_KEY = "s"; RENDER_SECRET = "r"

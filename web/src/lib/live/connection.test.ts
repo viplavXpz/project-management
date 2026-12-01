@@ -95,6 +95,16 @@ describe('startLive', () => {
 		live.stop();
 	});
 
+	it('reopens from the hello cursor when no sync came (QA-1: nothing missed while down)', () => {
+		const { live } = setup();
+		const es = FakeES.last();
+		es.emit('hello', '{"cursor":"h.7"}');
+		es.emit('error');
+		vi.advanceTimersByTime(1000);
+		expect(FakeES.last().url).toBe('/api/live?after=h.7');
+		live.stop();
+	});
+
 	it('backs off after repeated errors and resets the backoff once connected', () => {
 		const { live } = setup();
 		FakeES.last().emit('error');

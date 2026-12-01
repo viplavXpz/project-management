@@ -834,39 +834,32 @@ async fn webhook_functions_apply_events(pool: PgPool) {
         ("skipped".into(), Some("suppressed".into()))
     );
 
-    // One-click unsubscribe; recorded_for_you keeps one channel.
-    let ok: bool = sqlx::query_scalar("select app.notify_unsubscribe($1, 'reviews', 'email')")
-        .bind(w.riya.as_uuid())
-        .fetch_one(&mut *c)
-        .await
-        .unwrap();
-    assert!(ok);
-    let ok: bool =
-        sqlx::query_scalar("select app.notify_unsubscribe($1, 'recorded_for_you', 'whatsapp')")
+    // One-click unsubscribe; recorded_for_you keeps one working channel (0029 answers why).
+    let unsub = async |c: &mut sqlx::PgConnection, cat: &str, ch: &str| -> String {
+        sqlx::query_scalar("select app.notify_unsubscribe($1, $2, $3)")
             .bind(w.riya.as_uuid())
-            .fetch_one(&mut *c)
+            .bind(cat)
+            .bind(ch)
+            .fetch_one(c)
             .await
-            .unwrap();
-    assert!(ok);
-    let ok: bool =
-        sqlx::query_scalar("select app.notify_unsubscribe($1, 'recorded_for_you', 'email')")
-            .bind(w.riya.as_uuid())
-            .fetch_one(&mut *c)
-            .await
-            .unwrap();
-    assert!(!ok, "the last channel of recorded_for_you stays on");
-    let ok: bool = sqlx::query_scalar("select app.notify_unsubscribe($1, 'admin_alerts', 'email')")
-        .bind(w.riya.as_uuid())
-        .fetch_one(&mut *c)
-        .await
-        .unwrap();
-    assert!(!ok, "alerts cannot be muted");
-    let ok: bool = sqlx::query_scalar("select app.notify_unsubscribe($1, 'nonsense', 'email')")
-        .bind(w.riya.as_uuid())
-        .fetch_one(&mut *c)
-        .await
-        .unwrap();
-    assert!(!ok);
+            .unwrap()
+    };
+    assert_eq!(unsub(&mut *c, "reviews", "email").await, "ok");
+    // Riya's address bounced and she replied STOP above: neither channel can reach her, so
+    // neither switch of "recorded for you" can be stopped (P-7, the settings page's rule).
+    for ch in ["whatsapp", "email"] {
+        assert_eq!(
+            unsub(&mut *c, "recorded_for_you", ch).await,
+            "last_channel",
+            "{ch}"
+        );
+    }
+    assert_eq!(
+        unsub(&mut *c, "admin_alerts", "email").await,
+        "not_found",
+        "alerts cannot be muted"
+    );
+    assert_eq!(unsub(&mut *c, "nonsense", "email").await, "not_found");
 
     // The worker may not call webhook functions.
     let worker = w.db.worker_pool().await.unwrap();

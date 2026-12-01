@@ -48,7 +48,7 @@ fn bytes(v: &Value) -> Vec<u8> {
 }
 
 async fn verify(v: &Value) -> Result<SnsMessage, WebhookError> {
-    sns::verify(&bytes(v), TOPIC, &certs()).await
+    sns::verify(&bytes(v), TOPIC, &certs(), t0()).await
 }
 
 // ---- SNS ----------------------------------------------------------------------------
@@ -107,7 +107,7 @@ async fn sns_rejects_forged() {
         Err(WebhookError::Forged)
     );
     assert_eq!(
-        sns::verify(&bytes(&good), "", &certs()).await,
+        sns::verify(&bytes(&good), "", &certs(), t0()).await,
         Err(WebhookError::Forged)
     );
 
@@ -141,7 +141,7 @@ async fn sns_rejects_forged() {
         v.as_object_mut().unwrap().remove(field);
         assert!(verify(&v).await.is_err(), "{field}");
     }
-    assert!(sns::verify(b"nope", TOPIC, &certs()).await.is_err());
+    assert!(sns::verify(b"nope", TOPIC, &certs(), t0()).await.is_err());
     let mut v = good.clone();
     v["Type"] = json!("Other");
     assert_eq!(verify(&v).await, Err(WebhookError::Forged));
@@ -162,7 +162,8 @@ async fn subscription_confirm_only_for_our_topic() {
         sns::verify(
             &bytes(&confirm),
             "arn:aws:sns:ap-south-1:999999999999:other",
-            &certs()
+            &certs(),
+            t0()
         )
         .await,
         Err(WebhookError::Forged)
@@ -172,7 +173,7 @@ async fn subscription_confirm_only_for_our_topic() {
     v["SubscribeURL"] = json!("https://evil.example/confirm");
     assert_eq!(verify(&v).await, Err(WebhookError::Forged));
     assert_eq!(
-        sns::confirm("https://evil.example/confirm").await,
+        sns::confirm("https://evil.example/confirm", TOPIC).await,
         Err(WebhookError::Forged)
     );
 }
@@ -807,25 +808,24 @@ async fn unsubscribe_token_roundtrip(pool: PgPool) {
 
     // Applying it mutes that category on that channel, once or many times; unknown people are refused.
     let mut conn = w.db.app.acquire().await.unwrap();
-    assert!(
-        unsubscribe::apply(&mut conn, w.riya, Category::Reviews, Channel::Email)
-            .await
-            .unwrap()
-    );
-    assert!(
-        unsubscribe::apply(&mut conn, w.riya, Category::Reviews, Channel::Email)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !unsubscribe::apply(
+    for _ in 0..2 {
+        assert_eq!(
+            unsubscribe::apply(&mut conn, w.riya, Category::Reviews, Channel::Email)
+                .await
+                .unwrap(),
+            unsubscribe::Unsubscribed::Done
+        );
+    }
+    assert_eq!(
+        unsubscribe::apply(
             &mut conn,
             domain::ids::UserId(uuid::Uuid::now_v7()),
             Category::Reviews,
             Channel::Email
         )
         .await
-        .unwrap()
+        .unwrap(),
+        unsubscribe::Unsubscribed::NotFound
     );
     let on: Option<bool> = sqlx::query_scalar(
         "select enabled from app.notify_prefs where user_id = $1 and category = 'reviews' and channel = 'email'",
@@ -949,12 +949,13 @@ async fn rate_guard_pauses_and_alerts(pool: PgPool) {
         "{reason}"
     );
 
-    // Notification email now skips as paused; the alert reaches Admins in-app and on WhatsApp.
+    // Notification email now waits (held, C-14 ruling); the alert reaches Admins in-app and on
+    // WhatsApp.
     fanout(&w, mins(6)).await;
     deliver(&w, mins(6)).await;
     let all = sends(&w).await;
     let admin_email = of(&all, w.admin, "email");
-    assert_eq!(admin_email[0].skip_reason.as_deref(), Some("email_paused"));
+    assert_eq!(admin_email[0].status, "held");
     assert!(
         of(&all, w.admin, "whatsapp")
             .iter()
