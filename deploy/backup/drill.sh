@@ -4,7 +4,7 @@
 # backup, then every quarter and before the launch (docs/operations/launch-checklist.md).
 #
 #   deploy/backup/drill.sh                                 # latest base backup + WAL, checks, un-hide drill
-#   deploy/backup/drill.sh --pitr "2026-12-02 10:15:00+05:30"   # the state at that moment (time zone required)
+#   deploy/backup/drill.sh --pitr "2026-12-02 10:15:00+05:30"   # the state at that moment (time and zone required)
 #   deploy/backup/drill.sh --unhide-final <file-id>        # also check that file's original is recoverable
 #   deploy/backup/drill.sh --unhide-final <file-id> --apply     # ...and really un-hide it
 #   deploy/backup/drill.sh --selftest                      # the script's own tests (no Docker needed)
@@ -17,7 +17,8 @@
 # What it does:
 #   1. fetches the chosen base backup (or the newest) into a fresh database in the compose project
 #      xperienz-drill (own network and volume, no published ports, archiving off), replays the WAL
-#      to the target and starts it: the time this takes is the RTO;
+#      to the target, starts it and waits until it has left recovery: the time this takes is the
+#      RTO; the API image is the release in deploy/.env (XP_IMAGE_TAG);
 #   2. runs the current migrations on it;
 #   3. runs drill-checks.sql (migration version, row counts, newest audit event, privacy_reapply);
 #   4. restores the newest pg_dump into a second drill database and compares the counts;
@@ -74,7 +75,8 @@ if $selftest; then
 	check() { if "$@"; then echo "ok   $CASE"; else echo "FAIL $CASE"; fails=$((fails + 1)); fi; }
 	tmp="$(mktemp -d)"
 	trap 'rm -rf "$tmp"' EXIT
-	: >"$tmp/env"
+	printf 'XP_IMAGE_TAG=abc123
+' >"$tmp/env"
 	fake="$deploy/tests/fake-compose.sh"
 
 	CASE=drill_refuses_live_project_name
@@ -118,6 +120,90 @@ if $selftest; then
 	}
 	check keeps
 
+	# Fix round C-11: a day without a time of day, or a time without a zone, is refused.
+	CASE=drill_refuses_time_without_time_of_day_or_zone
+	needs_time() {
+		local t status
+		for t in "2026-12-02+05:30" "2026-12-02 Z" "2026-12-02" "2026-12-02 10:15:00"; do
+			: >"$tmp/calls.log"
+			set +e
+			FAKE_LOG="$tmp/calls.log" XP_DOCKER="$fake" XP_ENV_FILE="$tmp/env" bash "$0" --pitr "$t" >/dev/null 2>&1
+			status=$?
+			set -e
+			[[ $status -eq 64 ]] || { echo "'$t': exit $status, expected 64" >&2; return 1; }
+			[[ ! -s "$tmp/calls.log" ]] || { echo "'$t': docker was called" >&2; return 1; }
+		done
+	}
+	check needs_time
+
+	# Fix round C-10: the latest finish time at or before the target wins, whatever the listing's
+	# order; an entry whose finish time cannot be read is skipped.
+	CASE=pick_base_takes_the_latest_finished_before_target
+	picks() {
+		(
+			env_file="$tmp/env"
+			compose=(false)
+			# shellcheck source=../lib/backup-common.sh
+			. "$deploy/lib/backup-common.sh"
+			walg() { echo '[{"backup_name":"base_B","finish_time":"2026-11-30T20:45:10Z"},{"backup_name":"base_C","finish_time":"garbage"},{"backup_name":"base_D","finish_time":"2026-12-01T20:45:10Z"},{"backup_name":"base_A","finish_time":"2026-11-29T20:45:10Z"}]'; }
+			local got
+			got="$(pick_base "2026-12-01 10:00:00+05:30")"
+			[[ "$got" == base_B ]] || { echo "target 1 Dec 10:00 IST: got '$got', expected base_B" >&2; return 1; }
+			got="$(pick_base latest)"
+			[[ "$got" == base_D ]] || { echo "latest: got '$got', expected base_D" >&2; return 1; }
+			got="$(pick_base "2026-11-01 00:00:00Z")"
+			[[ -z "$got" ]] || { echo "before every backup: got '$got', expected nothing" >&2; return 1; }
+		)
+	}
+	check picks
+
+	# Fix round C-7: the restored server must have left recovery (pg_is_in_recovery() = f)
+	# before the migrations run and the RTO clock stops; a server that never does fails the drill.
+	CASE=drill_waits_for_promotion_before_migrate
+	waits() {
+		local rec mig status
+		printf '%s\t%s\n' "backup-list --detail --json" '[{"backup_name":"base_B","finish_time":"2026-11-30T20:45:10Z"}]' \
+			"pg_is_in_recovery()" "t" "pg_is_in_recovery()" "t" "pg_is_in_recovery()" "f" >"$tmp/answers"
+		: >"$tmp/calls.log"
+		set +e
+		FAKE_LOG="$tmp/calls.log" FAKE_ANSWERS="$tmp/answers" XP_DOCKER="$fake" XP_ENV_FILE="$tmp/env" DRILL_WAIT_STEP=1 \
+			bash "$0" --skip-dump >/dev/null 2>&1
+		set -e
+		rec="$(grep -c -F 'pg_is_in_recovery()' "$tmp/calls.log")"
+		mig="$(grep -n -F -m1 'run --rm -T drill-migrate' "$tmp/calls.log" | cut -d: -f1)"
+		((rec >= 3)) || { echo "asked pg_is_in_recovery() $rec times, expected 3" >&2; return 1; }
+		[[ -n "$mig" ]] || { echo "no migration after promotion" >&2; return 1; }
+		(($(grep -n -F 'pg_is_in_recovery()' "$tmp/calls.log" | tail -n 1 | cut -d: -f1) < mig)) || { echo "migrated before promotion" >&2; return 1; }
+		grep -F 'run --rm -T drill-migrate' "$tmp/calls.log" | grep -q 'tag=abc123' || { echo "migrate not on the release tag" >&2; return 1; }
+		# Never promoted: fails without migrating.
+		printf '%s\t%s\n' "backup-list --detail --json" '[{"backup_name":"base_B","finish_time":"2026-11-30T20:45:10Z"}]' \
+			"pg_is_in_recovery()" "t" >"$tmp/answers"
+		: >"$tmp/calls.log"
+		set +e
+		FAKE_LOG="$tmp/calls.log" FAKE_ANSWERS="$tmp/answers" XP_DOCKER="$fake" XP_ENV_FILE="$tmp/env" DRILL_WAIT_STEP=1 DRILL_WAIT_SECS=2 \
+			bash "$0" --skip-dump >/dev/null 2>&1
+		status=$?
+		set -e
+		[[ $status -ne 0 ]] || { echo "the drill passed although recovery never ended" >&2; return 1; }
+		! grep -q 'drill-migrate' "$tmp/calls.log" || { echo "migrated a database still in recovery" >&2; return 1; }
+	}
+	check waits
+
+	# Fix round C-1: the drill migrates with the release this server runs, never :latest.
+	CASE=drill_needs_the_release_tag
+	needs_tag() {
+		local status
+		: >"$tmp/noenv"
+		: >"$tmp/calls.log"
+		set +e
+		FAKE_LOG="$tmp/calls.log" XP_DOCKER="$fake" XP_ENV_FILE="$tmp/noenv" bash "$0" --skip-dump >/dev/null 2>&1
+		status=$?
+		set -e
+		[[ $status -ne 0 ]] || { echo "ran without XP_IMAGE_TAG" >&2; return 1; }
+		! grep -q 'drill-migrate\|^run ' "$tmp/calls.log" || { echo "started containers without XP_IMAGE_TAG" >&2; return 1; }
+	}
+	check needs_tag
+
 	echo "drill --selftest: $fails failure(s)"
 	((fails == 0))
 	exit $?
@@ -128,16 +214,18 @@ if [[ ! "$project" =~ ^xperienz-drill(-[a-z0-9]+)?$ ]]; then
 	echo "drill: the compose project must be xperienz-drill (or xperienz-drill-<suffix>), never the live project (got '$project')" >&2
 	exit 64
 fi
-if [[ "$pitr" != "latest" ]]; then
-	[[ "$pitr" =~ ([+-][0-9]{2}(:?[0-9]{2})?|Z)$ ]] || { echo "drill: the --pitr time needs a time zone, e.g. \"2026-12-02 10:15:00+05:30\"" >&2; exit 64; }
-	date -d "$pitr" +%s >/dev/null || { echo "drill: cannot read the time: $pitr" >&2; exit 64; }
-fi
-[[ -f "$env_file" ]] || { echo "drill: $env_file not found" >&2; exit 66; }
-
 # The live stack: only used to report the outcome (one ops_backup_runs row).
 compose=("$dk" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
+
+if [[ "$pitr" != "latest" ]]; then
+	valid_pitr_time "$pitr" || { echo "drill: the --pitr time needs a day, a time and a time zone, e.g. \"2026-12-02 10:15:00+05:30\"" >&2; exit 64; }
+fi
+[[ -f "$env_file" ]] || { echo "drill: $env_file not found" >&2; exit 66; }
+# Fix round C-1: the drill migrates with the release this server runs (XP_IMAGE_TAG in
+# deploy/.env, written by release.sh), never :latest.
+use_release_tags
 
 dc() { "$dk" compose -p "$project" -f "$drill_file" --env-file "$env_file" "$@"; }
 psql_drill() { dc exec -T drill-postgres psql -U postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
@@ -180,6 +268,18 @@ say "base backup: $base (target $pitr)"
 t0="$(stamp)"
 dc run --rm --no-deps -T --user root --entrypoint bash drill-postgres -c "$walg_restore_script" drill "$base" "$pitr" </dev/null
 dc up -d --wait --wait-timeout "${DRILL_WAIT_SECS:-3600}" drill-postgres
+# Fix round C-7: "healthy" only means it accepts connections, which a server still replaying WAL
+# does (read-only). Wait until it has left recovery (promoted) before migrating and before
+# stopping the clock.
+waited=0
+until [[ "$(psql_drill -d postgres -c 'select pg_is_in_recovery()' </dev/null 2>/dev/null | tr -d '[:space:]')" == "f" ]]; do
+	if ((waited >= ${DRILL_WAIT_SECS:-3600})); then
+		echo "drill: the restored database is still in recovery after ${DRILL_WAIT_SECS:-3600}s" >&2
+		exit 1
+	fi
+	sleep "${DRILL_WAIT_STEP:-3}"
+	waited=$((waited + ${DRILL_WAIT_STEP:-3}))
+done
 t_restore=$(($(stamp) - t0))
 say "restored and recovered in ${t_restore}s"
 

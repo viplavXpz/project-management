@@ -22,9 +22,20 @@ command still matches.
   confirmed; repository variable `REGISTRY=ghcr.io/viplavxpz`; package write permission; a
   read-only `read:packages` token created for the VPS (GHCR pull). Verify: `docker pull` works
   on the server.
+- [ ] **GitHub plan** checked: branch protection on a **private** repository needs GitHub **Pro**
+  (personal account) or **Team** (organisation); the Free plan cannot require the `ci` check.
+  Plan: ____________
 - [ ] **Branch protection** on `main` requires the `ci` check (after the plan branches merge to `main`).
-- [ ] **Backup bucket** (private B2) and its application key (`BACKUP_S3_*`), lifecycle "keep only
-  the last version".
+- [ ] **GHCR storage:** each `xperienz-*` package grants this repository the **Admin** role
+  (package settings > Manage Actions access); the `ghcr-cleanup` workflow run once by hand with
+  `dry_run` shows sensible deletions; storage use checked under Settings > Billing after a month.
+- [ ] **Server's repository access:** a read-only deploy key (or read-only fine-grained token) for
+  the server, never a personal key with write access (`deploy.md` section 3).
+- [ ] **Backup bucket** (private B2): lifecycle set (every file hidden after 35 days, hidden
+  versions deleted after 30) and the **server's key created without `deleteFiles`** with the B2
+  command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3). Verify: section 4.
+- [ ] **Offline backup copy:** who downloads the newest dump monthly to an encrypted offline disk,
+  and where it is kept (`deploy/backup/README.md` section 1, step 8). Who: ____________
 - [ ] **`WALG_LIBSODIUM_KEY`** generated (`openssl rand -hex 32`) and stored with a copy of
   `deploy/.env` in the **team password manager**. Verify: a second person can find both.
   Losing the key makes every backup unreadable.
@@ -33,6 +44,9 @@ command still matches.
   external uptime monitor on `https://<APP_HOST>/api/health/ready`.
 - [ ] **ACME_EMAIL** mailbox exists and is read.
 - [ ] **Google Cloud:** redirect URI `https://<APP_HOST>/api/auth/google/callback` registered.
+- [ ] **`GOOGLE_WORKSPACE_DOMAIN`** in `deploy/.env` lists every studio Workspace domain (comma
+  separated, e.g. `xperie.nz,xplorazzi.com`); staff of a domain not listed cannot sign in.
+  Verify: a staff member of each domain signs in (section 7).
 - [ ] **Amazon SES:** production access (out of the sandbox) in the chosen region; domain
   verified with DKIM, SPF, DMARC; bounce and complaint notifications go to an Admin mailbox.
   Watch the 10% bounce and 0.5% complaint thresholds.
@@ -75,21 +89,29 @@ command still matches.
 ## 4. Storage (Builder, Owner for the phone test)
 
 - [ ] `pwsh scripts/b2-bucket.ps1 -Check -Origin https://<APP_HOST>` passes (media bucket).
-- [ ] `pwsh scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <backup bucket>` passes.
+- [ ] `pwsh scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <backup bucket>` passes (it also
+  fails if the server's backup key can delete or change the bucket).
 - [ ] Upload and playback from a phone on mobile data. Phone: ________ Network: ________
 
 ## 5. Backups (Builder, Owner witnesses)
 
 - [ ] First base backup and first dump are in the bucket.
-- [ ] WAL archive age is under 5 minutes on `/admin/system`.
+- [ ] **Backup crontab** installed for the deploy user (`crontab -l` shows the `basebackup.sh`
+  and `backup.sh` lines of `deploy/backup/README.md` section 1, step 7).
+- [ ] **After the first night:** both logs in `deploy/backup/local/` end with `done`, and
+  `app.ops_backup_runs` has a `base` and a `dump` row with `ok = t` from that night (the query is
+  in the same step). Date checked: ________
+- [ ] WAL archive age is under 5 minutes on `/admin/system`. (verify after merge, H7)
 - [ ] **Restore drill** (`deploy/backup/drill.sh --pitr`) on the real server, and the **un-hide
   drill** (`drill.sh --unhide-final`). Record:
   - RTO (time to restored and checked): ________
   - PITR target time and result: ________
   - Date and who ran it: ________
 - [ ] `WALG_LIBSODIUM_KEY` and the `.env` copy are in the password manager; a second person found them.
-- [ ] Erasure survives a restore: erase a test person, restore an older dump, run `privacy_reapply`,
-  the person is still erased.
+- [ ] Erasure survives a restore, **checked in the drill, never on the live database**: erase a
+  test person, `drill.sh --pitr "<before the erasure>" --keep`, copy the live privacy ledger in
+  and re-apply, the person is still erased (`deploy/backup/README.md` section 1, "Erasures
+  survive a restore: the check").
 
 ## 6. Alerts (Builder) (verify after merge, H7)
 

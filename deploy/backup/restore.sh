@@ -5,19 +5,23 @@
 #     deploy/backup/restore.sh --pitr "2026-12-02 10:15:00+05:30"   # the state at that moment
 #     deploy/backup/restore.sh --pitr latest                        # everything archived
 #     deploy/backup/restore.sh --list-backups
-#   The time MUST carry a time zone (+05:30 for IST, Z for UTC). The newest base backup that
-#   finished before it is fetched, the archived WAL is replayed up to the moment, and the
-#   database is promoted. The old data directory is kept next to the new one (printed).
+#   The time MUST carry a time of day and a time zone (+05:30 for IST, Z for UTC). The live
+#   database's last WAL is archived first (pg_switch_wal, then the archiver is waited for); a time
+#   after the newest archived moment is refused. The newest base backup that finished before it
+#   is fetched, the archived WAL is replayed up to the moment, and the database is promoted. The
+#   old data directory is kept next to the new one (printed): delete it once verified.
 #
 #   From a pg_dump file (the independent copy):
 #     deploy/backup/restore.sh deploy/backup/local/xperienz-20261201T021500Z.dump
 #     deploy/backup/restore.sh --from-bucket xperienz-20261201T021500Z.dump
 #     deploy/backup/restore.sh --list-bucket
 #
-# Both stop api, web and the media workers (nothing may write during the restore), take a safety
-# dump of what is about to be replaced, ask for the word RESTORE, replace the database, carry the
+# Both ask for the word RESTORE, stop api, web and the media workers (nothing may write during
+# the restore), THEN take a safety dump of what is about to be replaced and copy the privacy log,
+# replace the database, carry the
 # privacy log across and re-apply every recorded erasure and note redaction (a restore brings old
-# personal data back; app.privacy_reapply puts the erasures back), then start the writers again.
+# personal data back; app.privacy_reapply puts the erasures back), then start the writers again
+# on the release recorded in deploy/.env (XP_IMAGE_TAG, written by release.sh; never :latest).
 # The roles (xp_app, xp_migrator, xp_worker) are not part of a dump: they exist from the first
 # initialisation of the data directory (or deploy/roles/add-worker-role.sql); a point-in-time
 # restore brings them with it.
@@ -31,22 +35,30 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(dirname "$here")"
 env_file="$deploy/.env"
-compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+# XP_DOCKER (default docker): the self-test (deploy/tests/release-selftest.sh) uses a fake.
+dk="${XP_DOCKER:-docker}"
+compose=("$dk" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51" # rclone/rclone:1.71
 # Everything that writes to the database: stopped before the restore, started after it.
 writers=(web api worker-video worker-general)
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
 
+# The bucket's key travels in the environment, never on a command line (fix round S-8): `-e NAME`
+# copies the value from this subshell's environment.
 rclone() {
-	docker run --rm \
-		-e RCLONE_CONFIG_DEST_TYPE=s3 \
-		-e RCLONE_CONFIG_DEST_PROVIDER=Other \
-		-e RCLONE_CONFIG_DEST_ENDPOINT="$(setting BACKUP_S3_ENDPOINT)" \
-		-e RCLONE_CONFIG_DEST_ACCESS_KEY_ID="$(setting BACKUP_S3_ACCESS_KEY_ID)" \
-		-e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY="$(setting BACKUP_S3_SECRET_ACCESS_KEY)" \
-		-v "$here/local:/data" \
-		"$rclone_image" "$@"
+	(
+		export RCLONE_CONFIG_DEST_TYPE=s3 RCLONE_CONFIG_DEST_PROVIDER=Other
+		RCLONE_CONFIG_DEST_ENDPOINT="$(setting BACKUP_S3_ENDPOINT)"
+		RCLONE_CONFIG_DEST_ACCESS_KEY_ID="$(setting BACKUP_S3_ACCESS_KEY_ID)"
+		RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY="$(setting BACKUP_S3_SECRET_ACCESS_KEY)"
+		export RCLONE_CONFIG_DEST_ENDPOINT RCLONE_CONFIG_DEST_ACCESS_KEY_ID RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY
+		"$dk" run --rm \
+			-e RCLONE_CONFIG_DEST_TYPE -e RCLONE_CONFIG_DEST_PROVIDER -e RCLONE_CONFIG_DEST_ENDPOINT \
+			-e RCLONE_CONFIG_DEST_ACCESS_KEY_ID -e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY \
+			-v "$here/local:/data" \
+			"$rclone_image" "$@"
+	)
 }
 remote="dest:$(setting BACKUP_S3_BUCKET)/$(setting BACKUP_S3_PREFIX xperienz)"
 walg() { "${compose[@]}" exec -T -u postgres postgres xp-walg "$@" </dev/null; }
@@ -96,12 +108,16 @@ base=""
 if [[ "$mode" == "pitr" ]]; then
 	[[ -z "$dump" ]] || { echo "--pitr and a dump file are different restores: pick one" >&2; exit 64; }
 	if [[ "$pitr_target" != "latest" ]]; then
-		[[ "$pitr_target" =~ ([+-][0-9]{2}(:?[0-9]{2})?|Z)$ ]] || {
-			echo "the --pitr time needs a time zone, for example \"2026-12-02 10:15:00+05:30\" (IST) or \"2026-12-02 04:45:00Z\"" >&2
+		valid_pitr_time "$pitr_target" || {
+			echo "the --pitr time needs a day, a time and a time zone, for example \"2026-12-02 10:15:00+05:30\" (IST) or \"2026-12-02 04:45:00Z\"" >&2
 			exit 64
 		}
-		date -d "$pitr_target" +%s >/dev/null || { echo "cannot read the time: $pitr_target" >&2; exit 64; }
 	fi
+fi
+# Fix round C-1: the writers come back on the release this server runs.
+use_release_tags
+
+if [[ "$mode" == "pitr" ]]; then
 	best="$(pick_base "$pitr_target")"
 	[[ "$pitr_target" == "latest" ]] || pitr_target="$(numeric_offset_time "$pitr_target")"
 	[[ -n "$best" ]] || { echo "no base backup finished before $pitr_target: see --list-backups" >&2; exit 66; }
@@ -120,14 +136,6 @@ fi
 read -r -p "Type RESTORE to continue: " answer
 [[ "$answer" == "RESTORE" ]] || { echo "aborted"; exit 1; }
 
-# A safety copy of what is about to be replaced. `--safety` deletes no other local dump: the
-# usual "keep the three newest" pruning could otherwise delete the very dump being restored.
-if $skip_safety && [[ "$mode" == "pitr" ]]; then
-	echo "WARNING: --skip-safety: no safety dump, and the privacy log is not carried over" >&2
-else
-	"$here/backup.sh" --safety
-fi
-
 # From here on the writers are stopped: whatever happens, start them again on the way out (on
 # a failed restore they come back on whatever database there is, and say so in their logs).
 stopped=false
@@ -137,13 +145,27 @@ restart() {
 		"${compose[@]}" up -d "${writers[@]}" || true
 	fi
 	if [[ $status -ne 0 ]]; then
-		echo "restore FAILED (exit $status). The safety dump taken just now is the newest file in $here/local/." >&2
+		echo "restore FAILED (exit $status). The safety dump taken just now (if any) is the newest file in $here/local/." >&2
 		if [[ "$mode" == "pitr" ]]; then
 			echo "A point-in-time restore moves the old data directory aside (xp-restore message above) instead of deleting it." >&2
 		fi
 	fi
 }
 trap restart EXIT
+
+# Fix round C-9: stop the writers FIRST, so the safety dump and the privacy-log copy hold every
+# last change. The workers finish nothing mid-restore: a stop releases their leases (the jobs
+# are queued again in the restored database only if the restore has them).
+stopped=true
+"${compose[@]}" stop "${writers[@]}"
+
+# A safety copy of what is about to be replaced. `--safety` deletes no other local dump: the
+# usual "keep the three newest" pruning could otherwise delete the very dump being restored.
+if $skip_safety && [[ "$mode" == "pitr" ]]; then
+	echo "WARNING: --skip-safety: no safety dump, and the privacy log is not carried over" >&2
+else
+	"$here/backup.sh" --safety
+fi
 
 if [[ "$mode" == "dump" ]]; then
 	# Check the dump once more right before the database is dropped: it must still be there and
@@ -168,10 +190,46 @@ else
 	: >"$ledger"
 fi
 
-stopped=true
-# The workers finish nothing mid-restore: a stop releases their leases (the jobs are queued
-# again in the restored database only if the restore has them).
-"${compose[@]}" stop "${writers[@]}"
+wait_step="${RESTORE_WAIT_STEP:-5}"
+if [[ "$mode" == "pitr" ]]; then
+	# Fix round C-4: what the live database wrote last is still in its current WAL segment, not
+	# in the archive. With the writers stopped, close that segment and wait until the archiver
+	# has shipped it; the moment of the switch is then the newest moment that can be restored.
+	newest_epoch=""
+	if ! $skip_safety; then
+		sw="$("${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -tAc \
+			"select extract(epoch from now())::bigint || '|' || pg_walfile_name(pg_switch_wal())" </dev/null | tr -d '[:space:]')"
+		newest_epoch="${sw%%|*}"
+		segment="${sw#*|}"
+		[[ "$newest_epoch" =~ ^[0-9]+$ && "$segment" =~ ^[0-9A-F]{24}$ ]] || { echo "could not switch the WAL segment (got '$sw')" >&2; exit 1; }
+		echo "archiving the live database's last WAL ($segment)..."
+		waited=0
+		while :; do
+			last="$("${compose[@]}" exec -T postgres psql -U postgres -d postgres -tAc \
+				"select coalesce(last_archived_wal, '') from pg_stat_archiver" </dev/null | tr -d '[:space:]')"
+			if [[ "${last:0:24}" =~ ^[0-9A-F]{24}$ && ! "${last:0:24}" < "$segment" ]]; then break; fi
+			if ((waited >= ${RESTORE_ARCHIVE_WAIT_SECS:-300})); then
+				echo "WAL $segment was not archived within ${RESTORE_ARCHIVE_WAIT_SECS:-300}s (last archived: ${last:-none})." >&2
+				echo "Restoring now would lose the newest changes. Fix archiving first (README.md, \"Watching the archive\")." >&2
+				exit 1
+			fi
+			sleep "$wait_step"
+			waited=$((waited + wait_step))
+		done
+	else
+		# No live database to ask: the newest WAL object in the bucket is the best bound (its upload
+		# time is at or after the last change it holds).
+		newest_epoch="$(newest_wal_epoch || true)"
+		[[ -n "$newest_epoch" ]] || echo "WARNING: could not read the newest archived WAL time; a target after it fails during recovery" >&2
+	fi
+	if [[ "$pitr_target" != "latest" && -n "$newest_epoch" ]]; then
+		if (($(date -d "$pitr_target" +%s) > newest_epoch)); then
+			echo "refused: $pitr_target is after the newest archived moment ($(date -u -d "@$newest_epoch" +%FT%TZ)); nothing later can be restored." >&2
+			echo "Use --pitr latest for everything archived." >&2
+			exit 65
+		fi
+	fi
+fi
 
 if [[ "$mode" == "dump" ]]; then
 	# `with (force)` ends any session still connected (a psql left open, a reconnecting client)
@@ -192,10 +250,18 @@ else
 	"${compose[@]}" run --rm --no-deps -T --user root --entrypoint bash postgres -c "$walg_restore_script" restore "$base" "$pitr_target" </dev/null
 	"${compose[@]}" up -d postgres
 	echo "replaying WAL (this can take a while)..."
+	recover_start="$(date -u +%FT%TZ)"
 	waited=0
 	until [[ "$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -tAc 'select pg_is_in_recovery()' 2>/dev/null </dev/null | tr -d '[:space:]')" == "f" ]]; do
-		sleep 5
-		waited=$((waited + 5))
+		# A target the archive cannot reach stops the server ("recovery ended before configured
+		# recovery target was reached"): say so at once instead of waiting out the hour.
+		if "${compose[@]}" logs --no-log-prefix --since "$recover_start" postgres 2>/dev/null </dev/null |
+			grep -q "recovery ended before configured recovery target was reached"; then
+			echo "recovery stopped: the archive ends before $pitr_target. Pick an earlier time, or --pitr latest." >&2
+			exit 1
+		fi
+		sleep "$wait_step"
+		waited=$((waited + wait_step))
 		if ((waited > ${RESTORE_WAIT_SECS:-3600})); then
 			echo "recovery did not finish within ${RESTORE_WAIT_SECS:-3600}s: docker compose logs postgres" >&2
 			exit 1

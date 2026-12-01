@@ -9,12 +9,15 @@
 #
 # <tag> is the image tag CI published: the commit SHA (or `main`). The steps, in order:
 #   1. refuse unless deploy/.env is accepted by compose and holds real secrets;
-#   2. a local database dump (deploy/backup/backup.sh --local-only);
-#   3. pull (or build) the images;
-#   4. run the migrations; on failure NOTHING running is touched;
-#   5. replace api, wait until healthy; then web; then the workers, render and watchdog;
-#   6. check https://$APP_HOST/api/health/ready through Caddy;
-#   7. append the release to deploy/releases.log.
+#   2. start postgres if it is not running (the first deploy on an empty server) and wait for it;
+#   3. a local database dump (deploy/backup/backup.sh --local-only);
+#   4. pull (or build) the images;
+#   5. record `action=release-started` (with the migration mode) in deploy/releases.log, then run
+#      the migrations; on failure NOTHING running is touched;
+#   6. replace api, wait until healthy; then web; then the workers, render and watchdog;
+#   7. check https://$APP_HOST/api/health/ready through Caddy;
+#   8. record `action=release` in deploy/releases.log and XP_IMAGE_TAG=<tag> in deploy/.env (the
+#      release this server runs: restore.sh, drill.sh and `xp up -d` use it).
 # Migrations follow the expand-contract rule, so the previous release keeps working on the new
 # schema and a rollback never needs a database restore (docs/operations/deploy.md).
 # compose, releases_log and the helpers come from the sourced file.
@@ -72,14 +75,15 @@ on_exit() {
 trap on_exit EXIT
 
 say "release $tag (previous: $previous)"
-"$deploy/backup/backup.sh" --local-only
 
-# First start of an empty server: the database must be up before migrate can run.
+# First start of an empty server: the database must be up before the dump and the migration.
+# (Its first start creates the roles and the empty xperienz database.)
 if [[ -z "$("${compose[@]}" ps -q postgres 2>/dev/null)" ]]; then
 	say "postgres is not running: starting it (first deploy)"
 	"${compose[@]}" up -d postgres
 	wait_healthy postgres
 fi
+"$deploy/backup/backup.sh" --local-only
 
 if $build; then
 	"${compose[@]}" build "${app_services[@]}"
@@ -87,14 +91,18 @@ else
 	"${compose[@]}" pull "${app_services[@]}"
 fi
 
+mig="expand"
+$contract && mig="contract"
+# On record before the schema changes: a contract migration that runs and then fails still
+# stops rollback.sh (fix round C-2).
+printf '%s tag=%s previous=%s migrations=%s action=release-started\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
 # The migrate service uses the new api image; --no-deps leaves the database container alone.
 "${compose[@]}" run --rm --no-deps migrate
 stage="after the migration"
 
 roll_services
 
-mig="expand"
-$contract && mig="contract"
 printf '%s tag=%s previous=%s migrations=%s action=release\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
+persist_tag "$tag"
 stage="(finished)"
 say "release $tag done"

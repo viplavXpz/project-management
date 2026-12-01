@@ -18,7 +18,7 @@ an Admin deletes it).
 | Agreement notes the studio recorded ("Recorded for the client") | free text that may name them | kept, unless the Admin ticks the note: then replaced by "[Removed at the person's request on 2 Dec 2026]" everywhere it is copied (the record, the audit log, the history) |
 | Audit log | what they did, and entries about them | kept; their email or phone inside entries becomes "[erased]" |
 | Notifications (Plan 7) | preferences, consent history, delivery metadata | Plan 7's `forget_person` deletes them and keeps a WhatsApp opt-out tombstone (a SHA-256 of the number), so an opted-out number is never messaged again |
-| Backups | everything above as it was | the old details stay in backups until they age out (30 days) |
+| Backups | everything above as it was | the old details stay in backups until they age out: about 65 days (35 days in the backup bucket, then 30 days as a hidden version; see "Where else old copies live") |
 
 Server logs never hold notes, comment text, emails or phone numbers: Postgres runs with
 `log_error_verbosity=terse`, `log_min_error_statement=panic`, `log_statement=none` (no row
@@ -60,10 +60,11 @@ records `privacy.erased` and `privacy.note_redacted` (ids only); the privacy led
 erasure (ids, no names). An erased person can never be reactivated; if they come back, invite
 them again as a new person.
 
-**Tell the person:** their details remain in the encrypted backups for up to 30 days, then they
-are gone. If a backup is restored in that time, the erasure is applied again automatically (next
-section).
-
+**Tell the person:** their details remain in the studio's backups for up to about 65 days, then
+they are gone. The backups are in a private bucket that only the server and the owner can read;
+the point-in-time backups are encrypted with the studio's own key, the nightly copies are
+encrypted by the storage provider at rest. If a backup is restored in that time, the erasure is
+applied again automatically (next section).
 ## Backups and restores
 
 Every erasure and note removal is kept in the privacy ledger (`app.privacy_requests`), which
@@ -78,6 +79,30 @@ how many it re-applied.
 - If the server is lost with its database, the ledger is only as recent as the backup you
   restore (with WAL-G, Plan 8 H8: minutes). Check the audit log's `privacy.erased` entries in
   the restored copy against your own records of requests, and erase again anyone missing.
+
+## Where else old copies live (and how long)
+
+- **Backups** (`deploy/backup/README.md` section 1): every file in the backup bucket is hidden 35
+  days after upload and deleted 30 days after that. "WAL-G keeps 35 days" means: the continuous
+  archive and the nightly base backups of the last 35 days are usable for a restore; the older
+  ones linger 30 more days as hidden versions that only the owner can bring back. Nothing shorter
+  is possible without giving the server delete rights (deliberately not done: a stolen server
+  must not be able to destroy the backups).
+- **Old data directories after a point-in-time restore** (`.pre-pitr-<utc>` next to the database
+  in the `pgdata` volume): a full copy of the database as it was before the restore, including
+  people erased since. Delete it as soon as the restore is verified
+  (`deploy/backup/README.md`, section 2, has the two commands).
+- **Local dumps** on the server (`deploy/backup/local/`, the three newest, plus safety dumps and
+  `privacy-ledger-*.copy` from restores): safety dumps are never pruned automatically; delete
+  those older than a month by hand.
+- **Offline copies** the owner keeps (`deploy/backup/README.md`, section 1, step 8): delete those
+  older than 65 days.
+- **Decision-history PDFs** (exports, Plan 8 H3) are objects in the media bucket under
+  `exports/`. The app deletes each one 24 hours after it was made, but the media bucket keeps a
+  deleted object as a hidden version for 30 days, so a PDF with a person's name in it exists for
+  about 31 days. An erasure does not reach those hidden versions; they expire on their own.
+- **Deleted media** (below) likewise: 30 days restorable in the app, then 30 days as a hidden
+  version in B2.
 
 ## Deleting an archived project's media
 

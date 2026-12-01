@@ -16,6 +16,8 @@ pass() { passes=$((passes + 1)); echo "ok   $1"; }
 fail() { fails=$((fails + 1)); echo "FAIL $1: $2"; }
 
 hex() { printf '%064x' "$1"; }
+# A recognisable backup-bucket secret: it must never appear on a recorded command line.
+backup_secret="BKSECRET-$RANDOM-do-not-print"
 
 # new_dir: a scratch deploy directory; prints its path.
 new_dir() {
@@ -23,9 +25,19 @@ new_dir() {
 	d="$(mktemp -d)"
 	mkdir -p "$d/lib" "$d/backup"
 	cp "$deploy_src/release.sh" "$deploy_src/rollback.sh" "$d/"
-	cp "$deploy_src/lib/release-common.sh" "$d/lib/"
-	printf '#!/usr/bin/env bash\necho "backup.sh $*" >>"$FAKE_LOG"\n' >"$d/backup/backup.sh"
-	chmod +x "$d/release.sh" "$d/rollback.sh" "$d/backup/backup.sh"
+	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$d/lib/"
+	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
+	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
+	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
+	cat >"$d/backup/backup.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "backup.sh $*" >>"$FAKE_LOG"
+if [[ -n "${FAKE_NO_POSTGRES:-}" ]] && ! grep -q '^up -d postgres' "$FAKE_LOG"; then
+	echo "service postgres is not running" >&2
+	exit 1
+fi
+FAKE
+	chmod +x "$d/release.sh" "$d/rollback.sh"
 	: >"$d/docker-compose.yml"
 	{
 		echo "APP_HOST=portal.example.test"
@@ -33,7 +45,12 @@ new_dir() {
 			echo "$k=$(hex $RANDOM)"
 		done
 		echo "WALG_LIBSODIUM_KEY=$(hex $RANDOM)"
+		echo "BACKUP_S3_ENDPOINT=https://s3.example.test"
+		echo "BACKUP_S3_BUCKET=backups"
+		echo "BACKUP_S3_ACCESS_KEY_ID=keyid0001"
+		echo "BACKUP_S3_SECRET_ACCESS_KEY=$backup_secret"
 	} >"$d/.env"
+	chmod +x "$d/backup/"*.sh
 	printf '%s' "$d"
 }
 
@@ -45,7 +62,9 @@ run_in() {
 	out="$(env XP_DEPLOY_DIR="$d" XP_DOCKER="$here/fake-compose.sh" XP_CURL="$here/fake-curl.sh" \
 		FAKE_LOG="$d/calls.log" XP_WAIT_MAX=2 XP_WAIT_STEP=1 \
 		FAKE_FAIL="${FAKE_FAIL:-}" FAKE_UNHEALTHY="${FAKE_UNHEALTHY:-}" \
-		bash "$d/$script" "$@" 2>&1)"
+		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
+		RESTORE_ARCHIVE_WAIT_SECS=3 RESTORE_WAIT_STEP=1 RESTORE_WAIT_SECS=3 \
+		bash "$d/$script" "$@" 2>&1 <<<"${STDIN_TEXT:-}")"
 	status=$?
 	log="$(cat "$d/calls.log")"
 }
@@ -63,7 +82,7 @@ case_failed_migrate() {
 		fail release_stops_on_failed_migrate "api or web was replaced after a failed migration"
 		return
 	fi
-	if [[ -s "$d/releases.log" ]]; then fail release_stops_on_failed_migrate "a release was recorded"; return; fi
+	if grep -q "action=release$" "$d/releases.log" 2>/dev/null; then fail release_stops_on_failed_migrate "a release was recorded"; return; fi
 	grep -q "Nothing running was touched" <<<"$out" || { fail release_stops_on_failed_migrate "no 'untouched' message: $out"; return; }
 	pass release_stops_on_failed_migrate
 }
@@ -119,7 +138,7 @@ case_rollback() {
 	if ((status != 0)); then fail rollback_uses_previous_tag "rollback failed: $out"; return; fi
 	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=aaa111" || { fail rollback_uses_previous_tag "api not started with aaa111: $log"; return; }
 	if grep -q "migrate" <<<"$log"; then fail rollback_uses_previous_tag "rollback ran a migration"; return; fi
-	tail -n 1 "$d/releases.log" | grep -q "tag=aaa111 previous=bbb222.*action=rollback" || { fail rollback_uses_previous_tag "releases.log: $(tail -n 1 "$d/releases.log")"; return; }
+	tail -n 1 "$d/releases.log" | grep -q "tag=aaa111 previous=none .*action=rollback from=bbb222" || { fail rollback_uses_previous_tag "releases.log: $(tail -n 1 "$d/releases.log")"; return; }
 	pass rollback_uses_previous_tag
 }
 
@@ -166,11 +185,306 @@ case_bad_env() {
 	$ok && pass release_refuses_bad_env
 }
 
+
+# --- Plan 8 fix round (gate findings C-1, C-2, C-3) ---------------------------------------------
+
+# release_logs_started_before_migrate (C-2): the intent is on record before the schema changes.
+case_release_started() {
+	local d
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123 --contract
+	((status == 0)) || { fail release_logs_started_before_migrate "release failed: $out"; return; }
+	grep -q " tag=abc123 previous=none migrations=contract action=release-started" "$d/releases.log" ||
+		{ fail release_logs_started_before_migrate "no release-started line: $(cat "$d/releases.log")"; return; }
+	tail -n 1 "$d/releases.log" | grep -q " tag=abc123 previous=none migrations=contract action=release$" ||
+		{ fail release_logs_started_before_migrate "last line: $(tail -n 1 "$d/releases.log")"; return; }
+	# The started line is written before the migration runs: a failed migration leaves it behind.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123 --contract
+	grep -q "action=release-started" "$d/releases.log" 2>/dev/null ||
+		{ fail release_logs_started_before_migrate "a failed migration left no trace in releases.log"; return; }
+	grep -q "action=release$" "$d/releases.log" && { fail release_logs_started_before_migrate "a failed release was logged as done"; return; }
+	pass release_logs_started_before_migrate
+}
+
+# rollback_refuses_contract_after_target (C-2 a): a contract release anywhere after the target.
+case_contract_after_target() {
+	local d
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=contract action=release-started"
+		echo "2026-12-02T10:01:00Z tag=bbb222 previous=aaa111 migrations=contract action=release"
+		echo "2026-12-03T10:00:00Z tag=ccc333 previous=bbb222 migrations=expand action=release-started"
+		echo "2026-12-03T10:01:00Z tag=ccc333 previous=bbb222 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh aaa111
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then
+		fail rollback_refuses_contract_after_target "rolled back across the contract release bbb222"
+		return
+	fi
+	grep -q "bbb222" <<<"$out" || { fail rollback_refuses_contract_after_target "the contract release is not named: $out"; return; }
+	# Back to bbb222 itself is fine: its own contract migration is what it runs on.
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail rollback_refuses_contract_after_target "rollback ccc333 -> bbb222 refused: $out"; return; }
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=bbb222" || { fail rollback_refuses_contract_after_target "api not on bbb222"; return; }
+	pass rollback_refuses_contract_after_target
+}
+
+# rollback_refuses_after_failed_contract_release (C-2 b): the contract migration ran, the release
+# then failed (no action=release line); a rollback must still refuse.
+case_failed_contract() {
+	local d
+	d="$(new_dir)"
+	echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release" >"$d/releases.log"
+	FAKE_UNHEALTHY=api run_in "$d" release.sh bbb222 --contract
+	((status != 0)) || { fail rollback_refuses_after_failed_contract_release "the release did not fail"; return; }
+	run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then
+		fail rollback_refuses_after_failed_contract_release "rolled back over a failed contract release"
+		return
+	fi
+	grep -q "restore.sh" <<<"$out" || { fail rollback_refuses_after_failed_contract_release "no pointer to restore.sh: $out"; return; }
+	# A failed EXPAND release: rollback.sh with no tag goes back to the last good release.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	FAKE_UNHEALTHY=web run_in "$d" release.sh ccc333
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail rollback_refuses_after_failed_contract_release "rollback after a failed expand release: $out"; return; }
+	grep -F 'up -d --no-deps api' <<<"$log" | grep -q "tag=bbb222" || { fail rollback_refuses_after_failed_contract_release "not back on bbb222: $log"; return; }
+	pass rollback_refuses_after_failed_contract_release
+}
+
+# rollback_records_right_previous (C-2 c): after a rollback, "previous" is the target's own
+# previous release, never the release rolled back from (a second rollback.sh must not go forward).
+case_rollback_previous() {
+	local d
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	((status == 0)) || { fail rollback_records_right_previous "first rollback failed: $out"; return; }
+	tail -n 1 "$d/releases.log" | grep -q " tag=aaa111 previous=none .*action=rollback" ||
+		{ fail rollback_records_right_previous "rollback line: $(tail -n 1 "$d/releases.log")"; return; }
+	run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then
+		fail rollback_records_right_previous "a second rollback went forward to bbb222"
+		return
+	fi
+	# A release after the rollback records the rolled-back-to tag as its previous.
+	run_in "$d" release.sh ccc333
+	tail -n 1 "$d/releases.log" | grep -q " tag=ccc333 previous=aaa111 " ||
+		{ fail rollback_records_right_previous "release after rollback: $(tail -n 1 "$d/releases.log")"; return; }
+	pass rollback_records_right_previous
+}
+
+# release_persists_tag (C-1): deploy/.env says which release runs, so restore.sh, drill.sh and a
+# plain `xp up -d` start that release, never :latest.
+case_persist_tag() {
+	local d n
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail release_persists_tag "release failed: $out"; return; }
+	grep -qx "XP_IMAGE_TAG=abc123" "$d/.env" || { fail release_persists_tag "deploy/.env has no XP_IMAGE_TAG=abc123"; return; }
+	run_in "$d" release.sh def456
+	n="$(grep -c '^XP_IMAGE_TAG=' "$d/.env")"
+	((n == 1)) && grep -qx "XP_IMAGE_TAG=def456" "$d/.env" || { fail release_persists_tag "after a second release: $(grep '^XP_IMAGE_TAG' "$d/.env")"; return; }
+	run_in "$d" rollback.sh
+	grep -qx "XP_IMAGE_TAG=abc123" "$d/.env" || { fail release_persists_tag "rollback did not persist abc123"; return; }
+	# A failed release leaves the tag alone.
+	FAKE_UNHEALTHY=api run_in "$d" release.sh bad999
+	grep -qx "XP_IMAGE_TAG=abc123" "$d/.env" || { fail release_persists_tag "a failed release changed XP_IMAGE_TAG"; return; }
+	pass release_persists_tag
+}
+
+# release_requires_postgres_tag_with_registry (C-1, P-7): pulling from a registry needs an
+# explicit database image tag (CI publishes no :latest).
+case_postgres_tag() {
+	local d
+	d="$(new_dir)"
+	echo "XP_REGISTRY=ghcr.io/example/" >>"$d/.env"
+	run_in "$d" release.sh abc123
+	if ((status == 0)) || grep -qE "pull|up -d|run --rm" <<<"$log"; then
+		fail release_requires_postgres_tag_with_registry "released without XP_POSTGRES_TAG"
+		return
+	fi
+	grep -q "XP_POSTGRES_TAG" <<<"$out" || { fail release_requires_postgres_tag_with_registry "XP_POSTGRES_TAG not named: $out"; return; }
+	echo "XP_POSTGRES_TAG=main" >>"$d/.env"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail release_requires_postgres_tag_with_registry "refused with XP_POSTGRES_TAG=main: $out"; return; }
+	pass release_requires_postgres_tag_with_registry
+}
+
+# release_first_deploy_on_empty_server (C-3): postgres is started and healthy before the dump.
+case_first_deploy() {
+	local d up dump
+	d="$(new_dir)"
+	FAKE_NO_POSTGRES=1 run_in "$d" release.sh abc123
+	((status == 0)) || { fail release_first_deploy_on_empty_server "first release failed: $out"; return; }
+	up="$(line_of 'up -d postgres')"
+	dump="$(line_of 'backup.sh --local-only')"
+	((up > 0 && dump > up)) || { fail release_first_deploy_on_empty_server "postgres up at $up, dump at $dump"; return; }
+	pass release_first_deploy_on_empty_server
+}
+
+# --- restore.sh and the backup scripts (C-1, C-4, C-9, C-11, S-2, S-8) --------------------------
+
+# A WAL-G listing with entries out of order and one unreadable finish time.
+walg_listing='[{"backup_name":"base_B","finish_time":"2026-11-30T20:45:10Z"},{"backup_name":"base_C","finish_time":"not a time"},{"backup_name":"base_A","finish_time":"2026-11-29T20:45:10Z"}]'
+
+# answers <file> <line>...: writes a FAKE_ANSWERS file.
+answers() { local f="$1"; shift; printf '%s\n' "$@" >"$f"; }
+
+restore_answers() {
+	local d="$1"
+	# The switch is at 2026-12-01T00:00:00Z (epoch 1796083200).
+	answers "$d/answers" \
+		"backup-list --detail --json	$walg_listing" \
+		"pg_switch_wal()	1796083200|000000010000000000000005" \
+		"from pg_stat_archiver	000000010000000000000004" \
+		"from pg_stat_archiver	000000010000000000000005" \
+		"pg_is_in_recovery()	f" \
+		"to_regclass('app.privacy_requests')	t" \
+		"privacy_reapply()	0"
+}
+
+# restore_starts_the_current_release (C-1)
+case_restore_tag() {
+	local d
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	: >"$d/backup/local.dump"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail restore_starts_the_current_release "restore failed: $out"; return; }
+	grep -F 'up -d web api worker-video worker-general' <<<"$log" | grep -q "tag=abc123" ||
+		{ fail restore_starts_the_current_release "writers not started on abc123: $(grep -F 'up -d' <<<"$log")"; return; }
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	if ((status == 0)) || grep -qE "^stop|^up -d" <<<"$log"; then
+		fail restore_starts_the_current_release "ran without XP_IMAGE_TAG in deploy/.env"
+		return
+	fi
+	pass restore_starts_the_current_release
+}
+
+# restore_stops_writers_before_safety_dump (C-9)
+case_restore_order() {
+	local d stop safety ledger
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail restore_stops_writers_before_safety_dump "restore failed: $out"; return; }
+	stop="$(line_of 'stop web api worker-video worker-general')"
+	safety="$(line_of 'backup.sh --safety')"
+	ledger="$(line_of 'copy app.privacy_requests to')"
+	((stop > 0 && safety > stop && ledger > stop)) ||
+		{ fail restore_stops_writers_before_safety_dump "stop at $stop, safety dump at $safety, ledger copy at $ledger"; return; }
+	pass restore_stops_writers_before_safety_dump
+}
+
+# restore_pitr_archives_live_wal_first (C-4): switch WAL and wait for the archiver before
+# stopping postgres; refuse a target after the newest archived moment.
+case_restore_switch_wal() {
+	local d switch arch stop
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-11-30 23:00:00Z"
+	((status == 0)) || { fail restore_pitr_archives_live_wal_first "pitr failed: $out"; return; }
+	switch="$(line_of 'pg_switch_wal()')"
+	stop="$(line_of 'stop postgres')"
+	arch="$(grep -c -F 'from pg_stat_archiver' <<<"$log")"
+	((switch > 0 && stop > switch && arch >= 2)) ||
+		{ fail restore_pitr_archives_live_wal_first "switch at $switch, stop postgres at $stop, archiver polled $arch times"; return; }
+	grep -q "base_B" <<<"$log" || { fail restore_pitr_archives_live_wal_first "did not fetch base_B: $(grep -F 'restore' <<<"$log")"; return; }
+	# A target after the switch (the newest archived moment) is refused before postgres stops.
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-12-01 06:00:00+05:30"
+	if ((status == 0)) || grep -q "^stop postgres" <<<"$log"; then
+		fail restore_pitr_archives_live_wal_first "a target after the newest archived WAL was not refused"
+		return
+	fi
+	grep -q "^up -d web api worker-video worker-general" <<<"$log" || { fail restore_pitr_archives_live_wal_first "writers not restarted after the refusal"; return; }
+	# An archiver that never catches up: refused, postgres untouched.
+	d="$(new_dir)"
+	restore_answers "$d"
+	answers "$d/answers" "backup-list --detail --json	$walg_listing" "pg_switch_wal()	1796083200|000000010000000000000005" \
+		"from pg_stat_archiver	000000010000000000000004" "to_regclass('app.privacy_requests')	t"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-11-30 23:00:00Z"
+	if ((status == 0)) || grep -q "^stop postgres" <<<"$log"; then
+		fail restore_pitr_archives_live_wal_first "went on although the WAL was never archived"
+		return
+	fi
+	pass restore_pitr_archives_live_wal_first
+}
+
+# restore_pitr_needs_time_and_zone (C-11)
+case_restore_time() {
+	local d t ok=true
+	for t in "2026-12-02+05:30" "2026-12-02 Z" "2026-12-02" "2026-12-02 10:15:00" "yesterday 10:00+05:30"; do
+		d="$(new_dir)"
+		restore_answers "$d"
+		echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+		STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "$t"
+		if ((status != 64)); then fail restore_pitr_needs_time_and_zone "'$t' gave exit $status"; ok=false; fi
+	done
+	$ok && pass restore_pitr_needs_time_and_zone
+}
+
+# backup_secret_never_on_a_command_line (S-8) and backups_never_delete (S-2)
+case_backup_secret() {
+	local d ok=true
+	d="$(new_dir)"
+	run_in "$d" backup/restore.sh --list-bucket
+	grep -q "^docker run" <<<"$log" || { fail backup_secret_never_on_a_command_line "restore.sh --list-bucket ran no container: $out"; return; }
+	if grep -qF -- "$backup_secret" <<<"$log"; then fail backup_secret_never_on_a_command_line "restore.sh put the secret on the command line"; ok=false; fi
+	grep -q -- "-e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY " <<<"$log" || { fail backup_secret_never_on_a_command_line "restore.sh: no bare -e NAME"; ok=false; }
+	d="$(new_dir)"
+	run_in "$d" backup/real-backup.sh
+	((status == 0)) || { fail backup_secret_never_on_a_command_line "backup.sh failed: $out"; return; }
+	if grep -qF -- "$backup_secret" <<<"$log"; then fail backup_secret_never_on_a_command_line "backup.sh put the secret on the command line"; ok=false; fi
+	grep -q -- "-e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY " <<<"$log" || { fail backup_secret_never_on_a_command_line "backup.sh: no bare -e NAME"; ok=false; }
+	$ok && pass backup_secret_never_on_a_command_line
+	# S-2: the server key cannot delete; pruning is the bucket's lifecycle.
+	if grep -qE "rclone.* delete |^docker run.* delete " <<<"$log"; then fail backups_never_delete "backup.sh deletes uploads: $(grep delete <<<"$log")"; return; fi
+	d="$(new_dir)"
+	run_in "$d" backup/basebackup.sh
+	((status == 0)) || { fail backups_never_delete "basebackup.sh failed: $out"; return; }
+	if grep -q "delete" <<<"$log"; then fail backups_never_delete "basebackup.sh deletes: $(grep delete <<<"$log")"; return; fi
+	pass backups_never_delete
+}
+
 case_failed_migrate
 case_order
 case_rollback
 case_rollback_contract
 case_bad_env
+case_release_started
+case_contract_after_target
+case_failed_contract
+case_rollback_previous
+case_persist_tag
+case_postgres_tag
+case_first_deploy
+case_restore_tag
+case_restore_order
+case_restore_switch_wal
+case_restore_time
+case_backup_secret
 
 echo "release-selftest: $passes passed, $fails failed"
 ((fails == 0))

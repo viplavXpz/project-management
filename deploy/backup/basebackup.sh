@@ -3,21 +3,26 @@
 # continuously (archive_command, deploy/postgres/conf.d/archive.conf) it allows a restore to any
 # moment of the last 30 days (restore.sh --pitr). Run at 02:15 IST from cron (README.md).
 #
-#   deploy/backup/basebackup.sh            # backup-push, keep the last 30 full backups, report
+#   deploy/backup/basebackup.sh            # backup-push, report
 #   deploy/backup/basebackup.sh --list     # the backups WAL-G holds
 #
 # Reports its outcome to app.ops_backup_runs (kind `base`); the watchdog alerts when there is no
 # good base backup for 26 hours or WAL archiving fails. BACKUP_ALERT_URL (optional) is pinged too.
+# Nothing here deletes from the bucket (fix round S-2): the server's key has no delete
+# permission, so a stolen server cannot destroy the backups. Old base backups and WAL are pruned
+# by the bucket's lifecycle rule (hidden 35 days after upload, removed 30 days after hiding;
+# scripts/b2-bucket.ps1 -Kind backup), which keeps every moment of roughly the last 34 days
+# restorable.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(dirname "$here")"
 env_file="$deploy/.env"
-compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+# XP_DOCKER (default docker): the self-test (deploy/tests/release-selftest.sh) uses a fake.
+compose=("${XP_DOCKER:-docker}" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 # shellcheck source=../lib/backup-common.sh
 . "$deploy/lib/backup-common.sh"
 
-retain="${BASEBACKUP_RETAIN:-30}"
 walg() { "${compose[@]}" exec -T -u postgres postgres xp-walg "$@" </dev/null; }
 
 case "${1:-}" in
@@ -41,7 +46,7 @@ on_exit() {
 	local status=$?
 	if [[ $status -ne 0 ]]; then
 		echo "[$(date -u +%FT%TZ)] base backup FAILED (exit $status)" >&2
-		record_backup base false "" "wal-g backup-push or delete failed (exit $status)"
+		record_backup base false "" "wal-g backup-push failed (exit $status)"
 		alert /fail
 	fi
 }
@@ -52,9 +57,6 @@ echo "[$(date -u +%FT%TZ)] base backup"
 # PGDATA is set in the image; backup-push streams the cluster, compressed and encrypted, to the
 # bucket. WAL already archived since the previous backup is what makes it point-in-time.
 "${compose[@]}" exec -T -u postgres postgres sh -c 'exec xp-walg backup-push "$PGDATA"' </dev/null
-
-# Keep the newest $retain full backups and the WAL they need; older ones and their WAL go.
-walg delete retain FULL "$retain" --confirm
 
 # The size of the newest backup, for the record (best effort: empty if the list cannot be read).
 bytes="$(walg backup-list --detail --json 2>/dev/null | tr '{' '\n' | grep -o '"compressed_size":[0-9]*' | tail -n 1 | cut -d: -f2 || true)"
