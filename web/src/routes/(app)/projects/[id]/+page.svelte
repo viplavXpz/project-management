@@ -30,6 +30,7 @@
 			people={data.people}
 			projectPeople={data.projectPeople}
 			history={data.history}
+			contact={data.contact}
 			can={data.can}
 		/>
 		{#if data.studioPeople}

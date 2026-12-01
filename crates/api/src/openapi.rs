@@ -61,6 +61,7 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("fixes", routes::fixes::Doc::openapi()),
         ("schedule", routes::schedule::Doc::openapi()),
         ("my_work", routes::my_work::Doc::openapi()),
+        ("contact", routes::contact::Doc::openapi()),
     ]
 }
 

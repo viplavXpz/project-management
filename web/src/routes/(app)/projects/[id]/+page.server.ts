@@ -4,6 +4,7 @@ import type {
 	ClientMilestone,
 	ClientPlan,
 	ClientProject,
+	ContactView,
 	DateChange,
 	DelayFlag,
 	HistoryEntryClient,
@@ -44,7 +45,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	// not-found page before anything else is asked. The rest is independent: ask at once.
 	if (me?.side === 'studio') {
 		const project = (await get<StudioProject>(''))!;
-		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history] = await Promise.all([
+		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history, contact] = await Promise.all([
 			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
 			get<StudioPlan>('/plan').then((x) => x!),
 			get<DateChange[]>('/date-changes').then((x) => x ?? []),
@@ -54,7 +55,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			caps.has('task.assign') && caps.has('people.view_artist_names')
 				? get<StudioProjectPerson[]>('/studio-people', true)
 				: null,
-			get<HistoryEntryStudio[]>('/history').then((x) => x ?? [])
+			get<HistoryEntryStudio[]>('/history').then((x) => x ?? []),
+			get<ContactView>('/contact', true)
 		]);
 		return {
 			studioPeople,
@@ -68,6 +70,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			people,
 			projectPeople,
 			history,
+			contact,
 			can
 		};
 	}

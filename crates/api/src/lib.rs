@@ -79,6 +79,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
+        .merge(routes::contact::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app

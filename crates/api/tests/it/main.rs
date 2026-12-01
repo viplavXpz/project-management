@@ -6,6 +6,7 @@ mod admin_jobs;
 mod bootstrap;
 mod briefs;
 mod comments;
+mod contact_note;
 mod common;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]
