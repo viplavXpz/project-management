@@ -39,6 +39,11 @@
 					· by {row.actor.name}{/if}
 			</p>
 			<blockquote class="note" data-testid="audit-recorded-note">{recorded.note}</blockquote>
+			<p class="correct">
+				<a href="/admin/help/correcting-recorded-decisions" data-testid="audit-correct-link"
+					>Recorded by mistake? How to correct it</a
+				>
+			</p>
 		{/if}
 		{#if note}
 			<blockquote class="note">{note}</blockquote>
@@ -96,6 +101,10 @@
 		border-left: 3px solid var(--accent);
 		background: var(--surface-2);
 		white-space: pre-wrap;
+	}
+	.correct {
+		margin: var(--space-1) 0 0;
+		font-size: 0.9rem;
 	}
 	details {
 		margin-top: var(--space-2);

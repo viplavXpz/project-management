@@ -151,6 +151,9 @@ async fn csv(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     gate(&p, project)?;
+    if let Some(limited) = crate::abuse::export_limit(&state, p.user_id).await? {
+        return Ok(limited);
+    }
     let now = state.clock.now();
     let (bytes, fp, code) = with_user(&state.db, p.user_id, async |c| {
         let made = make(c, &p, project, now).await?;
@@ -229,6 +232,9 @@ async fn request_pdf(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     gate(&p, project)?;
+    if let Some(limited) = crate::abuse::export_limit(&state, p.user_id).await? {
+        return Ok(limited);
+    }
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };

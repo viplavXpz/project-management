@@ -810,6 +810,24 @@ pub async fn restore_project_media(
     Ok(MediaOutcome::Restored { files })
 }
 
+/// How many personal-data exports and erasures `by` made after `since`, from the privacy ledger
+/// (Plan 8 H4, D8 / H5-R9: the privacy limit). Readable by `users.manage` holders only; for
+/// anyone else it is 0, and they are refused before counting anyway.
+pub async fn requests_since(
+    conn: &mut PgConnection,
+    by: UserId,
+    since: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.privacy_requests \
+         where by_user = $1 and kind in ('export', 'erasure') and at > $2",
+    )
+    .bind(by.as_uuid())
+    .bind(since)
+    .fetch_one(conn)
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

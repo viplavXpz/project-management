@@ -134,3 +134,25 @@ test('phone_cards_no_horizontal_scroll', async ({ page }) => {
 	);
 	expect(overflow).toBeLessThanOrEqual(0);
 });
+
+// Plan 8 H4: the correction path is one click from a recorded entry.
+test('recorded_row_links_how_to_correct', async ({ page, browser }) => {
+	const lead = await leadPage(browser);
+	await recordConfirmation(lead.request, 'Riya agreed the dates on the Monday call.');
+	await lead.context().close();
+
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/audit?recorded=1');
+	const link = page.getByTestId('audit-row').first().getByTestId('audit-correct-link');
+	await expect(link).toHaveText('Recorded by mistake? How to correct it');
+	await link.click();
+	await expect(page).toHaveURL(/\/admin\/help\/correcting-recorded-decisions$/);
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Correcting a decision recorded by mistake');
+	await expect(page.getByRole('heading', { name: 'What you cannot do' })).toBeVisible();
+});
+
+test('lead_gets_not_found_for_the_correction_page', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	const res = await page.goto('/admin/help/correcting-recorded-decisions');
+	expect(res?.status()).toBe(404);
+});

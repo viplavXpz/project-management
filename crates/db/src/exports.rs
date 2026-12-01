@@ -193,3 +193,20 @@ pub async fn worker_sweep(
             .await?;
     Ok(rows.into_iter().map(|(s, k)| (StudioId(s), k)).collect())
 }
+
+/// How many history exports (CSV and PDF) `user` made after `since`: their `history.exported`
+/// audit entries (Plan 8 H4, D8: the export limit). Studio context (audit rows are studio-read).
+pub async fn exported_since(
+    conn: &mut PgConnection,
+    user: UserId,
+    since: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "select count(*) from app.audit_events \
+         where actor_user_id = $1 and action = 'history.exported' and at > $2",
+    )
+    .bind(user.as_uuid())
+    .bind(since)
+    .fetch_one(conn)
+    .await
+}

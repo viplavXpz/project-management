@@ -231,7 +231,8 @@ export async function errorText(
 		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
 	try {
 		const body = await res.json();
-		return overrides[body?.error] ?? MESSAGES[body?.error] ?? FALLBACK;
+		const code = rateLimitKey(body);
+		return overrides[code] ?? overrides[body?.error] ?? MESSAGES[code] ?? MESSAGES[body?.error] ?? FALLBACK;
 	} catch {
 		return FALLBACK;
 	}
@@ -427,3 +428,23 @@ Object.assign(MESSAGES, {
 	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
 	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
 });
+// Plan 8 H4: which limit answered `429 rate_limited` (the body's `limit`), each with its own words.
+Object.assign(MESSAGES, {
+	rate_limited_record:
+		"You've recorded many client decisions in a short time. Wait a little, or ask an Admin if this is a catch-up of an older project.",
+	rate_limited_schedule: "You're changing the schedule very quickly. Wait a second and try again.",
+	rate_limited_export:
+		"You've exported 20 decision histories in the last hour. Wait a little and try again.",
+	rate_limited_privacy:
+		"You've made 10 personal-data exports or erasures in the last hour. Wait a little and try again."
+});
+
+/** `rate_limited_{limit}` for a 429 that says which limit refused it; otherwise the code itself. */
+export function rateLimitKey(body: unknown): string {
+	const b = (body ?? {}) as { error?: unknown; limit?: unknown };
+	const error = typeof b.error === 'string' ? b.error : '';
+	if (error === 'rate_limited' && typeof b.limit === 'string' && /^[a-z]+$/.test(b.limit)) {
+		return `rate_limited_${b.limit}`;
+	}
+	return error;
+}

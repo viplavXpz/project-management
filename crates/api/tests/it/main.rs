@@ -52,3 +52,4 @@ mod logs;
 mod media_delete;
 mod privacy;
 mod exports;
+mod record_limit;
