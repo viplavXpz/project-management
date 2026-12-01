@@ -85,3 +85,19 @@ describe('wording', () => {
 		expect(text).not.toMatch(/overdue|late/);
 	});
 });
+
+describe('compact progress (P-3)', () => {
+	it('uses a bar past 15 steps and counts the done share', async () => {
+		const { COMPACT_STEPS, donePercent } = await import('./home');
+		expect(COMPACT_STEPS).toBe(15);
+		const steps = Array.from({ length: 40 }, (_, i) => step(`S${i}`, i < 10 ? 'done' : 'not_started', i === 10));
+		expect(donePercent(steps)).toBe(25);
+		expect(donePercent([])).toBe(0);
+		expect(nowLine(steps)).toBe('Now: S10 · 10 of 40 done');
+	});
+	it('tags a project waiting on the studio when no client lead is there', () => {
+		const n = need({ can_act: false, client_lead_present: false });
+		expect(projectTag('p1', [n])).toBe('waiting_studio');
+		expect(projectTag('p1', [{ ...n, client_lead_present: true }])).toBe('waiting');
+	});
+});

@@ -87,15 +87,17 @@ test('reviewer_reads_the_lead_sentence', async ({ page }) => {
 	await signInAs(page, fx.client_reviewer_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
 	const box = action(page);
+	const waiting = page.locator('#waiting-for-lead');
 	await expect(box.getByRole('heading', { level: 2 })).toHaveText('Your action');
-	await expect(box.getByTestId('action-plan').getByTestId('cannot-finish')).toHaveText(
+	await expect(waiting.getByRole('heading', { level: 2 })).toHaveText('Waiting for your client lead');
+	await expect(waiting.getByTestId('action-plan').getByTestId('cannot-finish')).toHaveText(
 		'A client lead confirms this here, or tells the studio, who records it for you.'
 	);
-	await expect(box.getByTestId('action-date-change').getByTestId('cannot-finish')).toHaveText(
+	await expect(waiting.getByTestId('action-date-change').getByTestId('cannot-finish')).toHaveText(
 		'A client lead decides this here, or tells the studio, who records it for you.'
 	);
-	await expect(box.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
-	await expect(box.getByRole('button', { name: 'Decline' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Decline' })).toHaveCount(0);
 	await expect(box.getByTestId('action-review').getByTestId('cannot-finish')).toHaveCount(0);
 
 	// Riya is a reviewer on Epsilon (client lead only): she comments, a client lead finishes.
@@ -166,4 +168,63 @@ test('hash_link_scrolls_to_the_change', async ({ page }) => {
 	// The other anchors exist for Plan 7's links.
 	await expect(page.locator('#plan')).toHaveCount(1);
 	await expect(page.locator('#needs-you')).toHaveCount(1);
+});
+
+// ---- Plan 6 fix round, part B ----
+
+test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, request }) => {
+	const link = `/projects/${fx.projects.alpha}#change-${fx.alpha.change}`;
+	await page.goto(link);
+	await expect(page).toHaveURL(/\/sign-in\?return_to=/);
+	await page.locator('html[data-hydrated]').waitFor();
+	const emailOf = async (to: string) => {
+		const res = await request.get(`${API}/api/test/last-email`, { params: { to } });
+		return res.ok() ? (/(\d{6})/.exec((await res.json()).text)?.[1] ?? null) : null;
+	};
+	const before = await emailOf(fx.client_lead_email);
+	await page.getByLabel('Email or WhatsApp number').fill(fx.client_lead_email);
+	await page.getByRole('button', { name: 'Send me a code' }).click();
+	await expect(page).toHaveURL(/\/sign-in\/code/);
+	let code: string | null = before;
+	for (let i = 0; i < 40 && (!code || code === before); i++) {
+		await new Promise((r) => setTimeout(r, 250));
+		code = await emailOf(fx.client_lead_email);
+	}
+	await page.getByLabel('6-digit code').fill(code ?? '');
+	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}#change-${fx.alpha.change}$`));
+	const change = page.locator(`#change-${fx.alpha.change}`);
+	await expect(change).toBeVisible();
+	await expect(change).toBeInViewport();
+});
+
+test('reviewer_sees_what_only_a_lead_can_do_under_its_own_heading', async ({ page }) => {
+	await signInAs(page, fx.client_reviewer_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const act = page.getByRole('region', { name: 'Your action' });
+	await expect(act.getByTestId('action-review')).toHaveCount(1);
+	await expect(act.getByTestId('action-plan')).toHaveCount(0);
+	const waiting = page.getByRole('region', { name: /^Waiting for/ });
+	await expect(waiting.getByTestId('action-plan')).toHaveCount(1);
+	await expect(waiting.getByTestId('action-date-change')).toHaveCount(1);
+});
+
+test('where_things_stand_holds_next_from_us_under_its_heading', async ({ page }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const section = page.getByRole('region', { name: 'Where things stand' });
+	await expect(section.getByRole('heading', { level: 2 })).toHaveText('Where things stand');
+	await expect(section.getByTestId('next-from-us')).toBeVisible();
+	const open_ = section.getByTestId('latest-seen').getByRole('link');
+	await expect(open_).toContainText('Open');
+	await expect(open_).toContainText('Hero film');
+});
+
+test('home_skip_link_jumps_past_needs_you', async ({ page }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, '/');
+	const skip = page.getByRole('link', { name: 'Skip to your projects' });
+	await skip.focus();
+	await expect(skip).toBeVisible();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('heading', { name: 'Your projects' })).toBeFocused();
 });

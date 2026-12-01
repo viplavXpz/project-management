@@ -38,6 +38,15 @@ export function nowLine(steps: readonly ProgressStep[]): string {
 	return current ? `Now: ${current.name} · ${done} of ${steps.length} done` : `All ${steps.length} done`;
 }
 
+/** Past this many steps the dots would not fit a phone: a bar and words stand in (P-3, QA-1). */
+export const COMPACT_STEPS = 15;
+
+/** The share of steps done, 0 to 100. */
+export function donePercent(steps: readonly ProgressStep[]): number {
+	if (steps.length === 0) return 0;
+	return Math.round((steps.filter((s) => s.status === 'done').length / steps.length) * 100);
+}
+
 /** The text for one dot of the accessible list: "Lighting, in progress". */
 export function stepLabel(s: ProgressStep): string {
 	const status = s.status === 'done' ? 'done' : s.status === 'in_progress' ? 'in progress' : 'not started';
@@ -50,10 +59,14 @@ export function splitNeeds(items: readonly NeedItem[]): { act: NeedItem[]; waiti
 }
 
 /** What the project's card tags: "Needs you", "Waiting for your client lead", or nothing. */
-export function projectTag(projectId: string, items: readonly NeedItem[]): 'needs' | 'waiting' | null {
+export function projectTag(
+	projectId: string,
+	items: readonly NeedItem[]
+): 'needs' | 'waiting' | 'waiting_studio' | null {
 	const mine = items.filter((n) => n.project_id === projectId);
 	if (mine.length === 0) return null;
-	return mine.some((n) => n.can_act) ? 'needs' : 'waiting';
+	if (mine.some((n) => n.can_act)) return 'needs';
+	return mine.every((n) => n.client_lead_present === false) ? 'waiting_studio' : 'waiting';
 }
 
 /** The server's per-project part for a project id (undefined for one the home did not list). */

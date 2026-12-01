@@ -42,6 +42,7 @@ export function needButton(n: NeedItem): string {
 		case 'confirm_plan':
 			return 'Confirm plan';
 		case 'decide_date_change':
+			if (n.blocked_by_plan) return 'Confirm the plan first';
 			return n.change_kind === 'move' ? 'Approve date change' : 'Decide on the change';
 		case 'review':
 			return 'Open the review';
@@ -55,13 +56,35 @@ export function draftsLine(n: NeedItem): string {
 	return `Your team has ${d} draft ${d === 1 ? 'comment' : 'comments'} waiting to be sent`;
 }
 
+/** Said when no active client lead could finish the item (P-2): the studio is the one waiting. */
+export const NO_LEAD = 'Waiting for the studio to hear from your team';
+
 /** The D3 sentence when the caller cannot finish the item here; '' when they can. */
 export function cannotFinishLine(n: NeedItem): string {
-	return n.can_finish ? '' : CANNOT_FINISH[n.kind];
+	if (n.can_finish) return '';
+	return n.client_lead_present === false ? NO_LEAD : CANNOT_FINISH[n.kind];
+}
+
+/** Where an item leads, or null when the person cannot open it (C-2). */
+export function needHref(n: NeedItem): string | null {
+	if (n.can_open === false || !n.href) return null;
+	return n.href;
+}
+
+/** "Waiting for your client lead", or the studio sentence when none of these has an active lead (P-2). */
+export function waitingHeading(items: readonly NeedItem[]): string {
+	return items.length > 0 && items.every((n) => n.client_lead_present === false)
+		? NO_LEAD
+		: 'Waiting for your client lead';
+}
+
+/** Screen-reader context for a bare "Open" link: what it opens. */
+export function openContext(n: NeedItem, today: string): string {
+	return `${n.project_name}: ${needLine(n, today)}`;
 }
 
 /** The project page's heading for "Your action" (D7). */
 export function needsHeading(items: readonly NeedItem[]): string {
 	if (items.length === 0) return 'Nothing is waiting for you';
-	return items.some((n) => n.can_act) ? 'Your action' : 'Waiting for your client lead';
+	return items.some((n) => n.can_act) ? 'Your action' : waitingHeading(items);
 }

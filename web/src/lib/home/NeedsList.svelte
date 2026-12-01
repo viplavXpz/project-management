@@ -5,6 +5,7 @@
 	 */
 	import NeedCard from './NeedCard.svelte';
 	import { splitNeeds } from './home';
+	import { waitingHeading } from './needs';
 	import type { NeedItem } from './types';
 
 	let { items, today }: { items: NeedItem[]; today: string } = $props();
@@ -24,7 +25,7 @@
 
 {#if groups.waiting.length > 0}
 	<section id="waiting-for-lead" class="waiting" aria-labelledby="waiting-h">
-		<h2 id="waiting-h">Waiting for your client lead · {groups.waiting.length}</h2>
+		<h2 id="waiting-h">{waitingHeading(groups.waiting)} · {groups.waiting.length}</h2>
 		<ul>
 			{#each groups.waiting as item (item.key)}
 				<NeedCard {item} {today} muted />

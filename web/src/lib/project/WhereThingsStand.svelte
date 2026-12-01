@@ -24,15 +24,19 @@
 </script>
 
 {#if next || seen || finals.length > 0}
-	<section class="stand card" aria-label="Next from us and latest seen" data-testid="where-things-stand">
+	<div class="stand" data-testid="where-things-stand">
 		{#if next}
 			<p class="line" data-testid="next-from-us">{nextFromUsLine(next, today)}</p>
 		{/if}
 		{#if seen}
 			<p class="line" data-testid="latest-seen">
-				{latestSeenLine(seen, today)}
+				<span class="text">{latestSeenLine(seen, today)}</span>
 				{#if canOpenVersion}
-					<a class="open" href="/projects/{projectId}/versions/{seen.version_id}">Open</a>
+					<a class="open" href="/projects/{projectId}/versions/{seen.version_id}"
+						>Open<span class="sr-only">
+							{seen.client_number ? `Version ${seen.client_number} of ` : 'the latest version of '}{seen.milestone_name}</span
+						></a
+					>
 				{/if}
 			</p>
 		{/if}
@@ -43,20 +47,30 @@
 				{/each}
 			</ul>
 		{/if}
-	</section>
+	</div>
 {/if}
 
 <style>
 	.stand {
-		margin-top: var(--space-5);
+		margin: var(--space-3) 0 var(--space-4);
 		display: grid;
-		gap: var(--space-2);
+		gap: var(--space-3);
 		scroll-margin-top: 5rem;
 	}
 	.line,
 	.withdrawn {
 		margin: 0;
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
+	}
+	.line:has(.open) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: var(--space-3);
+	}
+	.line .text {
+		min-width: 0;
+		flex: 1 1 14rem;
 	}
 	.withdrawn {
 		padding-left: var(--space-5);
@@ -68,7 +82,6 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		margin-left: var(--space-2);
 		color: var(--accent);
 		font-weight: 600;
 	}

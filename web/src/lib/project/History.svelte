@@ -48,7 +48,7 @@
 				<time datetime={row.day}>{dayText(row.day)}</time>
 				<div class="what">
 					<p class="line">
-						{#if projects[row.id]}<a class="project" href={projects[row.id].href}>{projects[row.id].name}</a>: {/if}{row.text}
+						{#if projects[row.id]}<a class="project" href={projects[row.id].href}>{projects[row.id].name}</a>{': '}{/if}{row.text}
 						{#if row.recorded}
 							<span class="badge">{badge}</span>
 						{/if}

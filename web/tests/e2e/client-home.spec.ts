@@ -73,7 +73,7 @@ test('needs_you_lists_items_across_projects_with_one_button_each', async ({ page
 		expect(height).toBeGreaterThanOrEqual(44);
 	}
 	await expect(box.getByRole('link', { name: 'Confirm plan' })).toHaveAttribute('href', `/projects/${fx.projects.alpha}#plan`);
-	await expect(box.getByRole('link', { name: 'Approve date change' })).toHaveAttribute(
+	await expect(box.getByRole('link', { name: 'Confirm the plan first' })).toHaveAttribute(
 		'href',
 		`/projects/${fx.projects.alpha}#change-${fx.alpha.change}`
 	);

@@ -14,7 +14,15 @@
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
 	import WhereThingsStand from './WhereThingsStand.svelte';
-	import { cannotFinishLine, draftsLine, needButton, needLine, needsHeading } from '$lib/home/needs';
+	import {
+		cannotFinishLine,
+		draftsLine,
+		needButton,
+		needHref,
+		needLine,
+		needsHeading,
+		waitingHeading
+	} from '$lib/home/needs';
 	import type { ClientProgress, NeedItem } from '$lib/home/types';
 	import { roundsUsedLine } from '$lib/review/round-lines';
 	import type {
@@ -65,7 +73,10 @@
 
 	// "Your action" is the server's list, in its order (D7): nothing here decides what waits.
 	const needs = $derived(progress.needs_you);
-	const needsYou = $derived(needs.length > 0);
+	// What the person can act on, and (QA-2) what only a client lead can: under a heading of its own.
+	const actItems = $derived(needs.filter((n) => n.can_act));
+	const waitItems = $derived(needs.filter((n) => !n.can_act));
+	const needsYou = $derived(actItems.length > 0);
 	const today = $derived(progress.today);
 	/** The request a date-change item is about (its details, reason and note field). */
 	function requestOf(n: NeedItem): DateChange | undefined {
@@ -243,10 +254,7 @@
 	</p>
 {/if}
 
-<section id="needs-you" class="action card" class:needs={needsYou} aria-label="Your action">
-	<h2>{needsHeading(needs)}</h2>
-
-	{#each needs as n (n.key)}
+{#snippet needItem(n: NeedItem)}
 		{#if n.kind === 'confirm_plan'}
 			<div class="item" id="plan" data-testid="action-plan" data-key={n.key}>
 				<h3>{needLine(n, today)}</h3>
@@ -315,25 +323,43 @@
 				{#if !n.can_finish}
 					<p class="muted" data-testid="cannot-finish">{cannotFinishLine(n)}</p>
 				{/if}
-				{#if can.includes('version.view_shared')}
-					<a class="btn big" href={n.href}>{needButton(n)}</a>
+				{#if can.includes('version.view_shared') && needHref(n)}
+					<a class="btn big" href={needHref(n)}>{needButton(n)}</a>
 				{/if}
 			</div>
 		{/if}
-	{/each}
+{/snippet}
 
-	{#if !needsYou}
-		<p class="muted">We'll let you know here when the studio needs something from you.</p>
-	{/if}
-	<FormMessage {message} />
-</section>
+{#if needsYou || needs.length === 0}
+	<section id="needs-you" class="action card" class:needs={needsYou} aria-label="Your action">
+		<h2>{needsHeading(actItems)}</h2>
+		{#each actItems as n (n.key)}
+			{@render needItem(n)}
+		{/each}
+		{#if !needsYou}
+			<p class="muted">We'll let you know here when the studio needs something from you.</p>
+		{/if}
+		<FormMessage {message} />
+	</section>
+{/if}
+
+{#if waitItems.length > 0}
+	<section id="waiting-for-lead" class="action card" aria-labelledby="waiting-h">
+		<h2 id="waiting-h">{waitingHeading(waitItems)}</h2>
+		{#each waitItems as n (n.key)}
+			{@render needItem(n)}
+		{/each}
+		{#if !needsYou}
+			<FormMessage {message} />
+		{/if}
+	</section>
+{/if}
 
 <ReviewSummary projectId={id} audience="client" {can} archived={project.archived} />
 
-<WhereThingsStand projectId={id} {progress} canOpenVersion={can.includes('version.view_shared')} />
-
-<section aria-label="Progress">
-	<h2>Where things stand</h2>
+<section aria-labelledby="progress-h">
+	<h2 id="progress-h">Where things stand</h2>
+	<WhereThingsStand projectId={id} {progress} canOpenVersion={can.includes('version.view_shared')} />
 	{#if recorded}
 		<div class="studio-note recorded" data-testid="plan-confirmed">
 			<p>Confirmed by the studio on your behalf · agreed {viaPhrase(recorded.via)}, {dayText(recorded.agreed_on)}</p>
@@ -411,6 +437,9 @@
 	.studio-note {
 		border-left: 3px solid var(--accent);
 		padding-left: var(--space-4);
+	}
+	.action {
+		margin-bottom: var(--space-4);
 	}
 	.action.needs {
 		border-color: var(--accent);

@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { postJson } from '$lib/api/client';
-	import { safeReturnTo } from '$lib/auth/return-to';
+	import { safeReturnTo, withFragment } from '$lib/auth/return-to';
 
 	let identifier = $state('');
 	let channel = $state<'email' | 'whatsapp'>('email');
@@ -12,9 +12,14 @@
 	// The button stays disabled until the page is interactive: a native form submit before
 	// that would put the person's email or number into the URL.
 	let ready = $state(false);
-	onMount(() => (ready = true));
+	// The link's #fragment (#plan, #change-…) never reaches the server: carry it through sign-in.
+	let hash = $state('');
+	onMount(() => {
+		hash = location.hash;
+		ready = true;
+	});
 
-	const returnTo = $derived(safeReturnTo(page.url.searchParams.get('return_to')));
+	const returnTo = $derived(withFragment(safeReturnTo(page.url.searchParams.get('return_to')), hash));
 	const notInvited = $derived(page.url.searchParams.get('error') === 'not_invited');
 	const googleHref = $derived(`/api/auth/google/start?return_to=${encodeURIComponent(returnTo)}`);
 

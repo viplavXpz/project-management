@@ -12,3 +12,14 @@ export function safeReturnTo(raw: string | null | undefined): string {
 	}
 	return raw;
 }
+
+/**
+ * Carry the link's `#fragment` through sign-in. The browser keeps it across the redirect to the
+ * sign-in page but the server never sees it, so the page appends it to `returnTo` (P-1). A
+ * fragment already in `returnTo`, or one that would make the path unsafe, is left out.
+ */
+export function withFragment(returnTo: string, hash: string): string {
+	if (returnTo.includes('#') || hash.length < 2 || !hash.startsWith('#')) return returnTo;
+	const joined = returnTo + hash;
+	return safeReturnTo(joined) === joined ? joined : returnTo;
+}

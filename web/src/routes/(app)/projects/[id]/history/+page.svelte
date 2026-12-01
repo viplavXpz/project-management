@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '$lib/api/client';
 	import History from '$lib/project/History.svelte';
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
@@ -17,25 +17,31 @@
 	/** Pages fetched on top of the first (a deep link gives up after MAX_SEARCH_PAGES in all). */
 	let missing = $state(false);
 	let announce = $state('');
+	let searching = $state(false);
+	/** Bumped when another project's history arrives: an older request's answer is dropped. */
+	let generation = 0;
+	let notice: HTMLElement | undefined = $state();
 
 	async function older(): Promise<boolean> {
 		if (loading || !more || entries.length === 0) return false;
 		loading = true;
 		failed = false;
+		const mine = generation;
 		try {
 			const last = entries[entries.length - 1].id;
 			const res = await api(fetch, `/api/projects/${encodeURIComponent(data.id)}/history?before=${encodeURIComponent(last)}`);
 			if (!res.ok) throw new Error(String(res.status));
 			const page = (await res.json()) as Entry[];
+			if (mine !== generation) return false;
 			entries = [...entries, ...page];
 			more = hasMore(page.length);
 			announce = `${page.length} older ${page.length === 1 ? 'entry' : 'entries'} loaded`;
 			return true;
 		} catch {
-			failed = true;
+			if (mine === generation) failed = true;
 			return false;
 		} finally {
-			loading = false;
+			if (mine === generation) loading = false;
 		}
 	}
 
@@ -44,11 +50,18 @@
 		const id = entryIdOf(location.hash);
 		missing = false;
 		if (!id) return;
+		const mine = generation;
 		let pages = Math.max(1, Math.ceil(entries.length / HISTORY_PAGE));
+		searching = true;
 		while (!entries.some((e) => e.id === id) && more && pages < MAX_SEARCH_PAGES) {
-			if (!(await older())) return;
+			if (!(await older()) || mine !== generation) {
+				searching = false;
+				return;
+			}
 			pages += 1;
 		}
+		searching = false;
+		if (mine !== generation) return;
 		await tick();
 		const el = document.getElementById(`entry-${id}`);
 		if (el) {
@@ -57,9 +70,33 @@
 			el.focus({ preventScroll: true });
 			el.classList.add('target');
 		} else {
+			// Searching ends here, and the page stays at the top where the notice is (QA-4).
 			missing = true;
+			await tick();
+			window.scrollTo(0, 0);
+			notice?.focus({ preventScroll: true });
 		}
 	}
+
+	// Another project's history reuses this page: start from its own entries (C-6).
+	let shownFor = untrack(() => data.id);
+	$effect(() => {
+		const id = data.id;
+		const first = data.entries;
+		if (id === shownFor) return;
+		shownFor = id;
+		untrack(() => {
+			generation += 1;
+			entries = first;
+			more = hasMore(first.length);
+			loading = false;
+			failed = false;
+			missing = false;
+			searching = false;
+			announce = '';
+			void follow();
+		});
+	});
 
 	onMount(() => {
 		void follow();
@@ -89,7 +126,11 @@
 </p>
 
 {#if missing}
-	<p class="studio-note" role="status" data-testid="entry-missing">This entry is no longer available.</p>
+	<p class="studio-note" role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">
+		This entry is no longer available.
+	</p>
+{:else if searching}
+	<p class="muted" role="status" data-testid="entry-searching">Looking for that entry…</p>
 {/if}
 
 <History {entries} audience={data.side} />

@@ -14,7 +14,7 @@
 		project,
 		view,
 		tag
-	}: { project: ClientProject; view?: HomeProjectView; tag: 'needs' | 'waiting' | null } = $props();
+	}: { project: ClientProject; view?: HomeProjectView; tag: 'needs' | 'waiting' | 'waiting_studio' | null } = $props();
 </script>
 
 <li class="card" data-testid="project-card">
@@ -22,7 +22,9 @@
 		<h3><a href={`/projects/${project.id}`}>{project.name}</a></h3>
 		<HealthBadge health={project.health} />
 	</div>
-	{#if view?.detailed}
+	{#if view?.detailed && view.steps.length === 0}
+		<p class="muted" data-testid="still-planning">The studio is still planning this project.</p>
+	{:else if view?.detailed}
 		<ProgressLine steps={view.steps} />
 	{:else}
 		<StageSteps stage={project.stage} compact client />
@@ -33,6 +35,8 @@
 		<p class="tag"><span aria-hidden="true">●</span> Needs you</p>
 	{:else if tag === 'waiting'}
 		<p class="tag quiet">Waiting for your client lead</p>
+	{:else if tag === 'waiting_studio'}
+		<p class="tag quiet">Waiting for the studio to hear from your team</p>
 	{/if}
 </li>
 
