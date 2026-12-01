@@ -1149,7 +1149,15 @@ impl StudioFixture {
         .fetch_one(&self.admin)
         .await?;
         let slot = self
-            .slot(MilestoneId(delivery), 100, "Final review", by)
+            .slot(
+                MilestoneId(delivery),
+                100,
+                &format!(
+                    "Final review {}",
+                    &Uuid::now_v7().simple().to_string()[20..]
+                ),
+                by,
+            )
             .await?;
         let file = self
             .file(NewFile::ready(project, "review", "final_review.mp4", by))

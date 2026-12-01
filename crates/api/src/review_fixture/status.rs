@@ -3,6 +3,9 @@
 //!
 //! - `overdue`: the shared review's feedback was due two days ago (IST): the client holds it,
 //!   the studio reads "Client · 2 days overdue". Adds `feedback_due_on`.
+//! - `final_ready`: the plan is confirmed and a final with one ready master waits on the
+//!   Delivery milestone (created when missing); the review is not approved, so the release is
+//!   refused `not_approved` naming it. Adds `delivery_milestone_id`, `final_version_id`.
 //! - `final_released`: the plan is confirmed; the review is approved (by the client lead, or
 //!   recorded by the Lead with `no_client_login`), which makes it the final review when the
 //!   project has no Delivery review; a final with one ready master on the Delivery milestone
@@ -30,7 +33,8 @@ use crate::error::ApiError;
 pub async fn build(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
     match ctx.body.state.as_str() {
         "overdue" => overdue(ctx).await,
-        "final_released" => final_released(ctx).await,
+        "final_ready" => final_version(ctx, false).await,
+        "final_released" => final_version(ctx, true).await,
         _ => Err(ApiError::Unprocessable("unknown_state")),
     }
 }
@@ -50,7 +54,7 @@ async fn overdue(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
     Ok(json!({ "feedback_due_on": due }))
 }
 
-async fn final_released(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
+async fn final_version(ctx: &FixtureCtx<'_>, release: bool) -> Result<Value, ApiError> {
     let b = ctx.base;
     let now = ctx.state.clock.now();
     let s = fixture(ctx);
@@ -59,24 +63,31 @@ async fn final_released(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
         .execute(ctx.admin)
         .await?;
     // The review's approval: the client's own, or recorded for them.
-    let approved = match &b.client_lead {
-        Some(cl) => {
-            with_user(&ctx.state.db, cl.id, async |c| {
-                db::rounds::approve_version(c, b.project, cl.id, b.version, now).await
-            })
-            .await?
+    let approved = if !release {
+        ApproveOutcome::Approved {
+            milestone_done: false,
         }
-        None => {
-            let agreed = Agreement {
-                via: Channel::Call,
-                agreed_on: today_ist(now),
-                note: "Approved on the review call.".to_string(),
-            };
-            with_user(&ctx.state.db, b.lead.id, async |c| {
-                db::rounds::record_approval(c, b.project, b.lead.id, &agreed, b.version, now).await
-            })
-            .await?
-            .0
+    } else {
+        match &b.client_lead {
+            Some(cl) => {
+                with_user(&ctx.state.db, cl.id, async |c| {
+                    db::rounds::approve_version(c, b.project, cl.id, b.version, now).await
+                })
+                .await?
+            }
+            None => {
+                let agreed = Agreement {
+                    via: Channel::Call,
+                    agreed_on: today_ist(now),
+                    note: "Approved on the review call.".to_string(),
+                };
+                with_user(&ctx.state.db, b.lead.id, async |c| {
+                    db::rounds::record_approval(c, b.project, b.lead.id, &agreed, b.version, now)
+                        .await
+                })
+                .await?
+                .0
+            }
         }
     };
     match approved {
@@ -152,7 +163,9 @@ async fn final_released(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
             )
             .await?,
         )?;
-        done(db::versions::release(c, b.project, v, b.lead.id, now).await?)?;
+        if release {
+            done(db::versions::release(c, b.project, v, b.lead.id, now).await?)?;
+        }
         Ok::<_, ApiError>(v)
     })
     .await?;

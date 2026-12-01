@@ -62,6 +62,11 @@ function quoted(text: string | null | undefined): string | undefined {
 	return t ? `“${t}”` : undefined;
 }
 
+/** D34: plan snapshots are never "versions" to people: the first is the plan, later ones updates. */
+function planName(f: PlanConfirmedFacts): string {
+	return (f.version ?? 1) > 1 ? 'Plan update' : 'Plan';
+}
+
 function finalName(f: FinalsFacts): string {
 	return f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
 }
@@ -177,8 +182,7 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 	const note = quoted(ob?.note);
 	switch (e.kind) {
 		case 'plan_confirmed': {
-			const v = (e.facts as PlanConfirmedFacts).version;
-			return line(`Plan${v ? ` v${v}` : ''} confirmed ${who}`, note);
+			return line(`${planName(e.facts as PlanConfirmedFacts)} confirmed ${who}`, note);
 		}
 		case 'date_change_approved':
 		case 'date_change_declined': {
@@ -208,8 +212,7 @@ function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 	const note = quoted(ob?.note);
 	switch (e.kind) {
 		case 'plan_confirmed': {
-			const v = (e.facts as PlanConfirmedFacts).version;
-			return line(`Plan v${v} confirmed ${who}`, note);
+			return line(`${planName(e.facts as PlanConfirmedFacts)} confirmed ${who}`, note);
 		}
 		case 'date_change_approved':
 		case 'date_change_declined': {

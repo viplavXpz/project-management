@@ -101,7 +101,7 @@ test('client_sees_a_recorded_confirmation_in_history_on_a_phone', async ({ page,
 	await open(page, projectPage());
 	const today = day(todayIst());
 	const entry = history(page).getByRole('listitem').first();
-	await expect(entry).toContainText('Plan v1 confirmed by the studio on your behalf · agreed on a call');
+	await expect(entry).toContainText('Plan confirmed by the studio on your behalf · agreed on a call');
 	// The day is the entry's own column, never said twice on the line.
 	await expect(entry.locator('time')).toHaveText(today);
 	await expect(entry.locator('.line')).not.toContainText(today);
@@ -138,7 +138,7 @@ test('client_sees_own_and_recorded_decisions_in_order', async ({ page, browser }
 	);
 	await expect(entries.nth(0)).toContainText('“Riya approved the new date by email.”');
 	await expect(entries.nth(0)).toContainText('On your behalf');
-	await expect(entries.nth(1)).toContainText('Plan v1 confirmed by Riya');
+	await expect(entries.nth(1)).toContainText('Plan confirmed by Riya');
 	await expect(entries.nth(1).locator('time')).toHaveText(today);
 	await expect(entries.nth(1)).not.toContainText('On your behalf');
 	// The old "Date changes" list is gone; the decision is no longer waiting.

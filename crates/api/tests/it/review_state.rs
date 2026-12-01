@@ -29,7 +29,6 @@ struct W {
     asha_s: String,
     lena_s: String,
     riya_s: String,
-    kiran_s: String,
 }
 
 /// P1 (plan confirmed): a review milestone due Sat 5 Dec with one internal review version (one
@@ -91,7 +90,6 @@ async fn w(pool: PgPool) -> W {
         asha_s: h.session_for(asha).await,
         lena_s: h.session_for(lena).await,
         riya_s: h.session_for(riya).await,
-        kiran_s: h.session_for(kiran).await,
         h,
         p1,
         m1,
@@ -794,6 +792,27 @@ async fn fixture_states_overdue_and_final_released(pool: PgPool) {
         .await;
     let p = body_json(res).await;
     assert_eq!(p["client_overdue_days"], 2, "{p}");
+
+    // A final waiting for the review's approval: the release names the review.
+    let (status, body) = fixture(json!({"state": "final_ready", "kind": "image"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lead = h.session_for(UserId(id(&body["lead"]["user_id"]))).await;
+    let res = h
+        .call(
+            Method::POST,
+            &format!(
+                "/api/projects/{}/versions/{}/release",
+                id(&body["project_id"]),
+                id(&body["final_version_id"])
+            ),
+            Some(&lead),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let refused = body_json(res).await;
+    assert_eq!(refused["error"], "not_approved");
+    assert_eq!(refused["final_review"]["version_id"], body["version_id"]);
 
     for no_login in [false, true] {
         let (status, body) = fixture(

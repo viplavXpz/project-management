@@ -3579,6 +3579,13 @@ export interface components {
             /** Format: uuid */
             item_id: string;
         };
+        ReopenReviewBody: {
+            /**
+             * @description Why the review is reopened (1–500 characters after trimming). The client reads it in
+             *     the project history.
+             */
+            reason: string;
+        };
         ReopenedDraft: {
             /** Format: uuid */
             id: string;
@@ -6913,7 +6920,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReopenBody"];
+                "application/json": components["schemas"]["ReopenReviewBody"];
             };
         };
         responses: {

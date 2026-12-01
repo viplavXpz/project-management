@@ -294,7 +294,7 @@ fn client_entry(r: MilestoneReview, preview: bool) -> MilestoneReviewClient {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct ReopenBody {
+pub struct ReopenReviewBody {
     /// Why the review is reopened (1–500 characters after trimming). The client reads it in
     /// the project history.
     pub reason: String,
@@ -305,7 +305,7 @@ pub struct ReopenBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"),
            ("mid" = uuid::Uuid, Path, description = "Milestone id")),
-    request_body = ReopenBody,
+    request_body = ReopenReviewBody,
     responses((status = 204), (status = 400), (status = 403), (status = 404),
               (status = 422, description = "review_not_complete, note_required, note_too_long"))
 )]
@@ -313,7 +313,7 @@ async fn reopen(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw, raw_m)): Path<(String, String)>,
-    body: Result<Json<ReopenBody>, JsonRejection>,
+    body: Result<Json<ReopenReviewBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::VersionShare, project)?;
@@ -349,7 +349,7 @@ async fn reopen(
         ReviewStateStudio,
         ReviewStateClient,
         ReviewStateDoc,
-        ReopenBody
+        ReopenReviewBody
     ))
 )]
 pub struct Doc;

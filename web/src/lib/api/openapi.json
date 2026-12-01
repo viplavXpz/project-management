@@ -3469,7 +3469,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReopenBody"
+                "$ref": "#/components/schemas/ReopenReviewBody"
               }
             }
           },
@@ -12377,6 +12377,18 @@
           "item_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "ReopenReviewBody": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why the review is reopened (1–500 characters after trimming). The client reads it in\nthe project history."
           }
         }
       },

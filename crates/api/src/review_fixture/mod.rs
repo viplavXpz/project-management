@@ -116,13 +116,15 @@ fn owner_of(state: &str) -> Option<Owner> {
         "drafts" | "logged" => Owner::Comments,
         "sent" | "addressed" | "approved" | "extra_pending" | "recorded" => Owner::Rounds,
         "model_pinned" => Owner::Models,
-        "overdue" | "final_released" => Owner::Status,
+        "overdue" | "final_ready" | "final_released" => Owner::Status,
         "assigned" => Owner::Board,
         _ => return None,
     })
 }
 
 /// A slice state that is not built yet.
+// Every state is built once Slices A-E have merged; kept for states added later.
+#[allow(dead_code)]
 pub(crate) fn not_built() -> Result<Value, ApiError> {
     Err(ApiError::Unprocessable("fixture_state_not_built"))
 }

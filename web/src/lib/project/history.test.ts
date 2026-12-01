@@ -38,8 +38,8 @@ const TODAY = '2026-12-05';
 const line = (e: HistoryEntryClient | HistoryEntryStudio, who: 'client' | 'studio') => historyLine(e, who, TODAY);
 
 describe('history_lines_per_audience', () => {
-	it('names the client who confirmed, with the plan version and no repeated day', () => {
-		expect(line(client({}), 'client')).toEqual({ text: 'Plan v1 confirmed by Asha Rao' });
+	it('names the client who confirmed, as "the plan" (never a version, D34) and no repeated day', () => {
+		expect(line(client({}), 'client')).toEqual({ text: 'Plan confirmed by Asha Rao' });
 	});
 
 	it('says the studio confirmed on the client’s behalf, how, with the note', () => {
@@ -51,7 +51,7 @@ describe('history_lines_per_audience', () => {
 			on_behalf: call
 		});
 		expect(line(entry, 'client')).toEqual({
-			text: 'Plan v1 confirmed by the studio on your behalf · agreed on a call',
+			text: 'Plan confirmed by the studio on your behalf · agreed on a call',
 			detail: '“Asha agreed the dates on the Monday call.”'
 		});
 	});
@@ -59,7 +59,7 @@ describe('history_lines_per_audience', () => {
 	it('says "recorded <day>" when the record was made on another day than the agreed one (P-4)', () => {
 		const backdated = client({ by: { side: 'studio' }, at: '2026-12-02T10:00:00Z', happened_on: '2026-11-30', on_behalf: call });
 		expect(line(backdated, 'client').text).toBe(
-			'Plan v1 confirmed by the studio on your behalf · agreed on a call · recorded 2 Dec'
+			'Plan confirmed by the studio on your behalf · agreed on a call · recorded 2 Dec'
 		);
 		// IST: 21:00 UTC on the 30th is already the 1st in India.
 		const late = client({ by: { side: 'studio' }, at: '2026-11-30T21:00:00Z', happened_on: '2026-11-30', on_behalf: call });
@@ -75,7 +75,7 @@ describe('history_lines_per_audience', () => {
 			on_behalf: { ...call, recorded_by: lena, recorded_at: '2026-12-02T10:00:00Z' }
 		});
 		expect(line(studioSide, 'studio').text).toBe(
-			'Plan v2 confirmed for the client by Lena Ortiz · agreed on a call · recorded 2 Dec'
+			'Plan update confirmed for the client by Lena Ortiz · agreed on a call · recorded 2 Dec'
 		);
 	});
 
@@ -158,11 +158,11 @@ describe('history_lines_per_audience', () => {
 			on_behalf: { via: 'whatsapp', agreed_on: '2026-11-30', note: 'OK on WhatsApp.', recorded_by: lena, recorded_at: '2026-11-30T12:00:00Z' }
 		});
 		expect(line(entry, 'studio')).toEqual({
-			text: 'Plan v2 confirmed for the client by Lena Ortiz · agreed on WhatsApp',
+			text: 'Plan update confirmed for the client by Lena Ortiz · agreed on WhatsApp',
 			detail: '“OK on WhatsApp.”'
 		});
 		expect(line(studio({ facts: { version: 2 } }), 'studio')).toEqual({
-			text: 'Plan v2 confirmed by Asha Rao (client)'
+			text: 'Plan update confirmed by Asha Rao (client)'
 		});
 		const byStudio = studio({ kind: 'finals_released', actor_side: 'studio', by: lena, facts: { client_number: 1 } });
 		expect(line(byStudio, 'studio').text).toBe('Final 1 released by Lena Ortiz');

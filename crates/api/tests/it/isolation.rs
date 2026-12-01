@@ -163,8 +163,9 @@ impl World {
 }
 
 /// What a client sees of a project (no delivery date or note before there is one).
-const CLIENT_PROJECT_KEYS: [&str; 9] = [
+const CLIENT_PROJECT_KEYS: [&str; 10] = [
     "archived",
+    "extra_rounds",
     "health",
     "id",
     "name",
@@ -419,6 +420,7 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "client_company_name": "Kestrel Films",
             "round_limit": 3,
             "rounds_used": 0,
+            "extra_rounds": 0,
             "feedback_send_mode": "any_member",
             "plan_status": "draft",
             "archived": false,
@@ -457,6 +459,7 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
             "client_company_name",
             "code",
             "created_on",
+            "extra_rounds",
             "feedback_send_mode",
             "health",
             "id",

@@ -102,6 +102,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
         [
             "archived",
             "delivery_date",
+            "extra_rounds",
             "health",
             "id",
             "name",
@@ -111,7 +112,8 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "rounds_used",
             "stage",
             "studio_note",
-            "turn"
+            "turn",
+            "turn_due_on"
         ]
     );
     assert_eq!(
@@ -119,9 +121,11 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
         [
             "archived",
             "client_company_name",
+            "client_overdue_days",
             "code",
             "created_on",
             "delivery_date",
+            "extra_rounds",
             "feedback_send_mode",
             "health",
             "id",
@@ -133,7 +137,8 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "rounds_used",
             "stage",
             "studio_note",
-            "turn"
+            "turn",
+            "turn_due_on"
         ]
     );
     assert!(schemas["MeResponse"]["properties"]["studio_caps"].is_object());

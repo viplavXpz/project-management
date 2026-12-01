@@ -461,7 +461,8 @@ async fn tasks_assignees_and_status_flow(pool: PgPool) {
             Some(json!({ "status": "in_progress" }))
         )
         .await,
-        refused("has_tasks")
+        // Plan 4 D18: a review milestone's status is automatic, tasks or not.
+        refused("review_status_automatic")
     );
     let (status, _) = call(
         &w,

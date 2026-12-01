@@ -918,9 +918,10 @@ mod slice_b {
         assert_eq!(s["nobody_can_send"], false);
         assert_eq!(s["nobody_can_approve"], false);
         assert_eq!(w.panel(&w.arun_s).await["may_record"], false);
-        // A draft is invisible to the studio: no signal, no count.
+        // A draft is invisible to the studio, but it is the one bit of D24 (no count, no
+        // content; app.client_review_started, migration 0023).
         w.draft(w.items[0], w.kiran).await;
-        assert_eq!(w.panel(&w.lena_s).await["client_started"], false);
+        assert_eq!(w.panel(&w.lena_s).await["client_started"], true);
         w.send(&w.riya_s, &[]).await;
         assert_eq!(w.panel(&w.lena_s).await["client_started"], true);
         // Only client leads, and no feedback.send holder left at the client.

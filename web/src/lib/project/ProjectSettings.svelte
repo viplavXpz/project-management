@@ -128,12 +128,26 @@
 					<label>Project name <input class="field" type="text" maxlength="120" bind:value={f.name} /></label>
 					<label>Kind of job <input class="field" type="text" maxlength="60" bind:value={f.jobType} /></label>
 					<label>Review rounds included
-						<input class="field" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={f.rounds} />
+						<input
+							class="field"
+							type="number"
+							min="0"
+							max="20"
+							step="1"
+							inputmode="numeric"
+							bind:value={f.rounds}
+							aria-describedby="settings-rounds-help"
+						/>
+						<span id="settings-rounds-help" class="hint" data-testid="rounds-help">
+							{f.rounds === 0
+								? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
+								: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
+						</span>
 					</label>
 					<label>Who can send feedback
 						<select class="field" bind:value={f.mode}>
-							<option value="any_member">Anyone from the client side</option>
-							<option value="client_lead_only">Only a client lead</option>
+							<option value="any_member">Anyone at the client (default)</option>
+							<option value="client_lead_only">Only client leads</option>
 						</select>
 					</label>
 				</div>

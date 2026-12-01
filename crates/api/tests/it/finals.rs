@@ -14,6 +14,8 @@ use crate::media_access::{MediaWorld, assert_no_internal_keys, snapshot, world};
 
 /// A final master in an unreleased final version on the Delivery milestone: (version, file).
 async fn final_master(w: &MediaWorld) -> (Uuid, Uuid) {
+    // Plan 4 D23: releasable once the final review is approved (and a plan confirmed).
+    w.h.studio.ready_to_release(w.p1, w.lead).await.unwrap();
     let slot =
         w.h.studio
             .slot(w.delivery_ms, 1, "Master 4K", w.lead)
