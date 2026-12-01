@@ -2330,6 +2330,93 @@
         ]
       }
     },
+    "/api/projects/{id}/contact": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "replace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetContact"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/date-changes": {
       "get": {
         "tags": [
@@ -7856,6 +7943,22 @@
           }
         }
       },
+      "Candidate": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CapEntry": {
         "type": "object",
         "required": [
@@ -8323,6 +8426,17 @@
           "needs_you"
         ],
         "properties": {
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContactItem",
+                "description": "The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp)."
+              }
+            ]
+          },
           "needs_you": {
             "type": "array",
             "items": {
@@ -8969,6 +9083,95 @@
           "extends_milestone",
           "removes_access"
         ]
+      },
+      "ContactItem": {
+        "type": "object",
+        "description": "What a client may see of the project's contact.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ContactPerson": {
+        "type": "object",
+        "required": [
+          "name",
+          "active",
+          "eligible"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "The account is active."
+          },
+          "eligible": {
+            "type": "boolean",
+            "description": "Still allowed to be the contact (active, not a freelancer, can post notes)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent when the caller may not see studio names (then `name` is \"Studio\")."
+          }
+        }
+      },
+      "ContactView": {
+        "type": "object",
+        "required": [
+          "can_set",
+          "client_logins",
+          "note_sending"
+        ],
+        "properties": {
+          "can_set": {
+            "type": "boolean"
+          },
+          "candidates": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            },
+            "description": "Only with `can_set` and `people.view_artist_names`."
+          },
+          "client_logins": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active client members with an active account; \"Also send to the client\" needs one."
+          },
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ContactPerson"
+              }
+            ]
+          },
+          "note_sending": {
+            "type": "boolean",
+            "description": "`CLIENT_NOTIFICATIONS`: whether \"Also send to the client\" is offered."
+          }
+        }
       },
       "Counters": {
         "type": "object",
@@ -12014,6 +12217,10 @@
         "properties": {
           "body": {
             "type": "string"
+          },
+          "send_to_client": {
+            "type": "boolean",
+            "description": "\"Also send to the client\". Absent means false."
           }
         }
       },
@@ -14847,6 +15054,19 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "SetContact": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The new contact, or null to clear it."
           }
         }
       },

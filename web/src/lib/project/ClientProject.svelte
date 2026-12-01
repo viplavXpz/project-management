@@ -10,6 +10,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import History from './History.svelte';
 	import { dayText, viaPhrase } from './history';
+	import ContactCard from './ContactCard.svelte';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
 	import { cannotFinishLine, draftsLine, needButton, needLine, needsHeading } from '$lib/home/needs';
@@ -213,6 +214,7 @@
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}</span>
 	</div>
 </div>
+<ContactCard contact={progress.contact} projectName={project.name} />
 <StageSteps stage={project.stage} client />
 {#if project.plan_update === 'not_sent'}
 	<p class="studio-note" data-testid="plan-update">The studio is updating the plan. You'll be asked to confirm the changes here.</p>
@@ -230,7 +232,7 @@
 </nav>
 
 {#if project.studio_note}
-	<p class="studio-note" data-testid="studio-note">
+	<p class="studio-note" id="studio-note" data-testid="studio-note">
 		<strong>From the studio:</strong> {project.studio_note.body}
 		<span class="muted">· {formatInstant(project.studio_note.posted_at)}</span>
 	</p>

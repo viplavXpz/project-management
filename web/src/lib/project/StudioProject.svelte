@@ -950,10 +950,6 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.inline .field {
-		flex: 1;
-		min-width: 12rem;
-	}
 	.plan-update {
 		border-left: 3px solid var(--warning);
 		padding-left: var(--space-3);

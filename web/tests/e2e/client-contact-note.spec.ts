@@ -16,7 +16,7 @@ import { WEB } from './stack';
 test.use({ baseURL: WEB, channel: 'chrome', viewport: { width: 375, height: 812 } });
 test.describe.configure({ timeout: 90_000 });
 
-const STEP7 = false;
+const STEP7 = true;
 
 interface Seed {
 	lead_email: string;

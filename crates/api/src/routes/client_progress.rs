@@ -88,6 +88,17 @@ pub struct ClientProgress {
     pub today: NaiveDate,
     /// What waits on the client, in the within-project order (D4).
     pub needs_you: Vec<NeedItem>,
+    /// The project's studio contact: a name and an email, never an id (Plan 6 S2; no WhatsApp).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<ContactItem>,
+}
+
+/// What a client may see of the project's contact.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContactItem {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// Where an item leads (D5): the plan and date changes on the project page, a review on its
@@ -179,12 +190,14 @@ async fn progress(
     }
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
-    let facts = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (facts, contact) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
-        db::client_progress::needs_facts(c, project).await
+        let facts = db::client_progress::needs_facts(c, project).await?;
+        let contact = db::contact::for_client(c, project).await?;
+        Ok::<_, sqlx::Error>((facts, contact))
     })
-    .await?
-    .ok_or(ApiError::NotFound)?;
+    .await?;
+    let facts = facts.ok_or(ApiError::NotFound)?;
     let powers = powers_of(&p, project, facts.send_mode);
     let preview = p.preview_of.is_some();
     Ok(Json(ClientProgress {
@@ -193,6 +206,10 @@ async fn progress(
             .into_iter()
             .map(|n| need_item(n, preview))
             .collect(),
+        contact: contact.map(|c| ContactItem {
+            name: c.name,
+            email: c.email,
+        }),
     }))
 }
 
@@ -200,6 +217,6 @@ async fn progress(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(progress),
-    components(schemas(ClientProgress, NeedItem, NeedKind))
+    components(schemas(ClientProgress, NeedItem, NeedKind, ContactItem))
 )]
 pub struct Doc;

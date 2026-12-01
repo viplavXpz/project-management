@@ -393,3 +393,32 @@ async fn send_to_client_is_stored_and_audited(pool: PgPool) {
     assert_ne!(audit[1]["note_id"], audit[0]["note_id"]);
     let _ = (w.asha, w.riya_s.len());
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn progress_carries_the_contact_only(pool: PgPool) {
+    let w = world(pool, false).await;
+    let uri = format!("/api/projects/{}/progress", w.project);
+    let (status, none) = w.call(Method::GET, &uri, &w.riya_s, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(none.get("contact").is_none(), "no contact, no key: {none}");
+    let (status, _) = w.put_contact(&w.asha_s, Some(w.lena.as_uuid())).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, got) = w.call(Method::GET, &uri, &w.riya_s, None).await;
+    let mut keys: Vec<&str> = got["contact"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, vec!["email", "name"]);
+    assert_eq!(got["contact"]["name"], "Lena Lead");
+    assert!(!got.to_string().contains(&w.lena.as_uuid().to_string()));
+    // A deactivated contact disappears from the client's page.
+    w.h.studio
+        .set_user_status(w.lena, UserStatus::Deactivated)
+        .await
+        .unwrap();
+    let (_, gone) = w.call(Method::GET, &uri, &w.riya_s, None).await;
+    assert!(gone.get("contact").is_none());
+}
