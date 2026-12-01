@@ -190,6 +190,40 @@ test('addressed_changes_checked_and_reopened', async ({ page }) => {
 	await expect(page.getByText('Reopened').first()).toBeVisible();
 });
 
+// Gate P-1 / P-2 (fix round A): the studio records the client's "still needs work" from Log
+// mode (the composer opens on the old mark, the logged comment reopens the change once recorded)
+// and records "looks good" in the Record dialog.
+test('studio_logs_still_needs_work_and_records_looks_good', async ({ page }) => {
+	const f = await fixture(page, { state: 'addressed', items: 3 });
+	await signInAs(page, f.lead.email);
+	await open(page, f, f.next_version_id);
+	await page.getByTestId('log-toggle').getByRole('checkbox').check();
+	const checks = page.getByRole('group', { name: /Check the change for/ });
+	await expect(checks.first()).toBeVisible();
+	const reopenedTag = ((await checks.first().getAttribute('aria-label')) ?? '').replace('Check the change for ', '');
+	await checks.first().getByRole('button', { name: 'Log "still needs work"' }).click();
+	await page.getByRole('textbox').last().fill('Client on the call: still too light');
+	await page.getByRole('button', { name: 'Log for the client' }).click();
+	await expect(page.getByTestId('logged-section')).toContainText('Client on the call: still too light');
+	// Record: the logged comment, and one change the client said looks good.
+	await actions(page).getByTestId('record-round').click();
+	const dialog = page.getByRole('dialog', { name: /Record as round/ });
+	await dialog
+		.locator('label')
+		.filter({ hasText: 'Looks good' })
+		.filter({ hasNotText: `${reopenedTag} ·` })
+		.first()
+		.getByRole('checkbox')
+		.check();
+	await dialog.getByTestId('record-feedback-next').click();
+	const agree = page.getByRole('dialog', { name: 'Record the round for the client' });
+	await agree.getByRole('radio', { name: 'Call' }).check();
+	await agree.getByLabel('Note for the record').fill('Agreed on the review call.');
+	await agree.getByRole('button', { name: 'Record the round' }).click();
+	await expect(page.locator('[data-status="reopened"]').first()).toBeVisible();
+	await expect(page.locator('[data-status="verified"]').first()).toBeVisible();
+});
+
 test('compare_toggle_same_frame', async ({ page }) => {
 	const f = await fixture(page, { state: 'addressed', kind: 'video' });
 	await signInAs(page, f.client_lead!.email);

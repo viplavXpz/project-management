@@ -13,7 +13,8 @@
 -- 4. The worker reads a comment's number and side (Slice C): a pin snapshot draws the number,
 --    and the worker checks it snapshots only sent client comments. Never the body.
 --
--- Review gate fix round A (sections 5-11):
+-- Review gate fix round A (items 5-10; item 5 changes sections 1 and 2 in place, items 6-10
+-- are sections 6-10):
 -- 5. S-4: the comment guard's studio backstop. An addressed comment leaves `addressed` (to
 --    verified or reopened only) inside a recorded decision only (`app.recording_decision`); a
 --    logged comment opens only into a round that has an on-behalf record; a comment's number,
@@ -32,7 +33,7 @@
 
 ------------------------------------------------------------------------------------------
 -- 1. The studio clears an unsent check when it moves a comment out of `addressed`
---    (and, fix round A S-4, the studio backstop; see section 5)
+--    (and, fix round A S-4, the studio backstop: see the header, item 5)
 ------------------------------------------------------------------------------------------
 
 -- Fix round A (S-4): whether the transaction is inside a recorded client decision of
