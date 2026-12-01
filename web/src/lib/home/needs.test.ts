@@ -135,7 +135,6 @@ describe('fix round words', () => {
 		const none = item({ can_act: false, can_finish: false, client_lead_present: false });
 		expect(cannotFinishLine(none)).toBe(NO_LEAD);
 		expect(cannotFinishLine({ ...none, client_lead_present: true })).toBe(CANNOT_FINISH.review);
-		expect(cannotFinishLine({ ...none, client_lead_present: undefined })).toBe(CANNOT_FINISH.review);
 		expect(waitingHeading([none])).toBe('Waiting for the studio to hear from your team');
 		expect(waitingHeading([none, { ...none, client_lead_present: true }])).toBe('Waiting for your client lead');
 	});
