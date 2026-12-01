@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clientActions, reviewLine, shortDay, type ReviewClient, type ReviewStudio } from './review-summary';
+import { clientActions, reviewLine, roundsText, shortDay, turnText, type ReviewClient, type ReviewStudio } from './review-summary';
 
 const TODAY = '2026-12-05';
 
@@ -149,5 +149,23 @@ describe('client_your_action_items', () => {
 		const one = [client({ drafts: 1 })];
 		expect(clientActions('p1', one, { ...powers, send: false }, TODAY).map((i) => i.key)).toEqual(['review-m1']);
 		expect(clientActions('p1', one, powers, TODAY)[1].text).toBe('Your team has 1 draft comment waiting to be sent');
+	});
+});
+
+describe('projects_home_turn_and_rounds_cells', () => {
+	it('whose turn with the time left, as text', () => {
+		expect(turnText({ turn: 'client', turn_due_on: '2026-12-07' }, TODAY)).toBe('Client · due in 2 days');
+		expect(turnText({ turn: 'client', turn_due_on: '2026-12-06' }, TODAY)).toBe('Client · due tomorrow');
+		expect(turnText({ turn: 'client', turn_due_on: TODAY }, TODAY)).toBe('Client · due today');
+		expect(turnText({ turn: 'client', turn_due_on: '2026-12-03', client_overdue_days: 2 }, TODAY)).toBe(
+			'Client · 2 days overdue'
+		);
+		expect(turnText({ turn: 'client' }, TODAY)).toBe('Client');
+		expect(turnText({ turn: 'studio' }, TODAY)).toBe('Studio');
+	});
+
+	it('rounds as 1/3 with the approved extra rounds', () => {
+		expect(roundsText({ rounds_used: 1, round_limit: 3, extra_rounds: 0 })).toBe('1/3');
+		expect(roundsText({ rounds_used: 4, round_limit: 3, extra_rounds: 1 })).toBe('4/3 (+1 extra)');
 	});
 });

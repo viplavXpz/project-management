@@ -129,3 +129,30 @@ export function clientActions(
 	}
 	return out;
 }
+
+function daysBetween(from: string, to: string): number {
+	const [a, b] = [from, to].map((d) => {
+		const [y, m, dd] = d.split('-').map(Number);
+		return Date.UTC(y, m - 1, dd);
+	});
+	return Math.round((b - a) / 86_400_000);
+}
+
+/** The Projects home "whose turn" cell: "Client · due in 2 days", "Client · 2 days overdue" (studio), "Studio". */
+export function turnText(
+	p: { turn: string; turn_due_on?: string | null; client_overdue_days?: number | null },
+	today: string
+): string {
+	if (p.turn !== 'client') return 'Studio';
+	const late = p.client_overdue_days ?? 0;
+	if (late > 0) return `Client · ${late} ${late === 1 ? 'day' : 'days'} overdue`;
+	if (!p.turn_due_on) return 'Client';
+	const left = daysBetween(today, p.turn_due_on);
+	if (left <= 0) return 'Client · due today';
+	return left === 1 ? 'Client · due tomorrow' : `Client · due in ${left} days`;
+}
+
+/** The Projects home "Rounds" cell: "1/3", "4/3 (+1 extra)". */
+export function roundsText(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
+	return `${p.rounds_used}/${p.round_limit}${p.extra_rounds > 0 ? ` (+${p.extra_rounds} extra)` : ''}`;
+}
