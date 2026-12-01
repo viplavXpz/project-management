@@ -9,6 +9,7 @@ pub mod my_work;
 pub mod needs_you;
 pub mod on_behalf;
 pub mod planning;
+pub mod progress;
 pub mod principal;
 pub mod review;
 pub mod schedule;

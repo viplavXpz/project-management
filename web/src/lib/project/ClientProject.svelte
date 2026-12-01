@@ -12,6 +12,7 @@
 	import { dayText, viaPhrase } from './history';
 	import ProjectPeople from './ProjectPeople.svelte';
 	import ReviewSummary from './ReviewSummary.svelte';
+	import WhereThingsStand from './WhereThingsStand.svelte';
 	import { cannotFinishLine, draftsLine, needButton, needLine, needsHeading } from '$lib/home/needs';
 	import type { ClientProgress, NeedItem } from '$lib/home/types';
 	import { roundsUsedLine } from '$lib/review/round-lines';
@@ -20,7 +21,6 @@
 		ClientPlan,
 		ClientProject,
 		DateChange,
-		HistoryEntryClient,
 		HistoryTrace,
 		PeopleClient
 	} from './types';
@@ -32,7 +32,6 @@
 		plan,
 		dateChanges,
 		projectPeople,
-		history,
 		progress,
 		can
 	}: {
@@ -42,9 +41,7 @@
 		plan: ClientPlan;
 		dateChanges: DateChange[];
 		projectPeople: PeopleClient | null;
-		/** What was decided on this project, newest first (`GET …/history`). */
-		history: HistoryEntryClient[];
-		/** What waits on the client, from the server's one rule (`GET …/progress`, Plan 6 D7). */
+		/** What waits on the client and where things stand, from the server (`GET …/progress`, Plan 6 D7, D11-D14). */
 		progress: ClientProgress;
 		can: string[];
 	} = $props();
@@ -149,7 +146,13 @@
 				};
 	}
 
-	/** What the studio withdrew leaves a line in the history (P-11), when the API lists it. */
+	/** The newest entries only; the rest is on the history page (D14). */
+	const recent = $derived(progress.recent_history);
+	const oldestRecentDay = $derived(recent.length ? recent[recent.length - 1].happened_on : '');
+	/**
+	 * What the studio withdrew leaves a line in the history (P-11), when the API lists it. With
+	 * older entries behind "See all history", a line older than the newest five stays out too.
+	 */
 	const traces = $derived.by((): HistoryTrace[] =>
 		dateChanges
 			.filter((c) => c.status === 'withdrawn' && c.decided_at)
@@ -161,6 +164,7 @@
 						? `The studio withdrew its request to move ${c.milestone_name} from ${dayText(c.from_date)} to ${c.to_date ? dayText(c.to_date) : ''}`.trimEnd()
 						: `The studio withdrew its request to ${c.kind === 'remove' ? 'remove' : 'make studio-only'} ${c.milestone_name}`
 			}))
+			.filter((t) => !progress.history_more || t.day >= oldestRecentDay)
 	);
 
 	/** Wording for refusals the default sentences phrase for the studio (P-9). */
@@ -323,6 +327,8 @@
 
 <ReviewSummary projectId={id} audience="client" {can} archived={project.archived} />
 
+<WhereThingsStand projectId={id} {progress} canOpenVersion={can.includes('version.view_shared')} />
+
 <section aria-label="Progress">
 	<h2>Where things stand</h2>
 	{#if recorded}
@@ -357,7 +363,12 @@
 
 <section aria-labelledby="history-title">
 	<h2 id="history-title">History</h2>
-	<History entries={history} audience="client" {traces} />
+	<History entries={recent} audience="client" {traces} />
+	{#if progress.history_more}
+		<p>
+			<a class="btn secondary see-all" href="/projects/{id}/history" data-testid="see-all-history">See all history</a>
+		</p>
+	{/if}
 </section>
 
 <style>
@@ -482,6 +493,9 @@
 	.due {
 		color: var(--client);
 		font-size: 0.9rem;
+	}
+	.see-all {
+		min-height: 44px;
 	}
 	.recorded {
 		display: grid;

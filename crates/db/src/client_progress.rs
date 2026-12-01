@@ -8,6 +8,9 @@
 //!
 //! Everything runs in the caller's RLS context: a client sees only its own projects. Plan 7's
 //! reminder job reads [`needs_facts_all`] in a context of its choosing (contract).
+//!
+//! S3: where things stand ([`standing`]): the milestones, the shared review versions, the
+//! withdrawn finals and the newest history, each from its existing loader.
 
 use domain::ids::ProjectId;
 use domain::needs_you::{
@@ -15,9 +18,11 @@ use domain::needs_you::{
 };
 use domain::planning::{PlanStatus, today_ist};
 use domain::principal::Side;
+use domain::progress::{MilestoneLine, SeenCandidate};
+use domain::review::ReviewState;
 use sqlx::PgConnection;
 
-use crate::{date_changes, plans, projects, review_state, rounds};
+use crate::{date_changes, finals, history, milestones, plans, projects, review_state, rounds};
 
 /// What waits on the client in `project`, from live state. `None` when the caller cannot see
 /// the project. An archived project gives its facts with `archived: true` (and no items).
@@ -102,4 +107,73 @@ pub async fn needs_facts_all(conn: &mut PgConnection) -> Result<Vec<NeedsFacts>,
         }
     }
     Ok(out)
+}
+
+/// How many entries the project page shows; [`standing`] reads one more to know "there is more".
+pub const RECENT_HISTORY: usize = 5;
+
+/// What the client's project page needs to say where things stand (Plan 6 S3).
+#[derive(Debug, Clone)]
+pub struct Standing {
+    /// The client's milestones in plan order (`milestones::list_client`: the draft-plan privacy
+    /// rule lives there).
+    pub lines: Vec<MilestoneLine>,
+    /// Every review milestone with a shared version (`review_state::for_project`).
+    pub seen: Vec<SeenCandidate>,
+    /// Finals the studio took back and has not released again (`finals::list_client_withdrawn`).
+    pub withdrawn: Vec<finals::WithdrawnClientRow>,
+    /// The newest history entries, up to `RECENT_HISTORY + 1` (the extra one means "more").
+    pub recent: Vec<history::HistoryRow>,
+}
+
+/// Where things stand in `project`, from the existing loaders. `None` when the caller cannot
+/// see the project.
+pub async fn standing(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<Standing>, sqlx::Error> {
+    if projects::get_client(conn, project).await?.is_none() {
+        return Ok(None);
+    }
+    let reviews = review_state::for_project(conn, project, Side::Client).await?;
+    let lines = milestones::list_client(conn, project)
+        .await?
+        .into_iter()
+        .map(|m| MilestoneLine {
+            with_client: reviews
+                .iter()
+                .any(|r| r.milestone_id == m.id && r.state == ReviewState::WithClient),
+            name: m.name,
+            kind: m.kind,
+            status: m.status,
+            position: m.position,
+            due_on: m.due_date,
+            agreed: m.agreed,
+        })
+        .collect();
+    let seen = reviews
+        .into_iter()
+        .filter_map(|r| {
+            Some(SeenCandidate {
+                milestone_name: r.milestone_name,
+                position: r.position,
+                version: r.current_version?,
+                client_number: r.client_number,
+                shared_on: r.with_client_since?,
+                state: r.state,
+                approved_on: r.approved_on,
+                recorded: r.approved_on_behalf.map(|o| (o.via, o.agreed_on)),
+            })
+        })
+        .collect();
+    let withdrawn = finals::list_client_withdrawn(conn, project).await?;
+    let recent = history::page(conn, project, RECENT_HISTORY as i64 + 1, None)
+        .await?
+        .unwrap_or_default();
+    Ok(Some(Standing {
+        lines,
+        seen,
+        withdrawn,
+        recent,
+    }))
 }

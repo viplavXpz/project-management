@@ -6,6 +6,7 @@ mod admin_jobs;
 mod bootstrap;
 mod briefs;
 mod client_progress;
+mod client_standing;
 mod comments;
 mod common;
 mod date_bounds;

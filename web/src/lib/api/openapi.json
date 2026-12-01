@@ -8317,12 +8317,30 @@
       },
       "ClientProgress": {
         "type": "object",
-        "description": "The client's progress on one project. Plan 6 S2 and S3 add their fields.",
+        "description": "The client's progress on one project. Plan 6 S2 adds the contact.",
         "required": [
           "today",
-          "needs_you"
+          "needs_you",
+          "withdrawn_finals",
+          "recent_history",
+          "history_more"
         ],
         "properties": {
+          "history_more": {
+            "type": "boolean",
+            "description": "There are older entries: \"See all history\"."
+          },
+          "latest_seen": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LatestSeenView",
+                "description": "The review version shared most recently (D12); absent before the first share."
+              }
+            ]
+          },
           "needs_you": {
             "type": "array",
             "items": {
@@ -8330,10 +8348,35 @@
             },
             "description": "What waits on the client, in the within-project order (D4)."
           },
+          "next_from_us": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NextFromUsView",
+                "description": "The first milestone the studio owes (D11); absent when there is none."
+              }
+            ]
+          },
+          "recent_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntryClient"
+            },
+            "description": "The newest history entries, at most `RECENT_HISTORY` (D14), as `GET …/history` reads."
+          },
           "today": {
             "type": "string",
             "format": "date",
             "description": "The IST day the answer was computed for."
+          },
+          "withdrawn_finals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WithdrawnFinalView"
+            },
+            "description": "Finals taken back by the studio and not released again (D13), oldest first."
           }
         }
       },
@@ -10833,6 +10876,56 @@
           }
         }
       },
+      "LatestSeenView": {
+        "type": "object",
+        "description": "\"Latest seen\" (D12): the review version shared most recently.",
+        "required": [
+          "version_id",
+          "milestone_name",
+          "shared_on",
+          "state"
+        ],
+        "properties": {
+          "approved_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SeenOnBehalf"
+              }
+            ]
+          },
+          "shared_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "Lighting": {
         "type": "string",
         "description": "The 3D lighting presets, generated in code (D36).",
@@ -11974,6 +12067,34 @@
             ],
             "format": "uuid",
             "description": "An addressed comment of this milestone the client said still needs work (D16)."
+          }
+        }
+      },
+      "NextFromUsView": {
+        "type": "object",
+        "description": "\"Next from us\" (D11): the first client-facing milestone the studio owes, in plan order.",
+        "required": [
+          "milestone_name",
+          "kind",
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "boolean"
+          },
+          "due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Absent when the date is not visible to the client yet: \"date to be agreed\"."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_name": {
+            "type": "string"
           }
         }
       },
@@ -14758,6 +14879,23 @@
           }
         }
       },
+      "SeenOnBehalf": {
+        "type": "object",
+        "description": "How a decision was recorded for the client: how and the day agreed; never by whom.",
+        "required": [
+          "via",
+          "agreed_on"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "via": {
+            "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
       "SendBody": {
         "type": "object",
         "properties": {
@@ -15845,6 +15983,34 @@
           },
           "withdrawn_at": {
             "type": "string"
+          }
+        }
+      },
+      "WithdrawnFinalView": {
+        "type": "object",
+        "description": "A final the studio took back and has not released again (D13). Never says who.",
+        "required": [
+          "client_number",
+          "withdrawn_on",
+          "reason"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "withdrawn_on": {
+            "type": "string",
+            "format": "date"
           }
         }
       },

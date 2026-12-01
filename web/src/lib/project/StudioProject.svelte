@@ -887,6 +887,7 @@
 	<h2>History</h2>
 	<p class="muted">What the client decided, or the studio recorded for them, and the finals released or taken back.</p>
 	<History entries={history} audience="studio" />
+	<p><a class="history-page" href="/projects/{id}/history">Open as a page</a></p>
 </section>
 
 {#if has('delay_flag.view')}
@@ -931,6 +932,13 @@
 {/if}
 
 <style>
+	.history-page {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+		color: var(--accent);
+		font-weight: 600;
+	}
 	.media-link {
 		display: flex;
 		flex-wrap: wrap;

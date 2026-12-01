@@ -2,7 +2,8 @@
 	/**
 	 * The project's history for one audience (Plan 3B D10): newest first, the day first, the
 	 * sentence, the note or reason, and a text badge on decisions the studio recorded for the
-	 * client (never colour alone).
+	 * client (never colour alone). Every entry has `id="entry-{id}"` so a link can point at it
+	 * (Plan 6 D14; Plan 7's messages link here).
 	 */
 	import { dayText, historyLine } from './history';
 	import type { HistoryEntryClient, HistoryEntryStudio, HistoryTrace } from './types';
@@ -18,9 +19,10 @@
 	} = $props();
 
 	const rows = $derived.by(() => {
-		const out: { id: string; day: string; recorded: boolean; text: string; detail?: string }[] = entries.map(
+		const out: { id: string; entry: boolean; day: string; recorded: boolean; text: string; detail?: string }[] = entries.map(
 			(entry) => ({
 				id: entry.id,
+				entry: true,
 				day: entry.happened_on,
 				recorded: !!entry.on_behalf,
 				...historyLine(entry, audience)
@@ -29,7 +31,7 @@
 		// A trace goes in front of the first entry that is not newer than it: the API's order holds.
 		for (const t of traces) {
 			const at = out.findIndex((r) => r.day <= t.day);
-			out.splice(at < 0 ? out.length : at, 0, { id: t.id, day: t.day, recorded: false, text: t.text });
+			out.splice(at < 0 ? out.length : at, 0, { id: t.id, entry: false, day: t.day, recorded: false, text: t.text });
 		}
 		return out;
 	});
@@ -39,7 +41,7 @@
 {#if rows.length}
 	<ol class="history">
 		{#each rows as row (row.id)}
-			<li>
+			<li id={row.entry ? `entry-${row.id}` : undefined}>
 				<time datetime={row.day}>{dayText(row.day)}</time>
 				<div class="what">
 					<p class="line">
@@ -72,6 +74,8 @@
 		grid-template-columns: 6rem minmax(0, 1fr);
 		gap: var(--space-3);
 		overflow-wrap: anywhere;
+		/* A deep link (#entry-{id}) lands clear of the header. */
+		scroll-margin-top: 5rem;
 	}
 	time {
 		color: var(--text-muted, inherit);

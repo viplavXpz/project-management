@@ -234,3 +234,91 @@ async fn needs_facts_all_skips_archived(pool: PgPool) {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Plan 6 S3: where things stand (`db::client_progress::standing`)
+// ---------------------------------------------------------------------------------------------
+
+use db::client_progress::standing;
+use domain::planning::{MilestoneKind, WorkStatus};
+use domain::review::ReviewState;
+
+async fn stand(db: &TestDb, user: UserId, project: ProjectId) -> Option<db::client_progress::Standing> {
+    with_user_read_only(&db.app, user, async |c| standing(c, project).await)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn standing_reads_the_existing_loaders(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    let s = stand(&db, w.riya, w.beta).await.expect("Riya sees Beta");
+    // The milestones, in plan order, with the review that is with the client marked.
+    let names: Vec<&str> = s.lines.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, vec!["Look review", "Hero review", "Final delivery"]);
+    assert!(s.lines.iter().all(|l| !l.with_client));
+    assert_eq!(s.lines[0].kind, MilestoneKind::Review);
+    assert_eq!(s.lines[2].kind, MilestoneKind::Delivery);
+    // Both shared reviews are candidates; the approved one was recorded on a call.
+    assert_eq!(s.seen.len(), 2);
+    let look = s.seen.iter().find(|c| c.milestone_name == "Look review").unwrap();
+    assert_eq!(look.state, ReviewState::WithStudio);
+    assert_eq!(look.version, w.beta_with_studio);
+    assert_eq!(look.shared_on, w.today - Duration::days(8));
+    let hero = s.seen.iter().find(|c| c.milestone_name == "Hero review").unwrap();
+    assert_eq!(hero.state, ReviewState::Approved);
+    assert_eq!(hero.version, w.beta_approved);
+    assert_eq!(hero.approved_on, Some(w.today - Duration::days(2)));
+    let (via, agreed_on) = hero.recorded.expect("recorded for the client");
+    assert_eq!(via, domain::on_behalf::Channel::Call);
+    assert_eq!(agreed_on, w.today - Duration::days(2));
+    // The taken-back final, with the studio's reason.
+    assert_eq!(s.withdrawn.len(), 1);
+    assert_eq!(s.withdrawn[0].client_number, 1);
+    assert!(s.withdrawn[0].reason.starts_with("The colour grade was wrong"));
+    // History: the newest first, at most 6.
+    assert!(s.recent.len() <= 6);
+    assert!(!s.recent.is_empty(), "the withdrawal is in the history");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn standing_marks_the_review_with_the_client(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    let s = stand(&db, w.riya, w.alpha).await.unwrap();
+    let hero = s.lines.iter().find(|l| l.name == "Hero film").unwrap();
+    assert!(hero.with_client);
+    assert_eq!(hero.status, WorkStatus::NotStarted);
+    let seen = &s.seen[0];
+    assert_eq!(seen.state, ReviewState::WithClient);
+    assert_eq!(seen.client_number, Some(1));
+    assert_eq!(seen.shared_on, w.today - Duration::days(1));
+    assert!(seen.recorded.is_none() && seen.approved_on.is_none());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn standing_respects_draft_privacy(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    // The studio re-plans: the plan goes back to draft, a milestone is renamed and a new one
+    // added. The client keeps reading the plan they were last sent.
+    sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+        .bind(w.alpha.as_uuid())
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.milestones set name = 'Secret rename' where project_id = $1 and name = 'Final delivery'")
+        .bind(w.alpha.as_uuid())
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    let s = stand(&db, w.riya, w.alpha).await.unwrap();
+    let names: Vec<&str> = s.lines.iter().map(|l| l.name.as_str()).collect();
+    assert!(names.contains(&"Final delivery"), "{names:?}");
+    assert!(!names.contains(&"Secret rename"), "{names:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn standing_is_scoped_to_the_callers_projects(pool: PgPool) {
+    let (db, w) = world(pool).await;
+    assert!(stand(&db, w.dev, w.beta).await.is_none());
+    assert!(stand(&db, w.riya, w.gamma).await.is_none());
+}

@@ -2287,15 +2287,23 @@ export interface components {
             request_extra: boolean;
             send: boolean;
         };
-        /** @description The client's progress on one project. Plan 6 S2 and S3 add their fields. */
+        /** @description The client's progress on one project. Plan 6 S2 adds the contact. */
         ClientProgress: {
+            /** @description There are older entries: "See all history". */
+            history_more: boolean;
+            latest_seen?: null | components["schemas"]["LatestSeenView"];
             /** @description What waits on the client, in the within-project order (D4). */
             needs_you: components["schemas"]["NeedItem"][];
+            next_from_us?: null | components["schemas"]["NextFromUsView"];
+            /** @description The newest history entries, at most `RECENT_HISTORY` (D14), as `GET …/history` reads. */
+            recent_history: components["schemas"]["HistoryEntryClient"][];
             /**
              * Format: date
              * @description The IST day the answer was computed for.
              */
             today: string;
+            /** @description Finals taken back by the studio and not released again (D13), oldest first. */
+            withdrawn_finals: components["schemas"]["WithdrawnFinalView"][];
         };
         /**
          * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
@@ -3081,6 +3089,20 @@ export interface components {
             status: string;
             updated_at: string;
         };
+        /** @description "Latest seen" (D12): the review version shared most recently. */
+        LatestSeenView: {
+            /** Format: date */
+            approved_on?: string | null;
+            /** Format: int32 */
+            client_number?: number | null;
+            milestone_name: string;
+            on_behalf?: null | components["schemas"]["SeenOnBehalf"];
+            /** Format: date */
+            shared_on: string;
+            state: components["schemas"]["ReviewState"];
+            /** Format: uuid */
+            version_id: string;
+        };
         /**
          * @description The 3D lighting presets, generated in code (D36).
          * @enum {string}
@@ -3450,6 +3472,17 @@ export interface components {
              * @description An addressed comment of this milestone the client said still needs work (D16).
              */
             reopens?: string | null;
+        };
+        /** @description "Next from us" (D11): the first client-facing milestone the studio owes, in plan order. */
+        NextFromUsView: {
+            agreed: boolean;
+            /**
+             * Format: date
+             * @description Absent when the date is not visible to the client yet: "date to be agreed".
+             */
+            due_on?: string | null;
+            kind: components["schemas"]["MilestoneKind"];
+            milestone_name: string;
         };
         /** @description `422` for a release before the final review's approval. */
         NotApproved: {
@@ -4323,6 +4356,12 @@ export interface components {
             /** @description The name the Lead saw. When given, a different live name is `409 plan_changed`. */
             name?: string | null;
         };
+        /** @description How a decision was recorded for the client: how and the day agreed; never by whom. */
+        SeenOnBehalf: {
+            /** Format: date */
+            agreed_on: string;
+            via: components["schemas"]["Channel"];
+        };
         SendBody: {
             /** @description Items approved with this send (`version.approve`). */
             approve_items?: string[];
@@ -4669,6 +4708,15 @@ export interface components {
             label?: string | null;
             reason: string;
             withdrawn_at: string;
+        };
+        /** @description A final the studio took back and has not released again (D13). Never says who. */
+        WithdrawnFinalView: {
+            /** Format: int32 */
+            client_number: number;
+            label?: string | null;
+            reason: string;
+            /** Format: date */
+            withdrawn_on: string;
         };
         /**
          * @description One client comment assigned to the caller: open, in progress or reopened. Carries what the

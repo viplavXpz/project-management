@@ -1,0 +1,145 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { api } from '$lib/api/client';
+	import History from '$lib/project/History.svelte';
+	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
+	import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
+
+	let { data } = $props();
+
+	type Entry = HistoryEntryClient | HistoryEntryStudio;
+	// svelte-ignore state_referenced_locally
+	let entries = $state<Entry[]>(data.entries);
+	// svelte-ignore state_referenced_locally
+	let more = $state(hasMore(data.entries.length));
+	let loading = $state(false);
+	let failed = $state(false);
+	/** Pages fetched on top of the first (a deep link gives up after MAX_SEARCH_PAGES in all). */
+	let missing = $state(false);
+	let announce = $state('');
+
+	async function older(): Promise<boolean> {
+		if (loading || !more || entries.length === 0) return false;
+		loading = true;
+		failed = false;
+		try {
+			const last = entries[entries.length - 1].id;
+			const res = await api(fetch, `/api/projects/${encodeURIComponent(data.id)}/history?before=${encodeURIComponent(last)}`);
+			if (!res.ok) throw new Error(String(res.status));
+			const page = (await res.json()) as Entry[];
+			entries = [...entries, ...page];
+			more = hasMore(page.length);
+			announce = `${page.length} older ${page.length === 1 ? 'entry' : 'entries'} loaded`;
+			return true;
+		} catch {
+			failed = true;
+			return false;
+		} finally {
+			loading = false;
+		}
+	}
+
+	/** Follow `#entry-{id}`: load older pages until the entry is there, at most MAX_SEARCH_PAGES pages in all. */
+	async function follow() {
+		const id = entryIdOf(location.hash);
+		missing = false;
+		if (!id) return;
+		let pages = Math.max(1, Math.ceil(entries.length / HISTORY_PAGE));
+		while (!entries.some((e) => e.id === id) && more && pages < MAX_SEARCH_PAGES) {
+			if (!(await older())) return;
+			pages += 1;
+		}
+		await tick();
+		const el = document.getElementById(`entry-${id}`);
+		if (el) {
+			el.scrollIntoView({ block: 'start' });
+			el.setAttribute('tabindex', '-1');
+			el.focus({ preventScroll: true });
+			el.classList.add('target');
+		} else {
+			missing = true;
+		}
+	}
+
+	onMount(() => {
+		void follow();
+		const onHash = () => void follow();
+		window.addEventListener('hashchange', onHash);
+		return () => window.removeEventListener('hashchange', onHash);
+	});
+</script>
+
+<svelte:head>
+	<title>History · {data.name} · Xperienz</title>
+</svelte:head>
+
+<nav class="crumbs" aria-label="Breadcrumb">
+	<a href="/projects/{data.id}">{data.name}</a>
+	<span aria-hidden="true">›</span>
+	<span aria-current="page">History</span>
+</nav>
+
+<h1>History</h1>
+<p class="muted intro">
+	{#if data.side === 'client'}
+		Everything decided on this project, newest first, including what the studio recorded for you.
+	{:else}
+		What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
+	{/if}
+</p>
+
+{#if missing}
+	<p class="studio-note" role="status" data-testid="entry-missing">This entry is no longer available.</p>
+{/if}
+
+<History {entries} audience={data.side} />
+
+{#if more}
+	<p>
+		<button type="button" class="btn secondary older" disabled={loading} onclick={() => older()}>
+			{loading ? 'Loading…' : 'Show older'}
+		</button>
+	</p>
+{/if}
+{#if failed}
+	<p class="muted" role="alert">Could not load older entries. Try again.</p>
+{/if}
+<p class="visually-hidden" role="status" aria-live="polite">{announce}</p>
+
+<style>
+	.crumbs {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+		margin-bottom: var(--space-3);
+		color: var(--text-2);
+	}
+	.crumbs a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+	.intro {
+		margin: 0 0 var(--space-5);
+		max-width: 70ch;
+	}
+	.studio-note {
+		border-left: 3px solid var(--accent);
+		padding-left: var(--space-4);
+	}
+	.older {
+		min-height: 44px;
+	}
+	.visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+	:global(li.target) {
+		outline: 2px solid var(--accent);
+		outline-offset: 4px;
+	}
+</style>

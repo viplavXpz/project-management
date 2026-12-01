@@ -285,7 +285,8 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
     w.h.clock.set(w.h.clock.now() + chrono::Duration::days(7));
     let (status, body) = w.progress(&w.riya, w.w.alpha).await;
     assert_eq!(status, StatusCode::OK);
-    let text = body.to_string().to_lowercase();
+    // S3's field `latest_seen` holds "late" in its name; the rule is about wording.
+    let text = body.to_string().to_lowercase().replace("latest_seen", "");
     for word in ["overdue", "late", "penalty"] {
         assert!(!text.contains(word), "{word} in {text}");
     }
