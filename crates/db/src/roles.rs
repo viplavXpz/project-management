@@ -88,6 +88,8 @@ pub const BUILTIN_ROLES: [BuiltinRole; 6] = [
             Cap::SettingsManage,
             Cap::AuditView,
             Cap::PreviewAsUse,
+            // Plan 7 (D28): system alerts go to Admins only.
+            Cap::AlertsReceive,
         ]),
     },
     BuiltinRole {

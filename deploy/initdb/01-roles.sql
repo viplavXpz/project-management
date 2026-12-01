@@ -8,3 +8,6 @@ create database xperienz owner xp_migrator;
 -- xp_worker is the media worker: claims jobs and records results through definer functions only.
 create role xp_worker login password 'xp_worker_dev' nosuperuser nobypassrls;
 grant xp_worker to xp_migrator; -- lets migrations grant to it and tests run `SET ROLE xp_worker`
+-- Plan 7: xp_notifier is the notification service: reads what recipients and wording need, writes notification tables only.
+create role xp_notifier login password 'xp_notifier_dev' nosuperuser nobypassrls;
+grant xp_notifier to xp_migrator; -- lets migrations grant to it and tests run `SET ROLE xp_notifier`

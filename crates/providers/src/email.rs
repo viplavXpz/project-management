@@ -7,13 +7,20 @@ use async_trait::async_trait;
 
 use crate::{ProviderError, ProviderMessageId, Result};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct EmailMessage {
     pub to: String,
     pub subject: String,
     pub text: String,
     pub html: Option<String>,
     pub configuration_set: Option<String>,
+    /// Overrides the sender's default `From` address (Plan 7: notifications use
+    /// `SES_NOTIFY_FROM`, sign-in codes keep `SES_FROM`).
+    pub from: Option<String>,
+    /// `Reply-To` (Plan 7: the project contact, else the studio inbox).
+    pub reply_to: Option<String>,
+    /// Extra message headers, e.g. `List-Unsubscribe` and `List-Unsubscribe-Post` (RFC 8058).
+    pub headers: Vec<(String, String)>,
 }
 
 #[async_trait]
@@ -112,11 +119,13 @@ impl SesEmail {
         msg: &EmailMessage,
     ) -> Result<aws_sdk_sesv2::operation::send_email::builders::SendEmailFluentBuilder> {
         use aws_sdk_sesv2::types::Destination;
+        let reply_to = msg.reply_to.clone().map(|r| vec![r]);
         Ok(self
             .client
             .send_email()
-            .from_email_address(&self.from)
+            .from_email_address(msg.from.as_deref().unwrap_or(&self.from))
             .destination(Destination::builder().to_addresses(&msg.to).build())
+            .set_reply_to_addresses(reply_to)
             .content(ses_email_content(msg)?)
             .set_configuration_set_name(msg.configuration_set.clone()))
     }
@@ -124,7 +133,7 @@ impl SesEmail {
 
 /// The SES `EmailContent` (a simple UTF-8 message) for `msg`.
 pub fn ses_email_content(msg: &EmailMessage) -> Result<aws_sdk_sesv2::types::EmailContent> {
-    use aws_sdk_sesv2::types::{Body, Content, EmailContent, Message};
+    use aws_sdk_sesv2::types::{Body, Content, EmailContent, Message, MessageHeader};
     let content = |data: &str| {
         Content::builder()
             .data(data)
@@ -136,9 +145,21 @@ pub fn ses_email_content(msg: &EmailMessage) -> Result<aws_sdk_sesv2::types::Ema
         .text(content(&msg.text)?)
         .set_html(msg.html.as_deref().map(content).transpose()?)
         .build();
+    let headers = msg
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            MessageHeader::builder()
+                .name(name)
+                .value(value)
+                .build()
+                .map_err(|_| ProviderError::Rejected("invalid email header".into()))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let message = Message::builder()
         .subject(content(&msg.subject)?)
         .body(body)
+        .set_headers((!headers.is_empty()).then_some(headers))
         .build();
     Ok(EmailContent::builder().simple(message).build())
 }

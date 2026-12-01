@@ -234,6 +234,7 @@ fn otp_email(to: String, code: &str, configuration_set: &str) -> EmailMessage {
              it, you can ignore this email.</p>"
         )),
         configuration_set: (!configuration_set.is_empty()).then(|| configuration_set.to_string()),
+        ..Default::default()
     }
 }
 

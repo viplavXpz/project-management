@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api", "crates/storage", "crates/worker"]
+members = ["crates/domain", "crates/db", "crates/auth", "crates/providers", "crates/api", "crates/storage", "crates/worker", "crates/notify"]
 
 [workspace.package]
 edition = "2024"
@@ -38,12 +38,17 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 sha2 = "0.10"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 url = "2"
+# Plan 7: SNS signature verification (S3) and server-sent events (S6).
+rsa = "0.9"
+tokio-stream = "0.1"
+x509-cert = "0.2"
 
 domain = { path = "crates/domain" }
 db = { path = "crates/db" }
 auth = { path = "crates/auth" }
 providers = { path = "crates/providers" }
 storage = { path = "crates/storage" }
+notify = { path = "crates/notify" }
 
 # Faster dev and test builds: our own code keeps file/line debug info for backtraces;
 # dependencies carry none, which shrinks what the linker has to process.

@@ -73,5 +73,9 @@ id_type!(
     RoundId,
     ApprovalId,
     ApprovalRequestId,
-    ConflictFlagId
+    ConflictFlagId,
+    // Plan 7
+    NoticeId,
+    SendId,
+    OutboxId
 );

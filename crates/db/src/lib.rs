@@ -37,6 +37,9 @@ pub mod milestones;
 pub mod model_view;
 pub mod my_work;
 pub mod notes;
+// Plan 7
+pub mod notices;
+pub mod notify_side;
 pub mod on_behalf;
 pub mod otp;
 pub mod plans;

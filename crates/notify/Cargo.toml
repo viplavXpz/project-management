@@ -1,0 +1,24 @@
+[package]
+name = "notify"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+# Plan 7: the notification service. F: recipients by capability and admin alerts (the Plan 8
+# contract); S1 adds the engine and runner, S2-S4 the catalogue, webhooks and scanners.
+
+[[bin]]
+name = "xp-notifier"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+db.workspace = true
+domain.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+db = { workspace = true, features = ["testing"] }

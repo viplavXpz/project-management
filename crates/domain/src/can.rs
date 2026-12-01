@@ -74,7 +74,7 @@ mod tests {
     use strum::IntoEnumIterator;
 
     /// Rows in the catalogue table of the brief.
-    const CATALOGUE_ROWS: usize = 44;
+    const CATALOGUE_ROWS: usize = 46; // 44 + Plan 7's notify.digest and alerts.receive
 
     fn grant(caps: impl IntoIterator<Item = Cap>, scope: ProjectScope) -> RoleGrant {
         RoleGrant {

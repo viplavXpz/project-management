@@ -2,7 +2,9 @@ pub mod email;
 pub mod whatsapp;
 
 pub use email::{CaptureEmail, EmailMessage, EmailSender, SesEmail};
-pub use whatsapp::{FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SentTemplate, WhatsAppSender};
+pub use whatsapp::{
+    FakeWhatsApp, MetaCloudWhatsApp, MetaConfig, SentTemplate, TemplateMessage, WhatsAppSender,
+};
 
 /// How many messages the stand-in providers ([`CaptureEmail`], [`FakeWhatsApp`]) keep.
 pub const CAPTURE_LIMIT: usize = 100;

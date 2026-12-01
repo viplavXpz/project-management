@@ -136,6 +136,8 @@ services:
       MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}
       # Read by initdb-prod/01-roles.sh when the cluster is first created (role xp_worker).
       WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:?set WORKER_DB_PASSWORD in deploy/.env}
+      # Plan 7: role xp_notifier (the notification service).
+      NOTIFIER_DB_PASSWORD: ${NOTIFIER_DB_PASSWORD:?set NOTIFIER_DB_PASSWORD in deploy/.env}
     volumes:
       - pgdata:/var/lib/postgresql
       - ./initdb-prod:/docker-entrypoint-initdb.d:ro

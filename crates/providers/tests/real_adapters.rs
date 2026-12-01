@@ -190,6 +190,7 @@ fn ses_builds_simple_message_with_configuration_set() {
         text: "Code 123456".into(),
         html: Some("<p>Code 123456</p>".into()),
         configuration_set: Some("xp-otp".into()),
+        ..Default::default()
     };
     let content = ses_email_content(&msg).unwrap();
     let simple = content.simple().unwrap();
@@ -251,6 +252,7 @@ async fn stand_in_providers_keep_only_the_most_recent_messages() {
                 text: "t".into(),
                 html: None,
                 configuration_set: None,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -276,4 +278,149 @@ fn ses_calls_have_timeouts() {
     assert!(t.connect_timeout().is_some());
     assert!(t.operation_attempt_timeout().is_some());
     assert!(t.operation_timeout().is_some());
+}
+
+// ---- Plan 7 (notifications) ----
+
+#[test]
+fn ses_request_has_from_reply_to_headers_and_set() {
+    let conf = aws_sdk_sesv2::Config::builder()
+        .behavior_version(aws_sdk_sesv2::config::BehaviorVersion::latest())
+        .region(aws_sdk_sesv2::config::Region::new("ap-south-1"))
+        .build();
+    let ses = SesEmail::with_client(aws_sdk_sesv2::Client::from_conf(conf), "codes@xperie.nz");
+    let msg = EmailMessage {
+        to: "riya@kestrel.com".into(),
+        subject: "Lumen: Lighting V3 is ready for your review".into(),
+        text: "Please send your feedback by Tue 2 Dec.".into(),
+        configuration_set: Some("xp-notify".into()),
+        from: Some("updates@mail.xperie.nz".into()),
+        reply_to: Some("lena@xperie.nz".into()),
+        headers: vec![
+            (
+                "List-Unsubscribe".into(),
+                "<https://portal.xperie.nz/u?t=abc>".into(),
+            ),
+            (
+                "List-Unsubscribe-Post".into(),
+                "List-Unsubscribe=One-Click".into(),
+            ),
+        ],
+        ..Default::default()
+    };
+    let req = ses.request(&msg).unwrap();
+    assert_eq!(
+        req.get_from_email_address().as_deref(),
+        Some("updates@mail.xperie.nz")
+    );
+    assert_eq!(
+        req.get_reply_to_addresses().as_deref(),
+        Some(&["lena@xperie.nz".to_string()][..])
+    );
+    assert_eq!(
+        req.get_configuration_set_name().as_deref(),
+        Some("xp-notify")
+    );
+    let content = req.get_content().as_ref().unwrap();
+    let headers = content.simple().unwrap().headers();
+    let pairs: Vec<(&str, &str)> = headers.iter().map(|h| (h.name(), h.value())).collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("List-Unsubscribe", "<https://portal.xperie.nz/u?t=abc>"),
+            ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
+        ]
+    );
+
+    // Without the new fields the sign-in path is unchanged: default From, no Reply-To, no headers.
+    let plain = EmailMessage {
+        to: "riya@kestrel.com".into(),
+        subject: "Your code".into(),
+        text: "Code 123456".into(),
+        ..Default::default()
+    };
+    let req = ses.request(&plain).unwrap();
+    assert_eq!(
+        req.get_from_email_address().as_deref(),
+        Some("codes@xperie.nz")
+    );
+    assert_eq!(req.get_reply_to_addresses(), &None);
+    assert!(
+        req.get_content()
+            .as_ref()
+            .unwrap()
+            .simple()
+            .unwrap()
+            .headers()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn meta_body_has_url_button_and_language() {
+    use providers::TemplateMessage;
+    let (base, seen) = mock(StatusCode::OK, json!({"messages": [{"id": "wamid.N"}]})).await;
+    let wa = meta(base);
+    let id = wa
+        .send_message(&TemplateMessage {
+            to_e164: "+919876543210".into(),
+            template: "xp_review_ready".into(),
+            language: "en".into(),
+            body: vec![
+                "Asha".into(),
+                "Lumen film".into(),
+                "Lighting V3".into(),
+                "Tue 2 Dec".into(),
+            ],
+            url_suffix: Some("0193c7a2-0000-7000-8000-000000000001".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(id.0, "wamid.N");
+    let body = seen.0.lock().unwrap()[0].3.clone();
+    assert_eq!(body["template"]["name"], "xp_review_ready");
+    // The notification's own language, not the invite language of the config.
+    assert_eq!(body["template"]["language"]["code"], "en");
+    assert_eq!(body["to"], "919876543210");
+    assert_eq!(
+        body["template"]["components"],
+        json!([
+            {"type": "body", "parameters": [
+                {"type": "text", "text": "Asha"}, {"type": "text", "text": "Lumen film"},
+                {"type": "text", "text": "Lighting V3"}, {"type": "text", "text": "Tue 2 Dec"}]},
+            {"type": "button", "sub_type": "url", "index": "0",
+             "parameters": [{"type": "text", "text": "0193c7a2-0000-7000-8000-000000000001"}]}
+        ])
+    );
+}
+
+#[tokio::test]
+async fn fake_records_template_messages() {
+    use providers::{FakeWhatsApp, TemplateMessage};
+    let wa = FakeWhatsApp::new();
+    let m = TemplateMessage {
+        to_e164: "+919876543210".into(),
+        template: "xp_plan_ready".into(),
+        language: "en".into(),
+        body: vec!["Asha".into(), "Lumen film".into()],
+        url_suffix: Some("n1".into()),
+    };
+    wa.send_message(&m).await.unwrap();
+    wa.send_template("+919876543211", "xp_sign_in_code", vec!["123456".into()])
+        .await
+        .unwrap();
+    let all = wa.messages();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0], m);
+    assert_eq!(all[1].template, "xp_sign_in_code");
+    assert_eq!(all[1].url_suffix, None);
+    // sent() keeps its old shape for the sign-in path's tests.
+    assert_eq!(
+        wa.sent()[0],
+        (
+            "+919876543210".to_string(),
+            "xp_plan_ready".to_string(),
+            m.body.clone()
+        )
+    );
 }
