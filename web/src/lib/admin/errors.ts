@@ -347,6 +347,9 @@ Object.assign(MESSAGES, {
 	extra_round_pending:
 		'This is an extra round waiting for a Lead to accept it. Work starts once it is accepted.',
 	comment_closed: 'This comment is closed, so it takes no assignee.',
+	comment_not_sent: 'This feedback is not recorded yet. Record the round first, then assign it.',
+	reason_required: 'Say why this is not changing: the client reads it.',
+	reason_too_long: 'Keep the reason to 600 characters.',
 	not_same_review: 'Only two comments of the same review can be flagged as conflicting.',
 	already_flagged: 'These two comments are already flagged as conflicting.',
 	same_comment: 'Choose two different comments.',

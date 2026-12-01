@@ -42,7 +42,8 @@
 		items,
 		canDecideExtra = false,
 		recordMin,
-		onchanged
+		onchanged,
+		onrequests
 	}: {
 		projectId: string;
 		versionId: string;
@@ -58,6 +59,8 @@
 		recordMin?: string;
 		/** After any write: the page refreshes its comment store. */
 		onchanged?: () => void;
+		/** Studio: the project's open extra-round requests (rounds whose comments wait for a Lead). */
+		onrequests?: (requests: { id: string; label: string; round_id?: string | null }[]) => void;
 	} = $props();
 
 	const mutator = useMutator();
@@ -67,10 +70,22 @@
 	let recordOpen = $state(false);
 	let message = $state('');
 	let recordedNotice = $state('');
+	/** The label `/requests` gives the pending extra round: "Extra round 4 · Layout review". */
+	let requestLabels = $state<Record<string, string>>({});
 
 	export async function refresh() {
 		const res = await api(fetch, `/api/projects/${projectId}/versions/${versionId}/round`);
 		if (res.ok) panel = (await res.json()) as RoundPanel;
+		if (panel && isStudioPanel(panel) && panel.extra_pending) {
+			const rq = await api(fetch, `/api/projects/${projectId}/requests`);
+			if (rq.ok) {
+				const list = (await rq.json()) as { id: string; label: string; round_id?: string | null }[];
+				requestLabels = Object.fromEntries(list.map((r) => [r.id, r.label]));
+				onrequests?.(list);
+			}
+		} else {
+			onrequests?.([]);
+		}
 	}
 
 	onMount(refresh);
@@ -158,7 +173,7 @@
 				<RequestCard
 					{projectId}
 					requestId={studio.request_id}
-					label="Extra round {studio.round_next.number - 1} · {milestoneName}"
+					label={requestLabels[studio.request_id] ?? `Extra round · ${milestoneName}`}
 					canDecide={canDecideExtra}
 					ondecided={changed}
 				/>

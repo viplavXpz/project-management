@@ -78,6 +78,19 @@ fn side(s: Side) -> String {
     .into()
 }
 
+/// An open request as studio users read it.
+pub(crate) fn studio_request(r: OpenRequest) -> RequestStudio {
+    RequestStudio {
+        id: r.id,
+        kind: r.kind,
+        decider_side: side(r.decider),
+        requested_at: instant(r.requested_at),
+        label: r.label,
+        round_id: r.round_id.map(|r| r.as_uuid()),
+        round_number: r.round_number,
+    }
+}
+
 #[utoipa::path(
     get, path = "/api/projects/{id}/requests", tag = "review",
     security(("session" = [])),
@@ -116,20 +129,9 @@ async fn list(
                 .collect::<Vec<_>>(),
         )
         .into_response(),
-        Side::Studio => Json(
-            rows.into_iter()
-                .map(|r| RequestStudio {
-                    id: r.id,
-                    kind: r.kind,
-                    decider_side: side(r.decider),
-                    requested_at: instant(r.requested_at),
-                    label: r.label,
-                    round_id: r.round_id.map(|r| r.as_uuid()),
-                    round_number: r.round_number,
-                })
-                .collect::<Vec<_>>(),
-        )
-        .into_response(),
+        Side::Studio => {
+            Json(rows.into_iter().map(studio_request).collect::<Vec<_>>()).into_response()
+        }
     })
 }
 

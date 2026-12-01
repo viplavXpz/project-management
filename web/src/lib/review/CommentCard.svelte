@@ -9,6 +9,8 @@
 	import { istToday } from '$lib/format';
 	import { clientStatusText, loggedLine, markSummary, studioStatusText } from './vocabulary';
 	import { authorName, isStudioComment, isUnsent, type Comment } from './types';
+	import StudioCardActions from './StudioCardActions.svelte';
+	import VerdictButtons from './VerdictButtons.svelte';
 
 	let {
 		comment,
@@ -19,6 +21,9 @@
 		mayHoldBack = false,
 		mayDelete = false,
 		busy = false,
+		projectId,
+		onreopen,
+		onchanged,
 		onselect,
 		onhold,
 		ondelete
@@ -31,6 +36,10 @@
 		mayHoldBack?: boolean;
 		mayDelete?: boolean;
 		busy?: boolean;
+		/** With `onreopen`: the client's check of an addressed comment (D16). */
+		projectId?: string;
+		onreopen?: (commentId: string) => void;
+		onchanged?: () => void;
 		onselect: (id: string) => void;
 		onhold?: (held: boolean) => void;
 		ondelete?: () => void;
@@ -94,8 +103,12 @@
 			{/if}
 		</div>
 	{/if}
+	{#if side === 'client' && projectId && !isStudioComment(c) && c.status === 'changed'}
+		<VerdictButtons {projectId} commentId={c.id} label={tag} checked={c.pending_verdict} {onreopen} {onchanged} />
+	{/if}
 	{#if side === 'studio'}
 		<!-- slice C: snapshot thumb, slice E: studio card actions (one line each) -->
+		{#if isStudioComment(c)}<StudioCardActions comment={c} />{/if}
 		{#if isStudioComment(c) && c.logged_by}
 			<p class="muted small">Logged by {c.logged_by.name}</p>
 		{/if}

@@ -737,7 +737,7 @@ fn client_round(r: RoundRow) -> RoundClient {
     }
 }
 
-fn studio_round(r: RoundRow, names: &StudioNames) -> RoundStudio {
+pub(crate) fn studio_round(r: RoundRow, names: &StudioNames) -> RoundStudio {
     let sent_by = match r.sent_by_side {
         Side::Client => ActorRef::named(r.sent_by, r.sent_by_name.clone()),
         Side::Studio => names.person(r.sent_by),

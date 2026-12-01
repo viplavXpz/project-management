@@ -586,6 +586,7 @@ pub async fn remove_studio_member(
     .execute(&mut *conn)
     .await?
     .rows_affected();
+    crate::assignments::clear_for_user(conn, project, user, now).await?;
     record(
         conn,
         AuditEntry {
@@ -636,6 +637,7 @@ pub async fn release_if_unassigned(
     if changed == 0 {
         return Ok(false);
     }
+    crate::assignments::clear_for_user(conn, project, user, now).await?;
     record(
         conn,
         AuditEntry {
