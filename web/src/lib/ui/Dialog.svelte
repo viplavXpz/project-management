@@ -34,6 +34,7 @@
 		size = 'md',
 		class: className = '',
 		initialFocus,
+		returnFocus,
 		onOpenChange,
 		children
 	}: {
@@ -51,6 +52,8 @@
 		class?: string;
 		/** The control that gets focus on open. Default: the first focusable control. */
 		initialFocus?: () => HTMLElement | null | undefined;
+		/** Where focus goes on close when the control that had it is gone (a dialog opened from another dialog). */
+		returnFocus?: () => HTMLElement | null | undefined;
 		/** Called when the person closes it (Escape). Not called when the caller sets `open` itself. */
 		onOpenChange?: (open: boolean) => void;
 		/** The body: text, a form, and a `.ui-dialog__actions` row of buttons. */
@@ -73,9 +76,10 @@
 	}
 
 	function closeAutoFocus(event: Event) {
-		if (returnTo?.isConnected) {
+		const target = returnTo?.isConnected ? returnTo : returnFocus?.();
+		if (target) {
 			event.preventDefault();
-			returnTo.focus();
+			target.focus();
 		}
 		returnTo = null;
 	}

@@ -37,6 +37,8 @@
 		freeIds: (span: { start: string; end: string }) => string[];
 	} = $props();
 
+	/** The bar the crossing is about: focus goes back to it, wherever the dialog was opened from. */
+	let barKey = $state('');
 	/** The crossing on screen. Kept while a choice is being sent (the flow clears its own). */
 	let current = $state<Pending | null>(null);
 	let open = $state(false);
@@ -50,6 +52,7 @@
 		const p = flow.pending;
 		if (p?.crossing && !sending && p !== current) {
 			current = p;
+			barKey = p.bar.key;
 			reason = '';
 			message = '';
 			giveTo = '';
@@ -145,6 +148,8 @@
 		title="Past the client date"
 		dismissible={!sending}
 		class="crossing-dialog"
+		returnFocus={() =>
+			document.querySelector<HTMLElement>(`[data-timeline] [data-bar][data-key="${CSS.escape(barKey)}"]`)}
 		onOpenChange={(o) => {
 			if (!o) close();
 		}}
@@ -161,7 +166,7 @@
 		{/if}
 
 		{#if choices.ask}
-			<form class="choice" onsubmit={ask} aria-labelledby="crossing-ask">
+			<form class="choice" onsubmit={ask} aria-labelledby="crossing-ask" novalidate>
 				<h3 id="crossing-ask">Ask the client</h3>
 				<label for="crossing-reason">Reason</label>
 				<textarea
