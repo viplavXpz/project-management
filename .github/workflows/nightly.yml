@@ -2,6 +2,8 @@ name: nightly
 # The full browser suite, the media-tool worker tests, and dependency audits (report only).
 # 21:30 UTC is 03:00 IST.
 on:
+  push:
+    branches: [p8-h1-nightly]
   schedule:
     - cron: "30 21 * * *"
   workflow_dispatch:
