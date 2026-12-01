@@ -36,6 +36,7 @@ mod preview_as;
 mod record_decisions;
 mod roles_admin;
 mod schedule_change;
+mod schedule_crossing;
 mod schedule_read;
 mod uploads;
 mod versions;

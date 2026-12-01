@@ -5609,11 +5609,33 @@
               "plan_status": {
                 "$ref": "#/components/schemas/PlanStatus"
               },
+              "recorded": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DateChangeId",
+                    "description": "\"They already agreed\": the request recorded as approved for the client."
+                  }
+                ]
+              },
               "released": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ReleasedPerson"
                 }
+              },
+              "requested": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DateChangeId",
+                    "description": "\"Ask the client\": the move request raised; the dates did not change."
+                  }
+                ]
               },
               "shifted_tasks": {
                 "type": "integer",
@@ -5636,6 +5658,7 @@
           },
           {
             "type": "object",
+            "description": "Nothing was written. With a crossing, `needs` are the consents recording the client's\nagreement would also need (the web sends them with the record choice).",
             "required": [
               "needs",
               "warnings",
@@ -5715,6 +5738,17 @@
               },
               {
                 "$ref": "#/components/schemas/ChangeAssignee"
+              }
+            ]
+          },
+          "crossing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CrossingBody",
+                "description": "The person's choice when the change passes a client date (D5). Absent: the answer is\n`needs_consent` with the crossing, and nothing is written."
               }
             ]
           },
@@ -6325,6 +6359,56 @@
           }
         }
       },
+      "CrossingBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Raise a move request to the wanted date; the client sees `reason` (1-500 characters).",
+            "required": [
+              "reason",
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "ask"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Record that the client agreed, and move the bar with it, in one transaction.",
+            "required": [
+              "agreed",
+              "mode"
+            ],
+            "properties": {
+              "agreed": {
+                "$ref": "#/components/schemas/AgreementBody"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "record"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the client reads in their history; the agreement's note when absent."
+              }
+            }
+          }
+        ],
+        "description": "\"Ask the client\" (`date_change.request`) or \"They already agreed: record it\"\n(`date_change.request` and `client_decision.record`). There is no other mode."
+      },
       "DateChangeClientView": {
         "type": "object",
         "description": "A request as client users see it: never who asked, decided or recorded.",
@@ -6440,6 +6524,10 @@
             "description": "Moves only."
           }
         }
+      },
+      "DateChangeId": {
+        "type": "string",
+        "format": "uuid"
       },
       "DateChangeListDoc": {
         "oneOf": [

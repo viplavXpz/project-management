@@ -112,6 +112,7 @@ fn dates(m: MilestoneId, expected: Span, to: Span) -> ChangeInput {
         },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     }
 }
 
@@ -126,6 +127,7 @@ fn task_dates(t: TaskId, expected: Span, assignee: Option<UserId>, to: Span) -> 
         },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     }
 }
 
@@ -434,6 +436,7 @@ async fn reassign_one_of_several_assignees(pool: PgPool) {
         },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     let out = run(&w, w.alpha, &input).await;
     let ChangeOutcome::Applied { released, .. } = out else {
@@ -477,6 +480,7 @@ async fn milestone_with_tasks_cannot_be_reassigned_whole(pool: PgPool) {
         expected: Expected { span: span(d(12, 1), d(12, 5)), assignees: vec![] },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     assert_eq!(run(&w, w.alpha, &input).await, ChangeOutcome::Refused("has_tasks"));
 }
@@ -498,6 +502,7 @@ async fn reassign_releases_last_assignment(pool: PgPool) {
         expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![w.arjun] },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     let out = run(&w, w.alpha, &input).await;
     let ChangeOutcome::Applied { released, .. } = out else {
@@ -550,6 +555,7 @@ async fn cannot_assign_ended_freelancer(pool: PgPool) {
         expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![] },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     assert_eq!(run(&w, w.alpha, &input).await, ChangeOutcome::Refused("invalid_assignee"));
 }
@@ -570,6 +576,7 @@ async fn assign_from_tray_and_unassign_to_tray(pool: PgPool) {
         expected: Expected { span: span(d(12, 1), d(12, 2)), assignees: vec![] },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     assert!(matches!(run(&w, w.alpha, &assign).await, ChangeOutcome::Applied { .. }));
     let who: Option<uuid::Uuid> = sqlx::query_scalar("select assignee_user_id from app.tasks where id = $1")
@@ -602,6 +609,7 @@ async fn assign_from_tray_and_unassign_to_tray(pool: PgPool) {
         expected: Expected { span: span(d(12, 8), d(12, 9)), assignees: vec![] },
         accept: vec![],
         may_extend_milestone: true,
+        crossing: None,
     };
     assert!(matches!(run(&w, w.alpha, &take).await, ChangeOutcome::Applied { .. }));
     let leave = ChangeInput {
