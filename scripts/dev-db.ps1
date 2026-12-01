@@ -16,5 +16,5 @@ if ($first) {
 }
 # Roles added after the cluster was created (idempotent).
 & "$bin\psql.exe" -w -U postgres -h 127.0.0.1 -p 5544 -v ON_ERROR_STOP=1 -v dev=1 -q -f (Join-Path $PSScriptRoot "..\deploy\roles\add-worker-role.sql") | Out-Null
-& "$bin\psql.exe" -w -U postgres -h 127.0.0.1 -p 5544 -v ON_ERROR_STOP=1 -v dev=1 -q -f (Join-Path $PSScriptRoot "..\deployolesdd-notifier-role.sql") | Out-Null
+& "$bin\psql.exe" -w -U postgres -h 127.0.0.1 -p 5544 -v ON_ERROR_STOP=1 -v dev=1 -q -f (Join-Path $PSScriptRoot "..\deploy\roles\add-notifier-role.sql") | Out-Null
 Write-Output "dev Postgres is up on 127.0.0.1:5544"

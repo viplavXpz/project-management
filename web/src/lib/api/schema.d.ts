@@ -2440,7 +2440,7 @@ export interface components {
          * @description A category people can mute per channel (D5).
          * @enum {string}
          */
-        Category: "reviews" | "plans_dates" | "rounds" | "delivery" | "recorded_for_you" | "studio_notes" | "reminders" | "progress" | "feedback" | "client_answers" | "my_work" | "team_recorded" | "client_delays" | "clashes" | "digest" | "admin_alerts";
+        Category: "reviews" | "plans_dates" | "rounds" | "delivery" | "recorded_for_you" | "studio_notes" | "reminders" | "feedback" | "client_answers" | "my_work" | "team_recorded" | "client_delays" | "clashes" | "digest" | "admin_alerts";
         CategoryRow: {
             /** @description Admin alerts: always sent, no switches. */
             always_on: boolean;
@@ -3103,7 +3103,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "milestone_done" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         ExtraRoundDecideBody: {
             decision: components["schemas"]["Decision"];
             /** @description Required to decline (the client reads it); 1–500 characters. */

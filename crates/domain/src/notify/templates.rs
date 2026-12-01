@@ -20,13 +20,14 @@ pub const BUTTON_LABEL: &str = "Open";
 /// The URL button with its dynamic suffix; `<APP_HOST>` is the final domain (owner task).
 pub const BUTTON_URL: &str = "https://<APP_HOST>/n/{{1}}";
 
-/// The 16 templates of the plan's table, then `xp_test` (ruling F-R4).
+/// The 17 templates of the plan's table as the fix round left them (the date-change answer is
+/// split into approved and declined, P-6), then `xp_test` (ruling F-R4): 18 in all.
 pub const ALL: &[Template] = &[
     Template {
         name: "xp_review_ready",
         params: 4,
-        body: "Hi {{1}}, a new version of {{2}} is ready for your review: {{3}}. Please send your feedback by {{4}}. Tap the button to open it.",
-        samples: &["Asha", "Lumen film", "Lighting V3", "Tue 2 Dec"],
+        body: "Hi {{1}}, a new version of {{2}} is ready for your review: {{3}}. Please send your feedback {{4}}. Tap the button to open it.",
+        samples: &["Asha", "Lumen film", "Lighting V3", "by Tue 2 Dec"],
     },
     Template {
         name: "xp_plan_ready",
@@ -37,14 +38,14 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_date_change_request",
         params: 6,
-        body: "Hi {{1}}, the studio asks to move {{2}} in {{3}} from {{4}} to {{5}}. Reason: {{6}}. Please approve or decline it in the portal.",
+        body: "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Tap the button to approve or decline the new date.",
         samples: &[
             "Asha",
             "Lighting review",
             "Lumen film",
             "Fri 12 Dec",
             "Mon 15 Dec",
-            "The new pack shots arrived late",
+            "The new pack shots arrived late.",
         ],
     },
     Template {
@@ -84,7 +85,7 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_studio_note",
         params: 3,
-        body: "Hi {{1}}, a note from the studio about {{2}}: \"{{3}}\". Tap the button to see your project.",
+        body: "Hi {{1}}, you have a new note from the studio about {{2}}. The note says: \"{{3}}\". Tap the button to see your project.",
         samples: &[
             "Asha",
             "Lumen film",
@@ -105,14 +106,14 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_feedback_arrived",
         params: 4,
-        body: "Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}} changes. Tap the button to open the review.",
-        samples: &["LUM Lumen film", "2", "Lighting V3", "9"],
+        body: "Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}}. Tap the button to open the review.",
+        samples: &["LUM Lumen film", "2", "Lighting V3", "9 changes"],
     },
     Template {
         name: "xp_client_approved",
-        params: 2,
-        body: "Approval in {{1}}: the client approved {{2}}. Tap the button to see it.",
-        samples: &["LUM Lumen film", "Lighting V3"],
+        params: 3,
+        body: "Hi {{1}}, good news: the client approved {{2}} in {{3}}. Tap the button to see it.",
+        samples: &["Lena", "Lighting V3", "LUM Lumen film"],
     },
     Template {
         name: "xp_extra_round_requested",
@@ -127,15 +128,16 @@ pub const ALL: &[Template] = &[
         samples: &["LUM Lumen film", "Asha", "Tue 2 Dec"],
     },
     Template {
-        name: "xp_date_change_answered",
-        params: 4,
-        body: "Date change in {{1}}: the client {{2}} moving {{3}} to {{4}}. Tap the button to see it.",
-        samples: &[
-            "LUM Lumen film",
-            "approved",
-            "Lighting review",
-            "Mon 15 Dec",
-        ],
+        name: "xp_date_change_approved",
+        params: 3,
+        body: "Date change approved in {{1}}: the client agreed to move {{2}} to {{3}}. Tap the button to see the new date.",
+        samples: &["LUM Lumen film", "Lighting review", "Mon 15 Dec"],
+    },
+    Template {
+        name: "xp_date_change_declined",
+        params: 3,
+        body: "Date change declined in {{1}}: the client did not agree to move {{2}} to {{3}}. The date stays as it was. Tap the button to see the project.",
+        samples: &["LUM Lumen film", "Lighting review", "Mon 15 Dec"],
     },
     Template {
         name: "xp_assigned",
@@ -145,9 +147,10 @@ pub const ALL: &[Template] = &[
     },
     Template {
         name: "xp_admin_alert",
-        params: 2,
-        body: "Portal alert: {{1}}. {{2}} Please check the admin pages.",
+        params: 3,
+        body: "Hi {{1}}, the Xperienz studio portal needs a look: {{2}}. {{3}} Tap the button to open the admin pages.",
         samples: &[
+            "Lena",
             "Backups failing",
             "The nightly backup has failed twice in a row.",
         ],
@@ -155,7 +158,7 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_test",
         params: 1,
-        body: "Hi {{1}}, this is a test message from the Xperienz studio portal. Tap the button to open your notification settings.",
+        body: "Hi {{1}}, this is a test message from the Xperienz studio portal. If you can read it, messages reach you here. Tap the button to open your notification settings.",
         samples: &["Asha"],
     },
 ];
@@ -177,7 +180,7 @@ mod tests {
     const PLAN: &[(&str, &str)] = &[
         (
             "xp_review_ready",
-            "Hi {{1}}, a new version of {{2}} is ready for your review: {{3}}. Please send your feedback by {{4}}. Tap the button to open it.",
+            "Hi {{1}}, a new version of {{2}} is ready for your review: {{3}}. Please send your feedback {{4}}. Tap the button to open it.",
         ),
         (
             "xp_plan_ready",
@@ -185,7 +188,7 @@ mod tests {
         ),
         (
             "xp_date_change_request",
-            "Hi {{1}}, the studio asks to move {{2}} in {{3}} from {{4}} to {{5}}. Reason: {{6}}. Please approve or decline it in the portal.",
+            "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Tap the button to approve or decline the new date.",
         ),
         (
             "xp_extra_round_decided",
@@ -205,7 +208,7 @@ mod tests {
         ),
         (
             "xp_studio_note",
-            "Hi {{1}}, a note from the studio about {{2}}: \"{{3}}\". Tap the button to see your project.",
+            "Hi {{1}}, you have a new note from the studio about {{2}}. The note says: \"{{3}}\". Tap the button to see your project.",
         ),
         (
             "xp_reminder",
@@ -213,11 +216,11 @@ mod tests {
         ),
         (
             "xp_feedback_arrived",
-            "Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}} changes. Tap the button to open the review.",
+            "Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}}. Tap the button to open the review.",
         ),
         (
             "xp_client_approved",
-            "Approval in {{1}}: the client approved {{2}}. Tap the button to see it.",
+            "Hi {{1}}, good news: the client approved {{2}} in {{3}}. Tap the button to see it.",
         ),
         (
             "xp_extra_round_requested",
@@ -228,8 +231,12 @@ mod tests {
             "Plan confirmed in {{1}}: {{2}} confirmed the plan on {{3}}. Tap the button to see it.",
         ),
         (
-            "xp_date_change_answered",
-            "Date change in {{1}}: the client {{2}} moving {{3}} to {{4}}. Tap the button to see it.",
+            "xp_date_change_approved",
+            "Date change approved in {{1}}: the client agreed to move {{2}} to {{3}}. Tap the button to see the new date.",
+        ),
+        (
+            "xp_date_change_declined",
+            "Date change declined in {{1}}: the client did not agree to move {{2}} to {{3}}. The date stays as it was. Tap the button to see the project.",
         ),
         (
             "xp_assigned",
@@ -237,9 +244,12 @@ mod tests {
         ),
         (
             "xp_admin_alert",
-            "Portal alert: {{1}}. {{2}} Please check the admin pages.",
+            "Hi {{1}}, the Xperienz studio portal needs a look: {{2}}. {{3}} Tap the button to open the admin pages.",
         ),
     ];
+
+    /// Templates an event picks by its facts: the catalogue names one, the wording picks.
+    const SIBLINGS: &[&str] = &["xp_date_change_declined"];
 
     fn highest_param(body: &str) -> usize {
         (1..=20)
@@ -250,7 +260,7 @@ mod tests {
 
     #[test]
     fn template_bodies_match_plan() {
-        assert_eq!(ALL.len(), PLAN.len() + 1, "the plan's 16 plus xp_test");
+        assert_eq!(ALL.len(), PLAN.len() + 1, "the plan's 17 plus xp_test");
         for (t, (name, body)) in ALL.iter().zip(PLAN) {
             assert_eq!(t.name, *name);
             assert_eq!(t.body, *body, "{name}");
@@ -299,7 +309,8 @@ mod tests {
         // Every template is used by some event.
         for t in ALL {
             assert!(
-                EventKey::iter().any(|k| spec(k).whatsapp == Some(t.name)),
+                EventKey::iter().any(|k| spec(k).whatsapp == Some(t.name))
+                    || SIBLINGS.contains(&t.name),
                 "{} is unused",
                 t.name
             );

@@ -58,6 +58,17 @@ test('bell_shows_unread_and_marks_read', async ({ page, request }) => {
 	await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
 });
 
+test('category_filter_waits_for_apply', async ({ page, request }) => {
+	const f = await setup(request);
+	await signInAs(page, f.client_lead!.email);
+	await open(page, '/notifications');
+	await page.getByLabel('Show').selectOption('reviews');
+	// Choosing does nothing by itself (a keyboard user can arrow through the list).
+	await expect(page).toHaveURL(/\/notifications$/);
+	await page.getByRole('button', { name: 'Apply' }).click();
+	await expect(page).toHaveURL(/\/notifications\?category=reviews$/);
+});
+
 test('notice_link_lands_on_target', async ({ page, request }) => {
 	const f = await setup(request);
 	const client = f.client_lead!;

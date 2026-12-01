@@ -141,17 +141,17 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     assert_eq!(
         texts(&s.waiting),
         vec![
-            "KES: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec"
+            "KES: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, overdue by 4 days"
         ]
     );
     assert_eq!(
         texts(&s.overdue),
-        vec![
-            "KES: client feedback on Lighting V3 was due Fri 4 Dec (4 days ago)",
-            "KES: Delivery was due Mon 7 Dec (1 day ago)",
-        ]
+        vec!["KES: Delivery was due Mon 7 Dec (1 day ago)"]
     );
-    assert_eq!(texts(&s.at_risk), vec!["KES: late"]);
+    assert_eq!(
+        texts(&s.at_risk),
+        vec!["KES: late, Delivery was due Mon 7 Dec"]
+    );
     assert_eq!(texts(&s.due_this_week), vec!["KES: Grade due Thu 10 Dec"]);
     assert_eq!(
         texts(&s.recorded_yesterday),
@@ -171,6 +171,13 @@ async fn digest_sections_on_fixture(pool: PgPool) {
         assert!(text.contains(&format!("\n{heading}\n")), "{text}");
     }
     assert!(text.contains(&format!("({ORIGIN}/projects/{})", w.project)));
+
+    // The HTML part: a heading and a list per section, each project a link.
+    let html = domain::notify::wording::email_html("Studio summary", &text, "", ORIGIN, "");
+    assert_eq!(html.matches("<h2").count(), 5, "{html}");
+    assert_eq!(html.matches("<ul").count(), 5, "{html}");
+    assert!(html.contains(&format!("<a href=\"{ORIGIN}/projects/{}\"", w.project)));
+    assert!(!html.contains("(http"), "{html}");
 }
 
 #[test]

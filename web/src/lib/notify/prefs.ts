@@ -45,6 +45,52 @@ export function switchState(row: CategoryRow, channel: ChannelKey, s: NotifySett
 	return { on: value, disabled: false };
 }
 
+export const OUTSIDE_OFF = 'Messages outside the portal are not switched on yet.';
+
+/** Notification email is switched on (a missing field reads as on). */
+export const emailLive = (s: NotifySettings) => s.email_live !== false;
+/** WhatsApp notifications are switched on (a missing field reads as on). */
+export const whatsappLive = (s: NotifySettings) => s.whatsapp_live !== false;
+
+/** Neither email nor WhatsApp leaves the portal yet. */
+export const nothingOutside = (s: NotifySettings) => !emailLive(s) && !whatsappLive(s);
+
+/** The sentence about sending being off (both channels, or one), or `null` when it is on. */
+export function outsideSentence(s: NotifySettings): string | null {
+	if (nothingOutside(s)) {
+		return `${OUTSIDE_OFF} Everything still shows in your notifications here.`;
+	}
+	if (!emailLive(s)) return 'Email is not switched on yet. Everything still shows in your notifications here.';
+	if (!whatsappLive(s)) return 'WhatsApp is not switched on yet. Everything still shows in your notifications here.';
+	return null;
+}
+
+/** The first-sign-in WhatsApp notice shows only when WhatsApp can actually send. */
+export function firstSignInNoticeDue(s: NotifySettings): boolean {
+	return whatsappLive(s) && s.whatsapp.available && !s.whatsapp.informed;
+}
+
+/** The line above the test button: it never promises delivery while sending is off. */
+export function testIntro(s: NotifySettings): string {
+	if (nothingOutside(s)) {
+		return 'Messages outside the portal are not switched on yet, so a test shows only in your notifications here.';
+	}
+	return 'We send one short message to your email and WhatsApp (if they are on) to show you what to expect.';
+}
+
+/** What the person is told after pressing the test button. */
+export function testDone(s: NotifySettings): string {
+	if (nothingOutside(s)) {
+		return 'Test message added to your notifications. Nothing was sent by email or WhatsApp because sending is not switched on yet.';
+	}
+	return 'Test message sent. It should arrive in a moment.';
+}
+
+/** The rows the settings page draws: the client "Progress" row is gone (no such message any more). */
+export function visibleCategories(rows: CategoryRow[]): CategoryRow[] {
+	return rows.filter((r) => (r.key as string) !== 'progress');
+}
+
 /** The sentence about the email address (the address, or why it is not used). */
 export function emailStatus(s: NotifySettings): string {
 	if (!s.email.address) return 'There is no email address on your account.';
@@ -52,15 +98,20 @@ export function emailStatus(s: NotifySettings): string {
 		const why = s.email.suppressed.reason === 'complaint' ? 'you marked a message as spam' : 'a message to it bounced';
 		return `We stopped sending email to ${s.email.address} because ${why}. Ask an Admin to check the address.`;
 	}
+	if (!emailLive(s)) return `Email would go to ${s.email.address}, but it is not switched on yet.`;
 	return `Email goes to ${s.email.address}.`;
 }
 
 /** The sentence about WhatsApp (the number, or why it is not used). */
 export function whatsappStatus(s: NotifySettings): string {
 	if (!s.whatsapp.available) return 'There is no phone number on your account, so WhatsApp is not used.';
+	if (s.whatsapp.opted_out_by_reply) {
+		return `You replied STOP on WhatsApp, so nothing is sent to ${s.whatsapp.phone ?? 'your number'}. Turn WhatsApp on here to get messages again.`;
+	}
 	if (!s.whatsapp.on) return `WhatsApp is off. Nothing is sent to ${s.whatsapp.phone ?? 'your number'}.`;
 	if (s.whatsapp.unreachable) {
 		return `${s.whatsapp.phone ?? 'Your number'} is not on WhatsApp, so messages go by email for now.`;
 	}
+	if (!whatsappLive(s)) return `WhatsApp would go to ${s.whatsapp.phone ?? 'your number'}, but it is not switched on yet.`;
 	return `WhatsApp messages go to ${s.whatsapp.phone ?? 'your number'}.`;
 }

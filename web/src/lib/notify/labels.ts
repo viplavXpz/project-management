@@ -22,7 +22,6 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 	},
 	studio_notes: { label: 'Notes from the studio', description: 'A note from your project contact.', side: 'client' },
 	reminders: { label: 'Reminders', description: 'A nudge when something is still waiting for you.', side: 'client' },
-	progress: { label: 'Progress', description: 'A stage of your project is finished.', side: 'client' },
 	feedback: { label: 'Client feedback', description: 'A client sent feedback on a version.', side: 'studio' },
 	client_answers: {
 		label: 'Client answers',

@@ -16,7 +16,7 @@ use db::notify_side::{reaches, studio_principals};
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{ProjectId, StudioId, UserId};
-use domain::notify::wording::{EventFacts, day, decision_phrase};
+use domain::notify::wording::{DIGEST_HEADINGS, EventFacts, day, decision_phrase};
 use domain::planning::{
     ClientReview, Health, MilestoneFacts, MilestoneKind, PlanStatus, ProjectFacts, WorkStatus,
     health, today_ist,
@@ -244,27 +244,22 @@ pub async fn sections_for(
             continue;
         };
         let waited = (today - w.since).num_days().max(0);
+        // An overdue review is said once, here ("overdue by N days"), not again under Overdue.
+        let late = if w.due < today {
+            format!(", overdue by {}", days((today - w.due).num_days()))
+        } else {
+            String::new()
+        };
         s.waiting.push(DigestLine {
             project: w.project,
             text: format!(
-                "{code}: {}, with the client {} (since {}), due {}",
+                "{code}: {}, with the client {} (since {}), due {}{late}",
                 what(&w),
                 days(waited),
                 day(w.since),
                 day(w.due)
             ),
         });
-        if w.kind == WaitingKind::Review && w.due < today {
-            s.overdue.push(DigestLine {
-                project: w.project,
-                text: format!(
-                    "{code}: client {} was due {} ({} ago)",
-                    what(&w),
-                    day(w.due),
-                    days((today - w.due).num_days())
-                ),
-            });
-        }
         if w.kind == WaitingKind::Review && w.due >= today && w.due <= sunday {
             s.due_this_week.push(DigestLine {
                 project: w.project,
@@ -300,12 +295,49 @@ pub async fn sections_for(
         };
         let h = health(&f, today);
         if h != Health::OnTrack {
+            let open = |m: &&MilestoneFacts| {
+                m.status != WorkStatus::Done
+                    && !m.dates_placeholder
+                    && !facts
+                        .client_reviews
+                        .iter()
+                        .any(|r| r.position == m.position)
+            };
+            let reason = if h == Health::Late {
+                facts
+                    .milestones
+                    .iter()
+                    .filter(open)
+                    .filter(|m| m.kind.client_facing())
+                    .map(|m| (m.agreed_date.unwrap_or(m.planned_end), m.position))
+                    .filter(|(due, _)| today > *due)
+                    .min()
+                    .map(|(due, position)| format!("{} was due {}", the_name(position), day(due)))
+            } else if facts.pending_date_change {
+                Some("a date change is waiting for the client".to_string())
+            } else {
+                facts
+                    .milestones
+                    .iter()
+                    .filter(open)
+                    .filter(|m| today > m.planned_end)
+                    .map(|m| (m.planned_end, m.position))
+                    .min()
+                    .map(|(end, position)| {
+                        format!(
+                            "{} is past its planned end ({})",
+                            the_name(position),
+                            day(end)
+                        )
+                    })
+            };
+            let label = if h == Health::Late { "late" } else { "at risk" };
             s.at_risk.push(DigestLine {
                 project: *project,
-                text: format!(
-                    "{code}: {}",
-                    if h == Health::Late { "late" } else { "at risk" }
-                ),
+                text: match reason {
+                    Some(r) => format!("{code}: {label}, {r}"),
+                    None => format!("{code}: {label}"),
+                },
             });
         }
         for m in &facts.milestones {
@@ -403,21 +435,18 @@ fn section(out: &mut String, heading: &str, lines: &[DigestLine], origin: &str) 
 /// link to the project on every row.
 pub fn render(s: &DigestSections, origin: &str) -> String {
     let mut out = String::new();
-    section(&mut out, "Waiting on the client", &s.waiting, origin);
-    section(&mut out, "Overdue", &s.overdue, origin);
-    section(&mut out, "At risk", &s.at_risk, origin);
-    section(&mut out, "Due this week", &s.due_this_week, origin);
-    section(
-        &mut out,
-        "Decisions recorded since the last summary",
-        &s.recorded_yesterday,
-        origin,
-    );
+    let [waiting, overdue, at_risk, due, recorded, clashes] = DIGEST_HEADINGS;
+    section(&mut out, waiting, &s.waiting, origin);
+    section(&mut out, overdue, &s.overdue, origin);
+    section(&mut out, at_risk, &s.at_risk, origin);
+    section(&mut out, due, &s.due_this_week, origin);
+    section(&mut out, recorded, &s.recorded_yesterday, origin);
     if !s.clashes.is_empty() {
         if !out.is_empty() {
             out.push('\n');
         }
-        out.push_str("Double-booked\n");
+        out.push_str(clashes);
+        out.push('\n');
         for line in s.clashes.iter().take(MAX_ROWS) {
             out.push_str(&format!(
                 "- {line} ({}/schedule)\n",

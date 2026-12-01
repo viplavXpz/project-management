@@ -10,7 +10,15 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { CATEGORIES, CHANNEL_LABEL, switchLabel } from './labels';
-	import { emailStatus, switchState, whatsappStatus } from './prefs';
+	import {
+		emailStatus,
+		outsideSentence,
+		switchState,
+		testDone,
+		testIntro,
+		visibleCategories,
+		whatsappStatus
+	} from './prefs';
 	import { detectTimeZone, zoneNames } from './timezone';
 	import type { CategoryRow, ChannelKey, NotifySettings } from './types';
 
@@ -61,7 +69,7 @@
 	}
 
 	function sendTest() {
-		void run(() => sendJson(fetch, 'POST', '/api/me/notify/test'), 'Test message sent. It should arrive in a moment.');
+		void run(() => sendJson(fetch, 'POST', '/api/me/notify/test'), testDone(settings));
 	}
 </script>
 
@@ -84,7 +92,9 @@
 			</label>
 			<p id="wa-status" class="muted">{whatsappStatus(settings)}</p>
 		</div>
-		{#if !settings.reachable}
+		{#if outsideSentence(settings)}
+			<p class="muted" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>
+		{:else if !settings.reachable}
 			<p class="error-text" role="status">
 				Right now nothing can reach you outside the portal. You will still see everything in your notifications
 				here.
@@ -99,6 +109,7 @@
 			Everything is on until you turn it off. Notifications in the portal itself are always kept.
 		</p>
 		<table class="prefs">
+			<caption class="sr-only">Which notifications reach you by email and by WhatsApp</caption>
 			<thead>
 				<tr>
 					<th scope="col">Notification</th>
@@ -108,7 +119,7 @@
 				</tr>
 			</thead>
 			<tbody>
-				{#each settings.categories as row (row.key)}
+				{#each visibleCategories(settings.categories) as row (row.key)}
 					<tr data-category={row.key}>
 						<th scope="row">
 							<span class="name">{CATEGORIES[row.key].label}</span>
@@ -179,7 +190,7 @@
 
 	<section class="card" aria-labelledby="test">
 		<h2 id="test">Try it</h2>
-		<p class="muted">We send one short message to your email and WhatsApp (if they are on) to show you what to expect.</p>
+		<p class="muted" data-testid="test-intro">{testIntro(settings)}</p>
 		<button type="button" class="btn secondary" aria-disabled={m.busy || readOnly} onclick={() => !readOnly && sendTest()}>
 			Send me a test message
 		</button>

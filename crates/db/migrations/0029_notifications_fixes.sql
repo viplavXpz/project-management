@@ -46,7 +46,7 @@ declare
 begin
     if p_channel not in ('email', 'whatsapp') or p_category not in (
         'reviews', 'plans_dates', 'rounds', 'delivery', 'recorded_for_you', 'studio_notes',
-        'reminders', 'progress', 'feedback', 'client_answers', 'my_work', 'team_recorded',
+        'reminders', 'feedback', 'client_answers', 'my_work', 'team_recorded',
         'client_delays', 'clashes', 'digest') then
         return 'not_found';
     end if;
@@ -271,7 +271,6 @@ as $$
         'extra_round.requested',
         'items.approved',
         'milestone.assigned',
-        'milestone.status',
         'milestone.updated',
         'plan.confirmed',
         'plan.sent',
@@ -284,3 +283,23 @@ as $$
         'version.shared'
     ]::text[]
 $$;
+
+------------------------------------------------------------------------------------------
+-- Final merge: the client "Progress" category is gone (gate ruling S2-R3: MilestoneDone is
+-- dropped, so nothing is ever filed under it). `milestone.status` left the audit list above.
+------------------------------------------------------------------------------------------
+
+delete from app.notify_prefs where category = 'progress';
+update app.notifications set category = null where category = 'progress';
+
+alter table app.notify_prefs drop constraint notify_prefs_category_check;
+alter table app.notify_prefs add constraint notify_prefs_category_check check (category in (
+    'reviews', 'plans_dates', 'rounds', 'delivery', 'recorded_for_you', 'studio_notes',
+    'reminders', 'feedback', 'client_answers', 'my_work', 'team_recorded', 'client_delays',
+    'clashes', 'digest', 'admin_alerts'));
+
+alter table app.notifications drop constraint notifications_category_check;
+alter table app.notifications add constraint notifications_category_check check (category in (
+    'reviews', 'plans_dates', 'rounds', 'delivery', 'recorded_for_you', 'studio_notes',
+    'reminders', 'feedback', 'client_answers', 'my_work', 'team_recorded', 'client_delays',
+    'clashes', 'digest', 'admin_alerts'));

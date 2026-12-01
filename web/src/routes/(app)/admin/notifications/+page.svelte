@@ -7,6 +7,8 @@
 		complaintSentence,
 		eventLabel,
 		limitSentence,
+		queueSentence,
+		type Queue,
 		templatesSentence,
 		unreachableReasons,
 		whatsappSentence
@@ -20,7 +22,13 @@
 	const mutator = provideMutator();
 	const busy = $derived(mutator.busy ? 'true' : undefined);
 	let message = $state('');
-	const o = $derived(data.overview);
+	// Fields the API may add (the notifier's fix round); the page reads them when present.
+	interface RecentAlert {
+		title: string;
+		at: string;
+		detail?: string | null;
+	}
+	const o = $derived(data.overview as typeof data.overview & { queue?: Queue; recent_alerts?: RecentAlert[] });
 
 	async function resume() {
 		message = '';
@@ -81,6 +89,13 @@
 	<p class="muted">{templatesSentence(o.whatsapp)}</p>
 </section>
 
+{#if o.queue}
+	<section class="card" aria-labelledby="queue-title">
+		<h2 id="queue-title">Waiting to be sent</h2>
+		<p data-testid="queue-sentence">{queueSentence(o.queue)}</p>
+	</section>
+{/if}
+
 <section class="card" aria-labelledby="failed-title">
 	<h2 id="failed-title">Messages that failed in the last 7 days</h2>
 	{#if o.failed_7d.length === 0}
@@ -98,6 +113,25 @@
 		</table>
 	{/if}
 </section>
+
+{#if o.recent_alerts}
+	<section class="card" aria-labelledby="alerts-title">
+		<h2 id="alerts-title">Recent alerts</h2>
+		{#if o.recent_alerts.length === 0}
+			<p data-testid="alerts-none">No alerts lately.</p>
+		{:else}
+			<ul class="alerts" data-testid="alerts-list">
+				{#each o.recent_alerts as a (a.at + a.title)}
+					<li>
+						<strong>{a.title}</strong>
+						<span class="muted">{formatInstant(a.at)}</span>
+						{#if a.detail}<span class="detail">{a.detail}</span>{/if}
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+{/if}
 
 {#if o.people}
 	<section class="card" aria-labelledby="people-title">
@@ -138,6 +172,18 @@
 		text-align: left;
 		padding: var(--space-2) var(--space-3);
 		border-bottom: 1px solid var(--border);
+	}
+	.alerts {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.alerts li {
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.alerts .detail {
+		display: block;
 	}
 	.people,
 	.people ul {

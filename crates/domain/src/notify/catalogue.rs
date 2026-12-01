@@ -72,7 +72,6 @@ pub enum Category {
     RecordedForYou,
     StudioNotes,
     Reminders,
-    Progress,
     // Studio side.
     Feedback,
     ClientAnswers,
@@ -98,7 +97,6 @@ impl Category {
             Category::RecordedForYou => "recorded_for_you",
             Category::StudioNotes => "studio_notes",
             Category::Reminders => "reminders",
-            Category::Progress => "progress",
             Category::Feedback => "feedback",
             Category::ClientAnswers => "client_answers",
             Category::MyWork => "my_work",
@@ -123,8 +121,7 @@ impl Category {
             | Category::Delivery
             | Category::RecordedForYou
             | Category::StudioNotes
-            | Category::Reminders
-            | Category::Progress => Side::Client,
+            | Category::Reminders => Side::Client,
             Category::Feedback
             | Category::ClientAnswers
             | Category::MyWork
@@ -191,7 +188,6 @@ pub enum EventKey {
     FinalsWithdrawn,
     RecordedForYou,
     StudioNote,
-    MilestoneDone,
     Reminder,
     // Studio side.
     FeedbackArrived,
@@ -226,7 +222,6 @@ impl EventKey {
             EventKey::FinalsWithdrawn => "finals_withdrawn",
             EventKey::RecordedForYou => "recorded_for_you",
             EventKey::StudioNote => "studio_note",
-            EventKey::MilestoneDone => "milestone_done",
             EventKey::Reminder => "reminder",
             EventKey::FeedbackArrived => "feedback_arrived",
             EventKey::ClientApproved => "client_approved",
@@ -308,7 +303,6 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::FinalsWithdrawn => row(client, C::Delivery, true, Some("xp_finals_withdrawn")),
         E::RecordedForYou => row(client, C::RecordedForYou, true, Some("xp_recorded_for_you")),
         E::StudioNote => row(client, C::StudioNotes, true, Some("xp_studio_note")),
-        E::MilestoneDone => row(client, C::Progress, false, None),
         E::Reminder => row(client, C::Reminders, true, Some("xp_reminder")),
         E::FeedbackArrived => row(studio, C::Feedback, true, Some("xp_feedback_arrived")),
         // WhatsApp only for a whole-version approval (`version.approved`); the fan-out drops it
@@ -325,7 +319,7 @@ pub fn spec(k: EventKey) -> EventSpec {
             studio,
             C::ClientAnswers,
             true,
-            Some("xp_date_change_answered"),
+            Some("xp_date_change_approved"),
         ),
         E::AssignedToYou => EventSpec {
             batch_minutes: 10,
@@ -391,7 +385,6 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "extra_round.requested",
     "items.approved",
     "milestone.assigned",
-    "milestone.status",
     "milestone.updated",
     "plan.confirmed",
     "plan.sent",
@@ -454,19 +447,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                     vec![]
                 }
             }
-            // `{status}` (Planning page) or `{after: {status}}` (review); the fan-out drops
-            // internal and review milestones.
-            "milestone.status" => {
-                let status = data
-                    .get("after")
-                    .and_then(|a| a.get("status"))
-                    .or_else(|| data.get("status"));
-                if status.and_then(Value::as_str) == Some("done") {
-                    vec![E::MilestoneDone]
-                } else {
-                    vec![]
-                }
-            }
+            // `milestone.status` is not announced (gate ruling S2-R3: MilestoneDone dropped)
+            // and is no longer copied into the outbox.
             "round.sent" => vec![E::FeedbackArrived],
             "version.approved" | "items.approved" => vec![E::ClientApproved],
             "extra_round.requested" => vec![E::ExtraRoundRequested],
@@ -567,7 +549,6 @@ mod tests {
             &[] as &[Channel],
             "alerts cannot be muted"
         );
-        assert_eq!(Category::Progress.channels(), &[] as &[Channel]);
         assert_eq!(
             Category::Reviews.channels(),
             &[Channel::Email, Channel::WhatsApp]
@@ -675,19 +656,12 @@ mod tests {
             vec![]
         );
 
-        // Milestone done, both audit shapes.
+        // Milestone done is not announced (ruling S2-R3).
         assert_eq!(
             audit("milestone.status", json!({"status": "done"})),
-            vec![E::MilestoneDone]
-        );
-        assert_eq!(
-            audit("milestone.status", json!({"after": {"status": "done"}})),
-            vec![E::MilestoneDone]
-        );
-        assert_eq!(
-            audit("milestone.status", json!({"status": "in_progress"})),
             vec![]
         );
+        assert!(!AUDIT_ACTIONS.contains(&"milestone.status"));
 
         // Assignments.
         assert_eq!(

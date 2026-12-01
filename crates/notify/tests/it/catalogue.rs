@@ -156,7 +156,7 @@ async fn date_change_request_to_deciders_with_reason(pool: PgPool) {
     );
     assert_eq!(
         n.4,
-        "Now Thu 10 Dec. Reason: \"The pack shots arrived late\". Approve or decline it in the portal."
+        "Currently planned for Thu 10 Dec. Reason: \"The pack shots arrived late\". Approve or decline it in the portal."
     );
 }
 
@@ -593,7 +593,16 @@ async fn recorded_for_you_every_kind(pool: PgPool) {
         );
     }
     for n in &mine {
-        assert_eq!(n.3, "Kestrel film: recorded on your behalf");
+        // The subject names the kind of decision.
+        assert!(
+            kinds().iter().any(|k| n.3
+                == format!(
+                    "Kestrel film: {} recorded on your behalf",
+                    domain::notify::wording::kind_label(k.kind)
+                )),
+            "{}",
+            n.3
+        );
         assert!(
             n.5.starts_with(&format!("/projects/{}/history#entry-", w.project)),
             "{}",
@@ -631,7 +640,10 @@ async fn recorded_for_you_falls_back_to_every_member_and_never_without_a_login(p
     let client: Vec<&NoticeRow> = all.iter().filter(|n| n.2 == "recorded_for_you").collect();
     assert_eq!(client.len(), 1, "{client:?}");
     assert_eq!(client[0].1, w.viewer.as_uuid());
-    assert_eq!(client[0].3, "Viewers only: recorded on your behalf");
+    assert_eq!(
+        client[0].3,
+        "Viewers only: plan confirmation recorded on your behalf"
+    );
     // The studio still hears about both (the recorder aside).
     assert_eq!(
         all.iter()
@@ -789,9 +801,12 @@ async fn recorded_by_colleague_to_other_leads_only(pool: PgPool) {
     let n = of_event(&all, w.admin, "recorded_by_colleague")[0];
     assert_eq!(
         n.3,
-        "KES: Lena Lead recorded the client's confirmation of the plan for Kestrel film (agreed on a call, Mon 30 Nov)"
+        "KES: Lena Lead recorded confirmation of the plan for Kestrel film"
     );
-    assert_eq!(n.4, "Note: \"Riya agreed on the Monday call\"");
+    assert_eq!(
+        n.4,
+        "Agreed on a call, Mon 30 Nov. Note: \"Riya agreed on the Monday call\""
+    );
     // The artist cannot record decisions and is not told.
     assert!(of_event(&all, w.artist, "recorded_by_colleague").is_empty());
 }
@@ -1461,12 +1476,13 @@ async fn html_escapes_facts(pool: PgPool) {
     assert!(html.contains("You get this because you&#39;re on Kestrel film."));
     assert!(
         html.contains(
-            "Change what you get: <a href=\"http://localhost:5173/settings/notifications\""
+            "<a href=\"http://localhost:5173/settings/notifications\" style=\"color:#6b6560\">Change what you get</a>"
         )
     );
-    assert!(
-        html.contains("Stop these emails: <a href=\"http://localhost:5173/api/notify/unsubscribe?")
-    );
+    assert!(html.contains("href=\"http://localhost:5173/api/notify/unsubscribe?"));
+    assert!(html.contains(">Stop these emails</a>"));
+    // Link words, not raw addresses.
+    assert!(!html.contains(">http://localhost:5173/settings/notifications<"));
     assert!(html.contains("href=\"http://localhost:5173/n/"));
     // The plain-text part keeps the quote verbatim (text/plain needs no escaping).
     assert!(m.text.contains("<script>alert(1)</script> & more"));

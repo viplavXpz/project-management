@@ -4,6 +4,7 @@ import {
 	complaintSentence,
 	eventLabel,
 	percent,
+	queueSentence,
 	templatesSentence,
 	unreachableReasons,
 	whatsappSentence
@@ -71,5 +72,15 @@ describe('admin notification sentences', () => {
 		expect(unreachableReasons({ ...person, email_suppressed: null, whatsapp_opted_out: false, whatsapp_unreachable: true })).toEqual([
 			'WhatsApp cannot deliver to this number.'
 		]);
+	});
+});
+
+describe('the queue (P-9)', () => {
+	it('counts held and queued messages in words', () => {
+		expect(queueSentence({ held: 0, queued: 0 })).toBe('Nothing is waiting to be sent.');
+		expect(queueSentence({ held: 2, queued: 1 })).toBe('1 message is queued to send and 2 are held (quiet hours or paused email).');
+		expect(queueSentence({ held: 1, queued: 0 })).toBe('1 message is held (quiet hours or paused email).');
+		expect(queueSentence({ held: 0, queued: 4 })).toBe('4 messages are queued to send.');
+		expect(queueSentence(undefined)).toBe('');
 	});
 });

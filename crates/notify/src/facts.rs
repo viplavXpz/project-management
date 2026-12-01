@@ -762,6 +762,7 @@ pub async fn load(
                     EventFacts::RecordedForYou {
                         project: label,
                         entry,
+                        kind: row.action.clone(),
                         decision,
                         via: a.via,
                         agreed_on: a.agreed_on,
@@ -815,9 +816,6 @@ pub async fn load(
                 links::project_page(p),
             ))
         }
-        // Ruling at the gate (S2-R3): a milestone set to Done is not announced at all (review
-        // milestones end by approval, deliveries by their release; the rest is the studio's).
-        EventKey::MilestoneDone => None,
         EventKey::ClientApproved => {
             let (Some(p), Some(label), Some(version)) = (project, label, row.subject_id) else {
                 return Ok(None);
