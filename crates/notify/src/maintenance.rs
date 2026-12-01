@@ -99,7 +99,13 @@ pub struct EmailHealth {
 
 impl EmailHealth {
     pub fn new(sends: i64, bounces: i64, complaints: i64) -> Self {
-        let rate = |n: i64| if sends > 0 { n as f64 / sends as f64 } else { 0.0 };
+        let rate = |n: i64| {
+            if sends > 0 {
+                n as f64 / sends as f64
+            } else {
+                0.0
+            }
+        };
         EmailHealth {
             sends,
             bounces,
@@ -165,7 +171,8 @@ pub async fn email_guard(db: &PgPool, now: DateTime<Utc>) -> Result<u32, sqlx::E
         if paused_at.is_some() && resumed_at.is_none_or(|r| r < paused_at.unwrap_or(r)) {
             continue; // already paused
         }
-        let since = (now - Duration::days(GUARD_DAYS)).max(resumed_at.unwrap_or(now - Duration::days(GUARD_DAYS)));
+        let since = (now - Duration::days(GUARD_DAYS))
+            .max(resumed_at.unwrap_or(now - Duration::days(GUARD_DAYS)));
         let health = email_health(&mut tx, studio, since).await?;
         if !health.over_limit() {
             continue;

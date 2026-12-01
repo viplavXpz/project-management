@@ -27,10 +27,10 @@ mod isolation;
 // Plan 7
 mod live;
 mod media_access;
-mod my_work;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
+mod my_work;
 mod notices;
 mod notify_drain;
 mod notify_prefs;

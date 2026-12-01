@@ -293,7 +293,9 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
         .map(|p| text(p, "name"))
         .filter(|n| !n.is_empty());
     let mut footer = match project_name {
-        _ if to_inbox => "You get this because the studio inbox receives WhatsApp replies.".to_string(),
+        _ if to_inbox => {
+            "You get this because the studio inbox receives WhatsApp replies.".to_string()
+        }
         Some(name) => format!("You get this because you're on {name}."),
         None => "You get this because of your notification settings.".to_string(),
     };

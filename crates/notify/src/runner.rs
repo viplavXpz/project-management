@@ -16,10 +16,10 @@ use sqlx::postgres::{PgListener, PgPoolOptions};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::NotifierConfig;
-use crate::{clashes, digest, reminders};
 use crate::deliver::drain;
 use crate::maintenance;
 use crate::senders::Senders;
+use crate::{clashes, digest, reminders};
 
 /// The channel the outbox triggers notify.
 pub const CHANNEL: &str = "xp_notify";

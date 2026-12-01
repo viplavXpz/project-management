@@ -585,11 +585,10 @@ async fn recorded_feedback_reads_from_the_clients_call(pool: PgPool) {
         .fetch_one(&w.db.admin)
         .await
         .unwrap();
-    let recorded = w
-        .s
-        .round(v, 2, w.lead, false, Some(Recorded::call(d(12, 2), w.lead)))
-        .await
-        .unwrap();
+    let recorded =
+        w.s.round(v, 2, w.lead, false, Some(Recorded::call(d(12, 2), w.lead)))
+            .await
+            .unwrap();
     let logged = CommentId(
         w.s.comment(NewComment {
             side: "client",
@@ -605,9 +604,11 @@ async fn recorded_feedback_reads_from_the_clients_call(pool: PgPool) {
     let own = w.sent(1).await;
     w.assign(w.lead, logged, Some(w.arun)).await;
     w.assign(w.lead, own, Some(w.arun)).await;
-    let rows = with_user(&w.db.app, w.arun, async |conn| fixes_for(conn, w.arun).await)
-        .await
-        .unwrap();
+    let rows = with_user(&w.db.app, w.arun, async |conn| {
+        fixes_for(conn, w.arun).await
+    })
+    .await
+    .unwrap();
     let by = |c: CommentId| rows.iter().find(|r| r.comment_id == c).unwrap();
     let r = by(logged).recorded.as_ref().expect("recorded on a call");
     assert_eq!((r.via.as_str(), r.agreed_on), ("call", d(12, 2)));
@@ -637,8 +638,10 @@ async fn unrecorded_logged_comments_never_appear(pool: PgPool) {
     .execute(&w.db.admin)
     .await
     .unwrap();
-    let rows = with_user(&w.db.app, w.arun, async |conn| fixes_for(conn, w.arun).await)
-        .await
-        .unwrap();
+    let rows = with_user(&w.db.app, w.arun, async |conn| {
+        fixes_for(conn, w.arun).await
+    })
+    .await
+    .unwrap();
     assert!(rows.is_empty(), "{rows:?}");
 }

@@ -194,8 +194,14 @@ impl std::fmt::Debug for Config {
             .field("whatsapp_webhook_verify_token", &R)
             .field("notify_email_on", &self.notify_email_on)
             .field("notify_whatsapp_on", &self.notify_whatsapp_on)
-            .field("whatsapp_daily_unique_limit", &self.whatsapp_daily_unique_limit)
-            .field("whatsapp_approved_templates", &self.whatsapp_approved_templates)
+            .field(
+                "whatsapp_daily_unique_limit",
+                &self.whatsapp_daily_unique_limit,
+            )
+            .field(
+                "whatsapp_approved_templates",
+                &self.whatsapp_approved_templates,
+            )
             .finish()
     }
 }

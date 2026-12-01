@@ -22,13 +22,13 @@ pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
 #[cfg(feature = "test-endpoints")]
-pub mod test_support_schedule;
+pub mod test_support_hooks;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_my_work;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_notify;
 #[cfg(feature = "test-endpoints")]
-pub mod test_support_hooks;
+pub mod test_support_schedule;
 
 pub use config::{Config, ConfigError};
 pub use state::AppState;

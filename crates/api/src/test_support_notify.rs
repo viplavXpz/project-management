@@ -279,5 +279,6 @@ async fn seed_phone(
     .fetch_optional(&db)
     .await?;
     db.close().await;
-    user.map(|id| Json(json!({ "user_id": id }))).ok_or(ApiError::NotFound)
+    user.map(|id| Json(json!({ "user_id": id })))
+        .ok_or(ApiError::NotFound)
 }
