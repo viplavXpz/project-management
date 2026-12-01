@@ -397,6 +397,8 @@ pub mod estimate {
             // `image_review`) and its one image; the job grows the reservation for bigger ones.
             JobKind::RenderModelPoster | JobKind::CommentSnapshot => RENDER_JOB,
             JobKind::ExpireUploads | JobKind::GcObjects => MARGIN,
+            // Plan 8 H3: one HTML document and its PDF.
+            JobKind::DecisionExportPdf => MARGIN,
         }
     }
 

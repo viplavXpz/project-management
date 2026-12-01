@@ -8,6 +8,8 @@ pub mod config;
 pub mod cookies;
 pub mod delivery;
 pub mod error;
+// Plan 8: H3 decision-history export (rows, CSV, HTML).
+pub mod export;
 pub mod extract;
 pub mod openapi;
 pub mod ops;
@@ -82,6 +84,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         // Plan 8:
         .merge(routes::privacy::router())
         .merge(routes::project_media_admin::router())
+        // Plan 8
+        .merge(routes::exports::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app

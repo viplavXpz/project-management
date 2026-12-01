@@ -887,6 +887,10 @@
 	<h2>History</h2>
 	<p class="muted">What the client decided, or the studio recorded for them, and the finals released or taken back.</p>
 	<History entries={history} audience="studio" />
+	<!-- Plan 8 H3: the full history with its CSV and PDF export. -->
+	{#if has('history.export')}
+		<p><a class="history-link" href="/projects/{id}/history" data-testid="decision-history-link">Decision history →</a></p>
+	{/if}
 </section>
 
 {#if has('delay_flag.view')}

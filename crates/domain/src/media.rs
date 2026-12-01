@@ -616,6 +616,8 @@ key_enum!(
         CommentSnapshot = "comment_snapshot",
         ExpireUploads = "expire_uploads",
         GcObjects = "gc_objects",
+        // Plan 8 H3: a decision-history PDF, printed by the render service (D6).
+        DecisionExportPdf = "decision_export_pdf",
     }
 );
 key_enum!(
@@ -638,6 +640,8 @@ impl JobKind {
             JobKind::ProcessImage | JobKind::CommentSnapshot => 4,
             JobKind::ProcessFinal | JobKind::ProcessBrief => 5,
             JobKind::ExpireUploads | JobKind::GcObjects => 10,
+            // Plan 8 H3: the first run and two retries.
+            JobKind::DecisionExportPdf => 3,
         }
     }
 }
@@ -734,6 +738,8 @@ pub fn tool_timeout(
         JobKind::CommentSnapshot => Duration::from_secs(2 * MINUTE),
         JobKind::ProcessFinal | JobKind::ProcessBrief => hash_timeout(size),
         JobKind::ExpireUploads | JobKind::GcObjects => Duration::from_secs(10 * MINUTE),
+        // Plan 8 H3: the whole job (fetch, print at most 60 s, upload).
+        JobKind::DecisionExportPdf => Duration::from_secs(3 * MINUTE),
     }
 }
 
@@ -1703,6 +1709,19 @@ mod tests {
         assert_eq!(scratch_needed(2), 5 + 2 * GIB);
         assert_eq!(scratch_needed(10 * GIB), 25 * GIB + 2 * GIB);
         assert_eq!(scratch_needed(u64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn decision_export_pdf_policy() {
+        // Plan 8 H3 (D6): general pool, the first run and two retries, 3 minutes for the job.
+        let k = JobKind::DecisionExportPdf;
+        assert_eq!(JobKind::from_key("decision_export_pdf"), Some(k));
+        assert_eq!(k.pool(), Pool::General);
+        assert_eq!(k.max_attempts(), 3);
+        assert_eq!(
+            tool_timeout(k, SourceFormat::Other, 0, None, 0),
+            Duration::from_secs(180)
+        );
     }
 
     fn is_uuid(s: &str) -> bool {

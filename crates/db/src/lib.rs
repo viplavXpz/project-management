@@ -63,6 +63,7 @@ pub mod versions;
 pub mod worker_side;
 // Plan 8:
 pub mod privacy;
+pub mod exports;
 
 #[cfg(feature = "testing")]
 pub mod testing;

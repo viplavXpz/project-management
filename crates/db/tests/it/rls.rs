@@ -65,6 +65,8 @@ const ALL_TABLES: &[&str] = &[
     // Plan 8:
     "media_batch",
     "privacy_requests",
+    // Plan 8 H3:
+    "decision_exports",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -537,6 +539,16 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // Plan 8 H3: a queued PDF export.
+    sqlx::query(
+        "insert into app.decision_exports (studio_id, project_id, requested_by, format, rows, fingerprint, created_at, expires_at)          values ($1, $2, $3, 'pdf', 1, repeat('a', 64), now(), now() + interval '1 day')",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.admin.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
 }
 
 async fn app_tables(admin: &PgPool) -> Vec<(String, bool, bool)> {
@@ -967,6 +979,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_slot",
         "soft_delete_version",
         "visible_project_ids",
+        // Plan 8 H3: the render worker's checked entry points (xp_worker only).
+        "worker_export_done",
+        "worker_export_source",
+        "worker_exports_sweep",
         "write_review_status",
     ];
     let mut definers = Vec::new();
@@ -986,6 +1002,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_reapply",
             "privacy_redact_core",
             "privacy_scrub",
+            // Plan 8 H3: granted to xp_worker, not xp_app.
+            "worker_export_done",
+            "worker_export_source",
+            "worker_exports_sweep",
         ];
         assert_eq!(
             app_exec,

@@ -67,6 +67,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
             "project_media_admin",
             routes::project_media_admin::Doc::openapi(),
         ),
+        // Plan 8
+        ("exports", routes::exports::Doc::openapi()),
     ]
 }
 

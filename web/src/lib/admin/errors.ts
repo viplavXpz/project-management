@@ -418,5 +418,9 @@ Object.assign(MESSAGES, {
 	project_not_archived: 'Archive the project first. Media can only be deleted from archived projects.',
 	nothing_to_restore: 'There is no deleted media to restore.',
 	too_late_to_restore:
-		'Too late to restore here: the files are already being removed from storage. For 30 more days they can still be recovered from the storage safety copy (see docs/operations/personal-data.md).'
+		'Too late to restore here: the files are already being removed from storage. For 30 more days they can still be recovered from the storage safety copy (see docs/operations/personal-data.md).',
+	// H3: decision-history export
+	history_too_large:
+		'This project has more than 5,000 history entries, too many for one export. Ask an Admin to export it from the database.',
+	unsupported_format: 'Choose CSV or PDF.'
 });

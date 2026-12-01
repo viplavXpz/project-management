@@ -218,6 +218,20 @@ pub async fn post_render(
     timeout: Duration,
     secret: &str,
 ) -> Result<Vec<u8>, PipelineError> {
+    post_to(url, "/render", body, timeout, secret, MAX_IMAGE_BYTES).await
+}
+
+/// POST `body` to `{url}{path}` of the render service (with the shared secret) and return the
+/// response body of a `200`, at most `max_bytes`. Plan 8 H3 uses it for `/pdf`. Failures as
+/// [`post_render`].
+pub async fn post_to(
+    url: &str,
+    path: &str,
+    body: &Value,
+    timeout: Duration,
+    secret: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, PipelineError> {
     let addr = host_port(url)?;
     let payload = body.to_string();
     if secret.contains(['\r', '\n']) {
@@ -228,7 +242,7 @@ pub async fn post_render(
             .await
             .map_err(|e| down(format!("{addr}: {e}")))?;
         let head = format!(
-            "POST /render HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
              X-Render-Token: {secret}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             payload.len()
         );
@@ -249,8 +263,11 @@ pub async fn post_render(
                 break;
             }
             raw.extend_from_slice(&chunk[..n]);
-            if raw.len() > MAX_IMAGE_BYTES + 8192 {
-                return Err(failed("the renderer sent more than 32 MiB"));
+            if raw.len() > max_bytes + 8192 {
+                return Err(failed(format!(
+                    "the renderer sent more than {} MiB",
+                    max_bytes / (1024 * 1024)
+                )));
             }
         }
         Ok::<_, PipelineError>(raw)
