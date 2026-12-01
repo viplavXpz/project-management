@@ -1076,6 +1076,37 @@
         ]
       }
     },
+    "/api/me/fixes": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Fix"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me/uploads": {
       "get": {
         "tags": [
@@ -1336,6 +1367,49 @@
         "responses": {
           "204": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/assignable": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "assignable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Assignable"
+                  }
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -1675,6 +1749,65 @@
         ]
       }
     },
+    "/api/projects/{id}/comments/{cid}/assignee": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "set_assignee",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssigneeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/comments/{cid}/held-back": {
       "put": {
         "tags": [
@@ -1844,6 +1977,72 @@
           },
           "503": {
             "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/comments/{cid}/status": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "act",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentStatusAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
           }
         },
         "security": [
@@ -2286,6 +2485,98 @@
                 }
               }
             }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/feedback": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "board",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "milestone",
+            "in": "query",
+            "description": "Only this milestone",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "round",
+            "in": "query",
+            "description": "Only this round",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only this status",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignee",
+            "in": "query",
+            "description": "Only this person's comments",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "item",
+            "in": "query",
+            "description": "Only this version item",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackBoard"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
           },
           "404": {
             "description": ""
@@ -6831,6 +7122,36 @@
           }
         }
       },
+      "Assignable": {
+        "type": "object",
+        "description": "A studio person comments can be assigned to.",
+        "required": [
+          "user_id",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AssigneeBody": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The studio person to give the comment to; `null` takes it back."
+          }
+        }
+      },
       "AssigneesBody": {
         "type": "object",
         "required": [
@@ -7486,6 +7807,35 @@
           "not_changing",
           "resolved"
         ]
+      },
+      "CommentStatusAnswer": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CommentStatus"
+          }
+        }
+      },
+      "CommentStatusBody": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/StudioAction"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Required for `not_changing` (1-600 characters; the client reads it)."
+          }
+        }
       },
       "CommentStudio": {
         "type": "object",
@@ -8736,6 +9086,36 @@
           }
         }
       },
+      "FeedbackBoard": {
+        "type": "object",
+        "description": "The board: what the studio works from.",
+        "required": [
+          "comments",
+          "rounds",
+          "requests"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommentStudio"
+            }
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestStudio"
+            },
+            "description": "Open extra-round requests (a Lead accepts or declines them)."
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundStudio"
+            }
+          }
+        }
+      },
       "FileClient": {
         "type": "object",
         "description": "A file as clients see it: what a player needs and nothing else (D20).",
@@ -9108,6 +9488,82 @@
               "null"
             ],
             "description": "Withdrawals only."
+          }
+        }
+      },
+      "Fix": {
+        "type": "object",
+        "required": [
+          "comment_id",
+          "project_id",
+          "project_name",
+          "milestone_name",
+          "version_id",
+          "item_id",
+          "file_id",
+          "status",
+          "assigned_at",
+          "link"
+        ],
+        "properties": {
+          "assigned_at": {
+            "type": "string"
+          },
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "frame": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The video frame, when the comment is on one.",
+            "minimum": 0
+          },
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "link": {
+            "type": "string",
+            "description": "`/projects/{p}/versions/{v}?item={file}&comment={id}`."
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CommentStatus"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -12586,6 +13042,16 @@
         "enum": [
           "active",
           "deactivated"
+        ]
+      },
+      "StudioAction": {
+        "type": "string",
+        "description": "A studio status action. `Reopen` undoes `not_changing` or `in_progress` (client comments)\nor `resolved` (studio comments) back to `open`.",
+        "enum": [
+          "start",
+          "not_changing",
+          "reopen",
+          "resolve"
         ]
       },
       "StudioBody": {

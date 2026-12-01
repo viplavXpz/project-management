@@ -7,7 +7,7 @@
 // =============================================================================================
 
 #[cfg(feature = "test-endpoints")]
-mod f4_support {
+pub(crate) mod f4_support {
     use axum::http::{Method, StatusCode};
     use serde_json::Value;
     use sqlx::PgPool;
@@ -147,12 +147,7 @@ async fn f4_unbuilt_state_is_422(pool: sqlx::PgPool) {
     // Every slice's state answers 422 until its slice builds it.
     // (Slice A built `drafts`, `logged`; Slice B `sent`, `addressed`, `approved`,
     // `extra_pending`, `recorded`.)
-    for state in [
-        "model_pinned",
-        "overdue",
-        "final_released",
-        "assigned",
-    ] {
+    for state in ["overdue", "final_released"] {
         let (status, body) = review_fixture(&h, json!({"state": state, "kind": "video"})).await;
         assert_eq!(
             (status, body),
