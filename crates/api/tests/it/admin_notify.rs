@@ -152,7 +152,7 @@ async fn admin_notify_needs_capability(pool: PgPool) {
     assert_eq!(v["whatsapp"]["live"], false);
     assert_eq!(v["whatsapp"]["limit"], 250);
     assert_eq!(v["whatsapp"]["templates_approved"], 1);
-    assert_eq!(v["whatsapp"]["templates_total"], 17);
+    assert_eq!(v["whatsapp"]["templates_total"], 18);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

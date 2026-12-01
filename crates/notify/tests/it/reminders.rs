@@ -47,8 +47,14 @@ async fn open_review_at(w: &World, at: DateTime<Utc>, due: NaiveDate) {
     .unwrap();
 }
 
-/// A plan sent to the client at `at`.
+/// A plan sent to the client at `at` (the snapshot and the project's plan status, as the
+/// real send does: Plan 6's rule needs both).
 async fn send_plan(w: &World, at: DateTime<Utc>) -> Uuid {
+    sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
+        .bind(w.project.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     sqlx::query_scalar(
         "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
          values ($1, $2, 1, 'sent', '[]'::jsonb, $3, $4) returning id",
@@ -86,6 +92,12 @@ async fn request_change(w: &World, at: DateTime<Utc>) -> Uuid {
 async fn no_review(w: &World) {
     sqlx::query("update app.milestones set status = 'done', completed_at = now() where id = $1")
         .bind(w.milestone.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    // Needs-you (Plan 6) follows the review, not the milestone's status: unshare it too.
+    sqlx::query("update app.versions set visibility = 'internal' where id = $1")
+        .bind(w.version)
         .execute(&w.db.admin)
         .await
         .unwrap();
@@ -403,4 +415,101 @@ async fn reopened_review_starts_a_fresh_cycle(pool: PgPool) {
     let epoch = at.timestamp();
     assert_eq!(after[2], format!("review:{}:{epoch}", w.version));
     assert_eq!(after[3], after[2]);
+}
+
+/// Plan 6 x 7 contract: Needs-you (the API's view, in each person's RLS context) and the
+/// reminders (the notifier's view) list the same items under the same keys, and a reminder
+/// goes to exactly the people whose Needs-you item says they can finish it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn needs_you_and_reminders_agree(pool: PgPool) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let w = world(pool).await;
+    open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
+    send_plan(&w, ist(1, 9, 0)).await;
+    request_change(&w, ist(1, 10, 0)).await;
+
+    // The API side: what each client person's Needs-you lists, and who can finish what.
+    async fn api_side(w: &World) -> BTreeMap<String, BTreeSet<UserId>> {
+        let mut out: BTreeMap<String, BTreeSet<UserId>> = BTreeMap::new();
+        for user in [w.riya, w.lou, w.viewer] {
+            let needs = db::tx::with_user(&w.db.app, user, async |c| {
+                let p = db::principal_loader::load_principal(c, user, &domain::clock::SystemClock)
+                    .await?
+                    .unwrap();
+                let mut items = vec![];
+                for f in db::client_progress::needs_facts_all(c, &p).await? {
+                    let powers = domain::needs_you::powers_of(&p, f.project, f.send_mode);
+                    items.extend(domain::needs_you::needs(&f, powers));
+                }
+                Ok::<_, sqlx::Error>(items)
+            })
+            .await
+            .unwrap();
+            for n in needs {
+                let finishers = out.entry(n.key.clone()).or_default();
+                if n.can_finish {
+                    finishers.insert(user);
+                }
+            }
+        }
+        out
+    }
+    async fn notifier_side(w: &World) -> BTreeMap<String, BTreeSet<UserId>> {
+        let mut conn = w.notifier.acquire().await.unwrap();
+        let cal = notify::waiting::studio_calendar(&mut conn, w.s.id)
+            .await
+            .unwrap();
+        let waiting = notify::waiting::client_waiting(&mut conn, w.s.id, &cal.cal())
+            .await
+            .unwrap();
+        let mut out = BTreeMap::new();
+        for x in waiting {
+            let before = out.insert(x.key(), x.to.iter().copied().collect::<BTreeSet<_>>());
+            assert!(before.is_none(), "one item per key: {}", x.key());
+        }
+        out
+    }
+
+    let api = api_side(&w).await;
+    assert_eq!(api.len(), 3, "plan, date change, review: {api:?}");
+    assert_eq!(notifier_side(&w).await, api);
+    // Riya and Lou can finish all three; the viewer none.
+    assert!(api.values().all(|f| f.contains(&w.riya) && !f.contains(&w.viewer)));
+
+    // A reopen after the version started waiting: a new key on both sides.
+    sqlx::query("update app.milestones set review_reopened_at = $2 where id = $1")
+        .bind(w.milestone.as_uuid())
+        .bind(ist(2, 10, 0))
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let api = api_side(&w).await;
+    let epoch = ist(2, 10, 0).timestamp();
+    assert!(api.contains_key(&format!("review:{}:{epoch}", w.version)), "{api:?}");
+    assert_eq!(notifier_side(&w).await, api);
+
+    // Nobody at the client can finish the plan: Needs-you says so (client_lead_present
+    // false) and the reminder falls back to everyone who sees it (D18).
+    w.s.set_role_caps(
+        w.client_lead_role,
+        &[
+            domain::capability::Cap::ProjectView,
+            domain::capability::Cap::VersionViewShared,
+        ],
+    )
+    .await
+    .unwrap();
+    let api = api_side(&w).await;
+    let notifier = notifier_side(&w).await;
+    assert_eq!(
+        api.keys().collect::<Vec<_>>(),
+        notifier.keys().collect::<Vec<_>>()
+    );
+    let plan_key = api.keys().find(|k| k.starts_with("confirm_plan:")).unwrap();
+    assert!(api[plan_key].is_empty());
+    assert_eq!(
+        notifier[plan_key],
+        BTreeSet::from([w.riya, w.lou, w.viewer]),
+        "everyone who sees it"
+    );
 }

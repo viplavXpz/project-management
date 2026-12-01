@@ -1,23 +1,25 @@
 //! What waits on the client (D18): the one place the reminders (and the digest's "waiting on
 //! the client" section) learn it from.
 //!
-//! **Plan 6 swap-in.** Plan 6's `domain::needs_you` / `db::client_progress::needs_facts_all` is
-//! the frozen source for "what waits on the client" and is not merged into this branch. This
-//! module reproduces its meaning behind one function, [`client_waiting`], and one table of
-//! stable keys: `confirm_plan:{project}:{version}`, `decide_date_change:{request}`,
-//! `review:{version}`. `feedback_due` is set on reviews only; a sent plan and a date-change
-//! request have no due day of their own ([`due_for`]). When Plan 6 merges, replace the body of
-//! [`raw_waiting`] with a mapping of `needs_facts_all` (the three item kinds map one to one,
-//! keeping [`Waiting::key`] and the recipients by required capability), delete nothing else, and
-//! add the test `needs_you_and_reminders_agree` (every needs-you item of a client has exactly one
-//! [`Waiting`] with the same key, and the reverse) next to `reminders.rs`'s tests.
+//! **Plan 6 source (swapped in at the final merge).** What waits is Plan 6's Needs-you:
+//! `db::client_progress::needs_facts_all` per active client person, with that person's
+//! principal, and `domain::needs_you::needs`. The keys are Plan 6's own:
+//! `confirm_plan:{project}:{version}`, `decide_date_change:{request}`, `review:{version}` and,
+//! for a review reopened after its version started waiting, `review:{version}:{reopen_epoch}`.
+//! A reminder goes to the people whose item says `can_finish`; when nobody at the client can
+//! (Plan 6 `client_lead_present` false), to everyone who sees it (D18). `feedback_due` is set
+//! on reviews only; a sent plan and a date-change request have no due day of their own
+//! ([`due_for`]). Test: `needs_you_and_reminders_agree` (reminders tests).
 
-use chrono::{DateTime, NaiveDate, Utc, Weekday};
-use db::review_core::is_complete;
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{NaiveDate, Utc, Weekday};
+use db::client_progress::needs_facts_all;
 use domain::capability::Cap;
-use domain::ids::{MilestoneId, ProjectId, StudioId};
+use domain::ids::{ProjectId, StudioId, UserId, VersionId};
+use domain::needs_you::{Need, NeedDetail, NeedsFacts, needs, powers_of};
 use domain::notify::remind::default_due;
-use domain::planning::today_ist;
+use domain::principal::Side;
 use domain::schedule::Calendar;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -55,6 +57,8 @@ pub struct Waiting {
     pub reopen_epoch: Option<i64>,
     /// The client's version number (reviews) or the plan version (plans).
     pub version_number: Option<i32>,
+    /// Who is reminded: the client people who can finish it, else everyone who sees it.
+    pub to: Vec<UserId>,
 }
 
 impl Waiting {
@@ -165,144 +169,137 @@ struct Raw {
     milestone_position: Option<i32>,
     reopen_epoch: Option<i64>,
     version_number: Option<i32>,
+    /// People whose Needs-you says they can finish it.
+    finishers: BTreeSet<UserId>,
+    /// Everyone whose Needs-you lists it.
+    seers: BTreeSet<UserId>,
 }
 
-/// (project, version, milestone, milestone name, position, client number, opened at, due day,
-/// reopened at).
-type ReviewRow = (
-    Uuid,
-    Uuid,
-    Uuid,
-    String,
-    i32,
-    Option<i32>,
-    Option<DateTime<Utc>>,
-    Option<NaiveDate>,
-    Option<DateTime<Utc>>,
-);
+impl Raw {
+    fn key(&self) -> String {
+        self.waiting(self.since).key()
+    }
 
-/// Every open item of `studio` (of `project` when given), on live projects that have at least
-/// one active client member with a login. A project nobody can answer on never waits.
+    fn waiting(&self, due: NaiveDate) -> Waiting {
+        Waiting {
+            kind: self.kind,
+            project: self.project,
+            subject: self.subject,
+            since: self.since,
+            due,
+            feedback_due: self.feedback_due,
+            milestone: self.milestone.clone(),
+            milestone_position: self.milestone_position,
+            reopen_epoch: self.reopen_epoch,
+            version_number: self.version_number,
+            // Plan 6 (P-2): the people who can finish it; when nobody at the client can, every
+            // active client member who sees it (D18).
+            to: if self.finishers.is_empty() {
+                self.seers.iter().copied().collect()
+            } else {
+                self.finishers.iter().copied().collect()
+            },
+        }
+    }
+}
+
+/// The active client people with an active membership: of `project` when given, else of every
+/// live project of `studio`.
+async fn client_people(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    project: Option<ProjectId>,
+) -> Result<Vec<UserId>, sqlx::Error> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "select distinct u.id from app.users u \
+         join app.project_members pm on pm.user_id = u.id and pm.studio_id = u.studio_id \
+         join app.projects p on p.id = pm.project_id and p.archived_at is null \
+         where u.studio_id = $1 and u.side = 'client' and u.status = 'active' \
+           and pm.status = 'active' and ($2::uuid is null or pm.project_id = $2) \
+         order by u.id",
+    )
+    .bind(studio.as_uuid())
+    .bind(project.map(|p| p.as_uuid()))
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(ids.into_iter().map(UserId).collect())
+}
+
+/// Every open item of `studio` (of `project` when given), from Plan 6's Needs-you: for each
+/// active client person, `db::client_progress::needs_facts_all` with that person's loaded
+/// principal (gate S-1: only projects the person may view) and `domain::needs_you::needs` with
+/// the person's powers. The items of all people are merged by key. A project nobody at the
+/// client can sign in to has no people, so it never waits.
+///
+/// The notifier has no RLS user context (its `notifier_select` policies show every row), so the
+/// person's principal is the whole filter, exactly as `needs_facts_all` applies it for the API.
 async fn raw_waiting(
     conn: &mut PgConnection,
     studio: StudioId,
     project: Option<ProjectId>,
 ) -> Result<Vec<Raw>, sqlx::Error> {
-    const CLIENT_LOGIN: &str = "exists (select 1 from app.project_members pm \
-        join app.users u on u.id = pm.user_id \
-        where pm.project_id = p.id and pm.status = 'active' and u.side = 'client' \
-          and u.status = 'active')";
-    let only = project.map(|p| p.as_uuid());
-    let mut out = vec![];
-
-    // Reviews the client holds (Plan 4 D21): the same rule as `review_state::client_reviews`.
-    let reviews: Vec<ReviewRow> = sqlx::query_as(&format!(
-        "with cur as ( \
-             select distinct on (v.milestone_id) v.id, v.milestone_id, v.project_id, \
-                    v.feedback_due_on, v.client_number, \
-                    coalesce(v.review_opened_at, v.shared_at) as since \
-             from app.versions v \
-             where v.kind = 'review' and v.visibility = 'shared' and v.deleted_at is null \
-               and v.studio_id = $1 and ($2::uuid is null or v.project_id = $2) \
-             order by v.milestone_id, v.client_number desc) \
-         select cur.project_id, cur.id, m.id, m.name, m.position, cur.client_number, cur.since, \
-                coalesce(cur.feedback_due_on, m.agreed_date, m.planned_end), \
-                case when m.kind = 'review' and m.review_reopened_at > cur.since \
-                     then m.review_reopened_at end \
-         from cur join app.milestones m on m.id = cur.milestone_id \
-         join app.projects p on p.id = cur.project_id and p.archived_at is null \
-         where m.kind in ('review', 'delivery') and m.status <> 'done' \
-           and not exists (select 1 from app.rounds r where r.version_id = cur.id \
-                           and (m.kind <> 'review' or m.review_reopened_at is null \
-                                or m.review_reopened_at <= cur.since \
-                                or r.sent_at > m.review_reopened_at)) \
-           and {CLIENT_LOGIN} \
-         order by cur.project_id, m.position"
-    ))
-    .bind(studio.as_uuid())
-    .bind(only)
-    .fetch_all(&mut *conn)
-    .await?;
-    for (project, version, milestone_id, milestone, position, number, since, due, reopened) in
-        reviews
-    {
-        let Some(mut since) = since else { continue };
-        let mut due = due;
-        if let Some(at) = reopened {
-            // A reopened review starts over: waiting since the reopen day, and a feedback day
-            // older than that is dropped (the default due day applies).
-            since = since.max(at);
-            if due.is_some_and(|d| d < today_ist(at)) {
-                due = None;
+    let people = client_people(conn, studio, project).await?;
+    let principals = db::notify_side::load_principals(conn, &people, Utc::now()).await?;
+    let mut items: BTreeMap<String, Raw> = BTreeMap::new();
+    for p in principals.iter().filter(|p| p.side == Side::Client) {
+        for f in needs_facts_all(conn, p).await? {
+            if project.is_some_and(|only| only != f.project) {
+                continue;
+            }
+            let powers = powers_of(p, f.project, f.send_mode);
+            for n in needs(&f, powers) {
+                let raw = items.entry(n.key.clone()).or_insert_with(|| raw_of(&f, &n));
+                raw.seers.insert(p.user_id);
+                if n.can_finish {
+                    raw.finishers.insert(p.user_id);
+                }
             }
         }
-        // Not complete: an approved (or recorded) review no longer waits.
-        if is_complete(conn, MilestoneId(milestone_id)).await? {
-            continue;
+    }
+    Ok(items.into_values().collect())
+}
+
+/// The reminder's view of one Needs-you item (the keys are Plan 6's, unchanged).
+fn raw_of(f: &NeedsFacts, n: &Need) -> Raw {
+    let review = |v: VersionId| f.reviews.iter().find(|r| r.version == v);
+    let (kind, milestone, position, reopen_epoch, version_number) = match &n.detail {
+        NeedDetail::Plan { version, .. } => (WaitingKind::Plan, None, None, None, Some(*version)),
+        NeedDetail::Change { milestone_name, .. } => (
+            WaitingKind::DateChange,
+            Some(milestone_name.clone()),
+            None,
+            None,
+            None,
+        ),
+        NeedDetail::Review {
+            milestone_name,
+            version,
+            client_number,
+        } => {
+            let r = review(*version);
+            (
+                WaitingKind::Review,
+                Some(milestone_name.clone()),
+                r.map(|r| r.position),
+                r.and_then(|r| r.reopened_at).map(|at| at.timestamp()),
+                *client_number,
+            )
         }
-        out.push(Raw {
-            kind: WaitingKind::Review,
-            project: ProjectId(project),
-            subject: version,
-            since: today_ist(since),
-            // A version shared before it was stamped falls back to the milestone's day (in SQL).
-            feedback_due: due,
-            milestone: Some(milestone),
-            milestone_position: Some(position),
-            reopen_epoch: reopened.map(|t| t.timestamp()),
-            version_number: number,
-        });
+    };
+    Raw {
+        kind,
+        project: n.project,
+        subject: n.subject,
+        since: n.since_on,
+        // Reviews only (a reopen drops an older feedback day, Plan 6 C-1).
+        feedback_due: n.due_on,
+        milestone,
+        milestone_position: position,
+        reopen_epoch,
+        version_number,
+        finishers: BTreeSet::new(),
+        seers: BTreeSet::new(),
     }
-
-    let plans: Vec<(Uuid, Uuid, i32, DateTime<Utc>)> = sqlx::query_as(&format!(
-        "select s.project_id, s.id, s.version, s.sent_at from app.plan_snapshots s \
-         join app.projects p on p.id = s.project_id and p.archived_at is null \
-         where s.status = 'sent' and s.studio_id = $1 and ($2::uuid is null or s.project_id = $2) \
-           and {CLIENT_LOGIN}"
-    ))
-    .bind(studio.as_uuid())
-    .bind(only)
-    .fetch_all(&mut *conn)
-    .await?;
-    for (project, id, version, sent_at) in plans {
-        out.push(Raw {
-            kind: WaitingKind::Plan,
-            project: ProjectId(project),
-            subject: id,
-            since: today_ist(sent_at),
-            feedback_due: None,
-            milestone: None,
-            milestone_position: None,
-            reopen_epoch: None,
-            version_number: Some(version),
-        });
-    }
-
-    let changes: Vec<(Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(&format!(
-        "select r.project_id, r.id, r.milestone_name, r.requested_at \
-         from app.date_change_requests r \
-         join app.projects p on p.id = r.project_id and p.archived_at is null \
-         where r.status = 'pending' and r.studio_id = $1 and ($2::uuid is null or r.project_id = $2) \
-           and {CLIENT_LOGIN}"
-    ))
-    .bind(studio.as_uuid())
-    .bind(only)
-    .fetch_all(&mut *conn)
-    .await?;
-    for (project, id, name, requested_at) in changes {
-        out.push(Raw {
-            kind: WaitingKind::DateChange,
-            project: ProjectId(project),
-            subject: id,
-            since: today_ist(requested_at),
-            feedback_due: None,
-            milestone: Some(name),
-            milestone_position: None,
-            reopen_epoch: None,
-            version_number: None,
-        });
-    }
-    Ok(out)
 }
 
 /// What waits on the client in `studio`, with the due day of each. Sorted by project, then
@@ -315,18 +312,7 @@ pub async fn client_waiting(
     let mut out: Vec<Waiting> = raw_waiting(conn, studio, None)
         .await?
         .into_iter()
-        .map(|r| Waiting {
-            kind: r.kind,
-            project: r.project,
-            subject: r.subject,
-            since: r.since,
-            due: due_for(r.kind, r.since, r.feedback_due, cal),
-            feedback_due: r.feedback_due,
-            milestone: r.milestone,
-            milestone_position: r.milestone_position,
-            reopen_epoch: r.reopen_epoch,
-            version_number: r.version_number,
-        })
+        .map(|r| r.waiting(due_for(r.kind, r.since, r.feedback_due, cal)))
         .collect();
     out.sort_by_key(|w| (w.project.as_uuid(), w.due, w.subject));
     Ok(out)
@@ -341,20 +327,5 @@ pub async fn still_waiting(
     key: &str,
 ) -> Result<bool, sqlx::Error> {
     let items = raw_waiting(conn, studio, Some(project)).await?;
-    Ok(items.iter().any(|r| {
-        Waiting {
-            kind: r.kind,
-            project: r.project,
-            subject: r.subject,
-            since: r.since,
-            due: r.since,
-            feedback_due: r.feedback_due,
-            milestone: None,
-            milestone_position: None,
-            reopen_epoch: r.reopen_epoch,
-            version_number: r.version_number,
-        }
-        .key()
-            == key
-    }))
+    Ok(items.iter().any(|r| r.key() == key))
 }

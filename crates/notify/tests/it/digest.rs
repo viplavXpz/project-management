@@ -115,6 +115,13 @@ async fn quiet_world(w: &World) {
         .execute(&w.db.admin)
         .await
         .unwrap();
+    // A review milestone's status follows its review (Plan 4 D18), so "done" alone does not
+    // end a shared review for Needs-you (Plan 6, the source since the final merge): take the
+    // version back from the client too.
+    sqlx::query("update app.versions set visibility = 'internal'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
 }
 
 async fn sections(

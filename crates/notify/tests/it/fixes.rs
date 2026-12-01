@@ -899,6 +899,12 @@ async fn reminders_are_one_message_per_person_per_day(pool: PgPool) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // A sent plan is the snapshot and the project's plan status (Plan 6's rule needs both).
+    sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
+        .bind(w.project.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     sqlx::query(
         "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
          values ($1, $2, 1, 'sent', '[]'::jsonb, $3, $4)",
