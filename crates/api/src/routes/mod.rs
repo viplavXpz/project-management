@@ -1,5 +1,6 @@
 pub mod addresses;
 pub mod admin_jobs;
+pub mod audit;
 pub mod admin_roles;
 pub mod admin_users;
 pub mod assignments;

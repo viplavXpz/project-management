@@ -918,6 +918,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .unwrap();
     let expected_definers = [
         "admin_delete_invitee",
+        // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
+        "audit_derive_project",
+        "audit_project_of",
         "auth_accept_invitation",
         "auth_bind_google_sub",
         "auth_create_otp_challenge",
@@ -1002,6 +1005,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_reapply",
             "privacy_redact_core",
             "privacy_scrub",
+            // Plan 8 H2: run by the audit_events trigger, never called by xp_app.
+            "audit_derive_project",
+            "audit_project_of",
             // Plan 8 H3: granted to xp_worker, not xp_app.
             "worker_export_done",
             "worker_export_source",

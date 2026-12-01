@@ -9,6 +9,135 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/admin/audit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First IST day, `YYYY-MM-DD` (default: 30 days ago).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last IST day, `YYYY-MM-DD` (default: today).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "actor",
+            "in": "path",
+            "description": "Acting user id.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project id.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "group",
+            "in": "path",
+            "description": "Comma-separated action groups: `plans, dates, review, files, people, preview,\nnotifications, privacy, ops, schedule, other`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "recorded",
+            "in": "path",
+            "description": "`1` shows only decisions recorded for the client.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "source",
+            "in": "path",
+            "description": "`data.source`, for example `schedule` or `my_work`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "before",
+            "in": "path",
+            "description": "Cursor `<at>,<id>` from the previous page's `next`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "bad_audit_range | invalid_filter"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/calendar": {
       "get": {
         "tags": [
@@ -7936,6 +8065,154 @@
           }
         }
       },
+      "AuditOnBehalf": {
+        "type": "object",
+        "description": "A decision recorded for the client (Plan 3B). The recorder is the row's `actor`.",
+        "required": [
+          "record_id",
+          "via",
+          "agreed_on",
+          "note"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string"
+          },
+          "record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "via": {
+            "type": "string",
+            "description": "`call | meeting | email | whatsapp | other`."
+          }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditRowView"
+            }
+          }
+        }
+      },
+      "AuditProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditRowView": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "action",
+          "group",
+          "target_type",
+          "data"
+        ],
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NamedUser"
+              }
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          },
+          "group": {
+            "type": "string",
+            "description": "The action's viewer group key (`plans`, `schedule`, ...)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AuditOnBehalf"
+              }
+            ]
+          },
+          "preview_of": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NamedUser",
+                "description": "The real Admin behind a preview session."
+              }
+            ]
+          },
+          "project": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AuditProject"
+              }
+            ]
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target_type": {
+            "type": "string"
+          }
+        }
+      },
       "BatchChanged": {
         "type": "object",
         "description": "`409 batch_changed` with the current lists (D9).",
@@ -12293,6 +12570,22 @@
           "lighting": {
             "$ref": "#/components/schemas/Lighting",
             "description": "`studio` | `softbox` | `daylight`."
+          }
+        }
+      },
+      "NamedUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },

@@ -19,6 +19,7 @@ pub mod approval_requests;
 pub mod approvals;
 pub mod assignments;
 pub mod audit;
+pub mod audit_read;
 pub mod briefs;
 pub mod calendar;
 pub mod comment_status;

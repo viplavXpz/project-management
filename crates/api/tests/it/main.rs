@@ -3,6 +3,7 @@
 
 mod access_lifecycle;
 mod admin_jobs;
+mod audit;
 mod bootstrap;
 mod briefs;
 mod comments;

@@ -422,5 +422,8 @@ Object.assign(MESSAGES, {
 	// H3: decision-history export
 	history_too_large:
 		'This project has more than 5,000 history entries, too many for one export. Ask an Admin to export it from the database.',
-	unsupported_format: 'Choose CSV or PDF.'
+	unsupported_format: 'Choose CSV or PDF.',
+	// H2: the audit viewer
+	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
+	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
 });

@@ -65,6 +65,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::briefs::router())
         .merge(routes::finals::router())
         .merge(routes::admin_jobs::router())
+        .merge(routes::audit::router())
         // Plan 4 review (registered once by Foundation F4; the slices fill the modules).
         .merge(routes::comments::router())
         .merge(routes::conflicts::router())
