@@ -40,3 +40,33 @@ Binding for Plans 6, 7 and 8, together with `2026-11-30-future-plans-notes.md` a
 - **Retention:** keep all media of archived projects; Admins can delete a project's media by hand (B2 30-day
   safety net).
 - **Pricing:** not in the first release; leave room to add a price to extra rounds and change requests later.
+
+## Second batch (1 Dec 2026)
+- **Plan 6 contact card:** no WhatsApp button; the project Lead's name and an Email button only.
+- **Plan 7 due day:** a sent plan or date-change request is due 2 working days after sending; normal reminder steps.
+- **Plan 7 studio recipients:** the studio people who can act on that thing for the project (Leads, Admins);
+  assigned artists get their own assigned-fix messages; mutes apply.
+- **Plan 7 WhatsApp replies:** forwarded by email to the project's contact Lead (studio inbox if none) plus an
+  in-app notice; no auto-reply.
+- **Admin alerts:** sent at once, ignore quiet hours and mutes; WhatsApp opt-out still falls back to email.
+- **Digest:** studio working days only.
+- **Plan 8 erasure:** anonymise (name, contacts, sign-ins removed; comments/decisions stay as "Former client
+  member"; Admin chooses which agreement notes to blank; backups keep old details up to 30 days).
+- **Burn-in watermarks:** after launch.
+- **Decision export:** Leads and Admins (new permission, assignable).
+
+## Cross-plan contract rulings (coordinator, 1 Dec 2026) — binding on Plans 6, 7, 8
+1. **Studio note → message:** Plan 6 writes audit `studio_note.posted` with `data.send_to_client` and
+   `data.note_id` (never the text) in the note's transaction; Plan 7's audit trigger turns it into a message.
+   No trigger on `studio_notes` is needed.
+2. **History links:** Plan 6's path wins: `/projects/{id}/history#entry-{id}`. Plan 7's `links::target` uses it.
+3. **Live-update keys:** Plan 6's `depends` keys win (`app:client-home`, `app:client-progress`, plus
+   `app:history:{id}` if Plan 6 adds it); Plan 7's SSE refresher invalidates those names.
+4. **Admin alerts:** Plan 7's `notify::alerts::raise` and the `xp-notifier alert` CLI are the one interface;
+   template `xp_admin_alert`; capability `alerts.receive`. Plan 8 adds only the fallback direct email path
+   (`ALERT_FALLBACK_EMAIL`) for when the database or notifier is down, and uses alert kinds by appending.
+5. **Capability count:** set to the merged total after each merge (44 + Plan 7's 2 + Plan 8's `history.export`).
+6. **Lanes:** Plan 6 = a, b (5561/0, 5562/200); Plan 7 = d, e (5571/600, 5572/800); Plan 8 = h, i, j
+   (5581/1400, 5582/1600, 5583/1800). Dev storage CORS covers all these offsets.
+7. **Domain:** still undecided; WhatsApp templates are drafted with a placeholder base URL and submitted once
+   the domain is chosen (owner task).

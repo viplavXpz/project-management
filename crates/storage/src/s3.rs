@@ -600,7 +600,7 @@ impl ObjectStore for S3Store {
 /// browser-test port offsets 0, 200, 400, 600 and 800 (`E2E_PORT_OFFSET`, `web/tests/e2e/stack.ts`),
 /// so up to five checkouts can run their browser suites at once.
 pub fn dev_app_origins() -> Vec<String> {
-    [0_u16, 200, 400, 600, 800]
+    [0_u16, 200, 400, 600, 800, 1400, 1600, 1800]
         .iter()
         .flat_map(|offset| {
             [5173_u16, 5174, 5175, 5176, 4173]
@@ -717,13 +717,13 @@ mod tests {
     #[test]
     fn dev_app_origins_cover_every_documented_test_port() {
         let origins = dev_app_origins();
-        for offset in [0, 200, 400, 600, 800] {
+        for offset in [0, 200, 400, 600, 800, 1400, 1600, 1800] {
             for port in [5173, 5174, 5175, 5176, 4173] {
                 let origin = format!("http://localhost:{}", port + offset);
                 assert!(origins.contains(&origin), "{origin} missing");
             }
         }
-        assert_eq!(origins.len(), 25);
+        assert_eq!(origins.len(), 40);
         assert!(origins.iter().all(|o| o.starts_with("http://localhost:")));
     }
 }
