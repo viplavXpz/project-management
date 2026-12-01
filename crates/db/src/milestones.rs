@@ -857,11 +857,12 @@ pub async fn reopen_review(
         return Ok(Outcome::NotFound);
     };
     let project = found.project_id;
-    if crate::versions::lock_media_project(conn, project)
-        .await?
-        .is_none()
-    {
+    let Some(locked) = crate::versions::lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
+    };
+    // Fix round A (C-6): an archived project's reviews stay as they are.
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
     }
     let row: Option<(String, String, String)> =
         sqlx::query_as("select kind, status, name from app.milestones where id = $1")

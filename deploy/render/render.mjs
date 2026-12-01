@@ -10,13 +10,25 @@
 //        503 busy, 504 too slow).
 //   GET /healthz -> 200 once the browser is up.
 //
-// Safety: the service has no published ports and sits on the internal network only. It reads
-// nothing but the shared scratch volume: `glb_path` must be an absolute path under SCRATCH_ROOT
+// Safety (Plan 4 gate S-1): the service has no published ports and sits alone with
+// worker-general on an `internal: true` network (no route to the internet, no Postgres, no
+// storage). Every POST /render must carry the shared secret RENDER_SECRET in `X-Render-Token`
+// (401 otherwise); the service does not start without one. It reads nothing but the render
+// scratch volume (SCRATCH_ROOT, /render-scratch: only the models the worker copies there, never
+// the workers' scratch with the video originals): `glb_path` must be an absolute path under it
 // (no `..`, no links out of it); the page it opens is served from memory/disk by an internal
 // server on 127.0.0.1 and may fetch nothing else (every other request is aborted). One render at
 // a time (the queue is short; the worker retries when told 503).
+//
+// Chromium runs with `--no-sandbox`: the container has no capabilities (and no user
+// namespaces), so Chromium's own sandbox cannot start. That removes a layer: a renderer exploit
+// runs as the container's unprivileged user. What contains it is the container: no
+// capabilities, no-new-privileges, a read-only root, a read-only mount of the render scratch,
+// no network route out, and only worker-general (holding the secret) can ask for a page. The
+// page is ours; it loads the worker's model, which is client- or studio-uploaded content parsed
+// by three.js (the input a renderer exploit would need).
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -25,12 +37,23 @@ import puppeteer from 'puppeteer-core';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8090);
-const SCRATCH_ROOT = resolve(process.env.SCRATCH_ROOT ?? '/scratch');
+const SCRATCH_ROOT = resolve(process.env.SCRATCH_ROOT ?? '/render-scratch');
 const DIST = resolve(process.env.VIEWER_DIST ?? join(here, 'dist'));
 const CHROME = process.env.CHROME_PATH;
 const REQUEST_LIMIT_MS = 60_000;
 const MAX_GLB_BYTES = 512 * 1024 * 1024;
 const MAX_QUEUE = 8;
+const SECRET = Buffer.from(process.env.RENDER_SECRET ?? '', 'utf8');
+if (SECRET.length < 16 && !process.env.RENDER_NO_LISTEN) {
+  console.error('RENDER_SECRET is missing or shorter than 16 characters; refusing to start');
+  process.exit(1);
+}
+
+/** Whether the request carries the shared secret (constant-time). */
+function authorised(req) {
+  const got = Buffer.from(String(req.headers['x-render-token'] ?? ''), 'utf8');
+  return got.length === SECRET.length && SECRET.length > 0 && timingSafeEqual(got, SECRET);
+}
 
 const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>render</title>
@@ -228,6 +251,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (req.method !== 'POST' || req.url !== '/render') return void res.writeHead(404).end();
+    if (!authorised(req)) return sendJson(res, 401, { error: 'unauthorised' });
     const chunks = [];
     let size = 0;
     for await (const c of req) {

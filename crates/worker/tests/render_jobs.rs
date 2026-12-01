@@ -32,7 +32,10 @@ struct NoPipelines;
 #[async_trait]
 impl Processor for NoPipelines {
     async fn process(&self, _ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
-        Err(PipelineError::Permanent("unsupported_type", "not used".into()))
+        Err(PipelineError::Permanent(
+            "unsupported_type",
+            "not used".into(),
+        ))
     }
 }
 
@@ -64,7 +67,14 @@ async fn world(pool: PgPool) -> World {
         .unwrap();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let ms = s
-        .milestone(p1, 1, "Review", MilestoneKind::Review, day, day + Duration::days(5))
+        .milestone(
+            p1,
+            1,
+            "Review",
+            MilestoneKind::Review,
+            day,
+            day + Duration::days(5),
+        )
         .await
         .unwrap();
     let slot = s.slot(ms, 0, "Bottle", lead).await.unwrap();
@@ -82,11 +92,12 @@ async fn world(pool: PgPool) -> World {
         })
         .await
         .unwrap();
-    let model_item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
-        .bind(v)
-        .fetch_one(&db.admin)
-        .await
-        .unwrap();
+    let model_item: Uuid =
+        sqlx::query_scalar("select id from app.version_items where version_id = $1")
+            .bind(v)
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
     let round = s.round(v, 1, riya, false, None).await.unwrap();
 
     let store = Arc::new(MemoryStore::new());
@@ -164,15 +175,18 @@ impl World {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn draft_is_never_snapshotted(pool: PgPool) {
     let w = world(pool).await;
-    let draft = w
-        .s
-        .comment(NewComment::draft(w.model_item, w.riya))
-        .await
-        .unwrap();
+    let draft =
+        w.s.comment(NewComment::draft(w.model_item, w.riya))
+            .await
+            .unwrap();
     w.pin(draft).await;
     // A job queued for a draft by mistake: cancelled, nothing rendered, nothing stored.
     let job = w
-        .job("comment_snapshot", serde_json::json!({"comment_id": draft}), "snapshot:draft")
+        .job(
+            "comment_snapshot",
+            serde_json::json!({"comment_id": draft}),
+            "snapshot:draft",
+        )
         .await;
     let report = w.runner.run_once().await.unwrap().expect("a job ran");
     assert_eq!(report, Report::FileDeleted);
@@ -189,19 +203,25 @@ async fn draft_is_never_snapshotted(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn renderer_down_retries_and_never_fails_the_file(pool: PgPool) {
     let w = world(pool).await;
-    let sent = w
-        .s
-        .comment(NewComment::sent(w.model_item, w.riya, w.round, 1))
-        .await
-        .unwrap();
+    let sent =
+        w.s.comment(NewComment::sent(w.model_item, w.riya, w.round, 1))
+            .await
+            .unwrap();
     w.pin(sent).await;
     let job = w
-        .job("comment_snapshot", serde_json::json!({"comment_id": sent}), "snapshot:sent")
+        .job(
+            "comment_snapshot",
+            serde_json::json!({"comment_id": sent}),
+            "snapshot:sent",
+        )
         .await;
     // `RENDER_URL` is unset in the test run: `http://render:8090` does not resolve here.
     let report = w.runner.run_once().await.unwrap().expect("a job ran");
     match report {
-        Report::Failed { code, job: JobOutcome::Retrying { .. } } => {
+        Report::Failed {
+            code,
+            job: JobOutcome::Retrying { .. },
+        } => {
             assert!(code == "renderer_down" || code == "render_failed", "{code}");
         }
         other => panic!("expected a retry, got {other:?}"),
@@ -223,7 +243,11 @@ async fn renderer_down_retries_and_never_fails_the_file(pool: PgPool) {
 async fn dead_poster_job_does_not_flag_the_ready_file(pool: PgPool) {
     let w = world(pool).await;
     let job = w
-        .job("render_model_poster", serde_json::json!({"file_id": w.model_file}), "poster:x:1")
+        .job(
+            "render_model_poster",
+            serde_json::json!({"file_id": w.model_file}),
+            "poster:x:1",
+        )
         .await;
     sqlx::query("update app.jobs set status = 'dead', finished_at = $2 where id = $1")
         .bind(job)
@@ -233,7 +257,10 @@ async fn dead_poster_job_does_not_flag_the_ready_file(pool: PgPool) {
         .unwrap();
     let pool = w.db.worker_pool().await.unwrap();
     let changed = db::worker_side::fail_stranded_files(&pool).await.unwrap();
-    assert_eq!(changed, 0, "a poster that could not be drawn is not a failed re-process");
+    assert_eq!(
+        changed, 0,
+        "a poster that could not be drawn is not a failed re-process"
+    );
     let flags: Vec<String> = sqlx::query_scalar("select flags from app.files where id = $1")
         .bind(w.model_file)
         .fetch_one(&w.db.admin)

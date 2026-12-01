@@ -268,7 +268,10 @@ impl Runner {
         if matches!(job.kind, JobKind::ExpireUploads | JobKind::GcObjects) {
             return Ok(Step::Done(self.maintenance(job).await?));
         }
-        if matches!(job.kind, JobKind::RenderModelPoster | JobKind::CommentSnapshot) {
+        if matches!(
+            job.kind,
+            JobKind::RenderModelPoster | JobKind::CommentSnapshot
+        ) {
             return Ok(Step::Done(Box::pin(self.render_job(job)).await?));
         }
         let Some(file_id) = file_id_of(&job) else {
@@ -504,9 +507,16 @@ impl Runner {
             RenderTarget::Snapshot { comment, .. } => {
                 worker_side::commit_snapshot(&self.db, &job, *comment, &key, w, h, now).await?
             }
-            RenderTarget::Poster { file, rendition, .. } => {
-                worker_side::commit_poster(&self.db, &job, *file, *rendition, &key, size, w, h, now)
-                    .await?
+            RenderTarget::Poster {
+                file,
+                rendition,
+                source,
+                ..
+            } => {
+                worker_side::commit_poster(
+                    &self.db, &job, *file, *rendition, *source, &key, size, w, h, now,
+                )
+                .await?
             }
         };
         Ok(match got {
@@ -514,8 +524,7 @@ impl Runner {
             CommitResult::FileDeleted => Report::FileDeleted,
             CommitResult::Superseded => Report::Superseded,
             CommitResult::LeaseLost => {
-                worker_side::queue_gc(&self.db, target.studio(), &[key], "fenced_out", now)
-                    .await?;
+                worker_side::queue_gc(&self.db, target.studio(), &[key], "fenced_out", now).await?;
                 Report::LeaseLost
             }
         })
@@ -547,7 +556,7 @@ impl Runner {
                     RenderTarget::Snapshot {
                         comment,
                         studio: c.studio,
-                        key: snapshot::snapshot_key(c.studio, c.project, comment),
+                        key: snapshot::snapshot_key(c.studio, c.project, comment, Uuid::now_v7()),
                     },
                     rendered,
                 ))
@@ -560,17 +569,15 @@ impl Runner {
                 if f.deleted {
                     return Ok(RenderWork::Skip("file_deleted"));
                 }
-                let Some(key) = worker_side::current_rendition_key(
-                    ctx.db,
-                    file,
-                    domain::media::Rendition::GlbWeb,
-                )
-                .await
-                .map_err(db)?
+                let Some((source, key)) =
+                    worker_side::current_rendition(ctx.db, file, domain::media::Rendition::GlbWeb)
+                        .await
+                        .map_err(db)?
                 else {
                     return Ok(RenderWork::Skip("no_glb_web"));
                 };
-                let glb = ctx.dir.path().join("model.glb");
+                // The render service reads only the render scratch (fix S-1).
+                let (glb, _guard) = model_render::glb_target(ctx)?;
                 snapshot::download(ctx, &key, &glb).await?;
                 let rendered = model_render::run_poster(ctx, &glb).await?;
                 let rendition = RenditionId::new();
@@ -578,6 +585,7 @@ impl Runner {
                     RenderTarget::Poster {
                         file,
                         rendition,
+                        source,
                         studio: f.studio_id,
                         key: object_key_rendition(
                             f.studio_id,
@@ -973,6 +981,8 @@ enum RenderTarget {
     Poster {
         file: FileId,
         rendition: RenditionId,
+        /// The `glb_web` rendition the poster was rendered from (fix C-7).
+        source: RenditionId,
         studio: domain::ids::StudioId,
         key: String,
     },

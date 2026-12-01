@@ -631,11 +631,25 @@ async fn list(
                 } else {
                     Composer::from(Err("cannot_comment"))
                 };
-                let conflicts = db::conflicts::list_for_milestone(c, project, v.milestone)
+                let mut flags = db::conflicts::list_for_milestone(c, project, v.milestone).await?;
+                if p.preview_of.is_some() {
+                    // S-3 (fix round A): a preview reads sent comments only, so it reads no
+                    // flag on a comment it is not shown (a draft of the client's team).
+                    let shown: std::collections::HashSet<Uuid> = sqlx::query_scalar(
+                        "select id from app.comments where milestone_id = $1 \
+                         and side = 'client' and status <> 'pending' and deleted_at is null",
+                    )
+                    .bind(v.milestone.as_uuid())
+                    .fetch_all(&mut *c)
                     .await?
                     .into_iter()
-                    .map(|f| flag_view(f, p.user_id))
                     .collect();
+                    flags.retain(|f| {
+                        shown.contains(&f.comment_a.as_uuid())
+                            && shown.contains(&f.comment_b.as_uuid())
+                    });
+                }
+                let conflicts = flags.into_iter().map(|f| flag_view(f, p.user_id)).collect();
                 Ok::<_, ApiError>(CommentsClient {
                     comments: rows.into_iter().map(client_view).collect(),
                     removed: removed.into_iter().map(|c| c.as_uuid()).collect(),
@@ -658,9 +672,14 @@ async fn list(
                     ..StudioFilter::default()
                 };
                 let rows = db::comments::list_studio(c, project, &filter).await?;
+                // The studio's poll position also follows assignments, which no longer touch
+                // the comment (S-5, fix round A); the studio list is always whole anyway.
                 let last = rows
                     .iter()
-                    .map(|r| Cursor(r.updated_at, r.id.as_uuid()))
+                    .map(|r| {
+                        let at = r.assigned_at.map_or(r.updated_at, |a| a.max(r.updated_at));
+                        Cursor(at, r.id.as_uuid())
+                    })
                     .max();
                 let names = studio_names(c, &p, project, &rows).await?;
                 let archived = review_facts(c, version).await?.ok_or(ApiError::NotFound)?;

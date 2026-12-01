@@ -280,8 +280,10 @@ async fn insert(
     }
     let reopens = match (kind, c.reopens) {
         (Kind::Logged, Some(original)) => {
-            let row: Option<(String, Uuid, String)> = sqlx::query_as(
-                "select status, milestone_id, side from app.comments \
+            // C-11 (fix round A): like the client's "Still needs work", only a change this
+            // version addressed (not one an earlier version addressed).
+            let row: Option<(String, Uuid, String, Option<Uuid>)> = sqlx::query_as(
+                "select status, milestone_id, side, addressed_in_version_id from app.comments \
                  where id = $1 and project_id = $2",
             )
             .bind(original.as_uuid())
@@ -289,8 +291,11 @@ async fn insert(
             .fetch_optional(&mut *conn)
             .await?;
             match row {
-                Some((status, m, side))
-                    if status == "addressed" && m == v.milestone.as_uuid() && side == "client" =>
+                Some((status, m, side, addressed_in))
+                    if status == "addressed"
+                        && m == v.milestone.as_uuid()
+                        && side == "client"
+                        && addressed_in == Some(c.version.as_uuid()) =>
                 {
                     Some(original)
                 }
@@ -781,6 +786,9 @@ pub struct CommentStudioRow {
     pub round_id: Option<RoundId>,
     pub sent_at: Option<DateTime<Utc>>,
     pub assignee: Option<UserId>,
+    /// When the current assignee was given the comment (the studio's poll position follows
+    /// assignments without touching the comment, fix round A S-5).
+    pub assigned_at: Option<DateTime<Utc>>,
     pub addressed_in: Option<VersionId>,
     pub reopens: Option<CommentId>,
     pub not_changing_reason: Option<String>,
@@ -851,7 +859,7 @@ const STUDIO_SELECT: &str = "select c.id, c.number, c.side, c.milestone_id, c.ve
      c.slot_id, s.name as slot_name, c.file_id, c.author_id, ua.side as author_side, \
      ua.display_name as author_name, c.logged_by, ul.side as logged_side, \
      ul.display_name as logged_name, c.body, c.status, c.round_id, c.sent_at, ca.assignee_id, \
-     c.addressed_in_version_id, c.reopens_comment_id, c.not_changing_reason, \
+     ca.assigned_at, c.addressed_in_version_id, c.reopens_comment_id, c.not_changing_reason, \
      exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id) as has_snapshot, \
      c.created_at, c.updated_at, ";
 
@@ -909,6 +917,7 @@ fn studio_from(row: &PgRow) -> Result<CommentStudioRow, sqlx::Error> {
         round_id: row.try_get::<Option<Uuid>, _>("round_id")?.map(RoundId),
         sent_at: row.try_get("sent_at")?,
         assignee: row.try_get::<Option<Uuid>, _>("assignee_id")?.map(UserId),
+        assigned_at: row.try_get("assigned_at")?,
         addressed_in: row
             .try_get::<Option<Uuid>, _>("addressed_in_version_id")?
             .map(VersionId),
@@ -933,7 +942,7 @@ pub async fn list_studio(
         "{STUDIO_SELECT}{ANCHOR_SELECT}{STUDIO_FROM} \
          where c.project_id = $1 and c.deleted_at is null and c.status <> 'pending' \
            and ($2::uuid is null or c.milestone_id = $2) \
-           and ($3::uuid is null or c.version_id = $3) \
+           and ($3::uuid is null or c.version_id = $3 or c.addressed_in_version_id = $3) \
            and ($4::uuid is null or c.round_id = $4) \
            and ($5::text is null or c.status = $5) \
            and ($6::uuid is null or ca.assignee_id = $6) \

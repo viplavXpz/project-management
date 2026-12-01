@@ -13,7 +13,8 @@
 #   runtime  Node, the browser's system libraries, fonts for the badge numbers, the service
 #
 # The container has no ports published, runs as an unprivileged user with a read-only root and
-# no capabilities, and reads only the scratch volume it shares with the workers (compose).
+# no capabilities, and reads only the render scratch volume it shares with worker-general (compose);
+# every request must carry RENDER_SECRET (gate S-1).
 # Versions are pinned: the Node image to a minor, puppeteer-core in deploy/render/package.json,
 # the browser below. Bump the browser and puppeteer-core together.
 
@@ -50,10 +51,13 @@ COPY deploy/render/render.mjs ./render.mjs
 COPY --from=viewer /out ./dist
 COPY --from=browser /browser /browser
 ENV CHROME_PATH=/browser/chrome-headless-shell-bin \
-    SCRATCH_ROOT=/scratch \
+    SCRATCH_ROOT=/render-scratch \
     PORT=8090 \
     NODE_ENV=production
-# The workers' scratch volume is mounted at /scratch (read-only here).
+# The render scratch volume is mounted at /render-scratch (read-only here). Owned by the worker's
+# uid 10001 so that a fresh named volume, whichever container mounts it first, lets the worker
+# write the models it renders (gate S-1).
+RUN mkdir -p /render-scratch && chown 10001:10001 /render-scratch
 USER node
 EXPOSE 8090
 HEALTHCHECK --interval=15s --timeout=20s --start-period=30s --retries=3 \

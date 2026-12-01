@@ -48,9 +48,14 @@ pub struct MilestoneReview {
     /// The record, when the completing approval was recorded for the client (the API strips
     /// `recorded_by` for clients).
     pub approved_on_behalf: Option<OnBehalfRow>,
-    /// A Lead reopened the review (studio audience only; the reason stays studio-side).
+    /// When a Lead last reopened the review, and why. The studio always reads them; a client
+    /// reads them while the review is reopened (P-8, fix round A: the client reads the reason in
+    /// the project history too).
     pub reopened_at: Option<DateTime<Utc>>,
     pub reopen_reason: Option<String>,
+    /// Reopened and not approved again yet (C-6, fix round A): the review takes comments again
+    /// and does not read Approved.
+    pub reopened: bool,
 }
 
 type MilestoneRaw = (
@@ -89,6 +94,8 @@ pub async fn for_project(
             continue;
         };
         let milestone = MilestoneId(id);
+        let reopened =
+            kind == MilestoneKind::Review && status != WorkStatus::Done && reopened_at.is_some();
         let mut r = MilestoneReview {
             milestone_id: milestone,
             milestone_name: name,
@@ -108,16 +115,17 @@ pub async fn for_project(
             last_round: None,
             approved_on: None,
             approved_on_behalf: None,
-            reopened_at: if side == Side::Studio {
+            reopened_at: if side == Side::Studio || reopened {
                 reopened_at
             } else {
                 None
             },
-            reopen_reason: if side == Side::Studio {
+            reopen_reason: if side == Side::Studio || reopened {
                 reopen_reason
             } else {
                 None
             },
+            reopened,
         };
         let Some(current) = current_review_version(conn, milestone).await? else {
             out.push(r);

@@ -35,6 +35,9 @@ pub enum HistoryKind {
     ExtraRoundRequested,
     ExtraRoundDecided,
     ReviewReopened,
+    /// Fix round A (C-2, P-2): an answer of "looks good" checks only (no comments, no
+    /// approvals), the client's own or recorded; the subject is the version.
+    ChangesChecked,
 }
 
 impl HistoryKind {
@@ -52,6 +55,7 @@ impl HistoryKind {
             HistoryKind::ExtraRoundRequested => "extra_round_requested",
             HistoryKind::ExtraRoundDecided => "extra_round_decided",
             HistoryKind::ReviewReopened => "review_reopened",
+            HistoryKind::ChangesChecked => "changes_checked",
         }
     }
 
@@ -68,6 +72,7 @@ impl HistoryKind {
             "extra_round_requested" => Some(HistoryKind::ExtraRoundRequested),
             "extra_round_decided" => Some(HistoryKind::ExtraRoundDecided),
             "review_reopened" => Some(HistoryKind::ReviewReopened),
+            "changes_checked" => Some(HistoryKind::ChangesChecked),
             _ => None,
         }
     }

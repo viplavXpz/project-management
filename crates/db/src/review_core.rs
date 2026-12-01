@@ -47,6 +47,37 @@ pub(crate) async fn allowing_review_write<T>(
     Ok(value)
 }
 
+/// Mark the rest of the transaction as the recorded client decision `record` (fix round A,
+/// S-4), or clear it: `app.recorded_decision` (transaction-local) names an on-behalf record the
+/// caller just inserted, which is what lets a studio context move addressed comments to verified
+/// or reopened (`app.recording_decision` in the comment guard). Only the recorded flows set it.
+pub(crate) async fn set_recording(
+    conn: &mut PgConnection,
+    record: Option<domain::ids::OnBehalfId>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('app.recorded_decision', $1, true)")
+        .bind(record.map(|r| r.as_uuid().to_string()).unwrap_or_default())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// When a Lead reopened the milestone's review and it has not been approved again since (fix
+/// round A, C-6): the reopen time while the review milestone is not Done after a reopen.
+pub async fn reopened_since(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    let at: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+        "select review_reopened_at from app.milestones \
+         where id = $1 and kind = 'review' and status <> 'done'",
+    )
+    .bind(milestone.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(at.flatten())
+}
+
 /// The milestone's current review version: its latest shared review version (D10).
 pub async fn current_review_version(
     conn: &mut PgConnection,
@@ -85,12 +116,16 @@ pub async fn review_facts(
     };
     let milestone = MilestoneId(milestone);
     let current = current_review_version(conn, milestone).await?;
+    // After a reopen (C-6) the review is the client's again: only rounds since count.
+    let reopened = reopened_since(conn, milestone).await?;
     let (sends, extra_pending): (i64, bool) = sqlx::query_as(
-        "select (select count(*) from app.rounds where version_id = $1), \
+        "select (select count(*) from app.rounds where version_id = $1 \
+                 and ($2::timestamptz is null or sent_at > $2)), \
                 exists (select 1 from app.approval_requests q join app.rounds r on r.id = q.round_id \
                         where r.version_id = $1 and q.status = 'pending')",
     )
     .bind(version.as_uuid())
+    .bind(reopened)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Some(ReviewFacts {
@@ -167,10 +202,22 @@ pub async fn approved_pairs(
         .collect())
 }
 
-/// Whether the milestone's review is complete: every item of its current review version has
-/// an approved (slot, file) pair (`domain::review::review_complete`). No current version, or
-/// an empty one, is not complete.
+/// Whether the milestone's review is complete (approved): every item of its current review
+/// version has an approved (slot, file) pair ([`all_items_approved`]) and it is not reopened
+/// (fix round A, C-6: after Reopen review, until approved again, the client may comment, the
+/// review does not read Approved and the release gate is closed).
 pub async fn is_complete(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+) -> Result<bool, sqlx::Error> {
+    Ok(all_items_approved(conn, milestone).await?
+        && reopened_since(conn, milestone).await?.is_none())
+}
+
+/// Whether every item of the milestone's current review version has an approved (slot, file)
+/// pair (`domain::review::review_complete`). No current version, or an empty one, is not.
+/// What a send, an approval or a share checks before it completes the review.
+pub async fn all_items_approved(
     conn: &mut PgConnection,
     milestone: MilestoneId,
 ) -> Result<bool, sqlx::Error> {

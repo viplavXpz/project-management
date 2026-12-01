@@ -7,7 +7,8 @@
 //!   logged feedback not recorded yet, `client_started` (one bit, D24), `client_overdue_days`
 //!   and the reopen reason. Restricted keys are absent, not null.
 //! - `POST /api/projects/{id}/milestones/{mid}/review/reopen {reason}` (`version.share`):
-//!   `204`; `422 review_not_complete | note_required | note_too_long`; `403 preview_read_only`.
+//!   `204`; `422 review_not_complete | note_required | note_too_long | project_archived`;
+//!   `403 preview_read_only`.
 
 use axum::{
     Json, Router,
@@ -80,6 +81,8 @@ pub struct MilestoneReviewStudio {
     pub reopened_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reopen_reason: Option<String>,
+    /// Reopened and not approved again yet: the review is the client's again (C-6, P-8).
+    pub reopened: bool,
     /// Logged client feedback on the current version not recorded yet (D38).
     pub logged_count: u32,
     /// The client has started on the current version (D24: one bit, no count or content).
@@ -118,6 +121,13 @@ pub struct MilestoneReviewClient {
     /// Set when the studio recorded the approval on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved_on_behalf: Option<OnBehalfClient>,
+    /// Reopened by the studio and not approved again yet (C-6, P-8): the client may comment
+    /// again. With when and why (the reason the project history shows too).
+    pub reopened: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reopened_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reopen_reason: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -260,6 +270,7 @@ fn studio_entry(
             .map(|o| names.on_behalf(o.via, o.agreed_on, o.note, o.recorded_by, o.recorded_at)),
         reopened_at: r.reopened_at.map(|at: DateTime<Utc>| instant(at)),
         reopen_reason: r.reopen_reason,
+        reopened: r.reopened,
         logged_count: u32::try_from(logged).unwrap_or(u32::MAX),
         client_started,
         extra_request_id,
@@ -290,6 +301,9 @@ fn client_entry(r: MilestoneReview, preview: bool) -> MilestoneReviewClient {
             agreed_on: o.agreed_on,
             note: o.note,
         }),
+        reopened: r.reopened,
+        reopened_at: r.reopened_at.map(|at: DateTime<Utc>| instant(at)),
+        reopen_reason: r.reopen_reason,
     }
 }
 
@@ -307,7 +321,7 @@ pub struct ReopenReviewBody {
            ("mid" = uuid::Uuid, Path, description = "Milestone id")),
     request_body = ReopenReviewBody,
     responses((status = 204), (status = 400), (status = 403), (status = 404),
-              (status = 422, description = "review_not_complete, note_required, note_too_long"))
+              (status = 422, description = "review_not_complete, note_required, note_too_long, project_archived"))
 )]
 async fn reopen(
     State(state): State<AppState>,

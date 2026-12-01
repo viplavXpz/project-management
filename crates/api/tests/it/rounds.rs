@@ -993,8 +993,14 @@ mod slice_b {
         assert_eq!(w.panel(&w.riya_s).await["approved_items"], json!([]));
         let (status, sent) = w.send(&w.riya_s, &[w.items[0]]).await;
         assert_eq!(status, StatusCode::OK, "{sent}");
-        assert_eq!(w.panel(&w.riya_s).await["approved_items"], json!([w.items[0]]));
-        assert_eq!(w.panel(&w.lena_s).await["approved_items"], json!([w.items[0]]));
+        assert_eq!(
+            w.panel(&w.riya_s).await["approved_items"],
+            json!([w.items[0]])
+        );
+        assert_eq!(
+            w.panel(&w.lena_s).await["approved_items"],
+            json!([w.items[0]])
+        );
         let v2 = w.v2().await;
         let carried: Uuid = sqlx::query_scalar(
             "select id from app.version_items where version_id = $1 and slot_id = $2",
@@ -1163,6 +1169,63 @@ mod slice_b {
             unprocessable("already_not_counted")
         );
         assert_eq!(w.panel(&w.riya_s).await["round_next"]["number"], 1);
+    }
+
+    /// S-2 (fix round A): the reason a Lead gives for "not counted" is internal; the client's
+    /// round carries a reason only for a declined extra round (the decline note it was told).
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn client_rounds_carry_only_the_decline_reason(pool: PgPool) {
+        let w = w(pool).await;
+        w.draft(w.items[0], w.kiran).await;
+        let (status, body) = w.send(&w.riya_s, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, rounds) = w.call(Method::GET, &w.rounds(), &w.lena_s, None).await;
+        let rid = rounds[0]["id"].as_str().unwrap().to_string();
+        let (status, _) = w
+            .call(
+                Method::POST,
+                &format!("/api/projects/{}/rounds/{rid}/not-counted", w.p1),
+                &w.lena_s,
+                Some(json!({"reason": "Our mistake, internal note"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, studio) = w.call(Method::GET, &w.rounds(), &w.lena_s, None).await;
+        assert_eq!(
+            studio[0]["not_counted_reason"],
+            "Our mistake, internal note"
+        );
+        let (_, client) = w.call(Method::GET, &w.rounds(), &w.riya_s, None).await;
+        assert_eq!(client[0]["counted"], false);
+        assert!(client[0].get("not_counted_reason").is_none(), "{client}");
+        assert!(!client.to_string().contains("internal note"));
+    }
+
+    /// C-5 (fix round A): a send that would complete the review while sending comments is
+    /// refused with its own code.
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn send_completing_with_comments_is_422(pool: PgPool) {
+        let w = w(pool).await;
+        w.draft(w.items[0], w.kiran).await;
+        assert_eq!(
+            w.send(&w.riya_s, &w.items).await,
+            unprocessable("send_comments_first")
+        );
+    }
+
+    /// P-2 (fix round A): the studio records an answer of item approvals only (no logged
+    /// comment): 200 without a round.
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn record_feedback_without_comments_records_the_answer(pool: PgPool) {
+        let w = w(pool).await;
+        let (status, body) = w.record(&w.lena_s, &[w.items[0]]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.get("round_id").is_none(), "{body}");
+        assert_eq!(w.n("select count(*) from app.approvals").await, 1);
+        assert_eq!(
+            w.record(&w.lena_s, &[]).await,
+            unprocessable("nothing_to_record")
+        );
     }
 }
 

@@ -1111,3 +1111,50 @@ async fn fixture_states_drafts_and_logged_read_back(pool: PgPool) {
         )
     );
 }
+
+/// S-3 (fix round A): a preview of a client never reads a client conflict flag on a comment it
+/// is not shown (a draft); the client itself does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn preview_drops_conflict_flags_on_drafts(pool: PgPool) {
+    let w = world(pool).await;
+    let draft = w
+        .draft(&w.ravi, w.image, "Half-finished", json!({"kind": "whole"}))
+        .await;
+    let round =
+        w.h.studio
+            .round(w.v2, 1, w.riya_id, false, None)
+            .await
+            .unwrap();
+    let sent =
+        w.h.studio
+            .comment(db::testing::NewComment::sent(w.image, w.riya_id, round, 1))
+            .await
+            .unwrap();
+    let (a, b) = if draft < sent {
+        (draft, sent)
+    } else {
+        (sent, draft)
+    };
+    sqlx::query(
+        "insert into app.conflict_flags (studio_id, project_id, milestone_id, comment_a, \
+         comment_b, side, flagged_by, created_at) \
+         select c.studio_id, c.project_id, c.milestone_id, $1, $2, 'client', $3, now() \
+         from app.comments c where c.id = $1",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(w.riya_id.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let mine = w.list(&w.riya, w.v2, None).await;
+    assert_eq!(mine["conflicts"].as_array().unwrap().len(), 1, "{mine}");
+    let cookie = w.preview(w.riya_id).await;
+    let res = w
+        .raw(Method::GET, &w.comments_uri(w.v2), &cookie, None)
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let list = body_json(res).await;
+    assert_eq!(list["conflicts"], json!([]), "{list}");
+    assert!(!list.to_string().contains(&draft.to_string()));
+}

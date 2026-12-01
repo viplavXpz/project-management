@@ -399,16 +399,37 @@ async fn commit_poster_is_fenced(pool: PgPool) {
         rid,
         "poster.png",
     );
-    let got = worker_side::commit_poster(&w.worker, &first, file, rid, &key, 2048, 960, 540, later)
-        .await
-        .unwrap();
+    let got = worker_side::commit_poster(
+        &w.worker,
+        &first,
+        file,
+        rid,
+        RenditionId(w.glb_web),
+        &key,
+        2048,
+        960,
+        540,
+        later,
+    )
+    .await
+    .unwrap();
     assert_eq!(got, CommitResult::LeaseLost);
     assert_eq!(posters(&w, file).await, Vec::<String>::new());
 
-    let got =
-        worker_side::commit_poster(&w.worker, &second, file, rid, &key, 2048, 960, 540, later)
-            .await
-            .unwrap();
+    let got = worker_side::commit_poster(
+        &w.worker,
+        &second,
+        file,
+        rid,
+        RenditionId(w.glb_web),
+        &key,
+        2048,
+        960,
+        540,
+        later,
+    )
+    .await
+    .unwrap();
     assert_eq!(got, CommitResult::Committed);
     assert_eq!(posters(&w, file).await, vec![key.clone()]);
     // Only the poster changed: the glb_web rendition stays current.
@@ -437,10 +458,20 @@ async fn commit_poster_is_fenced(pool: PgPool) {
         rid2,
         "poster.png",
     );
-    let got =
-        worker_side::commit_poster(&w.worker, &third, file, rid2, &key2, 2048, 960, 540, later)
-            .await
-            .unwrap();
+    let got = worker_side::commit_poster(
+        &w.worker,
+        &third,
+        file,
+        rid2,
+        RenditionId(w.glb_web),
+        &key2,
+        2048,
+        960,
+        540,
+        later,
+    )
+    .await
+    .unwrap();
     assert_eq!(got, CommitResult::Committed);
     assert_eq!(posters(&w, file).await, vec![key2]);
     let gc: Vec<String> = sqlx::query_scalar("select object_key from app.gc_queue")
@@ -504,6 +535,139 @@ async fn poster_job_follows_a_committed_model_run(pool: PgPool) {
             format!("poster:{}:2", file.as_uuid())
         )]
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan 4 fix round A (C-1/S-7, C-7, C-8, C-9)
+// ---------------------------------------------------------------------------------------------
+
+/// C-1/S-7: a run that lost its lease (or failed) queues its own object for collection; a key
+/// the live snapshot row names is never collected, whoever queued it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn gc_never_collects_a_live_snapshot(pool: PgPool) {
+    let w = world(pool).await;
+    let c = w.sent_pin(1).await;
+    let job = w
+        .claimed(
+            JobKind::CommentSnapshot,
+            json!({"comment_id": c.as_uuid()}),
+            "snapshot:live",
+        )
+        .await;
+    let live = format!(
+        "s/{}/p/x/c/{}/run-a/snapshot.jpg",
+        w.s.id.as_uuid(),
+        c.as_uuid()
+    );
+    assert_eq!(
+        worker_side::commit_snapshot(&w.worker, &job, c, &live, 480, 270, t0())
+            .await
+            .unwrap(),
+        CommitResult::Committed
+    );
+    // A stale run queued the same key (the old same-key-every-run bug, or any mistake).
+    worker_side::queue_gc(
+        &w.worker,
+        w.s.id,
+        std::slice::from_ref(&live),
+        "fenced_out",
+        t0(),
+    )
+    .await
+    .unwrap();
+    let due = worker_side::take_gc_batch(&w.worker, w.s.id, t0() + Duration::hours(1), 100)
+        .await
+        .unwrap();
+    assert!(
+        !due.contains(&live),
+        "the live snapshot is protected: {due:?}"
+    );
+}
+
+/// C-7: a poster made from a `glb_web` rendition that a re-process has superseded meanwhile is
+/// not committed (an older render never replaces a newer one); its object is collected.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn poster_from_a_superseded_glb_is_refused(pool: PgPool) {
+    let w = world(pool).await;
+    let file = FileId(w.model_file);
+    let job = w
+        .claimed(
+            JobKind::RenderModelPoster,
+            json!({"file_id": file.as_uuid()}),
+            "poster:old",
+        )
+        .await;
+    // A re-process replaced the glb_web the job rendered.
+    sqlx::query("update app.renditions set superseded_at = $2 where id = $1")
+        .bind(w.glb_web)
+        .bind(t0())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    w.s.rendition(w.model_file, "glb_web").await.unwrap();
+    let rid = RenditionId::new();
+    let key = format!("poster/{rid}");
+    let got = worker_side::commit_poster(
+        &w.worker,
+        &job,
+        file,
+        rid,
+        RenditionId(w.glb_web),
+        &key,
+        2048,
+        960,
+        540,
+        t0(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(got, CommitResult::Superseded);
+    assert_eq!(posters(&w, file).await, Vec::<String>::new());
+    let gc: Vec<String> = sqlx::query_scalar("select object_key from app.gc_queue")
+        .fetch_all(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(gc, vec![key]);
+}
+
+/// C-8: the snapshot job reads the comment's number (the pin badge draws it).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn snapshot_reads_the_comment_number(pool: PgPool) {
+    let w = world(pool).await;
+    let c = w.sent_pin(7).await;
+    let got = worker_side::comment_for_snapshot(&w.worker, c)
+        .await
+        .unwrap()
+        .expect("sent comment");
+    assert_eq!(got.number, Some(7));
+}
+
+/// C-9: only client comments are snapshotted (a studio note never is), at read and at commit.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_comment_is_never_snapshotted(pool: PgPool) {
+    let w = world(pool).await;
+    let note =
+        w.s.comment(NewComment::studio(w.video_item, w.lead))
+            .await
+            .unwrap();
+    assert!(
+        worker_side::comment_for_snapshot(&w.worker, CommentId(note))
+            .await
+            .unwrap()
+            .is_none(),
+        "a studio note is not a client comment"
+    );
+    let job = w
+        .claimed(
+            JobKind::CommentSnapshot,
+            json!({"comment_id": note}),
+            "snapshot:note",
+        )
+        .await;
+    let got = worker_side::commit_snapshot(&w.worker, &job, CommentId(note), "k/n", 480, 270, t0())
+        .await
+        .unwrap();
+    assert_eq!(got, CommitResult::FileDeleted);
 }
 
 async fn project_of(w: &World, file: FileId) -> domain::ids::ProjectId {

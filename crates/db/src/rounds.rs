@@ -43,7 +43,9 @@ use uuid::Uuid;
 use crate::audit::record;
 use crate::history::{self, HistoryKind, NewHistory};
 use crate::on_behalf::{self, OnBehalfRow};
-use crate::review_core::{allowing_review_write, apply_review_status, is_complete, review_facts};
+use crate::review_core::{
+    all_items_approved, allowing_review_write, apply_review_status, review_facts, set_recording,
+};
 use crate::versions::{Outcome, audit_entry, lock_media_project};
 
 // ---------------------------------------------------------------------------------------------
@@ -275,6 +277,21 @@ async fn approvals_to_write(
     Ok(Ok(out))
 }
 
+/// Whether approving `approvals` would leave every item of the version approved (the review
+/// complete).
+async fn would_complete(
+    conn: &mut PgConnection,
+    milestone: MilestoneId,
+    version: VersionId,
+    approvals: &[(VersionItemId, SlotId, FileId)],
+) -> Result<bool, sqlx::Error> {
+    let items = items_of(conn, version).await?;
+    let mut approved = crate::review_core::approved_pairs(conn, milestone).await?;
+    approved.extend(approvals.iter().map(|(_, s, f)| (*s, *f)));
+    let pairs: Vec<(SlotId, FileId)> = items.iter().map(|(_, s, f)| (*s, *f)).collect();
+    Ok(domain::review::review_complete(&pairs, &approved))
+}
+
 /// Who sends: a client person in the portal, or a studio recorder on the client's behalf.
 #[derive(Clone, Copy)]
 enum Who<'a> {
@@ -357,6 +374,26 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         .execute(&mut *c)
         .await?;
         round = Some((id, number));
+    } else if let Some(a) = agreement {
+        // P-2 (fix round A): a recorded answer without comments (checks or item approvals
+        // only) is no round; it carries an `approval` record of the version, as the client's
+        // own answer of that shape carries none.
+        record_id = Some(
+            on_behalf::insert(
+                c,
+                p.project,
+                SubjectKind::Approval,
+                p.version.as_uuid(),
+                a,
+                p.by,
+                now,
+            )
+            .await?,
+        );
+    }
+    // S-4: what follows is the recorded decision (the comment guard checks it).
+    if record_id.is_some() {
+        set_recording(c, record_id).await?;
     }
 
     // The comments: numbered per milestone in creation order (D13), out of the batch.
@@ -448,12 +485,14 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         request = Some(id);
     }
 
-    // D22: a late answer flags the client delay once (the day agreed, for a recorded one).
+    // D22: a late answer flags the client delay once per version (the day agreed, for a
+    // recorded one).
     if let Some(due) = p.t.feedback_due_on {
         crate::delay_flags::create_auto(
             c,
             p.project,
             p.t.milestone,
+            p.version,
             due,
             arrived,
             agreement.is_some(),
@@ -463,7 +502,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     }
 
     // Completeness (D17, D18): the milestone is done in this transaction.
-    let complete = !p.approvals.is_empty() && is_complete(c, p.t.milestone).await?;
+    let complete = !p.approvals.is_empty() && all_items_approved(c, p.t.milestone).await?;
     if complete {
         verify_all_addressed(c, client, p.version, now).await?;
     }
@@ -485,6 +524,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     };
     let approved_n = i32::try_from(p.approvals.len()).unwrap_or(i32::MAX);
     let comments_n = i32::try_from(p.comments.len()).unwrap_or(i32::MAX);
+    let verdicts_n = i32::try_from(p.verdicts.len()).unwrap_or(i32::MAX);
     let append = async |c: &mut PgConnection, kind, subject: Uuid, facts| {
         history::append(
             c,
@@ -533,16 +573,27 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
                 .await?;
             }
         }
-        None if approved_n > 0 => {
-            append(
-                c,
-                HistoryKind::VersionApproved,
-                p.version.as_uuid(),
-                with(json!({ "items_approved": approved_n })),
-            )
-            .await?;
+        None => {
+            if approved_n > 0 {
+                append(
+                    c,
+                    HistoryKind::VersionApproved,
+                    p.version.as_uuid(),
+                    with(json!({ "items_approved": approved_n })),
+                )
+                .await?;
+            }
+            // C-2 (fix round A): checks without comments are an answer too.
+            if verdicts_n > 0 {
+                append(
+                    c,
+                    HistoryKind::ChangesChecked,
+                    p.version.as_uuid(),
+                    with(json!({ "checked": verdicts_n })),
+                )
+                .await?;
+            }
         }
-        None => {}
     }
 
     let on_behalf_audit = match (record_id, agreement) {
@@ -586,6 +637,20 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
             .await?;
         }
     }
+    if round.is_none() && verdicts_n > 0 {
+        // C-2 (fix round A): a send of checks only is audited like any answer.
+        audit(
+            c,
+            "verdicts.sent",
+            "version",
+            p.version.as_uuid(),
+            json!({
+                "project": p.project, "milestone": p.t.milestone, "verdicts": p.verdicts,
+                "recorded": agreement.is_some(),
+            }),
+        )
+        .await?;
+    }
     if approved_n > 0 {
         audit(
             c,
@@ -601,6 +666,9 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     }
     if complete {
         apply_review_status(c, p.t.milestone, ReviewEvent::Completed, p.by, now).await?;
+    }
+    if record_id.is_some() {
+        set_recording(c, None).await?;
     }
     let milestone_done = complete;
     Ok(SendOutcome::Sent {
@@ -835,6 +903,15 @@ pub async fn send(
         }
         Some(kind == SendKind::Extra)
     };
+    // C-5 (coordinator ruling): one send may not both send comments and complete the review
+    // (the comments would be left open on an approved review). The comments go first, or the
+    // approval waits for the studio's answer.
+    if round.is_some()
+        && !approvals.is_empty()
+        && would_complete(conn, t.milestone, version, &approvals).await?
+    {
+        return Ok(SendOutcome::Refused("send_comments_first"));
+    }
     let plan = SendPlan {
         project,
         version,
@@ -885,9 +962,6 @@ pub async fn record_feedback(
             verdicts: checkable,
         });
     }
-    if logged.is_empty() {
-        return Ok(SendOutcome::Refused("nothing_to_record"));
-    }
     let mut verdicts: Vec<CommentId> = Vec::new();
     for (id, verified) in &input.verdicts {
         if !checkable.contains(id) {
@@ -902,7 +976,17 @@ pub async fn record_feedback(
             Ok(a) => a,
             Err(code) => return Ok(SendOutcome::Refused(code)),
         };
-    let (used, limit) = used_and_limit(conn, project).await?;
+    // P-2 (fix round A): an answer without logged comments (checks or item approvals only) is
+    // recorded as the client's own send of that shape would be: no round.
+    if logged.is_empty() && verdicts.is_empty() && approvals.is_empty() {
+        return Ok(SendOutcome::Refused("nothing_to_record"));
+    }
+    let round = if logged.is_empty() {
+        None
+    } else {
+        let (used, limit) = used_and_limit(conn, project).await?;
+        Some(next_send(used, limit) == SendKind::Extra)
+    };
     let plan = SendPlan {
         project,
         version,
@@ -912,7 +996,7 @@ pub async fn record_feedback(
         comments: logged,
         verdicts,
         approvals,
-        round: Some(next_send(used, limit) == SendKind::Extra),
+        round,
         now,
     };
     write_send(conn, &plan).await
@@ -1017,6 +1101,9 @@ async fn approve_inner(
             ),
             None => None,
         };
+        if record_id.is_some() {
+            set_recording(c, record_id).await?;
+        }
         for (_, slot, file) in &approvals {
             sqlx::query(
                 "insert into app.approvals (id, studio_id, project_id, milestone_id, version_id, \
@@ -1039,8 +1126,17 @@ async fn approve_inner(
         verify_all_addressed(c, client, version, now).await?;
         let arrived = agreement.map_or_else(|| today_ist(now), |a| a.agreed_on);
         if let Some(due) = t.feedback_due_on {
-            crate::delay_flags::create_auto(c, project, t.milestone, due, arrived, !client, now)
-                .await?;
+            crate::delay_flags::create_auto(
+                c,
+                project,
+                t.milestone,
+                version,
+                due,
+                arrived,
+                !client,
+                now,
+            )
+            .await?;
         }
         let n = i32::try_from(approvals.len()).unwrap_or(i32::MAX);
         history::append(
@@ -1081,12 +1177,15 @@ async fn approve_inner(
             ),
         )
         .await?;
-        let done = if is_complete(c, t.milestone).await? {
+        let done = if all_items_approved(c, t.milestone).await? {
             apply_review_status(c, t.milestone, ReviewEvent::Completed, by, now).await?;
             true
         } else {
             false
         };
+        if record_id.is_some() {
+            set_recording(c, None).await?;
+        }
         Ok(ApproveOutcome::Approved {
             milestone_done: done,
         })

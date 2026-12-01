@@ -70,6 +70,10 @@ async fn check(
     {
         return Ok(Outcome::Refused("comment_not_open"));
     }
+    // C-4 (fix round A): the work of an extra round waits for the Lead's decision (D6).
+    if crate::approval_requests::pending_for_comment(conn, comment).await? {
+        return Ok(Outcome::Refused("extra_round_pending"));
+    }
     Ok(Outcome::Done(()))
 }
 
@@ -254,8 +258,10 @@ pub async fn assignee_of(
 }
 
 /// Apply the ticks of a version being shared (D15): the ticked comments still open, in
-/// progress or reopened become `addressed` in this version. Called by `versions::share` after
-/// the share write, under its locks. Answers how many changed.
+/// progress or reopened become `addressed` in this version, except those of an extra round
+/// waiting for a Lead (C-4, fix round A: their work waits; a decline removes the tick).
+/// Called by `versions::share` after the share write, under its locks. Answers how many
+/// changed.
 pub(crate) async fn apply_on_share(
     conn: &mut PgConnection,
     version: VersionId,
@@ -266,7 +272,9 @@ pub(crate) async fn apply_on_share(
                 updated_at = $2 \
          from app.comment_addresses a \
          where a.version_id = $1 and a.comment_id = c.id and c.side = 'client' \
-           and c.status in ('open', 'in_progress', 'reopened')",
+           and c.status in ('open', 'in_progress', 'reopened') \
+           and not exists (select 1 from app.approval_requests q \
+                           where q.round_id = c.round_id and q.status = 'pending')",
     )
     .bind(version.as_uuid())
     .bind(now)

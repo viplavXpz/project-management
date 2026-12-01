@@ -450,3 +450,95 @@ async fn concurrent_assign_and_send_do_not_deadlock(pool: PgPool) {
     assert!(matches!(a, Outcome::Done(())));
     assert!(matches!(b, Outcome::Done(_)));
 }
+
+/// S-5 (fix round A): an assignment is studio-only: it does not move the comment's
+/// `updated_at` (which the client's poll reads), neither when given nor when cleared because
+/// the assignee left the project.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assignments_leave_the_comment_untouched(pool: PgPool) {
+    let w = w(pool).await;
+    let c = w.sent(1).await;
+    let before: DateTime<Utc> =
+        sqlx::query_scalar("select updated_at from app.comments where id = $1")
+            .bind(c.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(w.assign(w.lead, c, Some(w.bea)).await, Outcome::Done(()));
+    let removed = with_user(&w.db.app, w.lead, async |conn| {
+        db::project_people::remove_studio_member(conn, w.p1, w.bea, w.lead, t(5)).await
+    })
+    .await
+    .unwrap();
+    assert!(removed);
+    let after: DateTime<Utc> =
+        sqlx::query_scalar("select updated_at from app.comments where id = $1")
+            .bind(c.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(after, before);
+}
+
+/// S-6 (fix round A): `app.review_complete` answers false for a milestone the caller cannot
+/// see (another studio's, or a project the client is not on): no cross-tenant oracle.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn review_complete_answers_only_for_visible_milestones(pool: PgPool) {
+    let w = w(pool).await;
+    // The milestone's review complete: its one item approved (owner fixture).
+    let (slot, file): (Uuid, Uuid) =
+        sqlx::query_as("select slot_id, file_id from app.version_items where id = $1")
+            .bind(w.item.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let version: Uuid =
+        sqlx::query_scalar("select version_id from app.version_items where id = $1")
+            .bind(w.item.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    sqlx::query(
+        "insert into app.approvals (studio_id, project_id, milestone_id, version_id, slot_id, \
+         file_id, approved_by, approved_at) \
+         select v.studio_id, v.project_id, v.milestone_id, v.id, $2, $3, $4, now() \
+         from app.versions v where v.id = $1",
+    )
+    .bind(version)
+    .bind(slot)
+    .bind(file)
+    .bind(w.cl.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let ask = |who: UserId| {
+        let w = &w;
+        async move {
+            with_user(&w.db.app, who, async |c| {
+                sqlx::query_scalar::<_, bool>("select app.review_complete($1)")
+                    .bind(w.ms.as_uuid())
+                    .fetch_one(c)
+                    .await
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert!(ask(w.lead).await, "visible: complete");
+    // Someone of another studio.
+    let other = w.db.studio("Other studio").await.unwrap();
+    let roles = {
+        let mut conn = w.db.admin.acquire().await.unwrap();
+        db::roles::seed_builtin_roles(&mut conn, other.id)
+            .await
+            .unwrap()
+    };
+    let stranger = other
+        .staff("Sam", "sam@other.example", roles.admin)
+        .await
+        .unwrap();
+    assert!(
+        !ask(stranger).await,
+        "another studio's milestone answers false"
+    );
+}

@@ -936,6 +936,14 @@ async fn addressed_with_check(w: &W) -> (Uuid, VersionId) {
     (c, v2)
 }
 
+async fn addressed_with_check_version(w: &W, c: Uuid) -> Uuid {
+    sqlx::query_scalar("select addressed_in_version_id from app.comments where id = $1")
+        .bind(c)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap()
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn studio_clears_check_only_when_moving_out_of_addressed(pool: PgPool) {
     let w = w(pool).await;
@@ -955,10 +963,32 @@ async fn studio_clears_check_only_when_moving_out_of_addressed(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("comment_not_visible"), "{err}");
-    // Moving out of addressed and clearing the check in one update works.
-    let done = try_update(
-        "update app.comments set status = 'verified', pending_verdict = null where id = $1",
+    // Moving out of addressed (inside a recorded decision, fix round A S-4) and clearing the
+    // check in one update works.
+    let v2 = addressed_with_check_version(&w, c).await;
+    let record: Uuid = sqlx::query_scalar(
+        "insert into app.on_behalf_records (studio_id, project_id, subject_kind, subject_id, via, \
+         agreed_on, note, recorded_by, recorded_at) \
+         select v.studio_id, v.project_id, 'approval', v.id, 'call', '2026-12-02', 'On the call', \
+                $2, now() from app.versions v where v.id = $1 returning id",
     )
+    .bind(v2)
+    .bind(w.lead.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let done = with_user(&w.db.app, w.lead, async |conn| {
+        sqlx::query("select set_config('app.recorded_decision', $1, true)")
+            .bind(record.to_string())
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query(
+            "update app.comments set status = 'verified', pending_verdict = null where id = $1",
+        )
+        .bind(c)
+        .execute(&mut *conn)
+        .await
+    })
     .await
     .unwrap();
     assert_eq!(done.rows_affected(), 1);

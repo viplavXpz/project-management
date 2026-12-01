@@ -40,9 +40,16 @@ const JPEG_Q: &str = "3";
 /// A snapshot tool run may take this long (the job's own limit is 2 minutes).
 const TOOL_BUDGET: Duration = Duration::from_secs(90);
 
-/// `s/{studio}/p/{project}/c/{comment}/snapshot.jpg` (keys never contain user text).
-pub fn snapshot_key(studio: StudioId, project: ProjectId, comment: CommentId) -> String {
-    format!("s/{studio}/p/{project}/c/{comment}/snapshot.jpg")
+/// `s/{studio}/p/{project}/c/{comment}/{run}/snapshot.jpg` (keys never contain user text). Each
+/// run has its own `run` id (fix C-1/S-7): a run that loses its lease and queues its object for
+/// collection can never name the object of the run that committed.
+pub fn snapshot_key(
+    studio: StudioId,
+    project: ProjectId,
+    comment: CommentId,
+    run: uuid::Uuid,
+) -> String {
+    format!("s/{studio}/p/{project}/c/{comment}/{run}/snapshot.jpg")
 }
 
 /// Where to start decoding for `frame`: `(S, k)` with `S = frame - 24` (or 0) and `k = frame - S`,
@@ -64,7 +71,14 @@ pub fn video_frame_args(src: &Path, out: &Path, frame: u64, fps: Fps) -> Vec<OsS
     let filter = format!(
         "select=eq(n\\,{k}),scale={SNAPSHOT_WIDTH}:-2:flags=bicubic:out_range=full,format=yuvj420p,setsar=1"
     );
-    let mut a = os(&["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-y"]);
+    let mut a = os(&[
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-y",
+    ]);
     a.extend(os(&["-threads", &tools::threads().to_string()]));
     a.extend(os(INPUT_OPTIONS));
     if start > 0 {
@@ -75,8 +89,25 @@ pub fn video_frame_args(src: &Path, out: &Path, frame: u64, fps: Fps) -> Vec<OsS
     a.push("-i".into());
     a.push(src.as_os_str().to_owned());
     a.extend(os(&[
-        "-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf", &filter, "-fps_mode",
-        "passthrough", "-frames:v", "1", "-q:v", JPEG_Q, "-update", "1", "-f", "image2",
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-map_metadata",
+        "-1",
+        "-vf",
+        &filter,
+        "-fps_mode",
+        "passthrough",
+        "-frames:v",
+        "1",
+        "-q:v",
+        JPEG_Q,
+        "-update",
+        "1",
+        "-f",
+        "image2",
     ]));
     a.push(out.as_os_str().to_owned());
     a
@@ -132,7 +163,13 @@ pub async fn extract_video_frame(
     fps: Fps,
     cancel: &CancellationToken,
 ) -> Result<(), PipelineError> {
-    run_tool("ffmpeg", video_frame_args(src, out, frame, fps), work, cancel).await?;
+    run_tool(
+        "ffmpeg",
+        video_frame_args(src, out, frame, fps),
+        work,
+        cancel,
+    )
+    .await?;
     check_written(out).await
 }
 
@@ -159,7 +196,11 @@ async fn check_written(out: &Path) -> Result<(), PipelineError> {
 }
 
 /// The height of the JPEG at `path` (`vipsheader -f height`).
-async fn jpeg_height(path: &Path, work: &Path, cancel: &CancellationToken) -> Result<u32, PipelineError> {
+async fn jpeg_height(
+    path: &Path,
+    work: &Path,
+    cancel: &CancellationToken,
+) -> Result<u32, PipelineError> {
     let out = run_tool(
         "vipsheader",
         vec!["-f".into(), "height".into(), path.into()],
@@ -246,7 +287,8 @@ pub async fn run_snapshot(
             })
         }
         MediaKind::Model => {
-            let glb = dir.join("model.glb");
+            // The render service reads only the render scratch (fix S-1).
+            let (glb, _guard) = model_render::glb_target(ctx)?;
             download(ctx, &c.source_key, &glb).await?;
             model_render::pin_snapshot(ctx, c, &glb).await
         }

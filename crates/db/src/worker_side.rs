@@ -581,8 +581,9 @@ pub async fn queue_gc(
 }
 
 /// Up to `limit` keys of `studio` due for deletion. Keys still in use (the original of a live,
-/// not rejected file, a current rendition of one, or a superseded rendition that must stay:
-/// every `glb_web` and those of files an ever-shared or released version holds) are dropped
+/// not rejected file, a current rendition of one, a superseded rendition that must stay: every
+/// `glb_web` and those of files an ever-shared or released version holds, or the object a
+/// comment snapshot row names, fix C-1/S-7) are dropped
 /// from the queue instead of returned: the collector can never delete a live object, whoever
 /// queued it.
 pub async fn take_gc_batch(
@@ -599,7 +600,8 @@ pub async fn take_gc_batch(
                        and f.status <> 'rejected') \
              or exists (select 1 from app.renditions r join app.files f on f.id = r.file_id \
                         where r.object_key = q.object_key and f.deleted_at is null \
-                          and (r.superseded_at is null or {KEEP_SUPERSEDED})))"
+                          and (r.superseded_at is null or {KEEP_SUPERSEDED})) \
+             or exists (select 1 from app.comment_snapshots cs where cs.object_key = q.object_key))"
     ))
     .bind(studio.as_uuid())
     .bind(now)
@@ -926,6 +928,8 @@ pub struct CommentForSnapshot {
     /// Its object key.
     pub source_key: String,
     pub pin: Option<Value>,
+    /// The comment's number (`#7`): the pin snapshot draws it on its badge (fix C-8).
+    pub number: Option<i32>,
 }
 
 /// The comment to snapshot, or `None` when it must not be: deleted, a draft (`pending`: the
@@ -945,18 +949,21 @@ pub async fn comment_for_snapshot(
         Option<i32>,
         Option<i32>,
         Option<Value>,
+        Option<i32>,
     );
+    // Sent client comments only (fix C-9): never a draft, unrecorded logged feedback or a
+    // studio note.
     let row: Option<Row> = sqlx::query_as(
         "select c.studio_id, c.project_id, c.file_id, f.media_kind, c.frame_index, c.fps_num, \
-                c.fps_den, c.pin \
+                c.fps_den, c.pin, c.number \
          from app.comments c join app.files f on f.id = c.file_id \
-         where c.id = $1 and c.deleted_at is null and c.status not in ('pending', 'logged') \
-           and f.deleted_at is null",
+         where c.id = $1 and c.side = 'client' and c.deleted_at is null \
+           and c.status not in ('pending', 'logged') and f.deleted_at is null",
     )
     .bind(comment.as_uuid())
     .fetch_optional(pool)
     .await?;
-    let Some((studio, project, file, kind, frame, fps_num, fps_den, pin)) = row else {
+    let Some((studio, project, file, kind, frame, fps_num, fps_den, pin, number)) = row else {
         return Ok(None);
     };
     let kind = MediaKind::from_key(&kind).ok_or_else(|| decode_err("media kind", &kind))?;
@@ -1004,6 +1011,7 @@ pub async fn comment_for_snapshot(
         source_rendition,
         source_key,
         pin,
+        number,
     }))
 }
 
@@ -1026,7 +1034,8 @@ pub async fn commit_snapshot(
     }
     let live: Option<(Uuid, Uuid)> = sqlx::query_as(
         "select studio_id, project_id from app.comments \
-         where id = $1 and deleted_at is null and status not in ('pending', 'logged')",
+         where id = $1 and side = 'client' and deleted_at is null \
+           and status not in ('pending', 'logged')",
     )
     .bind(comment.as_uuid())
     .fetch_optional(&mut *tx)
@@ -1099,13 +1108,16 @@ pub async fn commit_snapshot(
 
 /// Commit a model's poster (fenced): a `model_poster` rendition `rendition` at `key`. The
 /// file's other renditions stay current; an earlier poster is superseded and its object queued
-/// for collection. A deleted file gets nothing (the job is cancelled).
+/// for collection. A deleted file gets nothing (the job is cancelled). A poster rendered from a
+/// `glb_web` rendition (`source`) that is no longer current is `Superseded` (fix C-7): an older
+/// render never replaces the poster of a newer model; its object is collected now.
 #[allow(clippy::too_many_arguments)]
 pub async fn commit_poster(
     pool: &PgPool,
     job: &Claimed,
     file: FileId,
     rendition: RenditionId,
+    source: RenditionId,
     key: &str,
     size_bytes: u64,
     width: i32,
@@ -1124,6 +1136,27 @@ pub async fn commit_poster(
         }
         tx.commit().await?;
         return Ok(CommitResult::FileDeleted);
+    }
+    let current_source: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.renditions where id = $1 and file_id = $2 \
+                        and kind = 'glb_web' and superseded_at is null)",
+    )
+    .bind(source.as_uuid())
+    .bind(file.as_uuid())
+    .fetch_one(&mut *tx)
+    .await?;
+    if !current_source {
+        upsert_gc(
+            &mut tx,
+            studio,
+            &[key.to_string()],
+            "superseded_source",
+            now,
+        )
+        .await?;
+        end_locked(&mut tx, job, "superseded_source", now).await?;
+        tx.commit().await?;
+        return Ok(CommitResult::Superseded);
     }
     let old: Vec<String> = sqlx::query_scalar(
         "update app.renditions set superseded_at = $2 \
@@ -1160,6 +1193,23 @@ pub async fn commit_poster(
     }
     tx.commit().await?;
     Ok(CommitResult::Committed)
+}
+
+/// The id and object key of the current `kind` rendition of `file`, if it has one.
+pub async fn current_rendition(
+    pool: &PgPool,
+    file: FileId,
+    kind: Rendition,
+) -> Result<Option<(RenditionId, String)>, sqlx::Error> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "select id, object_key from app.renditions \
+         where file_id = $1 and kind = $2 and superseded_at is null",
+    )
+    .bind(file.as_uuid())
+    .bind(kind.key())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|(id, key)| (RenditionId(id), key)))
 }
 
 /// The object key of the current `kind` rendition of `file`, if it has one.

@@ -132,10 +132,11 @@ RUN ffmpeg -hide_banner -encoders | grep -q libx264 && ffmpeg -hide_banner -vers
     && gltf-validator --version \
     && glb-clean --version \
     && ktx --version
-# The worker's unprivileged user; /scratch is owned by it so a fresh named volume inherits that.
+# The worker's unprivileged user; /scratch and /render-scratch (the render service's only volume,
+# Plan 4 gate S-1) are owned by it so a fresh named volume inherits that.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin xperienz \
-    && mkdir -p /scratch \
-    && chown 10001:10001 /scratch
+    && mkdir -p /scratch /render-scratch \
+    && chown 10001:10001 /scratch /render-scratch
 
 FROM tools AS test
 # The Rust toolchain from the official image (same version as rust-toolchain.toml) plus a C

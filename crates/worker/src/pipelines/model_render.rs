@@ -13,8 +13,14 @@
 //!
 //! The HTTP exchange is a few lines over a TCP socket (`Connection: close`, `Content-Length`
 //! bodies): the worker has no HTTP client crate and Plan 4 adds none.
+//!
+//! Fix S-1 (the review gate): the render service mounts only the render scratch volume
+//! (`RENDER_SCRATCH_DIR`, `/render-scratch` in compose), never the workers' scratch with the
+//! video originals; the worker copies the GLB there into a directory of the job's own
+//! ([`RenderDir`]). Every request carries the shared secret `RENDER_SECRET` in
+//! `X-Render-Token`; the service refuses a request without it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use db::worker_side::CommentForSnapshot;
@@ -119,6 +125,67 @@ pub fn render_url() -> String {
         .unwrap_or_else(|| "http://render:8090".to_string())
 }
 
+/// The shared secret of the render service (`RENDER_SECRET`; empty when unset, which the
+/// service refuses).
+pub fn render_secret() -> String {
+    std::env::var("RENDER_SECRET").unwrap_or_default()
+}
+
+/// The render scratch directory (`RENDER_SCRATCH_DIR`): the only directory the render service
+/// can read. Unset (host tests, a worker without a renderer): the job's own scratch directory.
+pub fn render_scratch_dir() -> Option<PathBuf> {
+    std::env::var_os("RENDER_SCRATCH_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// A job's directory under the render scratch root, removed (with what it holds) when dropped.
+#[derive(Debug)]
+pub struct RenderDir {
+    path: PathBuf,
+}
+
+impl RenderDir {
+    /// `{root}/{job}`, created now (a leftover of an earlier run of the job is emptied).
+    pub fn create(root: &Path, job: uuid::Uuid) -> std::io::Result<RenderDir> {
+        let path = root.join(job.to_string());
+        if path.exists() {
+            std::fs::remove_dir_all(&path)?;
+        }
+        std::fs::create_dir_all(&path)?;
+        Ok(RenderDir { path })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Where the model the renderer reads is copied.
+    pub fn glb(&self) -> PathBuf {
+        self.path.join("model.glb")
+    }
+}
+
+impl Drop for RenderDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Where a job copies the GLB the renderer reads: its own directory in the render scratch (kept
+/// alive by the returned guard until the render is done), or, without `RENDER_SCRATCH_DIR`, its
+/// job directory.
+pub fn glb_target(ctx: &RenderCtx<'_>) -> Result<(PathBuf, Option<RenderDir>), PipelineError> {
+    match render_scratch_dir() {
+        Some(root) => {
+            let dir = RenderDir::create(&root, ctx.job.id.as_uuid())
+                .map_err(|e| PipelineError::Transient("scratch_io", e.to_string()))?;
+            Ok((dir.glb(), Some(dir)))
+        }
+        None => Ok((ctx.dir.path().join("model.glb"), None)),
+    }
+}
+
 fn down(detail: impl Into<String>) -> PipelineError {
     PipelineError::Transient("renderer_down", detail.into())
 }
@@ -149,16 +216,20 @@ pub async fn post_render(
     url: &str,
     body: &Value,
     timeout: Duration,
+    secret: &str,
 ) -> Result<Vec<u8>, PipelineError> {
     let addr = host_port(url)?;
     let payload = body.to_string();
+    if secret.contains(['\r', '\n']) {
+        return Err(failed("RENDER_SECRET must be one line"));
+    }
     let exchange = async {
         let mut sock = TcpStream::connect(&addr)
             .await
             .map_err(|e| down(format!("{addr}: {e}")))?;
         let head = format!(
             "POST /render HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n",
+             X-Render-Token: {secret}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             payload.len()
         );
         sock.write_all(head.as_bytes())
@@ -218,8 +289,9 @@ async fn render_to(
 ) -> Result<(), PipelineError> {
     let url = render_url();
     let body = request_json(req);
+    let secret = render_secret();
     let image = tokio::select! {
-        r = post_render(&url, &body, RENDER_TIMEOUT) => r?,
+        r = post_render(&url, &body, RENDER_TIMEOUT, &secret) => r?,
         _ = ctx.cancel.cancelled() => {
             return Err(PipelineError::Transient("cancelled", String::new()));
         }
@@ -238,8 +310,9 @@ fn pin_f64(v: &Value, key: &str) -> Option<[f64; 3]> {
 }
 
 /// The request a pin snapshot is rendered with: the pin's camera, the look it was placed under
-/// and its badge. `None` for a pin whose stored fields cannot be read (never for a validated one).
-pub fn pin_request(glb_path: &Path, pin: &Value) -> Option<RenderRequest> {
+/// and its badge with the comment's `number` (fix C-8). `None` for a pin whose stored fields
+/// cannot be read (never for a validated one).
+pub fn pin_request(glb_path: &Path, pin: &Value, number: Option<i32>) -> Option<RenderRequest> {
     let look = LookReq {
         mode: pin.get("render_mode")?.as_str()?.to_string(),
         lighting: pin.get("lighting")?.as_str()?.to_string(),
@@ -257,7 +330,7 @@ pub fn pin_request(glb_path: &Path, pin: &Value) -> Option<RenderRequest> {
         }),
         look: Some(look),
         pin: Some(PinReq {
-            number: None,
+            number,
             mesh_path: pin.get("mesh_path")?.as_str()?.to_string(),
             local_point: pin_f64(pin, "local_point")?,
             target: pin_f64(pin, "target")?,
@@ -293,7 +366,11 @@ pub async fn pin_snapshot(
     glb_local: &Path,
 ) -> Result<Rendered, PipelineError> {
     let out = ctx.dir.path().join("snapshot.jpg");
-    let req = match c.pin.as_ref().and_then(|p| pin_request(glb_local, p)) {
+    let req = match c
+        .pin
+        .as_ref()
+        .and_then(|p| pin_request(glb_local, p, c.number))
+    {
         Some(r) => r,
         // A comment on the model without a pin: the model as the poster shows it.
         None => RenderRequest {

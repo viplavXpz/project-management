@@ -34,7 +34,7 @@ use crate::files::{
     FILE_CLIENT_COLS, FILE_COLS, FileClientSummary, FileSummary, client_summary_from, summary_from,
 };
 use crate::history::{self, HistoryKind, NewHistory};
-use crate::review_core::{apply_review_status, is_complete};
+use crate::review_core::{all_items_approved, apply_review_status};
 
 /// The result of a media write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1183,7 +1183,7 @@ pub async fn share(
     // D18, last in the lock order: the first share starts the review milestone. A version
     // whose every item is already approved (carried over after a reopen) completes it at once.
     apply_review_status(conn, v.milestone, ReviewEvent::Shared, by, now).await?;
-    if is_complete(conn, v.milestone).await? {
+    if all_items_approved(conn, v.milestone).await? {
         apply_review_status(conn, v.milestone, ReviewEvent::Completed, by, now).await?;
     }
     Ok(Outcome::Done(client_number))

@@ -65,7 +65,9 @@ pub async fn assignable(
 /// `comment_not_sent` (a logged comment is not sent yet), `comment_closed` (verified, not
 /// changing or resolved), `extra_round_pending` (D6), `not_on_project` (the assignee).
 /// `NotFound` when the caller cannot see the comment (drafts never). Idempotent for the same
-/// assignee. Audited with before and after; `updated_at` moves so polling shows it.
+/// assignee. Audited with before and after. The comment row is not touched (S-5, fix round A:
+/// its `updated_at` is what the client's poll reads; an assignment is studio-only, and the
+/// studio's list is always read whole).
 pub async fn assign(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -142,7 +144,6 @@ pub async fn assign(
                 .await?;
         }
     }
-    touch(conn, &[comment.as_uuid()], now).await?;
     record(
         conn,
         audit_entry(
@@ -160,20 +161,6 @@ pub async fn assign(
     )
     .await?;
     Ok(Outcome::Done(()))
-}
-
-/// Move `updated_at` so a polling reader sees the change.
-async fn touch(
-    conn: &mut PgConnection,
-    comments: &[Uuid],
-    now: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("update app.comments set updated_at = greatest(updated_at, $2) where id = any($1)")
-        .bind(comments)
-        .bind(now)
-        .execute(conn)
-        .await?;
-    Ok(())
 }
 
 /// Drop every assignment `user` holds on `project` (they left the project's studio people).
@@ -196,7 +183,6 @@ pub async fn clear_for_user(
     if gone.is_empty() {
         return Ok(0);
     }
-    touch(conn, &gone, now).await?;
     for c in &gone {
         record(
             conn,

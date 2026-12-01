@@ -923,6 +923,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "next_version_number",
         "on_behalf_matches",
         "on_behalf_subject_open",
+        "recording_decision",
         "release_unassigned",
         "review_complete",
         "revoke_user_sessions",

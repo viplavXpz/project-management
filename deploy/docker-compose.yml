@@ -245,6 +245,15 @@ services:
     # Must not exceed the host's CPU count. Two jobs at a time, so each tool gets
     # WORKER_GENERAL_TOOL_THREADS threads (CPUs / 2).
     cpus: ${WORKER_GENERAL_CPUS:-2}
+    # The default network (Postgres, storage) and the render network (the render service only).
+    networks:
+      - default
+      - render
+    # Its scratch as every worker's, plus the render scratch: the only directory the render
+    # service can read. The worker copies a model there for a render and removes it after.
+    volumes:
+      - ${XP_SCRATCH_HOST_PATH:-worker_scratch}:/scratch
+      - render_scratch:/render-scratch
     environment:
       <<: *worker-env
       WORKER_POOL: general
@@ -252,12 +261,17 @@ services:
       SCRATCH_DIR: /scratch/general
       TOOL_THREADS: ${WORKER_GENERAL_TOOL_THREADS:-1}
       RENDER_URL: http://render:8090
+      RENDER_SCRATCH_DIR: /render-scratch
+      RENDER_SECRET: ${RENDER_SECRET:?set RENDER_SECRET (openssl rand -hex 32) in deploy/.env}
 
 
   # The 3D render service (Plan 4, D30): posters of models and pin snapshots, drawn by the viewer
-  # core in headless Chromium. Internal network only (no ports, never reached from outside), a
-  # read-only root, no capabilities, and the workers' scratch volume read-only: the worker puts a
-  # GLB there and sends the path. The general worker reaches it as http://render:8090.
+  # core in headless Chromium. Gate S-1: it sits alone with worker-general on the `render`
+  # network, which is `internal: true` (no route to the internet) and has nothing else on it (no
+  # Postgres, no API, no storage); it publishes no ports; it mounts only the render scratch
+  # volume, read-only (never the workers' scratch with the video originals); and it answers only
+  # requests carrying RENDER_SECRET. A read-only root and no capabilities. The general worker
+  # reaches it as http://render:8090.
   render:
     build:
       context: ..
@@ -277,10 +291,13 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    networks:
+      - render
     environment:
-      SCRATCH_ROOT: /scratch
+      SCRATCH_ROOT: /render-scratch
+      RENDER_SECRET: ${RENDER_SECRET:?set RENDER_SECRET (openssl rand -hex 32) in deploy/.env}
     volumes:
-      - ${XP_SCRATCH_HOST_PATH:-worker_scratch}:/scratch:ro
+      - render_scratch:/render-scratch:ro
 
   caddy:
     image: caddy:2.11
@@ -322,9 +339,18 @@ services:
         condition: service_healthy
     restart: "no"
 
+networks:
+  # Everything but the render service.
+  default:
+  # Gate S-1: the render service and worker-general only; internal (no route out).
+  render:
+    internal: true
+
 volumes:
   pgdata:
   # Worker scratch (media copies and tool outputs); unused when XP_SCRATCH_HOST_PATH is set.
   worker_scratch:
+  # The models the render service reads (worker-general writes, render reads only).
+  render_scratch:
   caddy_data:
   caddy_config:

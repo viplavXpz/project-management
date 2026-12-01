@@ -526,30 +526,100 @@ async fn concurrent_sends_make_one_round(pool: PgPool) {
     assert_eq!(w.n("select count(*) from app.rounds").await, 1);
 }
 
+/// Fix C-11: a real race. The client has not started (an approval-only answer, no draft), so
+/// the order decides: both requests queue on the project lock (held by a third transaction
+/// until both wait), in a chosen order, and the second sees what the first did.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn send_vs_unshare_race(pool: PgPool) {
-    let w = w(pool).await;
-    w.draft(w.items[0], w.rv).await;
-    let (drafts, verdicts) = w.batch(w.cl, w.v1).await;
-    let input = SendInput {
-        version: w.v1,
-        expected_drafts: drafts,
-        expected_verdicts: verdicts,
-        approve_items: vec![],
-    };
-    let unshare = async {
-        with_user(&w.db.app, w.lead, async |c| {
-            db::versions::unshare(c, w.p1, w.v1, w.lead, t(1)).await
-        })
-        .await
-        .unwrap()
-    };
-    let (o, u) = tokio::join!(w.send_raw(w.cl, LEAD, input, t(1)), unshare);
-    // Serialised on the project lock. The client had started (a draft), so the unshare is
-    // refused either way (Plan 4 D24) and the send makes its one round.
-    assert_eq!(u, Outcome::Refused("client_reviewing"));
-    assert!(matches!(o, SendOutcome::Sent { .. }), "{o:?}");
-    assert_eq!(w.n("select count(*) from app.rounds").await, 1);
+    race_send_unshare(pool, true).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn unshare_vs_send_race(pool: PgPool) {
+    race_send_unshare(pool, false).await;
+}
+
+async fn race_send_unshare(pool: PgPool, send_first: bool) {
+    {
+        let w = w(pool).await;
+        let input = SendInput {
+            version: w.v1,
+            expected_drafts: vec![],
+            expected_verdicts: vec![],
+            approve_items: vec![w.items[0]],
+        };
+        let waiting = || async {
+            w.n("select count(*) from pg_stat_activity \
+                 where datname = current_database() and wait_event_type = 'Lock'")
+                .await
+        };
+        let mut gate = w.db.admin.begin().await.unwrap();
+        sqlx::query("select 1 from app.projects where id = $1 for update")
+            .bind(w.p1.as_uuid())
+            .execute(&mut *gate)
+            .await
+            .unwrap();
+        let send = w.send_raw(w.cl, LEAD, input, t(1));
+        let unshare = async {
+            with_user(&w.db.app, w.lead, async |c| {
+                db::versions::unshare(c, w.p1, w.v1, w.lead, t(1)).await
+            })
+            .await
+            .unwrap()
+        };
+        let release = async {
+            // Both wait on the gate before it opens.
+            for _ in 0..500 {
+                if waiting().await >= 2 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(
+                waiting().await,
+                2,
+                "both requests queue on the project lock"
+            );
+            gate.commit().await.unwrap();
+        };
+        // The first in the queue starts first; the other is started once it waits.
+        let (o, u, ()) = if send_first {
+            let (o, (u, ())) = tokio::join!(send, async {
+                while waiting().await < 1 {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                tokio::join!(unshare, release)
+            });
+            (o, u, ())
+        } else {
+            let (u, (o, ())) = tokio::join!(unshare, async {
+                while waiting().await < 1 {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                tokio::join!(send, release)
+            });
+            (o, u, ())
+        };
+        let shared: String =
+            sqlx::query_scalar("select visibility from app.versions where id = $1")
+                .bind(w.v1.as_uuid())
+                .fetch_one(&w.db.admin)
+                .await
+                .unwrap();
+        if send_first {
+            // The approval landed on the shared version; the client has started: no unshare.
+            assert!(matches!(o, SendOutcome::Sent { round: None, .. }), "{o:?}");
+            assert_eq!(u, Outcome::Refused("client_reviewing"));
+            assert_eq!(shared, "shared");
+            assert_eq!(w.n("select count(*) from app.approvals").await, 1);
+        } else {
+            // Taken back first: the client no longer sees the version at all.
+            assert_eq!(u, Outcome::Done(()));
+            assert_eq!(o, SendOutcome::NotFound);
+            assert_eq!(shared, "internal");
+            assert_eq!(w.n("select count(*) from app.approvals").await, 0);
+        }
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1161,31 +1231,37 @@ async fn late_send_flags_delay_once(pool: PgPool) {
             d(12, 4)
         )]
     );
-    // A round recorded late but agreed on time: no flag.
-    w.logged(w.items[1]).await;
-    sent(&w.record(w.v1, vec![], &[], d(12, 2), t(5)).await);
-    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 1);
-    // Agreed late: flagged with the day agreed, "(recorded by the studio)".
+    // A later late answer on the same version adds none (fix C-11: one flag per version).
     w.logged(w.items[1]).await;
     sent(&w.record(w.v1, vec![], &[], d(12, 3), t(5)).await);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 1);
+    // The next version: a round recorded late but agreed on time adds no flag.
+    let (v2, items2) = w.version(2, w.files, Some(2)).await;
+    w.s.set_feedback_due(v2.as_uuid(), d(12, 7)).await.unwrap();
+    w.logged(items2[1]).await;
+    sent(&w.record(v2, vec![], &[], d(12, 7), t(9)).await);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 1);
+    // Agreed late: flagged with the day agreed, "(recorded by the studio)".
+    w.logged(items2[1]).await;
+    sent(&w.record(v2, vec![], &[], d(12, 8), t(9)).await);
     let note: String = sqlx::query_scalar(
-        "select note from app.client_delay_flags where arrived_on = '2026-12-03'",
+        "select note from app.client_delay_flags where arrived_on = '2026-12-08'",
     )
     .fetch_one(&w.db.admin)
     .await
     .unwrap();
     assert_eq!(
         note,
-        "Feedback was due Wed 2 Dec and arrived Thu 3 Dec, 1 day late (recorded by the studio)"
+        "Feedback was due Mon 7 Dec and arrived Tue 8 Dec, 1 day late (recorded by the studio)"
     );
-    // A late approval: one flag.
+    // A late approval of that version adds none either.
     let o = with_user(&w.db.app, w.cl, async |c| {
-        approve_version(c, w.p1, w.cl, w.v1, t(6)).await
+        approve_version(c, w.p1, w.cl, v2, t(10)).await
     })
     .await
     .unwrap();
     assert!(matches!(o, ApproveOutcome::Approved { .. }));
-    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 3);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 2);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1478,5 +1554,477 @@ async fn date_change_decide_uses_shared_primitive(pool: PgPool) {
         Side::Client,
         w.artist,
         w.roles.lead,
+    );
+}
+
+// =============================================================================================
+// Plan 4 fix round A (gate findings C-2, C-4, C-5, C-6, C-11, P-2, S-4)
+// =============================================================================================
+
+impl W {
+    /// Check "looks good" on `c` as `who` (a client draft mark).
+    async fn check(&self, who: UserId, c: CommentId) {
+        let o = with_user(&self.db.app, who, async |conn| {
+            db::verdicts::set_verdict(conn, self.p1, c, who, true, t(3)).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(o, Outcome::Done(()));
+    }
+
+    async fn client_started(&self, v: VersionId) -> bool {
+        with_user(&self.db.app, self.lead, async |c| {
+            db::rounds::client_started(c, v).await
+        })
+        .await
+        .unwrap()
+    }
+
+    /// The pending extra round of a fresh send (limit 0): its round and its one comment.
+    async fn pending_extra(&self) -> (RoundId, CommentId) {
+        self.set_limit(0, "any_member").await;
+        let c = self.draft(self.items[0], self.rv).await;
+        let (round, _, extra, _) = sent(&self.send_all(self.cl, LEAD, self.v1, &[], t(1)).await);
+        assert!(extra);
+        (round, c)
+    }
+
+    async fn approve(&self, who: UserId, v: VersionId, now: DateTime<Utc>) -> ApproveOutcome {
+        with_user(&self.db.app, who, async |c| {
+            approve_version(c, self.p1, who, v, now).await
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn reopen(&self, now: DateTime<Utc>) -> Outcome<()> {
+        with_user(&self.db.app, self.lead, async |c| {
+            db::milestones::reopen_review(
+                c,
+                self.ms,
+                "The client changed the brand colour",
+                self.lead,
+                now,
+            )
+            .await
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn facts(&self, who: UserId, v: VersionId) -> domain::review::ReviewFacts {
+        with_user(&self.db.app, who, async |c| {
+            db::review_core::review_facts(c, v).await
+        })
+        .await
+        .unwrap()
+        .unwrap()
+    }
+}
+
+/// C-2: a send of "looks good" checks only (no comments, no approvals) is not a round, but it
+/// is audited and has a history line like every client answer.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn verdicts_only_send_is_audited_and_in_history(pool: PgPool) {
+    let w = w(pool).await;
+    let (v2, _, c) = w.addressed_world().await;
+    w.check(w.rv, c).await;
+    let o = w.send_all(w.cl, LEAD, v2, &[], t(3)).await;
+    assert!(matches!(o, SendOutcome::Sent { round: None, .. }), "{o:?}");
+    assert_eq!(w.comment(c).await.0, "verified");
+    let audits: Vec<serde_json::Value> =
+        sqlx::query_scalar("select data from app.audit_events where action = 'verdicts.sent'")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(audits.len(), 1, "one audit row");
+    assert_eq!(audits[0]["verdicts"], serde_json::json!([c]));
+    let (side, facts): (String, serde_json::Value) = sqlx::query_as(
+        "select actor_side, facts from app.project_history where kind = 'changes_checked'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(side, "client");
+    assert_eq!(facts["checked"], 1);
+}
+
+/// C-2: once the client checked a change of a version (verified or still needs work), the
+/// client has started on it (the version can no longer be taken back).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn checked_changes_count_as_client_started(pool: PgPool) {
+    let w = w(pool).await;
+    let (v2, _, c) = w.addressed_world().await;
+    assert!(!w.client_started(v2).await);
+    w.check(w.rv, c).await;
+    sent_none(&w.send_all(w.cl, LEAD, v2, &[], t(3)).await);
+    assert!(
+        w.client_started(v2).await,
+        "a verified change of v2 is the client's answer"
+    );
+    let unshare = with_user(&w.db.app, w.lead, async |conn| {
+        db::versions::unshare(conn, w.p1, v2, w.lead, t(4)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(unshare, Outcome::Refused("client_reviewing"));
+}
+
+fn sent_none(o: &SendOutcome) {
+    assert!(matches!(o, SendOutcome::Sent { round: None, .. }), "{o:?}");
+}
+
+/// C-4: the comments of an extra round waiting for a Lead cannot be ticked as addressed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn extra_round_pending_refuses_ticks(pool: PgPool) {
+    let w = w(pool).await;
+    let (_, c) = w.pending_extra().await;
+    let (v2, _) = w.version(2, w.files, None).await;
+    let o = with_user(&w.db.app, w.lead, async |conn| {
+        db::addresses::mark(conn, w.p1, v2, c, w.lead, t(2)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(o, Outcome::Refused("extra_round_pending"));
+}
+
+/// C-4: a share skips ticks on comments of a pending extra round (ticked before the round was
+/// sent as extra), and a decline removes them.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn share_skips_and_decline_unticks_pending_extra_comments(pool: PgPool) {
+    let w = w(pool).await;
+    let (round, c) = w.pending_extra().await;
+    let (v2, _) = w.version(2, w.files, None).await;
+    let (v3, _) = w.version(3, w.files, None).await;
+    for v in [v2, v3] {
+        sqlx::query(
+            "insert into app.comment_addresses (comment_id, version_id, studio_id, project_id, \
+             marked_by, marked_at) values ($1, $2, $3, $4, $5, now())",
+        )
+        .bind(c.as_uuid())
+        .bind(v.as_uuid())
+        .bind(w.s.id.as_uuid())
+        .bind(w.p1.as_uuid())
+        .bind(w.lead.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let shared = with_user(&w.db.app, w.lead, async |conn| {
+        db::versions::share(conn, w.p1, v2, w.lead, t(2)).await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(shared, Outcome::Done(_)), "{shared:?}");
+    assert_eq!(
+        w.comment(c).await.0,
+        "open",
+        "the share skipped the waiting comment"
+    );
+    let q: Uuid = sqlx::query_scalar("select id from app.approval_requests where round_id = $1")
+        .bind(round.as_uuid())
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let d = with_user(&w.db.app, w.lead, async |conn| {
+        decide_extra(
+            conn,
+            w.p1,
+            ApprovalRequestId(q),
+            Decision::Decline,
+            Some("Out of scope"),
+            w.lead,
+            t(3),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(d, DecideOutcome::Declined);
+    assert_eq!(
+        w.n(&format!(
+            "select count(*) from app.comment_addresses where comment_id = '{}'",
+            c.as_uuid()
+        ))
+        .await,
+        0,
+        "the decline unticked the closed comment"
+    );
+}
+
+/// C-5 (ruling): a client send that would complete the review while also sending comments is
+/// refused; the comments go first.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn send_completing_with_comments_is_refused(pool: PgPool) {
+    let w = w(pool).await;
+    w.draft(w.items[0], w.rv).await;
+    let o = w.send_all(w.cl, LEAD, w.v1, &w.items, t(1)).await;
+    assert_eq!(o, SendOutcome::Refused("send_comments_first"));
+    assert_eq!(w.n("select count(*) from app.rounds").await, 0);
+    assert_eq!(w.n("select count(*) from app.approvals").await, 0);
+    // Approving part of the version with the comments is fine.
+    let o = w.send_all(w.cl, LEAD, w.v1, &[w.items[1]], t(1)).await;
+    assert!(!sent(&o).3);
+}
+
+/// C-6 (ruling): after Reopen review and until it is approved again the client may comment,
+/// the review does not read Approved and the release gate is closed; approving again completes.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reopened_review_takes_comments_until_approved_again(pool: PgPool) {
+    let w = w(pool).await;
+    assert!(matches!(
+        w.approve(w.cl, w.v1, t(2)).await,
+        ApproveOutcome::Approved {
+            milestone_done: true
+        }
+    ));
+    assert!(w.facts(w.cl, w.v1).await.complete);
+    assert_eq!(w.reopen(t(3)).await, Outcome::Done(()));
+    let f = w.facts(w.cl, w.v1).await;
+    assert!(!f.complete, "a reopened review is not complete");
+    assert_eq!(domain::review::client_may_comment(&f), Ok(()));
+    assert_eq!(
+        domain::review::review_state(&f),
+        domain::review::ReviewState::WithClient
+    );
+    let gate = with_user(&w.db.app, w.lead, async |c| {
+        db::review_state::release_facts(c, w.p1, w.ms).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(domain::review::release_gate(&gate.0), Err("not_approved"));
+    // The client comments and sends.
+    w.draft(w.items[0], w.rv).await;
+    let (_, _, _, done) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(4)).await);
+    assert!(!done);
+    assert_eq!(
+        domain::review::review_state(&w.facts(w.cl, w.v1).await),
+        domain::review::ReviewState::WithStudio
+    );
+    // Approved again: complete, Done, the gate open.
+    assert!(matches!(
+        w.approve(w.cl, w.v1, t(5)).await,
+        ApproveOutcome::Approved {
+            milestone_done: true
+        }
+    ));
+    assert_eq!(w.milestone_status().await.0, "done");
+    assert!(w.facts(w.cl, w.v1).await.complete);
+}
+
+/// C-6: an archived project's review cannot be reopened.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reopen_refuses_archived_projects(pool: PgPool) {
+    let w = w(pool).await;
+    assert!(matches!(
+        w.approve(w.cl, w.v1, t(2)).await,
+        ApproveOutcome::Approved { .. }
+    ));
+    sqlx::query("update app.projects set archived_at = now() where id = $1")
+        .bind(w.p1.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(w.reopen(t(3)).await, Outcome::Refused("project_archived"));
+    assert_eq!(w.milestone_status().await.0, "done");
+}
+
+/// C-11: one automatic delay flag per version, however many late answers it gets.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn one_delay_flag_per_version(pool: PgPool) {
+    let w = w(pool).await;
+    w.s.set_feedback_due(w.v1.as_uuid(), d(12, 2))
+        .await
+        .unwrap();
+    w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(4)).await);
+    w.draft(w.items[1], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(5)).await);
+    assert!(matches!(
+        w.approve(w.cl, w.v1, t(6)).await,
+        ApproveOutcome::Approved { .. }
+    ));
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 1);
+}
+
+/// C-11: a recorded "still needs work" reopens only a comment addressed in the version it is
+/// logged on (the client's rule): not one addressed in an earlier version.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_reopen_only_of_changes_addressed_here(pool: PgPool) {
+    let w = w(pool).await;
+    let (_, _, c) = w.addressed_world().await;
+    let (v3, items3) = w.version(3, w.files, Some(3)).await;
+    let log = with_user(&w.db.app, w.lead, async |conn| {
+        db::comments::create_logged(
+            conn,
+            w.p1,
+            w.lead,
+            &db::comments::NewComment {
+                version: v3,
+                item: items3[0],
+                body: "Client: still too light",
+                anchor: domain::review::AnchorInput {
+                    mark: domain::review::Mark::Whole,
+                    frame: None,
+                    range: None,
+                },
+                reopens: Some(c),
+            },
+            t(3),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(log, Outcome::Refused("not_addressed"));
+}
+
+/// P-2: the studio records an answer that is only checks (no logged comment): not a round, the
+/// checks applied, one `approval` record, audited, with a history line carrying the note.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_checks_only_answer(pool: PgPool) {
+    let w = w(pool).await;
+    let (v2, _, c) = w.addressed_world().await;
+    let o = w.record(v2, vec![(c, true)], &[], d(12, 3), t(3)).await;
+    sent_none(&o);
+    assert_eq!(w.comment(c).await.0, "verified");
+    assert_eq!(
+        w.n("select count(*) from app.rounds where on_behalf_id is not null")
+            .await,
+        0
+    );
+    let (kind, side, note): (String, String, String) = sqlx::query_as(
+        "select h.kind, h.actor_side, r.note from app.project_history h \
+         join app.on_behalf_records r on r.id = h.on_behalf_id",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (kind.as_str(), side.as_str(), note.as_str()),
+        ("changes_checked", "studio", "Agreed on the review call.")
+    );
+    let audit: serde_json::Value =
+        sqlx::query_scalar("select data from app.audit_events where action = 'verdicts.sent'")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert!(audit["on_behalf"].is_object(), "{audit}");
+    // Nothing at all: nothing to record.
+    let o = w.record(v2, vec![], &[], d(12, 3), t(3)).await;
+    assert_eq!(o, SendOutcome::Refused("nothing_to_record"));
+}
+
+/// P-2: item approvals recorded without comments, twice on one version (one item, then the
+/// other): each its own answer with its own record; the second completes the review.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn recorded_item_approvals_only_answers(pool: PgPool) {
+    let w = w(pool).await;
+    sent_none(&w.record(w.v1, vec![], &[w.items[0]], d(12, 2), t(2)).await);
+    let o = w.record(w.v1, vec![], &[w.items[1]], d(12, 3), t(3)).await;
+    assert!(
+        matches!(
+            o,
+            SendOutcome::Sent {
+                round: None,
+                milestone_done: true,
+                ..
+            }
+        ),
+        "{o:?}"
+    );
+    assert_eq!(
+        w.n(
+            "select count(*) from app.approvals a join app.on_behalf_records r \
+             on r.id = a.on_behalf_id where r.subject_kind = 'approval' and a.round_id is null"
+        )
+        .await,
+        2
+    );
+    assert_eq!(w.n("select count(*) from app.on_behalf_records").await, 2);
+    assert_eq!(
+        w.n(
+            "select count(*) from app.project_history where kind = 'version_approved' \
+             and on_behalf_id is not null"
+        )
+        .await,
+        2
+    );
+}
+
+/// S-4: the database backstop for studio contexts: an addressed comment moves to verified or
+/// reopened only inside a recorded decision, a logged comment opens only into a recorded
+/// round, and a sent comment's number, round and send time never change.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_comment_moves_are_backstopped(pool: PgPool) {
+    let w = w(pool).await;
+    let (v2, items2, c) = w.addressed_world().await;
+    let raw = |sql: String| {
+        let w = &w;
+        async move {
+            with_user(&w.db.app, w.lead, async |conn| {
+                sqlx::query(&sql).execute(conn).await.map(|_| ())
+            })
+            .await
+            .map_err(|e| e.to_string())
+        }
+    };
+    let err = raw(format!(
+        "update app.comments set status = 'verified' where id = '{}'",
+        c.as_uuid()
+    ))
+    .await
+    .unwrap_err();
+    assert!(err.contains("comment_not_recorded"), "{err}");
+    // A logged comment into a round the client sent (no record): refused.
+    let logged = w.logged(items2[0]).await;
+    let client_round: Uuid =
+        sqlx::query_scalar("select id from app.rounds order by number limit 1")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let err = raw(format!(
+        "update app.comments set status = 'open', number = 9, round_id = '{client_round}', \
+         sent_at = now() where id = '{}'",
+        logged.as_uuid()
+    ))
+    .await
+    .unwrap_err();
+    assert!(err.contains("comment_not_recorded"), "{err}");
+    // A sent comment's number is fixed.
+    let err = raw(format!(
+        "update app.comments set number = 42 where id = '{}'",
+        c.as_uuid()
+    ))
+    .await
+    .unwrap_err();
+    assert!(err.contains("comment_fixed"), "{err}");
+    // The recorded flows still work.
+    sent(&w.record(v2, vec![(c, true)], &[], d(12, 3), t(3)).await);
+    assert_eq!(w.comment(c).await.0, "verified");
+}
+
+/// P-1 support (fix round A): the studio's list of a version also holds the comments that
+/// version addressed (made on earlier versions), so Log mode can record "still needs work".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_list_of_a_version_holds_what_it_addressed(pool: PgPool) {
+    let w = w(pool).await;
+    let (v2, _, c) = w.addressed_world().await;
+    let rows = with_user(&w.db.app, w.lead, async |conn| {
+        db::comments::list_studio(
+            conn,
+            w.p1,
+            &db::comments::StudioFilter {
+                version: Some(v2),
+                ..Default::default()
+            },
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(
+        rows.iter().any(|r| r.id == c && r.addressed_in == Some(v2)),
+        "{rows:?}"
     );
 }

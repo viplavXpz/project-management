@@ -208,6 +208,8 @@ pub enum HistoryKind {
     ExtraRoundRequested,
     ExtraRoundDecided,
     ReviewReopened,
+    /// Changes checked ("looks good") without comments or approvals (fix round A).
+    ChangesChecked,
 }
 
 impl From<db::history::HistoryKind> for HistoryKind {
@@ -225,6 +227,7 @@ impl From<db::history::HistoryKind> for HistoryKind {
             K::ExtraRoundRequested => HistoryKind::ExtraRoundRequested,
             K::ExtraRoundDecided => HistoryKind::ExtraRoundDecided,
             K::ReviewReopened => HistoryKind::ReviewReopened,
+            K::ChangesChecked => HistoryKind::ChangesChecked,
         }
     }
 }
@@ -272,7 +275,8 @@ pub struct FinalsFacts {
 /// `project_history.facts`; every field but the milestone is optional by kind:
 /// `feedback_sent` (round, comments, items_approved, extra), `items_approved` (round,
 /// items_approved), `version_approved` (items_approved), `extra_round_requested` (round),
-/// `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason).
+/// `extra_round_decided` (round, decision, reason when declined), `review_reopened` (reason),
+/// `changes_checked` (checked).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReviewEventFacts {
     pub milestone_name: String,
@@ -287,6 +291,9 @@ pub struct ReviewEventFacts {
     pub items_approved: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<bool>,
+    /// `changes_checked`: how many changes the answer checked "looks good".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<i32>,
     /// `approved | declined` (extra-round decisions).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
@@ -325,7 +332,8 @@ impl HistoryFactsClient {
             | K::VersionApproved
             | K::ExtraRoundRequested
             | K::ExtraRoundDecided
-            | K::ReviewReopened => serde_json::from_value(facts)
+            | K::ReviewReopened
+            | K::ChangesChecked => serde_json::from_value(facts)
                 .ok()
                 .map(HistoryFactsClient::Review),
         }

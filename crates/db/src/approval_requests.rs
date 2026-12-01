@@ -92,6 +92,7 @@ pub async fn decide_extra(
     .execute(&mut *conn)
     .await?;
     let mut closed: Vec<Uuid> = Vec::new();
+    let mut unticked: u64 = 0;
     if next == ApprovalStatus::Declined {
         let reason = decline_reason(note.as_deref().unwrap_or_default());
         if counted {
@@ -123,6 +124,13 @@ pub async fn decide_extra(
         .bind(now)
         .execute(&mut *conn)
         .await?;
+        // C-4 (fix round A): a declined round's comments are not changing, so no version
+        // addresses them: their ticks go too.
+        unticked = sqlx::query("delete from app.comment_addresses where comment_id = any($1)")
+            .bind(&closed)
+            .execute(&mut *conn)
+            .await?
+            .rows_affected();
     }
     let decision = if next == ApprovalStatus::Approved {
         "approved"
@@ -170,6 +178,7 @@ pub async fn decide_extra(
                 "number": number,
                 "note": note,
                 "comments_closed": closed,
+                "ticks_removed": unticked,
                 "before": { "status": "pending", "counted": counted },
                 "after": {
                     "status": next.as_str(),

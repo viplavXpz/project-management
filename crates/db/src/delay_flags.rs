@@ -3,7 +3,7 @@
 //! Plan 4 creates the same record automatically (`source = 'auto'`, [`create_auto`]).
 
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::ids::{DelayFlagId, MilestoneId, ProjectId, UserId};
+use domain::ids::{DelayFlagId, MilestoneId, ProjectId, UserId, VersionId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -116,11 +116,15 @@ pub async fn create(
 /// day agreed). `None`, and nothing written, when it was not late. Written in the caller's
 /// transaction, after its project lock: by a client inside the review window (policy
 /// `app_insert_client_auto`), or by the studio. The id is generated here and nothing is read
-/// back (a client cannot read flags, so no `RETURNING`). Studio only to read.
+/// back (a client cannot read flags, so no `RETURNING`). Studio only to read. One per version
+/// (fix round A, C-11): a later late answer on a flagged version writes nothing (the id is then
+/// returned but unused).
+#[allow(clippy::too_many_arguments)]
 pub async fn create_auto(
     conn: &mut PgConnection,
     project: ProjectId,
     milestone: MilestoneId,
+    version: VersionId,
     due: NaiveDate,
     arrived: NaiveDate,
     recorded: bool,
@@ -135,8 +139,10 @@ pub async fn create_auto(
     let id = DelayFlagId::new();
     sqlx::query(
         "insert into app.client_delay_flags \
-         (id, studio_id, project_id, milestone_id, expected_on, arrived_on, note, source, flagged_by, created_at) \
-         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, 'auto', null, $7)",
+         (id, studio_id, project_id, milestone_id, version_id, expected_on, arrived_on, note, source, \
+          flagged_by, created_at) \
+         values ($1, app.current_studio_id(), $2, $3, $8, $4, $5, $6, 'auto', null, $7) \
+         on conflict do nothing",
     )
     .bind(id.as_uuid())
     .bind(project.as_uuid())
@@ -145,6 +151,7 @@ pub async fn create_auto(
     .bind(arrived)
     .bind(&note)
     .bind(now)
+    .bind(version.as_uuid())
     .execute(conn)
     .await?;
     Ok(Some(id))

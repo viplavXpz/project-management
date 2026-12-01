@@ -12,13 +12,15 @@
 //!   `review::client_powers`): `200 {round_id?, number?, extra, rounds_used, milestone_done}`;
 //!   `409 {error: "batch_changed", drafts, verdicts}`; `422 nothing_to_send | cannot_send |
 //!   extra_round_needs_lead | cannot_approve | item_not_in_version | not_current_review |
+//!   send_comments_first (comments and the approval that would complete the review in one send) |
 //!   review_approved | project_archived`. A send without drafts is not a round (D4): no
 //!   `round_id`/`number`.
 //! - `POST …/versions/{vid}/approve` (`version.approve`): `200 {milestone_done}`;
 //!   `422 pending_comments | review_approved | not_current_review | project_archived`.
 //! - `POST …/versions/{vid}/record-feedback {logged, verdicts: [{comment_id, verified}],
 //!   checkable, approve_items, agreed}` (`client_decision.record`, D38): `200` as a send;
-//!   `409 {error: "batch_changed", logged, verdicts}` (`checkable` is the list of addressed
+//!   `409 {error: "batch_changed", logged, verdicts}`; an answer without logged comments (checks
+//!   or item approvals only) is recorded without a round (fix round A, P-2) (`checkable` is the list of addressed
 //!   comments the dialog showed; `verdicts` in the 409 is the current one); `422
 //!   nothing_to_record | not_addressed | item_not_in_version | not_current_review |
 //!   review_approved | project_archived` and the agreement codes.
@@ -677,6 +679,8 @@ pub struct RoundClient {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extra_status: Option<ApprovalStatus>,
     pub counted: bool,
+    /// Only for a declined extra round: "Extra round not accepted: {note}". Any other "not
+    /// counted" reason is the studio's own and never sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_counted_reason: Option<String>,
     pub sent_by: RoundSenderClient,
@@ -732,6 +736,9 @@ enum RoundsDoc {
 }
 
 fn client_round(r: RoundRow) -> RoundClient {
+    // S-2 (fix round A): a Lead's "not counted" reason is the studio's own; the client reads a
+    // reason only for its declined extra round (the decline note it was told).
+    let declined = r.extra && r.extra_status == Some(ApprovalStatus::Declined);
     RoundClient {
         id: r.id.as_uuid(),
         number: r.number,
@@ -742,7 +749,7 @@ fn client_round(r: RoundRow) -> RoundClient {
         extra: r.extra,
         extra_status: r.extra_status,
         counted: r.counted,
-        not_counted_reason: r.not_counted_reason,
+        not_counted_reason: if declined { r.not_counted_reason } else { None },
         sent_by: match r.sent_by_side {
             Side::Client => RoundSenderClient::Client {
                 name: r.sent_by_name,

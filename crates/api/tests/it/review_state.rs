@@ -674,6 +674,15 @@ async fn reopen_review_route(pool: PgPool) {
     let m = w.milestone_review(&w.lena_s, w.m1).await;
     assert_eq!(m["milestone_status"], "in_progress");
     assert_eq!(m["reopen_reason"], "One more pass on the logo.");
+    // P-8 / C-6 (fix round A): both sides read the review as reopened (not Approved), and it
+    // is the client's turn again.
+    assert_eq!(m["reopened"], true, "{m}");
+    assert_eq!(m["state"], "with_client", "{m}");
+    let c = w.milestone_review(&w.riya_s, w.m1).await;
+    assert_eq!(c["reopened"], true, "{c}");
+    assert_eq!(c["state"], "with_client", "{c}");
+    assert_eq!(c["reopen_reason"], "One more pass on the logo.", "{c}");
+    assert!(c["reopened_at"].is_string(), "{c}");
     let history = w
         .ok(
             Method::GET,
