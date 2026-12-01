@@ -5,7 +5,9 @@
 	would drop the overlay) the stage fills the viewport with CSS instead; Escape leaves it.
 	Plan 4: `overlay` draws the annotation and marker layers over the media's content box (video
 	and stills; under the watermark, which stays on top); `seek(frame)` pauses and shows a frame;
-	`exactFrames`, `ticks`, `range` and `onrangekey` reach the video player.
+	`exactFrames`, `ticks`, `range` and `onrangekey` reach the video player. Models (Slice C):
+	`pins`, `pinMode`, `onpin`, `onselectpin`, `selectedPin`, `studioTools` and `onsavelook` reach
+	the 3D viewer, which also shows the studio look from the manifest.
 -->
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
@@ -16,6 +18,7 @@
 	import VideoPlayer from './VideoPlayer.svelte';
 	import Watermark from './Watermark.svelte';
 	import { isStudioManifest, type MediaManifest } from './types';
+	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
 
 	let {
 		manifest,
@@ -28,7 +31,14 @@
 		overlay,
 		ticks = [],
 		range = null,
-		onrangekey
+		onrangekey,
+		pins = [],
+		pinMode = false,
+		onpin,
+		onselectpin,
+		selectedPin = null,
+		studioTools = false,
+		onsavelook
 	}: {
 		manifest: MediaManifest;
 		/** Fetch a fresh manifest (the parent then passes it in); used when a URL has expired. */
@@ -46,6 +56,13 @@
 		ticks?: number[];
 		range?: [number, number] | null;
 		onrangekey?: (which: 'in' | 'out') => void;
+		pins?: PinMarker[];
+		pinMode?: boolean;
+		onpin?: (pin: PinData) => void;
+		onselectpin?: (id: string) => void;
+		selectedPin?: string | null;
+		studioTools?: boolean;
+		onsavelook?: (look: { lighting: LookSetting['lighting']; exposure: number }) => Promise<unknown> | unknown;
 	} = $props();
 
 	let player: VideoPlayer | undefined = $state();
@@ -187,6 +204,14 @@
 			{fullscreen}
 			ontogglefullscreen={toggleFullscreen}
 			{label}
+			{pins}
+			{pinMode}
+			{onpin}
+			{onselectpin}
+			selected={selectedPin}
+			look={manifest.model_view ?? null}
+			{studioTools}
+			{onsavelook}
 		/>
 	{:else}
 		<div class="empty">

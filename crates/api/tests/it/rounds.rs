@@ -144,20 +144,9 @@ async fn f4_unbuilt_state_is_422(pool: sqlx::PgPool) {
 
     let url = owner_url(&pool).await;
     let h = harness_with(pool, |c| c.migrator_database_url = url).await;
-    // Every slice's state answers 422 until its slice builds it.
-    // (Slice A built `drafts`, `logged`; Slice B `sent`, `addressed`, `approved`,
-    // `extra_pending`, `recorded`; Slice D `overdue`, `final_released`; Slice E `assigned`.)
-    for state in ["model_pinned"] {
-        let (status, body) = review_fixture(&h, json!({"state": state, "kind": "video"})).await;
-        assert_eq!(
-            (status, body),
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error": "fixture_state_not_built"})
-            ),
-            "{state}"
-        );
-    }
+    // Every slice has built its states now (A `drafts`, `logged`; B `sent`, `addressed`,
+    // `approved`, `extra_pending`, `recorded`; C `model_pinned`; D `overdue`, `final_released`;
+    // E `assigned`): only unknown states and fixtures are refused.
     let (status, body) = review_fixture(&h, json!({"state": "nonsense"})).await;
     assert_eq!(
         (status, body),

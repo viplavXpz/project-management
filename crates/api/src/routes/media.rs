@@ -46,6 +46,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
+    routes::model_view::ModelViewBody,
     scope::{instant, parse_id, parse_project_id, require_in},
 };
 
@@ -188,6 +189,9 @@ pub use super::versions::FpsView;
 pub struct MediaSource {
     /// `video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`.
     pub rendition: String,
+    /// The rendition's id, for `glb_web` only: a 3D pin names the geometry it was placed on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rendition_id: Option<Uuid>,
     pub url: String,
     pub content_type: String,
     pub width: Option<i32>,
@@ -239,6 +243,9 @@ pub struct MediaManifestClient {
     pub poster: Option<MediaPoster>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sprite: Option<MediaSprite>,
+    /// Models only: the lighting and exposure the studio chose for clients (D36).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelViewBody>,
     pub expires_at: String,
     pub watermark: WatermarkView,
 }
@@ -260,6 +267,9 @@ pub struct MediaManifestStudio {
     pub poster: Option<MediaPoster>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sprite: Option<MediaSprite>,
+    /// Models only: the lighting and exposure the studio chose for clients (D36).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_view: Option<ModelViewBody>,
     pub expires_at: String,
     pub watermark: WatermarkView,
     pub purpose: FilePurpose,
@@ -334,6 +344,7 @@ struct Loaded {
     renditions: Vec<RenditionRow>,
     access: VersionAccess,
     probe: Option<Value>,
+    model_view: Option<ModelViewBody>,
     label: String,
     me: Option<Identity>,
 }
@@ -383,6 +394,7 @@ async fn sign_media(
     for r in renditions.iter().filter(|r| is_source(r.kind)) {
         sources.push(MediaSource {
             rendition: r.kind.key().to_string(),
+            rendition_id: (r.kind == Rendition::GlbWeb).then(|| r.id.as_uuid()),
             url: sign(&r.object_key, &r.content_type).await?,
             content_type: r.content_type.clone(),
             width: r.width,
@@ -481,6 +493,11 @@ async fn manifest(
         } else {
             None
         };
+        let model_view = if file.media_kind == MediaKind::Model {
+            db::model_view::get(c, file_id).await?.map(ModelViewBody::from)
+        } else {
+            None
+        };
         let label = project_label(c, project).await?;
         let me = identity(c, p.user_id).await?;
         Ok(Some(Loaded {
@@ -488,6 +505,7 @@ async fn manifest(
             renditions,
             access,
             probe,
+            model_view,
             label,
             me,
         }))
@@ -549,6 +567,7 @@ async fn manifest(
             sources,
             poster,
             sprite,
+            model_view: loaded.model_view,
             expires_at,
             watermark,
             purpose: f.purpose,
@@ -574,6 +593,7 @@ async fn manifest(
             sources,
             poster,
             sprite,
+            model_view: loaded.model_view,
             expires_at,
             watermark,
         })

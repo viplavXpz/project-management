@@ -1933,6 +1933,59 @@
         ]
       }
     },
+    "/api/projects/{id}/comments/{cid}/snapshot": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotUrl"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, not yet rendered, or not the studio"
+          },
+          "503": {
+            "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/comments/{cid}/status": {
       "post": {
         "tags": [
@@ -2737,6 +2790,62 @@
           },
           "503": {
             "description": "storage_unavailable"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/files/{fid}/model-view": {
+      "put": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "set_look",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "fid",
+            "in": "path",
+            "description": "File id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelViewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "bad_exposure | not_a_model | project_archived"
           }
         },
         "security": [
@@ -10166,6 +10275,17 @@
           "media_kind": {
             "$ref": "#/components/schemas/MediaKind"
           },
+          "model_view": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ModelViewBody",
+                "description": "Models only: the lighting and exposure the studio chose for clients (D36)."
+              }
+            ]
+          },
           "poster": {
             "oneOf": [
               {
@@ -10294,6 +10414,17 @@
           "media_kind": {
             "$ref": "#/components/schemas/MediaKind"
           },
+          "model_view": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ModelViewBody",
+                "description": "Models only: the lighting and exposure the studio chose for clients (D36)."
+              }
+            ]
+          },
           "original_name": {
             "type": "string"
           },
@@ -10416,6 +10547,14 @@
           "rendition": {
             "type": "string",
             "description": "`video_720 | video_1080 | video_2160 | image_thumb | image_review | image_full | glb_web | glb_mobile`."
+          },
+          "rendition_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The rendition's id, for `glb_web` only: a 3D pin names the geometry it was placed on."
           },
           "url": {
             "type": "string"
@@ -10888,6 +11027,25 @@
               "$ref": "#/components/schemas/TaskView"
             },
             "description": "Present only for callers who may see internal work."
+          }
+        }
+      },
+      "ModelViewBody": {
+        "type": "object",
+        "description": "The look of a model as the manifest carries it.",
+        "required": [
+          "lighting",
+          "exposure"
+        ],
+        "properties": {
+          "exposure": {
+            "type": "number",
+            "format": "double",
+            "description": "0.25 to 4."
+          },
+          "lighting": {
+            "$ref": "#/components/schemas/Lighting",
+            "description": "`studio` | `softbox` | `daylight`."
           }
         }
       },
@@ -13375,6 +13533,21 @@
           "position": {
             "type": "integer",
             "format": "int32"
+          }
+        }
+      },
+      "SnapshotUrl": {
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
           }
         }
       },

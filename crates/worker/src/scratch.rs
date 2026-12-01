@@ -355,6 +355,8 @@ pub mod estimate {
     const VIDEO_STILLS: u64 = 64 * MIB;
     /// Bytes per pixel of the 16-bit RGBA intermediate TIFF of an EXR or PSD.
     const INTERMEDIATE_BYTES_PER_PIXEL: u64 = 8;
+    /// A snapshot or poster job: one source copy (a video proxy, a model, a still) and one image.
+    const RENDER_JOB: u64 = 2048 * MIB;
 
     /// The proxies, sprite and poster of a video of `duration_ms`.
     pub fn video_outputs(duration_ms: u64) -> u64 {
@@ -391,12 +393,10 @@ pub mod estimate {
             JobKind::ProcessVideo => size
                 .saturating_add(duration_ms.map_or(0, video_outputs))
                 .saturating_add(MARGIN),
-            // Plan 4 F1 placeholder: Slice C sizes the snapshot job (one ranged video_720 copy or
-            // one rendition) when it builds the pipeline.
-            JobKind::RenderModelPoster
-            | JobKind::CommentSnapshot
-            | JobKind::ExpireUploads
-            | JobKind::GcObjects => MARGIN,
+            // One copy of the source it renders (a `video_720` proxy, a `glb_web`, an
+            // `image_review`) and its one image; the job grows the reservation for bigger ones.
+            JobKind::RenderModelPoster | JobKind::CommentSnapshot => RENDER_JOB,
+            JobKind::ExpireUploads | JobKind::GcObjects => MARGIN,
         }
     }
 
