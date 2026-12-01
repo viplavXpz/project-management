@@ -9,6 +9,8 @@ pub mod cookies;
 pub mod delivery;
 pub mod error;
 pub mod extract;
+// Plan 7: live updates (S6).
+pub mod live;
 pub mod openapi;
 pub mod ops;
 pub mod preview_guard;
@@ -96,7 +98,13 @@ pub fn build_app(state: AppState) -> axum::Router {
     // request in flight (test_support::SEED_GATE).
     #[cfg(feature = "test-endpoints")]
     let app = app.layer(axum::middleware::from_fn(test_support::seed_gate));
-    app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
-        .layer(ops::trace_layer())
-        .with_state(state)
+    let app = app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout));
+    // Plan 7 (S6): the live stream stays open for hours, so it is mounted outside the request
+    // timeout (and outside the test seed gate, which waits for every request in flight); it
+    // still gets the session context.
+    let live = routes::live::router().layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        preview_guard::session_context,
+    ));
+    app.merge(live).layer(ops::trace_layer()).with_state(state)
 }

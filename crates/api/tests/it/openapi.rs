@@ -76,6 +76,8 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/schedule", &["get"]),
         ("/api/me/work", &["get"]),
         ("/api/me/work/tasks/{tid}/status", &["put"]),
+        // Plan 7
+        ("/api/live", &["get"]),
         ("/api/me/work/milestones/{mid}/status", &["put"]),
     ] {
         let item = paths

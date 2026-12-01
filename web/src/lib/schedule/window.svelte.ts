@@ -2,10 +2,14 @@
  * The schedule's data in the browser (Plan 5 D12, D19): one window of `GET /api/schedule`,
  * refetched as the view moves (the visible range plus one width on each side, when the view
  * comes within a quarter width of an edge; debounced 150 ms; a newer fetch aborts the older
- * one), after every write, on window focus and every 60 s while the page is visible. Plan 7's
- * live updates replace the timer.
+ * one), after every write, on window focus and every 60 s while the page is visible.
+ *
+ * Plan 7 (D24): a live hint about planning, the schedule or work refreshes at once, and while
+ * live updates are healthy the timer is a slow fallback (every 5 minutes); after 30 s without
+ * live it is every 60 s again.
  */
 import { api } from '$lib/api/client';
+import { isLiveHealthy, onLive } from '$lib/live/connection.svelte';
 import { errorText } from '$lib/admin/errors';
 import { dayFromNumber, dayNumber } from './dates';
 import type { ScheduleView } from './types';
@@ -13,6 +17,8 @@ import { needsRefetch, wantedWindow } from './virtual';
 
 const DEBOUNCE_MS = 150;
 const REFRESH_MS = 60_000;
+/** The fallback pace while live updates are healthy. */
+const LIVE_REFRESH_MS = 300_000;
 
 export class ScheduleWindow {
 	// Raw: a window is replaced whole, never edited, so it needs no deep reactive proxy (reading
@@ -27,6 +33,7 @@ export class ScheduleWindow {
 	#controller: AbortController | null = null;
 	#timer: ReturnType<typeof setTimeout> | null = null;
 	#wanted: { from: number; to: number } | null = null;
+	#lastRefresh = Date.now();
 
 	constructor(initial: ScheduleView | null) {
 		this.data = initial;
@@ -84,22 +91,28 @@ export class ScheduleWindow {
 
 	/** Fetch the current window again (after a write, on focus, on the timer). */
 	refresh() {
+		this.#lastRefresh = Date.now();
 		const w = this.#wanted ?? this.covered;
 		if (w) void this.load(w.from, w.to);
 	}
 
 	/**
-	 * Refresh on window focus and every 60 s while the page is visible. Returns the cleanup
-	 * (call it from an `$effect`).
+	 * Refresh on window focus, on a live hint, and every 60 s while the page is visible (every
+	 * 5 minutes while live updates are healthy). Returns the cleanup (call it from an
+	 * `$effect`).
 	 */
 	keepFresh(): () => void {
 		const onFocus = () => this.refresh();
 		const timer = setInterval(() => {
-			if (document.visibilityState === 'visible') this.refresh();
+			if (document.visibilityState !== 'visible') return;
+			if (isLiveHealthy() && Date.now() - this.#lastRefresh < LIVE_REFRESH_MS) return;
+			this.refresh();
 		}, REFRESH_MS);
+		const offLive = onLive(['schedule', 'planning', 'work'], () => this.refresh());
 		window.addEventListener('focus', onFocus);
 		return () => {
 			clearInterval(timer);
+			offLive();
 			window.removeEventListener('focus', onFocus);
 			this.#controller?.abort();
 			if (this.#timer) clearTimeout(this.#timer);

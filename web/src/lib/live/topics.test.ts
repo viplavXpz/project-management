@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { TOPICS, keysFor, parseChange, pathsFor, underPath, type LiveChange } from './topics';
+
+const P = '0193a1f2-0000-7000-8000-000000000001';
+const c = (t: LiveChange['t'], p: string | null = P, s: string | null = null): LiveChange => ({ t, p, s });
+
+describe('keysFor', () => {
+	it('maps every topic to the D26 keys', () => {
+		expect(keysFor(c('comments'))).toEqual(['app:comments', 'app:feedback']);
+		for (const t of ['versions', 'review'] as const) {
+			expect(keysFor(c(t))).toEqual(
+				expect.arrayContaining(['app:versions', 'app:feedback', 'app:client-home', 'app:client-progress'])
+			);
+		}
+		for (const t of ['project', 'planning', 'history'] as const) {
+			expect(keysFor(c(t))).toEqual(
+				expect.arrayContaining([`app:project:${P}`, `app:history:${P}`, 'app:home', 'app:client-home', 'app:client-progress'])
+			);
+		}
+		for (const t of ['schedule', 'planning', 'work'] as const) {
+			expect(keysFor(c(t))).toEqual(expect.arrayContaining(['app:schedule', 'app:work']));
+		}
+		expect(keysFor(c('notices', null))).toEqual(['app:notices']);
+		expect(keysFor(c('access', null))).toEqual([]);
+	});
+
+	it('gives every topic an answer and never repeats a key', () => {
+		for (const t of TOPICS) {
+			const keys = keysFor(c(t));
+			expect(new Set(keys).size).toBe(keys.length);
+		}
+	});
+
+	it('carries the project id only on project-scoped keys', () => {
+		const keys = keysFor(c('history', 'abc'));
+		expect(keys).toContain('app:project:abc');
+		expect(keys).toContain('app:history:abc');
+		const none = keysFor(c('planning', null));
+		expect(none.some((k) => k.startsWith('app:project:') || k.startsWith('app:history:'))).toBe(false);
+		expect(none).toContain('app:home');
+	});
+});
+
+describe('pathsFor', () => {
+	it('refreshes the project pages for project-scoped hints, not for comments or notices', () => {
+		expect(pathsFor(c('planning'))).toEqual([`/api/projects/${P}`]);
+		expect(pathsFor(c('versions'))).toEqual([`/api/projects/${P}`]);
+		expect(pathsFor(c('comments'))).toEqual([]);
+		expect(pathsFor(c('notices', null))).toEqual([]);
+		expect(pathsFor(c('work', null))).toEqual([]);
+	});
+
+	it('matches a path and everything below it only', () => {
+		expect(underPath('/api/projects/a', '/api/projects/a')).toBe(true);
+		expect(underPath('/api/projects/a/history', '/api/projects/a')).toBe(true);
+		expect(underPath('/api/projects/ab', '/api/projects/a')).toBe(false);
+	});
+});
+
+describe('parseChange', () => {
+	it('reads a change and refuses anything else', () => {
+		expect(parseChange(JSON.stringify({ t: 'comments', p: P, s: null }))).toEqual({ t: 'comments', p: P, s: null });
+		expect(parseChange('{"t":"secrets","p":null,"s":null}')).toBeNull();
+		expect(parseChange('not json')).toBeNull();
+		expect(parseChange('{"t":"work","p":7}')).toEqual({ t: 'work', p: null, s: null });
+	});
+});

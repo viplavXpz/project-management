@@ -20,6 +20,8 @@ pub mod google;
 pub mod health;
 pub mod history;
 pub mod invitations;
+// Plan 7
+pub mod live;
 pub mod me;
 pub mod media;
 pub mod milestones;

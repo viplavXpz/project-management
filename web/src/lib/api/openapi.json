@@ -1048,6 +1048,52 @@
         }
       }
     },
+    "/api/live": {
+      "get": {
+        "tags": [
+          "live"
+        ],
+        "summary": "The live stream of hints for the signed-in person.",
+        "operationId": "live_stream",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "path",
+            "description": "Resume after this cursor (`h.<n>`, from the last `sync`); `Last-Event-ID` also works.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A text/event-stream of hints (hello, change, sync, reset, access, signed_out; a ping event every 25 s)",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid session (signed_out)"
+          },
+          "503": {
+            "description": "Too many open streams in this process (live_busy)"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me": {
       "get": {
         "tags": [

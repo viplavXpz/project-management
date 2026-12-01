@@ -2,6 +2,9 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
+	// Plan 7 (S6): live updates and the offline line.
+	import LiveInvalidator from '$lib/live/LiveInvalidator.svelte';
+	import LiveStatus from '$lib/live/LiveStatus.svelte';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { page } from '$app/state';
 
@@ -39,6 +42,8 @@
 	<PreviewBanner name={data.me.display_name} onexit={exitPreview} />
 {/if}
 
+<LiveInvalidator />
+
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
 	<header class="bar">
@@ -62,6 +67,7 @@
 			</div>
 		</div>
 	</header>
+	<LiveStatus />
 	<main class="content" id="main" tabindex="-1">
 		{@render children()}
 	</main>
