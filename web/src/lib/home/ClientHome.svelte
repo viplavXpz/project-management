@@ -48,10 +48,13 @@
 		{/each}
 	</ul>
 {:else}
+	{#if home.needs_you.length > 0}
+		<a class="skip sr-only" href="#projects-h">Skip to your projects</a>
+	{/if}
 	<NeedsList items={home.needs_you} today={home.today} />
 
 	<section aria-labelledby="projects-h">
-		<h2 id="projects-h">Your projects</h2>
+		<h2 id="projects-h" tabindex="-1">Your projects</h2>
 		{#if home.truncated}
 			<p class="muted">The most recently active projects show their progress. Open the others to see where they stand.</p>
 		{/if}
@@ -71,6 +74,18 @@
 {/if}
 
 <style>
+	/* Hidden until a keyboard user lands on it: it jumps past "Needs you" (QA-6). */
+	.skip:focus {
+		position: static;
+		display: inline-block;
+		width: auto;
+		height: auto;
+		clip: auto;
+		overflow: visible;
+		margin-top: var(--space-3);
+		min-height: 44px;
+		line-height: 44px;
+	}
 	section {
 		margin-top: var(--space-5);
 	}

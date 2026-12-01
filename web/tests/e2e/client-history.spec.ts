@@ -175,7 +175,7 @@ test('client_sees_the_milestone_of_an_early_shared_version', async ({ page, brow
 	// The rest of the never-sent plan stays the studio's: no progress line.
 	await open(page, projectPage());
 	await expect(page.getByText('The studio is still planning this project.')).toBeVisible();
-	await expect(page.getByRole('region', { name: 'Progress' }).getByRole('listitem')).toHaveCount(0);
+	await expect(page.getByRole('region', { name: 'Where things stand' }).getByRole('listitem')).toHaveCount(0);
 	await lead.context().close();
 });
 

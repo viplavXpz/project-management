@@ -22,9 +22,17 @@ function weekdayDay(day: string, today: string): string {
 	return year === Number(today.slice(0, 4)) ? text : `${text} ${year}`;
 }
 
-/** "Next from us: Layout review · Fri 12 Dec" (a diamond marks an agreed date). */
+/**
+ * "Next from us: Layout review · Fri 12 Dec" (a diamond marks an agreed date). A date that has
+ * passed reads "was planned for Fri 5 Dec": it states the fact and never says late (P-5).
+ */
 export function nextFromUsLine(n: Next, today: string): string {
-	const when = n.due_on ? `${n.agreed ? '◆ ' : ''}${weekdayDay(n.due_on, today)}` : 'date to be agreed';
+	const day = n.due_on ? weekdayDay(n.due_on, today) : '';
+	const when = !n.due_on
+		? 'date to be agreed'
+		: n.due_on < today
+			? `was planned for ${day}`
+			: `${n.agreed ? '◆ ' : ''}${day}`;
 	return `Next from us: ${n.milestone_name} · ${when}`;
 }
 

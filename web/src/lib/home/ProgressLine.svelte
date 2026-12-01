@@ -5,18 +5,22 @@
 	 * rest are hollow. The words under it name the current milestone; the accessible form is a
 	 * list with each milestone's name and status and `aria-current="step"` on the current one.
 	 */
-	import { nowLine, stepLabel } from './home';
+	import { COMPACT_STEPS, donePercent, nowLine, stepLabel } from './home';
 	import type { ProgressStep } from './types';
 
 	let { steps }: { steps: ProgressStep[] } = $props();
+	const compact = $derived(steps.length > COMPACT_STEPS);
 </script>
 
 {#if steps.length > 0}
 	<div class="progress">
-		<ol class="dots" aria-label="Progress">
+		{#if compact}
+			<div class="bar" aria-hidden="true"><span style:width="{donePercent(steps)}%"></span></div>
+		{/if}
+		<ol class:dots={!compact} class:list-only={compact} aria-label="Progress">
 			{#each steps as s, i (i)}
 				<li aria-current={s.current ? 'step' : undefined}>
-					<span class="dot {s.status}" class:current={s.current} aria-hidden="true"></span>
+					{#if !compact}<span class="dot {s.status}" class:current={s.current} aria-hidden="true"></span>{/if}
 					<span class="sr-only">{stepLabel(s)}</span>
 				</li>
 			{/each}
@@ -37,6 +41,27 @@
 		align-items: center;
 	}
 	/* The line joining the dots. */
+	.list-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.bar {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--border);
+		overflow: hidden;
+	}
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--text-2);
+	}
 	.dots li {
 		display: flex;
 		align-items: center;
@@ -75,5 +100,6 @@
 		margin: var(--space-2) 0 0;
 		color: var(--text-2);
 		font-size: 0.9rem;
+		overflow-wrap: anywhere;
 	}
 </style>

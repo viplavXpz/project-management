@@ -168,4 +168,23 @@ test.describe('big world', () => {
 		// It looked through everything there is.
 		await expect(page.locator('ol.history > li')).toHaveCount(300);
 	});
+
+	test('home_with_forty_milestones_has_no_sideways_scroll', async ({ page }) => {
+		await signInAs(page, fx.client_lead_email);
+		await open(page, '/');
+		const card = page.getByTestId('project-card').filter({ hasText: 'Long run' });
+		await expect(card).toBeVisible();
+		await expect(card).toContainText(/\d+ of \d+ done/);
+		expect(await noHorizontalScroll(page)).toBe(true);
+	});
+
+	test('missing_entry_notice_is_at_the_top_and_the_page_does_not_jump_down', async ({ page }) => {
+		await signInAs(page, fx.client_lead_email);
+		await page.goto(`/projects/${fx.long_run}/history#entry-0192b3c4-d5e6-7f80-9a1b-c2d3e4f5a6b7`);
+		await page.locator('html[data-hydrated]').waitFor();
+		const notice = page.getByTestId('entry-missing');
+		await expect(notice).toHaveText('This entry is no longer available.');
+		await expect(notice).toBeInViewport();
+		expect(await page.evaluate(() => window.scrollY)).toBeLessThan(200);
+	});
 });

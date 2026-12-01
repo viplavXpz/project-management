@@ -114,3 +114,14 @@ describe('wording', () => {
 		expect(RECENT_HISTORY).toBe(5);
 	});
 });
+
+describe('nextFromUsLine for a date that has passed (P-5)', () => {
+	it('says it was planned, never late', () => {
+		expect(nextFromUsLine(next({ due_on: '2026-11-28', agreed: true }), TODAY)).toBe(
+			'Next from us: Layout review · was planned for Sat 28 Nov'
+		);
+	});
+	it('today is not past', () => {
+		expect(nextFromUsLine(next({ due_on: TODAY }), TODAY)).toContain('Tue 1 Dec');
+	});
+});

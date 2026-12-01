@@ -123,3 +123,26 @@ describe('needs_buttons_and_heading', () => {
 		expect(out).not.toMatch(/overdue|\blate\b/);
 	});
 });
+
+describe('fix round words', () => {
+	const change = item({ kind: 'decide_date_change', change_kind: 'move', blocked_by_plan: true });
+	it('P-8: a date change that waits for the plan says so on its button', () => {
+		expect(needButton(change)).toBe('Confirm the plan first');
+		expect(needButton({ ...change, blocked_by_plan: false })).toBe('Approve date change');
+	});
+	it('P-2: with no client lead the sentence says the studio is waiting', async () => {
+		const { NO_LEAD, waitingHeading } = await import('./needs');
+		const none = item({ can_act: false, can_finish: false, client_lead_present: false });
+		expect(cannotFinishLine(none)).toBe(NO_LEAD);
+		expect(cannotFinishLine({ ...none, client_lead_present: true })).toBe(CANNOT_FINISH.review);
+		expect(cannotFinishLine({ ...none, client_lead_present: undefined })).toBe(CANNOT_FINISH.review);
+		expect(waitingHeading([none])).toBe('Waiting for the studio to hear from your team');
+		expect(waitingHeading([none, { ...none, client_lead_present: true }])).toBe('Waiting for your client lead');
+	});
+	it('C-2: an item the person cannot open has no link', async () => {
+		const { needHref } = await import('./needs');
+		expect(needHref(item({}))).toBe('/projects/p1/versions/v2');
+		expect(needHref(item({ can_open: false }))).toBeNull();
+		expect(needHref(item({ href: undefined }))).toBeNull();
+	});
+});
