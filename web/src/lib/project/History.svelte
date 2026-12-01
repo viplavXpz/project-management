@@ -5,6 +5,7 @@
 	 * client (never colour alone). Every entry has `id="entry-{id}"` so a link can point at it
 	 * (Plan 6 D14; Plan 7's messages link here).
 	 */
+	import { CORRECTION_HELP } from '$lib/help/links';
 	import { dayText, historyLine } from './history';
 	import type { HistoryEntryClient, HistoryEntryStudio, HistoryTrace } from './types';
 
@@ -12,11 +13,15 @@
 		entries,
 		audience,
 		traces = [],
+		correctionLink = false,
 		projects = {}
 	}: {
 		entries: (HistoryEntryClient | HistoryEntryStudio)[];
 		audience: 'client' | 'studio';
 		traces?: HistoryTrace[];
+		/** Under each recorded entry, link the correction document (gate P-1; studio readers who
+		 *  may open it). */
+		correctionLink?: boolean;
 		/** The client home: each entry's project (by entry id), as a prefix linking to its place. */
 		projects?: Record<string, { name: string; href: string }>;
 	} = $props();
@@ -55,6 +60,9 @@
 					</p>
 					{#if row.detail}
 						<p class="detail muted">{row.detail}</p>
+					{/if}
+					{#if row.recorded && correctionLink && audience === 'studio'}
+						<p class="detail"><a href={CORRECTION_HELP} data-testid="history-correct-link">Recorded by mistake? How to correct it</a></p>
 					{/if}
 				</div>
 			</li>

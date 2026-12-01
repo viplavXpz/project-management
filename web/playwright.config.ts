@@ -52,6 +52,9 @@ export default defineConfig({
 	fullyParallel: true,
 	workers: WORKERS,
 	retries: 0,
+	// E2E_SUBSET=ci runs only the tests titled with @ci (the pull-request run; the full suite runs on
+	// main and nightly).
+	grep: process.env.E2E_SUBSET === 'ci' ? /@ci/ : undefined,
 	timeout: 60_000,
 	expect: { timeout: 10_000 },
 	reporter: [['list']],

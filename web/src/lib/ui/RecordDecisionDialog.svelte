@@ -7,7 +7,8 @@
 	 * it, so what was typed is never lost (P-10); it closes when the record is saved.
 	 */
 	import { tick } from 'svelte';
-	import { codeText } from '$lib/admin/errors';
+	import { RECORD_LIMIT_TEXT, codeText } from '$lib/admin/errors';
+	import { CORRECTION_HELP } from '$lib/help/links';
 	import { CHANNELS, CHANNEL_LABEL } from '$lib/project/history';
 	import Dialog from './Dialog.svelte';
 	import { NETWORK_ERROR } from './mutate.svelte';
@@ -203,6 +204,10 @@
 			{#if serverMessage}
 				<p class="error server" role="alert" tabindex="-1" bind:this={messageEl} data-testid="record-error">
 					{serverMessage}
+					{#if serverMessage === RECORD_LIMIT_TEXT}
+						<!-- Gate P-1: the limit often stops a catch-up; the correction path is one click away. -->
+						<a href={CORRECTION_HELP} data-testid="record-limit-help">How to correct a decision recorded by mistake</a>
+					{/if}
 				</p>
 			{/if}
 

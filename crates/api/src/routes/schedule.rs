@@ -227,7 +227,8 @@ pub struct ScheduleView {
 
 fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
     let raw = raw.ok_or(ApiError::Unprocessable("bad_window"))?;
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| ApiError::Unprocessable("bad_window"))
+    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
+        .map_err(|_| ApiError::Unprocessable("bad_window"))
 }
 
 /// Whether the caller may see studio people's names. The people of the schedule are
@@ -235,8 +236,7 @@ fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
 /// reaching every project holds it for any id; an Assigned-scope role on one of its projects.
 fn names_visible(p: &Principal) -> bool {
     can(p, Cap::PeopleViewArtistNames, Some(ProjectId(Uuid::nil())))
-        || p
-            .memberships
+        || p.memberships
             .keys()
             .any(|id| can(p, Cap::PeopleViewArtistNames, Some(*id)))
 }
@@ -618,6 +618,7 @@ async fn change(
 ) -> Result<Json<ChangeAnswer>, ApiError> {
     let project = parse_project_id(&raw_project)?;
     require(&p, Cap::ScheduleEdit)?;
+    crate::abuse::schedule_change(p.user_id)?;
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
@@ -637,6 +638,10 @@ async fn change(
         Some(CrossingBody::Record { .. }) => {
             require_in(&p, Cap::DateChangeRequest, project)?;
             require_in(&p, Cap::ClientDecisionRecord, project)?;
+            // Records a client decision without `record` in its path: the record limit (H4).
+            if crate::abuse::over_record_limit(&state, p.user_id).await? {
+                return Err(ApiError::RateLimited);
+            }
         }
         None => {}
     }
@@ -645,7 +650,9 @@ async fn change(
         _ => None,
     };
     let record_reason = match &body.crossing {
-        Some(CrossingBody::Record { reason: Some(r), .. }) => Some(reason(r)?),
+        Some(CrossingBody::Record {
+            reason: Some(r), ..
+        }) => Some(reason(r)?),
         _ => None,
     };
     let dates = match &body.dates {

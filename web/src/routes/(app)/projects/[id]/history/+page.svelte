@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '$lib/api/client';
+	import ExportButtons from '$lib/export/ExportButtons.svelte';
 	import History from '$lib/project/History.svelte';
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
 	import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
@@ -133,7 +134,15 @@
 	<p class="muted" role="status" data-testid="entry-searching">Looking for that entry…</p>
 {/if}
 
-<History {entries} audience={data.side} />
+{#if data.canExport && !data.previewing}
+	<section class="card" aria-label="Export">
+		<h2>Export</h2>
+		<p class="muted">Use the export when you need a copy for a dispute: it carries a fingerprint the audit log keeps.</p>
+		<ExportButtons projectId={data.id} />
+	</section>
+{/if}
+
+<History {entries} audience={data.side} correctionLink={data.canCorrect} />
 
 {#if more}
 	<p>

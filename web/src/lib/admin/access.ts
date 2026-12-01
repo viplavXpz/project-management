@@ -6,6 +6,8 @@ export interface AdminAccess {
 	calendar: boolean;
 	/** Background jobs (dead and failed media processing, with Replay). */
 	jobs: boolean;
+	/** The audit log (Plan 8). */
+	audit: boolean;
 }
 
 export function adminAccess(studioCaps: string[]): AdminAccess {
@@ -15,7 +17,8 @@ export function adminAccess(studioCaps: string[]): AdminAccess {
 		// Client companies are created with projects, so whoever may create projects manages them.
 		clients: studioCaps.includes('project.create'),
 		calendar: studioCaps.includes('settings.manage'),
-		jobs: studioCaps.includes('settings.manage')
+		jobs: studioCaps.includes('settings.manage'),
+		audit: studioCaps.includes('audit.view')
 	};
 }
 
@@ -26,5 +29,6 @@ export function firstAdminPage(a: AdminAccess): string | null {
 	if (a.clients) return '/admin/clients';
 	if (a.calendar) return '/admin/calendar';
 	if (a.jobs) return '/admin/jobs';
+	if (a.audit) return '/admin/audit';
 	return null;
 }

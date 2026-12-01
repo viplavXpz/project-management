@@ -248,16 +248,15 @@ async fn invited_later_sees_full_history(pool: PgPool) {
             .fetch_one(&w.h.db.admin)
             .await
             .unwrap();
-    let nia = w
-        .h
-        .studio
-        .client(
-            domain::ids::ClientCompanyId(company),
-            "Nia",
-            "nia@kestrel.com",
-        )
-        .await
-        .unwrap();
+    let nia =
+        w.h.studio
+            .client(
+                domain::ids::ClientCompanyId(company),
+                "Nia",
+                "nia@kestrel.com",
+            )
+            .await
+            .unwrap();
     w.h.studio
         .member(
             w.w.alpha,

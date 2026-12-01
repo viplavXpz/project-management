@@ -28,9 +28,9 @@ use db::testing::StudioFixture;
 use db::tx::with_user;
 use domain::capability::{Cap, studio_offerable_caps};
 use domain::ids::{MilestoneId, ProjectId, StudioId, UserId};
-use domain::principal::{ProjectScope, Side};
 use domain::on_behalf::{Agreement, Channel};
 use domain::planning::{MilestoneKind, today_ist};
+use domain::principal::{ProjectScope, Side};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -66,20 +66,17 @@ async fn owner_pool(state: &AppState) -> Result<PgPool, ApiError> {
 }
 
 /// The studio the seed made, and its built-in roles by key.
-async fn studio_and_roles(
-    admin: &PgPool,
-) -> Result<(StudioId, Vec<(String, Uuid)>), ApiError> {
+async fn studio_and_roles(admin: &PgPool) -> Result<(StudioId, Vec<(String, Uuid)>), ApiError> {
     let studio: Uuid =
         sqlx::query_scalar("select id from app.studios order by created_at desc, id desc limit 1")
             .fetch_optional(admin)
             .await?
             .ok_or(ApiError::Unprocessable("no_studio"))?;
-    let roles: Vec<(String, Uuid)> = sqlx::query_as(
-        "select builtin_key, id from app.roles where studio_id = $1 and is_builtin",
-    )
-    .bind(studio)
-    .fetch_all(admin)
-    .await?;
+    let roles: Vec<(String, Uuid)> =
+        sqlx::query_as("select builtin_key, id from app.roles where studio_id = $1 and is_builtin")
+            .bind(studio)
+            .fetch_all(admin)
+            .await?;
     Ok((StudioId(studio), roles))
 }
 
@@ -190,13 +187,22 @@ async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiE
         .await?;
     assign_whole(&s, a, a_review, meera).await?;
     let a_delivery = s
-        .milestone(a, 2, "Final delivery", MilestoneKind::Delivery, day(10), day(16))
+        .milestone(
+            a,
+            2,
+            "Final delivery",
+            MilestoneKind::Delivery,
+            day(10),
+            day(16),
+        )
         .await?;
     let lighting = s
         .task(a_delivery, 0, "Lighting", day(10), day(13), Some(ravi))
         .await?;
     member(&s, a, ravi).await?;
-    let comp = s.task(a_delivery, 1, "Comp", day(12), day(16), None).await?;
+    let comp = s
+        .task(a_delivery, 1, "Comp", day(12), day(16), None)
+        .await?;
 
     // SCH-B: sent, Animation double-books Meera.
     let b = s.project(company, "SCH-B", "Orbit spot").await?;
@@ -205,7 +211,14 @@ async fn small(state: &AppState, with_planner: bool) -> Result<Json<Value>, ApiE
         .await?;
     assign_whole(&s, b, b_anim, meera).await?;
     let b_review = s
-        .milestone(b, 1, "Client review", MilestoneKind::Review, day(7), day(12))
+        .milestone(
+            b,
+            1,
+            "Client review",
+            MilestoneKind::Review,
+            day(7),
+            day(12),
+        )
         .await?;
     assign_whole(&s, b, b_review, ravi).await?;
     let b_delivery = s

@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/calendar": {
         parameters: {
             query?: never;
@@ -116,6 +132,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/people/{id}/clear-sign-in-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["clear_sign_in_lock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/data-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["erase"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/notes/{note}/redact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["redact_note"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/people/{id}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/preview/exit": {
         parameters: {
             query?: never;
@@ -142,6 +238,54 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/projects/{id}/media/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -369,6 +513,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/exports/{eid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -999,6 +1159,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/history/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["request_pdf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/history/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["csv"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2105,6 +2297,42 @@ export interface components {
         AssigneesBody: {
             user_ids: string[];
         };
+        /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
+        AuditOnBehalf: {
+            /** Format: date */
+            agreed_on: string;
+            note: string;
+            /** Format: uuid */
+            record_id: string;
+            /** @description `call | meeting | email | whatsapp | other`. */
+            via: string;
+        };
+        AuditPage: {
+            next?: string | null;
+            rows: components["schemas"]["AuditRowView"][];
+        };
+        AuditProject: {
+            code: string;
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        AuditRowView: {
+            action: string;
+            actor?: null | components["schemas"]["NamedUser"];
+            at: string;
+            data: Record<string, never>;
+            /** @description The action's viewer group key (`plans`, `schedule`, ...). */
+            group: string;
+            /** Format: int64 */
+            id: number;
+            on_behalf?: null | components["schemas"]["AuditOnBehalf"];
+            preview_of?: null | components["schemas"]["NamedUser"];
+            project?: null | components["schemas"]["AuditProject"];
+            /** Format: uuid */
+            target_id?: string | null;
+            target_type: string;
+        };
         /** @description `409 batch_changed` with the current lists (D9). */
         BatchChanged: {
             /** @description Client sends: the sendable drafts now. */
@@ -2883,6 +3111,38 @@ export interface components {
         EditResult: {
             plan_status: components["schemas"]["PlanStatus"];
         };
+        EraseBody: {
+            /** @description The person's name, typed by the Admin. */
+            confirm_name: string;
+            /** @description Why (1–300 characters, without the person's name or contact details). */
+            reason: string;
+            /** @description Agreement notes (on-behalf record ids) to replace; each on one of their projects. */
+            redact_notes?: string[];
+        };
+        /** @description A queued export. */
+        ExportQueued: {
+            /** Format: uuid */
+            export_id: string;
+        };
+        /** @description What to make. */
+        ExportRequest: {
+            /** @description `pdf` (the CSV is a plain download). */
+            format: string;
+        };
+        /** @description An export's state, for its requester. */
+        ExportStatus: {
+            expires_at: string;
+            /** Format: uuid */
+            export_id: string;
+            /** @description SHA-256 of the CSV of the same export (also in the PDF and in the audit entry). */
+            fingerprint: string;
+            /** Format: int32 */
+            rows: number;
+            /** @description `queued | ready | failed | expired`. */
+            status: string;
+            /** @description A 5-minute download link, only while `ready`. Use it at once; never store it. */
+            url?: string | null;
+        };
         ExtraRoundDecideBody: {
             decision: components["schemas"]["Decision"];
             /** @description Required to decline (the client reads it); 1–500 characters. */
@@ -3171,7 +3431,7 @@ export interface components {
             slot_name: string;
         };
         /** @enum {string} */
-        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "comment_snapshot" | "expire_uploads" | "gc_objects";
+        JobKind: "process_video" | "process_image" | "process_model" | "process_final" | "process_brief" | "render_model_poster" | "comment_snapshot" | "expire_uploads" | "gc_objects" | "decision_export_pdf";
         JobView: {
             /** Format: int32 */
             attempts: number;
@@ -3221,6 +3481,30 @@ export interface components {
             /** @description Dotted capability keys of the studio role; always empty for client users. */
             studio_caps: string[];
             user_id: components["schemas"]["UserId"];
+        };
+        MediaDeleteBody: {
+            /** @description The project code, typed by the Admin (case-insensitive). */
+            confirm_code: string;
+        };
+        MediaDeleted: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int32 */
+            files: number;
+        };
+        /** @description The newest deletion of the project's media that is not undone. */
+        MediaDeletionView: {
+            /** Format: int64 */
+            bytes: number;
+            deleted_at: string;
+            deleted_by: string;
+            /** Format: int32 */
+            files: number;
+            /** @description Every file of the batch has been queued for purge: removed from storage. */
+            purged: boolean;
+            restorable: boolean;
+            /** @description After this instant the objects are queued for purge and it cannot be undone. */
+            restore_until: string;
         };
         /**
          * @description What kind of media a file is; decides its pipeline and player.
@@ -3287,6 +3571,10 @@ export interface components {
         };
         MediaPoster: {
             url: string;
+        };
+        MediaRestored: {
+            /** Format: int32 */
+            files: number;
         };
         MediaSettingsBody: {
             /** @description Also make a 2160p proxy of 4K sources (applies to files processed from now on). */
@@ -3490,6 +3778,11 @@ export interface components {
             /** @description `studio` | `softbox` | `daylight`. */
             lighting: components["schemas"]["Lighting"];
         };
+        NamedUser: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
         /**
          * @description One thing waiting on the client (D2-D6). Kind-specific keys are present only for their
          *     kind; restricted keys are absent, never null.
@@ -3675,6 +3968,19 @@ export interface components {
             /** @description Project names. */
             projects: string[];
         };
+        /** @description The person as the personal-data page shows them. */
+        PersonPrivacyView: {
+            display_name: string;
+            /** @description Set once the person has been erased. */
+            erased_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description Notes mentioning them first, then the other notes on their projects. */
+            notes: components["schemas"]["PrivacyNoteView"][];
+            /** @description `studio | client`. */
+            side: string;
+            status: string;
+        };
         PersonRef: {
             name: string;
             /** Format: uuid */
@@ -3768,6 +4074,21 @@ export interface components {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
         };
+        /** @description An agreement note on one of the person's projects. */
+        PrivacyNoteView: {
+            /** Format: date */
+            agreed_on: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The note contains the person's name, email or phone. */
+            mentions: boolean;
+            note: string;
+            project_code: string;
+            project_name: string;
+            recorded_at: string;
+            /** @description Already removed at someone's request. */
+            redacted: boolean;
+        };
         /**
          * @description One milestone on the progress line. `current` marks the first milestone that is not done;
          *     when everything is done none is current.
@@ -3797,6 +4118,14 @@ export interface components {
          *     client users (per-audience projections; data is removed, never hidden).
          */
         ProjectListDoc: components["schemas"]["ProjectSummaryStudio"][] | components["schemas"]["ProjectSummaryClient"][];
+        ProjectMediaView: {
+            archived: boolean;
+            deleted?: null | components["schemas"]["MediaDeletionView"];
+            /** Format: int64 */
+            live_bytes: number;
+            /** Format: int64 */
+            live_files: number;
+        };
         ProjectPeopleClient: {
             people: components["schemas"]["ProjectPersonClient"][];
             roles: components["schemas"]["RoleChoice"][];
@@ -4007,6 +4336,10 @@ export interface components {
              *     comment that reopens the original.
              */
             verified: boolean;
+        };
+        RedactNoteBody: {
+            /** @description Why (1–300 characters, without the person's name or contact details). */
+            reason: string;
         };
         ReleasedPerson: {
             id: components["schemas"]["UserId"];
@@ -4552,6 +4885,11 @@ export interface components {
         };
         /** @enum {string} */
         SideIn: "studio" | "client";
+        /** @description How many code challenges had wrong codes that were forgotten. */
+        SignInLockCleared: {
+            /** Format: int32 */
+            cleared: number;
+        };
         SignedPart: {
             expires_at: string;
             /** Format: int32 */
@@ -5006,6 +5344,58 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First IST day, `YYYY-MM-DD` (default: 30 days ago). */
+                from: string | null;
+                /** @description Last IST day, `YYYY-MM-DD` (default: today). */
+                to: string | null;
+                /** @description Acting user id. */
+                actor: string | null;
+                /** @description Project id. */
+                project: string | null;
+                /**
+                 * @description Comma-separated action groups: `plans, dates, review, files, people, preview,
+                 *     notifications, privacy, ops, schedule, other`.
+                 */
+                group: string | null;
+                /** @description `1` shows only decisions recorded for the client. */
+                recorded: string | null;
+                /** @description `data.source`, for example `schedule` or `my_work`. */
+                source: string | null;
+                /** @description Cursor `<at>,<id>` from the previous page's `next`. */
+                before: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bad_audit_range | invalid_filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     read: {
         parameters: {
             query?: never;
@@ -5281,6 +5671,197 @@ export interface operations {
             };
         };
     };
+    clear_sign_in_lock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInLockCleared"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person's data as a JSON attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    erase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EraseBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description cannot_erase_self, last_admin, confirm_mismatch, not_on_their_projects, already_erased, invalid_reason, reason_has_personal_data, role_exceeds_actor */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    redact_note: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+                /** @description On-behalf record id (the agreement note) */
+                note: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactNoteBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_reason, reason_has_personal_data, not_on_their_projects, already_redacted */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonPrivacyView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     exit: {
         parameters: {
             query?: never;
@@ -5339,6 +5920,126 @@ export interface operations {
                 content?: never;
             };
             /** @description preview_needs_all_projects, preview_target_stronger, preview_access_ended */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMediaView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaDeleteBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaDeleted"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description project_not_archived, confirm_mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaRestored"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description nothing_to_restore, too_late_to_restore */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -5644,6 +6345,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     callback: {
@@ -5888,6 +6596,48 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Export id */
+                eid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportStatus"];
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7545,6 +8295,109 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    request_pdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportQueued"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description history_too_large | unsupported_format */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description storage_unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    csv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decision history; `X-Export-Fingerprint` is its SHA-256 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description history_too_large */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

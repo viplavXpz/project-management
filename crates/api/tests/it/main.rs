@@ -3,14 +3,15 @@
 
 mod access_lifecycle;
 mod admin_jobs;
+mod audit;
 mod bootstrap;
 mod briefs;
 mod client_home;
 mod client_progress;
 mod client_standing;
 mod comments;
-mod contact_note;
 mod common;
+mod contact_note;
 mod date_bounds;
 #[cfg(feature = "test-endpoints")]
 mod decisions_fixture;
@@ -27,10 +28,10 @@ mod history;
 mod invitations;
 mod isolation;
 mod media_access;
-mod my_work;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
+mod my_work;
 mod openapi;
 mod ops;
 mod otp_sign_in;
@@ -50,3 +51,11 @@ mod schedule_read;
 mod uploads;
 mod versions;
 mod withdraw;
+// Plan 8:
+mod auth_hygiene;
+mod exports;
+mod logs;
+mod media_delete;
+mod privacy;
+mod record_limit;
+mod security;

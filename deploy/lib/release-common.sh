@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Shared by deploy/release.sh and deploy/rollback.sh (Plan 8 H8, D18). Sourced, never run.
+#
+# XP_DOCKER (default: docker) is the command used for every docker call; the self-test
+# (deploy/tests/release-selftest.sh) points it at a fake that records the calls.
+# XP_WAIT_MAX (seconds, default 90) and XP_WAIT_STEP (default 3) bound the health waits.
+
+# Expects: $deploy (the deploy directory: docker-compose.yml, .env, releases.log, backup/).
+deploy="${deploy:?the caller sets deploy}"
+env_file="$deploy/.env"
+releases_log="$deploy/releases.log"
+docker_bin="${XP_DOCKER:-docker}"
+compose=("$docker_bin" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+
+say() { printf '[%s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
+
+# The value of KEY in deploy/.env (last assignment; quotes removed). Never printed by this file.
+setting() {
+	local v
+	v="$(grep -E "^$1=" "$env_file" 2>/dev/null | tail -n 1 | cut -d= -f2- | sed -e 's/^ *//' -e 's/ *$//' -e 's/^"\(.*\)"$/\1/')" || true
+	printf '%s' "${v:-${2:-}}"
+}
+
+# Refuse to release with a .env that compose rejects, or with weak or placeholder secrets
+# (O3-7): every password and key must be at least 32 hex characters (openssl rand -hex 32).
+# Prints key names only, never values.
+check_env() {
+	[[ -f "$env_file" ]] || { echo "release: $env_file does not exist" >&2; return 1; }
+	if ! "${compose[@]}" config -q >/dev/null 2>"${TMPDIR:-/tmp}/xp-config-err.$$"; then
+		# compose names the missing variable; show that (it never prints values).
+		echo "release: docker compose rejects deploy/.env:" >&2
+		sed -e 's/^/  /' "${TMPDIR:-/tmp}/xp-config-err.$$" >&2
+		rm -f "${TMPDIR:-/tmp}/xp-config-err.$$"
+		return 1
+	fi
+	rm -f "${TMPDIR:-/tmp}/xp-config-err.$$"
+	local bad=() k v
+	for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET; do
+		v="$(setting "$k")"
+		[[ "$v" =~ ^[0-9a-fA-F]{32,}$ ]] || bad+=("$k")
+	done
+	# The WAL-G key is exactly 32 bytes, as 64 hex characters.
+	v="$(setting WALG_LIBSODIUM_KEY)"
+	[[ "$v" =~ ^[0-9a-fA-F]{64}$ ]] || bad+=("WALG_LIBSODIUM_KEY(64 hex)")
+	# Images from a registry: the database image needs its own explicit tag (CI publishes :<sha>
+	# and :main, never :latest), or the first start pulls an image that does not exist.
+	if [[ -n "$(setting XP_REGISTRY)" ]]; then
+		v="$(setting XP_POSTGRES_TAG)"
+		[[ -n "$v" && "$v" != latest ]] || bad+=("XP_POSTGRES_TAG(main or a sha, with XP_REGISTRY)")
+	fi
+	if ((${#bad[@]} > 0)); then
+		echo "release: these settings in deploy/.env are empty, placeholders or shorter than 32 hex characters: ${bad[*]}" >&2
+		echo "         generate each with: openssl rand -hex 32" >&2
+		return 1
+	fi
+}
+
+# Wait until service $1 is running (and healthy, when it has a health check): at most
+# XP_WAIT_MAX seconds.
+wait_healthy() {
+	local svc="$1" waited=0 max="${XP_WAIT_MAX:-90}" step="${XP_WAIT_STEP:-3}" out state health
+	while :; do
+		out="$("${compose[@]}" ps --format '{{.State}} {{.Health}}' "$svc" 2>/dev/null | head -n 1)" || out=""
+		state="${out%% *}"
+		health=""
+		[[ "$out" == *" "* ]] && health="${out#* }"
+		if [[ "$state" == "running" && ( "$health" == "healthy" || -z "$health" ) ]]; then
+			say "$svc is up${health:+ ($health)}"
+			return 0
+		fi
+		if ((waited >= max)); then
+			echo "release: $svc is not healthy after ${max}s (state: ${state:-unknown}, health: ${health:-none})" >&2
+			return 1
+		fi
+		sleep "$step"
+		waited=$((waited + step))
+	done
+}
+
+# Services of this stack that exist in the compose file (the watchdog arrives with H7).
+has_service() { "${compose[@]}" config --services 2>/dev/null | grep -qx "$1"; }
+
+# Replace the app services one at a time, each after the previous is healthy, then check the
+# public address through Caddy. Expects XP_IMAGE_TAG exported.
+roll_services() {
+	local svc
+	"${compose[@]}" up -d --no-deps api
+	wait_healthy api
+	"${compose[@]}" up -d --no-deps web
+	wait_healthy web
+	for svc in worker-video worker-general render watchdog; do
+		if [[ "$svc" == "watchdog" ]] && ! has_service watchdog; then continue; fi
+		"${compose[@]}" up -d --no-deps "$svc"
+		wait_healthy "$svc"
+	done
+	# Caddy is only recreated when its own configuration changed; a new Caddyfile is reloaded.
+	"${compose[@]}" up -d --no-deps caddy
+	"${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1 || true
+	local host
+	host="$(setting APP_HOST)"
+	[[ -n "$host" ]] || { echo "release: APP_HOST is not set in deploy/.env" >&2; return 1; }
+	say "checking https://$host/api/health/ready through Caddy"
+	"${XP_CURL:-curl}" -fsS --retry 6 --retry-delay 5 --retry-connrefused --max-time 15 -o /dev/null "https://$host/api/health/ready"
+}
+
+# releases.log has one line per event (Plan 8 H8; fix round C-2):
+#   <utc> tag=<t> previous=<p> migrations=expand|contract action=release-started   before migrating
+#   <utc> tag=<t> previous=<p> migrations=expand|contract action=release           release done
+#   <utc> tag=<t> previous=<p> migrations=expand action=rollback from=<f>          rollback done
+# `previous` is always the release that ran before <t> was first released, so a second
+# rollback.sh goes further back, never forward.
+
+# The last finished release or rollback line (not a release-started line), or nothing.
+last_release() { [[ -s "$releases_log" ]] && grep -E ' action=(release|rollback)( |$)' "$releases_log" | tail -n 1 || true; }
+# The very last line of releases.log, whatever it records, or nothing.
+last_line() { [[ -s "$releases_log" ]] && tail -n 1 "$releases_log" || true; }
+# The last `action=release` line of tag $1, or nothing.
+release_line_of() { [[ -s "$releases_log" ]] && grep -F " tag=$1 " "$releases_log" | grep -E ' action=release( |$)' | tail -n 1 || true; }
+
+# The tags of contract migrations recorded after the last release of tag $1 (release-started lines
+# count: a contract migration that ran and then failed changed the schema all the same). Prints
+# them space-separated; prints "unknown" when $1 was never released here.
+contract_after() {
+	[[ -s "$releases_log" ]] || { echo unknown; return; }
+	awk -v t=" tag=$1 " '
+		{ line[NR] = $0 }
+		index($0, t) && $0 ~ / action=release( |$)/ { start = NR }
+		END {
+			if (!start) { print "unknown"; exit }
+			out = ""
+			for (i = start + 1; i <= NR; i++)
+				if (line[i] ~ / migrations=contract( |$)/) {
+					tag = line[i]; sub(/.* tag=/, "", tag); sub(/ .*/, "", tag)
+					if (index(" " out " ", " " tag " ") == 0) out = out (out == "" ? "" : " ") tag
+				}
+			print out
+		}' "$releases_log"
+}
+
+# Record in deploy/.env which release runs (fix round C-1): restore.sh, drill.sh and a plain
+# `docker compose ... up -d` then start that release, never :latest. Replaces the line in place
+# (the file keeps its mode); the tag was validated by the caller.
+persist_tag() {
+	local tag="$1"
+	if grep -q '^XP_IMAGE_TAG=' "$env_file"; then
+		sed -i "s/^XP_IMAGE_TAG=.*/XP_IMAGE_TAG=$tag/" "$env_file"
+	else
+		printf '\n# Written by release.sh and rollback.sh: the release this server runs.\nXP_IMAGE_TAG=%s\n' "$tag" >>"$env_file"
+	fi
+}
+# The value of key=... on a releases.log line.
+field() { local l="$1" k="$2"; sed -n "s/.*[ ]$k=\\([^ ]*\\).*/\\1/p" <<<"$l"; }

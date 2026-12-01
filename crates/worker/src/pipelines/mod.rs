@@ -12,6 +12,8 @@ pub mod model_render;
 pub mod snapshot;
 pub mod verify;
 pub mod video;
+// Plan 8 H3
+pub mod export_pdf;
 
 use std::path::PathBuf;
 

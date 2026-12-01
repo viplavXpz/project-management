@@ -7,7 +7,8 @@
 //! - [`tick`] (every pool, every 30 s): requeues jobs whose lease expired and fails the files
 //!   of jobs that went to the dead letter.
 //! - [`schedule`] (general pool, every minute) also deletes finished jobs past their retention
-//!   (`db::worker_side::purge_old_jobs`: 30 days, 90 for failed and dead ones).
+//!   (`db::worker_side::purge_old_jobs`: 30 days, 90 for failed and dead ones) and sign-in rows
+//!   past theirs (`db::auth_hygiene::purge`, Plan 8 H6).
 
 use std::sync::Arc;
 
@@ -149,6 +150,21 @@ pub async fn gc_objects(
     }
 }
 
+/// Plan 8 H3 (D6): delete the decision-history exports past their 24 hours and queue their
+/// objects (the HTML and the PDF) for the collector at once. Returns how many objects were
+/// queued (two per export).
+pub async fn sweep_exports(db: &PgPool, now: DateTime<Utc>) -> Result<usize, sqlx::Error> {
+    let keys = db::exports::worker_sweep(db, now).await?;
+    let mut by_studio: std::collections::BTreeMap<StudioId, Vec<String>> = Default::default();
+    for (studio, key) in &keys {
+        by_studio.entry(*studio).or_default().push(key.clone());
+    }
+    for (studio, keys) in by_studio {
+        worker_side::queue_gc(db, studio, &keys, "export_expired", now).await?;
+    }
+    Ok(keys.len())
+}
+
 /// Enqueue the periodic maintenance jobs of every studio: `expire_uploads` once per
 /// 10-minute window and `gc_objects` once per hour (the idempotency key names the window, so
 /// every worker may call this), and purge old finished jobs. Returns how many studios were
@@ -157,6 +173,21 @@ pub async fn schedule(db: &PgPool, now: DateTime<Utc>) -> Result<usize, sqlx::Er
     let purged = worker_side::purge_old_jobs(db, now).await?;
     if purged > 0 {
         tracing::info!(purged, "deleted finished jobs past their retention");
+    }
+    let expired = sweep_exports(db, now).await?;
+    if expired > 0 {
+        tracing::info!(expired, "deleted expired decision-history exports");
+    }
+    // Plan 8 H6: sign-in rows past their retention (README launch blocker).
+    let auth = db::auth_hygiene::purge(db, now).await?;
+    if auth.total() > 0 {
+        tracing::info!(
+            challenges = auth.challenges,
+            send_log = auth.send_log,
+            sessions = auth.sessions,
+            invite_log = auth.invite_log,
+            "deleted sign-in rows past their retention"
+        );
     }
     let studios = worker_side::studios(db).await?;
 

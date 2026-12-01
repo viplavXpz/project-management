@@ -1,0 +1,66 @@
+# The restore drill's stack (Plan 8 H8; deploy/backup/drill.sh). Compose project xperienz-drill:
+# its own network and its own volume, NO published ports, so it can never collide with or reach
+# the live stack. It reads the same backups as the live stack (WAL-G environment from
+# deploy/.env) and writes nothing to them.
+#
+#   docker compose -p xperienz-drill -f deploy/backup/docker-compose.drill.yml --env-file deploy/.env ...
+name: xperienz-drill
+
+x-walg-env: &walg-env
+  WALG_S3_PREFIX: s3://${BACKUP_S3_BUCKET:?set BACKUP_S3_BUCKET in deploy/.env}/${WALG_PREFIX:-wal-g}
+  AWS_ENDPOINT: ${BACKUP_S3_ENDPOINT:?set BACKUP_S3_ENDPOINT in deploy/.env}
+  AWS_REGION: ${BACKUP_S3_REGION:-us-east-1}
+  AWS_ACCESS_KEY_ID: ${BACKUP_S3_ACCESS_KEY_ID:?set BACKUP_S3_ACCESS_KEY_ID in deploy/.env}
+  AWS_SECRET_ACCESS_KEY: ${BACKUP_S3_SECRET_ACCESS_KEY:?set BACKUP_S3_SECRET_ACCESS_KEY in deploy/.env}
+  WALG_LIBSODIUM_KEY: ${WALG_LIBSODIUM_KEY:?set WALG_LIBSODIUM_KEY in deploy/.env}
+
+services:
+  # The restored database. Archiving is OFF here (archive_mode is overridden): a drill never
+  # writes WAL into the live archive.
+  drill-postgres:
+    build:
+      context: ..
+      dockerfile: postgres.Dockerfile
+    image: ${XP_REGISTRY:-}xperienz-postgres:${XP_POSTGRES_TAG:-latest}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - archive_mode=off
+    init: true
+    mem_limit: 1g
+    shm_size: 256m
+    environment:
+      <<: *walg-env
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - drill_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d xperienz"]
+      interval: 3s
+      timeout: 3s
+      retries: 100
+      start_period: 5s
+
+  # The current migrations on top of the restored schema (also proves a restore plus a release
+  # works). Same image as the live `migrate`.
+  drill-migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/api.Dockerfile
+    image: ${XP_REGISTRY:-}xperienz-api:${XP_IMAGE_TAG:-latest}
+    command: ["migrate"]
+    init: true
+    environment:
+      MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in deploy/.env}@drill-postgres:5432/xperienz
+    healthcheck:
+      disable: true
+    depends_on:
+      drill-postgres:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  drill_pgdata:

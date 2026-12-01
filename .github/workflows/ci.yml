@@ -1,7 +1,18 @@
 name: ci
 on:
   push:
+    branches: [main, "plan-*", "p8-*"]
   pull_request:
+  workflow_dispatch:
+
+# One run per ref; a newer push cancels the older run, except on main (every main commit is
+# built and may publish).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -10,11 +21,34 @@ env:
   MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
 
 jobs:
+  # Workflow syntax, shell scripts, and a credential-shaped-string scan of every tracked file.
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+      - name: shellcheck
+        run: |
+          shopt -s globstar nullglob
+          shellcheck --severity=warning deploy/**/*.sh scripts/*.sh
+      # Plan 8 H8: the release, rollback and drill scripts against a fake docker.
+      - name: Deploy script self-tests
+        run: |
+          bash deploy/tests/release-selftest.sh
+          bash deploy/backup/drill.sh --selftest
+          pwsh -NoProfile -File scripts/b2-bucket.ps1 -SelfTest
+      - name: Secret scan (patterns)
+        run: pwsh -NoProfile -File scripts/ci-secret-scan.ps1
+      - name: Secret scan self-test
+        run: pwsh -NoProfile -File scripts/secret-scan.ps1 -SelfTest
+
   rust:
     runs-on: ubuntu-24.04
     services:
-      # The dev/test Postgres (same version as production); reused below by anchor.
-      postgres: &postgres
+      # The dev/test Postgres (same version as production); repeated per job because actionlint
+      # does not read YAML aliases.
+      postgres:
         image: postgres:18.7
         env:
           POSTGRES_USER: postgres
@@ -25,12 +59,12 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.97.0
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Create roles and database
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
       - name: Apply migrations with the embedded migrate binary
@@ -48,17 +82,26 @@ jobs:
   migrations-upgrade:
     runs-on: ubuntu-24.04
     services:
-      postgres: *postgres
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       GOOGLE_WORKSPACE_DOMAIN: example.com
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Pick the previous release
         id: prev
         run: |
@@ -91,18 +134,27 @@ jobs:
   web:
     runs-on: ubuntu-24.04
     services:
-      postgres: *postgres
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The API (built with the test-only endpoints) is started by Playwright, and the types
       # are generated from its OpenAPI contract: both need the Rust toolchain.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Create roles and database
         working-directory: .
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
@@ -111,7 +163,7 @@ jobs:
       - name: Start and initialise Garage
         working-directory: .
         run: sh deploy/garage/init.sh
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24.22
           cache: npm
@@ -123,7 +175,11 @@ jobs:
           npm run gen:api
           git diff --exit-code -- src/lib/api || (echo "Generated API types are stale: run 'npm run gen:api' and commit." && exit 1)
       - run: npx playwright install --with-deps chromium
+      # Pull requests and branch pushes run the @ci subset (about 25 tests); main runs everything,
+      # and so does nightly.yml.
       - name: Browser tests (dev server)
+        env:
+          E2E_SUBSET: ${{ (github.event_name == 'pull_request' || github.ref != 'refs/heads/main') && 'ci' || '' }}
         run: npx playwright test
       # The production build, behind its real Content-Security-Policy (the dev server sends
       # none), so a CSP regression fails here rather than in production.
@@ -134,6 +190,14 @@ jobs:
         run: npx vitest run
       - name: Smoke tests (production build)
         run: npx playwright test -c playwright.prod.config.ts
+      - name: Keep the failure traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-results
+          path: web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
 
   # Worker tests that need the media tools (ffmpeg, vips, oiiotool, gltf-transform, KTX, the
   # validator and glb-clean), inside the worker's `test` image: exactly the tool versions
@@ -141,14 +205,23 @@ jobs:
   worker-media:
     runs-on: ubuntu-24.04
     services:
-      postgres: *postgres
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_dev
+        ports:
+          - 5544:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Create roles and database
         run: psql "postgres://postgres:postgres_dev@127.0.0.1:5544/postgres" -v ON_ERROR_STOP=1 -f deploy/initdb/01-roles.sql
       - name: Build the worker test image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/worker.Dockerfile
@@ -170,10 +243,10 @@ jobs:
   images:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the API image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/api.Dockerfile
@@ -182,7 +255,7 @@ jobs:
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
       - name: Build the worker image (includes the media-tool smoke test)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/worker.Dockerfile
@@ -191,7 +264,7 @@ jobs:
           cache-from: type=gha,scope=worker
           cache-to: type=gha,mode=max,scope=worker
       - name: Build the web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/web.Dockerfile
@@ -199,56 +272,103 @@ jobs:
           tags: xperienz-web:ci
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+      - name: Build the render image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/render.Dockerfile
+          push: false
+          tags: xperienz-render:ci
+          cache-from: type=gha,scope=render
+          cache-to: type=gha,mode=max,scope=render
+      # Plan 8 H8: the database image (official Postgres + WAL-G, the binary verified by SHA-256).
+      - name: Build the postgres image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deploy
+          file: deploy/postgres.Dockerfile
+          push: false
+          tags: xperienz-postgres:ci
+          cache-from: type=gha,scope=postgres
+          cache-to: type=gha,mode=max,scope=postgres
+      # The placeholder values live in scripts/check-compose.ps1 (one source); this env file is
+      # written from them, so compose's ${VAR:?} guards are checked with the same list.
       - name: Compose file is valid
         run: |
-          printf '%s\n' APP_HOST=ci.example.com POSTGRES_PASSWORD=x APP_DB_PASSWORD=x \
-            MIGRATOR_DB_PASSWORD=x WORKER_DB_PASSWORD=x OTP_HMAC_SECRET=x GOOGLE_CLIENT_ID=x \
-            GOOGLE_CLIENT_SECRET=x GOOGLE_WORKSPACE_DOMAIN=example.com \
-            STORAGE_ENDPOINT=https://s3.example.com STORAGE_PUBLIC_ENDPOINT=https://s3.example.com \
-            STORAGE_REGION=r STORAGE_BUCKET=b STORAGE_ACCESS_KEY_ID=k STORAGE_SECRET_ACCESS_KEY=s \
-            > /tmp/ci.env
-          docker compose -f deploy/docker-compose.yml --env-file /tmp/ci.env config -q
+          pwsh -NoProfile -File scripts/check-compose.ps1 -EmitEnv "$RUNNER_TEMP/ci.env"
+          docker compose -f deploy/docker-compose.yml --env-file "$RUNNER_TEMP/ci.env" config -q
       # Worker limits, scratch volume, no pgdata mount, and a :? guard on every storage value.
       - name: Compose safety rules
         run: pwsh -NoProfile -File scripts/check-compose.ps1
 
-  # Publishing is switched on by setting the repository variable REGISTRY (e.g. ghcr.io/<owner>)
-  # and, for a registry other than GHCR, the secrets REGISTRY_USERNAME / REGISTRY_PASSWORD.
-  # Until then this job is skipped and the server keeps building its own images.
+  # Publishing is switched on by setting the repository variable REGISTRY (lowercase, e.g.
+  # ghcr.io/<owner>). GHCR uses the run's GITHUB_TOKEN; a registry other than GHCR also needs the
+  # secrets REGISTRY_USERNAME and REGISTRY_PASSWORD. Until REGISTRY is set this job is skipped and
+  # the server keeps building its own images. Every image is pushed as :<commit sha> and :main
+  # (the owner sets REGISTRY to ghcr.io/viplavxpz; release.sh pulls by the sha tag).
   publish:
     if: ${{ vars.REGISTRY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [rust, migrations-upgrade, web, worker-media, images]
+    needs: [lint, rust, migrations-upgrade, web, worker-media, images]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ vars.REGISTRY }}
           username: ${{ secrets.REGISTRY_USERNAME || github.actor }}
           password: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - name: Publish xperienz-api
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/api.Dockerfile
           push: true
-          tags: ${{ vars.REGISTRY }}/xperienz-api:${{ github.sha }}
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-api:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-api:main
           cache-from: type=gha,scope=api
-      - uses: docker/build-push-action@v6
+      - name: Publish xperienz-web
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/web.Dockerfile
           push: true
-          tags: ${{ vars.REGISTRY }}/xperienz-web:${{ github.sha }}
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-web:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-web:main
           cache-from: type=gha,scope=web
-      - uses: docker/build-push-action@v6
+      - name: Publish xperienz-worker
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: deploy/worker.Dockerfile
           push: true
-          tags: ${{ vars.REGISTRY }}/xperienz-worker:${{ github.sha }}
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-worker:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-worker:main
           cache-from: type=gha,scope=worker
-
+      - name: Publish xperienz-render
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/render.Dockerfile
+          push: true
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-render:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-render:main
+          cache-from: type=gha,scope=render
+      # Plan 8 H8: the database image with WAL-G (deploy/postgres.Dockerfile; build context deploy/).
+      - name: Publish xperienz-postgres
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deploy
+          file: deploy/postgres.Dockerfile
+          push: true
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-postgres:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-postgres:main
+          cache-from: type=gha,scope=postgres

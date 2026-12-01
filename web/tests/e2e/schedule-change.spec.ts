@@ -84,7 +84,7 @@ async function centreOf(row: Locator) {
 	return box.y + box.height / 2;
 }
 
-test('drag_moves_an_internal_milestone_and_its_tasks', async ({ page }) => {
+test('drag_moves_an_internal_milestone_and_its_tasks @ci', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'project');
@@ -164,7 +164,7 @@ test('tray_to_person_assigns', async ({ page }) => {
 	await expect(page.getByRole('group', { name: 'Ravi' }).getByRole('button', { name: /^Comp,/ })).toBeVisible();
 });
 
-test('sent_plan_asks_before_moving', async ({ page }) => {
+test('sent_plan_asks_before_moving @ci', async ({ page }) => {
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');

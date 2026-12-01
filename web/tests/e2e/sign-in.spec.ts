@@ -7,6 +7,7 @@ test.use({ baseURL: WEB });
 const ACCENT = 'rgb(226, 111, 38)';
 
 let seed: {
+	admin_email: string;
 	client_email: string;
 	project_visible: string;
 	project_hidden: string;
@@ -56,7 +57,7 @@ async function signIn(page: Page, request: APIRequestContext, email: string) {
 test.describe('on a 375px phone', () => {
 	test.use({ viewport: { width: 375, height: 812 } });
 
-	test('client signs in on a phone and lands on return_to', async ({ page, request }) => {
+	test('client signs in on a phone and lands on return_to @ci', async ({ page, request }) => {
 		await open(page, `/projects/${seed.project_visible}`);
 		await expect(page).toHaveURL(/\/sign-in\?return_to=/);
 		await signIn(page, request, seed.client_email);
@@ -68,7 +69,7 @@ test.describe('on a 375px phone', () => {
 		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
 	});
 
-	test('an unknown identifier looks exactly like a known one', async ({ page, playwright }) => {
+	test('an unknown identifier looks exactly like a known one @ci', async ({ page, playwright }) => {
 		/** What the API answers, and what the next page says, for one address. */
 		async function attempt(identifier: string) {
 			const ctx = await playwright.request.newContext({ baseURL: WEB });
@@ -125,7 +126,7 @@ test('a project the client is not on is the plain not-found page', async ({ page
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
 
-test('studio button starts the Google flow', async ({ page }) => {
+test('studio button starts the Google flow @ci', async ({ page }) => {
 	await page.route('**/api/auth/google/start**', (route) =>
 		route.fulfill({ status: 200, contentType: 'text/plain', body: 'google' })
 	);
@@ -176,7 +177,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Hi /);
 });
 
-test('return_to can never leave the site', async ({ page, request }) => {
+test('return_to can never leave the site @ci', async ({ page, request }) => {
 	await open(page, '/sign-in?return_to=//evil.example');
 	await signIn(page, request, seed.client_email);
 	await expect(page).toHaveURL(`${WEB}/`);
@@ -208,4 +209,33 @@ test.describe('inside WhatsApp', () => {
 test('no hint in a normal browser', async ({ page }) => {
 	await open(page, '/sign-in');
 	await expect(page.getByTestId('inapp-hint')).toHaveCount(0);
+});
+
+// Gate P-2: an Admin clears a person's sign-in lock from People (audited); the wrong codes are
+// forgotten and the person signs in. (Reaching the daily ceiling itself takes 20 wrong codes
+// over an hour of send limits: the API tests cover it with a fake clock.)
+test('admin clears a sign-in lock from People', async ({ page, browser, request }) => {
+	await open(page, '/sign-in');
+	const code = await requestCode(page, request, seed.client_email);
+	const wrong = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+	for (let i = 0; i < 3; i++) {
+		await page.getByLabel('6-digit code').fill(wrong);
+		await expect(page.getByText(/That code didn't work\./)).toBeVisible();
+		// Each answer clears the field: wait for it before the next guess.
+		await expect(page.getByLabel('6-digit code')).toHaveValue('');
+	}
+
+	const admin = await (await browser.newContext({ baseURL: WEB })).newPage();
+	const signed = await admin.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } });
+	expect(signed.status()).toBe(204);
+	await open(admin, '/admin/people');
+	const row = admin.getByRole('row').filter({ hasText: seed.client_email });
+	await row.getByRole('button', { name: /Clear sign-in lock for/ }).click();
+	await expect(
+		admin.getByTestId('toast').filter({ hasText: 'can sign in again: their wrong codes were cleared.' })
+	).toBeVisible();
+	await admin.context().close();
+
+	await page.getByLabel('6-digit code').fill(code);
+	await expect(page).not.toHaveURL(/\/sign-in/);
 });

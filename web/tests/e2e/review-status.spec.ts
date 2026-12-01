@@ -52,7 +52,7 @@ async function open(page: Page, path: string) {
 
 const summary = (page: Page) => page.getByTestId('review-summary');
 
-test('approve_completes_review_and_project_shows_done', async ({ page }) => {
+test('approve_completes_review_and_project_shows_done @ci', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared' });
 	await signInAs(page, f.client_lead!.email);
 	const res = await page.request.post(`/api/projects/${f.project_id}/versions/${f.version_id}/approve`, { data: {} });
@@ -154,7 +154,7 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await expect(page.getByText(/✓ Released to the client/)).toBeVisible();
 });
 
-test('release_refused_without_final_review', async ({ page }) => {
+test('release_refused_without_final_review @ci', async ({ page }) => {
 	// Every fixture shares a review, so "no final review at all" (`no_final_review`) is covered by
 	// the API tests; here: a review taken back is still the one that was shared, so the release
 	// keeps naming it (`not_approved`), and the page offers no override.

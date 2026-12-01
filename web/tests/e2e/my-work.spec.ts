@@ -39,7 +39,7 @@ async function open(page: Page) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-test('artist_sees_groups_in_order', async ({ page }) => {
+test('artist_sees_groups_in_order @ci', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'My work', level: 1 })).toBeVisible();
@@ -69,7 +69,7 @@ test('artist_sees_groups_in_order', async ({ page }) => {
 // The status control is a segmented control: three buttons, `aria-pressed`, each one an explicit save.
 const seg = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
 
-test('marks_task_in_progress_and_done', async ({ page }) => {
+test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	// An internal task: a delivery task is never finished here (gate S-1).

@@ -1,0 +1,141 @@
+/**
+ * What an audit entry says, in words (Admin audit viewer, Plan 8 H2). One entry per action key.
+ * An action that has no label shows its raw key, so a new action is never hidden. Later plans
+ * append their labels here (Plans 6 and 7 did); `labels.test.ts` fails when an action key found
+ * in the crates has neither a label nor a place in `RAW_KEYS`.
+ */
+export const LABELS: Record<string, string> = {
+	// People, roles and access
+	'bootstrap.first_admin_invited': 'Invited the first Admin',
+	'bootstrap.invitation_refreshed': 'Refreshed the first Admin invitation',
+	'invitation.created': 'Sent an invitation',
+	'invitation.resent': 'Sent an invitation again',
+	'invitation.revoked': 'Cancelled an invitation',
+	'invitation.accepted': 'Accepted an invitation',
+	'role.created': 'Created a role',
+	'role.updated': 'Changed a role',
+	'role.deleted': 'Deleted a role',
+	'user.role_changed': "Changed a person's role",
+	'user.access_end_changed': "Changed a person's access end date",
+	'user.deactivated': 'Deactivated a person',
+	'user.reactivated': 'Reactivated a person',
+	'user.deleted': 'Deleted a person',
+	'user.sign_in_lock_cleared': "Cleared a person's sign-in lock",
+	'user.assignments_removed': "Removed a person's project assignments",
+	'company.created': 'Added a client company',
+	'project_member.removed': 'Removed a person from a project',
+	'project_member.released': 'Released a person from a project',
+	'project_member.role_changed': "Changed a person's role on a project",
+
+	// Plans and projects
+	'project.created': 'Created a project',
+	'project.updated': 'Changed project details',
+	'project.archived': 'Archived a project',
+	'project.unarchived': 'Restored a project from the archive',
+	'project.contact_set': 'Changed the client contact',
+	'project.media_settings_changed': 'Changed media settings',
+	'plan.sent': 'Sent the plan to the client',
+	'plan.confirmed': 'Plan confirmed',
+	'template.created': 'Saved a milestone template',
+	'template.applied': 'Started a project from a template',
+	'template.deleted': 'Deleted a milestone template',
+	'milestone.created': 'Added a milestone',
+	'milestone.deleted': 'Deleted a milestone',
+	'milestone.reordered': 'Reordered milestones',
+	'task.created': 'Added a task',
+	'task.deleted': 'Deleted a task',
+	'studio_note.posted': 'Posted a studio note',
+
+	// Dates and schedule
+	'date_change.requested': 'Asked for a date change',
+	'date_change.approved': 'Decided a date change',
+	'date_change.withdrawn': 'Withdrew a date change request',
+	'delay_flag.created': 'The client flagged a delay',
+	'calendar.updated': 'Changed the working calendar',
+	'milestone.updated': 'Changed a milestone',
+	'milestone.assigned': 'Changed who is assigned to a milestone',
+	'task.updated': 'Changed a task',
+	'task.status': 'Changed a task status',
+
+	// Review
+	'milestone.status': 'Milestone status changed',
+	'review.reopened': 'Reopened a review',
+	'comment.created': 'Wrote a comment',
+	'comment.edited': 'Edited a comment',
+	'comment.logged': 'Logged a comment for the client',
+	'comment.status_changed': 'Changed a comment status',
+	'comment.assigned': 'Assigned a comment',
+	'comment.unassigned': 'Unassigned a comment',
+	'comment.addressed_marked': 'Marked a comment as addressed',
+	'comment.addressed_unmarked': 'Unmarked a comment as addressed',
+	'conflict.flagged': 'Flagged conflicting comments',
+	'conflict.cleared': 'Cleared a conflict flag',
+	'round.sent': 'Sent a review round',
+	'round.not_counted': 'Did not count a review round',
+	'extra_round.requested': 'Asked for an extra review round',
+	'extra_round.approved': 'Decided an extra review round',
+	'items.approved': 'Approved items of a version',
+	'verdicts.sent': 'Sent verdicts on a version',
+	'version.approved': 'Approved a version',
+
+	// Files
+	'file.uploaded': 'Uploaded a file',
+	'file.deleted': 'Deleted a file',
+	'file.reprocessed': 'Processed a file again',
+	'file.downloaded': 'Downloaded a file',
+	'brief.updated': 'Changed the brief',
+	'brief.deleted': 'Removed a brief file',
+	'model_view.changed': 'Changed a 3D view',
+	'slot.created': 'Added a slot',
+	'slot.renamed': 'Renamed a slot',
+	'slot.deleted': 'Deleted a slot',
+	'version.created': 'Created a version',
+	'version.updated': 'Changed a version',
+	'version.deleted': 'Deleted a version',
+	'version.released': 'Released the final delivery',
+	'version.withdrawn': 'Withdrew the final delivery',
+	'version.shared': 'Shared a version with the client',
+	'version.unshared': 'Took a version back from the client',
+	'watermark.changed': 'Changed the watermark',
+
+	// Preview
+	'preview.started': 'Started previewing as someone',
+	'preview.viewed': 'Viewed a screen while previewing',
+	'preview.ended': 'Stopped previewing',
+
+	// Notifications (Plan 7)
+	'notification_prefs.updated': 'Changed notification settings',
+	'whatsapp.opted_out': 'Opted out of WhatsApp messages',
+	'whatsapp.opted_in': 'Opted in to WhatsApp messages',
+	'notification.failed_permanently': 'A notification could not be delivered',
+
+	// Plan 8 (H3 history export, H5 personal data and project media)
+	'history.exported': "Exported a project's decision history",
+	'privacy.exported': "Exported a person's data",
+	'privacy.erased': "Erased a person's data",
+	'privacy.note_redacted': 'Removed a note at the request of the person it names',
+	'project.media_deleted': "Deleted an archived project's media",
+	'project.media_restored': "Restored an archived project's media",
+
+	// Operations
+	'job.replayed': 'Ran a background job again'
+};
+
+/**
+ * Keys the source scan in `labels.test.ts` finds near audit code that are not audit actions at
+ * all (so they never need a label). Nothing else belongs here: a real action gets a label.
+ */
+export const RAW_KEYS: readonly string[] = ['preview_as.use'];
+
+/** The sentence for an action; the raw key when no label exists. `data` refines a few actions. */
+export function actionLabel(action: string, data?: Record<string, unknown> | null): string {
+	if (action === 'studio_note.posted' && data?.send_to_client === true) {
+		return 'Posted a studio note and sent it to the client';
+	}
+	return LABELS[action] ?? action;
+}
+
+/** Whether `action` has a label (an unlabelled key is shown raw). */
+export function hasLabel(action: string): boolean {
+	return action in LABELS;
+}

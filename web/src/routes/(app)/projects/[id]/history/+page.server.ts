@@ -1,6 +1,8 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
+import { projectCaps } from '$lib/project/versions';
+import { canReadCorrectionHelp } from '$lib/help/links';
 import type { PageServerLoad } from './$types';
 
 /** The whole history of one project, for either audience (Plan 6 D14): the newest page here, older pages on request. */
@@ -20,5 +22,17 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	const side = locals.me?.side === 'studio' ? ('studio' as const) : ('client' as const);
 	const project = await get<{ name: string }>('');
 	const entries = await get<(HistoryEntryClient | HistoryEntryStudio)[]>('/history');
-	return { id: params.id, side, name: project.name, entries };
+	const studio = locals.me?.side === 'studio';
+	return {
+		id: params.id,
+		side,
+		name: project.name,
+		entries,
+		// Plan 8 H3 (ruling H3-R1): the export is studio-only, never offered while previewing as
+		// someone else (an export writes its audit entry).
+		canExport: studio && !!locals.me && projectCaps(locals.me, params.id).has('history.export'),
+		previewing: !!locals.me?.preview_of,
+		// Gate P-1: recorded entries link "how to correct" for those who may read it.
+		canCorrect: studio && canReadCorrectionHelp(locals.me?.studio_caps)
+	};
 };

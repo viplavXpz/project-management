@@ -17,6 +17,8 @@ domain.workspace = true
 providers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Plan 8 H3: export fingerprints.
+sha2.workspace = true
 sqlx.workspace = true
 storage.workspace = true
 thiserror.workspace = true
@@ -32,7 +34,6 @@ async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
 dotenvy.workspace = true
-sha2.workspace = true
 strum.workspace = true
 url.workspace = true
 db = { workspace = true, features = ["testing"] }

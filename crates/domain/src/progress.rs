@@ -122,13 +122,28 @@ mod tests {
 
     #[test]
     fn next_skips_with_client_and_done() {
-        let mut review = line("Layout review", MilestoneKind::Review, WorkStatus::InProgress, 1);
+        let mut review = line(
+            "Layout review",
+            MilestoneKind::Review,
+            WorkStatus::InProgress,
+            1,
+        );
         review.with_client = true;
         let lines = vec![
-            line("Modelling", MilestoneKind::Internal, WorkStatus::InProgress, 0),
+            line(
+                "Modelling",
+                MilestoneKind::Internal,
+                WorkStatus::InProgress,
+                0,
+            ),
             line("Look review", MilestoneKind::Review, WorkStatus::Done, 0),
             review,
-            line("Final delivery", MilestoneKind::Delivery, WorkStatus::NotStarted, 2),
+            line(
+                "Final delivery",
+                MilestoneKind::Delivery,
+                WorkStatus::NotStarted,
+                2,
+            ),
         ];
         let next = next_from_us(&lines).unwrap();
         assert_eq!(next.milestone_name, "Final delivery");
@@ -139,8 +154,18 @@ mod tests {
     fn next_includes_with_studio() {
         // Feedback was sent: the review is not with the client, so the studio's turn.
         let lines = vec![
-            line("Hero film", MilestoneKind::Review, WorkStatus::InProgress, 0),
-            line("Final delivery", MilestoneKind::Delivery, WorkStatus::NotStarted, 1),
+            line(
+                "Hero film",
+                MilestoneKind::Review,
+                WorkStatus::InProgress,
+                0,
+            ),
+            line(
+                "Final delivery",
+                MilestoneKind::Delivery,
+                WorkStatus::NotStarted,
+                1,
+            ),
         ];
         assert_eq!(next_from_us(&lines).unwrap().milestone_name, "Hero film");
     }
@@ -158,7 +183,12 @@ mod tests {
     fn next_none_when_all_done() {
         let lines = vec![
             line("Look review", MilestoneKind::Review, WorkStatus::Done, 0),
-            line("Modelling", MilestoneKind::Internal, WorkStatus::NotStarted, 1),
+            line(
+                "Modelling",
+                MilestoneKind::Internal,
+                WorkStatus::NotStarted,
+                1,
+            ),
         ];
         assert_eq!(next_from_us(&lines), None);
         assert_eq!(next_from_us(&[]), None);
@@ -166,7 +196,12 @@ mod tests {
 
     #[test]
     fn next_hidden_dates_stay_hidden() {
-        let mut l = line("Layout review", MilestoneKind::Review, WorkStatus::NotStarted, 0);
+        let mut l = line(
+            "Layout review",
+            MilestoneKind::Review,
+            WorkStatus::NotStarted,
+            0,
+        );
         l.due_on = None;
         let next = next_from_us(&[l]).unwrap();
         assert_eq!(next.due_on, None);
@@ -175,7 +210,12 @@ mod tests {
 
     #[test]
     fn next_carries_the_agreed_flag() {
-        let mut l = line("Layout review", MilestoneKind::Review, WorkStatus::NotStarted, 0);
+        let mut l = line(
+            "Layout review",
+            MilestoneKind::Review,
+            WorkStatus::NotStarted,
+            0,
+        );
         l.agreed = true;
         assert!(next_from_us(&[l]).unwrap().agreed);
     }

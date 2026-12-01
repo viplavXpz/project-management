@@ -10,9 +10,9 @@ chrono-tz.workspace = true
 phonenumber.workspace = true
 thiserror.workspace = true
 serde.workspace = true
+# Plan 8 H3: history facts (domain::history_text).
+serde_json.workspace = true
 strum.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true

@@ -4,6 +4,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { fieldCopy, messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import ProjectMedia from '$lib/admin/ProjectMedia.svelte'; // Plan 8
 	import type { StudioProject } from './types';
 
 	/** Project details (name, kind of job, review rounds, who sends feedback) and archiving. */
@@ -121,6 +122,7 @@
 		</div>
 		{#if project.archived}
 			<p class="muted">This project is archived: it is hidden from the projects list.</p>
+			<ProjectMedia {project} /><!-- Plan 8: Admins delete or restore an archived project's media -->
 		{/if}
 		{#if open}
 			<form onsubmit={save} oninput={() => (message = '')} novalidate>

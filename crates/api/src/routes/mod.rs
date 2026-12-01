@@ -3,6 +3,7 @@ pub mod admin_jobs;
 pub mod admin_roles;
 pub mod admin_users;
 pub mod assignments;
+pub mod audit;
 pub mod auth;
 pub mod briefs;
 pub mod calendar;
@@ -45,3 +46,7 @@ pub mod templates;
 pub mod uploads;
 pub mod verdicts;
 pub mod versions;
+// Plan 8:
+pub mod exports;
+pub mod privacy;
+pub mod project_media_admin;

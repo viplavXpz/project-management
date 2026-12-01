@@ -4,7 +4,7 @@
 //! `db::otp::reserve_send`) at the injected clock's `now`. Over the limit the request still
 //! gets the normal `202` and nothing is sent.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use chrono::Duration;
 
@@ -45,6 +45,23 @@ pub fn client_ip(
     peer
 }
 
+/// The address the per-IP limit counts under: an IPv4 address as is (an IPv4-mapped IPv6
+/// address as its IPv4 address), an IPv6 address as its /64 network. One IPv6 subscriber
+/// usually holds a whole /64, so counting single addresses would let one client rotate through
+/// billions of them.
+pub fn limit_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let s = v6.segments();
+                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +77,20 @@ mod tests {
     fn header_ignored_when_not_trusted() {
         let peer: IpAddr = "10.0.0.2".parse().unwrap();
         assert_eq!(client_ip(Some("1.1.1.1"), Some(peer), false), Some(peer));
+    }
+
+    #[test]
+    fn ipv6_counts_per_64_and_ipv4_as_is() {
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:ffff".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(limit_key(a), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
+        assert_eq!(limit_key(a), limit_key(b));
+        assert_ne!(limit_key(a), limit_key(other));
+        let v4: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(limit_key(v4), v4);
+        let mapped: IpAddr = "::ffff:203.0.113.9".parse().unwrap();
+        assert_eq!(limit_key(mapped), v4);
     }
 
     #[test]

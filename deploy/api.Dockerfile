@@ -5,7 +5,8 @@
 # Base images are pinned to a minor version (bump them deliberately); the Rust version matches
 # rust-toolchain.toml.
 
-FROM rust:1.97.0-bookworm AS build
+# rust:1.97.0-bookworm
+FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
@@ -13,7 +14,8 @@ COPY crates ./crates
 # --locked: build exactly the dependency versions in Cargo.lock, never newer ones.
 RUN cargo build --release --locked -p api --bins
 
-FROM debian:12.13-slim AS runtime
+# debian:12.13-slim
+FROM debian:12.13-slim@sha256:67b30a61dc87758f0caf819646104f29ecbda97d920aaf5edc834128ac8493d3 AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

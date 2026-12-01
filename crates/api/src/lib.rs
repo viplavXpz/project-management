@@ -3,11 +3,15 @@
 #[cfg(all(feature = "test-endpoints", not(debug_assertions)))]
 compile_error!("the `test-endpoints` feature must never be enabled in a release build");
 
+// Plan 8 H4: rate limits and the burst alert.
+pub mod abuse;
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
 pub mod delivery;
 pub mod error;
+// Plan 8: H3 decision-history export (rows, CSV, HTML).
+pub mod export;
 pub mod extract;
 pub mod openapi;
 pub mod ops;
@@ -16,15 +20,16 @@ pub mod preview_guard;
 pub mod review_fixture;
 pub mod routes;
 pub mod scope;
+pub mod security;
 pub mod state;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support;
 #[cfg(feature = "test-endpoints")]
-pub mod test_support_schedule;
+pub mod test_support_client_home;
 #[cfg(feature = "test-endpoints")]
 pub mod test_support_my_work;
 #[cfg(feature = "test-endpoints")]
-pub mod test_support_client_home;
+pub mod test_support_schedule;
 
 pub use config::{Config, ConfigError};
 pub use state::AppState;
@@ -33,8 +38,10 @@ use std::time::Duration;
 
 use tower_http::timeout::TimeoutLayer;
 
-/// The whole API. Layers, outermost first: request log, request timeout (a request running
-/// longer is answered `503` and dropped), the session/preview context.
+/// The whole API. Layers, outermost first: request log, the cross-site guard and `no-store`
+/// (`security::layer`), request timeout (a request running longer is answered `503` and
+/// dropped), the JSON control-character check (`security::json_strings`), the session/preview
+/// context.
 pub fn build_app(state: AppState) -> axum::Router {
     let timeout = Duration::from_secs(state.config.request_timeout_secs);
     let app = routes::health::router()
@@ -65,6 +72,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::briefs::router())
         .merge(routes::finals::router())
         .merge(routes::admin_jobs::router())
+        .merge(routes::audit::router())
         // Plan 4 review (registered once by Foundation F4; the slices fill the modules).
         .merge(routes::comments::router())
         .merge(routes::conflicts::router())
@@ -81,6 +89,11 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::fixes::router())
         .merge(routes::schedule::router())
         .merge(routes::my_work::router())
+        // Plan 8:
+        .merge(routes::privacy::router())
+        .merge(routes::project_media_admin::router())
+        // Plan 8
+        .merge(routes::exports::router())
         .merge(routes::contact::router())
         // Plan 6 client home and progress.
         .merge(routes::client_progress::router())
@@ -92,6 +105,11 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_schedule::router())
         .merge(test_support_my_work::router())
         .merge(test_support_client_home::router());
+    // Plan 8 H4: inside the session context (the session is known), before every handler.
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        abuse::record_limit,
+    ));
     let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         preview_guard::session_context,
@@ -100,7 +118,15 @@ pub fn build_app(state: AppState) -> axum::Router {
     // request in flight (test_support::SEED_GATE).
     #[cfg(feature = "test-endpoints")]
     let app = app.layer(axum::middleware::from_fn(test_support::seed_gate));
+    // Plan 8 H6: control characters in JSON strings are refused before any handler (inside the
+    // timeout, which bounds reading the body).
+    let app = app.layer(axum::middleware::from_fn(security::json_strings));
     app.layer(TimeoutLayer::with_status_code(ops::TIMEOUT_STATUS, timeout))
+        // Plan 8 H6: the cross-site guard and `no-store`, outermost after the request log.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::layer,
+        ))
         .layer(ops::trace_layer())
         .with_state(state)
 }

@@ -174,3 +174,19 @@ pub fn audit_value(id: OnBehalfId, a: &Agreement) -> serde_json::Value {
         "note": a.note,
     })
 }
+
+/// How many on-behalf records `user` wrote after `since`, across every project of their
+/// studio (Plan 8 H4, D7: the record limit). Only the caller's own count: for any other user
+/// it is 0 (`app.on_behalf_recorded_since`, a definer function, so a project the recorder no
+/// longer sees still counts).
+pub async fn recorded_since(
+    conn: &mut PgConnection,
+    user: UserId,
+    since: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("select app.on_behalf_recorded_since($1, $2)")
+        .bind(user.as_uuid())
+        .bind(since)
+        .fetch_one(conn)
+        .await
+}

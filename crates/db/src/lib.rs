@@ -19,6 +19,7 @@ pub mod approval_requests;
 pub mod approvals;
 pub mod assignments;
 pub mod audit;
+pub mod audit_read;
 pub mod briefs;
 pub mod calendar;
 pub mod client_progress;
@@ -63,6 +64,12 @@ pub mod users;
 pub mod verdicts;
 pub mod versions;
 pub mod worker_side;
+// Plan 8:
+pub mod auth_hygiene;
+pub mod exports;
+pub mod privacy;
+// Plan 8 H4 (H7 extends):
+pub mod ops;
 
 #[cfg(feature = "testing")]
 pub mod testing;

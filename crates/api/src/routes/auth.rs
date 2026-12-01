@@ -12,7 +12,9 @@
 //!   throttled alike, and delivery runs off the request path so provider latency does not
 //!   reveal eligibility.
 //! - `POST /api/auth/code/verify` gives one failure (`400 {"error":"invalid_code"}`) for every
-//!   reason.
+//!   reason, except the daily ceiling on wrong codes per identifier and browser
+//!   (`422 too_many_attempts`), which applies to unknown identifiers alike.
+//! - Over the send limits a code request stores and sends nothing (Plan 8 H6).
 //! - Codes, bind tokens and session tokens are never logged.
 
 use auth::otp::{
@@ -143,11 +145,12 @@ pub(super) fn bad_key<E>(_: E) -> ApiError {
 /// the requested channel, so no attacker-supplied text reaches the table.
 const MALFORMED_IDENTIFIER: &str = "<malformed>";
 
-/// Store exactly one challenge for `req` and say what to deliver, if anything. The row is
-/// created through the same definer function (and so the same Postgres id generator) whether
-/// the identifier is eligible, unknown, staff, deactivated, malformed or rate-limited; only an
-/// eligible one within the limits gets a real code hash and a delivery. The others get a random
-/// hash that no code can match, so a decoy id is indistinguishable from a real one.
+/// Within the send limits, store exactly one challenge for `req` and say what to deliver, if
+/// anything. The row is created through the same definer function (and so the same Postgres id
+/// generator) whether the identifier is eligible, unknown, staff, deactivated or malformed; only
+/// an eligible one gets a real code hash and a delivery. The others get a random hash that no
+/// code can match, so a decoy id is indistinguishable from a real one. Over the limits (which
+/// every outcome counts toward) nothing is stored and the id is a fresh `uuidv7()`.
 async fn plan_send(
     state: &AppState,
     req: &CodeRequest,
@@ -174,20 +177,29 @@ async fn plan_send(
         ChannelIn::Whatsapp => Channel::WhatsApp,
     };
 
-    let mut plan = None;
-    let identifier = match normalised {
-        Some((identifier, channel)) => {
-            let within_limits =
-                db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits())
-                    .await?;
-            let found = eligible(&state.db, studio, &identifier, now).await?;
-            if within_limits && found.is_some() {
-                plan = Some(channel);
-            }
-            identifier
-        }
-        None => MALFORMED_IDENTIFIER.to_string(),
+    // Every outcome counts toward the send limits (Plan 8 H6, README launch blocker): a
+    // malformed identifier is counted under one shared placeholder (it never gets a code), so it
+    // spends the same per-IP allowance as any other request.
+    let (identifier, channel_ok) = match normalised {
+        Some((identifier, channel)) => (identifier, Some(channel)),
+        None => (MALFORMED_IDENTIFIER.to_string(), None),
     };
+    let within_limits =
+        db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits()).await?;
+    if !within_limits {
+        // Over the limits nothing is stored or sent, so a flood cannot grow the tables; the id
+        // comes from the same generator as a stored one and matches nothing.
+        let id = db::otp::unstored_challenge_id(&state.db).await?;
+        return Ok((id, None));
+    }
+    let mut plan = None;
+    if let Some(channel) = channel_ok
+        && eligible(&state.db, studio, &identifier, now)
+            .await?
+            .is_some()
+    {
+        plan = Some(channel);
+    }
 
     let (hash, delivery_code) = if plan.is_some() {
         let code = generate_code().map_err(bad_random)?;
@@ -291,8 +303,8 @@ async fn request_code(
         None => BindToken::generate().map_err(bad_random)?,
     };
     let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
-    let ip =
-        rate_limit::client_ip(forwarded, peer, state.config.trust_proxy).map(|ip| ip.to_string());
+    let ip = rate_limit::client_ip(forwarded, peer, state.config.trust_proxy)
+        .map(|ip| rate_limit::limit_key(ip).to_string());
 
     // Every request gets a database-generated challenge id; only eligible ones are delivered.
     let (challenge_id, delivery) = plan_send(&state, &req, ip.as_deref(), now, &bind).await?;
@@ -331,7 +343,11 @@ pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
 #[utoipa::path(
     post, path = "/api/auth/code/verify", tag = "auth",
     request_body = VerifyRequest,
-    responses((status = 204, description = "Signed in; session cookie set"), (status = 400, description = "invalid_code"))
+    responses(
+        (status = 204, description = "Signed in; session cookie set"),
+        (status = 400, description = "invalid_code"),
+        (status = 422, description = "too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours")
+    )
 )]
 async fn verify_code(
     State(state): State<AppState>,
@@ -354,16 +370,38 @@ async fn verify_code(
         code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &req.code).map_err(bad_key)?;
 
     // Autocommit on the pool: the attempt count must persist even when verification fails.
-    let verified = db::otp::verify(
+    let cap = db::otp::FailureCap {
+        max: db::auth_hygiene::FAILED_GUESSES_PER_DAY,
+        window: db::auth_hygiene::failure_window(),
+    };
+    let verified = match db::otp::verify(
         &state.db,
         req.challenge_id,
         &hash,
         &binding,
         now,
         MAX_VERIFY_ATTEMPTS,
+        cap,
     )
     .await?
-    .ok_or(ApiError::InvalidCode)?;
+    {
+        db::otp::VerifyOutcome::Verified(v) => v,
+        db::otp::VerifyOutcome::Failed => return Err(ApiError::InvalidCode),
+        // The person's identifier reached the daily number of wrong codes across browsers:
+        // tell the Admins (once per person and day), answer as for any wrong code.
+        db::otp::VerifyOutcome::FailedAlert { user, failures } => {
+            use crate::abuse::RaiseAlert as _;
+            let alert = crate::abuse::sign_in_alert(user, failures, &state.config.app_origin, now);
+            if let Ok(mut conn) = state.db.acquire().await {
+                let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
+            }
+            return Err(ApiError::InvalidCode);
+        }
+        // The daily ceiling (H6): the same answer for any identifier, known or not.
+        db::otp::VerifyOutcome::TooManyAttempts => {
+            return Err(ApiError::Unprocessable("too_many_attempts"));
+        }
+    };
 
     // Re-check eligibility: the user may have been deactivated since the code was sent.
     let Eligible { user, invitations } =
@@ -426,13 +464,13 @@ async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<R
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut()
         .append(header::SET_COOKIE, cookies::set(name, "", "/", 0, secure)?);
-    if let Some(saved) = cookies::get(&headers, super::preview::ADMIN_COOKIE) {
+    if let Some(saved) = cookies::get(&headers, &state.config.admin_cookie_name()) {
         if let Some(token) = SessionToken::decode(&saved) {
             db::sessions::delete(&state.db, &token.hash()).await?;
         }
         res.headers_mut().append(
             header::SET_COOKIE,
-            cookies::set(super::preview::ADMIN_COOKIE, "", "/", 0, secure)?,
+            cookies::set(&state.config.admin_cookie_name(), "", "/", 0, secure)?,
         );
     }
     Ok(res)
