@@ -17,6 +17,7 @@ interface Person {
 }
 interface Fixture {
 	project_id: string;
+	milestone_id: string;
 	version_id: string;
 	client_number: number;
 	items: { item_id: string; slot_id: string; file_id: string }[];
@@ -119,15 +120,24 @@ test('colleague_draft_during_send_shows_batch_changed', async ({ page }) => {
 test('partial_approval_then_carry_over_stays_approved', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', items: 2 });
 	await signInAs(page, f.client_lead!.email);
-	await draft(page, f, 'Only the second one', f.items[1].item_id);
+	const changeId = await draft(page, f, 'Only the second one', f.items[1].item_id);
 	await open(page, f);
 	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
 	await sendDialog(page).getByRole('checkbox').first().check();
 	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
 	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
-	// The next version carries item 1 over: no approve box for it.
-	const g = await fixture(page, { state: 'addressed', project_id: f.project_id, items: 2 });
-	await open(page, g, g.next_version_id);
+	// The studio makes the next version from this one (every item carried over), ticks the
+	// change and shares it. The carried-over, already approved item gets no approve box.
+	await signInAs(page, f.lead.email);
+	const made = await page.request.post(`/api/projects/${f.project_id}/versions`, {
+		data: { milestone_id: f.milestone_id, kind: 'review', copy_items_from: f.version_id }
+	});
+	expect(made.status()).toBe(201);
+	const next = ((await made.json()) as { id: string }).id;
+	expect((await page.request.put(`/api/projects/${f.project_id}/versions/${next}/addresses/${changeId}`)).status()).toBe(204);
+	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${next}/share`)).status()).toBe(200);
+	await signInAs(page, f.client_lead!.email);
+	await open(page, f, next);
 	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
 	await expect(sendDialog(page).getByRole('checkbox')).toHaveCount(1);
 });
@@ -221,6 +231,7 @@ test('lead_records_logged_round', async ({ page }) => {
 	await actions(page).getByRole('button', { name: 'Record as round 1' }).click();
 	await page.getByTestId('record-feedback-next').click();
 	const record = page.locator('[role="dialog"].record');
+	await record.getByRole('radio', { name: 'Call' }).check();
 	await record.getByLabel('Note').fill('Agreed on the Monday call.');
 	await record.getByRole('button', { name: 'Record the round' }).click();
 	await expect(page.getByText('Recorded for the client as round 1.')).toBeVisible();
@@ -235,6 +246,7 @@ test('lead_records_approval', async ({ page }) => {
 	await actions(page).getByRole('button', { name: "Record the client's approval" }).click();
 	const record = page.locator('[role="dialog"].record');
 	await expect(record).toContainText(`Approve Version ${f.client_number}`);
+	await record.getByRole('radio', { name: 'Email' }).check();
 	await record.getByLabel('Note').fill('Approved by email.');
 	await record.getByRole('button', { name: 'Record approval' }).click();
 	await expect(page.getByText("The client's approval is recorded.")).toBeVisible();

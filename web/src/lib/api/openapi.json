@@ -12995,6 +12995,8 @@
           "drafts",
           "verdicts",
           "addressed_total",
+          "carried_open",
+          "approved_items",
           "extra_pending"
         ],
         "properties": {
@@ -13014,8 +13016,22 @@
               }
             ]
           },
+          "approved_items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Items of this version whose file is already approved (carried over): no approve box."
+          },
           "archived": {
             "type": "boolean"
+          },
+          "carried_open": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Earlier comments of this milestone the studio has not addressed yet (still `open` or\n`in_progress`): \"8 of 9 changes made\" is `addressed_total` of `addressed_total + carried_open`.",
+            "minimum": 0
           },
           "drafts": {
             "type": "array",
@@ -13073,6 +13089,7 @@
           "may_record",
           "logged",
           "checkable",
+          "approved_items",
           "client_started",
           "nobody_can_send",
           "nobody_can_approve",
@@ -13088,6 +13105,14 @@
                 "$ref": "#/components/schemas/ApprovedStudio"
               }
             ]
+          },
+          "approved_items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Items of this version whose file is already approved (carried over): no approve box."
           },
           "archived": {
             "type": "boolean"

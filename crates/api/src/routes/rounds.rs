@@ -137,6 +137,11 @@ pub struct RoundPanelClient {
     pub verdicts: Vec<Uuid>,
     /// Addressed comments of this version, to check (D16).
     pub addressed_total: u32,
+    /// Earlier comments of this milestone the studio has not addressed yet (still `open` or
+    /// `in_progress`): "8 of 9 changes made" is `addressed_total` of `addressed_total + carried_open`.
+    pub carried_open: u32,
+    /// Items of this version whose file is already approved (carried over): no approve box.
+    pub approved_items: Vec<Uuid>,
     pub extra_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved: Option<ApprovedClient>,
@@ -156,6 +161,8 @@ pub struct RoundPanelStudio {
     /// Addressed comments of this version still unchecked (a recorded "looks good" applies to
     /// them).
     pub checkable: Vec<Uuid>,
+    /// Items of this version whose file is already approved (carried over): no approve box.
+    pub approved_items: Vec<Uuid>,
     /// The client sent or approved something on this version in the portal (D24 signal).
     pub client_started: bool,
     /// Nobody at the client can send feedback in the portal (D40: information only).
@@ -259,6 +266,12 @@ async fn panel(
         } else {
             None
         };
+        let approved_items: Vec<Uuid> = sqlx::query_scalar(
+            "select vi.id from app.version_items vi              where vi.version_id = $1 and exists (                  select 1 from app.approvals a                  where a.slot_id = vi.slot_id and a.file_id = vi.file_id)              order by vi.position",
+        )
+        .bind(version.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
         let addressed: Vec<Uuid> = sqlx::query_scalar(
             "select id from app.comments where addressed_in_version_id = $1 \
              and side = 'client' and status = 'addressed' order by id",
@@ -278,6 +291,12 @@ async fn panel(
                 } else {
                     db::rounds::client_batch(c, version).await?
                 };
+                let carried_open: i64 = sqlx::query_scalar(
+                    "select count(*) from app.comments c                      join app.versions cv on cv.id = c.version_id                      join app.versions tv on tv.id = $1                      where c.milestone_id = tv.milestone_id and cv.number < tv.number                        and c.side = 'client' and c.status in ('open', 'in_progress')                        and c.deleted_at is null",
+                )
+                .bind(version.as_uuid())
+                .fetch_one(&mut *c)
+                .await?;
                 Ok(Json(RoundPanelClient {
                     state: review_state(&facts),
                     is_current: facts.is_current,
@@ -287,6 +306,8 @@ async fn panel(
                     drafts: drafts.into_iter().map(|(id, _)| id.as_uuid()).collect(),
                     verdicts: uuids(&verdicts),
                     addressed_total: u32::try_from(addressed.len()).unwrap_or(u32::MAX),
+                    carried_open: u32::try_from(carried_open).unwrap_or(u32::MAX),
+                    approved_items,
                     extra_pending: facts.extra_pending,
                     approved: approved.map(|(on, r)| ApprovedClient {
                         on,
@@ -329,6 +350,7 @@ async fn panel(
                     may_record: can(&p, Cap::ClientDecisionRecord, Some(project)),
                     logged: logged.into_iter().map(|(id, _)| id.as_uuid()).collect(),
                     checkable: uuids(&checkable),
+                    approved_items,
                     client_started: db::rounds::client_started(c, version).await?,
                     nobody_can_send,
                     nobody_can_approve,

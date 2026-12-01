@@ -13,7 +13,7 @@
 	then calls `onchanged`, so the player never reloads while someone writes.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -31,7 +31,7 @@
 		type RoundPanelClient,
 		type RoundPanelStudio
 	} from './dialogs';
-	import { agreedLine, dayMonth } from './round-lines';
+	import { addressedLine, agreedLine, dayMonth } from './round-lines';
 
 	let {
 		projectId,
@@ -88,7 +88,21 @@
 		}
 	}
 
-	onMount(refresh);
+	// The bar's counts and the dialogs' lists come from the round panel, so read it again when
+	// the page's comments change (a draft saved, a change checked, a colleague's send) and
+	// right before a dialog opens: a draft written a moment ago must be in the send.
+	const signature = $derived(comments.map((c) => `${c.id}:${c.label}`).join('|'));
+	$effect(() => {
+		void signature;
+		// A dialog that is open keeps the lists it showed: the send answers `batch_changed` if they moved.
+		if (sendOpen || approveOpen || recordOpen) return;
+		untrack(() => void refresh());
+	});
+	async function openDialog(which: 'send' | 'approve') {
+		await refresh();
+		if (which === 'send') sendOpen = true;
+		else approveOpen = true;
+	}
 
 	async function changed() {
 		await refresh();
@@ -97,6 +111,10 @@
 
 	const client = $derived(panel && !isStudioPanel(panel) ? (panel as RoundPanelClient) : null);
 	const studio = $derived(panel && isStudioPanel(panel) ? (panel as RoundPanelStudio) : null);
+	/** The items, with the ones whose file is already approved (carried over) marked: no approve box for them. */
+	const listed = $derived<ListedItem[]>(
+		items.map((i) => ({ ...i, approved: !!panel?.approved_items?.includes(i.id) }))
+	);
 	const writable = $derived(!!panel && panel.is_current && !panel.archived && panel.state !== 'approved');
 
 	async function recordApproval(trigger: HTMLElement | null) {
@@ -132,18 +150,21 @@
 			{#if writable}
 				<RoundBadge next={panel.round_next} />
 			{/if}
+			{#if client && client.addressed_total > 0}
+				<p class="hint" data-testid="addressed-line">{addressedLine(client.addressed_total, client.addressed_total + client.carried_open)}</p>
+			{/if}
 
 			{#if client}
 				{#if writable}
 					{#if client.powers.send}
-						<button type="button" class="btn primary" onclick={() => (sendOpen = true)} data-testid="send-feedback">
+						<button type="button" class="btn primary" onclick={() => openDialog('send')} data-testid="send-feedback">
 							Send feedback to studio{#if client.drafts.length > 0}&nbsp;({client.drafts.length}){/if}
 						</button>
 					{:else}
 						<p class="hint">Your client lead sends the feedback.</p>
 					{/if}
 					{#if client.powers.approve}
-						<button type="button" class="btn secondary" onclick={() => (approveOpen = true)} data-testid="approve">
+						<button type="button" class="btn secondary" onclick={() => openDialog('approve')} data-testid="approve">
 							Approve
 						</button>
 					{:else}
@@ -218,7 +239,7 @@
 			{versionId}
 			panel={client}
 			{comments}
-			{items}
+			items={listed}
 			onsent={changed}
 		/>
 		<ApproveDialog
@@ -238,7 +259,7 @@
 			{versionId}
 			panel={studio}
 			{comments}
-			{items}
+			items={listed}
 			min={recordMin}
 			onrecorded={(a) => {
 				recordedNotice = a?.extra ? 'Recorded as an extra round: a Lead accepts it before work starts.' : '';

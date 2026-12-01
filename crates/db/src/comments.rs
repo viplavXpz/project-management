@@ -1080,7 +1080,8 @@ pub struct ClientPage {
 
 /// The client's comments of `version` (drafts of the whole client team included). Without a
 /// cursor: every live comment. With one: the rows changed after it, and the drafts deleted
-/// after it as tombstones. Only this version's rows, never another's.
+/// after it as tombstones. This version's rows, plus the earlier comments it addressed (D16:
+/// the client checks each change on the version that made it); no other version's.
 pub async fn list_client(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1090,7 +1091,8 @@ pub async fn list_client(
 ) -> Result<ClientPage, sqlx::Error> {
     let rows = sqlx::query(&format!(
         "{CLIENT_SELECT}{ANCHOR_SELECT}{CLIENT_FROM} \
-         where c.project_id = $1 and c.version_id = $2 and {CLIENT_FILTER} \
+         where c.project_id = $1 and (c.version_id = $2 or c.addressed_in_version_id = $2) \
+           and {CLIENT_FILTER} \
            and ($3::timestamptz is null or (c.updated_at, c.id) > ($3, $4::uuid)) \
            and ($3::timestamptz is not null or c.deleted_at is null) \
            and (c.deleted_at is null or c.status = 'pending') \
@@ -1102,7 +1104,18 @@ pub async fn list_client(
     .bind(since.map(|c| c.1))
     .fetch_all(&mut *conn)
     .await?;
-    let marks = draft_marks(conn, version).await?;
+    let mut marks = draft_marks(conn, version).await?;
+    // A "looks good" mark sits on the addressed comment, which belongs to an earlier version.
+    let mut origins: Vec<Uuid> = Vec::new();
+    for row in &rows {
+        let origin: Uuid = row.try_get("version_id")?;
+        if origin != version.as_uuid() && !origins.contains(&origin) {
+            origins.push(origin);
+        }
+    }
+    for origin in origins {
+        marks.extend(draft_marks(conn, VersionId(origin)).await?);
+    }
     let mut page = ClientPage::default();
     for row in &rows {
         let at = Cursor(row.try_get("updated_at")?, row.try_get("id")?);

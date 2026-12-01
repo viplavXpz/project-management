@@ -3766,7 +3766,15 @@ export interface components {
              */
             addressed_total: number;
             approved?: null | components["schemas"]["ApprovedClient"];
+            /** @description Items of this version whose file is already approved (carried over): no approve box. */
+            approved_items: string[];
             archived: boolean;
+            /**
+             * Format: int32
+             * @description Earlier comments of this milestone the studio has not addressed yet (still `open` or
+             *     `in_progress`): "8 of 9 changes made" is `addressed_total` of `addressed_total + carried_open`.
+             */
+            carried_open: number;
             /** @description The sendable drafts of the batch (held-back ones excluded), in creation order. */
             drafts: string[];
             extra_pending: boolean;
@@ -3783,6 +3791,8 @@ export interface components {
         /** @description The review action bar as the studio reads it. */
         RoundPanelStudio: {
             approved?: null | components["schemas"]["ApprovedStudio"];
+            /** @description Items of this version whose file is already approved (carried over): no approve box. */
+            approved_items: string[];
             archived: boolean;
             /**
              * @description Addressed comments of this version still unchecked (a recorded "looks good" applies to

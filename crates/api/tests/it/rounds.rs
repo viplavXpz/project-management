@@ -944,6 +944,72 @@ mod slice_b {
         );
     }
 
+    /// D16: the client checks each change on the version that made it, so that version's
+    /// comment list carries the earlier comments it addressed ("changed in Version 2"), and the
+    /// round panel counts the ones still waiting ("8 of 9 changes made").
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn next_version_lists_the_changes_it_made(pool: PgPool) {
+        let w = w(pool).await;
+        let done = w.draft(w.items[0], w.kiran).await;
+        let waiting = w.draft(w.items[0], w.kiran).await;
+        w.send(&w.riya_s, &[]).await;
+        let v2 = w.v2().await;
+        let tick = w.vv(v2, &format!("addresses/{done}"));
+        assert_eq!(
+            w.call(Method::PUT, &tick, &w.lena_s, None).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            w.call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let (status, list) = w
+            .call(Method::GET, &w.vv(v2, "comments"), &w.riya_s, None)
+            .await;
+        assert_eq!(status, StatusCode::OK, "{list}");
+        let rows = list["comments"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "only the addressed one: {list}");
+        assert_eq!(rows[0]["id"], json!(done));
+        assert_eq!(rows[0]["status"], json!("changed"));
+        assert_eq!(rows[0]["addressed_in_client_number"], json!(2));
+        let panel = w.panel_of(&w.riya_s, v2).await;
+        assert_eq!(panel["addressed_total"], json!(1));
+        assert_eq!(panel["carried_open"], json!(1), "{waiting} is still open");
+        // The other version's list is unchanged: both comments sit on V1.
+        let (_, first) = w
+            .call(Method::GET, &w.vv(w.v1, "comments"), &w.riya_s, None)
+            .await;
+        assert_eq!(first["comments"].as_array().unwrap().len(), 2);
+    }
+
+    /// An item approved on one version stays approved on the next: the panel names it, so
+    /// the send and record dialogs offer no approve box for it (spec section 5).
+    #[sqlx::test(migrator = "db::MIGRATOR")]
+    async fn panel_names_carried_over_approved_items(pool: PgPool) {
+        let w = w(pool).await;
+        let _ = w.draft(w.items[1], w.kiran).await;
+        assert_eq!(w.panel(&w.riya_s).await["approved_items"], json!([]));
+        let (status, sent) = w.send(&w.riya_s, &[w.items[0]]).await;
+        assert_eq!(status, StatusCode::OK, "{sent}");
+        assert_eq!(w.panel(&w.riya_s).await["approved_items"], json!([w.items[0]]));
+        assert_eq!(w.panel(&w.lena_s).await["approved_items"], json!([w.items[0]]));
+        let v2 = w.v2().await;
+        let carried: Uuid = sqlx::query_scalar(
+            "select id from app.version_items where version_id = $1 and slot_id = $2",
+        )
+        .bind(v2)
+        .bind(w.slots[0])
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            w.panel_of(&w.lena_s, v2).await["approved_items"],
+            json!([carried])
+        );
+    }
+
     #[sqlx::test(migrator = "db::MIGRATOR")]
     async fn verdict_and_reopen_on_addressed_only(pool: PgPool) {
         let w = w(pool).await;

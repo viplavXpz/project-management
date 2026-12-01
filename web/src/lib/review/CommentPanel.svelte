@@ -56,9 +56,13 @@
 		if (shownItem && ids.includes(shownItem)) return [shownItem, ...ids.filter((i) => i !== shownItem)];
 		return ids;
 	});
+	/** The item a comment is shown under. A change an earlier version made is shown on the slot it has here. */
+	function itemOf(c: Comment) {
+		return items.find((i) => i.id === c.item_id) ?? items.find((i) => i.name === c.slot_name);
+	}
 	function groups(rows: Comment[]) {
 		return order
-			.map((id) => ({ item: items.find((i) => i.id === id)!, rows: rows.filter((c) => c.item_id === id) }))
+			.map((id) => ({ item: items.find((i) => i.id === id)!, rows: rows.filter((c) => itemOf(c)?.id === id) }))
 			.filter((g) => g.rows.length > 0);
 	}
 	const unsent = $derived(visible.filter(isUnsent));
@@ -68,7 +72,7 @@
 	const conflicted = $derived(new Set(store.conflicts.flatMap((f) => [f.a, f.b])));
 
 	function fpsOf(c: Comment): Fps | null {
-		return items.find((i) => i.id === c.item_id)?.fps ?? null;
+		return itemOf(c)?.fps ?? null;
 	}
 
 	function select(id: string) {

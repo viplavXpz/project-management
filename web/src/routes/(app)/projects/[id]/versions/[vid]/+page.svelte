@@ -72,6 +72,12 @@
 	const shortTitle = $derived(
 		data.side === 'studio' ? studioTitle(data.version as VersionStudio) : clientTitle(data.version as VersionClient)
 	);
+	/** What the dialogs call this version: the client's number ("Version 3"), also for the studio recording for them. */
+	const dialogLabel = $derived(
+		(data.version as { client_number?: number | null }).client_number
+			? `Version ${(data.version as { client_number: number }).client_number}`
+			: shortTitle
+	);
 
 	/** The switcher: the milestone's versions the caller sees, newest first. */
 	const switcher = $derived(
@@ -289,7 +295,7 @@
 	const actionComments = $derived<ListedComment[]>(
 		(store.comments as Comment[]).map((c) => ({
 			id: c.id,
-			label: `${c.number ? `#${c.number}` : 'Draft'} · ${authorName(c)}: ${c.body}`,
+			label: `${c.number ? `#${c.number}` : data.side === 'studio' ? 'Logged' : 'Draft'} · ${authorName(c)}: ${c.body}`,
 			item: c.slot_name
 		}))
 	);
@@ -716,7 +722,7 @@
 		<ReviewActions
 			projectId={data.id}
 			versionId={data.version.id}
-			versionLabel={shortTitle}
+			versionLabel={dialogLabel}
 			{milestoneName}
 			comments={actionComments}
 			items={actionItems}
