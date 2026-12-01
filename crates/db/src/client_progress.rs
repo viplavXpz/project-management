@@ -12,6 +12,8 @@
 //! S3: where things stand ([`standing`]): the milestones, the shared review versions, the
 //! withdrawn finals and the newest history, each from its existing loader.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use domain::ids::ProjectId;
 use domain::needs_you::{
@@ -32,83 +34,107 @@ pub async fn needs_facts(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<NeedsFacts>, sqlx::Error> {
-    let Some(p) = projects::get_client(conn, project).await? else {
-        return Ok(None);
-    };
-    let send_mode = rounds::send_mode(conn, project).await?.unwrap_or_default();
-    let project_plan = PlanStatus::parse(&p.plan_status).unwrap_or(PlanStatus::Draft);
+    Ok(needs_facts_many(conn, &[project]).await?.pop())
+}
 
-    let plan = match plans::current_for_client(conn, project).await? {
-        Some(s) if plan_waits(project_plan, &s.status) => Some(PlanWaiting {
-            version: s.version,
-            sent_on: today_ist(s.sent_at),
-            update: plans::ever_confirmed(conn, project).await?,
-        }),
-        _ => None,
-    };
-
-    let changes = date_changes::list_client(conn, project)
+/// [`needs_facts`] for several projects with a fixed number of statements, in the order of
+/// `projects`; the ones the caller cannot see are left out. The rules live here once.
+pub async fn needs_facts_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<Vec<NeedsFacts>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let mut visible: HashMap<Uuid, projects::ClientProject> = projects::get_client_many(conn, &ids)
         .await?
         .into_iter()
-        .filter(|c| change_waits(&c.status))
-        .map(|c| ChangeWaiting {
-            request: c.id,
-            milestone_name: c.milestone_name,
-            kind: c.kind,
-            from: c.from_date,
-            to: c.to_date,
-            requested_at: c.requested_at,
-            requested_on: today_ist(c.requested_at),
-        })
+        .map(|p| (p.id, p))
         .collect();
+    let visible_ids: Vec<ProjectId> = projects
+        .iter()
+        .copied()
+        .filter(|p| visible.contains_key(&p.as_uuid()))
+        .collect();
+    let mut send_modes = rounds::send_modes(conn, &visible_ids).await?;
+    let mut snapshots = plans::current_for_client_many(conn, &visible_ids).await?;
+    let confirmed = plans::ever_confirmed_many(conn, &visible_ids).await?;
+    let mut changes: HashMap<Uuid, Vec<ChangeWaiting>> = HashMap::new();
+    for (project, c) in date_changes::list_client_many(conn, &visible_ids).await? {
+        if change_waits(&c.status) {
+            changes.entry(project).or_default().push(ChangeWaiting {
+                request: c.id,
+                milestone_name: c.milestone_name,
+                kind: c.kind,
+                from: c.from_date,
+                to: c.to_date,
+                requested_at: c.requested_at,
+                requested_on: today_ist(c.requested_at),
+            });
+        }
+    }
+    let mut reviews = review_state::for_projects(conn, &visible_ids, Side::Client).await?;
 
-    let reviews = review_state::for_project(conn, project, Side::Client)
-        .await?
-        .into_iter()
-        .filter_map(|r| {
-            let version = review_waits(r.state, r.current_version)?;
-            Some(ReviewWaiting {
-                milestone: r.milestone_id,
-                milestone_name: r.milestone_name,
-                position: r.position,
-                version,
-                client_number: r.client_number,
-                // A shared version always has its share instant; the due day (or, failing both,
-                // the earliest day) keeps a waiting review listed rather than dropping it.
-                since_on: r
-                    .with_client_since
-                    .or(r.feedback_due_on)
-                    .unwrap_or_default(),
-                due_on: r.feedback_due_on,
-                drafts: r.drafts,
+    let mut out = Vec::with_capacity(visible_ids.len());
+    for project in visible_ids {
+        let key = project.as_uuid();
+        let Some(p) = visible.remove(&key) else {
+            continue;
+        };
+        let project_plan = PlanStatus::parse(&p.plan_status).unwrap_or(PlanStatus::Draft);
+        let plan = match snapshots.remove(&key) {
+            Some(s) if plan_waits(project_plan, &s.status) => Some(PlanWaiting {
+                version: s.version,
+                sent_on: today_ist(s.sent_at),
+                update: confirmed.contains(&key),
+            }),
+            _ => None,
+        };
+        let reviews = reviews
+            .remove(&key)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|r| {
+                let version = review_waits(r.state, r.current_version)?;
+                Some(ReviewWaiting {
+                    milestone: r.milestone_id,
+                    milestone_name: r.milestone_name,
+                    position: r.position,
+                    version,
+                    client_number: r.client_number,
+                    // A shared version always has its share instant; the due day (or, failing
+                    // both, the earliest day) keeps a waiting review listed rather than
+                    // dropping it.
+                    since_on: r
+                        .with_client_since
+                        .or(r.feedback_due_on)
+                        .unwrap_or_default(),
+                    due_on: r.feedback_due_on,
+                    drafts: r.drafts,
+                })
             })
-        })
-        .collect();
-
-    Ok(Some(NeedsFacts {
-        project,
-        project_name: p.name,
-        archived: p.archived,
-        send_mode,
-        plan,
-        changes,
-        reviews,
-    }))
+            .collect();
+        out.push(NeedsFacts {
+            project,
+            project_name: p.name,
+            archived: p.archived,
+            send_mode: send_modes.remove(&key).unwrap_or_default(),
+            plan,
+            changes: changes.remove(&key).unwrap_or_default(),
+            reviews,
+        });
+    }
+    Ok(out)
 }
 
 /// [`needs_facts`] for every project visible in the context that is not archived, by name.
 /// For Plan 7's reminder job (contract) and the client home.
 pub async fn needs_facts_all(conn: &mut PgConnection) -> Result<Vec<NeedsFacts>, sqlx::Error> {
     let visible = projects::list_client(conn).await?;
-    let mut out = Vec::with_capacity(visible.len());
-    for p in visible {
-        if let Some(f) = needs_facts(conn, ProjectId(p.id)).await?
-            && !f.archived
-        {
-            out.push(f);
-        }
-    }
-    Ok(out)
+    let ids: Vec<ProjectId> = visible.iter().map(|p| ProjectId(p.id)).collect();
+    Ok(needs_facts_many(conn, &ids)
+        .await?
+        .into_iter()
+        .filter(|f| !f.archived)
+        .collect())
 }
 
 /// How many entries the project page shows; [`standing`] reads one more to know "there is more".
@@ -233,26 +259,33 @@ pub async fn home_projects(
     )
     .fetch_all(&mut *conn)
     .await?;
+    let detailed_ids: Vec<ProjectId> = ordered
+        .iter()
+        .take(limit)
+        .map(|(id, _, _)| ProjectId(*id))
+        .collect();
+    let mut facts: HashMap<Uuid, NeedsFacts> = needs_facts_many(conn, &detailed_ids)
+        .await?
+        .into_iter()
+        .map(|f| (f.project.as_uuid(), f))
+        .collect();
+    let mut milestones = milestones::list_client_many(conn, &detailed_ids).await?;
+    let mut recent = history::recent_many(conn, &detailed_ids, HOME_RECENT).await?;
     let mut out = HomeProjects::default();
     for (n, (id, name, last_activity)) in ordered.into_iter().enumerate() {
-        let id = ProjectId(id);
         if n >= limit {
-            out.plain.push((id, name));
+            out.plain.push((ProjectId(id), name));
             continue;
         }
-        let Some(needs) = needs_facts(conn, id).await? else {
+        let Some(needs) = facts.remove(&id) else {
             continue;
         };
-        let milestones = milestones::list_client(conn, id).await?;
-        let recent = history::page(conn, id, HOME_RECENT, None)
-            .await?
-            .unwrap_or_default();
         out.detailed.push(HomeProject {
-            id,
+            id: ProjectId(id),
             name,
             needs,
-            milestones,
-            recent,
+            milestones: milestones.remove(&id).unwrap_or_default(),
+            recent: recent.remove(&id).unwrap_or_default(),
             last_activity,
         });
     }

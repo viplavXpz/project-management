@@ -25,7 +25,7 @@ grant update (contact_user_id) on app.projects to xp_app;
 -- client's session can never ask it anything.
 create function app.contact_eligible_raw(p_user uuid, p_studio uuid) returns boolean
 language sql stable security definer
-set search_path = pg_catalog, app
+set search_path = app, pg_temp
 as $$
     select exists (
         select 1
@@ -46,7 +46,7 @@ revoke all on function app.contact_eligible_raw(uuid, uuid) from public;
 -- a studio caller, about their own studio. Anyone else gets false.
 create function app.contact_eligible(p_user uuid, p_studio uuid) returns boolean
 language sql stable security definer
-set search_path = pg_catalog, app
+set search_path = app, pg_temp
 as $$
     select app.current_side() = 'studio'
        and p_studio = app.current_studio_id()
@@ -58,7 +58,7 @@ grant execute on function app.contact_eligible(uuid, uuid) to xp_app;
 -- New projects default to their creator when the creator is eligible.
 create function app.projects_default_contact() returns trigger
 language plpgsql security definer
-set search_path = pg_catalog, app
+set search_path = app, pg_temp
 as $$
 declare
     v_user uuid := app.current_user_id();
@@ -71,6 +71,7 @@ begin
 end
 $$;
 revoke all on function app.projects_default_contact() from public;
+grant execute on function app.projects_default_contact() to xp_app;
 create trigger projects_default_contact before insert on app.projects
     for each row execute function app.projects_default_contact();
 
@@ -78,7 +79,7 @@ create trigger projects_default_contact before insert on app.projects
 -- contact is never theirs to change.
 create function app.projects_contact_guard() returns trigger
 language plpgsql security definer
-set search_path = pg_catalog, app
+set search_path = app, pg_temp
 as $$
 begin
     if new.contact_user_id is distinct from old.contact_user_id
@@ -90,6 +91,7 @@ begin
 end
 $$;
 revoke all on function app.projects_contact_guard() from public;
+grant execute on function app.projects_contact_guard() to xp_app;
 create trigger projects_contact_guard before update on app.projects
     for each row execute function app.projects_contact_guard();
 
@@ -114,7 +116,7 @@ where p.id = created.project_id
 -- eligible; otherwise no row. Never an id.
 create function app.project_contact(p_project uuid) returns table (display_name text, email text)
 language sql stable security definer
-set search_path = pg_catalog, app
+set search_path = app, pg_temp
 as $$
     select u.display_name, u.email::text
     from app.projects p
