@@ -134,7 +134,8 @@ async fn no_note_or_body_in_logs(pool: PgPool) {
     );
 }
 
-/// Postgres started with the compose logging flags never writes row values to its log.
+/// Postgres started with the logging settings of the image (the same three as flags) never
+/// writes row values to its log.
 #[tokio::test]
 #[ignore = "needs Docker; run with XP_DOCKER_TESTS=1 (G1)"]
 async fn postgres_logs_no_row_values() {
@@ -142,18 +143,29 @@ async fn postgres_logs_no_row_values() {
     if std::env::var("XP_DOCKER_TESTS").as_deref() != Ok("1") {
         return;
     }
+    // Plan 8 H8: the settings live in the custom Postgres image's configuration
+    // (deploy/postgres/conf.d/hardening.conf), and compose must build that image.
+    let conf = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/postgres/conf.d/hardening.conf"
+    ))
+    .unwrap();
+    for setting in [
+        "log_error_verbosity = terse",
+        "log_min_error_statement = panic",
+        "log_statement = 'none'",
+    ] {
+        assert!(conf.contains(setting), "hardening.conf lacks {setting}");
+    }
     let compose = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../deploy/docker-compose.yml"
     ))
     .unwrap();
-    for flag in [
-        "log_error_verbosity=terse",
-        "log_min_error_statement=panic",
-        "log_statement=none",
-    ] {
-        assert!(compose.contains(flag), "compose postgres lacks {flag}");
-    }
+    assert!(
+        compose.contains("dockerfile: postgres.Dockerfile"),
+        "compose postgres is not built from deploy/postgres.Dockerfile"
+    );
     let name = format!("xp-logs-test-{}", std::process::id());
     let run = Command::new("docker")
         .args([

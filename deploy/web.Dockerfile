@@ -4,14 +4,15 @@
 # The SvelteKit web app (adapter-node). Build context: the repository root.
 # The Node image is pinned to a minor version (bump it deliberately).
 
-FROM node:24.22-bookworm-slim AS build
+# node:24.22-bookworm-slim
+FROM node:24.22-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
 WORKDIR /app
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web ./
 RUN npm run build
 
-FROM node:24.22-bookworm-slim AS runtime
+FROM node:24.22-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # adapter-node bundles what it needs; only the build output and `type: module` are required.

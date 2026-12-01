@@ -551,3 +551,58 @@ revoke all on function app.media_delete_project(uuid, timestamptz) from public;
 revoke all on function app.media_restore_project(uuid, timestamptz) from public;
 grant execute on function app.media_delete_project(uuid, timestamptz) to xp_app;
 grant execute on function app.media_restore_project(uuid, timestamptz) to xp_app;
+
+-- H8: backup outcomes (D20). The nightly pg_dump, the nightly WAL-G base backup and the restore
+-- drills each report here through app.ops_record_backup, called with psql as the superuser
+-- inside the postgres container (deploy/backup/*.sh). The watchdog (H7, role xp_ops) alerts from
+-- it. No names, no contacts: a kind, an outcome, a size and a short detail line.
+create table app.ops_backup_runs (
+    id      uuid primary key default uuidv7(),
+    kind    text not null check (kind in ('dump', 'base', 'drill')),
+    ok      boolean not null,
+    at      timestamptz not null default now(),
+    bytes   bigint null check (bytes is null or bytes >= 0),
+    detail  text not null default '' check (char_length(detail) <= 500)
+);
+create index ops_backup_runs_kind_at_idx on app.ops_backup_runs (kind, at desc);
+revoke all on app.ops_backup_runs from public;
+
+-- Record one outcome. Owner and superuser only (not xp_app, not xp_worker): the application can
+-- neither forge a good backup nor hide a failed one.
+create function app.ops_record_backup(p_kind text, p_ok boolean, p_bytes bigint, p_detail text)
+returns uuid
+language sql volatile security definer
+set search_path = app, pg_temp
+as $$
+    insert into app.ops_backup_runs (kind, ok, bytes, detail)
+    values (p_kind, p_ok, p_bytes, left(coalesce(p_detail, ''), 500))
+    returning id
+$$;
+
+-- The newest outcome of each kind, and the newest good one: what the watchdog needs to alert on
+-- ("no good dump or base backup in 26 hours", "the last run failed").
+create function app.ops_backup_status()
+returns table (kind text, last_at timestamptz, last_ok boolean, last_ok_at timestamptz, last_bytes bigint)
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select k.kind,
+           (select r.at from app.ops_backup_runs r where r.kind = k.kind order by r.at desc, r.id desc limit 1),
+           (select r.ok from app.ops_backup_runs r where r.kind = k.kind order by r.at desc, r.id desc limit 1),
+           (select max(r.at) from app.ops_backup_runs r where r.kind = k.kind and r.ok),
+           (select r.bytes from app.ops_backup_runs r where r.kind = k.kind and r.ok order by r.at desc, r.id desc limit 1)
+    from (values ('dump'), ('base'), ('drill')) as k (kind)
+$$;
+
+revoke all on function app.ops_record_backup(text, boolean, bigint, text) from public;
+revoke all on function app.ops_backup_status() from public;
+
+-- The watchdog role (H7 creates xp_ops) reads the status. H7 is merged after this section and
+-- may not exist yet when it runs: grant when the role is there; H7's own section repeats it.
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'xp_ops') then
+        execute 'grant execute on function app.ops_backup_status() to xp_ops';
+    end if;
+end
+$$;

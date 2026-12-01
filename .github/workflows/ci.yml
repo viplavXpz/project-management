@@ -32,6 +32,12 @@ jobs:
         run: |
           shopt -s globstar nullglob
           shellcheck --severity=warning deploy/**/*.sh scripts/*.sh
+      # Plan 8 H8: the release, rollback and drill scripts against a fake docker.
+      - name: Deploy script self-tests
+        run: |
+          bash deploy/tests/release-selftest.sh
+          bash deploy/backup/drill.sh --selftest
+          pwsh -NoProfile -File scripts/b2-bucket.ps1 -SelfTest
       - name: Secret scan (patterns)
         run: pwsh -NoProfile -File scripts/ci-secret-scan.ps1
       - name: Secret scan self-test
@@ -275,6 +281,16 @@ jobs:
           tags: xperienz-render:ci
           cache-from: type=gha,scope=render
           cache-to: type=gha,mode=max,scope=render
+      # Plan 8 H8: the database image (official Postgres + WAL-G, the binary verified by SHA-256).
+      - name: Build the postgres image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deploy
+          file: deploy/postgres.Dockerfile
+          push: false
+          tags: xperienz-postgres:ci
+          cache-from: type=gha,scope=postgres
+          cache-to: type=gha,mode=max,scope=postgres
       # The placeholder values live in scripts/check-compose.ps1 (one source); this env file is
       # written from them, so compose's ${VAR:?} guards are checked with the same list.
       - name: Compose file is valid
@@ -288,8 +304,8 @@ jobs:
   # Publishing is switched on by setting the repository variable REGISTRY (lowercase, e.g.
   # ghcr.io/<owner>). GHCR uses the run's GITHUB_TOKEN; a registry other than GHCR also needs the
   # secrets REGISTRY_USERNAME and REGISTRY_PASSWORD. Until REGISTRY is set this job is skipped and
-  # the server keeps building its own images. The postgres image (WAL-G) joins this list with
-  # its Dockerfile in H8; compose uses the upstream postgres image until then.
+  # the server keeps building its own images. Every image is pushed as :<commit sha> and :main
+  # (the owner sets REGISTRY to ghcr.io/viplavxpz; release.sh pulls by the sha tag).
   publish:
     if: ${{ vars.REGISTRY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [lint, rust, migrations-upgrade, web, worker-media, images]
@@ -345,3 +361,14 @@ jobs:
             ${{ vars.REGISTRY }}/xperienz-render:${{ github.sha }}
             ${{ vars.REGISTRY }}/xperienz-render:main
           cache-from: type=gha,scope=render
+      # Plan 8 H8: the database image with WAL-G (deploy/postgres.Dockerfile; build context deploy/).
+      - name: Publish xperienz-postgres
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: deploy
+          file: deploy/postgres.Dockerfile
+          push: true
+          tags: |
+            ${{ vars.REGISTRY }}/xperienz-postgres:${{ github.sha }}
+            ${{ vars.REGISTRY }}/xperienz-postgres:main
+          cache-from: type=gha,scope=postgres

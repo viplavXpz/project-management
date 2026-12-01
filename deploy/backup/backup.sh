@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Nightly database backup: pg_dump (custom format) inside the running postgres container, then
-# upload to an S3-compatible bucket (Backblaze B2) and delete uploads older than the retention.
+# The independent logical copy of the database: a nightly pg_dump (custom format) inside the
+# running postgres container, uploaded to an S3-compatible bucket (Backblaze B2); uploads older
+# than the retention are deleted. Plan 8 H8 (D20): it stays next to the continuous WAL-G archive,
+# which is the primary backup (basebackup.sh, point-in-time restore).
 #
 #   deploy/backup/backup.sh                 # dump + upload + prune
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
@@ -12,22 +14,25 @@
 # Optional BACKUP_ALERT_URL (a dead-man's-switch check such as healthchecks.io): pinged after a
 # good backup and at `<url>/fail` after a failed one, so a backup that fails or stops running
 # altogether gets noticed. Cron: see README.md ("Schedule it").
+# Each run reports its outcome to app.ops_backup_runs (record_backup in lib/backup-common.sh).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(dirname "$here")"
 env_file="$deploy/.env"
 compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
-rclone_image="rclone/rclone:1.71"
+rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51" # rclone/rclone:1.71
 
 local_only=false
 prune=true
+safety=false
 case "${1:-}" in
 "") ;;
 --local-only) local_only=true ;;
 --safety)
 	local_only=true
 	prune=false
+	safety=true
 	;;
 *)
 	echo "usage: $0 [--local-only | --safety]" >&2
@@ -35,12 +40,8 @@ case "${1:-}" in
 	;;
 esac
 
-# Read only the BACKUP_* settings from deploy/.env (never source the whole file).
-setting() {
-	local v
-	v="$(grep -E "^$1=" "$env_file" | tail -n 1 | cut -d= -f2- | sed -e 's/^ *//' -e 's/ *$//' -e 's/^"\(.*\)"$/\1/')" || true
-	printf '%s' "${v:-${2:-}}"
-}
+# shellcheck source=../lib/backup-common.sh
+. "$deploy/lib/backup-common.sh"
 
 alert_url="$(setting BACKUP_ALERT_URL)"
 # Tell the monitor how the run ended; an unreachable monitor never fails the backup itself.
@@ -48,12 +49,15 @@ alert() {
 	[[ -n "$alert_url" ]] || return 0
 	curl -fsS -m 10 --retry 3 -o /dev/null "$alert_url$1" || echo "could not reach BACKUP_ALERT_URL" >&2
 }
+dump_bytes=""
 on_exit() {
 	local status=$?
 	# Exit 2 (bucket not configured, the local dump was kept) is a failure worth an alert too.
 	if [[ $status -ne 0 ]]; then
 		echo "[$(date -u +%FT%TZ)] backup FAILED (exit $status)" >&2
 		$local_only || alert /fail
+		# Plan 8 H8: tell the watchdog (a --safety dump before a restore is not a nightly backup).
+		$safety || record_backup dump false "$dump_bytes" "pg_dump failed or was not uploaded (exit $status)"
 	fi
 }
 trap on_exit EXIT
@@ -68,7 +72,7 @@ echo "[$(date -u +%FT%TZ)] dumping to $out_dir/$file"
 # Custom format: compressed, restorable selectively with pg_restore. Runs as the postgres
 # superuser over the container's local socket; no password leaves the container.
 # A failed dump leaves no half-written .part file behind.
-if ! "${compose[@]}" exec -T postgres pg_dump -U postgres -d xperienz -Fc >"$out_dir/$file.part"; then
+if ! "${compose[@]}" exec -T postgres pg_dump -U postgres -d xperienz -Fc </dev/null >"$out_dir/$file.part"; then
 	rm -f "$out_dir/$file.part"
 	exit 1
 fi
@@ -76,6 +80,7 @@ mv "$out_dir/$file.part" "$out_dir/$file"
 # A dump that pg_restore cannot list is no backup.
 "${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$out_dir/$file"
 echo "dump ok ($(du -h "$out_dir/$file" | cut -f1))"
+dump_bytes="$(wc -c <"$out_dir/$file" | tr -d ' ')"
 
 # Keep the three newest local dumps only; a safety dump deletes nothing (the dump about to be
 # restored may well be an older one).
@@ -84,6 +89,7 @@ if $prune; then
 fi
 
 if $local_only; then
+	$safety || record_backup dump true "$dump_bytes" "local dump $file"
 	exit 0
 fi
 
@@ -117,4 +123,5 @@ rclone copyto "/data/$file" "dest:$bucket/$prefix/$file" --s3-upload-cutoff 64M
 echo "pruning uploads older than ${retention} days"
 rclone delete "dest:$bucket/$prefix/" --min-age "${retention}d" --include 'xperienz-*.dump'
 echo "[$(date -u +%FT%TZ)] backup done: $prefix/$file"
+record_backup dump true "$dump_bytes" "uploaded $prefix/$file"
 alert ""
