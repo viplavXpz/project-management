@@ -212,6 +212,23 @@ pub async fn send_mode(
     Ok(mode.map(|m| SendMode::parse(&m).unwrap_or_default()))
 }
 
+/// [`send_mode`] for several projects in one statement, by project id.
+pub async fn send_modes(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<std::collections::HashMap<Uuid, SendMode>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, feedback_send_mode from app.projects where id = any($1)")
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, m)| (id, SendMode::parse(&m).unwrap_or_default()))
+        .collect())
+}
+
 /// `(rounds used, round limit)` of the project as the caller sees it.
 async fn used_and_limit(
     conn: &mut PgConnection,

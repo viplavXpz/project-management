@@ -4,9 +4,9 @@ import type {
 	ClientMilestone,
 	ClientPlan,
 	ClientProject,
+	ContactView,
 	DateChange,
 	DelayFlag,
-	HistoryEntryClient,
 	HistoryEntryStudio,
 	PeopleClient,
 	PeopleStudio,
@@ -16,10 +16,11 @@ import type {
 	StudioProject,
 	StudioProjectPerson
 } from '$lib/project/types';
+import type { ClientProgress } from '$lib/home/types';
 import type { PageServerLoad } from './$types';
 
 /** One project: the studio's workspace, or the client's view of how it is going. */
-export const load: PageServerLoad = async ({ fetch, request, params, locals }) => {
+export const load: PageServerLoad = async ({ fetch, request, params, locals, depends }) => {
 	const cookie = request.headers.get('cookie');
 	const base = `/api/projects/${encodeURIComponent(params.id)}`;
 	const signIn = `/sign-in?return_to=${encodeURIComponent(`/projects/${params.id}`)}`;
@@ -44,7 +45,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	// not-found page before anything else is asked. The rest is independent: ask at once.
 	if (me?.side === 'studio') {
 		const project = (await get<StudioProject>(''))!;
-		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history] = await Promise.all([
+		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history, contact] = await Promise.all([
 			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
 			get<StudioPlan>('/plan').then((x) => x!),
 			get<DateChange[]>('/date-changes').then((x) => x ?? []),
@@ -54,7 +55,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			caps.has('task.assign') && caps.has('people.view_artist_names')
 				? get<StudioProjectPerson[]>('/studio-people', true)
 				: null,
-			get<HistoryEntryStudio[]>('/history').then((x) => x ?? [])
+			get<HistoryEntryStudio[]>('/history').then((x) => x ?? []),
+			get<ContactView>('/contact', true)
 		]);
 		return {
 			studioPeople,
@@ -68,17 +70,33 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			people,
 			projectPeople,
 			history,
+			contact,
 			can
 		};
 	}
 
+	// Plan 6 D18: the client's page reloads with `invalidate('app:client-progress')` (on window
+	// focus now; Plan 7's live updates later).
+	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, plan, dateChanges, projectPeople, history] = await Promise.all([
+	const [milestones, plan, dateChanges, projectPeople, progress] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<ClientPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
 		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null,
-		get<HistoryEntryClient[]>('/history').then((x) => x ?? [])
+		// What waits on the client (the server's one rule, Plan 6 D7) and where things stand: the
+		// newest five history entries come with it (D14); the full history has its own page.
+		get<ClientProgress>('/progress').then((x) => x!)
 	]);
-	return { side: 'client' as const, id: params.id, project, milestones, plan, dateChanges, projectPeople, history, can };
+	return {
+		side: 'client' as const,
+		id: params.id,
+		project,
+		milestones,
+		plan,
+		dateChanges,
+		projectPeople,
+		progress,
+		can
+	};
 };

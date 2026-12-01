@@ -126,6 +126,9 @@ pub struct Config {
     pub storage_secret_access_key: String,
     /// `STORAGE_PATH_STYLE` (default true).
     pub storage_path_style: bool,
+    /// `CLIENT_NOTIFICATIONS` (`on` | `off`, default `off`): whether the studio note offers "Also
+    /// send to the client". Plan 7 switches it on when its sender is live (Plan 6 S2).
+    pub client_notifications: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -172,6 +175,7 @@ impl std::fmt::Debug for Config {
             .field("storage_access_key_id", &self.storage_access_key_id)
             .field("storage_secret_access_key", &R)
             .field("storage_path_style", &self.storage_path_style)
+            .field("client_notifications", &self.client_notifications)
             .finish()
     }
 }
@@ -395,6 +399,11 @@ impl Config {
             storage_access_key_id: storage_value("STORAGE_ACCESS_KEY_ID")?,
             storage_secret_access_key: storage_value("STORAGE_SECRET_ACCESS_KEY")?,
             storage_path_style: flag("STORAGE_PATH_STYLE", get("STORAGE_PATH_STYLE"), true)?,
+            client_notifications: match opt("CLIENT_NOTIFICATIONS", "off").as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", other.into())),
+            },
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {

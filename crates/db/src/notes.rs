@@ -6,24 +6,28 @@ use domain::ids::{ProjectId, UserId};
 use sqlx::PgConnection;
 
 /// Post a note (at most 200 characters; the database enforces it). An empty body clears it.
+/// `send_to_client` records the intent to tell the client (Plan 7 sends it); the database
+/// refuses it on an empty body. Returns the new note's id, which the audit entry carries.
 pub async fn post(
     conn: &mut PgConnection,
     project: ProjectId,
     body: &str,
     by: UserId,
     now: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "insert into app.studio_notes (studio_id, project_id, body, posted_by, posted_at) \
-         values (app.current_studio_id(), $1, $2, $3, $4)",
+    send_to_client: bool,
+) -> Result<uuid::Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "insert into app.studio_notes \
+         (studio_id, project_id, body, posted_by, posted_at, send_to_client) \
+         values (app.current_studio_id(), $1, $2, $3, $4, $5) returning id",
     )
     .bind(project.as_uuid())
     .bind(body)
     .bind(by.as_uuid())
     .bind(now)
-    .execute(conn)
-    .await?;
-    Ok(())
+    .bind(send_to_client)
+    .fetch_one(conn)
+    .await
 }
 
 /// The current note of every project the caller can see, keyed by project id.
