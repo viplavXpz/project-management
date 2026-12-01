@@ -1554,7 +1554,9 @@ export interface components {
         ChangeAnswer: {
             grown_milestone?: null | components["schemas"]["ChangeSpan"];
             plan_status: components["schemas"]["PlanStatus"];
+            recorded?: null | components["schemas"]["DateChangeId"];
             released: components["schemas"]["ReleasedPerson"][];
+            requested?: null | components["schemas"]["DateChangeId"];
             /** Format: int32 */
             shifted_tasks: number;
             /** @enum {string} */
@@ -1578,6 +1580,7 @@ export interface components {
             /** @description Consents already given (`withdraws_sent_plan`, `extends_milestone`). */
             accept?: components["schemas"]["Consent"][];
             assignee?: null | components["schemas"]["ChangeAssignee"];
+            crossing?: null | components["schemas"]["CrossingBody"];
             dates?: null | components["schemas"]["ChangeDates"];
             expected: components["schemas"]["ChangeExpected"];
             item: components["schemas"]["ChangeItem"];
@@ -1787,6 +1790,21 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /**
+         * @description "Ask the client" (`date_change.request`) or "They already agreed: record it"
+         *     (`date_change.request` and `client_decision.record`). There is no other mode.
+         */
+        CrossingBody: {
+            /** @enum {string} */
+            mode: "ask";
+            reason: string;
+        } | {
+            agreed: components["schemas"]["AgreementBody"];
+            /** @enum {string} */
+            mode: "record";
+            /** @description What the client reads in their history; the agreement's note when absent. */
+            reason?: string | null;
+        };
         /** @description A request as client users see it: never who asked, decided or recorded. */
         DateChangeClientView: {
             decided_at?: string | null;
@@ -1831,6 +1849,8 @@ export interface components {
              */
             to?: string | null;
         };
+        /** Format: uuid */
+        DateChangeId: string;
         /** @description Documentation-only: the studio or the client shape, by audience. */
         DateChangeListDoc: components["schemas"]["DateChangeView"][] | components["schemas"]["DateChangeClientView"][];
         /** @description A request as studio users see it. */

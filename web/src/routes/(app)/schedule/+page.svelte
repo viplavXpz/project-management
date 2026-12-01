@@ -6,6 +6,7 @@
 	import BarDetails from '$lib/schedule/BarDetails.svelte';
 	import ChangeDialog from '$lib/schedule/ChangeDialog.svelte';
 	import ConsentDialog from '$lib/schedule/ConsentDialog.svelte';
+	import CrossingDialog from '$lib/schedule/CrossingDialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { ChangeFlow } from '$lib/schedule/change.svelte';
 	import { DragController, finePointer } from '$lib/schedule/drag.svelte';
@@ -277,7 +278,8 @@
 		/>
 	{/key}
 {/if}
-<ConsentDialog {flow} {names} {free} />
+<ConsentDialog {flow} />
+<CrossingDialog {flow} {names} freeIds={(span) => freePeople(schedule, span)} />
 
 {#if details}
 	<Popover bind:open={detailsOpen} label={`Details: ${details.bar.name}`} anchor={details.el}>

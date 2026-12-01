@@ -4,6 +4,7 @@
  * sends it and drives the dialogs.
  */
 import { errorText } from '$lib/admin/errors';
+import type { AgreementBody } from '$lib/project/types';
 import { formatDay, formatRange } from './dates';
 import type { ChangeParts } from './drag';
 
@@ -23,10 +24,21 @@ export interface ChangeBody {
 	assignee?: { from: string | null; to: string | null };
 	expected: { start: string; end: string; assignees: string[] };
 	accept: Consent[];
+	crossing?: CrossingChoice;
 }
 
+/** What to do when a client date is in the way (S3): ask the client, or record their agreement. */
+export type CrossingChoice =
+	| { mode: 'ask'; reason: string }
+	| { mode: 'record'; agreed: AgreementBody; reason?: string };
+
 /** The request for `parts` on `bar`, carrying what the person saw so a stale change is a 409. */
-export function buildBody(bar: ChangeBar, parts: ChangeParts, accept: Consent[]): ChangeBody {
+export function buildBody(
+	bar: ChangeBar,
+	parts: ChangeParts,
+	accept: Consent[],
+	crossing?: CrossingChoice
+): ChangeBody {
 	const body: ChangeBody = {
 		item: { kind: bar.kind === 'task' ? 'task' : 'milestone', id: bar.id },
 		expected: { start: bar.start, end: bar.end, assignees: [...bar.people] },
@@ -34,6 +46,7 @@ export function buildBody(bar: ChangeBar, parts: ChangeParts, accept: Consent[])
 	};
 	if (parts.dates) body.dates = parts.dates;
 	if (parts.assignee) body.assignee = parts.assignee;
+	if (crossing) body.crossing = crossing;
 	return body;
 }
 
@@ -53,9 +66,19 @@ export interface Crossing {
 }
 
 export type Answer =
-	| { kind: 'applied'; warnings: Warning[]; released: { id: string; name: string | null }[]; planStatus: string }
+	| {
+			kind: 'applied';
+			warnings: Warning[];
+			released: { id: string; name: string | null }[];
+			planStatus: string;
+			/** "Ask the client": the request raised (the dates did not move). */
+			requested: string | null;
+			/** "They already agreed": the request recorded for the client. */
+			recorded: string | null;
+	  }
 	| { kind: 'consent'; needs: Consent[]; warnings: Warning[] }
-	| { kind: 'crossing'; crossing: Crossing; warnings: Warning[] }
+	/** `needs`: the consents recording the client's agreement would also need. */
+	| { kind: 'crossing'; crossing: Crossing; needs: Consent[]; warnings: Warning[] }
 	/** Out of date (409 or 404): refresh, and say so. */
 	| { kind: 'stale'; message: string }
 	/** A rule refused it (422): snap back, with the sentence. */
@@ -70,13 +93,22 @@ export async function interpret(res: Response): Promise<Answer> {
 			released?: { id: string; name: string | null }[];
 			needs?: Consent[];
 			crossing?: Crossing | null;
+			requested?: string | null;
+			recorded?: string | null;
 			warnings?: Warning[];
 		};
 		const warnings = body.warnings ?? [];
 		if (body.status === 'applied') {
-			return { kind: 'applied', warnings, released: body.released ?? [], planStatus: body.plan_status ?? 'draft' };
+			return {
+				kind: 'applied',
+				warnings,
+				released: body.released ?? [],
+				planStatus: body.plan_status ?? 'draft',
+				requested: body.requested ?? null,
+				recorded: body.recorded ?? null
+			};
 		}
-		if (body.crossing) return { kind: 'crossing', crossing: body.crossing, warnings };
+		if (body.crossing) return { kind: 'crossing', crossing: body.crossing, needs: body.needs ?? [], warnings };
 		return { kind: 'consent', needs: body.needs ?? [], warnings };
 	}
 	let code: string | null = null;
