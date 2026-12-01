@@ -165,8 +165,10 @@ pub enum EventFacts {
     },
     AssignedToYou {
         project: ProjectLabel,
-        /// "change #4 on Lighting" or "Lighting (2–5 Dec)".
+        /// "change #4 on Lighting" or "Lighting".
         item: String,
+        /// The dates of assigned work ("Lighting is yours (2–5 Dec)"); none for a comment.
+        span: Option<(NaiveDate, NaiveDate)>,
     },
     DatesChanged {
         project: ProjectLabel,
@@ -187,6 +189,8 @@ pub enum EventFacts {
         decision: String,
         via: Via,
         agreed_on: NaiveDate,
+        /// The note the client reads (studio people may read it too).
+        note: String,
     },
     WhatsAppReply {
         client_name: String,
@@ -246,6 +250,41 @@ impl EventFacts {
     }
 }
 
+impl EventFacts {
+    /// The project the message is about (named in the email footer), when it has one.
+    pub fn project(&self) -> Option<&ProjectLabel> {
+        use EventFacts as F;
+        match self {
+            F::ReviewReady { project, .. }
+            | F::PlanSent { project, .. }
+            | F::DateChangeRequested { project, .. }
+            | F::ExtraRoundDecided { project, .. }
+            | F::RoundNotCounted { project, .. }
+            | F::ReviewReopened { project, .. }
+            | F::FinalsReleased { project, .. }
+            | F::FinalsWithdrawn { project, .. }
+            | F::RecordedForYou { project, .. }
+            | F::StudioNote { project, .. }
+            | F::MilestoneDone { project, .. }
+            | F::Reminder { project, .. }
+            | F::FeedbackArrived { project, .. }
+            | F::ClientApproved { project, .. }
+            | F::ExtraRoundRequested { project, .. }
+            | F::PlanConfirmed { project, .. }
+            | F::DateChangeAnswered { project, .. }
+            | F::AssignedToYou { project, .. }
+            | F::DatesChanged { project, .. }
+            | F::ClientLate { project, .. }
+            | F::RecordedByColleague { project, .. } => Some(project),
+            F::WhatsAppReply { .. }
+            | F::DoubleBooked { .. }
+            | F::Digest { .. }
+            | F::AdminAlert { .. }
+            | F::Test => None,
+        }
+    }
+}
+
 /// The app path of a history entry (cross-plan ruling 2: Plan 6's page). Every link to a
 /// recorded decision lands here.
 pub fn history_entry_path(project: ProjectId, entry: HistoryEntryId) -> String {
@@ -255,6 +294,89 @@ pub fn history_entry_path(project: ProjectId, entry: HistoryEntryId) -> String {
 /// "Tue 2 Dec" (IST calendar date, D31).
 pub fn day(d: NaiveDate) -> String {
     d.format("%a %-d %b").to_string()
+}
+
+/// "2–5 Dec", "30 Nov–3 Dec" or "Tue 2 Dec" for a single day (IST calendar dates).
+pub fn range(a: NaiveDate, b: NaiveDate) -> String {
+    use chrono::Datelike;
+    if a == b {
+        day(a)
+    } else if (a.year(), a.month()) == (b.year(), b.month()) {
+        format!("{}–{}", a.format("%-d"), b.format("%-d %b"))
+    } else {
+        format!("{}–{}", a.format("%-d %b"), b.format("%-d %b"))
+    }
+}
+
+/// The history kinds a studio can record for the client (the honest check of migration 0023):
+/// each has a `{decision}` phrase, so a recordable decision can never go unannounced.
+pub const RECORDABLE_KINDS: &[&str] = &[
+    "plan_confirmed",
+    "date_change_approved",
+    "date_change_declined",
+    "feedback_sent",
+    "items_approved",
+    "version_approved",
+    "extra_round_requested",
+    "changes_checked",
+];
+
+fn fact_str<'a>(facts: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    facts.get(key).and_then(serde_json::Value::as_str)
+}
+
+fn fact_num(facts: &serde_json::Value, key: &str) -> Option<i64> {
+    facts.get(key).and_then(serde_json::Value::as_i64)
+}
+
+fn plural(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The `{decision}` phrase of a recorded history kind, from the history row's client-safe
+/// `facts`. `to_client` selects the client's own voice ("your check of the changes"); the
+/// studio reads "check of the changes". `None` for a kind that is not a recordable decision.
+pub fn decision_phrase(
+    kind: &str,
+    project: &str,
+    facts: &serde_json::Value,
+    to_client: bool,
+) -> Option<String> {
+    let milestone = fact_str(facts, "milestone_name").unwrap_or("the review");
+    let version =
+        fact_num(facts, "version_client_number").map_or_else(String::new, |v| format!(" V{v}"));
+    let date = fact_str(facts, "to")
+        .and_then(|d| d.parse::<NaiveDate>().ok())
+        .map_or_else(String::new, |d| format!(" to {}", day(d)));
+    Some(match kind {
+        "plan_confirmed" => format!("confirmation of the plan for {project}"),
+        "date_change_approved" => format!("approval of moving {milestone} in {project}{date}"),
+        "date_change_declined" => format!("decline of moving {milestone} in {project}{date}"),
+        "feedback_sent" => {
+            let round = fact_num(facts, "round").map_or_else(String::new, |n| format!(" {n}"));
+            let changes = fact_num(facts, "comments").unwrap_or(0);
+            format!(
+                "round{round} of feedback on {milestone}{version} in {project} ({})",
+                plural(changes, "change", "changes")
+            )
+        }
+        "items_approved" => {
+            let k = fact_num(facts, "items_approved").unwrap_or(0);
+            format!(
+                "approval of {} of {milestone}{version} in {project}",
+                plural(k, "file", "files")
+            )
+        }
+        "version_approved" => format!("approval of {milestone}{version} in {project}"),
+        "extra_round_requested" => {
+            format!("a request for an extra round on {milestone} in {project}")
+        }
+        "changes_checked" => format!(
+            "{} of the changes in {milestone}{version} of {project}",
+            if to_client { "your check" } else { "check" }
+        ),
+        _ => return None,
+    })
 }
 
 /// HTML-escape a fact for the email body.
@@ -287,6 +409,57 @@ fn wa(template: &'static str, params: Vec<String>) -> Option<WaMessage> {
         template,
         params: params.iter().map(|p| wa_param(p)).collect(),
     })
+}
+
+/// Turn the `http(s)://` words of already-escaped text into links.
+fn linkify(escaped: &str) -> String {
+    escaped
+        .split(' ')
+        .map(|w| {
+            if w.starts_with("https://") || w.starts_with("http://") {
+                format!("<a href=\"{w}\" style=\"color:#6b6560\">{w}</a>")
+            } else {
+                w.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The one email layout (single column, light background, orange button). Every value is
+/// HTML-escaped. An empty `url` leaves the button out; an empty `footer` leaves the footer out.
+/// The notifier builds the footer ("You get this because you're on {Project}. Change what you
+/// get: {settings} · Stop these emails: {one-click}") when it knows the links.
+pub fn email_html(title: &str, body: &str, button_label: &str, url: &str, footer: &str) -> String {
+    let mut out = String::from(
+        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f6f4f1;         font-family:Arial,Helvetica,sans-serif;color:#1d1b19\">         <div style=\"max-width:560px;margin:0 auto;background:#ffffff;padding:24px;         border-radius:8px\">",
+    );
+    out.push_str(&format!(
+        "<h1 style=\"font-size:18px;margin:0 0 12px\">{}</h1>",
+        escape_html(title)
+    ));
+    if !body.is_empty() {
+        out.push_str(&format!(
+            "<p style=\"font-size:15px;line-height:1.5;margin:0 0 16px\">{}</p>",
+            escape_html(body)
+        ));
+    }
+    if !url.is_empty() {
+        out.push_str(&format!(
+            "<p style=\"margin:0 0 8px\"><a href=\"{}\" style=\"display:inline-block;             background:#E26F26;color:#ffffff;text-decoration:none;padding:10px 18px;             border-radius:6px;font-weight:bold\">{}</a></p>",
+            escape_html(url),
+            escape_html(button_label)
+        ));
+    }
+    out.push_str("</div>");
+    if !footer.is_empty() {
+        out.push_str(&format!(
+            "<p style=\"max-width:560px;margin:12px auto 0;font-size:12px;color:#6b6560\">{}</p>",
+            linkify(&escape_html(footer))
+        ));
+    }
+    out.push_str("</body></html>");
+    out
 }
 
 /// Compose `f` for one recipient on side `to`. `batch_count > 1` selects the counted form of a
@@ -636,9 +809,15 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 ),
             )
         }
-        F::AssignedToYou { project, item } => {
+        F::AssignedToYou {
+            project,
+            item,
+            span,
+        } => {
             let title = if batch_count > 1 {
                 format!("{}: {batch_count} changes are yours", project.code)
+            } else if let Some((from, to)) = span {
+                format!("{}: {item} is yours ({})", project.code, range(*from, *to))
             } else {
                 format!("{}: {item} is yours", project.code)
             };
@@ -669,12 +848,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     project.code
                 )
             } else {
-                format!(
-                    "{}: {name} now runs {}–{}",
-                    project.code,
-                    day(*start),
-                    day(*end)
-                )
+                format!("{}: {name} now runs {}", project.code, range(*start, *end))
             };
             if *client_approval {
                 title.push_str(" (the client agreed the new date)");
@@ -691,18 +865,21 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             None,
         ),
         F::RecordedByColleague {
+            project,
             recorder,
             decision,
             via,
             agreed_on,
+            note,
             ..
         } => (
             format!(
-                "{recorder} recorded the client's {decision} (agreed {}, {})",
+                "{}: {recorder} recorded the client's {decision} (agreed {}, {})",
+                project.code,
                 via_phrase(*via),
                 day(*agreed_on)
             ),
-            String::new(),
+            format!("Note: \"{note}\""),
             None,
         ),
         F::WhatsAppReply {
@@ -720,7 +897,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             to: until,
             items,
         } => (
-            format!("{person} is double-booked {}–{}", day(*from), day(*until)),
+            format!("{person} is double-booked {}", range(*from, *until)),
             items.join("; "),
             None,
         ),
@@ -750,11 +927,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
     } else {
         format!("{title}\n\n{body}")
     };
-    let email_html = format!(
-        "<p><strong>{}</strong></p><p>{}</p>",
-        escape_html(&title),
-        escape_html(&body)
-    );
+    let email_html = email_html(&title, &body, "", "", "");
     let whatsapp = if spec(f.key()).whatsapp.is_some() {
         whatsapp
     } else {
@@ -805,6 +978,132 @@ mod tests {
         let wa = c.whatsapp.unwrap();
         assert_eq!(wa.template, "xp_recorded_for_you");
         assert_eq!(wa.params.len(), templates::get(wa.template).unwrap().params);
+    }
+
+    fn d(m: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, m, day).unwrap()
+    }
+
+    #[test]
+    fn ranges_read_short() {
+        assert_eq!(range(d(12, 2), d(12, 5)), "2–5 Dec");
+        assert_eq!(range(d(11, 30), d(12, 3)), "30 Nov–3 Dec");
+        assert_eq!(range(d(12, 2), d(12, 2)), "Wed 2 Dec");
+    }
+
+    #[test]
+    fn every_recordable_kind_has_a_phrase_and_unknown_kinds_have_none() {
+        let facts = serde_json::json!({
+            "milestone_name": "Lighting", "version_client_number": 3, "round": 2,
+            "comments": 9, "items_approved": 4, "to": "2026-12-14",
+        });
+        let want = [
+            ("plan_confirmed", "confirmation of the plan for Lumen film"),
+            (
+                "date_change_approved",
+                "approval of moving Lighting in Lumen film to Mon 14 Dec",
+            ),
+            (
+                "date_change_declined",
+                "decline of moving Lighting in Lumen film to Mon 14 Dec",
+            ),
+            (
+                "feedback_sent",
+                "round 2 of feedback on Lighting V3 in Lumen film (9 changes)",
+            ),
+            (
+                "items_approved",
+                "approval of 4 files of Lighting V3 in Lumen film",
+            ),
+            ("version_approved", "approval of Lighting V3 in Lumen film"),
+            (
+                "extra_round_requested",
+                "a request for an extra round on Lighting in Lumen film",
+            ),
+            (
+                "changes_checked",
+                "your check of the changes in Lighting V3 of Lumen film",
+            ),
+        ];
+        assert_eq!(want.len(), RECORDABLE_KINDS.len());
+        for (kind, phrase) in want {
+            assert!(RECORDABLE_KINDS.contains(&kind), "{kind}");
+            assert_eq!(
+                decision_phrase(kind, "Lumen film", &facts, true).as_deref(),
+                Some(phrase)
+            );
+        }
+        assert_eq!(
+            decision_phrase("changes_checked", "Lumen film", &facts, false).as_deref(),
+            Some("check of the changes in Lighting V3 of Lumen film")
+        );
+        assert_eq!(decision_phrase("finals_released", "x", &facts, true), None);
+    }
+
+    #[test]
+    fn colleague_notice_names_the_recorder_for_the_studio_only() {
+        let c = compose(
+            &EventFacts::RecordedByColleague {
+                project: lumen(),
+                entry: HistoryEntryId::new(),
+                recorder: "Lena".into(),
+                decision: "confirmation of the plan for Lumen film".into(),
+                via: Via::Call,
+                agreed_on: d(11, 30),
+                note: "Asha confirmed".into(),
+            },
+            Side::Studio,
+            "Ada",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "LUM: Lena recorded the client's confirmation of the plan for Lumen film (agreed on a call, Mon 30 Nov)"
+        );
+        assert_eq!(c.body, "Note: \"Asha confirmed\"");
+    }
+
+    #[test]
+    fn email_layout_escapes_and_links() {
+        let h = email_html(
+            "<b>t</b>",
+            "<script>x</script>",
+            "Open",
+            "https://p.x/n/1?a=1&b=2",
+            "Change: https://p.x/settings",
+        );
+        assert!(!h.contains("<script>") && !h.contains("<b>t"));
+        assert!(h.contains("&lt;script&gt;"));
+        assert!(h.contains("href=\"https://p.x/n/1?a=1&amp;b=2\""));
+        assert!(h.contains("#E26F26"));
+        assert!(h.contains("<a href=\"https://p.x/settings\""));
+        assert!(!email_html("t", "", "", "", "").contains("<a "));
+    }
+
+    #[test]
+    fn assigned_work_reads_with_its_dates() {
+        let c = compose(
+            &EventFacts::AssignedToYou {
+                project: lumen(),
+                item: "Hero shot".into(),
+                span: Some((d(12, 2), d(12, 5))),
+            },
+            Side::Studio,
+            "Arjun",
+            1,
+        );
+        assert_eq!(c.title, "LUM: Hero shot is yours (2–5 Dec)");
+        let c = compose(
+            &EventFacts::AssignedToYou {
+                project: lumen(),
+                item: "Hero shot".into(),
+                span: Some((d(12, 2), d(12, 5))),
+            },
+            Side::Studio,
+            "Arjun",
+            3,
+        );
+        assert_eq!(c.title, "LUM: 3 changes are yours");
     }
 
     #[test]

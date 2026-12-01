@@ -170,8 +170,29 @@ pub async fn still_true(
                 Relevance::True
             }
         }
-        // S2 adds StudioNote ("note_replaced"), S4 Reminder ("no_longer_waiting"). Decisions,
-        // releases, withdrawals, alerts and tests are always true.
+        EventKey::StudioNote => {
+            // Still the project's current note (a newer post, or clearing it, replaces it).
+            let named = data
+                .get("note_id")
+                .and_then(Value::as_str)
+                .and_then(|s| Uuid::parse_str(s).ok());
+            let (Some(named), Some(project)) = (named, send.project) else {
+                return Ok(Relevance::True);
+            };
+            let current: Option<Uuid> = sqlx::query_scalar(
+                "select id from app.studio_notes where project_id = $1                  order by posted_at desc, id desc limit 1",
+            )
+            .bind(project.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+            if current == Some(named) {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("note_replaced")
+            }
+        }
+        // S4 adds Reminder ("no_longer_waiting"). Decisions, releases, withdrawals, alerts and
+        // tests are always true.
         _ => Relevance::True,
     })
 }

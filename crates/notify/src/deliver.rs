@@ -217,12 +217,22 @@ fn recount(send: &SendRow, left: &[Value]) -> Value {
         name: text(&project, "name"),
     };
     let item = left.first().map(|i| text(i, "item")).unwrap_or_default();
+    // Assigned work carries its dates in the batch item (`span: [start, end]`).
+    let span = left
+        .first()
+        .and_then(|i| i.get("span"))
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            let day = |v: Option<&Value>| v?.as_str()?.parse::<chrono::NaiveDate>().ok();
+            Some((day(a.first())?, day(a.get(1))?))
+        });
     let first = text(&payload, "first_name");
     let n = u32::try_from(left.len()).unwrap_or(u32::MAX);
     let composed = compose(
         &EventFacts::AssignedToYou {
             project: label,
             item,
+            span,
         },
         Side::Studio,
         &first,
@@ -248,11 +258,7 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
         "{}\n\nOpen it in the portal: {open}\n\nNotification settings: {settings}\n",
         text(payload, "email_text")
     );
-    let html = format!(
-        "{}<p><a href=\"{open}\">Open in the portal</a></p>\
-         <p style=\"color:#666;font-size:12px\"><a href=\"{settings}\">Notification settings</a></p>",
-        text(payload, "email_html")
-    );
+    let mut stop_url = None;
     let mut headers = vec![];
     // One-click unsubscribe (RFC 8058) for categories people can mute by email.
     if let Some(category) = send.category
@@ -267,11 +273,33 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
             Channel::Email,
         );
         headers.push(("List-Unsubscribe".to_string(), format!("<{url}>")));
+        stop_url = Some(url);
         headers.push((
             "List-Unsubscribe-Post".to_string(),
             "List-Unsubscribe=One-Click".to_string(),
         ));
     }
+    // The one layout (S2): the title and body as composed, the button to the notice, and a
+    // footer that says why the person gets this and how to change or stop it.
+    let project_name = payload
+        .get("project")
+        .map(|p| text(p, "name"))
+        .filter(|n| !n.is_empty());
+    let mut footer = match project_name {
+        Some(name) => format!("You get this because you're on {name}."),
+        None => "You get this because of your notification settings.".to_string(),
+    };
+    footer.push_str(&format!(" Change what you get: {settings}"));
+    if let Some(url) = stop_url {
+        footer.push_str(&format!(" · Stop these emails: {url}"));
+    }
+    let html = domain::notify::wording::email_html(
+        &text(payload, "title"),
+        &text(payload, "body"),
+        "Open in the portal",
+        &open,
+        &footer,
+    );
     EmailMessage {
         to: to.to_string(),
         subject: text(payload, "email_subject"),
