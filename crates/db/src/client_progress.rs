@@ -1,0 +1,105 @@
+//! The facts behind the client's progress and home (Plan 6).
+//!
+//! S1: what waits on the client ([`needs_facts`], [`needs_facts_all`]). The facts come from the
+//! existing loaders, never a copy of their rules: `projects::get_client` (visibility, archived),
+//! `rounds::send_mode`, `plans::current_for_client` and `plans::ever_confirmed`,
+//! `date_changes::list_client` and `review_state::for_project(…, Side::Client)`. Which of them
+//! waits is decided by `domain::needs_you`.
+//!
+//! Everything runs in the caller's RLS context: a client sees only its own projects. Plan 7's
+//! reminder job reads [`needs_facts_all`] in a context of its choosing (contract).
+
+use domain::ids::ProjectId;
+use domain::needs_you::{
+    ChangeWaiting, NeedsFacts, PlanWaiting, ReviewWaiting, change_waits, plan_waits, review_waits,
+};
+use domain::planning::{PlanStatus, today_ist};
+use domain::principal::Side;
+use sqlx::PgConnection;
+
+use crate::{date_changes, plans, projects, review_state, rounds};
+
+/// What waits on the client in `project`, from live state. `None` when the caller cannot see
+/// the project. An archived project gives its facts with `archived: true` (and no items).
+pub async fn needs_facts(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<NeedsFacts>, sqlx::Error> {
+    let Some(p) = projects::get_client(conn, project).await? else {
+        return Ok(None);
+    };
+    let send_mode = rounds::send_mode(conn, project).await?.unwrap_or_default();
+    let project_plan = PlanStatus::parse(&p.plan_status).unwrap_or(PlanStatus::Draft);
+
+    let plan = match plans::current_for_client(conn, project).await? {
+        Some(s) if plan_waits(project_plan, &s.status) => Some(PlanWaiting {
+            version: s.version,
+            sent_on: today_ist(s.sent_at),
+            update: plans::ever_confirmed(conn, project).await?,
+        }),
+        _ => None,
+    };
+
+    let changes = date_changes::list_client(conn, project)
+        .await?
+        .into_iter()
+        .filter(|c| change_waits(&c.status))
+        .map(|c| ChangeWaiting {
+            request: c.id,
+            milestone_name: c.milestone_name,
+            kind: c.kind,
+            from: c.from_date,
+            to: c.to_date,
+            requested_at: c.requested_at,
+            requested_on: today_ist(c.requested_at),
+        })
+        .collect();
+
+    let reviews = review_state::for_project(conn, project, Side::Client)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            let version = review_waits(r.state, r.current_version)?;
+            Some(ReviewWaiting {
+                milestone: r.milestone_id,
+                milestone_name: r.milestone_name,
+                position: r.position,
+                version,
+                client_number: r.client_number,
+                // A shared version always has its share instant; the due day (or, failing both,
+                // the earliest day) keeps a waiting review listed rather than dropping it.
+                since_on: r
+                    .with_client_since
+                    .or(r.feedback_due_on)
+                    .unwrap_or_default(),
+                due_on: r.feedback_due_on,
+                drafts: r.drafts,
+            })
+        })
+        .collect();
+
+    Ok(Some(NeedsFacts {
+        project,
+        project_name: p.name,
+        archived: p.archived,
+        send_mode,
+        plan,
+        changes,
+        reviews,
+    }))
+}
+
+/// [`needs_facts`] for every project visible in the context that is not archived, by name.
+/// For Plan 7's reminder job (contract) and the client home.
+pub async fn needs_facts_all(conn: &mut PgConnection) -> Result<Vec<NeedsFacts>, sqlx::Error> {
+    let visible = projects::list_client(conn).await?;
+    let mut out = Vec::with_capacity(visible.len());
+    for p in visible {
+        if let Some(f) = needs_facts(conn, ProjectId(p.id)).await?
+            && !f.archived
+        {
+            out.push(f);
+        }
+    }
+    Ok(out)
+}

@@ -1295,6 +1295,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["progress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/requests": {
         parameters: {
             query?: never;
@@ -2270,6 +2286,16 @@ export interface components {
             comment: boolean;
             request_extra: boolean;
             send: boolean;
+        };
+        /** @description The client's progress on one project. Plan 6 S2 and S3 add their fields. */
+        ClientProgress: {
+            /** @description What waits on the client, in the within-project order (D4). */
+            needs_you: components["schemas"]["NeedItem"][];
+            /**
+             * Format: date
+             * @description The IST day the answer was computed for.
+             */
+            today: string;
         };
         /**
          * @description What a client reads: Draft · With the studio · Being worked on · Changed in Version N ·
@@ -3340,6 +3366,65 @@ export interface components {
             /** @description `studio` | `softbox` | `daylight`. */
             lighting: components["schemas"]["Lighting"];
         };
+        /**
+         * @description One thing waiting on the client (D2-D6). Kind-specific keys are present only for their
+         *     kind; restricted keys are absent, never null.
+         */
+        NeedItem: {
+            /** @description A date change while the plan waits: approving waits for the plan. */
+            blocked_by_plan: boolean;
+            /** @description The caller can do something about it here. */
+            can_act: boolean;
+            /** @description The caller can finish it here; otherwise a client lead does, or the studio records it. */
+            can_finish: boolean;
+            change_kind?: null | components["schemas"]["ChangeKind"];
+            /** Format: int32 */
+            client_number?: number | null;
+            /**
+             * Format: int32
+             * @description Draft comments of the team waiting to be sent (people who can send only).
+             */
+            drafts?: number | null;
+            /**
+             * Format: date
+             * @description Reviews only: when feedback is due. Never a lateness count.
+             */
+            due_on?: string | null;
+            /** Format: date */
+            from?: string | null;
+            /** @description Where the item leads (D5); also Plan 7's message link. */
+            href: string;
+            /** @description Stable while the thing waits (Plan 7's reminders key on it). */
+            key: string;
+            kind: components["schemas"]["NeedKind"];
+            milestone_name?: string | null;
+            /** @description The plan was confirmed before: this is an update to it. */
+            plan_update?: boolean | null;
+            /** Format: int32 */
+            plan_version?: number | null;
+            /** Format: uuid */
+            project_id: string;
+            project_name: string;
+            /**
+             * Format: date
+             * @description The IST day it started waiting.
+             */
+            since_on: string;
+            /**
+             * Format: uuid
+             * @description The plan item: the project id; a date change: the request id; a review: the version id.
+             */
+            subject_id: string;
+            /** Format: date */
+            to?: string | null;
+            /** Format: uuid */
+            version_id?: string | null;
+        };
+        /**
+         * @description What an item asks of the client.
+         * @enum {string}
+         */
+        NeedKind: "confirm_plan" | "decide_date_change" | "review";
         NewCommentBody: {
             anchor: components["schemas"]["AnchorBody"];
             /** @description 1–4000 characters after trimming. */
@@ -8171,6 +8256,34 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    progress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientProgress"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
