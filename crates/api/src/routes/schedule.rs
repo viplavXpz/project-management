@@ -18,11 +18,13 @@ use axum::{
 };
 use chrono::NaiveDate;
 use db::schedule::{AgreedHow, PendingChange, Window, WindowOutcome};
-use db::schedule_change::{AssigneeChange, ChangeInput, ChangeOutcome, Expected, Item, Warning};
+use db::schedule_change::{
+    AssigneeChange, ChangeInput, ChangeOutcome, CrossingChoice, Expected, Item, Warning,
+};
 use db::tx::{with_user, with_user_read_only};
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
+use domain::ids::{DateChangeId, MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, PlanStatus, WorkStatus, today_ist};
 use domain::principal::Principal;
@@ -36,6 +38,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
+    routes::history::{AgreementBody, agreement},
     scope::{check_date, instant, parse_project_id, require, require_in},
 };
 
@@ -409,6 +412,40 @@ pub struct ChangeBody {
     /// Consents already given (`withdraws_sent_plan`, `extends_milestone`).
     #[serde(default)]
     pub accept: Vec<Consent>,
+    /// The person's choice when the change passes a client date (D5). Absent: the answer is
+    /// `needs_consent` with the crossing, and nothing is written.
+    #[serde(default)]
+    pub crossing: Option<CrossingBody>,
+}
+
+/// "Ask the client" (`date_change.request`) or "They already agreed: record it"
+/// (`date_change.request` and `client_decision.record`). There is no other mode.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum CrossingBody {
+    /// Raise a move request to the wanted date; the client sees `reason` (1-500 characters).
+    Ask { reason: String },
+    /// Record that the client agreed, and move the bar with it, in one transaction.
+    Record {
+        agreed: AgreementBody,
+        /// What the client reads in their history; the agreement's note when absent.
+        #[serde(default)]
+        reason: Option<String>,
+    },
+}
+
+const REASON_MAX_CHARS: usize = 500;
+
+/// The date-change reason rule (`422 invalid_reason`), as `POST .../date-changes` has it.
+fn reason(raw: &str) -> Result<String, ApiError> {
+    let reason = raw.trim();
+    if reason.is_empty()
+        || crate::scope::has_control(reason)
+        || reason.chars().count() > REASON_MAX_CHARS
+    {
+        return Err(ApiError::Unprocessable("invalid_reason"));
+    }
+    Ok(reason.to_string())
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -487,8 +524,16 @@ pub enum ChangeAnswer {
         #[serde(skip_serializing_if = "Option::is_none")]
         grown_milestone: Option<ChangeSpan>,
         released: Vec<ReleasedPerson>,
+        /// "Ask the client": the move request raised; the dates did not change.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        requested: Option<DateChangeId>,
+        /// "They already agreed": the request recorded as approved for the client.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recorded: Option<DateChangeId>,
         warnings: Vec<ScheduleWarning>,
     },
+    /// Nothing was written. With a crossing, `needs` are the consents recording the client's
+    /// agreement would also need (the web sends them with the record choice).
     NeedsConsent {
         needs: Vec<Consent>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -560,6 +605,23 @@ async fn change(
     if body.expected.assignees.len() > MAX_EXPECTED_ASSIGNEES || body.accept.len() > 8 {
         return Err(ApiError::InvalidRequest);
     }
+    // S3: each choice needs its own rights on the project (the uniform 404 otherwise).
+    match &body.crossing {
+        Some(CrossingBody::Ask { .. }) => require_in(&p, Cap::DateChangeRequest, project)?,
+        Some(CrossingBody::Record { .. }) => {
+            require_in(&p, Cap::DateChangeRequest, project)?;
+            require_in(&p, Cap::ClientDecisionRecord, project)?;
+        }
+        None => {}
+    }
+    let ask_reason = match &body.crossing {
+        Some(CrossingBody::Ask { reason: r }) => Some(reason(r)?),
+        _ => None,
+    };
+    let record_reason = match &body.crossing {
+        Some(CrossingBody::Record { reason: Some(r), .. }) => Some(reason(r)?),
+        _ => None,
+    };
     let dates = match &body.dates {
         Some(dd) => Some(
             Span::new(check_date(dd.start)?, check_date(dd.end)?)
@@ -595,11 +657,21 @@ async fn change(
         },
         accept: body.accept.clone(),
         may_extend_milestone: can(&p, Cap::MilestoneEdit, Some(project)),
+        crossing: ask_reason.map(|reason| CrossingChoice::Ask { reason }),
     };
     let now = state.clock.now();
     let today = today_ist(now);
     let see_names = names_visible(&p);
     let (outcome, names) = with_user(&state.db, p.user_id, async |c| {
+        // The agreement is validated inside the transaction (it needs the project's creation
+        // day), before anything is written.
+        let mut input = input;
+        if let Some(CrossingBody::Record { agreed, .. }) = &body.crossing {
+            input.crossing = Some(CrossingChoice::Record {
+                agreement: agreement(c, project, agreed, now).await?,
+                reason: record_reason.clone(),
+            });
+        }
         let out = db::schedule_change::change(c, project, &input, p.user_id, today, now).await?;
         // Only an application or a consent question leaves the transaction with Ok: the other
         // answers write nothing, and the error rolls the transaction back to keep it so.
@@ -626,6 +698,8 @@ async fn change(
             shifted_tasks,
             grown_milestone,
             released,
+            requested,
+            recorded,
             warnings,
         } => ChangeAnswer::Applied {
             plan_status,
@@ -641,6 +715,8 @@ async fn change(
                     id,
                 })
                 .collect(),
+            requested,
+            recorded,
             warnings: warnings.into_iter().map(Into::into).collect(),
         },
         ChangeOutcome::NeedsConsent {
@@ -689,6 +765,7 @@ async fn change(
         ChangeAssignee,
         ChangeExpected,
         ChangeBody,
+        CrossingBody,
         ReleasedPerson,
         ScheduleWarning,
         ChangeCrossing,

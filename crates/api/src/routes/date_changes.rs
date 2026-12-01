@@ -406,7 +406,12 @@ async fn decide(
             return Err(ApiError::NotFound);
         }
         match db::date_changes::decide(c, id, body.approve, note, p.user_id, now).await? {
-            DecideOutcome::Approved | DecideOutcome::Declined => Ok(()),
+            DecideOutcome::Approved => {
+                // Plan 5 (owner answer 3): the bar extends to the new client date.
+                db::schedule_change::extend_after_approval(c, id, p.user_id, now).await?;
+                Ok(())
+            }
+            DecideOutcome::Declined => Ok(()),
             DecideOutcome::AlreadyDecided => Err(ApiError::Conflict("already_decided")),
             DecideOutcome::NotFound => Err(ApiError::NotFound),
             DecideOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
@@ -482,7 +487,12 @@ async fn record_decision(
         match db::date_changes::record_decision(c, id, body.approve, p.user_id, &agreed, now)
             .await?
         {
-            DecideOutcome::Approved | DecideOutcome::Declined => Ok(()),
+            DecideOutcome::Approved => {
+                // Plan 5 (owner answer 3): the bar extends to the new client date.
+                db::schedule_change::extend_after_approval(c, id, p.user_id, now).await?;
+                Ok(())
+            }
+            DecideOutcome::Declined => Ok(()),
             DecideOutcome::AlreadyDecided => Err(ApiError::Conflict("already_decided")),
             DecideOutcome::NotFound => Err(ApiError::NotFound),
             DecideOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
@@ -533,7 +543,11 @@ async fn record_change(
         match db::date_changes::record_agreed_change(c, project, &input, p.user_id, &agreed, now)
             .await?
         {
-            RecordChangeOutcome::Approved(id) => Ok((id, warning)),
+            RecordChangeOutcome::Approved(id) => {
+                // Plan 5 (owner answer 3): the bar extends to the new client date.
+                db::schedule_change::extend_after_approval(c, id, p.user_id, now).await?;
+                Ok((id, warning))
+            }
             RecordChangeOutcome::NotFound => Err(ApiError::NotFound),
             RecordChangeOutcome::Refused(code @ ("request_pending" | "already_decided")) => {
                 Err(ApiError::Conflict(code))

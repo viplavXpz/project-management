@@ -20,19 +20,22 @@
 //! Nothing is written on any answer but `Applied`; an `Err` rolls the whole transaction back.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
+use domain::ids::{DateChangeId, MilestoneId, ProjectId, TaskId, UserId};
+use domain::on_behalf::Agreement;
 use domain::planning::{PlanStatus, WorkStatus};
 use domain::schedule::{
-    Calendar, Consent, DatePlan, ItemRef, Span, draggable, overbookings_within, plan_milestone_dates,
-    plan_task_dates,
+    Calendar, Consent, Crossing, DatePlan, ItemRef, Span, as_agreed, draggable,
+    extension_after_approval, overbookings_within, plan_milestone_dates, plan_task_dates,
 };
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::audit::{AuditEntry, record};
+use crate::date_changes::{Asked, RecordChangeOutcome, RequestInput, RequestOutcome};
 use crate::milestones::{
-    MilestoneRow, apply_effect, ensure_member, lock_project, remove_milestone_assignees,
+    MilestoneRow, allowing_agreed_change, apply_effect, ensure_member, lock_project,
+    remove_milestone_assignees,
 };
 use crate::schedule::{WindowOutcome, bookings, calendar, window};
 use crate::tasks::TaskRow;
@@ -72,6 +75,25 @@ pub struct ChangeInput {
     /// Whether the caller holds `milestone.edit` on the project: a task that grows its
     /// milestone needs it too (D1). Without it that change is a `NotFound`.
     pub may_extend_milestone: bool,
+    /// What to do when an agreed client date is in the way (S3, D5). `None` asks the question
+    /// ([`ChangeOutcome::NeedsConsent`] with the crossing). Ignored when nothing crosses.
+    pub crossing: Option<CrossingChoice>,
+}
+
+/// The person's choice when a change would pass a client date (D5). There is no third way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CrossingChoice {
+    /// "Ask the client": raise a move request to the wanted date. The dates stay; any assignee
+    /// part of the change is applied. The caller holds `date_change.request`.
+    Ask { reason: String },
+    /// "They already agreed: record it": Plan 3B's one-step recorded change, then the dates,
+    /// in this transaction. The caller holds `date_change.request` and
+    /// `client_decision.record` and validated the agreement. `reason` is what the client reads
+    /// in their history; without one, the agreement's note.
+    Record {
+        agreement: Agreement,
+        reason: Option<String>,
+    },
 }
 
 /// Something the person should know about a change that was made. Never a refusal.
@@ -113,9 +135,14 @@ pub enum ChangeOutcome {
         grown_milestone: Option<Span>,
         /// People whose project access ended with their last assignment.
         released: Vec<UserId>,
+        /// "Ask the client": the move request raised (the dates did not change).
+        requested: Option<DateChangeId>,
+        /// "They already agreed": the request recorded as approved for the client.
+        recorded: Option<DateChangeId>,
         warnings: Vec<Warning>,
     },
-    /// Nothing was written: a consent is missing, or an agreed date is in the way.
+    /// Nothing was written: a consent is missing, or an agreed date is in the way. With a
+    /// crossing, `needs` are the consents recording the client's agreement would also need.
     NeedsConsent {
         needs: Vec<Consent>,
         crossing: Option<CrossingInfo>,
@@ -132,13 +159,13 @@ fn span_json(s: Span) -> serde_json::Value {
     json!({ "start": s.start, "end": s.end })
 }
 
-fn milestone_values(m: &MilestoneRow, span: Span) -> serde_json::Value {
+fn milestone_values(m: &MilestoneRow, span: Span, agreed: Option<NaiveDate>) -> serde_json::Value {
     json!({
         "name": m.name,
         "kind": m.kind,
         "planned_start": span.start,
         "planned_end": span.end,
-        "agreed_date": m.agreed_date,
+        "agreed_date": agreed,
     })
 }
 
@@ -318,35 +345,120 @@ fn missing(plan: &DatePlan, accept: &[Consent]) -> bool {
     plan.needs.iter().any(|n| !accept.contains(n))
 }
 
-async fn crossing_outcome(
+/// What became of a crossing (D5): an answer to give now (nothing written), a request raised
+/// ("Ask the client"; the dates stay), or the client's agreement recorded ("They already
+/// agreed"), with the change planned again as if agreed, to be written next.
+enum Crossed {
+    Answer(ChangeOutcome),
+    Asked(DateChangeId),
+    Recorded(DateChangeId, DatePlan),
+}
+
+/// Why nothing can be asked or recorded now: the plan waits for the client's confirmation, or
+/// a change already waits for this milestone.
+async fn blocked(
     conn: &mut PgConnection,
     plan: PlanStatus,
-    milestone: &MilestoneRow,
-    c: domain::schedule::Crossing,
-    moved: Option<(Span, Span)>,
-) -> Result<ChangeOutcome, sqlx::Error> {
-    let blocked = if plan == PlanStatus::Sent {
+    milestone: MilestoneId,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    Ok(if plan == PlanStatus::Sent {
         Some("plan_sent")
-    } else if request_pending(conn, milestone.id).await? {
+    } else if request_pending(conn, milestone).await? {
         Some("request_pending")
     } else {
         None
-    };
-    let warnings = match moved {
-        Some((before, after)) => non_working_warnings(conn, before, after).await?,
-        None => Vec::new(),
-    };
-    Ok(ChangeOutcome::NeedsConsent {
-        needs: Vec::new(),
-        crossing: Some(CrossingInfo {
-            milestone: c.milestone,
-            milestone_name: milestone.name.clone(),
-            agreed: c.agreed,
-            wanted: c.wanted,
-            blocked,
-        }),
-        warnings,
     })
+}
+
+/// Handle a change that passes `milestone`'s agreed date (Concurrency rules 2 and 3), under
+/// the caller's project lock and after its `expected` check. `replanned` is the whole change
+/// planned again as if the client had agreed the wanted date; `may_extend` says whether the
+/// caller may make the milestone edit it implies (a task growing its milestone). Every answer
+/// but `Asked`/`Recorded` writes nothing; a refusal of Plan 3B's primitive writes nothing
+/// either (it rolls back its own savepoint).
+#[allow(clippy::too_many_arguments)]
+async fn cross(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    plan: PlanStatus,
+    milestone: &MilestoneRow,
+    c: Crossing,
+    replanned: Result<DatePlan, &'static str>,
+    may_extend: bool,
+    input: &ChangeInput,
+    moved: Option<(Span, Span)>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Crossed, sqlx::Error> {
+    let blocked = blocked(conn, plan, milestone.id).await?;
+    let question = async |conn: &mut PgConnection, needs: Vec<Consent>| {
+        let warnings = match moved {
+            Some((before, after)) => non_working_warnings(conn, before, after).await?,
+            None => Vec::new(),
+        };
+        Ok::<_, sqlx::Error>(Crossed::Answer(ChangeOutcome::NeedsConsent {
+            needs,
+            crossing: Some(CrossingInfo {
+                milestone: c.milestone,
+                milestone_name: milestone.name.clone(),
+                agreed: c.agreed,
+                wanted: c.wanted,
+                blocked,
+            }),
+            warnings,
+        }))
+    };
+    let Some(choice) = &input.crossing else {
+        let needs = replanned.map(|p| p.needs).unwrap_or_default();
+        return question(conn, needs).await;
+    };
+    if let Some(code) = blocked {
+        return Ok(Crossed::Answer(ChangeOutcome::Refused(code)));
+    }
+    match choice {
+        CrossingChoice::Ask { reason } => {
+            let asked = RequestInput {
+                milestone: c.milestone,
+                asked: Asked::Move(c.wanted),
+                reason: reason.clone(),
+            };
+            Ok(match crate::date_changes::request(conn, project, &asked, by, now).await? {
+                RequestOutcome::Created(id) => Crossed::Asked(id),
+                RequestOutcome::NotFound => Crossed::Answer(ChangeOutcome::NotFound),
+                RequestOutcome::Refused(code) => Crossed::Answer(ChangeOutcome::Refused(code)),
+            })
+        }
+        CrossingChoice::Record { agreement, reason } => {
+            // The full re-check: the change must pass as if the client had agreed.
+            let p = match replanned {
+                Ok(p) if p.crossing.is_none() => p,
+                Ok(_) => return Ok(Crossed::Answer(ChangeOutcome::Refused("beyond_agreed_date"))),
+                Err(code) => return Ok(Crossed::Answer(ChangeOutcome::Refused(code))),
+            };
+            if p.milestone_span.is_some() && !may_extend {
+                return Ok(Crossed::Answer(ChangeOutcome::NotFound));
+            }
+            if missing(&p, &input.accept) {
+                return question(conn, p.needs.clone()).await;
+            }
+            let asked = RequestInput {
+                milestone: c.milestone,
+                asked: Asked::Move(c.wanted),
+                reason: reason.clone().unwrap_or_else(|| agreement.note.clone()),
+            };
+            Ok(
+                match crate::date_changes::record_agreed_change(conn, project, &asked, by, agreement, now)
+                    .await?
+                {
+                    RecordChangeOutcome::Approved(id) => Crossed::Recorded(id, p),
+                    RecordChangeOutcome::NotFound => Crossed::Answer(ChangeOutcome::NotFound),
+                    RecordChangeOutcome::Refused(code) => {
+                        Crossed::Answer(ChangeOutcome::Refused(code))
+                    }
+                },
+            )
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -380,7 +492,7 @@ async fn change_milestone(
     if input.expected.span != current || sorted(input.expected.assignees.clone()) != assignees {
         return Ok(ChangeOutcome::Changed);
     }
-    let dates = input.dates.filter(|s| *s != current);
+    let mut dates = input.dates.filter(|s| *s != current);
     let assignee = input.assignee.filter(|a| a.from != a.to);
     if dates.is_none() && assignee.is_none() {
         return Ok(ChangeOutcome::Refused("nothing_to_change"));
@@ -402,17 +514,33 @@ async fn change_milestone(
         }
     }
     let task_spans: Vec<Span> = tasks.iter().map(task_span).collect::<Result<_, _>>()?;
-    let date_plan = match dates {
+    let mut date_plan = match dates {
         Some(to) => match plan_milestone_dates(plan, &row.facts(), id, &task_spans, to) {
             Ok(p) => Some(p),
             Err(code) => return Ok(ChangeOutcome::Refused(code)),
         },
         None => None,
     };
-    if let Some(p) = &date_plan {
-        if let Some(c) = p.crossing {
-            return crossing_outcome(conn, plan, &row, c, dates.map(|to| (current, to))).await;
+    let (mut requested, mut recorded, mut agreed_now) = (None, None, row.agreed_date);
+    if let (Some(c), Some(to)) = (date_plan.as_ref().and_then(|p| p.crossing), dates) {
+        let replanned = plan_milestone_dates(plan, &as_agreed(&row.facts(), c.wanted), id, &task_spans, to);
+        let moved = Some((current, to));
+        match cross(conn, project, plan, &row, c, replanned, true, input, moved, by, now).await? {
+            Crossed::Answer(answer) => return Ok(answer),
+            Crossed::Asked(request) => {
+                // The dates wait for the client; the rest of the change goes ahead.
+                requested = Some(request);
+                date_plan = None;
+                dates = None;
+            }
+            Crossed::Recorded(request, p) => {
+                recorded = Some(request);
+                agreed_now = Some(c.wanted);
+                date_plan = Some(p);
+            }
         }
+    }
+    if let Some(p) = &date_plan {
         if missing(p, &input.accept) {
             let warnings = non_working_warnings(conn, current, p.milestone_span.unwrap_or(current)).await?;
             return Ok(ChangeOutcome::NeedsConsent {
@@ -462,11 +590,14 @@ async fn change_milestone(
         let mut data = json!({
             "project": project,
             "source": "schedule",
-            "before": milestone_values(&row, current),
-            "after": milestone_values(&row, to),
+            "before": milestone_values(&row, current, row.agreed_date),
+            "after": milestone_values(&row, to, agreed_now),
         });
         if !shifted_audit.is_empty() {
             data["tasks_shifted"] = serde_json::Value::Array(shifted_audit);
+        }
+        if let Some(request) = recorded {
+            data["recorded"] = json!(request);
         }
         record(
             conn,
@@ -571,6 +702,8 @@ async fn change_milestone(
         shifted_tasks: shifted,
         grown_milestone: None,
         released,
+        requested,
+        recorded,
         warnings,
     })
 }
@@ -600,7 +733,7 @@ async fn change_task(
     if input.expected.span != current || sorted(input.expected.assignees.clone()) != seen {
         return Ok(ChangeOutcome::Changed);
     }
-    let dates = input.dates.filter(|s| *s != current);
+    let mut dates = input.dates.filter(|s| *s != current);
     let assignee = input.assignee.filter(|a| a.from != a.to);
     if dates.is_none() && assignee.is_none() {
         return Ok(ChangeOutcome::Refused("nothing_to_change"));
@@ -625,17 +758,40 @@ async fn change_task(
         .map(task_span)
         .collect::<Result<_, _>>()?;
     let parent_span = row_span(&parent)?;
-    let date_plan = match dates {
+    let mut date_plan = match dates {
         Some(to) => match plan_task_dates(plan, &parent.facts(), parent.id, &siblings, task.status, to) {
             Ok(p) => Some(p),
             Err(code) => return Ok(ChangeOutcome::Refused(code)),
         },
         None => None,
     };
-    if let Some(p) = &date_plan {
-        if let Some(c) = p.crossing {
-            return crossing_outcome(conn, plan, &parent, c, dates.map(|to| (current, to))).await;
+    let (mut requested, mut recorded, mut agreed_now) = (None, None, parent.agreed_date);
+    if let (Some(c), Some(to)) = (date_plan.as_ref().and_then(|p| p.crossing), dates) {
+        let replanned = plan_task_dates(
+            plan,
+            &as_agreed(&parent.facts(), c.wanted),
+            parent.id,
+            &siblings,
+            task.status,
+            to,
+        );
+        let moved = Some((current, to));
+        let may = input.may_extend_milestone;
+        match cross(conn, project, plan, &parent, c, replanned, may, input, moved, by, now).await? {
+            Crossed::Answer(answer) => return Ok(answer),
+            Crossed::Asked(request) => {
+                requested = Some(request);
+                date_plan = None;
+                dates = None;
+            }
+            Crossed::Recorded(request, p) => {
+                recorded = Some(request);
+                agreed_now = Some(c.wanted);
+                date_plan = Some(p);
+            }
         }
+    }
+    if let Some(p) = &date_plan {
         // Stretching the milestone is a milestone edit: the caller needs that right too.
         if p.milestone_span.is_some() && !input.may_extend_milestone {
             return Ok(ChangeOutcome::NotFound);
@@ -650,12 +806,24 @@ async fn change_task(
         }
     }
 
-    // Every check passed: write the task, then its milestone.
+    // Every check passed: write the task, then its milestone. After "Ask the client" with no
+    // assignee part there is nothing left to write.
     let to = dates.unwrap_or(current);
     let new_assignee = match assignee {
         Some(a) => a.to,
         None => task.assignee_user_id,
     };
+    if dates.is_none() && assignee.is_none() {
+        return Ok(ChangeOutcome::Applied {
+            plan_status: plan,
+            shifted_tasks: 0,
+            grown_milestone: None,
+            released: Vec::new(),
+            requested,
+            recorded,
+            warnings: Vec::new(),
+        });
+    }
     sqlx::query(
         "update app.tasks set planned_start = $2, planned_end = $3, assignee_user_id = $4 where id = $1",
     )
@@ -691,9 +859,10 @@ async fn change_task(
                 data: json!({
                     "project": project,
                     "source": "schedule",
-                    "before": milestone_values(&parent, parent_span),
-                    "after": milestone_values(&parent, span),
+                    "before": milestone_values(&parent, parent_span, parent.agreed_date),
+                    "after": milestone_values(&parent, span, agreed_now),
                     "grown_by_task": id,
+                    "recorded": recorded,
                 }),
                 at: now,
             },
@@ -747,6 +916,84 @@ async fn change_task(
         shifted_tasks: 0,
         grown_milestone: grown,
         released,
+        requested,
+        recorded,
         warnings,
     })
+}
+
+/// Owner answer 3: when the client approves a move to a later date (in the portal, or recorded
+/// for them), the bar extends by itself: the milestone's planned end moves out to the new
+/// client date, its start and tasks stay. Called by the decide routes right after an
+/// `Approved` decision, in the same transaction; it opens the change window itself, since a
+/// client's decision writes the row. Answers the milestone's new span, or `None` when there is
+/// nothing to extend (`domain::schedule::extension_after_approval`), the request is not an
+/// approved move, or the milestone moved on since.
+pub async fn extend_after_approval(
+    conn: &mut PgConnection,
+    request: DateChangeId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Option<Span>, sqlx::Error> {
+    allowing_agreed_change(conn, async |c| {
+        let Some(project) = crate::date_changes::project_of(c, request).await? else {
+            return Ok(None);
+        };
+        let Some(plan) = lock_project(c, project).await? else {
+            return Ok(None);
+        };
+        let row: Option<(String, String, Option<Uuid>, NaiveDate, Option<NaiveDate>)> =
+            sqlx::query_as(
+                "select status, kind, milestone_id, from_date, to_date \
+                 from app.date_change_requests where id = $1",
+            )
+            .bind(request.as_uuid())
+            .fetch_optional(&mut *c)
+            .await?;
+        let Some((status, kind, Some(milestone), from, Some(to))) = row else {
+            return Ok(None);
+        };
+        if status != "approved" || kind != "move" {
+            return Ok(None);
+        }
+        let Some(m) = crate::milestones::get(c, MilestoneId(milestone))
+            .await?
+            .filter(|m| m.project_id == project && m.agreed_date == Some(to))
+        else {
+            return Ok(None);
+        };
+        let Some((span, effect)) = extension_after_approval(plan, &m.facts(), from) else {
+            return Ok(None);
+        };
+        let before = row_span(&m)?;
+        sqlx::query(
+            "update app.milestones set planned_end = $2, dates_placeholder = false where id = $1",
+        )
+        .bind(milestone)
+        .bind(span.end)
+        .execute(&mut *c)
+        .await?;
+        apply_effect(c, project, plan, effect, now).await?;
+        record(
+            c,
+            AuditEntry {
+                actor: Some(by),
+                preview_of: None,
+                action: "milestone.updated",
+                target_type: "milestone",
+                target_id: Some(milestone),
+                data: json!({
+                    "project": project,
+                    "source": "schedule",
+                    "before": milestone_values(&m, before, m.agreed_date),
+                    "after": milestone_values(&m, span, m.agreed_date),
+                    "extended_by_approval": request,
+                }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok(Some(span))
+    })
+    .await
 }

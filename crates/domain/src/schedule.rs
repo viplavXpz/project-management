@@ -449,6 +449,45 @@ pub fn plan_task_dates(
     })
 }
 
+// --- Crossing agreed dates (Plan 5 S3, D5, owner answer 3) ----------------------------------
+
+/// The milestone as it stands once the client agreed `wanted` as its date. Recording the
+/// client's agreement from the schedule plans the **whole** change again against it (the
+/// shift, the tasks, the consents, the plan effect): it must pass fully, or nothing is written.
+pub fn as_agreed(m: &MilestoneFacts, wanted: NaiveDate) -> MilestoneFacts {
+    MilestoneFacts {
+        agreed_date: Some(wanted),
+        ..*m
+    }
+}
+
+/// After the client approves moving a milestone's date from `from` to a later date (owner
+/// answer 3): the bar extends by itself, its planned end moving out to the new client date
+/// (`m` is the milestone with that date already agreed). The start stays, so its tasks stay
+/// inside. `None` when there is nothing to extend: an earlier date, an end already there,
+/// finished work, no agreed date, or an edit the plan would not take freely (a plan waiting on
+/// the client is never changed under it).
+pub fn extension_after_approval(
+    plan: PlanStatus,
+    m: &MilestoneFacts,
+    from: NaiveDate,
+) -> Option<(Span, EditEffect)> {
+    let agreed = m.agreed_date?;
+    if !draggable(m.status) || agreed <= from || m.planned_end >= agreed {
+        return None;
+    }
+    let to = Span::new(m.planned_start, agreed)?;
+    let after = MilestoneFacts {
+        planned_end: agreed,
+        dates_placeholder: false,
+        ..*m
+    };
+    match milestone_edit_effect(plan, m, &after) {
+        EditEffect::Free => Some((to, EditEffect::Free)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,5 +949,68 @@ mod tests {
         // One day short of the agreed date is not a crossing.
         let plan = plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &[], span(d(12, 2), d(12, 9))).unwrap();
         assert_eq!(plan.crossing, None);
+    }
+
+    // --- S3: crossing agreed dates ---------------------------------------------------------
+
+    #[test]
+    fn record_replans_the_whole_change_as_if_agreed() {
+        let m = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 10)));
+        let tasks = [span(d(12, 2), d(12, 4))];
+        // A shift past the agreed date passes once the client agreed the end it wants.
+        let agreed = as_agreed(&m, d(12, 12));
+        assert_eq!(agreed.agreed_date, Some(d(12, 12)));
+        assert_eq!((agreed.planned_start, agreed.planned_end), (m.planned_start, m.planned_end));
+        let plan = plan_milestone_dates(PlanStatus::Confirmed, &agreed, mid(), &tasks, span(d(12, 5), d(12, 12))).unwrap();
+        assert_eq!(plan.crossing, None);
+        assert_eq!(plan.milestone_span, Some(span(d(12, 5), d(12, 12))));
+        assert_eq!(plan.shift_tasks_by, 4);
+        assert_eq!(plan.effect, EditEffect::Free);
+        // A task grown past it grows the milestone, still with the consent.
+        let plan = plan_task_dates(
+            PlanStatus::Confirmed,
+            &as_agreed(&m, d(12, 13)),
+            mid(),
+            &tasks,
+            WorkStatus::NotStarted,
+            span(d(12, 3), d(12, 13)),
+        )
+        .unwrap();
+        assert_eq!(plan.crossing, None);
+        assert_eq!(plan.milestone_span, Some(span(d(12, 1), d(12, 13))));
+        assert_eq!(plan.needs, vec![Consent::ExtendsMilestone]);
+        // The other rules still hold: a resize may not strand a task, even when agreed.
+        assert_eq!(
+            plan_milestone_dates(PlanStatus::Confirmed, &as_agreed(&m, d(12, 12)), mid(), &tasks, span(d(12, 3), d(12, 12))),
+            Err("tasks_outside_milestone")
+        );
+    }
+
+    #[test]
+    fn approval_extends_the_bar_to_the_new_client_date() {
+        let m = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 10)));
+        // The client approved 12 Dec instead of 10 Dec: the bar now ends on 12 Dec.
+        let after = as_agreed(&m, d(12, 12));
+        assert_eq!(
+            extension_after_approval(PlanStatus::Confirmed, &after, d(12, 10)),
+            Some((span(d(12, 1), d(12, 12)), EditEffect::Free))
+        );
+        assert_eq!(
+            extension_after_approval(PlanStatus::Draft, &after, d(12, 10)),
+            Some((span(d(12, 1), d(12, 12)), EditEffect::Free))
+        );
+        // An earlier client date never stretches anything.
+        let earlier = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 9)));
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &earlier, d(12, 10)), None);
+        // Already ending on (or after) the new date: nothing to do.
+        let at = facts(MilestoneKind::Review, d(12, 1), d(12, 12), Some(d(12, 12)));
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &at, d(12, 10)), None);
+        // Finished work is never moved; nor is a milestone without an agreed date.
+        let done = MilestoneFacts { status: WorkStatus::Done, ..after };
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &done, d(12, 10)), None);
+        let none = MilestoneFacts { agreed_date: None, ..after };
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &none, d(12, 10)), None);
+        // A plan that waits on the client is never changed under it.
+        assert_eq!(extension_after_approval(PlanStatus::Sent, &after, d(12, 10)), None);
     }
 }

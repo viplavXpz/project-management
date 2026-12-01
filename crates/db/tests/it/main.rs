@@ -19,6 +19,7 @@ mod read_only;
 mod recorded_decisions;
 mod rls;
 mod schedule_change;
+mod schedule_crossing;
 mod schedule_read;
 mod uploads;
 mod versions;
