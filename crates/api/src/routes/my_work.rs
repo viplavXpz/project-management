@@ -1,0 +1,364 @@
+//! My work (Plan 5 S4, D15, D16): the caller's own open work, grouped by due day (IST), and
+//! the artist's own status buttons.
+//!
+//! - `GET /api/me/work`: any active studio user (a client gets the identical `404`). It only
+//!   ever returns the caller's own rows: tasks assigned to them, and milestones without tasks
+//!   assigned to them whole, not done, on non-archived projects. Groups Overdue, Today, This
+//!   week, Later (all four always present, possibly empty); at most 500 items (`truncated`).
+//! - `PUT /api/me/work/tasks/{tid}/status` and `PUT /api/me/work/milestones/{mid}/status`
+//!   (`{status}`): only the item's assignee, holding `work.status_own` on the project; anyone
+//!   else gets the identical `404`. The project page's rules apply unchanged (a split
+//!   milestone's status comes from its tasks; Delivered needs a confirmed plan). A milestone
+//!   is settable only when internal: review and delivery milestones are `422 status_not_here`,
+//!   and so is Done on a task of one (gate S-1; `can_set_done` says so per item).
+//! - Work whose dates are a template's placeholder is listed under Later with `is_placeholder`
+//!   ("Dates not set yet"), never Overdue (gate C-6).
+//!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
+//!   A preview session is refused `403 preview_read_only` by the guard.
+
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, put},
+};
+use chrono::NaiveDate;
+use db::audit::{AuditEntry, record};
+use db::my_work::{StatusOutcome, WorkRow};
+use db::tx::{with_user, with_user_read_only};
+use domain::capability::Cap;
+use domain::can::can;
+use domain::ids::{MilestoneId, ProjectId, TaskId};
+use domain::my_work::{WorkGroup, group_of, week_end};
+use domain::planning::{MilestoneKind, WorkStatus, today_ist};
+use domain::principal::Side;
+use domain::schedule::{Calendar, ItemRef, Span};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    error::ApiError,
+    extract::Authed,
+    scope::{parse_id, require_in},
+};
+
+/// The most items one answer carries; beyond it `truncated` is true and Later is cut.
+pub const MAX_ITEMS: i64 = 500;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/me/work", get(read))
+        .route("/api/me/work/tasks/{tid}/status", put(set_task_status))
+        .route(
+            "/api/me/work/milestones/{mid}/status",
+            put(set_milestone_status),
+        )
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemKind {
+    Task,
+    Milestone,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkProject {
+    pub id: ProjectId,
+    pub code: String,
+    pub name: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkMilestone {
+    pub id: MilestoneId,
+    pub name: String,
+    pub kind: MilestoneKind,
+}
+
+/// Where an item leads: always its project; "Upload masters" for delivery work when the
+/// caller may upload final files; the versions for client-review work.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkLinks {
+    pub project: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versions: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkItem {
+    pub kind: WorkItemKind,
+    /// The task's or the milestone's id.
+    pub id: Uuid,
+    pub project: WorkProject,
+    pub milestone: WorkMilestone,
+    pub name: String,
+    pub status: WorkStatus,
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    /// Working days from today (or the start, when later) to the end; 0 once overdue.
+    pub working_days_left: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed_date: Option<NaiveDate>,
+    /// The caller holds `work.status_own` here and the item may be set from My work (a task,
+    /// or an internal milestone without tasks).
+    pub can_set_status: bool,
+    /// Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,
+    /// whose last task would complete the milestone without the client's approval or the
+    /// release (`422 status_not_here`). Not started and In progress stay settable.
+    pub can_set_done: bool,
+    /// The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
+    /// listed under Later.
+    pub is_placeholder: bool,
+    pub links: WorkLinks,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkGroupView {
+    pub group: WorkGroupKey,
+    pub items: Vec<WorkItem>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkGroupKey {
+    Overdue,
+    Today,
+    ThisWeek,
+    Later,
+}
+
+impl From<WorkGroup> for WorkGroupKey {
+    fn from(g: WorkGroup) -> Self {
+        match g {
+            WorkGroup::Overdue => WorkGroupKey::Overdue,
+            WorkGroup::Today => WorkGroupKey::Today,
+            WorkGroup::ThisWeek => WorkGroupKey::ThisWeek,
+            WorkGroup::Later => WorkGroupKey::Later,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkView {
+    /// The studio's calendar day (IST). The web never computes "today" from the browser.
+    pub today: NaiveDate,
+    /// The Sunday that ends this week.
+    pub week_end: NaiveDate,
+    pub truncated: bool,
+    /// Overdue, Today, This week, Later, in that order.
+    pub groups: Vec<WorkGroupView>,
+}
+
+fn item(
+    p: &domain::principal::Principal,
+    cal: &Calendar<'_>,
+    today: NaiveDate,
+    r: WorkRow,
+) -> (WorkGroup, WorkItem) {
+    let (kind, id) = match r.item {
+        ItemRef::Task(t) => (WorkItemKind::Task, t.as_uuid()),
+        ItemRef::Milestone(m) => (WorkItemKind::Milestone, m.as_uuid()),
+    };
+    let project = r.project_id;
+    let left = if r.span.end < today {
+        0
+    } else {
+        Span::new(r.span.start.max(today), r.span.end)
+            .map(|s| cal.working_days(s))
+            .unwrap_or(0)
+    };
+    let settable = can(p, Cap::WorkStatusOwn, Some(project))
+        && (matches!(r.item, ItemRef::Task(_)) || r.milestone_kind == MilestoneKind::Internal);
+    let finishable = settable && r.milestone_kind == MilestoneKind::Internal;
+    let links = WorkLinks {
+        project: format!("/projects/{project}"),
+        delivery: (r.milestone_kind == MilestoneKind::Delivery
+            && can(p, Cap::FinalUpload, Some(project)))
+        .then(|| format!("/projects/{project}/delivery")),
+        versions: (r.milestone_kind == MilestoneKind::Review)
+            .then(|| format!("/projects/{project}/versions")),
+    };
+    (
+        group_of(r.span.end, today, r.dates_placeholder),
+        WorkItem {
+            kind,
+            id,
+            project: WorkProject {
+                id: project,
+                code: r.project_code,
+                name: r.project_name,
+            },
+            milestone: WorkMilestone {
+                id: r.milestone_id,
+                name: r.milestone_name,
+                kind: r.milestone_kind,
+            },
+            name: r.name,
+            status: r.status,
+            start: r.span.start,
+            end: r.span.end,
+            working_days_left: left,
+            agreed_date: r.agreed_date,
+            can_set_status: settable,
+            can_set_done: finishable,
+            is_placeholder: r.dates_placeholder,
+            links,
+        },
+    )
+}
+
+#[utoipa::path(
+    get, path = "/api/me/work", tag = "my_work",
+    security(("session" = [])),
+    responses((status = 200, body = WorkView), (status = 404))
+)]
+async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<WorkView>, ApiError> {
+    if p.side != Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let today = today_ist(state.clock.now());
+    let (rows, truncated, calendar) = with_user_read_only(&state.db, p.user_id, async |c| {
+        let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS).await?;
+        let calendar = db::calendar::get(c).await?;
+        Ok::<_, ApiError>((rows, truncated, calendar))
+    })
+    .await?;
+    let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+    let cal = Calendar {
+        weekdays: &calendar.weekdays,
+        holidays: &holidays,
+    };
+    let mut groups: Vec<WorkGroupView> = WorkGroup::ALL
+        .iter()
+        .map(|g| WorkGroupView {
+            group: (*g).into(),
+            items: Vec::new(),
+        })
+        .collect();
+    // `mine` is sorted by end, start, project code: so each group already is.
+    for row in rows {
+        let (g, it) = item(&p, &cal, today, row);
+        let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
+        groups[at].items.push(it);
+    }
+    // Work without real dates comes last in Later (stable: otherwise as sorted).
+    if let Some(later) = groups.last_mut() {
+        later.items.sort_by_key(|i| i.is_placeholder);
+    }
+    Ok(Json(WorkView {
+        today,
+        week_end: week_end(today),
+        truncated,
+        groups,
+    }))
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct WorkStatusBody {
+    pub status: WorkStatus,
+}
+
+async fn set_status(
+    state: AppState,
+    p: domain::principal::Principal,
+    target: ItemRef,
+    body: Result<Json<WorkStatusBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    if p.side != Side::Studio {
+        return Err(ApiError::NotFound);
+    }
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        // Not the assignee, or no capability on this project: the identical 404.
+        let project = db::my_work::is_assignee(c, target, p.user_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        require_in(&p, Cap::WorkStatusOwn, project)?;
+        match db::my_work::set_status(c, target, p.user_id, body.status, now).await? {
+            StatusOutcome::Applied => {}
+            StatusOutcome::NotFound => return Err(ApiError::NotFound),
+            StatusOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+        }
+        let (action, target_type, id) = match target {
+            ItemRef::Task(t) => ("task.status", "task", t.as_uuid()),
+            ItemRef::Milestone(m) => ("milestone.status", "milestone", m.as_uuid()),
+        };
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action,
+                target_type,
+                target_id: Some(id),
+                data: json!({ "project": project, "status": body.status, "source": "my_work" }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[utoipa::path(
+    put, path = "/api/me/work/tasks/{tid}/status", tag = "my_work",
+    security(("session" = [])),
+    params(("tid" = uuid::Uuid, Path, description = "Task id")),
+    request_body = WorkStatusBody,
+    responses((status = 204), (status = 404), (status = 422))
+)]
+async fn set_task_status(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<WorkStatusBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id: TaskId = parse_id(&raw)?;
+    set_status(state, p, ItemRef::Task(id), body).await
+}
+
+#[utoipa::path(
+    put, path = "/api/me/work/milestones/{mid}/status", tag = "my_work",
+    security(("session" = [])),
+    params(("mid" = uuid::Uuid, Path, description = "Milestone id")),
+    request_body = WorkStatusBody,
+    responses((status = 204), (status = 404), (status = 422))
+)]
+async fn set_milestone_status(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<WorkStatusBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let id: MilestoneId = parse_id(&raw)?;
+    set_status(state, p, ItemRef::Milestone(id), body).await
+}
+
+/// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    paths(read, set_task_status, set_milestone_status),
+    components(schemas(
+        WorkView,
+        WorkGroupView,
+        WorkGroupKey,
+        WorkItem,
+        WorkItemKind,
+        WorkProject,
+        WorkMilestone,
+        WorkLinks,
+        WorkStatusBody
+    ))
+)]
+pub struct Doc;

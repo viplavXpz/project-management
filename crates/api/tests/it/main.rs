@@ -23,6 +23,7 @@ mod history;
 mod invitations;
 mod isolation;
 mod media_access;
+mod my_work;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
@@ -39,6 +40,9 @@ mod record_decisions;
 mod review_state;
 mod roles_admin;
 mod rounds;
+mod schedule_change;
+mod schedule_crossing;
+mod schedule_read;
 mod uploads;
 mod versions;
 mod withdraw;

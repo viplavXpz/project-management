@@ -1,0 +1,265 @@
+import { describe, expect, it } from 'vitest';
+import {
+	agreedSentence,
+	buildLayout,
+	freePeople,
+	pendingSentence,
+	stackLanes,
+	DOUBLE_STRIP,
+	LANE_HEIGHT,
+	PROJECT_ROW_MIN,
+	ROW_PADDING
+} from './layout';
+import type { ScheduleView } from './types';
+
+const P1 = '00000000-0000-7000-8000-0000000000a1';
+const P2 = '00000000-0000-7000-8000-0000000000b2';
+const ASHA = '00000000-0000-7000-8000-00000000a5a1';
+const RAVI = '00000000-0000-7000-8000-00000000ab01';
+
+function ms(id: string, project: string, name: string, start: string, end: string, assignees: string[]) {
+	return {
+		id,
+		project_id: project,
+		name,
+		kind: 'internal' as const,
+		status: 'in_progress' as const,
+		start,
+		end,
+		dates_placeholder: false,
+		assignees,
+		task_count: 0,
+		editable: true
+	};
+}
+
+function task(
+	id: string,
+	milestone: string,
+	project: string,
+	name: string,
+	start: string,
+	end: string,
+	assignee: string | null
+) {
+	return {
+		id,
+		milestone_id: milestone,
+		project_id: project,
+		name,
+		status: 'not_started' as const,
+		start,
+		end,
+		...(assignee ? { assignee } : {}),
+		editable: true
+	};
+}
+
+function view(over: Partial<ScheduleView> = {}): ScheduleView {
+	return {
+		from: '2026-12-01',
+		to: '2026-12-31',
+		today: '2026-12-02',
+		weekdays: [1, 2, 3, 4, 5, 6],
+		holidays: [],
+		can_edit: true,
+		names_visible: true,
+		people: [
+			{ id: ASHA, name: 'Asha', is_freelancer: false },
+			{ id: RAVI, name: 'Ravi', is_freelancer: true, access_ends_on: '2026-12-20' }
+		],
+		projects: [
+			{ id: P1, code: 'LUM', name: 'Lumen film', plan_status: 'confirmed' },
+			{ id: P2, code: 'ORB', name: 'Orbit spot', plan_status: 'draft' }
+		],
+		milestones: [
+			// Whole, two assignees.
+			ms('m1', P1, 'Modelling', '2026-12-01', '2026-12-05', [ASHA, RAVI]),
+			// Split into tasks.
+			{ ...ms('m2', P1, 'Lighting', '2026-12-06', '2026-12-14', []), task_count: 2 },
+			// Unassigned, no tasks: the tray.
+			ms('m3', P2, 'Storyboard', '2026-12-03', '2026-12-09', []),
+			// Done and unassigned: never in the tray.
+			{ ...ms('m4', P2, 'Kickoff', '2026-12-01', '2026-12-02', []), status: 'done' as const, editable: false }
+		],
+		tasks: [
+			task('t1', 'm2', P1, 'Key light', '2026-12-06', '2026-12-09', ASHA),
+			task('t2', 'm2', P1, 'Fill light', '2026-12-08', '2026-12-14', null)
+		],
+		overbooked: [
+			{
+				person: ASHA,
+				start: '2026-12-06',
+				end: '2026-12-09',
+				items: [{ kind: 'task', id: 't1' }]
+			}
+		],
+		...over
+	} as ScheduleView;
+}
+
+describe('lane stacking', () => {
+	it('puts overlapping bars on separate lanes and reuses free lanes', () => {
+		const bars = [
+			{ startN: 0, endN: 4, lane: 0 },
+			{ startN: 2, endN: 3, lane: 0 },
+			{ startN: 5, endN: 6, lane: 0 },
+			{ startN: 4, endN: 8, lane: 0 }
+		];
+		expect(stackLanes(bars)).toBe(2);
+		// By start: [0-4] lane 0, [2-3] lane 1, [4-8] lane 1 (free after 3), [5-6] lane 0.
+		expect(bars.map((b) => b.lane)).toEqual([0, 1, 0, 1]);
+	});
+});
+
+describe('by person', () => {
+	it('one row per person; tasks and whole milestones; never a split milestone itself', () => {
+		const { rows } = buildLayout(view(), 'person', { hideFinished: false });
+		expect(rows.map((r) => r.label)).toEqual(['Asha', 'Ravi']);
+		const asha = rows[0];
+		expect(asha.bars.map((b) => b.id).sort()).toEqual(['m1', 't1']);
+		expect(rows[1].bars.map((b) => b.id)).toEqual(['m1']);
+		expect(asha.bars.find((b) => b.id === 't1')?.doubleBooked).toBe(true);
+		expect(asha.bars.find((b) => b.id === 'm1')?.doubleBooked).toBe(false);
+		// Only for the person it is about.
+		expect(rows[1].bars[0].doubleBooked).toBe(false);
+		expect(asha.overbooked).toHaveLength(1);
+		// A strip under the bars carries the "Double-booked" text, so it never overprints a bar (QA-7).
+		expect(asha.height).toBe(asha.lanes * LANE_HEIGHT + ROW_PADDING + DOUBLE_STRIP);
+		// A freelancer's note needs a second line in the name column.
+		expect(rows[1].height).toBeGreaterThanOrEqual(rows[1].lanes * LANE_HEIGHT + ROW_PADDING);
+	});
+
+	it('the tray holds unassigned open work by project', () => {
+		const { tray } = buildLayout(view(), 'person', { hideFinished: false });
+		expect(tray.map((g) => g.code)).toEqual(['LUM', 'ORB']);
+		expect(tray[0].items.map((b) => b.id)).toEqual(['t2']);
+		expect(tray[1].items.map((b) => b.id)).toEqual(['m3']);
+	});
+});
+
+describe('by project', () => {
+	it('a split milestone is a band with its tasks beneath; a whole one is a bar', () => {
+		const { rows } = buildLayout(view(), 'project', { hideFinished: false });
+		expect(rows.map((r) => r.label)).toEqual(['LUM · Lumen film', 'ORB · Orbit spot']);
+		const lum = rows[0];
+		const band = lum.bars.find((b) => b.id === 'm2');
+		expect(band?.kind).toBe('band');
+		const t1 = lum.bars.find((b) => b.id === 't1')!;
+		const t2 = lum.bars.find((b) => b.id === 't2')!;
+		expect(t1.lane).toBeGreaterThan(band!.lane);
+		expect(t1.lane).not.toBe(t2.lane);
+		expect(lum.bars.find((b) => b.id === 'm1')?.kind).toBe('milestone');
+		expect(t1.doubleBooked).toBe(true);
+	});
+
+	it('hides finished work when asked; finished work is never editable', () => {
+		const shown = buildLayout(view(), 'project', { hideFinished: false }).rows[1];
+		const hidden = buildLayout(view(), 'project', { hideFinished: true }).rows[1];
+		expect(shown.bars.map((b) => b.id).sort()).toEqual(['m3', 'm4']);
+		expect(hidden.bars.map((b) => b.id)).toEqual(['m3']);
+		expect(shown.bars.find((b) => b.id === 'm4')?.editable).toBe(false);
+		expect(shown.bars.find((b) => b.id === 'm4')?.done).toBe(true);
+	});
+});
+
+describe('names hidden', () => {
+	it('people rows are numbered, never named', () => {
+		const v = view({
+			names_visible: false,
+			people: [
+				{ id: ASHA, name: null, is_freelancer: false },
+				{ id: RAVI, name: null, is_freelancer: false }
+			]
+		} as Partial<ScheduleView>);
+		expect(buildLayout(v, 'person', { hideFinished: false }).rows.map((r) => r.label)).toEqual([
+			'Person 1',
+			'Person 2'
+		]);
+	});
+});
+
+describe('accessible names', () => {
+	it('say what, whose, when, who, double-booked and the client date', () => {
+		const v = view();
+		v.milestones[0] = { ...v.milestones[0], kind: 'review', agreed_date: '2026-12-12' };
+		const { rows } = buildLayout(v, 'person', { hideFinished: false });
+		const t1 = rows[0].bars.find((b) => b.id === 't1')!;
+		expect(t1.label).toBe('Key light, task of Lumen film, 6 to 9 December, Asha, double-booked');
+		const m1 = rows[0].bars.find((b) => b.id === 'm1')!;
+		expect(m1.label).toBe(
+			'Modelling, review of Lumen film, 1 to 5 December, Asha and Ravi, client date 12 December'
+		);
+	});
+});
+
+describe('agreed and pending sentences', () => {
+	it('say how the client date was agreed', () => {
+		expect(agreedSentence({ recorded: true, via: 'call', on: '2026-12-02' })).toBe(
+			'Agreed for the client on a call, 2 Dec'
+		);
+		expect(agreedSentence({ recorded: false, on: '2026-12-02' })).toBe('Agreed by the client, 2 Dec');
+		expect(agreedSentence(undefined)).toBe('Agreed with the client');
+	});
+
+	it('say what waits for the client', () => {
+		expect(pendingSentence({ kind: 'move', to_date: '2026-12-14', requested_at: '' })).toBe(
+			'Change waiting for the client: → 14 Dec'
+		);
+	});
+});
+
+describe('who is free', () => {
+	it('lists people with no open booking on a working day of the span', () => {
+		const v = view();
+		// Asha holds m1 (1-5 Dec) and t1 (6-9 Dec); Ravi holds m1 only, and his access ends 20 Dec.
+		expect(freePeople(v, { start: '2026-12-08', end: '2026-12-09' })).toEqual([RAVI]);
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([]);
+		expect(freePeople(v, { start: '2026-12-10', end: '2026-12-12' })).toEqual([ASHA, RAVI]);
+	});
+
+	it('ignores finished work, review windows and Sundays', () => {
+		const v = view();
+		v.milestones[0] = { ...v.milestones[0], status: 'done' };
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([ASHA, RAVI]);
+		v.milestones[0] = { ...v.milestones[0], status: 'in_progress', kind: 'review' };
+		expect(freePeople(v, { start: '2026-12-02', end: '2026-12-03' })).toEqual([ASHA, RAVI]);
+		// A Sunday (6 Dec) alone is not a working day: nobody is busy on it.
+		expect(freePeople(view(), { start: '2026-12-06', end: '2026-12-06' })).toEqual([ASHA, RAVI]);
+	});
+
+	it('leaves out a freelancer whose access ends before the span ends', () => {
+		expect(freePeople(view(), { start: '2026-12-21', end: '2026-12-22' })).toEqual([ASHA]);
+	});
+});
+
+describe('row heights (QA-6)', () => {
+	it('a project row is tall enough for its name, health and turn, even with one lane of bars', () => {
+		const { rows } = buildLayout(view(), 'project', { hideFinished: false });
+		for (const r of rows) expect(r.height).toBeGreaterThanOrEqual(PROJECT_ROW_MIN);
+		// An empty project row too.
+		const empty = buildLayout({ ...view(), milestones: [], tasks: [] }, 'project', { hideFinished: false });
+		for (const r of empty.rows) expect(r.height).toBe(PROJECT_ROW_MIN);
+	});
+});
+
+describe('layout cost (QA-10)', () => {
+	it('grouping a big window by project is one pass: 250 projects x 5,000 items builds fast', () => {
+		const projects = Array.from({ length: 250 }, (_, i) => ({ id: `p${i}`, code: `P${i}`, name: `Project ${i}` }));
+		const milestones = Array.from({ length: 2000 }, (_, i) => ({
+			...ms(`m${i}`, `p${i % 250}`, `M${i}`, '2026-12-01', '2026-12-10', []),
+			task_count: 1
+		}));
+		const tasks = Array.from({ length: 3000 }, (_, i) =>
+			task(`t${i}`, `m${i % 2000}`, `p${(i % 2000) % 250}`, `T${i}`, '2026-12-02', '2026-12-05', null)
+		);
+		const big = { ...view(), projects, milestones, tasks, overbooked: [] } as unknown as ScheduleView;
+		const t0 = performance.now();
+		const { rows } = buildLayout(big, 'project', { hideFinished: false });
+		const ms_ = performance.now() - t0;
+		expect(rows).toHaveLength(250);
+		expect(rows.reduce((n, r) => n + r.bars.length, 0)).toBe(5000);
+		// Generous bound (the old per-project scans of every item took far longer on any machine).
+		expect(ms_).toBeLessThan(150);
+	});
+});

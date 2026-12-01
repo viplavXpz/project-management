@@ -275,7 +275,7 @@
 	{/if}
 {/snippet}
 
-<article class="card milestone" data-testid="milestone" aria-label={milestone.name}>
+<article class="card milestone" id="milestone-{milestone.id}" data-testid="milestone" aria-label={milestone.name}>
 	<div class="top">
 		<span class="kind kind-{milestone.kind}">{KIND_LABEL[milestone.kind]}</span>
 		<strong class="title" tabindex="-1" data-focus-title bind:this={titleEl}>{milestone.name}</strong>

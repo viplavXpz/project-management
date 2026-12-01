@@ -1,0 +1,182 @@
+<script lang="ts">
+	/**
+	 * One timeline row (a person or a project): a `role="group"` named after it, a sticky header,
+	 * the double-booked bands with their text, the ◆ client dates and the bars in view (D12: only
+	 * bars overlapping the rendered days, plus the focused bar).
+	 */
+	import type { Snippet } from 'svelte';
+	import Bar from './Bar.svelte';
+	import BarTooltip from './BarTooltip.svelte';
+	import { dayNumber, formatRange } from './dates';
+	import { LANE_HEIGHT, ROW_PADDING, type BarModel, type RowModel } from './layout';
+	import { clipToDays } from './virtual';
+	import { draggedDates } from './drag';
+	import type { DragController } from './drag.svelte';
+
+	let {
+		row,
+		index,
+		top,
+		width,
+		canvasStartN,
+		fromN,
+		toN,
+		viewLeftN,
+		dayWidth,
+		nameWidth,
+		focusKey,
+		header,
+		onopen,
+		onfocusbar,
+		drag,
+		saving = null
+	}: {
+		row: RowModel;
+		index: number;
+		top: number;
+		width: number;
+		canvasStartN: number;
+		/** The rendered days, as day numbers. */
+		fromN: number;
+		toN: number;
+		/** The first day in view (day number): a bar starting before it keeps its name in view. */
+		viewLeftN: number;
+		dayWidth: number;
+		nameWidth: number;
+		/** The bar key in the tab order when it is in this row, else null. */
+		focusKey: string | null;
+		header: Snippet;
+		onopen: (bar: BarModel, el: HTMLElement) => void;
+		onfocusbar: (bar: BarModel, row: number) => void;
+		/** The page's drag controller (bars are dragged only when it is given). */
+		drag?: DragController;
+		/** The key of the bar being saved. */
+		saving?: string | null;
+	} = $props();
+
+	const x = (n: number) => nameWidth + (n - canvasStartN) * dayWidth;
+
+	const shown = $derived.by(() => {
+		const out: { bar: BarModel; from: number; to: number }[] = [];
+		for (const bar of row.bars) {
+			// A bar being dragged is drawn on the days it would land on.
+			const d = drag?.for(bar.key);
+			if (d) {
+				const to = draggedDates(d.mode, bar.start, bar.end, d.deltaDays);
+				out.push({ bar, from: dayNumber(to.start), to: dayNumber(to.end) });
+				continue;
+			}
+			const clip = clipToDays(bar.startN, bar.endN, fromN, toN);
+			if (clip) out.push({ bar, ...clip });
+			else if (bar.key === focusKey) out.push({ bar, from: bar.startN, to: bar.endN });
+		}
+		return out;
+	});
+	const bands = $derived(
+		row.overbooked
+			.map((o) => ({ ...o, s: dayNumber(o.start), e: dayNumber(o.end) }))
+			.filter((o) => clipToDays(o.s, o.e, fromN, toN))
+	);
+	const diamonds = $derived(
+		shown.filter(({ bar }) => bar.agreedDate && bar.kind !== 'task' && dayNumber(bar.agreedDate) >= fromN && dayNumber(bar.agreedDate) <= toN)
+	);
+</script>
+
+<div
+	class="row"
+	role="group"
+	aria-label={row.label}
+	data-row={index}
+	data-row-id={row.key}
+	class:drop={drag?.target?.kind === 'row' && drag.target.id === row.key}
+	style="top:{top}px;height:{row.height}px;width:{width}px"
+>
+	<div class="head" data-row-head style="width:{nameWidth}px">
+		{@render header()}
+	</div>
+	{#each bands as o (o.start)}
+		<div
+			class="double"
+			style="left:{x(o.s)}px;width:{(o.e - o.s + 1) * dayWidth}px"
+			data-double-booked={o.start}
+		>
+			{#if (o.e - o.s + 1) * dayWidth >= 84}
+				<span class="double-text">Double-booked{(o.e - o.s + 1) * dayWidth >= 170 ? ` ${formatRange(o.start, o.end)}` : ''}</span>
+			{/if}
+		</div>
+	{/each}
+	{#each diamonds as { bar } (bar.key)}
+		<BarTooltip date={bar.agreedDate!} how={bar.agreedHow} left={x(dayNumber(bar.agreedDate!) + 1) - 1} />
+	{/each}
+	{#each shown as { bar, from, to } (bar.key)}
+		<Bar
+			{bar}
+			left={x(from) + 1}
+			width={Math.max(4, (to - from + 1) * dayWidth - 2)}
+			top={ROW_PADDING / 2 + bar.lane * LANE_HEIGHT + 2}
+			focusable={bar.key === focusKey}
+			labelMax={from < viewLeftN ? (to - viewLeftN + 1) * dayWidth - 8 : undefined}
+			clippedStart={from > bar.startN && !drag?.for(bar.key)}
+			clippedEnd={to < bar.endN && !drag?.for(bar.key)}
+			{onopen}
+			onpress={drag
+				? (e, b, mode) => drag.press(e, b, mode, row.kind === 'person' ? row.key : null)
+				: undefined}
+			drag={drag?.for(bar.key) ?? null}
+			saving={saving === bar.key}
+			dy={drag?.for(bar.key) ? drag.dy : 0}
+			onfocusbar={(b) => onfocusbar(b, index)}
+		/>
+	{/each}
+</div>
+
+<style>
+	.row {
+		position: absolute;
+		left: 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.row.drop {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+		background: rgba(110, 168, 254, 0.08);
+	}
+	.head {
+		position: sticky;
+		left: 0;
+		z-index: 4;
+		height: 100%;
+		padding: 4px var(--space-2);
+		background: var(--surface-1);
+		border-right: 1px solid var(--border);
+		overflow: hidden;
+		font-size: 0.85rem;
+	}
+	.double {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		border: 2px solid var(--danger);
+		background: repeating-linear-gradient(
+			135deg,
+			rgba(248, 112, 117, 0.16) 0 6px,
+			rgba(248, 112, 117, 0.04) 6px 12px
+		);
+		pointer-events: none;
+	}
+	/* In the strip under the bars (the row is taller by DOUBLE_STRIP), so it never overprints one. */
+	.double-text {
+		position: absolute;
+		left: 2px;
+		bottom: 0;
+		max-width: calc(100% - 4px);
+		overflow: hidden;
+		padding: 0 4px;
+		line-height: 12px;
+		background: var(--bg);
+		color: var(--danger);
+		font-size: 0.68rem;
+		font-weight: 700;
+		white-space: nowrap;
+	}
+</style>

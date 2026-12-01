@@ -6,7 +6,8 @@
 export interface ToastLike {
 	id: number;
 	text: string;
-	tone: 'ok' | 'error';
+	/** `warning`: something to look at, not a failure (the change was saved). */
+	tone: 'ok' | 'error' | 'warning';
 	count?: number;
 }
 

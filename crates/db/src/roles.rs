@@ -64,6 +64,8 @@ const ARTIST_CAPS: &[Cap] = &[
     Cap::FinalDownload,
     Cap::FinalUpload,
     Cap::PeopleViewArtistNames,
+    // Plan 5 D16: artists set the status of their own work from My work.
+    Cap::WorkStatusOwn,
 ];
 
 /// The six built-in roles, in seeding order.

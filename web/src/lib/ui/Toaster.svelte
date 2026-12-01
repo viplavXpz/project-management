@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { toasts } from './toast.svelte';
+	import { dismiss, toasts } from './toast.svelte';
 	import { toastLift, toastText } from './toast-rules';
 
 	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`: the review page's item bar
@@ -24,7 +24,10 @@
 	{#each toasts as t (t.id)}
 		<p class="toast {t.tone}" data-testid="toast">
 			<span aria-hidden="true">{t.tone === 'ok' ? '✓' : '!'}</span>
-			{toastText(t)}
+			<span class="text">{toastText(t)}</span>
+			{#if t.sticky}
+				<button type="button" class="dismiss" onclick={() => dismiss(t.id)}>Dismiss</button>
+			{/if}
 		</p>
 	{/each}
 </div>
@@ -54,13 +57,35 @@
 		box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
 		overflow-wrap: anywhere;
 	}
-	.toast.ok span {
+	.toast.ok > span:first-child {
 		color: var(--success);
 	}
 	.toast.error {
 		border-color: var(--danger);
 	}
-	.toast.error span {
+	.toast.error > span:first-child {
 		color: var(--danger);
+	}
+	.toast.warning {
+		border-color: var(--warning);
+	}
+	.toast.warning > span:first-child {
+		color: var(--warning);
+	}
+	.text {
+		flex: 1;
+	}
+	.dismiss {
+		flex: none;
+		min-height: 44px;
+		padding: 0 var(--space-3);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-input);
+		background: transparent;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+		/* The stack ignores the pointer so it never blocks the page; the button does not. */
+		pointer-events: auto;
 	}
 </style>

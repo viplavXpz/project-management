@@ -1150,6 +1150,126 @@
         ]
       }
     },
+    "/api/me/work": {
+      "get": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/work/milestones/{mid}/status": {
+      "put": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "set_milestone_status",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/work/tasks/{tid}/status": {
+      "put": {
+        "tags": [
+          "my_work"
+        ],
+        "operationId": "set_task_status",
+        "parameters": [
+          {
+            "name": "tid",
+            "in": "path",
+            "description": "Task id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects": {
       "get": {
         "tags": [
@@ -4657,6 +4777,62 @@
         ]
       }
     },
+    "/api/projects/{id}/schedule/change": {
+      "post": {
+        "tags": [
+          "schedule"
+        ],
+        "operationId": "change",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeAnswer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "schedule_changed"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/studio-people": {
       "get": {
         "tags": [
@@ -6470,6 +6646,63 @@
         ]
       }
     },
+    "/api/schedule": {
+      "get": {
+        "tags": [
+          "schedule"
+        ],
+        "operationId": "read",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "path",
+            "description": "First day, `YYYY-MM-DD`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "to",
+            "in": "path",
+            "description": "Last day, `YYYY-MM-DD`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/templates": {
       "get": {
         "tags": [
@@ -7650,6 +7883,316 @@
           }
         }
       },
+      "ChangeAnswer": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "plan_status",
+              "shifted_tasks",
+              "released",
+              "warnings",
+              "status"
+            ],
+            "properties": {
+              "grown_milestone": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeSpan"
+                  }
+                ]
+              },
+              "plan_status": {
+                "$ref": "#/components/schemas/PlanStatus"
+              },
+              "recorded": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DateChangeId",
+                    "description": "\"They already agreed\": the request recorded as approved for the client."
+                  }
+                ]
+              },
+              "released": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReleasedPerson"
+                }
+              },
+              "requested": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/DateChangeId",
+                    "description": "\"Ask the client\": the move request raised; the dates did not change."
+                  }
+                ]
+              },
+              "shifted_tasks": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScheduleWarning"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Nothing was written. With a crossing, `needs` are the consents recording the client's\nagreement would also need (the web sends them with the record choice).",
+            "required": [
+              "needs",
+              "warnings",
+              "status"
+            ],
+            "properties": {
+              "crossing": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangeCrossing"
+                  }
+                ]
+              },
+              "needs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Consent"
+                }
+              },
+              "removes_access": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ReleasedPerson",
+                    "description": "With `removes_access` in `needs`: the person whose access to the project would end\n(their last work there). `name` is `null` without `people.view_artist_names`."
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "needs_consent"
+                ]
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScheduleWarning"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ChangeAssignee": {
+        "type": "object",
+        "description": "One assignee replaced, added (`from` null) or removed (`to` null).",
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "ChangeBody": {
+        "type": "object",
+        "required": [
+          "item",
+          "expected"
+        ],
+        "properties": {
+          "accept": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Consent"
+            },
+            "description": "Consents already given (`withdraws_sent_plan`, `extends_milestone`, `removes_access`)."
+          },
+          "assignee": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeAssignee"
+              }
+            ]
+          },
+          "crossing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CrossingBody",
+                "description": "The person's choice when the change passes a client date (D5). Absent: the answer is\n`needs_consent` with the crossing, and nothing is written."
+              }
+            ]
+          },
+          "dates": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChangeDates"
+              }
+            ]
+          },
+          "expected": {
+            "$ref": "#/components/schemas/ChangeExpected"
+          },
+          "item": {
+            "$ref": "#/components/schemas/ChangeItem"
+          }
+        }
+      },
+      "ChangeCrossing": {
+        "type": "object",
+        "description": "An agreed client date in the way (D5). `blocked` is `plan_sent` or `request_pending`.",
+        "required": [
+          "milestone",
+          "milestone_name",
+          "agreed",
+          "wanted",
+          "wanted_span",
+          "can_request",
+          "can_record"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "string",
+            "format": "date"
+          },
+          "blocked": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "can_record": {
+            "type": "boolean",
+            "description": "`date_change.request` and `client_decision.record` on the project."
+          },
+          "can_request": {
+            "type": "boolean",
+            "description": "`date_change.request` on the project."
+          },
+          "milestone": {
+            "$ref": "#/components/schemas/MilestoneId"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "task_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The dragged task's name, when a task was dragged (it lives in `milestone`)."
+          },
+          "wanted": {
+            "type": "string",
+            "format": "date"
+          },
+          "wanted_span": {
+            "$ref": "#/components/schemas/ChangeSpan",
+            "description": "Where the dragged item lands if the client agrees to an \"Ask the client\" request: a\nmilestone gets exactly this span (a shift carries its tasks); a task gets it and its\nmilestone stretches to cover it."
+          }
+        }
+      },
+      "ChangeDates": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ChangeExpected": {
+        "type": "object",
+        "description": "What the person saw, so a stale change is a `409`.",
+        "required": [
+          "start",
+          "end",
+          "assignees"
+        ],
+        "properties": {
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "ChangeItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ScheduleItemKind"
+          }
+        }
+      },
       "ChangeKind": {
         "type": "string",
         "description": "What a change request asks the client to approve: a new agreed date, removing an agreed\nmilestone, or making it internal (which drops its agreed date).",
@@ -7671,6 +8214,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChangeSpan": {
+        "type": "object",
+        "description": "A span in an answer.",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
       },
       "Channel": {
         "type": "string",
@@ -8338,6 +8899,15 @@
           }
         }
       },
+      "Consent": {
+        "type": "string",
+        "description": "What the person must accept before a change is written (D4). The web asks, then re-sends\nthe change with the consents in `accept`; nothing is written until then.",
+        "enum": [
+          "withdraws_sent_plan",
+          "extends_milestone",
+          "removes_access"
+        ]
+      },
       "Counters": {
         "type": "object",
         "description": "The numbers above the projects list.",
@@ -8699,6 +9269,56 @@
           }
         }
       },
+      "CrossingBody": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Raise a move request to the wanted date; the client sees `reason` (1-500 characters).",
+            "required": [
+              "reason",
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "ask"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Record that the client agreed, and move the bar with it, in one transaction.",
+            "required": [
+              "agreed",
+              "mode"
+            ],
+            "properties": {
+              "agreed": {
+                "$ref": "#/components/schemas/AgreementBody"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "record"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What the client reads in their history; the agreement's note when absent."
+              }
+            }
+          }
+        ],
+        "description": "\"Ask the client\" (`date_change.request`) or \"They already agreed: record it\"\n(`date_change.request` and `client_decision.record`). There is no other mode."
+      },
       "CurrentVersion": {
         "type": "object",
         "description": "The milestone's current review version, when the one asked for is an older one.",
@@ -8832,6 +9452,10 @@
             "description": "Moves only."
           }
         }
+      },
+      "DateChangeId": {
+        "type": "string",
+        "format": "uuid"
       },
       "DateChangeListDoc": {
         "oneOf": [
@@ -10668,6 +11292,10 @@
           }
         }
       },
+      "MilestoneId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "MilestoneKind": {
         "type": "string",
         "description": "What a milestone is for. Review and Delivery are what the client sees dates for.",
@@ -11704,6 +12332,10 @@
         ],
         "description": "Documentation-only: see [`ProjectListDoc`]."
       },
+      "ProjectId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "ProjectInvitedResponse": {
         "type": "object",
         "description": "The same body for every outcome and every inviter: no id of any kind (R21a).",
@@ -12298,6 +12930,24 @@
           "verified": {
             "type": "boolean",
             "description": "`true`: \"looks good\" (D16). `false` records nothing; \"still needs work\" is a logged\ncomment that reopens the original."
+          }
+        }
+      },
+      "ReleasedPerson": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UserId"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` without `people.view_artist_names`."
           }
         }
       },
@@ -13377,6 +14027,501 @@
           }
         ]
       },
+      "ScheduleAgreedHow": {
+        "type": "object",
+        "description": "How a client date was agreed: `recorded` when the studio recorded it for the client (with\nthe channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).",
+        "required": [
+          "recorded",
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "string",
+            "format": "date"
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "via": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Channel"
+              }
+            ]
+          }
+        }
+      },
+      "ScheduleHoliday": {
+        "type": "object",
+        "required": [
+          "date",
+          "name"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ScheduleItemKind": {
+        "type": "string",
+        "enum": [
+          "milestone",
+          "task"
+        ]
+      },
+      "ScheduleItemRef": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ScheduleItemKind"
+          }
+        }
+      },
+      "ScheduleMilestone": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "kind",
+          "status",
+          "start",
+          "end",
+          "dates_placeholder",
+          "assignees",
+          "task_count",
+          "editable",
+          "can_assign"
+        ],
+        "properties": {
+          "agreed_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "agreed_how": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScheduleAgreedHow"
+              }
+            ]
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserId"
+            },
+            "description": "Whole-milestone assignees."
+          },
+          "can_assign": {
+            "type": "boolean",
+            "description": "May also be given to someone else here (`task.assign`; a milestone with tasks is\nassigned per task)."
+          },
+          "dates_placeholder": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "$ref": "#/components/schemas/MilestoneId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending_change": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SchedulePendingChange"
+              }
+            ]
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "task_count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ScheduleOverbooked": {
+        "type": "object",
+        "description": "One person double-booked from `start` to `end` (both working days, inside the window).",
+        "required": [
+          "person",
+          "start",
+          "end",
+          "items"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleItemRef"
+            }
+          },
+          "person": {
+            "$ref": "#/components/schemas/UserId"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "SchedulePendingChange": {
+        "type": "object",
+        "description": "A change waiting for the client on this milestone.",
+        "required": [
+          "kind",
+          "requested_at"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind"
+          },
+          "requested_at": {
+            "type": "string"
+          },
+          "to_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "SchedulePerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "is_freelancer"
+        ],
+        "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "id": {
+            "$ref": "#/components/schemas/UserId"
+          },
+          "is_freelancer": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` without `people.view_artist_names`."
+          }
+        }
+      },
+      "ScheduleProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name",
+          "plan_status"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plan_status": {
+            "$ref": "#/components/schemas/PlanStatus"
+          }
+        }
+      },
+      "ScheduleTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "milestone_id",
+          "project_id",
+          "name",
+          "status",
+          "start",
+          "end",
+          "editable",
+          "can_assign",
+          "can_stretch"
+        ],
+        "properties": {
+          "assignee": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/UserId"
+              }
+            ]
+          },
+          "can_assign": {
+            "type": "boolean",
+            "description": "`task.assign` and `task.edit` on the project (gate S-6: as on the project page)."
+          },
+          "can_stretch": {
+            "type": "boolean",
+            "description": "Editable, and may also grow its milestone when dragged outside it (`milestone.edit`,\ngate C-2). Without it the web keeps the drop inside the milestone or explains why not."
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "milestone_id": {
+            "$ref": "#/components/schemas/MilestoneId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
+      "ScheduleView": {
+        "type": "object",
+        "description": "The schedule of one window, as studio people with `schedule.view_all` read it.",
+        "required": [
+          "from",
+          "to",
+          "today",
+          "weekdays",
+          "holidays",
+          "can_edit",
+          "names_visible",
+          "people",
+          "projects",
+          "milestones",
+          "tasks",
+          "overbooked"
+        ],
+        "properties": {
+          "can_edit": {
+            "type": "boolean",
+            "description": "`schedule.edit`."
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "holidays": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleHoliday"
+            },
+            "description": "Holidays inside the window."
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleMilestone"
+            }
+          },
+          "names_visible": {
+            "type": "boolean",
+            "description": "`people.view_artist_names`: without it every `name` is `null`."
+          },
+          "overbooked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleOverbooked"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchedulePerson"
+            }
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleProject"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleTask"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The studio's calendar day (IST). The web never computes \"today\" from the browser."
+          },
+          "weekdays": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Working weekdays, ISO numbers (1 = Monday ... 7 = Sunday)."
+          }
+        }
+      },
+      "ScheduleWarning": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "person",
+              "start",
+              "end",
+              "with",
+              "type"
+            ],
+            "properties": {
+              "end": {
+                "type": "string",
+                "format": "date"
+              },
+              "person": {
+                "$ref": "#/components/schemas/UserId"
+              },
+              "start": {
+                "type": "string",
+                "format": "date"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "double_booked"
+                ]
+              },
+              "with": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ScheduleItemRef"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "date",
+              "type"
+            ],
+            "properties": {
+              "date": {
+                "type": "string",
+                "format": "date"
+              },
+              "holiday": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "non_working_day"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "person",
+              "ends_on",
+              "type"
+            ],
+            "properties": {
+              "ends_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "person": {
+                "$ref": "#/components/schemas/UserId"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "past_access_end"
+                ]
+              }
+            }
+          }
+        ]
+      },
       "ScopeIn": {
         "type": "string",
         "enum": [
@@ -13715,6 +14860,10 @@
             "format": "uuid"
           }
         }
+      },
+      "TaskId": {
+        "type": "string",
+        "format": "uuid"
       },
       "TaskStatusBody": {
         "type": "object",
@@ -14495,6 +15644,178 @@
           }
         }
       },
+      "WorkGroupKey": {
+        "type": "string",
+        "enum": [
+          "overdue",
+          "today",
+          "this_week",
+          "later"
+        ]
+      },
+      "WorkGroupView": {
+        "type": "object",
+        "required": [
+          "group",
+          "items"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/WorkGroupKey"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkItem"
+            }
+          }
+        }
+      },
+      "WorkItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "project",
+          "milestone",
+          "name",
+          "status",
+          "start",
+          "end",
+          "working_days_left",
+          "can_set_status",
+          "can_set_done",
+          "is_placeholder",
+          "links"
+        ],
+        "properties": {
+          "agreed_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "can_set_done": {
+            "type": "boolean",
+            "description": "Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,\nwhose last task would complete the milestone without the client's approval or the\nrelease (`422 status_not_here`). Not started and In progress stay settable."
+          },
+          "can_set_status": {
+            "type": "boolean",
+            "description": "The caller holds `work.status_own` here and the item may be set from My work (a task,\nor an internal milestone without tasks)."
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The task's or the milestone's id."
+          },
+          "is_placeholder": {
+            "type": "boolean",
+            "description": "The dates are a template's placeholder (\"Dates not set yet\", gate C-6): never Overdue,\nlisted under Later."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkItemKind"
+          },
+          "links": {
+            "$ref": "#/components/schemas/WorkLinks"
+          },
+          "milestone": {
+            "$ref": "#/components/schemas/WorkMilestone"
+          },
+          "name": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/WorkProject"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "working_days_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Working days from today (or the start, when later) to the end; 0 once overdue.",
+            "minimum": 0
+          }
+        }
+      },
+      "WorkItemKind": {
+        "type": "string",
+        "enum": [
+          "task",
+          "milestone"
+        ]
+      },
+      "WorkLinks": {
+        "type": "object",
+        "description": "Where an item leads: always its project; \"Upload masters\" for delivery work when the\ncaller may upload final files; the versions for client-review work.",
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "delivery": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "versions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WorkMilestone": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MilestoneId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkProject": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "WorkStatus": {
         "type": "string",
         "enum": [
@@ -14502,6 +15823,48 @@
           "in_progress",
           "done"
         ]
+      },
+      "WorkStatusBody": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
+      "WorkView": {
+        "type": "object",
+        "required": [
+          "today",
+          "week_end",
+          "truncated",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkGroupView"
+            },
+            "description": "Overdue, Today, This week, Later, in that order."
+          },
+          "today": {
+            "type": "string",
+            "format": "date",
+            "description": "The studio's calendar day (IST). The web never computes \"today\" from the browser."
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "week_end": {
+            "type": "string",
+            "format": "date",
+            "description": "The Sunday that ends this week."
+          }
+        }
       }
     },
     "securitySchemes": {

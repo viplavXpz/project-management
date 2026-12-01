@@ -70,6 +70,7 @@ catalogue! {
     ClientDecisionRecord, "client_decision.record", "Client decisions", "Record client decisions made outside the portal", StudioOnly, true, false;
     DelayFlagView, "delay_flag.view", "Planning", "View delay flags", StudioOnly, false, false;
     StudioNotePost, "studio_note.post", "Planning", "Post studio notes", StudioOnly, true, false;
+    WorkStatusOwn, "work.status_own", "Planning", "Update the status of my own work", StudioOnly, true, false;
     ScheduleViewAll, "schedule.view_all", "Schedule", "View the whole schedule", StudioOnly, false, true;
     ScheduleEdit, "schedule.edit", "Schedule", "Edit the schedule", StudioOnly, true, true;
     VersionViewInternal, "version.view_internal", "Review", "View internal versions", StudioOnly, false, false;
