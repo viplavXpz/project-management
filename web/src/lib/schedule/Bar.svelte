@@ -70,6 +70,7 @@
 	class:dragging={!!drag}
 	class:saving
 	data-bar
+	data-dragging={drag ? '' : undefined}
 	data-key={bar.key}
 	data-id={bar.id}
 	tabindex={focusable ? 0 : -1}

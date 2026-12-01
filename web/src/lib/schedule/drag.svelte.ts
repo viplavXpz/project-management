@@ -27,9 +27,12 @@ export interface DragHost {
 	onchange: (bar: BarModel, parts: ChangeParts) => Promise<void>;
 }
 
-/** The row, or the tray, under a point. */
+/** The row, or the tray, under a point (not counting the bar being dragged). */
 export function targetAt(x: number, y: number): Target {
 	for (const el of document.elementsFromPoint(x, y)) {
+		// The bar being dragged follows the pointer and sits on top: look through it, or the row it
+		// started in would always win.
+		if ((el as HTMLElement).closest?.('[data-dragging]')) continue;
 		const row = (el as HTMLElement).closest?.('[data-row-id]') as HTMLElement | null;
 		if (row?.dataset.rowId) return { kind: 'row', id: row.dataset.rowId };
 		if ((el as HTMLElement).closest?.('[data-tray-drop]')) return { kind: 'tray' };

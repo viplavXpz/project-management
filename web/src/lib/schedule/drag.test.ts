@@ -117,3 +117,28 @@ describe('what a drop asks for', () => {
 		expect(changeFromDrop(dragTo('shift', 64, 32), bar, 'person')).toBeNull();
 	});
 });
+
+describe('targetAt', () => {
+	// A tiny stand-in for the DOM: an element knows what `closest` finds above it.
+	type Fake = { closest: (sel: string) => Fake | null; dataset: Record<string, string> };
+	const el = (match: Record<string, Fake>): Fake => ({
+		dataset: {},
+		closest: (sel) => match[sel] ?? null
+	});
+
+	it('looks through the bar being dragged to the row under it', async () => {
+		const { targetAt } = await import('./drag.svelte');
+		const originRow: Fake = { dataset: { rowId: 'person:ravi' }, closest: () => null };
+		const meeraRow: Fake = { dataset: { rowId: 'person:meera' }, closest: () => null };
+		// The dragged bar sits on top, inside the row it started in.
+		const dragged = el({ '[data-dragging]': {} as Fake, '[data-row-id]': originRow });
+		const under = el({ '[data-row-id]': meeraRow });
+		const prev = (globalThis as { document?: unknown }).document;
+		(globalThis as { document?: unknown }).document = { elementsFromPoint: () => [dragged, under] };
+		try {
+			expect(targetAt(0, 0)).toEqual({ kind: 'row', id: 'person:meera' });
+		} finally {
+			(globalThis as { document?: unknown }).document = prev;
+		}
+	});
+});
