@@ -247,7 +247,13 @@ test('snapshot_shows_after_worker @pipeline', async ({ page, request }) => {
 
 test('poster_shows_on_model_card @pipeline', async ({ page, request }) => {
 	test.skip(process.env.E2E_PIPELINE !== '1', 'needs the worker and the render service');
+	test.setTimeout(180_000); // the poll below waits up to 120 s for the worker and the render service
 	const f = await reviewFixture(request, { state: 'shared', kind: 'model', items: 2 });
+	// The fixture's files are already ready, so no process run has queued a poster: processing the
+	// model again does, in the same commit as a real upload would.
+	await signInAs(page, f.lead.email);
+	const again = await page.request.post(`/api/projects/${f.project_id}/files/${f.items[0].file_id}/reprocess`);
+	expect(again.status(), await again.text()).toBe(202);
 	await signInAs(page, f.client_lead!.email);
 	await expect
 		.poll(
