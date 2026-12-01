@@ -148,8 +148,9 @@ pub struct Config {
     pub whatsapp_daily_unique_limit: u32,
     /// `WHATSAPP_APPROVED_TEMPLATES` (comma-separated), shown on the admin page.
     pub whatsapp_approved_templates: Vec<String>,
-    /// `CLIENT_NOTIFICATIONS` (`on` | `off`, default `off`): whether the studio note offers "Also
-    /// send to the client". Plan 7 switches it on when its sender is live (Plan 6 S2).
+    /// Whether the studio note offers "Also send to the client" (Plan 6 S2). Derived at the
+    /// Plan 6 x 7 merge: on when `NOTIFY_EMAIL` or `NOTIFY_WHATSAPP` is on; `CLIENT_NOTIFICATIONS=on`
+    /// also turns it on with both channels off (in-app notices only).
     pub client_notifications: bool,
 }
 
@@ -389,7 +390,7 @@ impl Config {
             }
         }
 
-        let config = Config {
+        let mut config = Config {
             app_database_url: req("APP_DATABASE_URL")?,
             // The schema owner's credentials are NOT needed to serve requests: only the `migrate`
             // and `bootstrap` commands (and the test-only endpoints) use them. The running API
@@ -473,11 +474,24 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect(),
-            client_notifications: match opt("CLIENT_NOTIFICATIONS", "off").as_str() {
-                "on" => true,
-                "off" => false,
-                other => return Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", other.into())),
-            },
+            client_notifications: false,
+        };
+        // Plan 6 x 7: the studio note's "Also send to the client" is on when Plan 7 sends for
+        // real (NOTIFY_EMAIL or NOTIFY_WHATSAPP on). CLIENT_NOTIFICATIONS may only add to that
+        // (`on` with both channels off: in-app notices only); `off` with a live channel would
+        // hide a working feature and is refused.
+        let live = config.notify_email_on || config.notify_whatsapp_on;
+        config.client_notifications = match opt("CLIENT_NOTIFICATIONS", "").as_str() {
+            "" => live,
+            "on" => true,
+            "off" if !live => false,
+            "off" => {
+                return Err(ConfigError::Invalid(
+                    "CLIENT_NOTIFICATIONS",
+                    "off while NOTIFY_EMAIL or NOTIFY_WHATSAPP is on: leave it unset".into(),
+                ));
+            }
+            other => return Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", other.into())),
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {
@@ -692,6 +706,28 @@ mod tests {
         ]);
         vars.extend(extra.iter().copied());
         move |k| vars.get(k).map(|v| v.to_string())
+    }
+
+    /// Plan 6 x 7: "Also send to the client" follows Plan 7's live sending. Unset, it is on
+    /// exactly when email or WhatsApp sending is live; `on` alone keeps it on for in-app notices
+    /// (tests, a dry run); `off` while a channel is live is a contradiction and is refused.
+    #[test]
+    fn client_notifications_follow_live_sending() {
+        let cfg = |extra: &[(&'static str, &'static str)]| Config::from_lookup(lookup(extra));
+        assert!(!cfg(&[]).unwrap().client_notifications);
+        assert!(cfg(&[("NOTIFY_EMAIL", "on")]).unwrap().client_notifications);
+        assert!(cfg(&[("NOTIFY_WHATSAPP", "on")]).unwrap().client_notifications);
+        assert!(cfg(&[("CLIENT_NOTIFICATIONS", "")]).map(|c| !c.client_notifications).unwrap());
+        assert!(cfg(&[("CLIENT_NOTIFICATIONS", "on")]).unwrap().client_notifications);
+        assert!(!cfg(&[("CLIENT_NOTIFICATIONS", "off")]).unwrap().client_notifications);
+        assert!(matches!(
+            cfg(&[("NOTIFY_EMAIL", "on"), ("CLIENT_NOTIFICATIONS", "off")]),
+            Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", _))
+        ));
+        assert!(matches!(
+            cfg(&[("CLIENT_NOTIFICATIONS", "maybe")]),
+            Err(ConfigError::Invalid("CLIENT_NOTIFICATIONS", _))
+        ));
     }
 
     #[test]

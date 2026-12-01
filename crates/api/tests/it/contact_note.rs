@@ -485,3 +485,32 @@ async fn refusal_order_when_on(pool: PgPool) {
         assert_eq!(body["error"], code);
     }
 }
+
+/// Plan 6 x 7 contract (ruling 1): the note's `studio_note.posted` audit row is what Plan 7
+/// turns into the client's message: through the real route, the producer trigger and the
+/// fan-out, the client hears the note's text (read fresh by `note_id`); a note without the
+/// flag says nothing.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn studio_note_reaches_the_client_through_plan_7(pool: PgPool) {
+    let w = world(pool, true).await;
+    let (status, _) = w.put_note(&w.lena_s, "Quiet line", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = w.put_note(&w.lena_s, "Cut 2 is up", Some(true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let notifier = w.h.db.notifier_pool().await.unwrap();
+    let cfg = notify::config::NotifierConfig::for_tests("http://localhost:5173");
+    notify::fanout::fanout_once(&notifier, &cfg, chrono::Utc::now(), 50)
+        .await
+        .unwrap();
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "select user_id, event, title, body from app.notifications order by created_at, id",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, w.riya.as_uuid());
+    assert_eq!(rows[0].1, "studio_note");
+    assert!(rows[0].3.contains("Cut 2 is up"), "{rows:?}");
+}

@@ -117,6 +117,8 @@ x-api-env: &api-env
   # What the admin notification page shows (the notifier reads the same names).
   NOTIFY_EMAIL: ${NOTIFY_EMAIL:-off}
   NOTIFY_WHATSAPP: ${NOTIFY_WHATSAPP:-off}
+  # Plan 6's "Also send to the client": empty = follows NOTIFY_EMAIL / NOTIFY_WHATSAPP.
+  CLIENT_NOTIFICATIONS: ${CLIENT_NOTIFICATIONS:-}
   WHATSAPP_APPROVED_TEMPLATES: ${WHATSAPP_APPROVED_TEMPLATES:-}
   WHATSAPP_DAILY_UNIQUE_LIMIT: ${WHATSAPP_DAILY_UNIQUE_LIMIT:-250}
   # The API refuses EMAIL_PROVIDER=capture / WHATSAPP_PROVIDER=fake on this public origin

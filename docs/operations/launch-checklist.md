@@ -77,7 +77,7 @@ command still matches.
 - [ ] First release by tag (`release.sh`); `xp ps` shows every service healthy.
 - [ ] First Admin bootstrapped; sign-in works.
 - [ ] Notifier service running (Plan 7) with `NOTIFY_EMAIL` and `NOTIFY_WHATSAPP` still **off**;
-  `CLIENT_NOTIFICATIONS` still **off**. (verify after merge)
+  `CLIENT_NOTIFICATIONS` unset (it follows those two, so "Also send to the client" is hidden).
 
 ## 3. TLS and headers (Builder)
 
@@ -177,7 +177,8 @@ Plan 7's manual live smoke test, 9 steps:
 - [ ] 8. On a phone, open a review on Wi-Fi, switch to mobile data, have the studio post a share: the page updates within a minute without reloading.
 - [ ] 9. Sign-in codes still arrive at once at night.
 
-- [ ] Only after all 9 pass: set `CLIENT_NOTIFICATIONS=on` (Plan 6; Plan 7 adds it to compose). Date: ________
+- [ ] Only after all 9 pass: set `NOTIFY_EMAIL=on` and/or `NOTIFY_WHATSAPP=on`; the studio note's
+  "Also send to the client" turns on with them (leave `CLIENT_NOTIFICATIONS` unset). Date: ________
 - [ ] Reminders and the 9 am IST digest observed once on the test project.
 
 ## 12. Go/no-go (Owner)
