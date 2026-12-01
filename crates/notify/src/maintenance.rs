@@ -3,8 +3,12 @@
 //! clears any left behind.
 
 use chrono::{DateTime, Duration, Utc};
+use domain::ids::StudioId;
 use serde::Serialize;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::alerts::{AdminAlert, AlertKind, raise_in};
 
 pub const LIVE_HOURS: i64 = 24;
 pub const OUTBOX_DAYS: i64 = 30;
@@ -68,4 +72,145 @@ pub async fn tick(db: &PgPool, now: DateTime<Utc>) -> Result<MaintenanceReport, 
         provider_events_deleted,
         payloads_cleared,
     })
+}
+
+// ---- The email rate guard (D15, S3) ----------------------------------------------------
+
+/// Notification email is paused when, over the last 30 days (and at least this many sends),
+/// the bounce rate reaches 5% or the complaint rate 0.25%: half of SES's own 10% and 0.5%.
+pub const GUARD_MIN_SENDS: i64 = 200;
+/// 5%, as a ratio.
+pub const BOUNCE_LIMIT: f64 = 0.05;
+/// 0.25%, as a ratio.
+pub const COMPLAINT_LIMIT: f64 = 0.0025;
+pub const GUARD_DAYS: i64 = 30;
+
+type Instant = DateTime<Utc>;
+
+/// Notification email over a window.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct EmailHealth {
+    pub sends: i64,
+    pub bounces: i64,
+    pub complaints: i64,
+    pub bounce_rate: f64,
+    pub complaint_rate: f64,
+}
+
+impl EmailHealth {
+    pub fn new(sends: i64, bounces: i64, complaints: i64) -> Self {
+        let rate = |n: i64| if sends > 0 { n as f64 / sends as f64 } else { 0.0 };
+        EmailHealth {
+            sends,
+            bounces,
+            complaints,
+            bounce_rate: rate(bounces),
+            complaint_rate: rate(complaints),
+        }
+    }
+
+    /// Whether the guard pauses email: enough sends, and a rate at or over its limit.
+    pub fn over_limit(&self) -> bool {
+        self.sends >= GUARD_MIN_SENDS
+            && (self.bounce_rate >= BOUNCE_LIMIT || self.complaint_rate >= COMPLAINT_LIMIT)
+    }
+}
+
+/// Notification email sent since `since`: sends (sent, delivered or failed after leaving),
+/// permanent bounces (sends SES bounced) and complaints (people who complained, from their
+/// suppression). Reads only what `xp_app` may read too, so the admin page shows the same
+/// numbers the guard acts on.
+pub async fn email_health(
+    conn: &mut PgConnection,
+    studio: StudioId,
+    since: DateTime<Utc>,
+) -> Result<EmailHealth, sqlx::Error> {
+    let (sends, bounces): (i64, i64) = sqlx::query_as(
+        "select count(*), count(*) filter (where last_error = 'bounce')          from app.notify_sends          where studio_id = $1 and channel = 'email' and sent_at >= $2            and status in ('sent', 'delivered', 'failed')",
+    )
+    .bind(studio.as_uuid())
+    .bind(since)
+    .fetch_one(&mut *conn)
+    .await?;
+    let complaints: i64 = sqlx::query_scalar(
+        "select count(*) from app.notify_profiles          where studio_id = $1 and email_suppressed_reason = 'complaint' and email_suppressed_at >= $2",
+    )
+    .bind(studio.as_uuid())
+    .bind(since)
+    .fetch_one(conn)
+    .await?;
+    Ok(EmailHealth::new(sends, bounces, complaints))
+}
+
+/// Pause notification email in any studio over its limit, and raise one admin alert (which
+/// reaches Admins in-app and on WhatsApp: the email is skipped, being paused). After an Admin
+/// resumes, the guard counts from the resume, so it does not pause again at once on the old
+/// bounces. Returns the number of studios paused now. Sign-in codes are not affected: they
+/// never go through the notifier.
+pub async fn email_guard(db: &PgPool, now: DateTime<Utc>) -> Result<u32, sqlx::Error> {
+    let studios: Vec<Uuid> = sqlx::query_scalar("select id from app.studios")
+        .fetch_all(db)
+        .await?;
+    let mut paused_now = 0;
+    for id in studios {
+        let studio = StudioId(id);
+        let mut tx = db.begin().await?;
+        let state: Option<(Option<Instant>, Option<Instant>)> = sqlx::query_as(
+            "select paused_at, resumed_at from app.notify_channel_state              where studio_id = $1 and channel = 'email' for update",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (paused_at, resumed_at) = state.unwrap_or((None, None));
+        if paused_at.is_some() && resumed_at.is_none_or(|r| r < paused_at.unwrap_or(r)) {
+            continue; // already paused
+        }
+        let since = (now - Duration::days(GUARD_DAYS)).max(resumed_at.unwrap_or(now - Duration::days(GUARD_DAYS)));
+        let health = email_health(&mut tx, studio, since).await?;
+        if !health.over_limit() {
+            continue;
+        }
+        let reason = if health.bounce_rate >= BOUNCE_LIMIT {
+            format!(
+                "{} of {} emails bounced in {} days ({:.1}%)",
+                health.bounces,
+                health.sends,
+                GUARD_DAYS,
+                health.bounce_rate * 100.0
+            )
+        } else {
+            format!(
+                "{} complaints on {} emails in {} days ({:.2}%)",
+                health.complaints,
+                health.sends,
+                GUARD_DAYS,
+                health.complaint_rate * 100.0
+            )
+        };
+        sqlx::query(
+            "insert into app.notify_channel_state (studio_id, channel, paused_at, paused_reason, updated_at)              values ($1, 'email', $2, $3, now())              on conflict (studio_id, channel) do update                set paused_at = excluded.paused_at, paused_reason = excluded.paused_reason, updated_at = now()",
+        )
+        .bind(id)
+        .bind(now)
+        .bind(&reason)
+        .execute(&mut *tx)
+        .await?;
+        raise_in(
+            &mut tx,
+            Some(studio),
+            &AdminAlert {
+                kind: AlertKind::EmailPaused,
+                dedupe_key: format!("email_paused:{}", now.timestamp()),
+                title: "Notification email is paused".into(),
+                detail: format!(
+                    "{reason}. Sign-in codes are not affected. Check the addresses that bounced, then resume notification email on the Notifications admin page."
+                ),
+            },
+            now,
+        )
+        .await?;
+        tx.commit().await?;
+        paused_now += 1;
+    }
+    Ok(paused_now)
 }

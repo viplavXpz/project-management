@@ -1,0 +1,10 @@
+{
+  "Type": "Notification",
+  "MessageId": "n-4",
+  "TopicArn": "arn:aws:sns:ap-south-1:123456789012:xp-ses-events",
+  "Message": "{\"eventType\":\"Delivery\",\"mail\":{\"messageId\":\"ses-msg-1\"},\"delivery\":{\"recipients\":[\"riya@kestrel.com\"]}}",
+  "Timestamp": "2026-12-01T03:30:00.000Z",
+  "SignatureVersion": "2",
+  "Signature": "MmPpZB9x1WUE+k6qFFxvE8gl0e5Jdq+Yre2OkTN03WKps+g0tPrndXSaOW5q3zgx8ES8F7BEJOrARUITrz7jc+0bilFUhblf9U74p8kRgQLr66MCcqiFmZEdqaN07ZopyvmSxxtVOfs0wVigv2ZbVkPPxLDnbB8vgvOrDFdEP++iHHprXq9SlzoncYUPTkviATTllDytTXCCp2mKzVE/VAeC4cmhK06POzbGOxoEuArCVGK/VZz8VJZCZSKSmp/hkTuvBSWuw5yfFGvdgWkO/BpKX7xlRxEowifeAgoQCuXT80/WbK95sIfrDVNv0Mq/3MZoaqL9lFk57TPWiwnqVw==",
+  "SigningCertURL": "https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-test.pem"
+}

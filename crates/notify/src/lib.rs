@@ -26,6 +26,7 @@ pub mod recipients;
 pub mod relevance;
 pub mod runner;
 pub mod senders;
+pub mod webhooks;
 
 /// What can stop a pass of the engine (a single row's trouble never does: it is recorded on
 /// the row and retried).

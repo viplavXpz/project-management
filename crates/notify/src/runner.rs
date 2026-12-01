@@ -101,6 +101,10 @@ pub async fn run(
                 Ok(_) => last_maintenance = Some(tokio::time::Instant::now()),
                 Err(e) => tracing::warn!("notify maintenance failed: {e}"),
             }
+            // S3: pause notification email when bounces or complaints near SES's limits.
+            if let Err(e) = maintenance::email_guard(&db, clock.now()).await {
+                tracing::warn!("email rate guard failed: {e}");
+            }
             // S4: the reminder, digest and double-booking scans run here (every 60 s).
         }
         tokio::select! {

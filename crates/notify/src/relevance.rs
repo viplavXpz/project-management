@@ -89,8 +89,11 @@ pub async fn still_true(
     }
     // The category and channel are still on (a fallback email ignores the email mute, D7).
     let s = spec(send.event);
-    let ignore_mute =
-        s.ignores_mutes || (send.channel == Channel::Email && send.fallback_of.is_some());
+    // The studio inbox's copy of a WhatsApp reply is nobody's to mute (S3).
+    let to_inbox = send.payload.get("inbox").and_then(Value::as_bool) == Some(true);
+    let ignore_mute = s.ignores_mutes
+        || to_inbox
+        || (send.channel == Channel::Email && send.fallback_of.is_some());
     if let Some(category) = send.category
         && !ignore_mute
     {

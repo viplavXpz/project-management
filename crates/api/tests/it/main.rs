@@ -3,6 +3,7 @@
 
 mod access_lifecycle;
 mod admin_jobs;
+mod admin_notify;
 mod bootstrap;
 mod briefs;
 mod comments;
@@ -20,6 +21,7 @@ mod gate_fixes;
 mod google_sign_in;
 mod health;
 mod history;
+mod hooks;
 mod invitations;
 mod isolation;
 // Plan 7

@@ -5,7 +5,7 @@
 //! (`AssignedToYou` from `comment.assigned`, `PlanSent`, `DateChangeRequested`) and the
 //! service's own (`AdminAlert`, `Test`). S2 adds the rest of the client and studio catalogue.
 //! The scanners' events (`Reminder`, `DoubleBooked`, `Digest`) are S4's and the WhatsApp reply
-//! is S3's: until their arms exist they announce nothing ([`load`] returns `None`).
+//! is S3's (done): until their arms exist they announce nothing ([`load`] returns `None`).
 
 use chrono::NaiveDate;
 use domain::capability::Cap;
@@ -38,6 +38,22 @@ pub struct Loaded {
     pub dedupe_by_subject: bool,
     /// A batched event's item (`batch_items`): `{key, kind, id, item}`.
     pub batch_item: Option<Value>,
+    /// S3, `WhatsAppReply` with no project contact: the in-app notice goes to `who`, and the
+    /// one email goes to the studio inbox (`NOTIFY_REPLY_TO`), not to each person.
+    pub inbox: bool,
+}
+
+/// The Lead who is a project's contact for the client (Plan 6's project contact).
+///
+/// Plan 6 is not merged into this branch, so there is no contact to read yet and this returns
+/// `None`: replies go to the studio inbox. After the Plan 6 merge, read its contact column
+/// here (and `deliver::build_email` can set Reply-To from it, S1-R9); nothing else changes.
+pub async fn project_contact(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<UserId>, sqlx::Error> {
+    let _ = (conn, project);
+    Ok(None)
 }
 
 /// The project of a row whose audit data names none (F-R8): from its subject.
@@ -267,6 +283,7 @@ pub async fn load(
         target,
         dedupe_by_subject: false,
         batch_item: None,
+        inbox: false,
     };
     let label = match project {
         Some(p) => project_label(conn, p).await?,
@@ -947,7 +964,72 @@ pub async fn load(
                 links::project_page(p),
             ))
         }
-        // The scanners' events (S4) and the WhatsApp reply (S3) bring their own facts.
+        EventKey::WhatsAppReply => {
+            let text = str_at(&row.data, &["text"]).unwrap_or_default();
+            let from = str_at(&row.data, &["from"]).unwrap_or_default();
+            let known: Vec<Uuid> = row
+                .data
+                .get("users")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|u| u.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let names: Vec<String> = sqlx::query_scalar(
+                "select display_name from app.users where id = any($1) and side = 'client'                  order by display_name",
+            )
+            .bind(&known)
+            .fetch_all(&mut *conn)
+            .await?;
+            let projects: Vec<(Uuid, String)> = sqlx::query_as(
+                "select distinct p.id, p.name from app.project_members m                  join app.projects p on p.id = m.project_id                  join app.users u on u.id = m.user_id                  where m.user_id = any($1) and m.status = 'active' and u.side = 'client'                  order by p.name, p.id",
+            )
+            .bind(&known)
+            .fetch_all(&mut *conn)
+            .await?;
+            // The project's contact Lead hears it; with no contact on any of the projects (and
+            // for an unknown number), Leads and Admins (`notify.digest`: `client_decision.record`
+            // is project-scoped, so it cannot name a studio-wide audience) get the notice and
+            // the studio inbox the email.
+            let mut contacts: Vec<UserId> = vec![];
+            for (id, _) in &projects {
+                if let Some(c) = project_contact(conn, ProjectId(*id)).await?
+                    && !contacts.contains(&c)
+                {
+                    contacts.push(c);
+                }
+            }
+            let single = match projects.as_slice() {
+                [(id, _)] => Some(ProjectId(*id)),
+                _ => None,
+            };
+            let inbox = contacts.is_empty();
+            let who = if inbox {
+                vec![Who::StudioGlobal(Cap::NotifyDigest)]
+            } else {
+                contacts.into_iter().map(Who::User).collect()
+            };
+            Some(Loaded {
+                project: single,
+                inbox,
+                ..base(
+                    EventFacts::WhatsAppReply {
+                        client_name: if names.is_empty() {
+                            format!("an unknown number ({from})")
+                        } else {
+                            names.join(" / ")
+                        },
+                        projects: projects.into_iter().map(|(_, n)| n).collect(),
+                        text,
+                    },
+                    who,
+                    single.map_or_else(|| "/projects".to_string(), links::project_page),
+                )
+            })
+        }
+        // The scanners' events (S4) bring their own facts.
         _ => None,
     })
 }

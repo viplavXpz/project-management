@@ -22,10 +22,14 @@ domain.workspace = true
 dotenvy.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hmac.workspace = true
+reqwest.workspace = true
+rsa.workspace = true
+sha1 = { version = "0.10", features = ["oid"] }
+x509-cert.workspace = true
 providers.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
+sha2 = { workspace = true, features = ["oid"] }
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }

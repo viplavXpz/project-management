@@ -112,6 +112,18 @@ pub async fn claim(
     Ok(out)
 }
 
+/// One row by id, whatever its state (S3 recomposes a failed WhatsApp send's email from it;
+/// rows are kept 30 days). The lease token is empty.
+pub async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Option<OutboxRow>, sqlx::Error> {
+    let r: Option<Raw> = sqlx::query_as(&format!(
+        "select {COLUMNS} from app.notify_outbox where id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(row))
+}
+
 /// Lock the row in `conn`'s transaction if this claim still holds it (fencing).
 pub async fn lock_if_mine(conn: &mut PgConnection, r: &OutboxRow) -> Result<bool, sqlx::Error> {
     let found: Option<Uuid> = sqlx::query_scalar(

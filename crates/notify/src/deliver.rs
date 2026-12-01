@@ -249,10 +249,16 @@ fn recount(send: &SendRow, left: &[Value]) -> Value {
 
 fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) -> EmailMessage {
     let origin = &cfg.app_origin;
-    let open = send.notice_id.map_or_else(
-        || links::settings_url(origin),
-        |n| links::notice_url(origin, n),
-    );
+    // The studio inbox's copy of a WhatsApp reply (S3): no person's notice, mute or link.
+    let to_inbox = payload.get("inbox").and_then(Value::as_bool) == Some(true);
+    let open = if to_inbox {
+        origin.trim_end_matches('/').to_string()
+    } else {
+        send.notice_id.map_or_else(
+            || links::settings_url(origin),
+            |n| links::notice_url(origin, n),
+        )
+    };
     let settings = links::settings_url(origin);
     let text_body = format!(
         "{}\n\nOpen it in the portal: {open}\n\nNotification settings: {settings}\n",
@@ -262,6 +268,7 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
     let mut headers = vec![];
     // One-click unsubscribe (RFC 8058) for categories people can mute by email.
     if let Some(category) = send.category
+        && !to_inbox
         && !spec(send.event).ignores_mutes
         && category.channels().contains(&Channel::Email)
     {
@@ -286,10 +293,13 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
         .map(|p| text(p, "name"))
         .filter(|n| !n.is_empty());
     let mut footer = match project_name {
+        _ if to_inbox => "You get this because the studio inbox receives WhatsApp replies.".to_string(),
         Some(name) => format!("You get this because you're on {name}."),
         None => "You get this because of your notification settings.".to_string(),
     };
-    footer.push_str(&format!(" Change what you get: {settings}"));
+    if !to_inbox {
+        footer.push_str(&format!(" Change what you get: {settings}"));
+    }
     if let Some(url) = stop_url {
         footer.push_str(&format!(" · Stop these emails: {url}"));
     }
@@ -439,6 +449,27 @@ pub async fn deliver_once(
                 continue;
             };
             let paused = email_paused(&mut conn, send.studio).await?;
+            // S3: the studio inbox's copy of a WhatsApp reply goes to `NOTIFY_REPLY_TO`, not to
+            // the person it is filed under, so their address and switches do not matter.
+            if send.payload.get("inbox").and_then(Value::as_bool) == Some(true) {
+                let outcome = match &cfg.reply_to {
+                    _ if paused => Outcome::Skipped("email_paused"),
+                    _ if !email_live => Outcome::Skipped("channel_off"),
+                    _ if s.stand_in_email => Outcome::Failed("stand_in_provider".into()),
+                    None => Outcome::Failed("no_inbox".into()),
+                    Some(to) => {
+                        let message = Message::Email(build_email(cfg, &send, &send.payload, to));
+                        ready.push(Ready {
+                            send,
+                            contact,
+                            message,
+                        });
+                        continue;
+                    }
+                };
+                decided.push((send, Some(contact), outcome));
+                continue;
+            }
             // Mutes were checked by relevance; here the person's addresses and the switches.
             let skip = match send.channel {
                 Channel::Email => email_skip(email_live, &contact, send.category, true, paused),
@@ -706,6 +737,8 @@ pub async fn drain(
             break;
         }
     }
+    // S3: the email fallback of WhatsApp sends Meta's webhook ended as failed.
+    crate::webhooks::fallback_failed_whatsapp(db, cfg, now).await?;
     let mut d = DeliverReport::default();
     for _ in 0..MAX_PASSES {
         let r = deliver_once(db, s, cfg, now, BATCH).await?;

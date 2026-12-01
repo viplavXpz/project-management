@@ -1,0 +1,12 @@
+{
+  "Type": "SubscriptionConfirmation",
+  "MessageId": "c-1",
+  "TopicArn": "arn:aws:sns:ap-south-1:123456789012:xp-ses-events",
+  "Message": "You have chosen to subscribe",
+  "Timestamp": "2026-12-01T03:00:00.000Z",
+  "Token": "tok-1",
+  "SubscribeURL": "https://sns.ap-south-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn:aws:sns:ap-south-1:123456789012:xp-ses-events&Token=tok-1",
+  "SignatureVersion": "2",
+  "Signature": "CiVVegRR1NQh0mJVZQ6a+ZsdrEZbse3zTJUJXn7qYglthG+HnDNYstO1bv7DI7xbiWOTvPiXxxL6D+JuehwI3Fzn5CSpBWllAxoMktX52twIpTo4O1X+qFxiK6kqRJ+QPyD8DMTElFa3LAf4Uf56ZygC2+q8YZspBFUqdVAk1V/R9LxlLO0Rj8dSAJQDM107WTAY8FMjGe7HekxWHqOc4lpFMoLlNDxeNJQB9djc1a+2lekGN46C+PSpSBM8uM5B+F/GGQOvq3I93k35RsoFMmvZWV81oTJ9pV1PaDInVNUiHpYIsHo8vmVr9VUSLuwmSkl/795VroMYuLCjkxnWmQ==",
+  "SigningCertURL": "https://sns.ap-south-1.amazonaws.com/SimpleNotificationService-test.pem"
+}

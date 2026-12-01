@@ -126,6 +126,22 @@ pub struct Config {
     pub storage_secret_access_key: String,
     /// `STORAGE_PATH_STYLE` (default true).
     pub storage_path_style: bool,
+    /// Plan 7 (S3): `SES_SNS_TOPIC_ARN`, the only SNS topic `POST /api/hooks/ses` accepts
+    /// (empty: the endpoint refuses everything).
+    pub ses_sns_topic_arn: String,
+    /// `AWS_SES_ACCOUNT_ID`: when set, the topic ARN's account must be this one.
+    pub aws_ses_account_id: String,
+    /// `WHATSAPP_APP_SECRET`: signs Meta's webhook bodies (empty: refused).
+    pub whatsapp_app_secret: String,
+    /// `WHATSAPP_WEBHOOK_VERIFY_TOKEN`: answered on Meta's `GET` handshake (empty: refused).
+    pub whatsapp_webhook_verify_token: String,
+    /// `NOTIFY_EMAIL=on|off` / `NOTIFY_WHATSAPP=on|off` (default off): shown on the admin page.
+    pub notify_email_on: bool,
+    pub notify_whatsapp_on: bool,
+    /// `WHATSAPP_DAILY_UNIQUE_LIMIT` (default 250), shown on the admin page.
+    pub whatsapp_daily_unique_limit: u32,
+    /// `WHATSAPP_APPROVED_TEMPLATES` (comma-separated), shown on the admin page.
+    pub whatsapp_approved_templates: Vec<String>,
 }
 
 impl std::fmt::Debug for Config {
@@ -172,7 +188,24 @@ impl std::fmt::Debug for Config {
             .field("storage_access_key_id", &self.storage_access_key_id)
             .field("storage_secret_access_key", &R)
             .field("storage_path_style", &self.storage_path_style)
+            .field("ses_sns_topic_arn", &self.ses_sns_topic_arn)
+            .field("aws_ses_account_id", &self.aws_ses_account_id)
+            .field("whatsapp_app_secret", &R)
+            .field("whatsapp_webhook_verify_token", &R)
+            .field("notify_email_on", &self.notify_email_on)
+            .field("notify_whatsapp_on", &self.notify_whatsapp_on)
+            .field("whatsapp_daily_unique_limit", &self.whatsapp_daily_unique_limit)
+            .field("whatsapp_approved_templates", &self.whatsapp_approved_templates)
             .finish()
+    }
+}
+
+/// `on`/`off` (the notifier's switches); unset is off.
+fn on_off(name: &'static str, v: Option<String>) -> Result<bool, ConfigError> {
+    match v.as_deref() {
+        None | Some("off" | "false" | "0") => Ok(false),
+        Some("on" | "true" | "1") => Ok(true),
+        Some(other) => Err(ConfigError::Invalid(name, other.into())),
     }
 }
 
@@ -395,6 +428,23 @@ impl Config {
             storage_access_key_id: storage_value("STORAGE_ACCESS_KEY_ID")?,
             storage_secret_access_key: storage_value("STORAGE_SECRET_ACCESS_KEY")?,
             storage_path_style: flag("STORAGE_PATH_STYLE", get("STORAGE_PATH_STYLE"), true)?,
+            ses_sns_topic_arn: opt("SES_SNS_TOPIC_ARN", ""),
+            aws_ses_account_id: opt("AWS_SES_ACCOUNT_ID", ""),
+            whatsapp_app_secret: opt("WHATSAPP_APP_SECRET", ""),
+            whatsapp_webhook_verify_token: opt("WHATSAPP_WEBHOOK_VERIFY_TOKEN", ""),
+            notify_email_on: on_off("NOTIFY_EMAIL", get("NOTIFY_EMAIL"))?,
+            notify_whatsapp_on: on_off("NOTIFY_WHATSAPP", get("NOTIFY_WHATSAPP"))?,
+            whatsapp_daily_unique_limit: number(
+                "WHATSAPP_DAILY_UNIQUE_LIMIT",
+                get("WHATSAPP_DAILY_UNIQUE_LIMIT"),
+                250,
+                1..=1_000_000,
+            )?,
+            whatsapp_approved_templates: opt("WHATSAPP_APPROVED_TEMPLATES", "")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
         };
         // Real providers need their settings; refuse to start half-configured.
         if config.email_provider == EmailProvider::Ses {
