@@ -66,6 +66,8 @@ pub mod worker_side;
 pub mod auth_hygiene;
 pub mod privacy;
 pub mod exports;
+// Plan 8 H4 (H7 extends):
+pub mod ops;
 
 #[cfg(feature = "testing")]
 pub mod testing;

@@ -618,6 +618,7 @@ async fn change(
 ) -> Result<Json<ChangeAnswer>, ApiError> {
     let project = parse_project_id(&raw_project)?;
     require(&p, Cap::ScheduleEdit)?;
+    crate::abuse::schedule_change(p.user_id)?;
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
@@ -637,6 +638,10 @@ async fn change(
         Some(CrossingBody::Record { .. }) => {
             require_in(&p, Cap::DateChangeRequest, project)?;
             require_in(&p, Cap::ClientDecisionRecord, project)?;
+            // Records a client decision without `record` in its path: the record limit (H4).
+            if crate::abuse::over_record_limit(&state, p.user_id).await? {
+                return Err(ApiError::RateLimited);
+            }
         }
         None => {}
     }

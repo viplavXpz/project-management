@@ -3,6 +3,8 @@
 #[cfg(all(feature = "test-endpoints", not(debug_assertions)))]
 compile_error!("the `test-endpoints` feature must never be enabled in a release build");
 
+// Plan 8 H4: rate limits and the burst alert.
+pub mod abuse;
 pub mod bootstrap;
 pub mod config;
 pub mod cookies;
@@ -96,6 +98,11 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support::router())
         .merge(test_support_schedule::router())
         .merge(test_support_my_work::router());
+    // Plan 8 H4: inside the session context (the session is known), before every handler.
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        abuse::record_limit,
+    ));
     let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         preview_guard::session_context,

@@ -1054,3 +1054,61 @@ grant execute on function app.auth_purge(timestamptz) to xp_worker;
 
 -- Functions the owner creates in `app` from now on are not executable by PUBLIC unless granted.
 alter default privileges for role xp_migrator in schema app revoke execute on functions from public;
+
+------------------------------------------------------------------------------------------
+-- H4: abuse limits (D7) and the burst query (D9)
+------------------------------------------------------------------------------------------
+-- 1. The record limit counts a recorder's on-behalf records of the last hour, across every
+--    project, before a `/record` route runs: an index by recorder.
+-- 2. `app.on_behalf_recorded_since(p_user, p_since)`: that count, for the caller only. A
+--    definer function, so a project the recorder no longer sees (row-level security) still
+--    counts; another user's count is never readable (it answers 0).
+-- 3. `app.ops_record_bursts(p_window, p_threshold, p_now)`: every recorder with at least
+--    `p_threshold` records in `(p_now - p_window, p_now]`, with the studio name, the count, the
+--    first and last instants and the project codes. Never a note. Executable by the owner only
+--    here; H7 grants it to `xp_ops` (the watchdog). Dedupe is the caller's (one alert per
+--    recorder per hour, by dedupe key).
+
+create index on_behalf_records_recorder_idx
+    on app.on_behalf_records (studio_id, recorded_by, recorded_at desc);
+
+create function app.on_behalf_recorded_since(p_user uuid, p_since timestamptz)
+returns bigint
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select count(*)
+    from app.on_behalf_records r
+    where p_user = (select app.current_user_id())
+      and r.studio_id = (select app.current_studio_id())
+      and r.recorded_by = p_user
+      and r.recorded_at > p_since
+$$;
+
+revoke all on function app.on_behalf_recorded_since(uuid, timestamptz) from public;
+grant execute on function app.on_behalf_recorded_since(uuid, timestamptz) to xp_app;
+
+create function app.ops_record_bursts(p_window interval, p_threshold int, p_now timestamptz)
+returns table (studio_id uuid, recorded_by uuid, name text, n int, first_at timestamptz,
+               last_at timestamptz, projects text[])
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select r.studio_id,
+           r.recorded_by,
+           u.display_name,
+           count(*)::int,
+           min(r.recorded_at),
+           max(r.recorded_at),
+           array_agg(distinct p.code order by p.code)
+    from app.on_behalf_records r
+    join app.users u on u.id = r.recorded_by and u.studio_id = r.studio_id
+    join app.projects p on p.id = r.project_id and p.studio_id = r.studio_id
+    where r.recorded_at > p_now - p_window
+      and r.recorded_at <= p_now
+    group by r.studio_id, r.recorded_by, u.display_name
+    having count(*) >= p_threshold
+    order by r.studio_id, count(*) desc, r.recorded_by
+$$;
+
+revoke all on function app.ops_record_bursts(interval, int, timestamptz) from public;

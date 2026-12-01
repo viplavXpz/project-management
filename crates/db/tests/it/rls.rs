@@ -975,11 +975,14 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "my_company_ids",
         "next_version_number",
         "on_behalf_matches",
+        // Plan 8 H4: the record limit's own count (xp_app), the burst query (owner; H7 grants xp_ops).
+        "on_behalf_recorded_since",
         "on_behalf_subject_open",
         // Plan 8 H8: backup outcomes (owner and superuser only).
         "ops_backup_status",
         "ops_record_backup",
         "otp_failures_today",
+        "ops_record_bursts",
         "privacy_erase_core",
         "privacy_erase_user",
         "privacy_log_export",
@@ -1035,6 +1038,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 8 H6: the worker's purge and the ceiling count (used inside verification).
             "auth_purge",
             "otp_failures_today",
+            // Plan 8 H4: the burst query is for the watchdog (xp_ops), never xp_app.
+            "ops_record_bursts",
         ];
         assert_eq!(
             app_exec,

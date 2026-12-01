@@ -138,6 +138,9 @@ async fn export(
 ) -> Result<Response, ApiError> {
     require(&p, Cap::UsersManage)?;
     let user: UserId = parse_id(&raw)?;
+    if let Some(limited) = crate::abuse::privacy_limit(&state, p.user_id).await? {
+        return Ok(limited);
+    }
     let now = state.clock.now();
     let body = with_user(&state.db, p.user_id, async |c| {
         let sections = privacy::export_person(c, user)
@@ -211,6 +214,9 @@ async fn erase(
 ) -> Result<Response, ApiError> {
     require(&p, Cap::UsersManage)?;
     let user: UserId = parse_id(&raw)?;
+    if let Some(limited) = crate::abuse::privacy_limit(&state, p.user_id).await? {
+        return Ok(limited);
+    }
     let Ok(Json(body)) = body else {
         return Err(ApiError::InvalidRequest);
     };
