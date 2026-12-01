@@ -9,12 +9,18 @@
 //!     cannot protect. A request with neither header is not from a browser (the web server's own
 //!     server-side calls, scripts) and cannot carry a victim's cookies, so it passes.
 //!     `/api/test/*` (debug builds only) is exempt.
+//!   - **exports by GET** (gate S-5): the CSV history export and the personal-data export are
+//!     GETs that write the audit log (and spend an allowance), so they are refused the same way
+//!     when `Sec-Fetch-Site` is `cross-site` or `same-site` ([`is_writing_get`]). A link or
+//!     image on another site cannot start one with the victim's cookies.
 //!   - **no-store:** every `/api/` response without a `Cache-Control` gets `no-store`, so no
 //!     browser or proxy keeps personal data.
 //! - [`json_strings`] (inside the request timeout): a JSON request body with a NUL or another
 //!   C0 control character (other than tab, line feed and carriage return) in any string or key
 //!   is refused with `422 {"error":"bad_characters"}` before any handler runs. Postgres cannot
-//!   store NUL in text, which used to surface as a `500`.
+//!   store NUL in text, which used to surface as a `500`. The same answer, for every method,
+//!   when the percent-decoded path or query holds any C0 control character (gate S-6): no
+//!   path or filter value needs one.
 
 use axum::{
     Json,
@@ -38,6 +44,52 @@ fn is_safe_method(m: &Method) -> bool {
 
 fn exempt(path: &str) -> bool {
     path.starts_with("/api/test/") || path == "/api/auth/google/callback"
+}
+
+/// A GET that writes (an audit entry, an allowance): the CSV history export and the
+/// personal-data export (gate S-5).
+pub fn is_writing_get(method: &Method, path: &str) -> bool {
+    method == Method::GET
+        && ((path.starts_with("/api/projects/") && path.ends_with("/history/export.csv"))
+            || (path.starts_with("/api/admin/people/") && path.ends_with("/data-export")))
+}
+
+/// Whether `Sec-Fetch-Site` says another site (or a sibling subdomain) started the request.
+fn fetched_from_another_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .map(|v| {
+            matches!(
+                v.to_str().map(str::trim),
+                Ok("cross-site" | "same-site") | Err(_)
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// Whether the percent-decoded `text` (a path or a query) holds a C0 control character.
+pub fn decodes_to_control(text: &str) -> bool {
+    let b = text.as_bytes();
+    let hex = |c: u8| (c as char).to_digit(16);
+    let mut i = 0;
+    while i < b.len() {
+        let byte = if b[i] == b'%' && i + 2 < b.len() {
+            match (hex(b[i + 1]), hex(b[i + 2])) {
+                (Some(h), Some(l)) => {
+                    i += 2;
+                    (h * 16 + l) as u8
+                }
+                _ => b[i],
+            }
+        } else {
+            b[i]
+        };
+        if byte < 0x20 {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 fn same_origin(origin: &str, app_origin: &str) -> bool {
@@ -71,6 +123,9 @@ pub async fn layer(State(state): State<AppState>, req: Request, next: Next) -> R
         && !exempt(req.uri().path())
         && is_cross_site(req.headers(), &state.config.app_origin)
     {
+        return with_no_store(refuse(StatusCode::FORBIDDEN, "cross_site"));
+    }
+    if is_writing_get(req.method(), req.uri().path()) && fetched_from_another_site(req.headers()) {
         return with_no_store(refuse(StatusCode::FORBIDDEN, "cross_site"));
     }
     let res = next.run(req).await;
@@ -117,6 +172,9 @@ pub fn has_bad_strings(v: &Value) -> bool {
 
 /// Refuse JSON bodies with control characters in any string. See the module documentation.
 pub async fn json_strings(req: Request, next: Next) -> Response {
+    if decodes_to_control(req.uri().path()) || req.uri().query().is_some_and(decodes_to_control) {
+        return refuse(StatusCode::UNPROCESSABLE_ENTITY, "bad_characters");
+    }
     if is_safe_method(req.method()) || !is_json(req.headers()) {
         return next.run(req).await;
     }
@@ -174,6 +232,42 @@ mod tests {
         ));
         assert!(is_cross_site(&headers(&[("origin", "null")]), APP));
         assert!(!is_cross_site(&HeaderMap::new(), APP));
+    }
+
+    #[test]
+    fn decoded_controls_in_path_or_query() {
+        for bad in ["/a%00b", "x=%1b", "%0A", "%09", "a%1F", "%00"] {
+            assert!(decodes_to_control(bad), "{bad}");
+        }
+        for ok in [
+            "/api/me",
+            "x=a%20b%2Fc",
+            "%",
+            "%2",
+            "%zz",
+            "100%",
+            "%7F",
+            "a+b",
+        ] {
+            assert!(!decodes_to_control(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn writing_gets() {
+        assert!(is_writing_get(
+            &Method::GET,
+            "/api/projects/x/history/export.csv"
+        ));
+        assert!(is_writing_get(
+            &Method::GET,
+            "/api/admin/people/x/data-export"
+        ));
+        assert!(!is_writing_get(&Method::GET, "/api/projects/x/history"));
+        assert!(!is_writing_get(
+            &Method::HEAD,
+            "/api/admin/people/x/data-export"
+        ));
     }
 
     #[test]

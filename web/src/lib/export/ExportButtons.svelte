@@ -7,6 +7,7 @@
 <script lang="ts">
 	import { api, postJson } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
+	import { EXPORT_ORDER_NOTE, FINGERPRINT_NOTE } from './notes';
 	import { pollExport, type ExportStatusView } from './poll';
 
 	let { projectId }: { projectId: string } = $props();
@@ -98,6 +99,7 @@
 </script>
 
 <div class="export" data-testid="history-export">
+	<p class="muted note" data-testid="export-order-note">{EXPORT_ORDER_NOTE}</p>
 	<div class="buttons">
 		<button class="btn secondary" type="button" aria-disabled={csvBusy} onclick={downloadCsv}>
 			Download CSV
@@ -117,12 +119,13 @@
 		{/if}
 		{#if csvFingerprint}
 			<p class="muted fingerprint" data-testid="csv-fingerprint">
-				CSV downloaded. Fingerprint (SHA-256): <code>{csvFingerprint}</code>. The audit log keeps the same value.
+				CSV downloaded. Fingerprint (SHA-256): <code>{csvFingerprint}</code>. {FINGERPRINT_NOTE}
 			</p>
 		{/if}
 		{#if pdf.kind === 'ready'}
 			<p class="muted fingerprint">
 				The PDF is ready; the link works for 5 minutes. Fingerprint (SHA-256): <code>{pdf.fingerprint}</code>.
+				{FINGERPRINT_NOTE}
 			</p>
 		{:else if pdf.kind === 'failed'}
 			<p class="error">{pdf.message}</p>
@@ -143,6 +146,9 @@
 	}
 	.fingerprint {
 		overflow-wrap: anywhere;
+		margin: 0;
+	}
+	.note {
 		margin: 0;
 	}
 	.error {

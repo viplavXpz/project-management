@@ -25,7 +25,7 @@
 {/if}
 
 <section class="card" aria-label="History">
-	<History entries={data.history} audience="studio" />
+	<History entries={data.history} audience="studio" correctionLink={data.canCorrect} />
 </section>
 
 <style>

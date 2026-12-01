@@ -426,3 +426,45 @@ async fn body_json_or_null(res: Response<Body>) -> Value {
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
+
+/// Gate S-6: a NUL or another C0 control character in the decoded path or query is refused with
+/// `422 bad_characters` before any handler, for every method.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn control_characters_in_path_or_query_are_422(pool: PgPool) {
+    let h = harness(pool).await;
+    let admin = h.admin_user().await;
+    let session = h.session_for(admin).await;
+    let cookie = format!("xp_session={session}");
+    for (method, uri) in [
+        (Method::GET, "/api/projects/abc%00def"),
+        (Method::GET, "/api/admin/audit?actor=%00"),
+        (Method::GET, "/api/admin/audit?q=a%1Bb"),
+        (Method::GET, "/api/admin/audit?q=line%0Abreak"),
+        (Method::DELETE, "/api/projects/x%09y"),
+        (Method::GET, "/api/me?%00=1"),
+    ] {
+        let res = h
+            .send(
+                Request::builder()
+                    .method(method.clone())
+                    .uri(uri)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(
+            res.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{method} {uri}"
+        );
+        assert_eq!(
+            body_json(res).await,
+            json!({"error": "bad_characters"}),
+            "{method} {uri}"
+        );
+    }
+    // Ordinary encoded characters pass.
+    let res = h.get("/api/me?x=a%20b%2Fc", Some(&cookie)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+}

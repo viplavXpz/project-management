@@ -8,8 +8,10 @@ use chrono::{DateTime, Duration, Utc};
 use domain::ids::StudioId;
 use sqlx::{PgConnection, PgPool};
 
-/// Wrong codes allowed per identifier per [`failure_window`], across codes. The next attempt is
-/// refused (`422 too_many_attempts`), even with a fresh, right code.
+/// Wrong codes allowed per identifier and browser per [`failure_window`], across codes. The next
+/// attempt from that browser is refused (`422 too_many_attempts`), even with a fresh, right
+/// code; another browser is not (gate S-1/C-5). The same number across every browser raises
+/// one Admin alert per person and IST day (`app.ops_sign_in_alerts`).
 pub const FAILED_GUESSES_PER_DAY: i64 = 20;
 
 /// The rolling window of [`FAILED_GUESSES_PER_DAY`].
@@ -51,19 +53,36 @@ pub async fn purge(pool: &PgPool, now: DateTime<Utc>) -> Result<PurgeCounts, sql
 }
 
 /// Wrong codes for `identifier` within [`failure_window`] before `now`, decoy challenges
-/// included. The function is not granted to the runtime roles: call it as the owner
+/// included: from the browser `binding` (the hash of its bind cookie), or from every browser
+/// when `None`. The function is not granted to the runtime roles: call it as the owner
 /// (operations, tests); the API's verification applies the ceiling itself.
 pub async fn failures_today(
     conn: &mut PgConnection,
     studio: StudioId,
     identifier: &str,
     now: DateTime<Utc>,
+    binding: Option<&[u8]>,
 ) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("select app.otp_failures_today($1, $2, $3, $4)")
+    sqlx::query_scalar("select app.otp_failures_today($1, $2, $3, $4, $5)")
         .bind(studio.as_uuid())
         .bind(identifier)
         .bind(now)
         .bind(failure_window())
+        .bind(binding)
+        .fetch_one(conn)
+        .await
+}
+
+/// Clear `user`'s sign-in lock (gate P-2): forget the wrong codes on their email and phone, in
+/// every browser. Returns how many code challenges had failures. Runs in the acting Admin's
+/// context (`db::tx::with_user`); the database refuses anyone without `users.manage` and a
+/// person outside the studio (`insufficient_privilege`). The caller audits it.
+pub async fn clear_sign_in_lock(
+    conn: &mut PgConnection,
+    user: domain::ids::UserId,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("select app.auth_clear_sign_in_lock($1)")
+        .bind(user.as_uuid())
         .fetch_one(conn)
         .await
 }

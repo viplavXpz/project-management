@@ -428,15 +428,21 @@ Object.assign(MESSAGES, {
 	bad_audit_range: 'Choose a start day that is on or before the end day, and a range of at most one year.',
 	invalid_filter: 'One of the filters is not valid. Clear the filters and try again.'
 });
+/** Too many wrong sign-in codes from this browser (gate P-2, P-6): for how long, and the three
+ *  ways out (an Admin's "Clear sign-in lock" is the third). */
+export const TOO_MANY_CODES_TEXT =
+	'Too many wrong codes from this browser, so sign-in here is paused for the next day. Try again tomorrow, sign in with your other email or WhatsApp number, or ask the studio to clear it.';
+/** The record limit (gate P-6); screens add the link to the correction document (P-1). */
+export const RECORD_LIMIT_TEXT =
+	"You've recorded 30 client decisions in the last hour, the most allowed. Spread a catch-up over a few hours.";
 // Plan 8 H6: security hardening (`bad_characters` is Plan 4's sentence, shared)
 Object.assign(MESSAGES, {
-	too_many_attempts: 'Too many wrong codes today. Try again tomorrow or ask the studio.',
+	too_many_attempts: TOO_MANY_CODES_TEXT,
 	cross_site: 'This request came from another site and was blocked. Reload the page and try again.'
 });
 // Plan 8 H4: which limit answered `429 rate_limited` (the body's `limit`), each with its own words.
 Object.assign(MESSAGES, {
-	rate_limited_record:
-		"You've recorded many client decisions in a short time. Wait a little, or ask an Admin if this is a catch-up of an older project.",
+	rate_limited_record: RECORD_LIMIT_TEXT,
 	rate_limited_schedule: "You're changing the schedule very quickly. Wait a second and try again.",
 	rate_limited_export:
 		"You've exported 20 decision histories in the last hour. Wait a little and try again.",

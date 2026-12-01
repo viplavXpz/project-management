@@ -10,6 +10,13 @@
 //!   anonymisation (`db::privacy::erase`): `204`; `422 cannot_erase_self | last_admin |
 //!   confirm_mismatch | not_on_their_projects | already_erased | invalid_reason |
 //!   reason_has_personal_data | role_exceeds_actor`.
+//! - `POST /api/admin/people/{id}/notes/{note}/redact {reason}`: remove one agreement note on
+//!   one of the person's projects on its own (gate C-12; for example a note found after their
+//!   erasure): `204`; `422 invalid_reason | reason_has_personal_data | not_on_their_projects |
+//!   already_redacted`. Logged in the privacy ledger (replayed after a restore) and audited.
+//! - `POST /api/admin/people/{id}/clear-sign-in-lock`: forget the wrong sign-in codes on the
+//!   person's email and phone (gate P-2), audited `user.sign_in_lock_cleared`:
+//!   `200 {"cleared": n}` (the code challenges that had failures).
 //!
 //! Nothing here logs a value: no name, contact, note or reason reaches a log line (D14).
 
@@ -22,7 +29,7 @@ use axum::{
 };
 use chrono::NaiveDate;
 use db::audit::{AuditEntry, record};
-use db::privacy::{self, EraseInput, EraseOutcome};
+use db::privacy::{self, EraseInput, EraseOutcome, RedactOutcome};
 use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{OnBehalfId, UserId};
@@ -43,6 +50,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/admin/people/{id}/privacy", get(summary))
         .route("/api/admin/people/{id}/data-export", get(export))
         .route("/api/admin/people/{id}/erase", post(erase))
+        .route(
+            "/api/admin/people/{id}/notes/{note}/redact",
+            post(redact_note),
+        )
+        .route(
+            "/api/admin/people/{id}/clear-sign-in-lock",
+            post(clear_sign_in_lock),
+        )
 }
 
 /// An agreement note on one of the person's projects.
@@ -250,10 +265,114 @@ async fn erase(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RedactNoteBody {
+    /// Why (1–300 characters, without the person's name or contact details).
+    pub reason: String,
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/people/{id}/notes/{note}/redact", tag = "admin",
+    security(("session" = [])),
+    params(
+        ("id" = uuid::Uuid, Path, description = "User id"),
+        ("note" = uuid::Uuid, Path, description = "On-behalf record id (the agreement note)")
+    ),
+    request_body = RedactNoteBody,
+    responses(
+        (status = 204), (status = 400), (status = 403), (status = 404),
+        (status = 422, description = "invalid_reason, reason_has_personal_data, not_on_their_projects, already_redacted")
+    )
+)]
+async fn redact_note(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw, raw_note)): Path<(String, String)>,
+    body: Result<Json<RedactNoteBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    require(&p, Cap::UsersManage)?;
+    let user: UserId = parse_id(&raw)?;
+    let note: OnBehalfId = parse_id(&raw_note)?;
+    if let Some(limited) = crate::abuse::privacy_limit(&state, p.user_id).await? {
+        return Ok(limited);
+    }
+    let Ok(Json(body)) = body else {
+        return Err(ApiError::InvalidRequest);
+    };
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| match privacy::redact_note(
+        c,
+        p.user_id,
+        user,
+        note,
+        &body.reason,
+        now,
+    )
+    .await?
+    {
+        RedactOutcome::Redacted => Ok(()),
+        RedactOutcome::NotFound => Err(ApiError::NotFound),
+        RedactOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// How many code challenges had wrong codes that were forgotten.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SignInLockCleared {
+    pub cleared: i32,
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/people/{id}/clear-sign-in-lock", tag = "admin",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "User id")),
+    responses((status = 200, body = SignInLockCleared), (status = 403), (status = 404))
+)]
+async fn clear_sign_in_lock(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+) -> Result<Json<SignInLockCleared>, ApiError> {
+    require(&p, Cap::UsersManage)?;
+    let user: UserId = parse_id(&raw)?;
+    let now = state.clock.now();
+    let cleared = with_user(&state.db, p.user_id, async |c| {
+        if privacy::person(c, user).await?.is_none() {
+            return Err(ApiError::NotFound);
+        }
+        let cleared = db::auth_hygiene::clear_sign_in_lock(c, user).await?;
+        record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: p.preview_of,
+                action: "user.sign_in_lock_cleared",
+                target_type: "user",
+                target_id: Some(user.as_uuid()),
+                data: json!({ "challenges": cleared }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok::<_, ApiError>(cleared)
+    })
+    .await?;
+    Ok(Json(SignInLockCleared { cleared }))
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(summary, export, erase),
-    components(schemas(PersonPrivacyView, PrivacyNoteView, EraseBody))
+    paths(summary, export, erase, redact_note, clear_sign_in_lock),
+    components(schemas(
+        PersonPrivacyView,
+        PrivacyNoteView,
+        EraseBody,
+        RedactNoteBody,
+        SignInLockCleared
+    ))
 )]
 pub struct Doc;

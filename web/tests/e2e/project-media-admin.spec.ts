@@ -39,7 +39,7 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 
 	await open(page, `/projects/${seed.project_visible}`);
 	const media = page.getByTestId('project-media');
-	await expect(media).toContainText('1 files');
+	await expect(media).toContainText('1 file (');
 	await media.getByRole('button', { name: "Delete this project's media" }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Its history, comments and decisions stay.');
@@ -50,12 +50,13 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 	await expect(dialog).toBeHidden();
 	await expect(page.getByTestId('toast').filter({ hasText: 'You can restore them for 30 days' })).toBeVisible();
 	await expect(media.getByTestId('media-deleted-line')).toContainText('Media deleted on');
-	await expect(media.getByTestId('media-deleted-line')).toContainText('· Restore until');
+	// Gate P-11: the restore day carries its year.
+	await expect(media.getByTestId('media-deleted-line')).toContainText(/· Restore until \d{1,2} \w{3} \d{4}$/);
 	await expect(media).toContainText('No media is stored for this project.');
 
 	await media.getByRole('button', { name: 'Restore media' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Restored 1 files.' })).toBeVisible();
-	await expect(media).toContainText('1 files');
+	await expect(page.getByTestId('toast').filter({ hasText: 'Restored 1 file.' })).toBeVisible();
+	await expect(media).toContainText('1 file (');
 	await expect(media.getByTestId('media-deleted-line')).toHaveCount(0);
 });
 

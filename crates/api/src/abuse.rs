@@ -16,11 +16,15 @@
 //! - **History exports** ([`export_limit`]): 20 per user per rolling hour, CSV and PDF together,
 //!   counted from the audit entries `history.exported` the exports already write.
 //! - **Personal-data exports and erasures** ([`privacy_limit`]): 10 per Admin per rolling hour,
-//!   counted from the privacy ledger (`app.privacy_requests`, kinds `export` and `erasure`).
+//!   counted from the privacy ledger (`app.privacy_requests`, kinds `export` and `erasure`; a
+//!   single-note redaction is refused at the limit too, but not counted).
 //! - **Bursts** ([`raise_bursts`]): recorders with [`BURST_THRESHOLD`] or more records in
 //!   [`burst_window`] are raised as the Admin alert `ManyDecisionsRecorded` through
 //!   [`RaiseAlert`]. Until Plan 7 merges, the only implementation is [`LogOnly`]; see the
 //!   integration note on [`RaiseAlert`].
+//! - **Wrong sign-in codes** ([`sign_in_alert`]): the code verification raises
+//!   `ManySignInFailures` when a person's email or phone reaches the daily number of wrong codes
+//!   across browsers (gate S-1/P-2; the database records it once per person and IST day).
 //!
 //! Every refusal is `429 {"error":"rate_limited","limit": <which>}` with `Retry-After`; the
 //! web words each `limit` on its own (`web/src/lib/admin/errors.ts`).
@@ -269,6 +273,8 @@ pub struct AdminAlertDraft {
     pub kind: &'static str,
     /// One alert per recorder per hour: `record_burst:{user}:{YYYY-MM-DDTHH}` (UTC hour of `now`).
     pub dedupe_key: String,
+    /// How many (records, wrong codes): the only figure [`LogOnly`] writes besides the key.
+    pub count: i64,
     pub title: String,
     pub detail: String,
 }
@@ -290,6 +296,7 @@ pub fn burst_alert(b: &Burst, app_origin: &str, now: DateTime<Utc>) -> AdminAler
     let decisions = if b.n == 1 { "decision" } else { "decisions" };
     AdminAlertDraft {
         kind: MANY_DECISIONS_RECORDED,
+        count: i64::from(b.n),
         dedupe_key: format!(
             "record_burst:{}:{}",
             b.recorded_by,
@@ -329,10 +336,16 @@ pub trait RaiseAlert: Send + Sync {
 /// What [`RaiseAlert::raise`] returns (a boxed future keeps the trait usable as `dyn`).
 pub type RaiseFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, sqlx::Error>> + Send + 'a>>;
 
-/// The stand-in until Plan 7: a warning in the log (kind, dedupe key and title; the detail
-/// carries the recorder's name, so it is left out of the log line).
+/// The stand-in until Plan 7: a warning in the log with the dedupe key and the count only
+/// ([`log_fields`]); the title and the detail may carry a person's name, so neither reaches the
+/// log (gate S-9).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LogOnly;
+
+/// What [`LogOnly`] writes: `(dedupe_key, count)`. Never the title or the detail.
+pub fn log_fields(alert: &AdminAlertDraft) -> (&str, i64) {
+    (alert.dedupe_key.as_str(), alert.count)
+}
 
 impl RaiseAlert for LogOnly {
     fn raise<'a>(
@@ -341,13 +354,41 @@ impl RaiseAlert for LogOnly {
         alert: &'a AdminAlertDraft,
         _now: DateTime<Utc>,
     ) -> RaiseFuture<'a> {
+        let (dedupe_key, count) = log_fields(alert);
         tracing::warn!(
-            kind = alert.kind,
-            dedupe_key = %alert.dedupe_key,
-            title = %alert.title,
+            dedupe_key,
+            count,
             "admin alert (no alert channel until Plan 7 merges)"
         );
         Box::pin(async { Ok(true) })
+    }
+}
+
+/// The alert kind of [`sign_in_alert`] (Plan 7 adds it to `AlertKind` at merge).
+pub const MANY_SIGN_IN_FAILURES: &str = "ManySignInFailures";
+
+/// The Admin alert for a person whose email or phone got `failures` wrong sign-in codes today,
+/// across browsers (gate S-1/P-2). Their own browser can still sign in; the link opens their
+/// page, where "Clear sign-in lock" is. One per person and IST day (`sign_in_failures:{user}:{day}`);
+/// no name, no contact (the Admin opens the person from the link).
+pub fn sign_in_alert(
+    user: UserId,
+    failures: i64,
+    app_origin: &str,
+    now: DateTime<Utc>,
+) -> AdminAlertDraft {
+    let day = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+    AdminAlertDraft {
+        kind: MANY_SIGN_IN_FAILURES,
+        dedupe_key: format!("sign_in_failures:{user}:{}", day.format("%Y-%m-%d")),
+        count: failures,
+        title: "Many wrong sign-in codes for one person".to_string(),
+        detail: format!(
+            "Someone entered {failures} wrong sign-in codes for one person's email or phone today. \
+             Their own browser can still sign in. If they are locked out, use \"Clear sign-in \
+             lock\" on their page: {}/admin/people/{user}/data",
+            app_origin.trim_end_matches('/')
+        ),
     }
 }
 
@@ -376,6 +417,34 @@ pub async fn raise_bursts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_only_writes_the_key_and_count_never_names() {
+        let alert = AdminAlertDraft {
+            kind: MANY_DECISIONS_RECORDED,
+            dedupe_key: "record_burst:0190:2026-12-02T06".to_string(),
+            count: 12,
+            title: "Lena Fischer recorded many".to_string(),
+            detail: "Lena Fischer recorded 12 client decisions (LUM)".to_string(),
+        };
+        let (key, count) = log_fields(&alert);
+        assert_eq!((key, count), ("record_burst:0190:2026-12-02T06", 12));
+        assert!(!format!("{key} {count}").contains("Lena"));
+    }
+
+    #[test]
+    fn sign_in_alert_has_no_contact_and_one_key_per_day() {
+        let user = UserId::new();
+        let t = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 2, 20, 0, 0).unwrap();
+        let a = sign_in_alert(user, 20, "https://portal.example.com/", t);
+        // 20:00 UTC is 01:30 IST the next day.
+        assert_eq!(a.dedupe_key, format!("sign_in_failures:{user}:2026-12-03"));
+        assert_eq!(a.count, 20);
+        assert!(!a.detail.contains('@'));
+        assert!(a.detail.contains(&format!(
+            "https://portal.example.com/admin/people/{user}/data"
+        )));
+    }
 
     #[test]
     fn record_routes_are_posts_with_a_record_segment() {

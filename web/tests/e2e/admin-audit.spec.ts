@@ -150,13 +150,45 @@ test('recorded_row_links_how_to_correct', async ({ page, browser }) => {
 	const link = page.getByTestId('audit-row').first().getByTestId('audit-correct-link');
 	await expect(link).toHaveText('Recorded by mistake? How to correct it');
 	await link.click();
-	await expect(page).toHaveURL(/\/admin\/help\/correcting-recorded-decisions$/);
+	await expect(page).toHaveURL(/\/help\/correcting-recorded-decisions$/);
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Correcting a decision recorded by mistake');
 	await expect(page.getByRole('heading', { name: 'What you cannot do' })).toBeVisible();
 });
 
-test('lead_gets_not_found_for_the_correction_page', async ({ page }) => {
+// Gate P-1: the people who record decisions (client_decision.record, the Lead) read the
+// correction document too; a client does not.
+test('lead_reads_the_correction_page_client_does_not', async ({ page, browser }) => {
 	await signInAs(page, seed.lead_email);
-	const res = await page.goto('/admin/help/correcting-recorded-decisions');
+	await open(page, '/help/correcting-recorded-decisions');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Correcting a decision recorded by mistake');
+	const client = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(client, seed.client_email);
+	const res = await client.goto('/help/correcting-recorded-decisions');
 	expect(res?.status()).toBe(404);
+	await client.context().close();
+});
+
+// QA-1: "Load more", then a filter change, used to crash the page (the extra rows were joined
+// to the new first page one render before they were dropped: duplicate keys).
+test('load_more_then_filter_keeps_the_page', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	// More than one page (50) of entries: the Admin renames the project 60 times.
+	for (let i = 0; i < 60; i++) {
+		const res = await page.request.patch(projectApi(), { data: { name: `Alpha ${i}` } });
+		expect(res.ok(), `rename ${i}: ${await res.text()}`).toBeTruthy();
+	}
+	await open(page, '/admin/audit');
+	const rows = page.getByTestId('audit-row');
+	await expect(rows).toHaveCount(50);
+	await page.getByRole('button', { name: 'Load more' }).click();
+	await expect(rows).not.toHaveCount(50);
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.getByRole('button', { name: 'Plans' }).click();
+	await expect(page).toHaveURL(/group=plans/);
+	await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
+	await expect(page.getByText('Something went wrong')).toHaveCount(0);
+	await expect(rows.first()).toBeVisible();
+	expect(await rows.count()).toBeLessThanOrEqual(50);
+	expect(errors).toEqual([]);
 });

@@ -244,13 +244,24 @@ async fn return_to_rejects_backslash_and_control_chars(pool: PgPool) {
     let admin = h.admin_user().await;
     h.invited_staff("Meera", "meera@xperie.nz", admin).await;
 
+    // Control characters never reach the handler: the security layer refuses the query
+    // (gate S-6, `422 bad_characters`).
+    for bad in ["/a\nb", "/a\rb", "/a\tb", "/a\0b"] {
+        let res = h
+            .get(
+                &format!("/api/auth/google/start?return_to={}", enc(bad)),
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
+        assert_eq!(
+            body_json(res).await,
+            serde_json::json!({"error": "bad_characters"})
+        );
+    }
     for bad in [
         "/\\evil.example",
         "/a\\b",
-        "/a\nb",
-        "/a\rb",
-        "/a\tb",
-        "/a\0b",
         "https://evil.example/",
         "http://evil.example/",
         "evil.example",

@@ -44,5 +44,7 @@ describe('help markdown', () => {
 		expect(blocks.some((b) => b.kind === 'heading' && b.spans[0].text === 'What you cannot do')).toBe(
 			true
 		);
+		// QA-3: the portal shows this document; it names no other file the reader cannot open.
+		expect(doc).not.toMatch(/[\w-]+\.md\b/);
 	});
 });

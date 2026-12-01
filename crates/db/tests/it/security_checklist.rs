@@ -246,6 +246,9 @@ const APPEND_ONLY_WRITERS: &[&str] = &[
     "privacy_erase_user",
     "privacy_redact_note",
     "privacy_reapply",
+    // Gate C-6: the 0030 backfill sets `project_id` on entries that had none (owner only, run
+    // once by the migration; never callable by the runtime roles).
+    "audit_backfill_projects",
 ];
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -430,4 +433,23 @@ async fn xp_app_owns_nothing(pool: PgPool) {
                 .unwrap();
         assert!(!superuser && !bypass, "{role} is superuser or bypasses RLS");
     }
+}
+
+/// Gate S-3: a function the owner creates in `app` later (a future migration) is not executable
+/// by PUBLIC without an explicit revoke: the default privileges really apply.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn later_owner_functions_not_executable_by_public(pool: PgPool) {
+    let db = TestDb::new(pool).await.unwrap();
+    sqlx::query("create function app.zz_probe() returns int language sql as 'select 1'")
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    let open: bool =
+        sqlx::query_scalar("select has_function_privilege('public', 'app.zz_probe()', 'execute')")
+            .fetch_one(&db.admin)
+            .await
+            .unwrap();
+    assert!(!open, "a new owner function is executable by PUBLIC");
+    let refused = sqlx::query("select app.zz_probe()").execute(&db.app).await;
+    assert!(refused.is_err(), "xp_app may not run it without a grant");
 }

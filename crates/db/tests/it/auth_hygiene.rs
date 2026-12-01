@@ -161,13 +161,13 @@ async fn failures_today_counts_across_codes(pool: PgPool) {
     }
     let mut conn = db.admin.acquire().await.unwrap();
     assert_eq!(
-        failures_today(&mut conn, s.id, "riya@kestrel.com", now)
+        failures_today(&mut conn, s.id, "riya@kestrel.com", now, None)
             .await
             .unwrap(),
         20
     );
     assert_eq!(
-        failures_today(&mut conn, s.id, "other@kestrel.com", now)
+        failures_today(&mut conn, s.id, "other@kestrel.com", now, None)
             .await
             .unwrap(),
         0
@@ -195,7 +195,7 @@ async fn failures_today_counts_across_codes(pool: PgPool) {
         VerifyOutcome::Verified(_)
     ));
     assert_eq!(
-        failures_today(&mut conn, s.id, "other@kestrel.com", now)
+        failures_today(&mut conn, s.id, "other@kestrel.com", now, None)
             .await
             .unwrap(),
         0
@@ -210,10 +210,103 @@ async fn failures_today_counts_across_codes(pool: PgPool) {
     ));
 
     // The runtime roles cannot ask for counts directly.
-    let refused = sqlx::query("select app.otp_failures_today($1, 'x', $2, interval '1 day')")
+    let refused = sqlx::query("select app.otp_failures_today($1, 'x', $2, interval '1 day', null)")
         .bind(s.id.as_uuid())
         .bind(now)
         .execute(&db.app)
         .await;
     assert!(refused.is_err());
+}
+
+/// A challenge for `identifier` requested by the browser `binding` (code hash `[1; 32]`).
+async fn challenge_from(
+    db: &TestDb,
+    s: &StudioFixture,
+    identifier: &str,
+    binding: u8,
+    expires: DateTime<Utc>,
+) -> Uuid {
+    sqlx::query_scalar("select app.auth_create_otp_challenge($1, $2, 'email', $3, $4, $5)")
+        .bind(s.id.as_uuid())
+        .bind(identifier)
+        .bind(vec![1u8; 32])
+        .bind(vec![binding; 32])
+        .bind(expires)
+        .fetch_one(&db.app)
+        .await
+        .unwrap()
+}
+
+/// Gate S-1/C-5: the ceiling counts per identifier AND browser. Twenty failures from one
+/// browser cap that browser only; another browser with no failures signs in with the right
+/// code. The identifier's failures across browsers reach the alert threshold once per day.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn ceiling_is_per_browser(pool: PgPool) {
+    let (db, s) = setup(pool).await;
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let now = t0();
+    let cap = FailureCap {
+        max: FAILED_GUESSES_PER_DAY,
+        window: failure_window(),
+    };
+    let wrong = vec![9u8; 32];
+    let mut alerted = Vec::new();
+    for i in 0..4 {
+        let id = challenge_from(&db, &s, "riya@kestrel.com", 7, now + Duration::minutes(10)).await;
+        for _ in 0..5 {
+            match verify(
+                &db.app,
+                id,
+                &wrong,
+                &[7u8; 32],
+                now + Duration::minutes(i),
+                5,
+                cap,
+            )
+            .await
+            .unwrap()
+            {
+                VerifyOutcome::Failed => {}
+                VerifyOutcome::FailedAlert { user, failures } => alerted.push((user, failures)),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+    // The twentieth failure of the identifier raised the alert, once.
+    assert_eq!(alerted, vec![(riya, 20)]);
+    let mut conn = db.admin.acquire().await.unwrap();
+    assert_eq!(
+        failures_today(&mut conn, s.id, "riya@kestrel.com", now, Some(&[7u8; 32]))
+            .await
+            .unwrap(),
+        20
+    );
+    assert_eq!(
+        failures_today(&mut conn, s.id, "riya@kestrel.com", now, Some(&[8u8; 32]))
+            .await
+            .unwrap(),
+        0
+    );
+    // The guessing browser is capped, even with the right code.
+    let fresh = challenge_from(&db, &s, "riya@kestrel.com", 7, now + Duration::minutes(10)).await;
+    assert_eq!(
+        verify(&db.app, fresh, &[1u8; 32], &[7u8; 32], now, 5, cap)
+            .await
+            .unwrap(),
+        VerifyOutcome::TooManyAttempts
+    );
+    // Riya's own browser is not.
+    let own = challenge_from(&db, &s, "riya@kestrel.com", 8, now + Duration::minutes(10)).await;
+    assert!(matches!(
+        verify(&db.app, own, &[1u8; 32], &[8u8; 32], now, 5, cap)
+            .await
+            .unwrap(),
+        VerifyOutcome::Verified(_)
+    ));
+    let rows: i64 = sqlx::query_scalar("select count(*) from app.ops_sign_in_alerts")
+        .fetch_one(&db.admin)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
 }

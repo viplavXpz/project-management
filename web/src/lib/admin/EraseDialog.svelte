@@ -57,7 +57,7 @@
 	<form onsubmit={erase} novalidate>
 		<p data-testid="erase-explainer">
 			Their name and contact details are removed. Their comments and decisions stay, shown as
-			{anonymousName(person.side)}. Backups keep the old details for up to 30 days.
+			{anonymousName(person.side)}. Backups keep the old details for about 65 days.
 		</p>
 		<p class="muted">They are signed out at once and can never sign in with this account again.</p>
 

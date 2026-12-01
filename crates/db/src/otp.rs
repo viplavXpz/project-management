@@ -2,7 +2,7 @@
 //! table access). Hashing is the caller's (`auth::otp`); only hashes reach the database.
 
 use chrono::{DateTime, Duration, Utc};
-use domain::ids::StudioId;
+use domain::ids::{StudioId, UserId};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -97,8 +97,14 @@ pub struct VerifiedChallenge {
     pub channel: Channel,
 }
 
-/// `(outcome, studio_id, identifier, channel)` of `app.auth_verify_otp` with a cap.
-type VerifyRow = (String, Option<Uuid>, Option<String>, Option<String>);
+/// `(outcome, studio_id, identifier, channel, alert_user)` of `app.auth_verify_otp` with a cap.
+type VerifyRow = (
+    String,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+    Option<Uuid>,
+);
 
 /// What one verification attempt came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,11 +113,17 @@ pub enum VerifyOutcome {
     Verified(VerifiedChallenge),
     /// Unknown, consumed or expired challenge, or a wrong code (counted).
     Failed,
-    /// The identifier already reached the daily ceiling of wrong codes; nothing was counted.
+    /// A wrong code (counted) that brought the identifier, across every browser, to the
+    /// ceiling for the first time this IST day; the identifier is `user`'s email or phone. The
+    /// caller raises the Admin alert (gate S-1/P-2). `failures` counts every browser's.
+    FailedAlert { user: UserId, failures: i64 },
+    /// This browser already reached the daily ceiling of wrong codes for the identifier;
+    /// nothing was counted.
     TooManyAttempts,
 }
 
-/// The daily ceiling of [`verify`]: at most `max` wrong codes per identifier within `window`.
+/// The daily ceiling of [`verify`]: at most `max` wrong codes per identifier and browser within
+/// `window`; the same number across browsers raises the Admin alert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FailureCap {
     pub max: i64,
@@ -121,8 +133,9 @@ pub struct FailureCap {
 /// One verification attempt at `now`. `Verified` (and the challenge consumed) only when the code
 /// hash and the browser binding both match an unexpired, unconsumed challenge. Every attempt on
 /// a live challenge counts; the `max_attempts`-th failure burns it. Once the challenge's
-/// identifier has `cap.max` wrong codes within `cap.window` (across codes, decoys included),
-/// every attempt is `TooManyAttempts` and changes nothing.
+/// identifier has `cap.max` wrong codes within `cap.window` from this browser binding (across
+/// codes, decoys included), every attempt from it is `TooManyAttempts` and changes nothing;
+/// another browser is not affected (gate S-1/C-5).
 ///
 /// Run it on the pool (autocommit), never inside a transaction that may roll back, or the
 /// attempt count is lost.
@@ -136,7 +149,7 @@ pub async fn verify<'e>(
     cap: FailureCap,
 ) -> Result<VerifyOutcome, sqlx::Error> {
     let row: Option<VerifyRow> = sqlx::query_as(
-        "select outcome, studio_id, identifier, channel          from app.auth_verify_otp($1, $2, $3, $4, $5, $6, $7)",
+        "select outcome, studio_id, identifier, channel, alert_user          from app.auth_verify_otp($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(challenge_id)
     .bind(code_hash)
@@ -148,8 +161,13 @@ pub async fn verify<'e>(
     .fetch_optional(ex)
     .await?;
     Ok(match row {
-        Some((outcome, _, _, _)) if outcome == "capped" => VerifyOutcome::TooManyAttempts,
-        Some((_, Some(studio), Some(identifier), Some(channel))) => Channel::parse(&channel)
+        Some((outcome, _, _, _, _)) if outcome == "capped" => VerifyOutcome::TooManyAttempts,
+        Some((outcome, _, _, _, Some(user))) if outcome == "failed" => VerifyOutcome::FailedAlert {
+            user: UserId(user),
+            failures: cap.max,
+        },
+        Some((outcome, _, _, _, None)) if outcome == "failed" => VerifyOutcome::Failed,
+        Some((_, Some(studio), Some(identifier), Some(channel), _)) => Channel::parse(&channel)
             .map(|channel| {
                 VerifyOutcome::Verified(VerifiedChallenge {
                     studio_id: StudioId(studio),

@@ -69,6 +69,8 @@ const ALL_TABLES: &[&str] = &[
     "decision_exports",
     // Plan 8 H8:
     "ops_backup_runs",
+    // Plan 8 fix round (gate S-1/P-2): the per-person sign-in alert rows.
+    "ops_sign_in_alerts",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -78,6 +80,7 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "invite_throttle_log",
     "otp_challenges",
     "ops_backup_runs",
+    "ops_sign_in_alerts",
     "otp_send_log",
     "sessions",
 ];
@@ -530,6 +533,16 @@ async fn populate_everything(w: &World) {
     .execute(&w.db.admin)
     .await
     .unwrap();
+    // Plan 8 fix round (gate S-1/P-2): a sign-in alert row.
+    sqlx::query(
+        "insert into app.ops_sign_in_alerts (studio_id, user_id, day, failures, at) \
+         values ($1, $2, current_date, 20, now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.riya.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
     // Plan 8 H5: a privacy ledger row and a media batch.
     sqlx::query(
         "insert into app.privacy_requests (studio_id, kind, subject_user, at, by_user, reason)          values ($1, 'export', $2, now(), $3, 'Personal data export')",
@@ -929,10 +942,13 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     let expected_definers = [
         "admin_delete_invitee",
         // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
+        "audit_backfill_projects",
         "audit_derive_project",
         "audit_project_of",
         "auth_accept_invitation",
         "auth_bind_google_sub",
+        // Plan 8 fix round (gate P-2): an Admin clears a person's sign-in lock.
+        "auth_clear_sign_in_lock",
         "auth_create_otp_challenge",
         "auth_create_session",
         "auth_delete_session",
@@ -983,6 +999,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "ops_record_backup",
         "ops_record_bursts",
         "otp_failures_today",
+        "privacy_drop_exports",
         "privacy_erase_core",
         "privacy_erase_user",
         "privacy_log_export",
@@ -1028,6 +1045,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 8 H2: run by the audit_events trigger, never called by xp_app.
             "audit_derive_project",
             "audit_project_of",
+            // Plan 8 fix round: the 0030 backfill (C-6) and the export drop of erasures (S-4).
+            "audit_backfill_projects",
+            "privacy_drop_exports",
             // Plan 8 H3: granted to xp_worker, not xp_app.
             "worker_export_done",
             "worker_export_source",

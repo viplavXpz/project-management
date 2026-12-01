@@ -554,26 +554,32 @@ async fn pagination_is_stable(pool: PgPool) {
     f.before = Some((last2.at, last2.id));
     let third = read(&w, w.admin, &f, 3).await;
 
-    let mut seen: Vec<i64> = first
-        .iter()
-        .chain(&second)
-        .chain(&third)
-        .map(|r| r.id)
-        .collect();
+    let rows: Vec<&AuditRow> = first.iter().chain(&second).chain(&third).collect();
     assert_eq!(
-        seen.len(),
+        rows.len(),
         7,
         "every old row exactly once, the new one not repeated"
     );
-    let mut sorted = seen.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(sorted.len(), 7, "no duplicates");
-    // Newest first across the pages.
-    let mut by_order = seen.clone();
-    by_order.sort_by(|a, b| b.cmp(a));
-    seen.sort_by(|a, b| b.cmp(a));
-    assert_eq!(seen, by_order);
+    // Exactly the seven old rows (gate C-13: the newer row is on none of these pages).
+    let mut is: Vec<i64> = rows
+        .iter()
+        .map(|r| r.data["i"].as_i64().expect("i"))
+        .collect();
+    is.sort_unstable();
+    assert_eq!(
+        is,
+        (0..7).collect::<Vec<i64>>(),
+        "no duplicates, none missing"
+    );
+    // Newest first across the pages, as served (strictly descending by (at, id)), not re-sorted.
+    for pair in rows.windows(2) {
+        assert!(
+            (pair[0].at, pair[0].id) > (pair[1].at, pair[1].id),
+            "{:?} then {:?}",
+            (pair[0].at, pair[0].id),
+            (pair[1].at, pair[1].id)
+        );
+    }
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -725,4 +731,77 @@ fn audit_target_types_are_mapped() {
             "0030 has no branch for {ty}"
         );
     }
+}
+
+/// Gate C-6: entries about a milestone that was deleted before the trigger existed (or a
+/// reorder, whose target is the project) get their project from the backfill: the reorder from
+/// its target, the deleted milestone from the project of its earlier entries.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn backfill_finds_deleted_milestones_project(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w.milestone.as_uuid();
+    audit(
+        &w,
+        "milestone.created",
+        "milestone",
+        Some(m),
+        json!({}),
+        t0(),
+    )
+    .await;
+    sqlx::query("delete from app.milestones where id = $1")
+        .bind(m)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    // As the old call sites wrote them: no project in `data`.
+    audit(
+        &w,
+        "milestone.deleted",
+        "milestone",
+        Some(m),
+        json!({}),
+        t0(),
+    )
+    .await;
+    audit(
+        &w,
+        "milestone.reordered",
+        "milestone",
+        Some(w.project.as_uuid()),
+        json!({ "count": 3 }),
+        t0(),
+    )
+    .await;
+    let nulls: i64 =
+        sqlx::query_scalar("select count(*) from app.audit_events where project_id is null")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(nulls, 2, "the trigger alone cannot place them");
+    sqlx::query("select app.audit_backfill_projects()")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let placed: Vec<(String, Option<Uuid>)> =
+        sqlx::query_as("select action, project_id from app.audit_events order by action")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    let p = Some(w.project.as_uuid());
+    assert_eq!(
+        placed,
+        vec![
+            ("milestone.created".to_string(), p),
+            ("milestone.deleted".to_string(), p),
+            ("milestone.reordered".to_string(), p),
+        ]
+    );
+    // The runtime role cannot run it.
+    assert!(
+        sqlx::query("select app.audit_backfill_projects()")
+            .execute(&w.db.app)
+            .await
+            .is_err()
+    );
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { CORRECTION_HELP } from '$lib/help/links';
 	import { formatInstant } from '$lib/format';
 	import { dayText, viaPhrase } from '$lib/project/history';
 	import type { Channel } from '$lib/project/types';
@@ -40,7 +41,7 @@
 			</p>
 			<blockquote class="note" data-testid="audit-recorded-note">{recorded.note}</blockquote>
 			<p class="correct">
-				<a href="/admin/help/correcting-recorded-decisions" data-testid="audit-correct-link"
+				<a href={CORRECTION_HELP} data-testid="audit-correct-link"
 					>Recorded by mistake? How to correct it</a
 				>
 			</p>

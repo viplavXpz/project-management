@@ -162,6 +162,16 @@ fn audit(
     data: serde_json::Value,
     at: chrono::DateTime<chrono::Utc>,
 ) -> AuditEntry {
+    // Every milestone entry names its project (gate C-6): a deleted milestone's entries, and a
+    // reorder (whose target is the project), could not be placed in the audit viewer otherwise.
+    let data = match data {
+        serde_json::Value::Object(mut m) => {
+            m.entry("project")
+                .or_insert_with(|| json!(project.as_uuid()));
+            serde_json::Value::Object(m)
+        }
+        other => json!({ "project": project.as_uuid(), "value": other }),
+    };
     AuditEntry {
         actor: Some(p.user_id),
         preview_of: p.preview_of,
