@@ -68,6 +68,16 @@ impl Asked {
     }
 }
 
+/// What a move asked from the schedule wanted (gate C-1, migration 0025): the span the dragged
+/// item should have once the client agrees, and the task when a task was dragged. Approving
+/// such a request puts the item exactly there
+/// ([`crate::schedule_change::extend_after_approval`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wanted {
+    pub span: domain::schedule::Span,
+    pub task: Option<domain::ids::TaskId>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RequestInput {
     pub milestone: MilestoneId,
@@ -207,6 +217,19 @@ pub async fn request(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<RequestOutcome, sqlx::Error> {
+    request_wanted(conn, project, input, None, by, now).await
+}
+
+/// [`request`], keeping what a schedule drag wanted (a move only) so that approving it lands
+/// the item exactly there.
+pub async fn request_wanted(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    input: &RequestInput,
+    wanted: Option<Wanted>,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<RequestOutcome, sqlx::Error> {
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(RequestOutcome::NotFound);
     };
@@ -214,8 +237,9 @@ pub async fn request(
         Ok(checked) => checked,
         Err(outcome) => return Ok(outcome),
     };
+    let wanted = wanted.filter(|_| matches!(input.asked, Asked::Move(_)));
     let id = DateChangeId::new();
-    insert_request(conn, project, id, input, &name, agreed, by, now, None).await?;
+    insert_request(conn, project, id, input, wanted, &name, agreed, by, now, None).await?;
     Ok(RequestOutcome::Created(id))
 }
 
@@ -288,6 +312,7 @@ async fn insert_request(
     project: ProjectId,
     id: DateChangeId,
     input: &RequestInput,
+    wanted: Option<Wanted>,
     name: &str,
     agreed: NaiveDate,
     by: UserId,
@@ -298,8 +323,8 @@ async fn insert_request(
     sqlx::query(
         "insert into app.date_change_requests \
          (id, studio_id, project_id, milestone_id, milestone_name, kind, from_date, to_date, reason, \
-          requested_by, requested_at) \
-         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+          requested_by, requested_at, wanted_start, wanted_end, task_id) \
+         values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(id.as_uuid())
     .bind(project.as_uuid())
@@ -311,6 +336,9 @@ async fn insert_request(
     .bind(&input.reason)
     .bind(by.as_uuid())
     .bind(now)
+    .bind(wanted.map(|w| w.span.start))
+    .bind(wanted.map(|w| w.span.end))
+    .bind(wanted.and_then(|w| w.task).map(|t| t.as_uuid()))
     .execute(&mut *conn)
     .await?;
     let mut data = serde_json::json!({
@@ -321,6 +349,10 @@ async fn insert_request(
         "from": agreed,
         "to": to_date,
     });
+    if let Some(w) = wanted {
+        data["wanted"] =
+            serde_json::json!({ "start": w.span.start, "end": w.span.end, "task": w.task });
+    }
     if let Some(on_behalf) = on_behalf {
         data["on_behalf"] = on_behalf;
     }
@@ -365,6 +397,7 @@ pub async fn record_agreed_change(
             project,
             id,
             input,
+            None,
             &name,
             agreed,
             recorder,

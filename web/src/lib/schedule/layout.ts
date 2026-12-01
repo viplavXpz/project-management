@@ -1,0 +1,438 @@
+/**
+ * What the timeline draws (Plan 5 D2), from one window of the schedule API: rows by person or
+ * by project, the bars in each row stacked into lanes, and the Unassigned tray. Pure: the
+ * components only position what this returns.
+ *
+ * - By person: a person's open and finished tasks, and the milestones without tasks assigned to
+ *   them whole. A milestone with tasks is never someone's work itself: only its tasks show.
+ * - By project: a milestone with tasks is a thin band with its tasks beneath it; one without
+ *   tasks is a bar.
+ * - The tray: open milestones without tasks and without assignees, and open unassigned tasks,
+ *   grouped by project.
+ * - Finished work is drawn muted and is never editable here; "Hide finished" leaves it out.
+ */
+import { viaPhrase } from '$lib/project/history';
+import { dayFromNumber, dayNumber, formatDay, isWorking, longDay, rangeLabel } from './dates';
+import type {
+	ScheduleAgreedHow,
+	ScheduleMilestone,
+	SchedulePendingChange,
+	ScheduleTask,
+	ScheduleView,
+	ViewMode
+} from './types';
+
+/** Height of one lane of bars, and the padding of a row (pixels). */
+export const LANE_HEIGHT = 30;
+export const ROW_PADDING = 12;
+/** A strip under the bars of a row with double-booked stretches: their text sits there, not on the bars. */
+export const DOUBLE_STRIP = 12;
+/** A project row's name column holds its name, a health pill and who has the turn. */
+export const PROJECT_ROW_MIN = 68;
+/** One line of a person's name column (name, freelancer note, double-booked note) and its padding. */
+const NAME_LINE = 18;
+const NAME_PAD = 8;
+
+export type BarKind = 'milestone' | 'task' | 'band';
+
+export interface BarModel {
+	/** Unique within its row. */
+	key: string;
+	kind: BarKind;
+	id: string;
+	projectId: string;
+	projectCode: string;
+	projectName: string;
+	milestoneId: string;
+	/** The milestone's name, for a task. */
+	milestoneName?: string;
+	milestoneKind: ScheduleMilestone['kind'];
+	name: string;
+	start: string;
+	end: string;
+	startN: number;
+	endN: number;
+	status: ScheduleMilestone['status'];
+	done: boolean;
+	editable: boolean;
+	/** May also be given to someone else (the server says: `task.assign`, no tasks). */
+	canAssign: boolean;
+	/** A task may also grow its milestone (`milestone.edit`); else a drag stays inside `within`. */
+	canStretch?: boolean;
+	within?: { start: string; end: string };
+	/** Whole-milestone assignees, or the task's one assignee (ids). */
+	people: string[];
+	agreedDate?: string;
+	agreedHow?: ScheduleAgreedHow;
+	pendingChange?: SchedulePendingChange;
+	datesPlaceholder: boolean;
+	doubleBooked: boolean;
+	lane: number;
+	/** The full accessible name. */
+	label: string;
+}
+
+export interface RowModel {
+	key: string;
+	kind: ViewMode;
+	id: string;
+	label: string;
+	bars: BarModel[];
+	lanes: number;
+	height: number;
+	/** By person: this person's double-booked intervals. */
+	overbooked: { start: string; end: string }[];
+	isFreelancer?: boolean;
+	accessEndsOn?: string;
+}
+
+export interface TrayGroup {
+	projectId: string;
+	code: string;
+	name: string;
+	items: BarModel[];
+}
+
+export interface Layout {
+	rows: RowModel[];
+	tray: TrayGroup[];
+}
+
+interface Laned {
+	startN: number;
+	endN: number;
+	lane: number;
+}
+
+/** Give each bar the first lane free on its days (by start, then end); answers the lane count. */
+export function stackLanes(bars: Laned[], firstLane = 0): number {
+	const order = bars.map((_, i) => i).sort((a, b) => bars[a].startN - bars[b].startN || bars[a].endN - bars[b].endN);
+	const laneEnds: number[] = [];
+	for (const i of order) {
+		const b = bars[i];
+		let lane = laneEnds.findIndex((end) => end < b.startN);
+		if (lane === -1) {
+			lane = laneEnds.length;
+			laneEnds.push(b.endN);
+		} else {
+			laneEnds[lane] = b.endN;
+		}
+		b.lane = firstLane + lane;
+	}
+	return laneEnds.length;
+}
+
+const KIND_WORD: Record<ScheduleMilestone['kind'], string> = {
+	internal: 'milestone',
+	review: 'review',
+	delivery: 'delivery'
+};
+
+function joinNames(names: string[]): string {
+	if (names.length <= 1) return names.join('');
+	return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+interface Context {
+	view: ScheduleView;
+	names: Map<string, string>;
+	projects: Map<string, { code: string; name: string }>;
+	milestones: Map<string, ScheduleMilestone>;
+	/** item id → people double-booked on it. */
+	overbookedItems: Map<string, Set<string>>;
+}
+
+function context(view: ScheduleView): Context {
+	const names = new Map<string, string>();
+	if (view.names_visible) for (const p of view.people) if (p.name) names.set(p.id, p.name);
+	const overbookedItems = new Map<string, Set<string>>();
+	for (const o of view.overbooked) {
+		for (const item of o.items) {
+			const set = overbookedItems.get(item.id) ?? new Set<string>();
+			set.add(o.person);
+			overbookedItems.set(item.id, set);
+		}
+	}
+	return {
+		view,
+		names,
+		projects: new Map(view.projects.map((p) => [p.id, { code: p.code, name: p.name }])),
+		milestones: new Map(view.milestones.map((m) => [m.id, m])),
+		overbookedItems
+	};
+}
+
+function label(
+	ctx: Context,
+	b: Omit<BarModel, 'label' | 'key' | 'lane'>,
+	kindWord: string
+): string {
+	const parts = [`${b.name}, ${kindWord} of ${b.projectName}`, rangeLabel(b.start, b.end)];
+	if (ctx.view.names_visible) {
+		const who = b.people.map((id) => ctx.names.get(id)).filter((n): n is string => !!n);
+		parts.push(who.length ? joinNames(who) : 'unassigned');
+	} else if (!b.people.length) {
+		parts.push('unassigned');
+	}
+	if (b.doubleBooked) parts.push('double-booked');
+	if (b.agreedDate) parts.push(`client date ${longDay(b.agreedDate)}`);
+	if (b.pendingChange) parts.push('change waiting for the client');
+	if (b.done) parts.push('done');
+	return parts.join(', ');
+}
+
+/**
+ * The bar with its accessible name worked out on first use: only the bars in view are ever read
+ * (a big window has thousands, and building every sentence was a visible share of the layout).
+ */
+function withLabel(ctx: Context, bar: Omit<BarModel, 'label'>, kindWord: string): BarModel {
+	let memo: string | undefined;
+	return Object.defineProperty(bar, 'label', {
+		enumerable: true,
+		get: () => (memo ??= label(ctx, bar, kindWord))
+	}) as BarModel;
+}
+
+function milestoneBar(
+	ctx: Context,
+	m: ScheduleMilestone,
+	kind: BarKind,
+	doubleBooked: boolean,
+	key: string
+): BarModel {
+	const project = ctx.projects.get(m.project_id) ?? { code: '', name: '' };
+	const done = m.status === 'done';
+	const base = {
+		kind,
+		id: m.id,
+		projectId: m.project_id,
+		projectCode: project.code,
+		projectName: project.name,
+		milestoneId: m.id,
+		milestoneKind: m.kind,
+		name: m.name,
+		start: m.start,
+		end: m.end,
+		startN: dayNumber(m.start),
+		endN: dayNumber(m.end),
+		status: m.status,
+		done,
+		editable: m.editable && !done,
+		canAssign: m.can_assign && !done,
+		people: m.assignees,
+		agreedDate: m.agreed_date ?? undefined,
+		agreedHow: m.agreed_how ?? undefined,
+		pendingChange: m.pending_change ?? undefined,
+		datesPlaceholder: m.dates_placeholder,
+		doubleBooked
+	};
+	return withLabel(ctx, { ...base, key, lane: 0 }, KIND_WORD[m.kind]);
+}
+
+function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: string): BarModel {
+	const project = ctx.projects.get(t.project_id) ?? { code: '', name: '' };
+	const m = ctx.milestones.get(t.milestone_id);
+	const done = t.status === 'done';
+	const base = {
+		kind: 'task' as const,
+		id: t.id,
+		projectId: t.project_id,
+		projectCode: project.code,
+		projectName: project.name,
+		milestoneId: t.milestone_id,
+		milestoneName: m?.name,
+		milestoneKind: m?.kind ?? ('internal' as const),
+		name: t.name,
+		start: t.start,
+		end: t.end,
+		startN: dayNumber(t.start),
+		endN: dayNumber(t.end),
+		status: t.status,
+		done,
+		editable: t.editable && !done,
+		canAssign: t.can_assign && !done,
+		canStretch: t.can_stretch,
+		within: m ? { start: m.start, end: m.end } : undefined,
+		people: t.assignee ? [t.assignee] : [],
+		datesPlaceholder: m?.dates_placeholder ?? false,
+		doubleBooked
+	};
+	return withLabel(ctx, { ...base, key, lane: 0 }, 'task');
+}
+
+/** The bars' lanes, plus what the name column needs at least (so its text is never clipped). */
+function rowHeight(lanes: number, extra = 0, minimum = 0): number {
+	return Math.max(Math.max(1, lanes) * LANE_HEIGHT + ROW_PADDING + extra, minimum);
+}
+
+function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
+	const { view } = ctx;
+	const bars = new Map<string, BarModel[]>(view.people.map((p) => [p.id, []]));
+	const booked = (item: string, person: string) => ctx.overbookedItems.get(item)?.has(person) ?? false;
+	for (const t of view.tasks) {
+		if (!t.assignee || (hideFinished && t.status === 'done')) continue;
+		bars.get(t.assignee)?.push(taskBar(ctx, t, booked(t.id, t.assignee), `t:${t.id}`));
+	}
+	for (const m of view.milestones) {
+		if (m.task_count > 0 || (hideFinished && m.status === 'done')) continue;
+		for (const person of m.assignees) {
+			bars.get(person)?.push(milestoneBar(ctx, m, 'milestone', booked(m.id, person), `m:${m.id}`));
+		}
+	}
+	const overbookedOf = groupBy(view.overbooked, (o) => o.person);
+	return view.people.map((p, i) => {
+		const row = bars.get(p.id) ?? [];
+		const mine = overbookedOf.get(p.id) ?? [];
+		const lanes = stackLanes(row);
+		return {
+			key: `person:${p.id}`,
+			kind: 'person' as const,
+			id: p.id,
+			label: view.names_visible && p.name ? p.name : `Person ${i + 1}`,
+			bars: row,
+			lanes,
+			height: rowHeight(lanes, mine.length ? DOUBLE_STRIP : 0, NAME_PAD + NAME_LINE * (1 + (p.is_freelancer ? 1 : 0) + (mine.length ? 1 : 0))),
+			overbooked: mine.map((o) => ({ start: o.start, end: o.end })),
+			isFreelancer: p.is_freelancer,
+			accessEndsOn: p.access_ends_on ?? undefined
+		};
+	});
+}
+
+function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+	const out = new Map<string, T[]>();
+	for (const item of items) {
+		const k = key(item);
+		const list = out.get(k);
+		if (list) list.push(item);
+		else out.set(k, [item]);
+	}
+	return out;
+}
+
+function byProject(ctx: Context, hideFinished: boolean): RowModel[] {
+	const { view } = ctx;
+	const anyone = (item: string) => (ctx.overbookedItems.get(item)?.size ?? 0) > 0;
+	// One pass over the milestones and the tasks (not one per project: 250 projects x 5,000 items
+	// was the year zoom's 1.1 s long task).
+	const milestonesOf = groupBy(view.milestones, (m) => m.project_id);
+	const tasksOf = groupBy(view.tasks, (t) => t.project_id);
+	return view.projects.map((p) => {
+		const top: BarModel[] = [];
+		for (const m of milestonesOf.get(p.id) ?? []) {
+			if (hideFinished && m.status === 'done') continue;
+			top.push(milestoneBar(ctx, m, m.task_count > 0 ? 'band' : 'milestone', anyone(m.id), `m:${m.id}`));
+		}
+		const tasks: BarModel[] = [];
+		for (const t of tasksOf.get(p.id) ?? []) {
+			if (hideFinished && t.status === 'done') continue;
+			tasks.push(taskBar(ctx, t, anyone(t.id), `t:${t.id}`));
+		}
+		const topLanes = stackLanes(top);
+		const taskLanes = stackLanes(tasks, topLanes);
+		const lanes = topLanes + taskLanes;
+		return {
+			key: `project:${p.id}`,
+			kind: 'project' as const,
+			id: p.id,
+			label: `${p.code} · ${p.name}`,
+			bars: [...top, ...tasks],
+			lanes,
+			height: rowHeight(lanes, 0, PROJECT_ROW_MIN),
+			overbooked: []
+		};
+	});
+}
+
+function tray(ctx: Context): TrayGroup[] {
+	const { view } = ctx;
+	const groups = new Map<string, BarModel[]>();
+	const add = (project: string, bar: BarModel) => {
+		const list = groups.get(project) ?? [];
+		list.push(bar);
+		groups.set(project, list);
+	};
+	for (const m of view.milestones) {
+		if (m.task_count === 0 && m.assignees.length === 0 && m.status !== 'done') {
+			add(m.project_id, milestoneBar(ctx, m, 'milestone', false, `m:${m.id}`));
+		}
+	}
+	for (const t of view.tasks) {
+		if (!t.assignee && t.status !== 'done') add(t.project_id, taskBar(ctx, t, false, `t:${t.id}`));
+	}
+	return view.projects
+		.filter((p) => groups.has(p.id))
+		.map((p) => ({
+			projectId: p.id,
+			code: p.code,
+			name: p.name,
+			items: (groups.get(p.id) ?? []).sort((a, b) => a.startN - b.startN || a.name.localeCompare(b.name))
+		}));
+}
+
+export function buildLayout(view: ScheduleView, mode: ViewMode, opts: { hideFinished: boolean }): Layout {
+	const ctx = context(view);
+	return {
+		rows: mode === 'person' ? byPerson(ctx, opts.hideFinished) : byProject(ctx, opts.hideFinished),
+		tray: tray(ctx)
+	};
+}
+
+/**
+ * How a client date was agreed, for the ◆ tooltip and the details (D7): "Agreed by the client,
+ * 2 Dec", "Agreed for the client on a call, 2 Dec", or "Agreed with the client" for old data.
+ */
+export function agreedSentence(how: ScheduleAgreedHow | undefined): string {
+	if (!how) return 'Agreed with the client';
+	if (how.recorded) {
+		return `Agreed for the client ${how.via ? viaPhrase(how.via) : 'outside the portal'}, ${formatDay(how.on)}`;
+	}
+	return `Agreed by the client, ${formatDay(how.on)}`;
+}
+
+/** The change waiting for the client, in words: "Change waiting for the client: → 14 Dec". */
+export function pendingSentence(p: SchedulePendingChange): string {
+	switch (p.kind) {
+		case 'move':
+			return `Change waiting for the client: → ${p.to_date ? formatDay(p.to_date) : 'a new date'}`;
+		case 'remove':
+			return 'Change waiting for the client: remove this milestone';
+		default:
+			return 'Change waiting for the client: make this milestone internal';
+	}
+}
+
+/**
+ * Who has nothing booked on any working day of `span` (D5, the "give it to someone free" help
+ * and the double-booking toast), from the loaded window. A booking is the server's rule
+ * (`counts_as_booking`): open work, not from template dates, and not a client review assigned
+ * whole. Freelancers whose access ends before the span ends are left out. In people order.
+ */
+export function freePeople(view: ScheduleView, span: { start: string; end: string }): string[] {
+	const holidays = new Set(view.holidays.map((h) => h.date));
+	const startN = dayNumber(span.start);
+	const endN = dayNumber(span.end);
+	const placeholder = new Map(view.milestones.map((m) => [m.id, m.dates_placeholder]));
+	const busy = new Set<string>();
+	const claims = (person: string, start: string, end: string) => {
+		const a = Math.max(startN, dayNumber(start));
+		const b = Math.min(endN, dayNumber(end));
+		for (let n = a; n <= b; n++) {
+			if (isWorking(dayFromNumber(n), view.weekdays, holidays)) {
+				busy.add(person);
+				return;
+			}
+		}
+	};
+	for (const t of view.tasks) {
+		if (t.assignee && t.status !== 'done' && !placeholder.get(t.milestone_id)) claims(t.assignee, t.start, t.end);
+	}
+	for (const m of view.milestones) {
+		if (m.task_count === 0 && m.status !== 'done' && !m.dates_placeholder && m.kind !== 'review') {
+			for (const person of m.assignees) claims(person, m.start, m.end);
+		}
+	}
+	return view.people
+		.filter((p) => !busy.has(p.id) && !(p.access_ends_on && p.access_ends_on < span.end))
+		.map((p) => p.id);
+}

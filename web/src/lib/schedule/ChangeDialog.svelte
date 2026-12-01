@@ -1,0 +1,197 @@
+<script lang="ts">
+	/**
+	 * The Change dialog (Plan 5 D14): the keyboard and single-pointer way to do everything a
+	 * drag does (WCAG 2.5.7). It says what the bar is (the details), and changes:
+	 * - the start and end dates, with "1 day earlier / later" and "1 week earlier / later"
+	 *   buttons for the whole bar and for the end alone;
+	 * - the person, from the people work can go to today, or no one (the tray).
+	 * Save sends the same request a drag does, so a consent or a client date asks just as it does
+	 * after a drag. A refusal is shown here, next to the fields.
+	 */
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import DatePicker from '$lib/ui/DatePicker.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import BarDetails from './BarDetails.svelte';
+	import { assigneeChange, replacementOptions } from './assign';
+	import { addDays, daysBetween, formatRange } from './dates';
+	import type { ChangeFlow } from './change.svelte';
+	import type { ChangeParts } from './drag';
+	import type { BarModel } from './layout';
+	import type { SchedulePerson } from './types';
+
+	let {
+		open = $bindable(false),
+		bar,
+		flow,
+		weekdays,
+		holidays,
+		today,
+		people,
+		names
+	}: {
+		open?: boolean;
+		bar: BarModel;
+		flow: ChangeFlow;
+		weekdays: readonly number[];
+		holidays: readonly string[];
+		today: string;
+		people: SchedulePerson[];
+		names: ReadonlyMap<string, string>;
+	} = $props();
+
+	// svelte-ignore state_referenced_locally
+	let start = $state(bar.start);
+	// svelte-ignore state_referenced_locally
+	let end = $state(bar.end);
+	// A milestone with several people: which one the picker replaces.
+	// svelte-ignore state_referenced_locally
+	let replacing = $state(bar.people[0] ?? '');
+	// With several people the "With" picker starts empty and offers only people not on it yet.
+	// svelte-ignore state_referenced_locally
+	let person = $state(bar.people.length > 1 ? '' : (bar.people[0] ?? ''));
+	let message = $state('');
+	let attempt = $state(0);
+
+	const canDates = $derived(bar.editable);
+	const canPerson = $derived(bar.canAssign);
+	const options = $derived(replacementOptions(people, bar.people.length > 1 ? bar.people : [], today, person));
+	const replaceOptions = $derived(
+		bar.people.map((id, i) => ({ value: id, label: names.get(id) ?? `Person ${i + 1}` }))
+	);
+	const valid = $derived(daysBetween(start, end) >= 0);
+
+	function whole(days: number) {
+		start = addDays(start, days);
+		end = addDays(end, days);
+	}
+	function endBy(days: number) {
+		end = addDays(end, days);
+	}
+
+	function parts(): ChangeParts | null {
+		const out: ChangeParts = {};
+		if (canDates && (start !== bar.start || end !== bar.end)) out.dates = { start, end };
+		if (canPerson) {
+			const change = assigneeChange({ people: bar.people, replacing, to: person });
+			if (change) out.assignee = change;
+		}
+		return out.dates || out.assignee ? out : null;
+	}
+
+	async function save() {
+		message = '';
+		const p = parts();
+		if (!p) {
+			message = 'Nothing changed: the dates and the person are the same.';
+			attempt++;
+			return;
+		}
+		if (!valid) {
+			message = 'The end cannot be before the start.';
+			attempt++;
+			return;
+		}
+		const answer = await flow.submit(bar, p);
+		if (answer?.kind === 'refused') {
+			message = answer.message;
+			attempt++;
+			return;
+		}
+		open = false;
+	}
+
+	const steps = [
+		{ label: '1 week earlier', days: -7 },
+		{ label: '1 day earlier', days: -1 },
+		{ label: '1 day later', days: 1 },
+		{ label: '1 week later', days: 7 }
+	];
+</script>
+
+<Dialog bind:open title={`Change: ${bar.name}`} size="lg">
+	<BarDetails {bar} {weekdays} {holidays} {names} />
+	{#if canDates || canPerson}
+		<form
+			class="form"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void save();
+			}}
+		>
+			{#if canDates}
+				<div class="dates">
+					<div>
+						<label for="chg-start">Start</label>
+						<DatePicker id="chg-start" bind:value={start} label="Start date" />
+					</div>
+					<div>
+						<label for="chg-end">End</label>
+						<DatePicker id="chg-end" bind:value={end} label="End date" />
+					</div>
+				</div>
+				<p class="muted" aria-live="polite">Now {valid ? formatRange(start, end) : 'the end is before the start'}</p>
+				<div class="steps" role="group" aria-label="Move the whole bar">
+					{#each steps as s (s.days)}
+						<button type="button" class="btn secondary small" onclick={() => whole(s.days)}>
+							<span class="sr-only">Move the whole bar </span>{s.label}
+						</button>
+					{/each}
+				</div>
+				<div class="steps" role="group" aria-label="Move the end">
+					{#each steps as s (s.days)}
+						<button type="button" class="btn secondary small" onclick={() => endBy(s.days)}>
+							<span class="sr-only">Move the end </span>{s.label}
+						</button>
+					{/each}
+				</div>
+			{/if}
+			{#if canPerson}
+				{#if bar.people.length > 1}
+					<label for="chg-replace">Replace</label>
+					<Select id="chg-replace" bind:value={replacing} options={replaceOptions} />
+				{/if}
+				<label for="chg-person">{bar.people.length > 1 ? 'With' : 'Person'}</label>
+				<Select id="chg-person" bind:value={person} {options} placeholder="Choose a person" />
+			{/if}
+			<FormMessage {message} {attempt} />
+			<div class="ui-dialog__actions">
+				<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>
+				<button type="submit" class="btn" aria-disabled={flow.saving !== null}>Save</button>
+			</div>
+		</form>
+	{:else}
+		<p class="muted">
+			{bar.done ? 'Finished work cannot be changed from the schedule.' : 'You can look at this but not change it here.'}
+		</p>
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn secondary" onclick={() => (open = false)}>Close</button>
+		</div>
+	{/if}
+</Dialog>
+
+<style>
+	.form {
+		display: grid;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+	}
+	.dates {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+	}
+	.steps {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+</style>

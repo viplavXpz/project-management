@@ -44,6 +44,7 @@ const ARTIST: &[&str] = &[
     "brief.upload",
     "final.download",
     "final.upload",
+    "work.status_own",
     "people.view_artist_names",
 ];
 const CLIENT_LEAD: &[&str] = &[

@@ -447,6 +447,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/work/milestones/{mid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_milestone_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/work/tasks/{tid}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_task_status"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -1023,6 +1071,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/schedule/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/studio-people": {
         parameters: {
             query?: never;
@@ -1256,6 +1320,22 @@ export interface paths {
         };
         get?: never;
         put: operations["project_watermark"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["read"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1519,6 +1599,82 @@ export interface components {
             /** Format: uuid */
             challenge_id: string;
         };
+        ChangeAnswer: {
+            grown_milestone?: null | components["schemas"]["ChangeSpan"];
+            plan_status: components["schemas"]["PlanStatus"];
+            recorded?: null | components["schemas"]["DateChangeId"];
+            released: components["schemas"]["ReleasedPerson"][];
+            requested?: null | components["schemas"]["DateChangeId"];
+            /** Format: int32 */
+            shifted_tasks: number;
+            /** @enum {string} */
+            status: "applied";
+            warnings: components["schemas"]["ScheduleWarning"][];
+        } | {
+            crossing?: null | components["schemas"]["ChangeCrossing"];
+            needs: components["schemas"]["Consent"][];
+            removes_access?: null | components["schemas"]["ReleasedPerson"];
+            /** @enum {string} */
+            status: "needs_consent";
+            warnings: components["schemas"]["ScheduleWarning"][];
+        };
+        /** @description One assignee replaced, added (`from` null) or removed (`to` null). */
+        ChangeAssignee: {
+            /** Format: uuid */
+            from?: string | null;
+            /** Format: uuid */
+            to?: string | null;
+        };
+        ChangeBody: {
+            /** @description Consents already given (`withdraws_sent_plan`, `extends_milestone`, `removes_access`). */
+            accept?: components["schemas"]["Consent"][];
+            assignee?: null | components["schemas"]["ChangeAssignee"];
+            crossing?: null | components["schemas"]["CrossingBody"];
+            dates?: null | components["schemas"]["ChangeDates"];
+            expected: components["schemas"]["ChangeExpected"];
+            item: components["schemas"]["ChangeItem"];
+        };
+        /** @description An agreed client date in the way (D5). `blocked` is `plan_sent` or `request_pending`. */
+        ChangeCrossing: {
+            /** Format: date */
+            agreed: string;
+            blocked?: string | null;
+            /** @description `date_change.request` and `client_decision.record` on the project. */
+            can_record: boolean;
+            /** @description `date_change.request` on the project. */
+            can_request: boolean;
+            milestone: components["schemas"]["MilestoneId"];
+            milestone_name: string;
+            /** @description The dragged task's name, when a task was dragged (it lives in `milestone`). */
+            task_name?: string | null;
+            /** Format: date */
+            wanted: string;
+            /**
+             * @description Where the dragged item lands if the client agrees to an "Ask the client" request: a
+             *     milestone gets exactly this span (a shift carries its tasks); a task gets it and its
+             *     milestone stretches to cover it.
+             */
+            wanted_span: components["schemas"]["ChangeSpan"];
+        };
+        ChangeDates: {
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
+        };
+        /** @description What the person saw, so a stale change is a `409`. */
+        ChangeExpected: {
+            assignees: string[];
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
+        };
+        ChangeItem: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ScheduleItemKind"];
+        };
         /**
          * @description What a change request asks the client to approve: a new agreed date, removing an agreed
          *     milestone, or making it internal (which drops its agreed date).
@@ -1528,6 +1684,13 @@ export interface components {
         ChangeRoleBody: {
             /** Format: uuid */
             role_id: string;
+        };
+        /** @description A span in an answer. */
+        ChangeSpan: {
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
         };
         /**
          * @description How the client agreed outside the portal.
@@ -1560,6 +1723,12 @@ export interface components {
             /** @description How many milestones got an agreed date. */
             locked: number;
         };
+        /**
+         * @description What the person must accept before a change is written (D4). The web asks, then re-sends
+         *     the change with the consents in `accept`; nothing is written until then.
+         * @enum {string}
+         */
+        Consent: "withdraws_sent_plan" | "extends_milestone" | "removes_access";
         /** @description The numbers above the projects list. */
         Counters: {
             /** Format: int32 */
@@ -1678,6 +1847,21 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /**
+         * @description "Ask the client" (`date_change.request`) or "They already agreed: record it"
+         *     (`date_change.request` and `client_decision.record`). There is no other mode.
+         */
+        CrossingBody: {
+            /** @enum {string} */
+            mode: "ask";
+            reason: string;
+        } | {
+            agreed: components["schemas"]["AgreementBody"];
+            /** @enum {string} */
+            mode: "record";
+            /** @description What the client reads in their history; the agreement's note when absent. */
+            reason?: string | null;
+        };
         /** @description A request as client users see it: never who asked, decided or recorded. */
         DateChangeClientView: {
             decided_at?: string | null;
@@ -1722,6 +1906,8 @@ export interface components {
              */
             to?: string | null;
         };
+        /** Format: uuid */
+        DateChangeId: string;
         /** @description Documentation-only: the studio or the client shape, by audience. */
         DateChangeListDoc: components["schemas"]["DateChangeView"][] | components["schemas"]["DateChangeClientView"][];
         /** @description A request as studio users see it. */
@@ -2185,6 +2371,8 @@ export interface components {
             start_date?: string | null;
             status: components["schemas"]["WorkStatus"];
         };
+        /** Format: uuid */
+        MilestoneId: string;
         /**
          * @description What a milestone is for. Review and Delivery are what the client sees dates for.
          * @enum {string}
@@ -2350,6 +2538,8 @@ export interface components {
         };
         /** @description Documentation-only: see [`ProjectListDoc`]. */
         ProjectDetailDoc: components["schemas"]["ProjectSummaryStudio"] | components["schemas"]["ProjectSummaryClient"];
+        /** Format: uuid */
+        ProjectId: string;
         /** @description The same body for every outcome and every inviter: no id of any kind (R21a). */
         ProjectInvitedResponse: {
             expires_at: string;
@@ -2505,6 +2695,11 @@ export interface components {
             agreed: components["schemas"]["AgreementBody"];
             approve: boolean;
         };
+        ReleasedPerson: {
+            id: components["schemas"]["UserId"];
+            /** @description `null` without `people.view_artist_names`. */
+            name?: string | null;
+        };
         ReorderBody: {
             /** @description Every milestone of the project, in the new order. */
             ids: string[];
@@ -2557,6 +2752,151 @@ export interface components {
             /** @description A built-in role's project scope is fixed. */
             scope_fixed: boolean;
             side: string;
+        };
+        /**
+         * @description How a client date was agreed: `recorded` when the studio recorded it for the client (with
+         *     the channel), otherwise the client agreed in the portal. `on` is the day agreed (IST).
+         */
+        ScheduleAgreedHow: {
+            /** Format: date */
+            on: string;
+            recorded: boolean;
+            via?: null | components["schemas"]["Channel"];
+        };
+        ScheduleHoliday: {
+            /** Format: date */
+            date: string;
+            name: string;
+        };
+        /** @enum {string} */
+        ScheduleItemKind: "milestone" | "task";
+        ScheduleItemRef: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ScheduleItemKind"];
+        };
+        ScheduleMilestone: {
+            /** Format: date */
+            agreed_date?: string | null;
+            agreed_how?: null | components["schemas"]["ScheduleAgreedHow"];
+            /** @description Whole-milestone assignees. */
+            assignees: components["schemas"]["UserId"][];
+            /**
+             * @description May also be given to someone else here (`task.assign`; a milestone with tasks is
+             *     assigned per task).
+             */
+            can_assign: boolean;
+            dates_placeholder: boolean;
+            editable: boolean;
+            /** Format: date */
+            end: string;
+            id: components["schemas"]["MilestoneId"];
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+            pending_change?: null | components["schemas"]["SchedulePendingChange"];
+            project_id: components["schemas"]["ProjectId"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+            /** Format: int32 */
+            task_count: number;
+        };
+        /** @description One person double-booked from `start` to `end` (both working days, inside the window). */
+        ScheduleOverbooked: {
+            /** Format: date */
+            end: string;
+            items: components["schemas"]["ScheduleItemRef"][];
+            person: components["schemas"]["UserId"];
+            /** Format: date */
+            start: string;
+        };
+        /** @description A change waiting for the client on this milestone. */
+        SchedulePendingChange: {
+            kind: components["schemas"]["ChangeKind"];
+            requested_at: string;
+            /** Format: date */
+            to_date?: string | null;
+        };
+        SchedulePerson: {
+            /** Format: date */
+            access_ends_on?: string | null;
+            id: components["schemas"]["UserId"];
+            is_freelancer: boolean;
+            /** @description `null` without `people.view_artist_names`. */
+            name?: string | null;
+        };
+        ScheduleProject: {
+            code: string;
+            id: components["schemas"]["ProjectId"];
+            name: string;
+            plan_status: components["schemas"]["PlanStatus"];
+        };
+        ScheduleTask: {
+            assignee?: null | components["schemas"]["UserId"];
+            /** @description `task.assign` and `task.edit` on the project (gate S-6: as on the project page). */
+            can_assign: boolean;
+            /**
+             * @description Editable, and may also grow its milestone when dragged outside it (`milestone.edit`,
+             *     gate C-2). Without it the web keeps the drop inside the milestone or explains why not.
+             */
+            can_stretch: boolean;
+            editable: boolean;
+            /** Format: date */
+            end: string;
+            id: components["schemas"]["TaskId"];
+            milestone_id: components["schemas"]["MilestoneId"];
+            name: string;
+            project_id: components["schemas"]["ProjectId"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+        };
+        /** @description The schedule of one window, as studio people with `schedule.view_all` read it. */
+        ScheduleView: {
+            /** @description `schedule.edit`. */
+            can_edit: boolean;
+            /** Format: date */
+            from: string;
+            /** @description Holidays inside the window. */
+            holidays: components["schemas"]["ScheduleHoliday"][];
+            milestones: components["schemas"]["ScheduleMilestone"][];
+            /** @description `people.view_artist_names`: without it every `name` is `null`. */
+            names_visible: boolean;
+            overbooked: components["schemas"]["ScheduleOverbooked"][];
+            people: components["schemas"]["SchedulePerson"][];
+            projects: components["schemas"]["ScheduleProject"][];
+            tasks: components["schemas"]["ScheduleTask"][];
+            /** Format: date */
+            to: string;
+            /**
+             * Format: date
+             * @description The studio's calendar day (IST). The web never computes "today" from the browser.
+             */
+            today: string;
+            /** @description Working weekdays, ISO numbers (1 = Monday ... 7 = Sunday). */
+            weekdays: number[];
+        };
+        ScheduleWarning: {
+            /** Format: date */
+            end: string;
+            person: components["schemas"]["UserId"];
+            /** Format: date */
+            start: string;
+            /** @enum {string} */
+            type: "double_booked";
+            with: components["schemas"]["ScheduleItemRef"][];
+        } | {
+            /** Format: date */
+            date: string;
+            holiday?: string | null;
+            /** @enum {string} */
+            type: "non_working_day";
+        } | {
+            /** Format: date */
+            ends_on: string;
+            person: components["schemas"]["UserId"];
+            /** @enum {string} */
+            type: "past_access_end";
         };
         /** @enum {string} */
         ScopeIn: "all" | "assigned";
@@ -2638,6 +2978,8 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** Format: uuid */
+        TaskId: string;
         TaskStatusBody: {
             status: components["schemas"]["WorkStatus"];
         };
@@ -2881,7 +3223,92 @@ export interface components {
             withdrawn_at: string;
         };
         /** @enum {string} */
+        WorkGroupKey: "overdue" | "today" | "this_week" | "later";
+        WorkGroupView: {
+            group: components["schemas"]["WorkGroupKey"];
+            items: components["schemas"]["WorkItem"][];
+        };
+        WorkItem: {
+            /** Format: date */
+            agreed_date?: string | null;
+            /**
+             * @description Done may be chosen too (gate S-1): never for a task of a review or delivery milestone,
+             *     whose last task would complete the milestone without the client's approval or the
+             *     release (`422 status_not_here`). Not started and In progress stay settable.
+             */
+            can_set_done: boolean;
+            /**
+             * @description The caller holds `work.status_own` here and the item may be set from My work (a task,
+             *     or an internal milestone without tasks).
+             */
+            can_set_status: boolean;
+            /** Format: date */
+            end: string;
+            /**
+             * Format: uuid
+             * @description The task's or the milestone's id.
+             */
+            id: string;
+            /**
+             * @description The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
+             *     listed under Later.
+             */
+            is_placeholder: boolean;
+            kind: components["schemas"]["WorkItemKind"];
+            links: components["schemas"]["WorkLinks"];
+            milestone: components["schemas"]["WorkMilestone"];
+            name: string;
+            project: components["schemas"]["WorkProject"];
+            /** Format: date */
+            start: string;
+            status: components["schemas"]["WorkStatus"];
+            /**
+             * Format: int32
+             * @description Working days from today (or the start, when later) to the end; 0 once overdue.
+             */
+            working_days_left: number;
+        };
+        /** @enum {string} */
+        WorkItemKind: "task" | "milestone";
+        /**
+         * @description Where an item leads: always its project; "Upload masters" for delivery work when the
+         *     caller may upload final files; the versions for client-review work.
+         */
+        WorkLinks: {
+            delivery?: string | null;
+            project: string;
+            versions?: string | null;
+        };
+        WorkMilestone: {
+            id: components["schemas"]["MilestoneId"];
+            kind: components["schemas"]["MilestoneKind"];
+            name: string;
+        };
+        WorkProject: {
+            code: string;
+            id: components["schemas"]["ProjectId"];
+            name: string;
+        };
+        /** @enum {string} */
         WorkStatus: "not_started" | "in_progress" | "done";
+        WorkStatusBody: {
+            status: components["schemas"]["WorkStatus"];
+        };
+        WorkView: {
+            /** @description Overdue, Today, This week, Later, in that order. */
+            groups: components["schemas"]["WorkGroupView"][];
+            /**
+             * Format: date
+             * @description The studio's calendar day (IST). The web never computes "today" from the browser.
+             */
+            today: string;
+            truncated: boolean;
+            /**
+             * Format: date
+             * @description The Sunday that ends this week.
+             */
+            week_end: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -3870,6 +4297,103 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_milestone_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkStatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_task_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Task id */
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkStatusBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5616,6 +6140,51 @@ export interface operations {
             };
         };
     };
+    change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeAnswer"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description schedule_changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_studio_people: {
         parameters: {
             query?: never;
@@ -6340,6 +6909,42 @@ export interface operations {
                 content?: never;
             };
             /** @description project_archived */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description First day, `YYYY-MM-DD`. */
+                from: string | null;
+                /** @description Last day, `YYYY-MM-DD`. */
+                to: string | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduleView"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
