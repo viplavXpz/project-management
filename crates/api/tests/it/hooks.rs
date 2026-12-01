@@ -397,3 +397,85 @@ async fn unsubscribe_keeps_the_last_way_to_reach_someone(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await, json!({"error": "last_channel"}));
 }
+
+/// Plan 7 x 8 (H6): the provider webhooks and one-click unsubscribe authenticate by signature
+/// or token, never by cookie, so Plan 8's cross-site guard and control-character refusal must
+/// not stand in their way: a provider cannot change what it sends, and a refused webhook is
+/// retried for days.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn plan8_guards_let_provider_and_one_click_posts_through(pool: PgPool) {
+    let h = world(pool).await;
+    let u = client(&h).await;
+    let send = |req: axum::http::request::Builder, body: Vec<u8>| {
+        let h = &h;
+        async move {
+            let res = h.send(req.body(Body::from(body)).unwrap()).await;
+            let status = res.status();
+            let bytes = http_body_util::BodyExt::collect(res.into_body())
+                .await
+                .unwrap()
+                .to_bytes();
+            (status, String::from_utf8_lossy(&bytes).to_string())
+        }
+    };
+
+    // Meta posts JSON; a client's reply may hold a control character (and even NUL, which
+    // Postgres cannot store): acknowledged, and the reply is queued without it.
+    for (n, text) in ["Ring me \u{7} later", "Nul \u{0} here"].iter().enumerate() {
+        let body = meta_body(text)
+            .iter()
+            .copied()
+            .collect::<Vec<u8>>();
+        let body = String::from_utf8(body)
+            .unwrap()
+            .replace("wamid.IN1", &format!("wamid.CTRL{n}"))
+            .into_bytes();
+        let (status, _) = send(
+            Request::post("/api/hooks/whatsapp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-hub-signature-256", signature(&body)),
+            body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text:?}");
+    }
+    let texts: Vec<String> = sqlx::query_scalar(
+        "select data ->> 'text' from app.notify_outbox where source = 'inbound' order by at, id",
+    )
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .all(|t| !t.chars().any(api::security::is_bad_char)),
+        "{texts:?}"
+    );
+
+    // SES (SNS) with a browser's cross-site headers: the signature decides, not the guard.
+    let (status, body) = send(
+        Request::post("/api/hooks/ses")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ORIGIN, "https://evil.example")
+            .header("sec-fetch-site", "cross-site"),
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!body.contains("cross_site"), "{body}");
+
+    // One-click unsubscribe started from a webmail page (another site): the token decides.
+    let key = notify::config::unsubscribe_key(UNSUBSCRIBE_SECRET);
+    let token = notify::links::unsubscribe_token(&key, u, Category::Reviews, Channel::Email);
+    let (status, body) = send(
+        Request::post(format!(
+            "/api/notify/unsubscribe?u={u}&c=reviews&ch=email&t={token}"
+        ))
+        .header(header::ORIGIN, "https://mail.example.com")
+        .header("sec-fetch-site", "cross-site"),
+        b"List-Unsubscribe=One-Click".to_vec(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}

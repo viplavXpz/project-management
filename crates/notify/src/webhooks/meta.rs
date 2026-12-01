@@ -125,7 +125,13 @@ pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
                                 m.get("type").and_then(Value::as_str).unwrap_or("non-text")
                             )
                         },
-                        str::to_string,
+                        // NUL and the other C0 controls (tab and line breaks kept) never
+                        // reach the database: Postgres cannot store NUL in text (Plan 8 H6).
+                        |t| {
+                            t.chars()
+                                .filter(|c| *c >= ' ' || matches!(c, '\t' | '\n' | '\r'))
+                                .collect()
+                        },
                     );
                 out.push(MetaEvent::Inbound {
                     message_id: id.to_string(),
