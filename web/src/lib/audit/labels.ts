@@ -49,6 +49,7 @@ export const LABELS: Record<string, string> = {
 	// Dates and schedule
 	'date_change.requested': 'Asked for a date change',
 	'date_change.approved': 'Decided a date change',
+	'date_change.declined': 'Declined a date change',
 	'date_change.withdrawn': 'Withdrew a date change request',
 	'delay_flag.created': 'The client flagged a delay',
 	'calendar.updated': 'Changed the working calendar',
@@ -108,6 +109,7 @@ export const LABELS: Record<string, string> = {
 	'whatsapp.opted_out': 'Opted out of WhatsApp messages',
 	'whatsapp.opted_in': 'Opted in to WhatsApp messages',
 	'notification.failed_permanently': 'A notification could not be delivered',
+	'notify.email_resumed': 'Resumed notification emails',
 
 	// Plan 8 (H3 history export, H5 personal data and project media)
 	'history.exported': "Exported a project's decision history",
@@ -125,7 +127,11 @@ export const LABELS: Record<string, string> = {
  * Keys the source scan in `labels.test.ts` finds near audit code that are not audit actions at
  * all (so they never need a label). Nothing else belongs here: a real action gets a label.
  */
-export const RAW_KEYS: readonly string[] = ['preview_as.use'];
+export const RAW_KEYS: readonly string[] = [
+	'preview_as.use',
+	// Plan 7: an outbox action (a forwarded WhatsApp reply), never written to the audit log.
+	'whatsapp.inbound'
+];
 
 /** The sentence for an action; the raw key when no label exists. `data` refines a few actions. */
 export function actionLabel(action: string, data?: Record<string, unknown> | null): string {

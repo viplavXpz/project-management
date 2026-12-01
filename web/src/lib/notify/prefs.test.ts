@@ -47,14 +47,14 @@ describe('switchState', () => {
 		expect(switchState(recorded, 'whatsapp', settings())?.disabled).toBe(false);
 	});
 	it('counts WhatsApp as lost when the master switch is off', () => {
-		const off = settings({ whatsapp: { available: true, on: false, informed: true, unreachable: false, phone: '+9198' } });
+		const off = settings({ whatsapp: { available: true, on: false, informed: true, unreachable: false, opted_out_by_reply: false, phone: '+9198' } });
 		expect(switchState(recorded, 'email', off)?.disabled).toBe(true);
 		const wa = switchState(reviews, 'whatsapp', off);
 		expect(wa?.disabled).toBe(false);
 		expect(wa?.reason).toMatch(/turned off/i);
 	});
 	it('disables WhatsApp without a phone and says why', () => {
-		const none = settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false } });
+		const none = settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false, opted_out_by_reply: false } });
 		const wa = switchState(reviews, 'whatsapp', none);
 		expect(wa?.disabled).toBe(true);
 		expect(wa?.reason).toMatch(/phone number/i);
@@ -74,7 +74,7 @@ describe('statuses', () => {
 	});
 	it('words the WhatsApp status', () => {
 		expect(whatsappStatus(settings())).toBe('WhatsApp messages go to +919800000001.');
-		expect(whatsappStatus(settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false } }))).toMatch(/no phone/);
+		expect(whatsappStatus(settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false, opted_out_by_reply: false } }))).toMatch(/no phone/);
 	});
 });
 
@@ -87,7 +87,7 @@ describe('sending switched off (P-3)', () => {
 		expect(outsideSentence(settings({ whatsapp_live: false }))).toMatch(/WhatsApp is not switched on yet/);
 	});
 	it('shows the first sign-in notice only when WhatsApp is live', () => {
-		const fresh = { available: true, on: true, informed: false, unreachable: false, phone: '+9198' };
+		const fresh = { available: true, on: true, informed: false, unreachable: false, opted_out_by_reply: false, phone: '+9198' };
 		expect(firstSignInNoticeDue(settings({ whatsapp: fresh }))).toBe(true);
 		expect(firstSignInNoticeDue(settings({ whatsapp: fresh, whatsapp_live: false }))).toBe(false);
 		expect(firstSignInNoticeDue(settings({ whatsapp: { ...fresh, informed: true } }))).toBe(false);
