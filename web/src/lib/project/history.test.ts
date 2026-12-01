@@ -216,3 +216,84 @@ describe('via_phrases_match_domain', () => {
 		for (const c of CHANNELS) expect(viaPhrase(c as Channel)).toBe(fromRust[c]);
 	});
 });
+
+describe('history_lines_review_kinds', () => {
+	const hero = { milestone_name: 'Hero film', version_client_number: 2 };
+	const riya = { side: 'client' as const, name: 'Riya Shah' };
+
+	it('words a client send, approvals and an extra round for the client', () => {
+		expect(line(client({ kind: 'feedback_sent', by: riya, facts: { ...hero, round: 2, comments: 3 } }), 'client')).toEqual({
+			text: 'Feedback sent on Version 2 of Hero film (round 2) by Riya Shah'
+		});
+		expect(line(client({ kind: 'items_approved', by: riya, facts: { ...hero, round: 2, items_approved: 1 } }), 'client')).toEqual({
+			text: '1 item approved on Version 2 of Hero film by Riya Shah'
+		});
+		expect(line(client({ kind: 'version_approved', by: riya, facts: { ...hero, items_approved: 3 } }), 'client')).toEqual({
+			text: 'Version 2 of Hero film approved by Riya Shah'
+		});
+		expect(line(client({ kind: 'extra_round_requested', by: riya, facts: { ...hero, round: 4 } }), 'client')).toEqual({
+			text: 'Extra round asked for on Version 2 of Hero film (round 4) by Riya Shah'
+		});
+	});
+
+	it('says a recorded approval was the studio on the client’s behalf, with the note', () => {
+		const recorded = client({
+			kind: 'version_approved',
+			by: { side: 'studio' },
+			at: '2026-12-04T10:00:00Z',
+			happened_on: '2026-12-04',
+			on_behalf: { via: 'call', agreed_on: '2026-12-04', note: 'Riya approved it on the call.' },
+			facts: { ...hero, items_approved: 3 }
+		});
+		expect(line(recorded, 'client')).toEqual({
+			text: 'Version 2 of Hero film approved by the studio on your behalf · agreed on a call',
+			detail: '“Riya approved it on the call.”'
+		});
+		const forStudio = studio({
+			kind: 'version_approved',
+			actor_side: 'studio',
+			by: lena,
+			at: '2026-12-04T10:00:00Z',
+			happened_on: '2026-12-04',
+			on_behalf: {
+				via: 'call',
+				agreed_on: '2026-12-04',
+				note: 'Riya approved it on the call.',
+				recorded_by: lena,
+				recorded_at: '2026-12-04T10:00:00Z'
+			},
+			facts: { ...hero, items_approved: 3 }
+		});
+		expect(line(forStudio, 'studio').text).toBe('Version 2 of Hero film approved for the client by Lena Ortiz · agreed on a call');
+	});
+
+	it('words the studio’s own review events for both audiences', () => {
+		const declined = { kind: 'extra_round_decided' as const, facts: { ...hero, round: 4, decision: 'declined', reason: 'Out of scope.' } };
+		expect(line(client({ ...declined, by: { side: 'studio' } }), 'client')).toEqual({
+			text: 'Extra round 4 not accepted by the studio',
+			detail: '“Out of scope.”'
+		});
+		expect(line(studio({ ...declined, actor_side: 'studio', by: lena }), 'studio')).toEqual({
+			text: 'Extra round 4 not accepted by Lena Ortiz',
+			detail: '“Out of scope.”'
+		});
+		const accepted = { kind: 'extra_round_decided' as const, facts: { ...hero, round: 4, decision: 'approved' } };
+		expect(line(client({ ...accepted, by: { side: 'studio' } }), 'client').text).toBe('Extra round 4 accepted by the studio');
+		const reopened = { kind: 'review_reopened' as const, facts: { milestone_name: 'Hero film', reason: 'One more pass.' } };
+		expect(line(client({ ...reopened, by: { side: 'studio' } }), 'client')).toEqual({
+			text: 'Review of Hero film reopened by the studio',
+			detail: '“One more pass.”'
+		});
+		expect(line(studio({ ...reopened, actor_side: 'studio', by: lena }), 'studio').text).toBe(
+			'Review of Hero film reopened by Lena Ortiz'
+		);
+	});
+
+	it('every kind has a sentence for both audiences', () => {
+		const kinds = ['feedback_sent', 'items_approved', 'version_approved', 'extra_round_requested', 'extra_round_decided', 'review_reopened'] as const;
+		for (const kind of kinds) {
+			expect(line(client({ kind, by: riya, facts: { ...hero, round: 1, decision: 'approved' } }), 'client').text).not.toBe('');
+			expect(line(studio({ kind, facts: { ...hero, round: 1, decision: 'approved' } }), 'studio').text).not.toBe('');
+		}
+	});
+});

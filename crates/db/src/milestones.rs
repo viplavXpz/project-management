@@ -842,8 +842,8 @@ pub async fn set_status(
 /// `review_not_complete` unless the milestone is a review milestone that is Done.
 ///
 /// Under the project lock: the reopen columns are written first (the history row checks them),
-/// then the client-safe history row (`review_reopened`, the milestone's name only: the reason
-/// stays studio-side), then the status through `review_core::apply_review_status`, and the
+/// then the client-safe history row (`review_reopened` with the milestone's name and the reason:
+/// the client reads it, like a withdrawal reason), then the status through `review_core::apply_review_status`, and the
 /// audit entry `review.reopened` with the reason and before/after.
 pub async fn reopen_review(
     conn: &mut PgConnection,
@@ -896,7 +896,7 @@ pub async fn reopen_review(
             on_behalf: None,
             subject: id.as_uuid(),
             happened_on: domain::planning::today_ist(now),
-            facts: serde_json::json!({ "milestone_name": name }),
+            facts: serde_json::json!({ "milestone_name": name, "reason": reason }),
         },
         now,
     )

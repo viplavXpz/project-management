@@ -295,7 +295,8 @@ fn client_entry(r: MilestoneReview, preview: bool) -> MilestoneReviewClient {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ReopenBody {
-    /// Why the review is reopened (1–500 characters after trimming). Studio-only.
+    /// Why the review is reopened (1–500 characters after trimming). The client reads it in
+    /// the project history.
     pub reason: String,
 }
 

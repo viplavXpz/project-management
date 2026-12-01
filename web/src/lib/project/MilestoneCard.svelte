@@ -390,7 +390,12 @@
 		<FormMessage {message} />
 	{/if}
 
-	{#if canTaskEdit}
+	{#if milestone.kind === 'review'}
+		<!-- Plan 4 D18: a review milestone's status follows the review (share, approval, reopen). -->
+		<p class="muted" data-testid="status-follows-review">
+			{STATUS_LABEL[milestone.status]} · Follows the review
+		</p>
+	{:else if canTaskEdit}
 		<div class="statusrow">
 			<label>Status
 				<select

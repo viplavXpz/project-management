@@ -991,6 +991,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/milestones/{mid}/review/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reopen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/milestones/{mid}/slots": {
         parameters: {
             query?: never;
@@ -1225,6 +1241,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2243,6 +2275,11 @@ export interface components {
         Counters: {
             /** Format: int32 */
             at_risk: number;
+            /**
+             * Format: int32
+             * @description Projects whose client feedback is overdue (D21).
+             */
+            client_overdue: number;
             /** Format: int32 */
             due_this_week: number;
             /** Format: int32 */
@@ -2593,6 +2630,19 @@ export interface components {
             /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
             status: string;
         };
+        /** @description The review whose approval releases the finals (Plan 4 D23). */
+        FinalReviewRef: {
+            /**
+             * Format: int32
+             * @description "Version 2" as the client knows it.
+             */
+            client_number: number;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_name: string;
+            /** Format: uuid */
+            version_id: string;
+        };
         FinalVersionClient: {
             /** Format: int32 */
             client_number: number;
@@ -2931,6 +2981,93 @@ export interface components {
         MilestoneKind: "review" | "internal" | "delivery";
         /** @description Documentation-only union: the studio shape for studio users, the client shape for clients. */
         MilestoneListDoc: components["schemas"]["MilestoneStudioView"][] | components["schemas"]["MilestoneClientView"][];
+        /** @description One milestone's review as client users read it. */
+        MilestoneReviewClient: {
+            /** Format: int32 */
+            addressed_checked: number;
+            /** Format: int32 */
+            addressed_total: number;
+            /** Format: date */
+            approved_on?: string | null;
+            approved_on_behalf?: null | components["schemas"]["OnBehalfClient"];
+            /** Format: int32 */
+            client_number?: number | null;
+            /** Format: uuid */
+            current_version?: string | null;
+            /**
+             * Format: int32
+             * @description Draft comments of the client's team on the current version (0 in a preview).
+             */
+            drafts: number;
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: int32 */
+            items_approved: number;
+            /** Format: int32 */
+            items_total: number;
+            /** Format: int32 */
+            last_round?: number | null;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_kind: components["schemas"]["MilestoneKind"];
+            milestone_name: string;
+            milestone_status: components["schemas"]["WorkStatus"];
+            state: components["schemas"]["ReviewState"];
+            /** Format: date */
+            with_client_since?: string | null;
+        };
+        /** @description One milestone's review as studio users read it. */
+        MilestoneReviewStudio: {
+            /** Format: int32 */
+            addressed_checked: number;
+            /** Format: int32 */
+            addressed_total: number;
+            /** Format: date */
+            approved_on?: string | null;
+            approved_on_behalf?: null | components["schemas"]["OnBehalfStudio"];
+            /** Format: int32 */
+            client_number?: number | null;
+            /**
+             * Format: int64
+             * @description While the client holds it and its feedback is late (studio only, D21).
+             */
+            client_overdue_days?: number | null;
+            /** @description The client has started on the current version (D24: one bit, no count or content). */
+            client_started: boolean;
+            /** Format: uuid */
+            current_version?: string | null;
+            /**
+             * Format: uuid
+             * @description The pending extra-round request of the current version.
+             */
+            extra_request_id?: string | null;
+            /** Format: date */
+            feedback_due_on?: string | null;
+            /** Format: int32 */
+            items_approved: number;
+            /** Format: int32 */
+            items_total: number;
+            /**
+             * Format: int32
+             * @description The number of the last round sent on the current version.
+             */
+            last_round?: number | null;
+            /**
+             * Format: int32
+             * @description Logged client feedback on the current version not recorded yet (D38).
+             */
+            logged_count: number;
+            /** Format: uuid */
+            milestone_id: string;
+            milestone_kind: components["schemas"]["MilestoneKind"];
+            milestone_name: string;
+            milestone_status: components["schemas"]["WorkStatus"];
+            reopen_reason?: string | null;
+            reopened_at?: string | null;
+            state: components["schemas"]["ReviewState"];
+            /** Format: date */
+            with_client_since?: string | null;
+        };
         /** @description A milestone as studio users see it. */
         MilestoneStudioView: {
             /** Format: date */
@@ -2982,6 +3119,12 @@ export interface components {
              * @description An addressed comment of this milestone the client said still needs work (D16).
              */
             reopens?: string | null;
+        };
+        /** @description `422` for a release before the final review's approval. */
+        NotApproved: {
+            /** @description Always `not_approved`. */
+            error: string;
+            final_review: components["schemas"]["FinalReviewRef"];
         };
         NotCountedBody: {
             /** @description 1–500 characters. */
@@ -3212,6 +3355,11 @@ export interface components {
             archived: boolean;
             /** Format: date */
             delivery_date?: string | null;
+            /**
+             * Format: int32
+             * @description Approved extra rounds.
+             */
+            extra_rounds: number;
             /** @description Judged on the dates the client was given only. */
             health: components["schemas"]["Health"];
             /** Format: uuid */
@@ -3221,16 +3369,30 @@ export interface components {
             plan_update?: null | components["schemas"]["PlanUpdate"];
             /** Format: int32 */
             round_limit: number;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Counted rounds (D4).
+             */
             rounds_used: number;
             stage: components["schemas"]["Stage"];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
+            /**
+             * Format: date
+             * @description When it is the client's turn and they hold a review: the earliest feedback due day
+             *     ("Feedback was due Tue 2 Dec": no health penalty, D21).
+             */
+            turn_due_on?: string | null;
         };
         /** @description What studio users see of a project. */
         ProjectSummaryStudio: {
             archived: boolean;
             client_company_name: string;
+            /**
+             * Format: int64
+             * @description Studio only (D21): how many days the client's feedback is overdue, when it is.
+             */
+            client_overdue_days?: number | null;
             code: string;
             /**
              * Format: date
@@ -3240,6 +3402,11 @@ export interface components {
             created_on: string;
             /** Format: date */
             delivery_date?: string | null;
+            /**
+             * Format: int32
+             * @description Approved extra rounds ("1/3 +1 extra").
+             */
+            extra_rounds: number;
             feedback_send_mode: string;
             health: components["schemas"]["Health"];
             /** Format: uuid */
@@ -3252,12 +3419,17 @@ export interface components {
             round_limit: number;
             /**
              * Format: int32
-             * @description Always 0 until Plan 4 (review rounds).
+             * @description Counted rounds (D4): approved extra rounds included, declined and "not counted" ones not.
              */
             rounds_used: number;
             stage: components["schemas"]["Stage"];
             studio_note?: null | components["schemas"]["NoteView"];
             turn: components["schemas"]["Turn"];
+            /**
+             * Format: date
+             * @description When it is the client's turn and they hold a review: the earliest feedback due day.
+             */
+            turn_due_on?: string | null;
         };
         ProjectWatermarkBody: {
             enabled: boolean;
@@ -3432,6 +3604,25 @@ export interface components {
         };
         /** @enum {string} */
         ReviewState: "not_shared" | "with_client" | "with_studio" | "extra_pending" | "approved";
+        ReviewStateClient: {
+            milestones: components["schemas"]["MilestoneReviewClient"][];
+            powers: components["schemas"]["ClientPowers"];
+            round_next: components["schemas"]["RoundNext"];
+        };
+        /** @description The response is `ReviewStateStudio` for studio users and `ReviewStateClient` for clients. */
+        ReviewStateDoc: {
+            Studio: components["schemas"]["ReviewStateStudio"];
+        } | {
+            Client: components["schemas"]["ReviewStateClient"];
+        };
+        ReviewStateStudio: {
+            milestones: components["schemas"]["MilestoneReviewStudio"][];
+            /** @description Nobody at the client can approve in the portal: record their approval (D40). */
+            nobody_can_approve: boolean;
+            /** @description Nobody at the client can send feedback in the portal: log what they tell you (D40). */
+            nobody_can_send: boolean;
+            round_next: components["schemas"]["RoundNext"];
+        };
         RoleChoice: {
             /** @description The role holds `plan.confirm`. */
             can_confirm: boolean;
@@ -6578,6 +6769,57 @@ export interface operations {
             };
         };
     };
+    reopen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Milestone id */
+                mid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenBody"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description review_not_complete, note_required, note_too_long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list: {
         parameters: {
             query?: never;
@@ -7271,6 +7513,34 @@ export interface operations {
                 content?: never;
             };
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewStateDoc"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8333,11 +8603,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description not_approved names the final review; other codes are {error} */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["NotApproved"];
+                };
             };
         };
     };

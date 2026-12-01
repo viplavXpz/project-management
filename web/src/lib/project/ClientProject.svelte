@@ -10,6 +10,9 @@
 	import History from './History.svelte';
 	import { dayText, viaPhrase } from './history';
 	import ProjectPeople from './ProjectPeople.svelte';
+	import ReviewSummary from './ReviewSummary.svelte';
+	import { api } from '$lib/api/client';
+	import { clientActions, type ReviewStateClient } from './review-summary';
 	import type {
 		ClientMilestone,
 		ClientPlan,
@@ -51,9 +54,26 @@
 
 	const awaitingPlan = $derived(plan.plan_status === 'sent' && !!plan.snapshot);
 	const pending = $derived(dateChanges.filter((c) => c.status === 'pending'));
-	const needsYou = $derived(awaitingPlan || pending.length > 0);
+	// Plan 4 Slice D: the reviews waiting on the client join "Your action".
+	let review = $state<ReviewStateClient | null>(null);
+	const reviewActions = $derived(
+		review && !project.archived ? clientActions(id, review.milestones, review.powers, istToday()) : []
+	);
+	onMount(async () => {
+		try {
+			const res = await api(fetch, `/api/projects/${encodeURIComponent(id)}/review`);
+			if (res.ok) review = (await res.json()) as ReviewStateClient;
+		} catch {
+			// Extra information: "Your action" keeps the plan and date items.
+		}
+	});
+	const needsYou = $derived(awaitingPlan || pending.length > 0 || reviewActions.length > 0);
 	// Whether anything waiting is something this person can do themself.
-	const canActOnSomething = $derived((awaitingPlan && can.includes('plan.confirm')) || (pending.length > 0 && can.includes('date_change.decide')));
+	const canActOnSomething = $derived(
+		(awaitingPlan && can.includes('plan.confirm')) ||
+			(pending.length > 0 && can.includes('date_change.decide')) ||
+			reviewActions.length > 0
+	);
 	let working = $state('');
 	const canConfirm = $derived(can.includes('plan.confirm'));
 	const canDecide = $derived(can.includes('date_change.decide'));
@@ -200,7 +220,11 @@
 {#if project.plan_update === 'not_sent'}
 	<p class="studio-note" data-testid="plan-update">The studio is updating the plan. You'll be asked to confirm the changes here.</p>
 {/if}
-<p class="muted">Review rounds {project.rounds_used} of {project.round_limit}</p>
+<p class="muted" data-testid="rounds-used">
+	{project.round_limit === 0
+		? `Rounds used ${project.rounds_used} · every feedback round needs the studio's OK`
+		: `Rounds used ${project.rounds_used} of ${project.round_limit}`}{project.extra_rounds > 0 ? ` (+${project.extra_rounds} extra)` : ''}
+</p>
 <nav class="media-links" aria-label="Project files">
 	{#if can.includes('version.view_shared')}
 		<a href="/projects/{id}/versions/latest" data-testid="latest-version-link">Latest version</a>
@@ -280,11 +304,22 @@
 		</div>
 	{/each}
 
+	{#each reviewActions as a (a.key)}
+		<div class="item" data-testid="action-review">
+			<p>{a.text}</p>
+			{#if a.href}<a class="btn big" href={a.href}>{a.action}</a>{/if}
+		</div>
+	{/each}
+
 	{#if !needsYou}
 		<p class="muted">We'll let you know here when the studio needs something from you.</p>
 	{/if}
 	<FormMessage {message} />
 </section>
+
+{#if review}
+	<ReviewSummary projectId={id} audience="client" {can} archived={project.archived} {review} />
+{/if}
 
 <section aria-label="Progress">
 	<h2>Where things stand</h2>

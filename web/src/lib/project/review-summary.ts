@@ -1,0 +1,131 @@
+/**
+ * The review of each milestone as one sentence per audience (Plan 4 Slice D), and the client's
+ * "Your action" items it brings. The studio reads how late the client is; the client reads only
+ * when feedback was due, never a lateness penalty (D21). A recorded approval says who recorded
+ * it to the studio and "on your behalf" to the client, never a studio name (D41).
+ */
+import type { components } from '$lib/api/schema';
+import { dayText, viaPhrase } from './history';
+
+type S = components['schemas'];
+export type ReviewStudio = S['MilestoneReviewStudio'];
+export type ReviewClient = S['MilestoneReviewClient'];
+export type ReviewStateStudio = S['ReviewStateStudio'];
+export type ReviewStateClient = S['ReviewStateClient'];
+export type ClientPowers = S['ClientPowers'];
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A calendar day (`YYYY-MM-DD`) as "Tue 2 Dec", with no time zone involved. */
+export function shortDay(day: string): string {
+	const [y, m, d] = day.split('-').map(Number);
+	if (!y || !m || !d) return day;
+	const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+	return `${WEEKDAYS[wd]} ${d} ${MONTHS[m - 1]}`;
+}
+
+export interface ReviewLine {
+	text: string;
+	detail?: string;
+	/** `warn` for a late client or an extra round waiting; `good` once approved. */
+	tone: 'neutral' | 'warn' | 'good';
+}
+
+function line(text: string, tone: ReviewLine['tone'], detail?: string): ReviewLine {
+	return detail ? { text, detail, tone } : { text, tone };
+}
+
+function quoted(text: string | null | undefined): string | undefined {
+	const t = text?.trim();
+	return t ? `“${t}”` : undefined;
+}
+
+export function reviewLine(m: ReviewStudio, audience: 'studio', today: string): ReviewLine;
+export function reviewLine(m: ReviewClient, audience: 'client', today: string): ReviewLine;
+export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 'client', today: string): ReviewLine;
+export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 'client', today: string): ReviewLine {
+	const version = m.client_number ? `Version ${m.client_number}` : 'The version';
+	switch (m.state) {
+		case 'with_client': {
+			if (audience === 'studio') {
+				const s = m as ReviewStudio;
+				const since = s.with_client_since ? `With client since ${shortDay(s.with_client_since)}` : 'With client';
+				const days = s.client_overdue_days ?? 0;
+				if (days > 0) return line(`${since} · Client · ${days} ${days === 1 ? 'day' : 'days'} overdue`, 'warn');
+				return line(s.feedback_due_on ? `${since} · feedback due ${shortDay(s.feedback_due_on)}` : since, 'neutral');
+			}
+			const due = m.feedback_due_on;
+			if (!due) return line(`${version} is waiting on you`, 'neutral');
+			const verb = due < today ? 'feedback was due' : 'feedback due';
+			return line(`${version} is waiting on you · ${verb} ${shortDay(due)}`, 'neutral');
+		}
+		case 'with_studio': {
+			const round = m.last_round ? ` (round ${m.last_round})` : '';
+			return line(
+				audience === 'studio' ? `Changes requested${round}` : `Your feedback is with the studio${round}`,
+				'neutral'
+			);
+		}
+		case 'extra_pending':
+			return audience === 'studio'
+				? line('Extra round waiting for a Lead', 'warn')
+				: line('Waiting for the studio to accept your extra round', 'neutral');
+		case 'approved': {
+			const on = m.approved_on ? dayText(m.approved_on, today) : '';
+			const ob = m.approved_on_behalf;
+			if (!ob) return line(on ? `Approved ${on}` : 'Approved', 'good');
+			const agreed = `agreed ${viaPhrase(ob.via)}, ${dayText(ob.agreed_on, today)}`;
+			if (audience === 'studio') {
+				const by = (ob as S['OnBehalfStudio']).recorded_by?.name ?? 'Studio';
+				return line(`Approved for the client by ${by} · ${agreed}`, 'good', quoted(ob.note));
+			}
+			return line(`Approved by the studio on your behalf · ${agreed}`, 'good', quoted(ob.note));
+		}
+		default:
+			return line('Nothing shared for review yet', 'neutral');
+	}
+}
+
+export interface ActionItem {
+	key: string;
+	text: string;
+	href?: string;
+	action?: string;
+}
+
+/** The client's "Your action" items from the reviews: what to review, drafts to send, extra rounds waiting. */
+export function clientActions(
+	projectId: string,
+	reviews: ReviewClient[],
+	powers: ClientPowers,
+	today: string
+): ActionItem[] {
+	const out: ActionItem[] = [];
+	for (const m of reviews) {
+		if (m.state === 'with_client' && m.current_version) {
+			const due = m.feedback_due_on
+				? ` · ${m.feedback_due_on < today ? 'feedback was due' : 'feedback due'} ${shortDay(m.feedback_due_on)}`
+				: '';
+			out.push({
+				key: `review-${m.milestone_id}`,
+				text: `Review Version ${m.client_number ?? ''} of ${m.milestone_name}${due}`.replace('Version  of', 'the version of'),
+				href: `/projects/${projectId}/versions/${m.current_version}`,
+				action: 'Open the review'
+			});
+		}
+		if (powers.send && m.drafts > 0 && m.state !== 'approved') {
+			out.push({
+				key: `drafts-${m.milestone_id}`,
+				text: `Your team has ${m.drafts} draft ${m.drafts === 1 ? 'comment' : 'comments'} waiting to be sent`
+			});
+		}
+		if (m.state === 'extra_pending') {
+			out.push({
+				key: `extra-${m.milestone_id}`,
+				text: `Waiting for the studio to accept your extra round (${m.milestone_name})`
+			});
+		}
+	}
+	return out;
+}

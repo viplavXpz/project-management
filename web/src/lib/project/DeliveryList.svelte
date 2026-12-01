@@ -25,6 +25,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { outcomeOf, recordDecision } from '$lib/ui/record.svelte';
 	import {
 		MAX_WITHDRAW_REASON,
 		downloadPath,
@@ -45,7 +46,15 @@
 		deliveryMilestone: { id: string; name: string } | null;
 		archived: boolean;
 		readOnly: boolean;
-		can: { upload: boolean; release: boolean; manageSlots: boolean; downloadAny: boolean; downloadReleased: boolean };
+		can: {
+			upload: boolean;
+			release: boolean;
+			manageSlots: boolean;
+			downloadAny: boolean;
+			downloadReleased: boolean;
+			/** `client_decision.record`: may record the client's approval of the final review. */
+			record?: boolean;
+		};
 		/** The delivery milestone's item names (numbering and clashes of new master names). */
 		slotNames: string[];
 	};
@@ -93,11 +102,64 @@
 			confirmLabel: again ? 'Release again' : 'Release to client'
 		});
 		if (!ok) return;
+		await releaseNow(v, key, again);
+	}
+
+	async function releaseNow(v: FinalVersionStudio, key: string, again: boolean) {
+		gate[key] = null;
 		const result = await mutator.run(
 			() => api(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}/release`, { method: 'POST' }),
 			{ done: `${again ? 'Released to the client again' : 'Released to the client'}. ${NOT_NOTIFIED}` }
 		);
-		messages[key] = messageOf(result, { confirmed: true });
+		if (result.status === 'error' && result.code === 'not_approved' && result.res) {
+			// Plan 4 D23: no override. Name the review whose approval releases the finals.
+			try {
+				const body = (await result.res.clone().json()) as { final_review?: FinalReviewRef };
+				if (body.final_review) {
+					gate[key] = body.final_review;
+					messages[key] = `The client has not approved Version ${body.final_review.client_number} of ${body.final_review.milestone_name} in the portal.`;
+					return;
+				}
+			} catch {
+				// Fall through to the plain sentence.
+			}
+		}
+		messages[key] =
+			result.status === 'error' && result.code === 'plan_not_confirmed'
+				? 'The client has not confirmed a plan yet. Confirm it with them (or record their confirmation) before releasing.'
+				: messageOf(result, { confirmed: true });
+	}
+
+	// ---- The release gate (Plan 4 D23): the review whose approval releases, per final. ----
+	type FinalReviewRef = { milestone_id: string; milestone_name: string; version_id: string; client_number: number };
+	let gate = $state<Record<string, FinalReviewRef | null>>({});
+
+	/** Record the client's approval of the review the gate names, then release. */
+	async function recordThenRelease(v: FinalVersionStudio, key: string) {
+		const r = gate[key];
+		if (!r) return;
+		let recorded = false;
+		await recordDecision({
+			title: "Record the client's approval",
+			summary: `Approve Version ${r.client_number} of ${r.milestone_name} for the client?`,
+			confirmLabel: 'Record approval',
+			submit: async (agreed) => {
+				const result = await mutator.run(
+					() =>
+						sendJson(
+							fetch,
+							'POST',
+							`/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(r.version_id)}/record-approval`,
+							{ agreed }
+						),
+					{ invalidate: false, done: "The client's approval is recorded." }
+				);
+				if (result.status === 'ok') recorded = true;
+				else if (result.status === 'error') messages[key] = messageOf(result);
+				return outcomeOf(result);
+			}
+		});
+		if (recorded) await releaseNow(v, key, !!v.withdrawn_at);
 	}
 
 	// ---- Taking a release back (Plan 3B D11): a modal dialog with a required reason. ----
@@ -399,6 +461,19 @@
 						</button>
 					{/if}
 					<FormMessage message={messages[`release-${v.id}`] ?? ''} />
+					{#if gate[`release-${v.id}`]}
+						<div class="gate" data-testid="release-gate">
+							{#if s.can.record}
+								<button type="button" class="btn secondary" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
+									Record their approval
+								</button>
+								<p class="hint">If they approved outside the portal, record it with how and when; then the files are released.</p>
+							{:else}
+								<p class="hint">A Lead can record the client's approval if they gave it outside the portal.</p>
+							{/if}
+							<a href="/projects/{s.project}/versions/{gate[`release-${v.id}`]?.version_id}">Open the review</a>
+						</div>
+					{/if}
 				</div>
 			{/if}
 			{#if v.released_at && s.can.release && !s.readOnly}

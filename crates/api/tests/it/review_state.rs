@@ -685,9 +685,10 @@ async fn reopen_review_route(pool: PgPool) {
         )
         .await;
     assert!(history.to_string().contains("review_reopened"), "{history}");
+    // The client reads the reason in the history, as with a withdrawal reason.
     assert!(
-        !history.to_string().contains("logo"),
-        "the reason stays studio-side: {history}"
+        history.to_string().contains("One more pass on the logo."),
+        "{history}"
     );
 }
 

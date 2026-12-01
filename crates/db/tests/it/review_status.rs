@@ -499,8 +499,8 @@ async fn reopen_review_sets_in_progress_and_keeps_approvals(pool: PgPool) {
         .unwrap();
     assert_eq!(reopen.1, w.m1.as_uuid());
     assert_eq!(reopen.2["milestone_name"], "Layout review");
-    // The reason stays studio-side: the history row is client-readable.
-    assert_eq!(reopen.2.get("reason"), None);
+    // The client reads the reason in the history (ReviewEventFacts.reason).
+    assert_eq!(reopen.2["reason"], "One more pass.");
 
     // Reopened once already: not complete-and-done any more.
     assert_eq!(
