@@ -285,9 +285,20 @@ fn text(v: &Value, k: &str) -> String {
         .to_string()
 }
 
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The message of a person's reminders of one day. One item reads as the single reminder;
 /// several read as a list ("2 things are waiting for you", one line each). The WhatsApp
-/// message uses `xp_reminder` with the projects, the count and the most pressing due day.
+/// message uses `xp_reminder` ("Hi {name}, a friendly reminder about {projects}: {what}, {when}.")
+/// with the projects, "N things are waiting for you" and the most pressing due day ("the
+/// earliest due today"), so one body reads well for one item or many.
 pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
     let n = items.len().max(1);
     let (title, body, project, what, when) = if let [one] = items {
@@ -309,10 +320,10 @@ pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
         // The most pressing: the oldest overdue day, else today, else tomorrow.
         let mut by_due: Vec<&Value> = items.iter().collect();
         by_due.sort_by_key(|i| text(i, "due_on"));
-        let when = by_due
-            .first()
-            .map(|i| text(i, "when"))
-            .unwrap_or_else(|| "soon".to_string());
+        let when = by_due.first().map_or_else(
+            || "the earliest soon".to_string(),
+            |i| format!("the earliest {}", text(i, "when")),
+        );
         (
             format!("{n} things are waiting for you"),
             items
@@ -320,8 +331,8 @@ pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
                 .map(|i| format!("{}.", text(i, "title")))
                 .collect::<Vec<_>>()
                 .join(" "),
-            projects.join(", "),
-            format!("{n} things"),
+            and_list(&projects),
+            format!("{n} things are waiting for you"),
             when,
         )
     };

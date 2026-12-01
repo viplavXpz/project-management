@@ -513,3 +513,59 @@ async fn needs_you_and_reminders_agree(pool: PgPool) {
         "everyone who sees it"
     );
 }
+
+/// The `xp_reminder` WhatsApp text as Meta would show it, for one item and for a day's list
+/// (the owner submits this body; its four parameters stay four).
+#[test]
+fn reminder_template_reads_well_for_one_or_many() {
+    use domain::notify::templates;
+    use serde_json::json;
+    let render = |c: &domain::notify::wording::Composed| {
+        let wa = c.whatsapp.as_ref().unwrap();
+        let t = templates::get(wa.template).unwrap();
+        assert_eq!(wa.params.len(), t.params, "param count");
+        let mut out = t.body.to_string();
+        for (i, p) in wa.params.iter().enumerate() {
+            out = out.replace(&format!("{{{{{}}}}}", i + 1), p);
+        }
+        out
+    };
+    let item = |title: &str, project: &str, what: &str, when: &str, due: &str| {
+        json!({"title": title, "project": project, "what": what, "when": when, "due_on": due})
+    };
+    let one = [item(
+        "Kestrel film: your feedback on Lighting V3 is due tomorrow",
+        "Kestrel film",
+        "your feedback on Lighting V3",
+        "due tomorrow",
+        "2026-12-04",
+    )];
+    assert_eq!(
+        render(&reminders::compose_batch(&one, "Riya")),
+        "Hi Riya, a friendly reminder about Kestrel film: your feedback on Lighting V3, due \
+         tomorrow. Tap the button to open the portal."
+    );
+    let many = [
+        one[0].clone(),
+        item(
+            "Kestrel film: confirming the plan was due Tue 1 Dec",
+            "Kestrel film",
+            "confirming the plan",
+            "was due Tue 1 Dec",
+            "2026-12-01",
+        ),
+        item(
+            "Lumen film: the date change for Hero is due today",
+            "Lumen film",
+            "the date change for Hero",
+            "due today",
+            "2026-12-03",
+        ),
+    ];
+    let text = render(&reminders::compose_batch(&many, "Riya"));
+    assert_eq!(
+        text,
+        "Hi Riya, a friendly reminder about Kestrel film and Lumen film: 3 things are waiting \
+         for you, the earliest was due Tue 1 Dec. Tap the button to open the portal."
+    );
+}

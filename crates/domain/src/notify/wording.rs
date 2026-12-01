@@ -813,15 +813,15 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             let (title, when) = match step {
                 Step::DayBefore => (
                     format!("{}: {what} is due tomorrow", project.name),
-                    "tomorrow".to_string(),
+                    "due tomorrow".to_string(),
                 ),
                 Step::DueDay => (
                     format!("{}: {what} is due today", project.name),
-                    "today".to_string(),
+                    "due today".to_string(),
                 ),
                 Step::Overdue(_) => (
                     format!("{}: {what} was due {}", project.name, day(*due_on)),
-                    day(*due_on),
+                    format!("was due {}", day(*due_on)),
                 ),
             };
             let body = match reminder_what {

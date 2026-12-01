@@ -95,12 +95,12 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_reminder",
         params: 4,
-        body: "Hi {{1}}, a friendly reminder about {{2}}: {{3}}, due {{4}}, is waiting for you. Tap the button to open it.",
+        body: "Hi {{1}}, a friendly reminder about {{2}}: {{3}}, {{4}}. Tap the button to open the portal.",
         samples: &[
             "Asha",
             "Lumen film",
             "your feedback on Lighting V3",
-            "tomorrow",
+            "due tomorrow",
         ],
     },
     Template {
@@ -212,7 +212,7 @@ mod tests {
         ),
         (
             "xp_reminder",
-            "Hi {{1}}, a friendly reminder about {{2}}: {{3}}, due {{4}}, is waiting for you. Tap the button to open it.",
+            "Hi {{1}}, a friendly reminder about {{2}}: {{3}}, {{4}}. Tap the button to open the portal.",
         ),
         (
             "xp_feedback_arrived",

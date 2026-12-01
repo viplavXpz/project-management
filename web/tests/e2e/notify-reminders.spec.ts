@@ -44,7 +44,7 @@ test("client_reminder_lands_on_review", async ({ page, request }) => {
     );
     wa = (await res.json()).whatsapp.filter(
       (m: SentWhatsApp) =>
-        m.template === "xp_reminder" && m.body[3] === "tomorrow",
+        m.template === "xp_reminder" && m.body[3] === "due tomorrow",
     );
   }
   expect(wa).toHaveLength(1);
