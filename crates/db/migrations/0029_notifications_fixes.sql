@@ -303,3 +303,27 @@ alter table app.notifications add constraint notifications_category_check check 
     'reviews', 'plans_dates', 'rounds', 'delivery', 'recorded_for_you', 'studio_notes',
     'reminders', 'feedback', 'client_answers', 'my_work', 'team_recorded', 'client_delays',
     'clashes', 'digest', 'admin_alerts'));
+
+------------------------------------------------------------------------------------------
+-- Final merge (Plan 6 x 7): the notifier's read of a project's client contact. Plan 6's
+-- `app.project_contact()` is the client's read (name and email, inside the caller's visible
+-- projects); the notifier has no user context and needs the person, so this is its studio-side
+-- twin with the same eligibility (studio-wide role holding studio_note.post, active, not a
+-- freelancer) and reach rules. Used for the email Reply-To and as the first recipient of a
+-- client's WhatsApp reply.
+------------------------------------------------------------------------------------------
+
+create function app.notify_project_contact(p_project uuid)
+returns table (user_id uuid, email text)
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select u.id, u.email::text
+    from app.projects p
+    join app.users u on u.id = p.contact_user_id and u.studio_id = p.studio_id
+    where p.id = p_project
+      and app.contact_eligible_raw(u.id, p.studio_id)
+      and app.contact_reaches_raw(u.id, p.id)
+$$;
+revoke all on function app.notify_project_contact(uuid) from public;
+grant execute on function app.notify_project_contact(uuid) to xp_notifier;

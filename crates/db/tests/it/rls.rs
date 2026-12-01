@@ -1123,6 +1123,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "contact_reaches_raw",
             // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
             "live_prune",
+            // Plan 6 x 7: the notifier's read of the project contact (xp_notifier only).
+            "notify_project_contact",
         ];
         assert_eq!(
             app_exec,

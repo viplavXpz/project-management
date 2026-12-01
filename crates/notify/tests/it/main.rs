@@ -7,6 +7,7 @@ mod digest;
 mod fanout;
 mod fixes;
 mod outbox;
+mod plan6;
 mod recipients;
 mod reminders;
 mod webhooks;

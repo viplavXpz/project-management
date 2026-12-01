@@ -271,7 +271,13 @@ fn recount(send: &SendRow, left: &[Value]) -> Value {
     payload
 }
 
-fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) -> EmailMessage {
+fn build_email(
+    cfg: &NotifierConfig,
+    send: &SendRow,
+    payload: &Value,
+    to: &str,
+    reply_to: Option<String>,
+) -> EmailMessage {
     let origin = &cfg.app_origin;
     // The studio inbox's copy of a WhatsApp reply (S3): no person's notice, mute or link.
     let to_inbox = payload.get("inbox").and_then(Value::as_bool) == Some(true);
@@ -344,7 +350,7 @@ fn build_email(cfg: &NotifierConfig, send: &SendRow, payload: &Value, to: &str) 
         html: Some(html),
         configuration_set: cfg.ses_notify_configuration_set.clone(),
         from: (!cfg.ses_notify_from.is_empty()).then(|| cfg.ses_notify_from.clone()),
-        reply_to: cfg.reply_to.clone(),
+        reply_to: reply_to.or_else(|| cfg.reply_to.clone()),
         headers,
     }
 }
@@ -453,6 +459,8 @@ pub async fn deliver_once(
     {
         let mut conn = db.acquire().await?;
         let mut windows: std::collections::HashMap<StudioId, Vec<Uuid>> = Default::default();
+        // Each project's contact email for the Reply-To, read once per pass.
+        let mut reply_tos: std::collections::HashMap<ProjectId, Option<String>> = Default::default();
         for mut send in claimed {
             if send.attempts > MAX_ATTEMPTS {
                 decided.push((send, None, Outcome::Failed("lease_lost".into())));
@@ -509,7 +517,8 @@ pub async fn deliver_once(
                     _ if s.stand_in_email => Outcome::Failed("stand_in_provider".into()),
                     None => Outcome::Failed("no_inbox".into()),
                     Some(to) => {
-                        let message = Message::Email(build_email(cfg, &send, &send.payload, to));
+                        let message =
+                            Message::Email(build_email(cfg, &send, &send.payload, to, None));
                         ready.push(Ready {
                             send,
                             contact,
@@ -563,11 +572,25 @@ pub async fn deliver_once(
                 ));
                 continue;
             }
+            // S1-R9 + Plan 6: a client's reply to a project email reaches the project's contact
+            // Lead; studio people, and projects without a contact, reply to the studio inbox.
+            let reply_to = match (send.channel, contact.side, send.project) {
+                (Channel::Email, Side::Client, Some(p)) => match reply_tos.get(&p) {
+                    Some(c) => c.clone(),
+                    None => {
+                        let c = db::notify_side::project_contact(&mut conn, p)
+                            .await?
+                            .and_then(|(_, email)| email);
+                        reply_tos.insert(p, c.clone());
+                        c
+                    }
+                },
+                _ => None,
+            };
             let message = match send.channel {
-                Channel::Email => contact
-                    .email
-                    .as_deref()
-                    .map(|to| Message::Email(build_email(cfg, &send, &send.payload, to))),
+                Channel::Email => contact.email.as_deref().map(|to| {
+                    Message::Email(build_email(cfg, &send, &send.payload, to, reply_to))
+                }),
                 _ => contact
                     .phone
                     .as_deref()

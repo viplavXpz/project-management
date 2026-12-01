@@ -44,17 +44,16 @@ pub struct Loaded {
     pub inbox: bool,
 }
 
-/// The Lead who is a project's contact for the client (Plan 6's project contact).
-///
-/// Plan 6 is not merged into this branch, so there is no contact to read yet and this returns
-/// `None`: replies go to the studio inbox. After the Plan 6 merge, read its contact column
-/// here (and `deliver::build_email` can set Reply-To from it, S1-R9); nothing else changes.
+/// The Lead who is a project's contact for the client (Plan 6's project contact), while they
+/// may be one: the first recipient of a client's WhatsApp reply (the studio inbox when there is
+/// none). `deliver` reads the same contact's email for the Reply-To (S1-R9).
 pub async fn project_contact(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<UserId>, sqlx::Error> {
-    let _ = (conn, project);
-    Ok(None)
+    Ok(db::notify_side::project_contact(conn, project)
+        .await?
+        .map(|(user, _)| user))
 }
 
 /// The project of a row whose audit data names none (F-R8): from its subject.

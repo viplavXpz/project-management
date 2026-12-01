@@ -213,6 +213,21 @@ pub async fn principals_for_project(
     Ok(all.into_iter().filter(|p| reaches(p, project)).collect())
 }
 
+/// A project's client contact (Plan 6 S2) as the notifier needs it: the person and their email,
+/// only while they may be the contact (`app.notify_project_contact`, the studio-side twin of
+/// Plan 6's `app.project_contact`).
+pub async fn project_contact(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Option<(UserId, Option<String>)>, sqlx::Error> {
+    let row: Option<(Uuid, Option<String>)> =
+        sqlx::query_as("select user_id, email from app.notify_project_contact($1)")
+            .bind(project.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.map(|(u, e)| (UserId(u), e)))
+}
+
 /// Every active studio principal of `studio` (for studio-global rules: the digest, alerts,
 /// double-booking). Sorted by user id.
 pub async fn studio_principals(
