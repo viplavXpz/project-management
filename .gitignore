@@ -11,3 +11,5 @@ web/static/vendor/
 web/test-results/
 web/playwright-report/
 deploy/backup/local/
+/deploy/render/dist/
+/deploy/render/node_modules/

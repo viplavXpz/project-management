@@ -9,6 +9,7 @@
 	import { istToday } from '$lib/format';
 	import { clientStatusText, loggedLine, markSummary, studioStatusText } from './vocabulary';
 	import { authorName, isStudioComment, isUnsent, type Comment } from './types';
+	import SnapshotThumb from './SnapshotThumb.svelte';
 	import StudioCardActions from './StudioCardActions.svelte';
 	import VerdictButtons from './VerdictButtons.svelte';
 
@@ -108,6 +109,7 @@
 	{/if}
 	{#if side === 'studio'}
 		<!-- slice C: snapshot thumb, slice E: studio card actions (one line each) -->
+		{#if c.number != null && !unsent}<SnapshotThumb comment={c} />{/if}
 		{#if isStudioComment(c)}<StudioCardActions comment={c} />{/if}
 		{#if isStudioComment(c) && c.logged_by}
 			<p class="muted small">Logged by {c.logged_by.name}</p>

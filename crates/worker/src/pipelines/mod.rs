@@ -8,6 +8,8 @@
 pub mod final_brief;
 pub mod image;
 pub mod model;
+pub mod model_render;
+pub mod snapshot;
 pub mod verify;
 pub mod video;
 
@@ -19,6 +21,7 @@ use db::worker_side::{FileForJob, ProbeRow};
 use domain::clock::Clock;
 use domain::media::{FailureClass, Fps, JobKind, Rendition, failure_class};
 use serde_json::Value;
+use sqlx::PgPool;
 use storage::ObjectStore;
 use tokio_util::sync::CancellationToken;
 
@@ -46,22 +49,56 @@ impl JobCtx<'_> {
     /// More than scratch can ever hold is `too_large_for_scratch` (permanent); not now is
     /// [`SCRATCH_FULL`] (the runner defers the job).
     pub fn grow_scratch(&self, needed: u64) -> Result<(), PipelineError> {
-        let Some(r) = self.scratch else {
-            return Ok(());
-        };
-        match r.grow_to(needed) {
-            Ok(Grow::Grown) => Ok(()),
-            Ok(Grow::NeverFits) => Err(PipelineError::Permanent(
-                "too_large_for_scratch",
-                format!("needs {needed} bytes of scratch, more than this worker has"),
-            )),
-            Ok(Grow::NotNow) => Err(PipelineError::Transient(
-                SCRATCH_FULL,
-                format!("needs {needed} bytes of scratch"),
-            )),
-            Err(e) => Err(PipelineError::Transient("scratch_io", e.to_string())),
-        }
+        grow(self.scratch, needed)
     }
+}
+
+fn grow(scratch: Option<&Reservation>, needed: u64) -> Result<(), PipelineError> {
+    let Some(r) = scratch else {
+        return Ok(());
+    };
+    match r.grow_to(needed) {
+        Ok(Grow::Grown) => Ok(()),
+        Ok(Grow::NeverFits) => Err(PipelineError::Permanent(
+            "too_large_for_scratch",
+            format!("needs {needed} bytes of scratch, more than this worker has"),
+        )),
+        Ok(Grow::NotNow) => Err(PipelineError::Transient(
+            SCRATCH_FULL,
+            format!("needs {needed} bytes of scratch"),
+        )),
+        Err(e) => Err(PipelineError::Transient("scratch_io", e.to_string())),
+    }
+}
+
+/// Everything a snapshot or poster job may use (Plan 4 Slice C). Unlike [`JobCtx`] it has no
+/// file: these jobs read the database themselves (a comment's anchor, a model's `glb_web`) and
+/// their result is one image, committed by the runner through `commit_snapshot` or
+/// `commit_poster`, never a file result.
+pub struct RenderCtx<'a> {
+    pub job: &'a Claimed,
+    pub db: &'a PgPool,
+    pub dir: &'a JobDir,
+    pub store: &'a dyn ObjectStore,
+    pub cancel: CancellationToken,
+    pub clock: &'a dyn Clock,
+    pub scratch: Option<&'a Reservation>,
+}
+
+impl RenderCtx<'_> {
+    /// As [`JobCtx::grow_scratch`].
+    pub fn grow_scratch(&self, needed: u64) -> Result<(), PipelineError> {
+        grow(self.scratch, needed)
+    }
+}
+
+/// An image a snapshot or poster job made, in scratch, not yet uploaded.
+#[derive(Debug, Clone)]
+pub struct Rendered {
+    pub local: PathBuf,
+    pub content_type: &'static str,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// What processing learned about the original.

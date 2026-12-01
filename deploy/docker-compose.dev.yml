@@ -52,6 +52,7 @@ services:
       WORKER_DATABASE_URL: postgres://xp_worker:xp_worker_dev@host.docker.internal:5544/xperienz
       WORKER_POOL: ${WORKER_POOL:-general}
       SCRATCH_DIR: /scratch/dev
+      RENDER_URL: http://render:8090
       STORAGE_PROVIDER: s3
       STORAGE_ENDPOINT: http://garage:3900
       STORAGE_PUBLIC_ENDPOINT: http://localhost:3900
@@ -99,6 +100,28 @@ services:
       worker-dev:
         # worker-dev builds the image both use.
         condition: service_started
+  # The 3D render service for dev and tests (Plan 4, D30), on the compose network only (no ports).
+  # The workers share its scratch volume:
+  #   docker compose -f deploy/docker-compose.dev.yml --profile worker up -d render
+  render:
+    build:
+      context: ..
+      dockerfile: deploy/render.Dockerfile
+    image: xp-test-render
+    container_name: xp-test-render
+    profiles: ["worker"]
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop:
+      - ALL
+    environment:
+      SCRATCH_ROOT: /scratch
+    volumes:
+      - worker-dev-scratch:/scratch:ro
   # Worker tests that need the media tools (Unix-only and pipeline tests), inside the same tool
 
   # image as production, with the source mounted and a cached target directory:
