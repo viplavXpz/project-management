@@ -42,6 +42,8 @@ pub mod my_work;
 pub mod notes;
 // Plan 7
 pub mod notices;
+// Plan 7 x 8 (C7-3): notification data in the personal-data export and erasure.
+pub mod notify;
 pub mod notify_side;
 pub mod on_behalf;
 pub mod otp;

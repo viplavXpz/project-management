@@ -81,6 +81,8 @@ const ALL_TABLES: &[&str] = &[
     "ops_backup_runs",
     // Plan 8 fix round (gate S-1/P-2): the per-person sign-in alert rows.
     "ops_sign_in_alerts",
+    // Plan 7 x 8 (C7-3): hashes of opted-out numbers of erased people.
+    "notify_whatsapp_tombstones",
 ];
 
 /// Tables xp_app must not touch directly (ruling R3): only via SECURITY DEFINER functions,
@@ -93,6 +95,7 @@ const NO_DIRECT_ACCESS: &[&str] = &[
     "live_state",
     "notify_outbox",
     "notify_provider_events",
+    "notify_whatsapp_tombstones",
     "otp_challenges",
     "ops_backup_runs",
     "ops_sign_in_alerts",
@@ -552,6 +555,7 @@ async fn populate_everything(w: &World) {
         "insert into app.notify_prefs (user_id, studio_id, category, channel, enabled)          values ($2, $1, 'reviews', 'email', false)",
         "insert into app.whatsapp_consent (studio_id, user_id, event, source, at)          values ($1, $2, 'informed', 'portal', now())",
         "insert into app.notify_channel_state (studio_id, channel) values ($1, 'email')",
+        "insert into app.notify_whatsapp_tombstones (studio_id, phone_sha256, at)          select $1, encode(sha256(convert_to($2::text, 'UTF8')), 'hex'), now()",
         "insert into app.notify_provider_events (studio_id, provider, kind, at)          values ($1, 'ses', 'delivery', now())",
     ] {
         sqlx::query(sql)
@@ -1037,9 +1041,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "notify_apply_provider_event",
         "notify_context_is_studio",
         "notify_enqueue_test",
+        "notify_forget_person",
         "notify_from_audit",
         "notify_from_history",
         "notify_notice_target",
+        "notify_person_data",
+        "notify_project_contact",
         "notify_raise_alert",
         "notify_recent_alerts",
         "notify_set_suppressed",

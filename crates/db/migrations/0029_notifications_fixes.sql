@@ -341,3 +341,126 @@ as $$
 $$;
 revoke all on function app.notify_project_contact(uuid) from public;
 grant execute on function app.notify_project_contact(uuid) to xp_notifier;
+
+------------------------------------------------------------------------------------------
+-- Final merge (Plan 7 x 8, contract C7-3): a person's notification data in Plan 8's export
+-- and erasure. Both run as xp_app inside the acting Admin's context and need users.manage in
+-- the person's studio (as app.privacy_erase_user). Message text never leaves: the export has
+-- metadata only, and erasure deletes the rows that hold text.
+------------------------------------------------------------------------------------------
+
+-- A number that opted out of WhatsApp, kept after its person was erased: only a SHA-256 of
+-- the E.164 number, so the number is never messaged again (whoever has it next).
+create table app.notify_whatsapp_tombstones (
+    studio_id    uuid not null references app.studios (id),
+    phone_sha256 text not null check (phone_sha256 ~ '^[0-9a-f]{64}$'),
+    at           timestamptz not null,
+    primary key (studio_id, phone_sha256)
+);
+alter table app.notify_whatsapp_tombstones enable row level security;
+alter table app.notify_whatsapp_tombstones force row level security;
+create policy owner_all on app.notify_whatsapp_tombstones as permissive for all
+    to xp_migrator using (true) with check (true);
+create policy notifier_select on app.notify_whatsapp_tombstones as permissive for select
+    to xp_notifier using (true);
+grant select on app.notify_whatsapp_tombstones to xp_notifier;
+
+create function app.notify_phone_hash(p_phone text) returns text
+language sql immutable
+set search_path = app, pg_temp
+as $$
+    select encode(sha256(convert_to(p_phone, 'UTF8')), 'hex')
+$$;
+revoke all on function app.notify_phone_hash(text) from public;
+grant execute on function app.notify_phone_hash(text) to xp_app, xp_notifier;
+
+create function app.notify_person_data(p_user uuid) returns jsonb
+language plpgsql stable security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'personal data needs users.manage' using errcode = '42501';
+    end if;
+    if not exists (select 1 from app.users u where u.id = p_user and u.studio_id = v_studio) then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
+    return jsonb_build_object(
+        'preferences', coalesce((
+            select jsonb_agg(jsonb_build_object('category', p.category, 'channel', p.channel,
+                                                'enabled', p.enabled) order by p.category, p.channel)
+            from app.notify_prefs p where p.user_id = p_user), '[]'::jsonb),
+        'time_zone', (select f.time_zone from app.notify_profiles f where f.user_id = p_user),
+        'whatsapp', (
+            select jsonb_build_object('informed_at', f.whatsapp_informed_at,
+                                      'opted_out_at', f.whatsapp_opted_out_at,
+                                      'opted_out_source', f.whatsapp_opt_out_source)
+            from app.notify_profiles f where f.user_id = p_user),
+        'email_suppressed', (
+            select jsonb_build_object('at', f.email_suppressed_at,
+                                      'reason', f.email_suppressed_reason)
+            from app.notify_profiles f
+            where f.user_id = p_user and f.email_suppressed_at is not null),
+        'consent', coalesce((
+            select jsonb_agg(jsonb_build_object('event', c.event, 'source', c.source, 'at', c.at)
+                             order by c.at, c.id)
+            from app.whatsapp_consent c where c.user_id = p_user), '[]'::jsonb),
+        'deliveries', coalesce((
+            select jsonb_agg(jsonb_build_object('event', s.event, 'channel', s.channel,
+                                                'category', s.category, 'status', s.status,
+                                                'created_at', s.created_at, 'sent_at', s.sent_at,
+                                                'delivered_at', s.delivered_at)
+                             order by s.created_at, s.id)
+            from app.notify_sends s
+            where s.user_id = p_user and s.created_at > now() - interval '90 days'), '[]'::jsonb),
+        'notices', coalesce((
+            select jsonb_agg(jsonb_build_object('event', n.event, 'category', n.category,
+                                                'created_at', n.created_at, 'read_at', n.read_at)
+                             order by n.created_at, n.id)
+            from app.notifications n where n.user_id = p_user), '[]'::jsonb)
+    );
+end
+$$;
+revoke all on function app.notify_person_data(uuid) from public;
+grant execute on function app.notify_person_data(uuid) to xp_app;
+
+create function app.notify_forget_person(p_user uuid, p_at timestamptz) returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+    v_phone  text;
+    v_out    timestamptz;
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'erasure needs users.manage' using errcode = '42501';
+    end if;
+    if p_user = app.current_user_id() then
+        raise exception 'cannot erase oneself' using errcode = '42501';
+    end if;
+    select u.phone into v_phone from app.users u where u.id = p_user and u.studio_id = v_studio;
+    if not found then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
+    select f.whatsapp_opted_out_at into v_out from app.notify_profiles f where f.user_id = p_user;
+    if v_phone is not null and v_out is not null then
+        insert into app.notify_whatsapp_tombstones (studio_id, phone_sha256, at)
+        values (v_studio, app.notify_phone_hash(v_phone), p_at)
+        on conflict do nothing;
+    end if;
+    if v_phone is not null then
+        delete from app.notify_outbox o
+        where o.studio_id = v_studio and o.source = 'inbound' and o.data ->> 'from' = v_phone;
+    end if;
+    delete from app.notify_sends s where s.user_id = p_user;
+    delete from app.notifications n where n.user_id = p_user;
+    delete from app.notify_prefs p where p.user_id = p_user;
+    delete from app.notify_profiles f where f.user_id = p_user;
+    -- whatsapp_consent is append-only (the consent record) and holds no contact value.
+end
+$$;
+revoke all on function app.notify_forget_person(uuid, timestamptz) from public;
+grant execute on function app.notify_forget_person(uuid, timestamptz) to xp_app;

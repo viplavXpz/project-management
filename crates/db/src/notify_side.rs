@@ -309,9 +309,12 @@ pub async fn contacts(
     let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
     let rows: Vec<ContactRow> = sqlx::query_as(
         "select u.id, u.side, u.display_name, u.email::text, u.phone, p.time_zone, \
-                p.whatsapp_opted_out_at, p.whatsapp_informed_at, p.whatsapp_unreachable_at, \
-                p.whatsapp_unreachable_phone, p.email_suppressed_at, p.email_suppressed_address::text \
+                coalesce(p.whatsapp_opted_out_at, t.at), p.whatsapp_informed_at, \
+                p.whatsapp_unreachable_at, p.whatsapp_unreachable_phone, p.email_suppressed_at, \
+                p.email_suppressed_address::text \
          from app.users u left join app.notify_profiles p on p.user_id = u.id \
+         left join app.notify_whatsapp_tombstones t on t.studio_id = u.studio_id \
+              and u.phone is not null and t.phone_sha256 = app.notify_phone_hash(u.phone) \
          where u.id = any($1) order by u.id",
     )
     .bind(&ids)

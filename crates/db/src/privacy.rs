@@ -65,14 +65,16 @@ pub static SECTIONS: &[SectionFn] = &[
     notes_mentioning,
     audit_as_actor,
     downloads,
-    // Plan 7 (C7-3): notifications, e.g. `crate::notify::export_section`.
+    // Plan 7 (C7-3): notifications.
+    crate::notify::export_person,
 ];
 
 /// Run by [`erase`] after the deactivation and before the anonymisation (the person's email and
 /// phone are still readable), in the same transaction. Append-only.
 pub static FORGET_HOOKS: &[ForgetFn] = &[
-    // Plan 7 (C7-3): `crate::notify::forget_person_hook` (preferences and deliveries go, the
-    // WhatsApp opt-out tombstone stays).
+    // Plan 7 (C7-3): preferences, deliveries and notices go; the WhatsApp opt-out tombstone
+    // stays.
+    crate::notify::forget_person,
 ];
 
 fn iso(t: DateTime<Utc>) -> String {
