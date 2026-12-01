@@ -161,8 +161,8 @@ async fn audit(
 
 async fn read(w: &World, user: UserId, f: &AuditFilter, limit: i64) -> Vec<AuditRow> {
     with_user(&w.db.app, user, async |c| page(c, f, limit).await)
-    .await
-    .unwrap()
+        .await
+        .unwrap()
 }
 
 async fn derived(w: &World, target_type: &str, target: Uuid) -> Option<Uuid> {

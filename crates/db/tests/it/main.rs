@@ -36,10 +36,10 @@ mod worker_gate;
 mod worker_side;
 // Plan 8:
 mod auth_hygiene;
+mod exports;
 mod media_delete;
 mod privacy;
-mod exports;
 // Plan 8 H8:
 mod backup_runs;
-mod security_checklist;
 mod record_limit;
+mod security_checklist;

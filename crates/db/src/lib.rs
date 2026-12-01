@@ -64,8 +64,8 @@ pub mod versions;
 pub mod worker_side;
 // Plan 8:
 pub mod auth_hygiene;
-pub mod privacy;
 pub mod exports;
+pub mod privacy;
 // Plan 8 H4 (H7 extends):
 pub mod ops;
 

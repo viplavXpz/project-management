@@ -49,9 +49,9 @@ mod versions;
 mod withdraw;
 // Plan 8:
 mod auth_hygiene;
+mod exports;
 mod logs;
 mod media_delete;
 mod privacy;
-mod exports;
-mod security;
 mod record_limit;
+mod security;
