@@ -75,9 +75,17 @@ The server needs the repository checkout (for `deploy/`) and the images.
 ```sh
 sudo -u xp -i                      # or ssh in as xp
 cd /opt/xperienz
-git clone <the private repo url> .     # a deploy key or token with read access
+git clone <the private repo url> .     # needs the server's read-only deploy key (below)
 cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
 ```
+
+**(owner)** The repository is private, so the server needs its own read access: on the server
+run `ssh-keygen -t ed25519 -f ~/.ssh/xperienz_repo -N "" -C "xperienz server (read-only)"`, then
+in GitHub, the repository > Settings > Deploy keys > Add deploy key, paste
+`~/.ssh/xperienz_repo.pub`, **leave "Allow write access" off**. Clone with
+`GIT_SSH_COMMAND='ssh -i ~/.ssh/xperienz_repo' git clone git@github.com:viplavXpz/project-management.git .`
+and keep it for pulls: `git config core.sshCommand 'ssh -i ~/.ssh/xperienz_repo'`. (A
+fine-grained token limited to this repository with read-only Contents works too.)
 
 **Images from GHCR.** CI (the `publish` job on `main`) pushes
 `ghcr.io/viplavxpz/xperienz-{api,web,worker,render,postgres}:<commit sha>` and `:main`, once the
@@ -90,8 +98,10 @@ echo "<token>" | docker login ghcr.io -u viplavxpz --password-stdin
 ```
 
 (Type the token yourself; it is stored in `~/.docker/config.json`, mode 600. Do not put it in
-`deploy/.env`.) Then in `deploy/.env`: `XP_REGISTRY=ghcr.io/viplavxpz/` (trailing slash) and `XP_POSTGRES_TAG=<sha or main>` (CI publishes `:<sha>` and `:main`, never `:latest`). Without a
-registry (before CI publishes), use `release.sh <tag> --build`, which builds on the server.
+`deploy/.env`.) Then in `deploy/.env`: `XP_REGISTRY=ghcr.io/viplavxpz/` (trailing slash) and
+`XP_POSTGRES_TAG=main` (or a sha; CI publishes `:<sha>` and `:main`, never `:latest`;
+`release.sh` refuses a registry without it). Without a registry (before CI publishes), use
+`release.sh <tag> --build`, which builds on the server.
 
 Fill in `deploy/.env` (every key is described in `deploy/.env.example`). Generate each secret
 with `openssl rand -hex 32` and **copy the finished file into the team password manager**,
@@ -101,15 +111,19 @@ backups unreadable). `release.sh` refuses placeholders and values shorter than 3
 ## 4. First start
 
 ```sh
-alias xp='docker compose -f deploy/docker-compose.yml --env-file deploy/.env'
-export XP_IMAGE_TAG=<tag>             # the commit sha CI published, or `main`
-xp pull postgres                      # the database image (its own tag, XP_POSTGRES_TAG, default latest)
-deploy/release.sh <tag>               # the first release: starts postgres, migrates, starts everything
+# once: the xp alias in every shell of the deploy user
+echo "alias xp='docker compose -f /opt/xperienz/deploy/docker-compose.yml --env-file /opt/xperienz/deploy/.env'" >> ~/.bashrc
+. ~/.bashrc
+deploy/release.sh <tag>               # <tag>: the commit sha CI published. Starts postgres, dumps, migrates, starts everything
 xp run --rm bootstrap --studio-name "Xperienz" --admin-email you@your-domain.com
 ```
 
-`release.sh` handles an empty server: it starts the database first (the first start creates the
-roles and begins WAL archiving to the backup bucket) and skips nothing else. Check: `xp ps`
+`release.sh` handles an empty server: it starts the database first and waits until it is
+healthy (the first start creates the roles and the empty database and begins WAL archiving to
+the backup bucket; with a registry it pulls `xperienz-postgres:$XP_POSTGRES_TAG`), then takes
+the pre-release dump and skips nothing else. When it finishes it writes `XP_IMAGE_TAG=<tag>` into
+`deploy/.env`: from then on every `xp` command, `restore.sh` and `drill.sh` use that release.
+Never `export XP_IMAGE_TAG` in your shell (it overrides the file). Check: `xp ps`
 shows everything `healthy`, `curl -fsS https://<APP_HOST>/api/health/ready` answers
 `{"status":"ok",...}`, and the bootstrap's invitation email arrives. Then set up the backups
 (`deploy/backup/README.md` section 1: first base backup, first dump, cron lines) and run a drill
@@ -137,14 +151,17 @@ What `release.sh` does, and what it will not do:
    `render` and the watchdog, each after the previous is healthy. Postgres and Caddy are not
    restarted (Caddy reloads its configuration).
 6. Checks `https://<APP_HOST>/api/health/ready` through Caddy.
-7. Appends `{time, tag, previous, migrations}` to `deploy/releases.log`.
+7. Appends `action=release` to `deploy/releases.log` (an `action=release-started` line was
+   written just before the migration) and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
 
 If anything fails after the migration, it prints the rollback command. `rollback.sh [<tag>]` goes
 back to the previous tag (or the one you name) the same way, without migrating: the old images
 run on the new schema because migrations follow expand then contract
 (`deploy/backup/README.md` section 5). The exception, a release with a *contract* migration, is
-marked by `release.sh <tag> --contract`; `rollback.sh` refuses it and points to a point-in-time
-restore (`restore.sh --pitr "<time before the release>"`). Release notes say when a release is a
+marked by `release.sh <tag> --contract`; `rollback.sh` refuses to go back past it (even when that
+release failed after migrating) and points to a point-in-time restore
+(`restore.sh --pitr "<time before the release>"`). Format and rules of `deploy/releases.log`:
+`deploy/backup/README.md` section 3. Release notes say when a release is a
 contract release; it should be rare and always follows a release that stopped using the old shape.
 
 **Changing the database image** (a new WAL-G or Postgres patch release) is separate on purpose,
@@ -186,8 +203,11 @@ pwsh scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <backup bucket>     # bac
   is `xperienz-app` for exactly `https://<APP_HOST>` with GET, HEAD and PUT. If it fails,
   `-Apply -Origin ...` (with a key that has `writeBuckets`) sets it; otherwise the script prints
   the JSON to paste into the B2 web UI.
-- **Backup bucket:** private; lifecycle "keep only the last version" (hidden versions deleted
-  after 1 day); no CORS rule.
+- **Backup bucket:** private; lifecycle: every file hidden 35 days after upload, hidden versions
+  deleted 30 days later; no CORS rule; and the server's key (`BACKUP_S3_*`) has no
+  `deleteFiles` and no `writeBuckets` (the server never deletes a backup; the lifecycle prunes).
+  Set the rule with `-Apply -Kind backup -EnvFile <owner key file>` (`deploy/backup/README.md`
+  section 1).
 - Retention is **30 days** in both senses: the app deletes the objects of deleted files 30 days
   after deletion, and B2 keeps the hidden version 30 more days. A deleted final is recoverable
   for about 60 days; `drill.sh --unhide-final` rehearses it.
@@ -198,8 +218,22 @@ None of these block the build; all block launch.
 
 - **Buy the VPS** (section 1) and give the builder SSH access with the deploy key.
 - **Choose the domain**, set the A/AAAA record, set `APP_HOST` and `ACME_EMAIL` (section 2).
-- **Backup bucket and key:** create the private B2 bucket and an application key restricted to it
-  (`BACKUP_S3_*`), with "keep only the last version" lifecycle.
+- **Backup bucket and key:** create the private B2 bucket, set its lifecycle (35 days, then 30
+  hidden) and create the server's application key **without delete permission** with the B2
+  command-line tool (`deploy/backup/README.md` section 1, steps 1 to 3).
+- **Offline copy:** monthly, download the newest dump to an encrypted disk kept offline
+  (`deploy/backup/README.md` section 1, step 8).
+- **Server's repository access:** a read-only deploy key for the server (section 3).
+- **GitHub plan:** branch protection (requiring the `ci` check before merging to `main`) on a
+  **private** repository needs GitHub Pro (personal account) or Team (organisation); on the Free
+  plan the setting is not available. GHCR storage for private packages counts against the plan's
+  package storage (500 MB on Free, 2 GB on Pro/Team at the time of writing, beyond that billed;
+  check GitHub's current billing page, which has at times left the container registry free):
+  the weekly `ghcr-cleanup` workflow keeps
+  the newest 15 published versions of each image plus `:main`; grant this repository the
+  **Admin** role on each `xperienz-*` package (package settings > Manage Actions access) so it
+  may delete, run it once by hand with `dry_run`, and check the storage use under Settings >
+  Billing after a month.
 - **WAL-G key:** run `openssl rand -hex 32` once, store it as `WALG_LIBSODIUM_KEY` **in the team
   password manager together with a copy of `deploy/.env`**, reachable by a second person.
 - **Password manager:** make that entry and share it before the first backup runs.

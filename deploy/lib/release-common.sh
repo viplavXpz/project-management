@@ -42,6 +42,12 @@ check_env() {
 	# The WAL-G key is exactly 32 bytes, as 64 hex characters.
 	v="$(setting WALG_LIBSODIUM_KEY)"
 	[[ "$v" =~ ^[0-9a-fA-F]{64}$ ]] || bad+=("WALG_LIBSODIUM_KEY(64 hex)")
+	# Images from a registry: the database image needs its own explicit tag (CI publishes :<sha>
+	# and :main, never :latest), or the first start pulls an image that does not exist.
+	if [[ -n "$(setting XP_REGISTRY)" ]]; then
+		v="$(setting XP_POSTGRES_TAG)"
+		[[ -n "$v" && "$v" != latest ]] || bad+=("XP_POSTGRES_TAG(main or a sha, with XP_REGISTRY)")
+	fi
 	if ((${#bad[@]} > 0)); then
 		echo "release: these settings in deploy/.env are empty, placeholders or shorter than 32 hex characters: ${bad[*]}" >&2
 		echo "         generate each with: openssl rand -hex 32" >&2
@@ -97,7 +103,50 @@ roll_services() {
 	"${XP_CURL:-curl}" -fsS --retry 6 --retry-delay 5 --retry-connrefused --max-time 15 -o /dev/null "https://$host/api/health/ready"
 }
 
-# The last line of releases.log, or nothing.
-last_release() { [[ -s "$releases_log" ]] && tail -n 1 "$releases_log" || true; }
+# releases.log has one line per event (Plan 8 H8; fix round C-2):
+#   <utc> tag=<t> previous=<p> migrations=expand|contract action=release-started   before migrating
+#   <utc> tag=<t> previous=<p> migrations=expand|contract action=release           release done
+#   <utc> tag=<t> previous=<p> migrations=expand action=rollback from=<f>          rollback done
+# `previous` is always the release that ran before <t> was first released, so a second
+# rollback.sh goes further back, never forward.
+
+# The last finished release or rollback line (not a release-started line), or nothing.
+last_release() { [[ -s "$releases_log" ]] && grep -E ' action=(release|rollback)( |$)' "$releases_log" | tail -n 1 || true; }
+# The very last line of releases.log, whatever it records, or nothing.
+last_line() { [[ -s "$releases_log" ]] && tail -n 1 "$releases_log" || true; }
+# The last `action=release` line of tag $1, or nothing.
+release_line_of() { [[ -s "$releases_log" ]] && grep -F " tag=$1 " "$releases_log" | grep -E ' action=release( |$)' | tail -n 1 || true; }
+
+# The tags of contract migrations recorded after the last release of tag $1 (release-started lines
+# count: a contract migration that ran and then failed changed the schema all the same). Prints
+# them space-separated; prints "unknown" when $1 was never released here.
+contract_after() {
+	[[ -s "$releases_log" ]] || { echo unknown; return; }
+	awk -v t=" tag=$1 " '
+		{ line[NR] = $0 }
+		index($0, t) && $0 ~ / action=release( |$)/ { start = NR }
+		END {
+			if (!start) { print "unknown"; exit }
+			out = ""
+			for (i = start + 1; i <= NR; i++)
+				if (line[i] ~ / migrations=contract( |$)/) {
+					tag = line[i]; sub(/.* tag=/, "", tag); sub(/ .*/, "", tag)
+					if (index(" " out " ", " " tag " ") == 0) out = out (out == "" ? "" : " ") tag
+				}
+			print out
+		}' "$releases_log"
+}
+
+# Record in deploy/.env which release runs (fix round C-1): restore.sh, drill.sh and a plain
+# `docker compose ... up -d` then start that release, never :latest. Replaces the line in place
+# (the file keeps its mode); the tag was validated by the caller.
+persist_tag() {
+	local tag="$1"
+	if grep -q '^XP_IMAGE_TAG=' "$env_file"; then
+		sed -i "s/^XP_IMAGE_TAG=.*/XP_IMAGE_TAG=$tag/" "$env_file"
+	else
+		printf '\n# Written by release.sh and rollback.sh: the release this server runs.\nXP_IMAGE_TAG=%s\n' "$tag" >>"$env_file"
+	fi
+}
 # The value of key=... on a releases.log line.
 field() { local l="$1" k="$2"; sed -n "s/.*[ ]$k=\\([^ ]*\\).*/\\1/p" <<<"$l"; }

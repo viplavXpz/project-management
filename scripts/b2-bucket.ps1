@@ -6,7 +6,8 @@
 #   powershell -File scripts/b2-bucket.ps1 -Apply -Origin https://<APP_HOST>
 #   powershell -File scripts/b2-bucket.ps1 -Apply -Origin https://<APP_HOST> -WhatIf   # prints the JSON, calls nothing
 #   powershell -File scripts/b2-bucket.ps1 -Check -Origin https://<APP_HOST>           # exit 0 only if the media bucket is exactly right
-#   powershell -File scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <name>          # the backup bucket
+#   powershell -File scripts/b2-bucket.ps1 -Check -Kind backup -Bucket <name>          # the backup bucket and the server's key
+#   powershell -File scripts/b2-bucket.ps1 -Apply -Kind backup -EnvFile <owner key file>  # set the backup bucket's lifecycle
 #   powershell -File scripts/b2-bucket.ps1 -Unhide -Key <object key>                   # bring back a deleted object
 #   powershell -File scripts/b2-bucket.ps1 -SelfTest                                   # the script's own tests (no network)
 #
@@ -18,8 +19,16 @@
 # -Check (release checklist) reads the bucket and exits 0 only when:
 #   media  : the bucket is private (allPrivate); the lifecycle is exactly the rule above; and the
 #            only CORS rule is "xperienz-app" for exactly -Origin with GET, HEAD and PUT;
-#   backup : (-Kind backup) the bucket is private; the lifecycle is "keep only the last version"
-#            (hidden versions deleted after 1 day, nothing hidden by age); there is no CORS rule.
+#   backup : (-Kind backup) the bucket is private; the lifecycle is one rule for every file:
+#            hidden 35 days after upload, hidden versions deleted 30 days later, unfinished large
+#            files cancelled after 8 days; there is no CORS rule; and the key in the env file
+#            (the SERVER's key, BACKUP_S3_*) can list, read and write but holds none of
+#            deleteFiles, writeBuckets, deleteBuckets, writeKeys, deleteKeys, bypassGovernance.
+#            (Fix round S-2: a stolen server can then hide backups but never destroy them; B2 keeps
+#            what it hides for 30 days. Pruning is the lifecycle's job, never the server's.)
+# -Apply -Kind backup needs a key with writeBuckets, which the server's key must NOT have: run it
+# with -EnvFile pointing at a file holding the owner's key as BACKUP_S3_ACCESS_KEY_ID /
+# BACKUP_S3_SECRET_ACCESS_KEY / BACKUP_S3_BUCKET (or paste the printed JSON in the B2 web UI).
 # It changes nothing and prints what differs.
 #
 # -Unhide -Key <k> removes the "hide" marker that a delete (the app's 30-day purge, or an S3
@@ -91,12 +100,15 @@ function Test-Origin([string]$o) {
 # Media bucket: hidden files are deleted 30 days after hiding; nothing is hidden by age.
 function Get-LifecycleRules([string]$kind = "media") {
   if ($kind -eq "backup") {
-    # "Keep only the last version": a replaced or deleted object's older versions go after a day.
+    # Fix round S-2: every upload (WAL-G base backups and WAL, the pg_dump files) is hidden 35
+    # days after upload, and a hidden version is deleted 30 days after hiding. The server never
+    # deletes, so this rule is the only pruning; anything hidden by mistake (or by a stolen key)
+    # can be un-hidden for 30 days.
     return , @(
       [ordered]@{
         fileNamePrefix                                  = ""
-        daysFromHidingToDeleting                        = 1
-        daysFromUploadingToHiding                       = $null
+        daysFromHidingToDeleting                        = 30
+        daysFromUploadingToHiding                       = 35
         daysFromStartingToCancelingUnfinishedLargeFiles = 8
       }
     )
@@ -128,12 +140,32 @@ function ConvertTo-Text($value) {
   return ConvertTo-Json -InputObject $value -Depth 10
 }
 
-function Write-PasteInstructions([string]$o) {
+function Write-PasteInstructions([string]$o, [string]$kind = "media") {
   Write-Output "The application key cannot change bucket settings. Paste this into the B2 web UI:"
   Write-Output "Bucket Settings > Lifecycle Settings > Use custom lifecycle rules:"
-  Write-Output (ConvertTo-Text (Get-LifecycleRules))
-  Write-Output "Bucket Settings > CORS Rules > Use custom rules:"
-  Write-Output (ConvertTo-Text (Get-CorsRules $o))
+  Write-Output (ConvertTo-Text (Get-LifecycleRules $kind))
+  if ($kind -eq "backup") {
+    Write-Output "Bucket Settings > CORS Rules: none (the backup bucket has no CORS rule)."
+  } else {
+    Write-Output "Bucket Settings > CORS Rules > Use custom rules:"
+    Write-Output (ConvertTo-Text (Get-CorsRules $o))
+  }
+}
+
+# What the backup bucket's key may do (fix round S-2): enough to archive and restore, nothing
+# that destroys or reconfigures. Returns the problems found.
+$script:BackupKeyNeeds = @("listFiles", "readFiles", "writeFiles")
+$script:BackupKeyForbidden = @("deleteFiles", "writeBuckets", "deleteBuckets", "writeKeys", "deleteKeys", "bypassGovernance")
+function Get-KeyProblems($capabilities) {
+  $problems = New-Object System.Collections.Generic.List[string]
+  $caps = @($capabilities)
+  foreach ($c in $script:BackupKeyNeeds) {
+    if ($caps -notcontains $c) { $problems.Add("key: lacks $c (WAL-G and the dump upload need list, read and write)") }
+  }
+  foreach ($c in $script:BackupKeyForbidden) {
+    if ($caps -contains $c) { $problems.Add("key: holds $c; the server's backup key must not (create a key without it: deploy/backup/README.md)") }
+  }
+  return , $problems
 }
 
 # The HTTP status and B2 error code of a failed call (never the request, its headers or token).
@@ -229,7 +261,13 @@ function Get-BucketProblems($bucket, [string]$kind, [string]$origin) {
   } else {
     $r = $have[0]
     if ("$($r.fileNamePrefix)" -ne "") { $problems.Add("lifecycle: the rule covers prefix '$($r.fileNamePrefix)', expected every file") }
-    if ($null -ne $r.daysFromUploadingToHiding) { $problems.Add("lifecycle: files are hidden $($r.daysFromUploadingToHiding) days after upload; expected never (the app deletes files itself)") }
+    if ("$($r.daysFromUploadingToHiding)" -ne "$($want.daysFromUploadingToHiding)") {
+      if ($null -eq $want.daysFromUploadingToHiding) {
+        $problems.Add("lifecycle: files are hidden $($r.daysFromUploadingToHiding) days after upload; expected never (the app deletes files itself)")
+      } else {
+        $problems.Add("lifecycle: files are hidden after '$($r.daysFromUploadingToHiding)' days, expected $($want.daysFromUploadingToHiding) (the server never deletes: this rule prunes)")
+      }
+    }
     if ("$($r.daysFromHidingToDeleting)" -ne "$($want.daysFromHidingToDeleting)") {
       $problems.Add("lifecycle: hidden files are deleted after $($r.daysFromHidingToDeleting) days, expected $($want.daysFromHidingToDeleting)")
     }
@@ -262,13 +300,16 @@ function Get-BucketProblems($bucket, [string]$kind, [string]$origin) {
 
 function Invoke-Check($conn, [string]$kind, [string]$origin) {
   $problems = Get-BucketProblems $conn.Bucket $kind $origin
+  if ($kind -eq "backup") {
+    foreach ($p in (Get-KeyProblems $conn.Auth.allowed.capabilities)) { $problems.Add($p) }
+  }
   if ($problems.Count -eq 0) {
     Write-Output "b2-bucket -Check: bucket $($conn.Bucket.bucketName) ($kind) is exactly as required"
     return 0
   }
   Write-Output "b2-bucket -Check: bucket $($conn.Bucket.bucketName) ($kind) FAILS:"
   foreach ($p in $problems) { Write-Output "  - $p" }
-  Write-Output "Fix it with: scripts/b2-bucket.ps1 -Apply -Origin <origin>   (media bucket), or paste the rules in the B2 web UI."
+  Write-Output "Fix it with: scripts/b2-bucket.ps1 -Apply -Origin <origin> (media bucket) or -Apply -Kind backup -EnvFile <owner key file>, or paste the rules in the B2 web UI."
   return 1
 }
 
@@ -304,6 +345,38 @@ function Invoke-Unhide($conn, [string]$objectKey) {
   return 0
 }
 
+# -Apply: replaces the bucket's lifecycle (and, for media, CORS) rules. Returns 0, or 2 when the
+# key cannot change bucket settings (the JSON to paste is printed instead).
+function Invoke-Apply($conn, [string]$kind, [string]$origin) {
+  $bucket = $conn.Bucket
+  Write-Rules "Before:" $bucket
+  $capabilities = @($conn.Auth.allowed.capabilities)
+  if ($capabilities -notcontains "writeBuckets") {
+    Write-PasteInstructions $origin $kind
+    return 2
+  }
+  # Step 3: update (once; never retried).
+  try {
+    $updated = Invoke-B2 "Post" "$($conn.ApiUrl)/b2_update_bucket" $conn.Headers ([ordered]@{
+        accountId      = $conn.Auth.accountId
+        bucketId       = $bucket.bucketId
+        lifecycleRules = (Get-LifecycleRules $kind)
+        corsRules      = $(if ($kind -eq "backup") { , @() } else { (Get-CorsRules $origin) })
+        # No ifRevisionMatch: the v2 b2_update_bucket refuses it ("unknown field"). The update
+        # replaces both rule sets whole, so a concurrent change is overwritten, never merged.
+      })
+  } catch {
+    $f = Get-FailureText $_
+    if ($f.Status -eq 401) {
+      Write-PasteInstructions $origin $kind
+      return 2
+    }
+    Fail "b2-bucket: step b2_update_bucket failed ($($f.Text)); run -Show to see what the bucket has now"
+  }
+  Write-Rules "After:" $updated
+  return 0
+}
+
 # ---------------------------------------------------------------------------------------------
 if ($SelfTest) {
   $script:fails = 0
@@ -333,10 +406,12 @@ if ($SelfTest) {
   $script:calls = New-Object System.Collections.Generic.List[string]
   $script:bucketToServe = New-Bucket
   $script:versionsToServe = @()
+  $script:capsToServe = @("listBuckets", "listFiles", "readFiles", "writeFiles", "deleteFiles")
   $script:B2Http = {
     param([string]$Method, [string]$Uri, $Headers, [string]$Body)
     $script:calls.Add("$Method $Uri $Body")
-    if ($Uri -like "*b2_authorize_account") { return [pscustomobject]@{ authorizationToken = "TOKEN"; apiUrl = "https://api001.example.test"; accountId = "acc1"; allowed = @{ capabilities = @("listFiles", "deleteFiles") } } }
+    if ($Uri -like "*b2_authorize_account") { return [pscustomobject]@{ authorizationToken = "TOKEN"; apiUrl = "https://api001.example.test"; accountId = "acc1"; allowed = @{ capabilities = $script:capsToServe } } }
+    if ($Uri -like "*b2_update_bucket") { return [pscustomobject]@{ bucketName = "x"; bucketType = "allPrivate"; lifecycleRules = @(); corsRules = @() } }
     if ($Uri -like "*b2_list_buckets") { return [pscustomobject]@{ buckets = @($script:bucketToServe) } }
     if ($Uri -like "*b2_list_file_versions") { return [pscustomobject]@{ files = @($script:versionsToServe) } }
     if ($Uri -like "*b2_delete_file_version") { return [pscustomobject]@{} }
@@ -375,13 +450,38 @@ if ($SelfTest) {
   $rc = @(Run-Check "media" $env1 (New-Bucket @{ lifecycleRules = $hiding }) | Where-Object { $_ -is [int] })[-1]
   Assert-That "check_fails_when_files_are_hidden_by_age" ($rc -eq 1) "rc=$rc"
 
-  # The backup bucket: keep only the last version (1 day), no CORS, private.
+  # The backup bucket (fix round S-2): uploads hidden after 35 days, hidden versions deleted 30
+  # days later, no CORS, private; and the server's key can neither delete nor change the bucket.
+  $script:capsToServe = @("listBuckets", "listFiles", "readFiles", "writeFiles")
   $backupOk = New-Bucket @{ bucketName = "backup-bucket"; lifecycleRules = (Get-LifecycleRules "backup"); corsRules = @() }
   $rc = @(Run-Check "backup" $env2 $backupOk | Where-Object { $_ -is [int] })[-1]
   Assert-That "check_passes_backup_bucket" ($rc -eq 0) "rc=$rc"
+  $r = (Get-LifecycleRules "backup")[0]
+  Assert-That "backup_rule_is_35_days_then_30_hidden" ($r.daysFromUploadingToHiding -eq 35 -and $r.daysFromHidingToDeleting -eq 30 -and $r.fileNamePrefix -eq "") (ConvertTo-Json $r -Compress)
+  $keepLast = @([ordered]@{ fileNamePrefix = ""; daysFromHidingToDeleting = 1; daysFromUploadingToHiding = $null; daysFromStartingToCancelingUnfinishedLargeFiles = 8 })
+  $rc = @(Run-Check "backup" $env2 (New-Bucket @{ bucketName = "backup-bucket"; lifecycleRules = $keepLast; corsRules = @() }) | Where-Object { $_ -is [int] })[-1]
+  Assert-That "check_fails_backup_keep_only_last_version" ($rc -eq 1) "rc=$rc"
   $backup30 = New-Bucket @{ bucketName = "backup-bucket"; lifecycleRules = (Get-LifecycleRules "media"); corsRules = @() }
   $rc = @(Run-Check "backup" $env2 $backup30 | Where-Object { $_ -is [int] })[-1]
-  Assert-That "check_fails_backup_with_30_day_versions" ($rc -eq 1) "rc=$rc"
+  Assert-That "check_fails_backup_never_hidden_by_age" ($rc -eq 1) "rc=$rc"
+  foreach ($cap in @("deleteFiles", "writeBuckets", "writeKeys")) {
+    $script:capsToServe = @("listBuckets", "listFiles", "readFiles", "writeFiles", $cap)
+    $out = Run-Check "backup" $env2 $backupOk | Out-String
+    $rc = @(Run-Check "backup" $env2 $backupOk | Where-Object { $_ -is [int] })[-1]
+    Assert-That "check_fails_backup_key_with_$cap" ($rc -eq 1 -and $out -match $cap) "rc=$rc"
+  }
+  $script:capsToServe = @("listBuckets", "listFiles", "readFiles")
+  $rc = @(Run-Check "backup" $env2 $backupOk | Where-Object { $_ -is [int] })[-1]
+  Assert-That "check_fails_backup_key_that_cannot_write" ($rc -eq 1) "rc=$rc"
+  # -Apply -Kind backup (with an owner key holding writeBuckets) sends the backup rule and no CORS.
+  $script:capsToServe = @("listBuckets", "writeBuckets")
+  $script:calls.Clear()
+  $script:bucketToServe = $backupOk
+  $conn = Connect-B2 $env2 "backup" ""
+  $rc = @(Invoke-Apply $conn "backup" "" | Where-Object { $_ -is [int] })[-1]
+  $upd = @($script:calls | Where-Object { $_ -like "*b2_update_bucket*" })
+  Assert-That "apply_backup_sends_lifecycle_without_cors" ($rc -eq 0 -and $upd.Count -eq 1 -and $upd[0] -match '"daysFromUploadingToHiding":35' -and $upd[0] -match '"daysFromHidingToDeleting":30' -and $upd[0] -match '"corsRules":\[\]') ($upd -join "|")
+  $script:capsToServe = @("listBuckets", "listFiles", "readFiles", "writeFiles", "deleteFiles")
 
   # unhide_removes_the_hide_marker: newest entry is a hide marker over an upload.
   $script:calls.Clear()
@@ -435,7 +535,7 @@ try {
   if (@($modes).Count -ne 1) {
     Fail "usage: b2-bucket.ps1 -Show | -Apply -Origin https://<APP_HOST> [-WhatIf] | -Check [-Origin ...] [-Kind backup -Bucket <name>] | -Unhide -Key <object key> | -SelfTest" 64
   }
-  if ($Apply -or ($Check -and $Kind -eq "media")) {
+  if (($Apply -or $Check) -and $Kind -eq "media") {
     $Origin = $Origin.TrimEnd('/')
     if (-not (Test-Origin $Origin)) { Fail "b2-bucket: -Origin must be an https origin without a path, e.g. https://portal.example.com" 64 }
   }
@@ -445,8 +545,8 @@ try {
     Write-Output (ConvertTo-Text ([ordered]@{
           accountId      = "FROM_b2_authorize_account"
           bucketId       = "FROM_b2_list_buckets"
-          lifecycleRules = (Get-LifecycleRules)
-          corsRules      = (Get-CorsRules $Origin)
+          lifecycleRules = (Get-LifecycleRules $Kind)
+          corsRules      = $(if ($Kind -eq "backup") { , @() } else { (Get-CorsRules $Origin) })
         }))
     exit 0
   }
@@ -467,33 +567,7 @@ try {
   }
 
   # -Apply
-  Write-Rules "Before:" $bucket
-  $capabilities = @($conn.Auth.allowed.capabilities)
-  if ($capabilities -notcontains "writeBuckets") {
-    Write-PasteInstructions $Origin
-    exit 2
-  }
-
-  # Step 3: update (once; never retried).
-  try {
-    $updated = Invoke-B2 "Post" "$($conn.ApiUrl)/b2_update_bucket" $conn.Headers ([ordered]@{
-        accountId      = $conn.Auth.accountId
-        bucketId       = $bucket.bucketId
-        lifecycleRules = (Get-LifecycleRules $Kind)
-        corsRules      = $(if ($Kind -eq "backup") { @() } else { (Get-CorsRules $Origin) })
-        # No ifRevisionMatch: the v2 b2_update_bucket refuses it ("unknown field"). The update
-        # replaces both rule sets whole, so a concurrent change is overwritten, never merged.
-      })
-  } catch {
-    $f = Get-FailureText $_
-    if ($f.Status -eq 401) {
-      Write-PasteInstructions $Origin
-      exit 2
-    }
-    Fail "b2-bucket: step b2_update_bucket failed ($($f.Text)); run -Show to see what the bucket has now"
-  }
-  Write-Rules "After:" $updated
-  exit 0
+  exit (@(Invoke-Apply $conn $Kind $Origin | Where-Object { $_ -is [int] })[-1])
 } catch {
   [Console]::Error.WriteLine($_.Exception.Message)
   exit $script:FailCode

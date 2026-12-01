@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # The independent logical copy of the database: a nightly pg_dump (custom format) inside the
-# running postgres container, uploaded to an S3-compatible bucket (Backblaze B2); uploads older
-# than the retention are deleted. Plan 8 H8 (D20): it stays next to the continuous WAL-G archive,
-# which is the primary backup (basebackup.sh, point-in-time restore).
+# running postgres container, uploaded to an S3-compatible bucket (Backblaze B2). Nothing here
+# deletes from the bucket: the server's key has no delete permission, and the bucket's lifecycle
+# rule hides uploads after 35 days and removes hidden versions 30 days later (fix round S-2;
+# scripts/b2-bucket.ps1 -Kind backup). Plan 8 H8 (D20): it stays next to the continuous WAL-G
+# archive, which is the primary backup (basebackup.sh, point-in-time restore).
 #
-#   deploy/backup/backup.sh                 # dump + upload + prune
+#   deploy/backup/backup.sh                 # dump + upload
 #   deploy/backup/backup.sh --local-only    # dump to deploy/backup/local/ only (e.g. before an update)
 #   deploy/backup/backup.sh --safety        # a local dump that deletes no other dump (restore.sh)
 #
 # Settings come from deploy/.env (BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID,
-# BACKUP_S3_SECRET_ACCESS_KEY, optional BACKUP_S3_PREFIX and BACKUP_RETENTION_DAYS). The upload
-# runs in a throwaway rclone container; the host needs only Docker, bash and curl.
+# BACKUP_S3_SECRET_ACCESS_KEY, optional BACKUP_S3_PREFIX). The upload runs in a throwaway rclone
+# container, the key passed by environment, never on its command line; the host needs only
+# Docker, bash and curl. Local dumps: the three newest are kept in deploy/backup/local/.
 # Optional BACKUP_ALERT_URL (a dead-man's-switch check such as healthchecks.io): pinged after a
 # good backup and at `<url>/fail` after a failed one, so a backup that fails or stops running
 # altogether gets noticed. Cron: see README.md ("Schedule it").
@@ -20,7 +23,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(dirname "$here")"
 env_file="$deploy/.env"
-compose=(docker compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
+# XP_DOCKER (default docker): the self-test (deploy/tests/release-selftest.sh) uses a fake.
+dk="${XP_DOCKER:-docker}"
+compose=("$dk" compose -f "$deploy/docker-compose.yml" --env-file "$env_file")
 rclone_image="rclone/rclone:1.71@sha256:3103526c506266a9ecdf064efe99bf3677d92ef6407af124d8c56b4f49cbaa51" # rclone/rclone:1.71
 
 local_only=false
@@ -98,7 +103,6 @@ bucket="$(setting BACKUP_S3_BUCKET)"
 key_id="$(setting BACKUP_S3_ACCESS_KEY_ID)"
 secret="$(setting BACKUP_S3_SECRET_ACCESS_KEY)"
 prefix="$(setting BACKUP_S3_PREFIX xperienz)"
-retention="$(setting BACKUP_RETENTION_DAYS 30)"
 for v in endpoint bucket key_id secret; do
 	if [[ -z "${!v}" ]]; then
 		echo "backup target not configured (BACKUP_S3_* in deploy/.env): kept the local dump only" >&2
@@ -106,22 +110,19 @@ for v in endpoint bucket key_id secret; do
 	fi
 done
 
+# Fix round S-8: the key travels by environment (`-e NAME` copies it from this subshell), never
+# on the docker command line, where `ps` and the process table would show it.
 rclone() {
-	docker run --rm \
-		-e RCLONE_CONFIG_DEST_TYPE=s3 \
-		-e RCLONE_CONFIG_DEST_PROVIDER=Other \
-		-e RCLONE_CONFIG_DEST_ENDPOINT="$endpoint" \
-		-e RCLONE_CONFIG_DEST_ACCESS_KEY_ID="$key_id" \
-		-e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY="$secret" \
-		-e RCLONE_CONFIG_DEST_NO_CHECK_BUCKET=true \
-		-v "$out_dir:/data:ro" \
-		"$rclone_image" "$@"
+	(
+		export RCLONE_CONFIG_DEST_TYPE=s3 RCLONE_CONFIG_DEST_PROVIDER=Other RCLONE_CONFIG_DEST_NO_CHECK_BUCKET=true
+		export RCLONE_CONFIG_DEST_ENDPOINT="$endpoint" RCLONE_CONFIG_DEST_ACCESS_KEY_ID="$key_id" RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY="$secret"
+		"$dk" run --rm 			-e RCLONE_CONFIG_DEST_TYPE -e RCLONE_CONFIG_DEST_PROVIDER -e RCLONE_CONFIG_DEST_NO_CHECK_BUCKET 			-e RCLONE_CONFIG_DEST_ENDPOINT -e RCLONE_CONFIG_DEST_ACCESS_KEY_ID -e RCLONE_CONFIG_DEST_SECRET_ACCESS_KEY 			-v "$out_dir:/data:ro" 			"$rclone_image" "$@"
+	)
 }
 
 echo "uploading to $bucket/$prefix/"
 rclone copyto "/data/$file" "dest:$bucket/$prefix/$file" --s3-upload-cutoff 64M
-echo "pruning uploads older than ${retention} days"
-rclone delete "dest:$bucket/$prefix/" --min-age "${retention}d" --include 'xperienz-*.dump'
+# No pruning here (fix round S-2): the bucket's lifecycle rule does it.
 echo "[$(date -u +%FT%TZ)] backup done: $prefix/$file"
 record_backup dump true "$dump_bytes" "uploaded $prefix/$file"
 alert ""
