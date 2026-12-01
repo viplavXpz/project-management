@@ -5,8 +5,9 @@
  *
  * Keys are SvelteKit `depends()` keys. Cross-plan ruling 3: Plan 6's keys win, so the client
  * home and progress pages are refreshed by the names Plan 6 declares (`app:client-home`,
- * `app:client-progress`, and `app:history:{id}` if it adds it). Plan 6 is not merged yet; the
- * names are listed here and refresh nothing until its pages declare them.
+ * `app:client-progress`); the history page declares `app:history:{id}` and the project page
+ * `app:project:{id}` (both sides). `topics.test.ts` reads the route sources and checks that every
+ * declared key is refreshed by some hint.
  */
 export type Topic =
 	| 'project'

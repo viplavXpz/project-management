@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { TOPICS, keysFor, parseChange, pathsFor, underPath, type LiveChange } from './topics';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PLAN6_KEYS, TOPICS, keysFor, parseChange, pathsFor, underPath, type LiveChange } from './topics';
 
 const P = '0193a1f2-0000-7000-8000-000000000001';
 const c = (t: LiveChange['t'], p: string | null = P, s: string | null = null): LiveChange => ({ t, p, s });
@@ -63,5 +66,43 @@ describe('parseChange', () => {
 		expect(parseChange('{"t":"secrets","p":null,"s":null}')).toBeNull();
 		expect(parseChange('not json')).toBeNull();
 		expect(parseChange('{"t":"work","p":7}')).toEqual({ t: 'work', p: null, s: null });
+	});
+});
+
+describe('the pages declare the keys the hints refresh (Plan 6 x 7, ruling 3)', () => {
+	// Every `depends()` key a page declares, read from the route sources; a project id in a
+	// template literal stands for the hint's project.
+	const declared = (() => {
+		const root = fileURLToPath(new URL('../../routes', import.meta.url));
+		const keys = new Set<string>();
+		const walk = (dir: string) => {
+			for (const name of readdirSync(dir)) {
+				const path = join(dir, name);
+				if (statSync(path).isDirectory()) walk(path);
+				else if (/\.(ts|svelte)$/.test(name)) {
+					const src = readFileSync(path, 'utf8');
+					for (const m of src.matchAll(/depends\(\s*[`'"]([^`'"]+)[`'"]\s*\)/g)) {
+						keys.add(m[1].replace('${params.id}', P));
+					}
+				}
+			}
+		};
+		walk(root);
+		return keys;
+	})();
+	// Keys no live hint is meant to refresh (the person's own settings).
+	const NOT_LIVE = new Set(['app:notify-settings']);
+
+	it("declares Plan 6's keys and the history page's key", () => {
+		for (const k of [...PLAN6_KEYS, `app:history:${P}`, `app:project:${P}`]) {
+			expect(declared, k).toContain(k);
+		}
+	});
+
+	it('refreshes every declared key from some hint', () => {
+		const reachable = new Set(TOPICS.flatMap((t) => keysFor(c(t))));
+		for (const k of declared) {
+			if (!NOT_LIVE.has(k)) expect(reachable, k).toContain(k);
+		}
 	});
 });
