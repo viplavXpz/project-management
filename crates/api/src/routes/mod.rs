@@ -28,6 +28,8 @@ pub mod milestones;
 pub mod model_view;
 pub mod my_work;
 pub mod notes;
+pub mod notices;
+pub mod notify_prefs;
 pub mod plans;
 pub mod preview;
 pub mod project_people;

@@ -8,6 +8,11 @@
 //! - `POST /api/test/notify/informed {user_id? | email?, phone?}`: record that the person saw
 //!   the first-sign-in WhatsApp notice (S5 shows it), optionally giving them a phone, so
 //!   WhatsApp may be used for them.
+//! - `POST /api/test/notify/notice {user_id? | email?, title, body?, event?, category?,
+//!   project_id?, target?, batch_key?, read?, age_minutes?}` (S5): seed one in-app notice for a
+//!   person without running the engine → `{id}`.
+//! - `POST /api/test/notify/phone {user_id? | email?, phone}` (S5): give a person a phone
+//!   without recording that they saw the notice (so the first-sign-in notice shows).
 //!
 //! The engine connects as `xp_notifier`: `NOTIFIER_DATABASE_URL`, else the owner URL with
 //! `set role xp_notifier`.
@@ -43,6 +48,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/test/notify/drain", post(drain))
         .route("/api/test/notify/sent", get(sent))
         .route("/api/test/notify/informed", post(informed))
+        .route("/api/test/notify/notice", post(seed_notice))
+        .route("/api/test/notify/phone", post(seed_phone))
 }
 
 async fn notifier_pool(state: &AppState) -> Result<&'static PgPool, ApiError> {
@@ -188,4 +195,82 @@ async fn informed(
     .await?;
     db.close().await;
     Ok(Json(json!({ "user_id": user })))
+}
+
+#[derive(Deserialize)]
+struct NoticeBody {
+    user_id: Option<Uuid>,
+    email: Option<String>,
+    title: String,
+    body: Option<String>,
+    event: Option<String>,
+    category: Option<String>,
+    project_id: Option<Uuid>,
+    /// The app path the notice opens; default `/`.
+    target: Option<String>,
+    batch_key: Option<String>,
+    read: Option<bool>,
+    /// How long ago it was created; default 0.
+    age_minutes: Option<i64>,
+}
+
+async fn seed_notice(
+    State(state): State<AppState>,
+    Json(b): Json<NoticeBody>,
+) -> Result<Json<Value>, ApiError> {
+    let db = owner_pool(&state, 1).await?;
+    let now = state.clock.now();
+    let user: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "select id, studio_id from app.users          where id = $1 or ($2::text is not null and email::text = lower($2))",
+    )
+    .bind(b.user_id)
+    .bind(&b.email)
+    .fetch_optional(&db)
+    .await?;
+    let Some((user, studio)) = user else {
+        return Err(ApiError::NotFound);
+    };
+    let created = now - chrono::Duration::minutes(b.age_minutes.unwrap_or(0));
+    let id: Uuid = sqlx::query_scalar(
+        "insert into app.notifications              (studio_id, user_id, event, category, project_id, title, body, target, batch_key,               created_at, read_at)          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, case when $11 then $10 end)          returning id",
+    )
+    .bind(studio)
+    .bind(user)
+    .bind(b.event.as_deref().unwrap_or("review_ready"))
+    .bind(b.category.as_deref().or(Some("reviews")))
+    .bind(b.project_id)
+    .bind(&b.title)
+    .bind(b.body.as_deref().unwrap_or(""))
+    .bind(b.target.as_deref().unwrap_or("/"))
+    .bind(&b.batch_key)
+    .bind(created)
+    .bind(b.read.unwrap_or(false))
+    .fetch_one(&db)
+    .await?;
+    db.close().await;
+    Ok(Json(json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct PhoneBody {
+    user_id: Option<Uuid>,
+    email: Option<String>,
+    phone: String,
+}
+
+async fn seed_phone(
+    State(state): State<AppState>,
+    Json(b): Json<PhoneBody>,
+) -> Result<Json<Value>, ApiError> {
+    let db = owner_pool(&state, 1).await?;
+    let user: Option<Uuid> = sqlx::query_scalar(
+        "update app.users set phone = $3          where id = $1 or ($2::text is not null and email::text = lower($2)) returning id",
+    )
+    .bind(b.user_id)
+    .bind(&b.email)
+    .bind(&b.phone)
+    .fetch_optional(&db)
+    .await?;
+    db.close().await;
+    user.map(|id| Json(json!({ "user_id": id }))).ok_or(ApiError::NotFound)
 }

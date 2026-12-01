@@ -1,0 +1,20 @@
+import { error, redirect } from '@sveltejs/kit';
+import { api } from '$lib/api/client';
+import type { PageServerLoad } from './$types';
+
+/** `/n/{id}`: where a notice leads (Plan 7 D20). Emails and WhatsApp buttons use the same
+ *  link. It never signs anyone in: a signed-out visitor goes through sign-in and comes back
+ *  here. The API answers with the target only when the person may open it (else the same 404
+ *  as for an id that does not exist) and marks the notice read when it is theirs. */
+export const load: PageServerLoad = async ({ fetch, request, params, url }) => {
+	const res = await api(fetch, `/api/notify/link/${encodeURIComponent(params.id)}`, {
+		cookie: request.headers.get('cookie')
+	});
+	if (res.status === 401) redirect(303, `/sign-in?return_to=${encodeURIComponent(url.pathname)}`);
+	if (res.status === 404) error(404, 'Not found');
+	if (!res.ok) error(503, 'This link could not be opened right now. Try again in a moment.');
+	const { href } = (await res.json()) as { href: string };
+	// Only app paths: never another site.
+	if (!href.startsWith('/') || href.startsWith('//')) error(404, 'Not found');
+	redirect(303, href);
+};

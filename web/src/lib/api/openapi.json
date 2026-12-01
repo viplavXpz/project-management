@@ -1153,6 +1153,320 @@
         ]
       }
     },
+    "/api/me/notices": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "The caller's notices.",
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "path",
+            "description": "Page after this notice (the previous answer's `next`).",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "1 to 100; default 30.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "category",
+            "in": "path",
+            "description": "One category key.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notices/read": {
+      "post": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Mark notices read.",
+        "operationId": "mark_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notices/unread": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "How many of the caller's notices are unread.",
+        "operationId": "unread",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify": {
+      "get": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "The caller's notification settings.",
+        "operationId": "read",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifySettings"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/informed": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "The first-sign-in WhatsApp notice was shown and answered.",
+        "operationId": "informed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InformedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/prefs": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Turn one category and channel on or off.",
+        "operationId": "set_pref",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrefBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "unknown_category | channel_not_offered | last_channel"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/test": {
+      "post": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Queue a test message to the caller's own channels.",
+        "operationId": "test_message",
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "429": {
+            "description": "too_many_tests"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/notify/whatsapp": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Turn WhatsApp on or off for everything.",
+        "operationId": "set_whatsapp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "no_phone"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/me/time-zone": {
+      "put": {
+        "tags": [
+          "notify"
+        ],
+        "summary": "Store the person's time zone.",
+        "operationId": "set_time_zone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeZoneBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "422": {
+            "description": "invalid_time_zone"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/me/uploads": {
       "get": {
         "tags": [
@@ -1307,6 +1621,46 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/notify/link/{id}": {
+      "get": {
+        "tags": [
+          "notices"
+        ],
+        "summary": "Where a notice leads, when the caller may open it.",
+        "operationId": "link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Notice id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkTarget"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found"
           }
         },
         "security": [
@@ -7916,6 +8270,59 @@
           }
         }
       },
+      "Category": {
+        "type": "string",
+        "description": "A category people can mute per channel (D5).",
+        "enum": [
+          "reviews",
+          "plans_dates",
+          "rounds",
+          "delivery",
+          "recorded_for_you",
+          "studio_notes",
+          "reminders",
+          "progress",
+          "feedback",
+          "client_answers",
+          "my_work",
+          "team_recorded",
+          "client_delays",
+          "clashes",
+          "digest",
+          "admin_alerts"
+        ]
+      },
+      "CategoryRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "side",
+          "channels",
+          "keeps_one",
+          "always_on"
+        ],
+        "properties": {
+          "always_on": {
+            "type": "boolean",
+            "description": "Admin alerts: always sent, no switches."
+          },
+          "channels": {
+            "$ref": "#/components/schemas/Channels",
+            "description": "The switches shown. Empty for admin alerts (they are always sent)."
+          },
+          "keeps_one": {
+            "type": "boolean",
+            "description": "At least one channel must stay on (the last switch cannot be turned off)."
+          },
+          "key": {
+            "$ref": "#/components/schemas/Category"
+          },
+          "side": {
+            "type": "string",
+            "description": "`client` or `studio`."
+          }
+        }
+      },
       "ChallengeResponse": {
         "type": "object",
         "description": "Documentation-only: the body of `202` for `POST /api/auth/code/request`.",
@@ -8296,6 +8703,25 @@
           "email",
           "whatsapp"
         ]
+      },
+      "Channels": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether email is on for the category; absent when the category has no email."
+          },
+          "whatsapp": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether WhatsApp is on for the category; absent when the category has none."
+          }
+        }
       },
       "ClientPowers": {
         "type": "object",
@@ -9854,6 +10280,60 @@
           }
         }
       },
+      "EmailState": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suppressed": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Suppressed",
+                "description": "Email to this address is stopped after a bounce or a complaint."
+              }
+            ]
+          }
+        }
+      },
+      "EventKey": {
+        "type": "string",
+        "description": "Every event of the catalogue.",
+        "enum": [
+          "review_ready",
+          "plan_sent",
+          "date_change_requested",
+          "extra_round_decided",
+          "round_not_counted",
+          "review_reopened",
+          "finals_released",
+          "finals_withdrawn",
+          "recorded_for_you",
+          "studio_note",
+          "milestone_done",
+          "reminder",
+          "feedback_arrived",
+          "client_approved",
+          "extra_round_requested",
+          "plan_confirmed",
+          "date_change_answered",
+          "assigned_to_you",
+          "dates_changed",
+          "client_late",
+          "recorded_by_colleague",
+          "whatsapp_reply",
+          "double_booked",
+          "digest",
+          "admin_alert",
+          "test"
+        ]
+      },
       "ExtraRoundDecideBody": {
         "type": "object",
         "required": [
@@ -10625,6 +11105,18 @@
           }
         }
       },
+      "InformedBody": {
+        "type": "object",
+        "required": [
+          "whatsapp_on"
+        ],
+        "properties": {
+          "whatsapp_on": {
+            "type": "boolean",
+            "description": "The person's answer on the notice: leave WhatsApp on, or turn it off."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "`{id, expires_at}`: the same for every audience.",
@@ -10825,6 +11317,18 @@
           "softbox",
           "daylight"
         ]
+      },
+      "LinkTarget": {
+        "type": "object",
+        "required": [
+          "href"
+        ],
+        "properties": {
+          "href": {
+            "type": "string",
+            "description": "An app path, always starting with `/`."
+          }
+        }
       },
       "MeResponse": {
         "type": "object",
@@ -11875,6 +12379,130 @@
           }
         }
       },
+      "NoticeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "NoticeItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "title",
+          "body",
+          "created_at",
+          "read"
+        ],
+        "properties": {
+          "batch_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Notices with the same key are shown as one group on `/notifications`."
+          },
+          "body": {
+            "type": "string"
+          },
+          "category": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Category",
+                "description": "Absent only for the test message."
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/EventKey"
+          },
+          "id": {
+            "$ref": "#/components/schemas/NoticeId"
+          },
+          "project_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              }
+            ]
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "NoticePage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoticeItem"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NoticeId",
+                "description": "Pass as `before` for the next page; absent on the last page."
+              }
+            ]
+          }
+        }
+      },
+      "NotifySettings": {
+        "type": "object",
+        "required": [
+          "categories",
+          "whatsapp",
+          "email",
+          "time_zone",
+          "quiet_hours",
+          "reachable"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CategoryRow"
+            }
+          },
+          "email": {
+            "$ref": "#/components/schemas/EmailState"
+          },
+          "quiet_hours": {
+            "type": "string",
+            "description": "Always \"21:00-09:00\", in the person's own time zone."
+          },
+          "reachable": {
+            "type": "boolean",
+            "description": "At least one channel can reach the person now."
+          },
+          "time_zone": {
+            "$ref": "#/components/schemas/TimeZoneState"
+          },
+          "whatsapp": {
+            "$ref": "#/components/schemas/WhatsAppState"
+          }
+        }
+      },
       "OnBehalfClient": {
         "type": "object",
         "description": "A decision the studio recorded on the client's behalf, as the client reads it: how, when\nand the note; never who recorded it.",
@@ -11923,6 +12551,17 @@
           },
           "via": {
             "$ref": "#/components/schemas/Channel"
+          }
+        }
+      },
+      "OnBody": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
           }
         }
       },
@@ -12326,6 +12965,25 @@
           "not_sent",
           "waiting_for_client"
         ]
+      },
+      "PrefBody": {
+        "type": "object",
+        "required": [
+          "category",
+          "channel",
+          "on"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        }
       },
       "PreviewInfo": {
         "type": "object",
@@ -12791,6 +13449,21 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "ReadBody": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/NoticeId"
+            },
+            "description": "Notices to mark read; leave out for all."
           }
         }
       },
@@ -14907,6 +15580,22 @@
           }
         }
       },
+      "Suppressed": {
+        "type": "object",
+        "required": [
+          "reason",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "`bounce` or `complaint`."
+          }
+        }
+      },
       "TaskId": {
         "type": "string",
         "format": "uuid"
@@ -15006,6 +15695,39 @@
           }
         }
       },
+      "TimeZoneBody": {
+        "type": "object",
+        "required": [
+          "tz",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`browser` (detected) or `manual` (chosen on the settings page)."
+          },
+          "tz": {
+            "type": "string"
+          }
+        }
+      },
+      "TimeZoneState": {
+        "type": "object",
+        "required": [
+          "tz",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`browser`, `manual` or `default`."
+          },
+          "tz": {
+            "type": "string",
+            "description": "The IANA name in use (IST, `Asia/Kolkata`, when none is stored)."
+          }
+        }
+      },
       "Turn": {
         "type": "string",
         "enum": [
@@ -15041,6 +15763,18 @@
           },
           "uploaded_at": {
             "type": "string"
+          }
+        }
+      },
+      "UnreadCount": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -15648,6 +16382,40 @@
               "null"
             ],
             "description": "The person being previewed, in a preview-as session."
+          }
+        }
+      },
+      "WhatsAppState": {
+        "type": "object",
+        "required": [
+          "available",
+          "on",
+          "informed",
+          "unreachable"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "The person has a phone number on file."
+          },
+          "informed": {
+            "type": "boolean",
+            "description": "The first-sign-in notice has been shown."
+          },
+          "on": {
+            "type": "boolean",
+            "description": "WhatsApp messages may be sent (a phone, and not opted out)."
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The phone, for display (E.164)."
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "Meta said the number is not on WhatsApp; WhatsApp is skipped for now."
           }
         }
       },

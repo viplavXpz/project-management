@@ -406,3 +406,12 @@ Object.assign(MESSAGES, {
 	already_assigned: 'That person is already on this milestone.',
 	assign_its_tasks: 'This milestone is split into tasks: give each task to someone instead.'
 });
+// Plan 7: notifications
+Object.assign(MESSAGES, {
+	last_channel: 'At least one way of reaching you has to stay on for this. Turn another one on first.',
+	unknown_category: 'That kind of notification is not one you can change.',
+	channel_not_offered: 'That way of sending is not available for this notification.',
+	no_phone: 'WhatsApp needs a phone number on your account. Ask the studio to add yours.',
+	invalid_time_zone: 'That time zone is not one we know. Choose one from the list.',
+	too_many_tests: 'You have sent three test messages in the last hour. Try again a little later.'
+});
