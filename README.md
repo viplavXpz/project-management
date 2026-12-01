@@ -209,7 +209,11 @@ These were **not verified** here, and need a real check before the first client 
 - Google Workspace sign-in, Amazon SES and the Meta WhatsApp Cloud API were exercised only against
   fakes and local mock servers, never the live services.
 - Real-device behaviour (WhatsApp's in-app browser, iPhone) is untested; see the design document,
-  §14.
+  §14 and `docs/operations/launch-checklist.md` section 9.
+
+Before launch work through `docs/operations/launch-checklist.md` (owner tasks, server, backups,
+real devices, go/no-go) and `docs/operations/security-checklist.md` (what each security test
+guarantees, and the accepted residual risk).
 
 ### Launch blockers (must be done before the studio is exposed to the internet)
 

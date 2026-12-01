@@ -8,7 +8,8 @@ alias xp='docker compose -f deploy/docker-compose.yml --env-file deploy/.env'
 ```
 
 Setting up the server and releasing: `docs/operations/deploy.md`. This file is about backups,
-restores, drills and the other runbooks.
+restores, drills and the other runbooks. Record the first drill's timings in
+`docs/operations/launch-checklist.md` (section 5).
 
 ## 1. Backups
 
