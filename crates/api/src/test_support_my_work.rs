@@ -21,9 +21,9 @@
 //! Answers the ids and Meera's email.
 
 use axum::{Json, Router, extract::State, routing::post};
+use db::testing::{NewComment, NewFile, NewVersion, Recorded};
 use chrono::Duration;
 use db::testing::StudioFixture;
-use db::testing::{NewComment, NewFile, NewVersion, Recorded};
 use domain::ids::{MilestoneId, ProjectId, StudioId, UserId};
 use domain::planning::{MilestoneKind, today_ist};
 use serde_json::{Value, json};
@@ -69,12 +69,13 @@ async fn my_work_fixture(
     .fetch_optional(&admin)
     .await?
     .ok_or(ApiError::Unprocessable("no_schedule_fixture"))?;
-    let project: Uuid =
-        sqlx::query_scalar("select id from app.projects where studio_id = $1 and code = 'SCH-A'")
-            .bind(studio)
-            .fetch_optional(&admin)
-            .await?
-            .ok_or(ApiError::Unprocessable("no_schedule_fixture"))?;
+    let project: Uuid = sqlx::query_scalar(
+        "select id from app.projects where studio_id = $1 and code = 'SCH-A'",
+    )
+    .bind(studio)
+    .fetch_optional(&admin)
+    .await?
+    .ok_or(ApiError::Unprocessable("no_schedule_fixture"))?;
     let delivery: Uuid = sqlx::query_scalar(
         "select id from app.milestones where project_id = $1 and kind = 'delivery'",
     )
@@ -176,11 +177,10 @@ async fn my_work_fixture(
                 ..NewVersion::internal(review, 1, lena)
             })
             .await?;
-        let item: Uuid =
-            sqlx::query_scalar("select id from app.version_items where version_id = $1")
-                .bind(version)
-                .fetch_one(&admin)
-                .await?;
+        let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+            .bind(version)
+            .fetch_one(&admin)
+            .await?;
         let round = s
             .round(version, 1, lena, false, Some(Recorded::call(day(-1), lena)))
             .await?;

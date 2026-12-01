@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{Duration, NaiveDate, Weekday};
 
 use crate::ids::{MilestoneId, TaskId, UserId};
-use crate::planning::{
-    EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, is_working_day,
-    milestone_edit_effect,
-};
+use crate::planning::{EditEffect, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus, is_working_day, milestone_edit_effect};
 
 /// The widest window `GET /api/schedule` answers, in days (inclusive).
 pub const MAX_WINDOW_DAYS: i64 = 400;
@@ -143,11 +140,7 @@ pub enum BookingSource {
 /// from a template promise nothing (`dates_placeholder`, the milestone's flag for its tasks
 /// too); and a client-review milestone assigned whole is mostly waiting on the client, so its
 /// window never counts. A task inside a review milestone does count.
-pub fn counts_as_booking(
-    source: BookingSource,
-    status: WorkStatus,
-    dates_placeholder: bool,
-) -> bool {
+pub fn counts_as_booking(source: BookingSource, status: WorkStatus, dates_placeholder: bool) -> bool {
     status != WorkStatus::Done
         && !dates_placeholder
         && source != BookingSource::WholeMilestone(MilestoneKind::Review)
@@ -309,9 +302,7 @@ pub fn double_booked_with(
 
 /// What the person must accept before a change is written (D4). The web asks, then re-sends
 /// the change with the consents in `accept`; nothing is written until then.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Consent {
     /// A client-facing milestone of a Sent plan changes: the sent plan goes back to Draft and
@@ -586,10 +577,7 @@ mod tests {
         // Reversed: zero days or fewer.
         assert_eq!(check_window(d(12, 2), d(12, 1)), Err("bad_window"));
         let from = d(1, 1);
-        assert!(
-            check_window(from, from + Duration::days(399)).is_ok(),
-            "400 days"
-        );
+        assert!(check_window(from, from + Duration::days(399)).is_ok(), "400 days");
         assert_eq!(
             check_window(from, from + Duration::days(400)),
             Err("window_too_large"),
@@ -605,10 +593,7 @@ mod tests {
         assert_eq!(s.shifted(-1), span(d(11, 30), d(12, 4)));
         assert!(s.contains(&span(d(12, 2), d(12, 5))));
         assert!(!s.contains(&span(d(12, 2), d(12, 6))));
-        assert!(
-            s.overlaps(&span(d(12, 5), d(12, 9))),
-            "touching ends overlap"
-        );
+        assert!(s.overlaps(&span(d(12, 5), d(12, 9))), "touching ends overlap");
         assert!(!s.overlaps(&span(d(12, 6), d(12, 9))));
         assert_eq!(Span::new(d(12, 2), d(12, 1)), None);
     }
@@ -632,34 +617,16 @@ mod tests {
         use WorkStatus::*;
         assert!(counts_as_booking(Task, NotStarted, false));
         assert!(counts_as_booking(Task, InProgress, false));
-        assert!(
-            !counts_as_booking(Task, Done, false),
-            "done work is not busy"
-        );
-        assert!(
-            !counts_as_booking(Task, NotStarted, true),
-            "placeholder dates"
-        );
-        assert!(counts_as_booking(
-            WholeMilestone(Internal),
-            InProgress,
-            false
-        ));
-        assert!(counts_as_booking(
-            WholeMilestone(Delivery),
-            NotStarted,
-            false
-        ));
+        assert!(!counts_as_booking(Task, Done, false), "done work is not busy");
+        assert!(!counts_as_booking(Task, NotStarted, true), "placeholder dates");
+        assert!(counts_as_booking(WholeMilestone(Internal), InProgress, false));
+        assert!(counts_as_booking(WholeMilestone(Delivery), NotStarted, false));
         assert!(
             !counts_as_booking(WholeMilestone(Review), InProgress, false),
             "a client-review window is not the artist being busy"
         );
         assert!(!counts_as_booking(WholeMilestone(Internal), Done, false));
-        assert!(!counts_as_booking(
-            WholeMilestone(Internal),
-            NotStarted,
-            true
-        ));
+        assert!(!counts_as_booking(WholeMilestone(Internal), NotStarted, true));
     }
 
     #[test]
@@ -732,10 +699,7 @@ mod tests {
             book(a, task(1), d(12, 1), d(12, 3)),
             book(a, task(2), d(12, 3), d(12, 4)),
         ];
-        assert_eq!(
-            overbookings(&touching, &c)[0].span,
-            span(d(12, 3), d(12, 3))
-        );
+        assert_eq!(overbookings(&touching, &c)[0].span, span(d(12, 3), d(12, 3)));
 
         // Back to back (end, then start the next day): nothing.
         let back_to_back = [
@@ -805,9 +769,7 @@ mod tests {
         mixed.extend(split);
         let got = overbookings(&mixed, &c);
         assert_eq!(
-            got.iter()
-                .map(|o| (o.person, o.span.start))
-                .collect::<Vec<_>>(),
+            got.iter().map(|o| (o.person, o.span.start)).collect::<Vec<_>>(),
             vec![(a, d(12, 1)), (a, d(12, 3)), (b, d(12, 1))]
         );
     }
@@ -842,11 +804,7 @@ mod tests {
             book(a, task(4), d(12, 7), d(12, 20)),
         ];
         let got = overbookings_within(&late, &c, span(d(12, 1), d(12, 13)));
-        assert_eq!(
-            got[0].span,
-            span(d(12, 7), d(12, 11)),
-            "Sun 13 trimmed to Fri 11"
-        );
+        assert_eq!(got[0].span, span(d(12, 7), d(12, 11)), "Sun 13 trimmed to Fri 11");
     }
 
     #[test]
@@ -875,20 +833,12 @@ mod tests {
             ]
         );
         // Nobody else on those days: nothing.
-        assert_eq!(
-            double_booked_with(&bookings, &c, person(2), task(5), span(d(12, 9), d(12, 10))),
-            vec![]
-        );
+        assert_eq!(double_booked_with(&bookings, &c, person(2), task(5), span(d(12, 9), d(12, 10))), vec![]);
     }
 
     // --- S2: the change rules --------------------------------------------------------------
 
-    fn facts(
-        kind: MilestoneKind,
-        a: NaiveDate,
-        b: NaiveDate,
-        agreed: Option<NaiveDate>,
-    ) -> MilestoneFacts {
+    fn facts(kind: MilestoneKind, a: NaiveDate, b: NaiveDate, agreed: Option<NaiveDate>) -> MilestoneFacts {
         MilestoneFacts {
             position: 0,
             kind,
@@ -908,33 +858,17 @@ mod tests {
     fn shift_moves_tasks_with_the_milestone() {
         let m = facts(MilestoneKind::Internal, d(12, 1), d(12, 5), None);
         let tasks = [span(d(12, 1), d(12, 2)), span(d(12, 4), d(12, 5))];
-        let plan = plan_milestone_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &tasks,
-            span(d(12, 8), d(12, 12)),
-        )
-        .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Draft, &m, mid(), &tasks, span(d(12, 8), d(12, 12))).unwrap();
         assert_eq!(plan.milestone_span, Some(span(d(12, 8), d(12, 12))));
         assert_eq!(plan.shift_tasks_by, 7);
         assert_eq!(plan.task_span, None);
         assert_eq!(plan.needs, vec![]);
         assert_eq!(plan.crossing, None);
         // Earlier is a shift too.
-        let plan = plan_milestone_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &tasks,
-            span(d(11, 24), d(11, 28)),
-        )
-        .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Draft, &m, mid(), &tasks, span(d(11, 24), d(11, 28))).unwrap();
         assert_eq!(plan.shift_tasks_by, -7);
         // A milestone without tasks shifts all the same.
-        let plan =
-            plan_milestone_dates(PlanStatus::Draft, &m, mid(), &[], span(d(12, 2), d(12, 6)))
-                .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Draft, &m, mid(), &[], span(d(12, 2), d(12, 6))).unwrap();
         assert_eq!(plan.shift_tasks_by, 1);
     }
 
@@ -951,26 +885,10 @@ mod tests {
             );
         }
         // Stretching, or tightening to exactly the tasks, is fine and moves no task.
-        let wider = plan_milestone_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &tasks,
-            span(d(11, 28), d(12, 9)),
-        )
-        .unwrap();
+        let wider = plan_milestone_dates(PlanStatus::Draft, &m, mid(), &tasks, span(d(11, 28), d(12, 9))).unwrap();
         assert_eq!(wider.shift_tasks_by, 0);
         assert_eq!(wider.milestone_span, Some(span(d(11, 28), d(12, 9))));
-        assert!(
-            plan_milestone_dates(
-                PlanStatus::Draft,
-                &m,
-                mid(),
-                &tasks,
-                span(d(12, 1), d(12, 5))
-            )
-            .is_ok()
-        );
+        assert!(plan_milestone_dates(PlanStatus::Draft, &m, mid(), &tasks, span(d(12, 1), d(12, 5))).is_ok());
     }
 
     #[test]
@@ -978,42 +896,18 @@ mod tests {
         let m = facts(MilestoneKind::Internal, d(12, 1), d(12, 10), None);
         let siblings = [span(d(12, 1), d(12, 3))];
         let st = WorkStatus::NotStarted;
-        let inside = plan_task_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &siblings,
-            st,
-            span(d(12, 4), d(12, 9)),
-        )
-        .unwrap();
+        let inside = plan_task_dates(PlanStatus::Draft, &m, mid(), &siblings, st, span(d(12, 4), d(12, 9))).unwrap();
         assert_eq!(inside.task_span, Some(span(d(12, 4), d(12, 9))));
         assert_eq!(inside.milestone_span, None);
         assert_eq!(inside.needs, vec![]);
         // Past the end: the milestone's end follows, with the consent.
-        let past = plan_task_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &siblings,
-            st,
-            span(d(12, 8), d(12, 14)),
-        )
-        .unwrap();
+        let past = plan_task_dates(PlanStatus::Draft, &m, mid(), &siblings, st, span(d(12, 8), d(12, 14))).unwrap();
         assert_eq!(past.task_span, Some(span(d(12, 8), d(12, 14))));
         assert_eq!(past.milestone_span, Some(span(d(12, 1), d(12, 14))));
         assert_eq!(past.needs, vec![Consent::ExtendsMilestone]);
         assert_eq!(past.crossing, None);
         // Before the start grows the start.
-        let before = plan_task_dates(
-            PlanStatus::Draft,
-            &m,
-            mid(),
-            &siblings,
-            st,
-            span(d(11, 27), d(12, 2)),
-        )
-        .unwrap();
+        let before = plan_task_dates(PlanStatus::Draft, &m, mid(), &siblings, st, span(d(11, 27), d(12, 2))).unwrap();
         assert_eq!(before.milestone_span, Some(span(d(11, 27), d(12, 10))));
         assert_eq!(before.needs, vec![Consent::ExtendsMilestone]);
     }
@@ -1022,42 +916,15 @@ mod tests {
     fn grow_that_crosses_is_a_crossing() {
         let m = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 10)));
         let st = WorkStatus::NotStarted;
-        let plan = plan_task_dates(
-            PlanStatus::Confirmed,
-            &m,
-            mid(),
-            &[],
-            st,
-            span(d(12, 5), d(12, 12)),
-        )
-        .unwrap();
+        let plan = plan_task_dates(PlanStatus::Confirmed, &m, mid(), &[], st, span(d(12, 5), d(12, 12))).unwrap();
         assert_eq!(
             plan.crossing,
-            Some(Crossing {
-                milestone: mid(),
-                agreed: d(12, 10),
-                wanted: d(12, 12)
-            })
+            Some(Crossing { milestone: mid(), agreed: d(12, 10), wanted: d(12, 12) })
         );
-        assert_eq!(
-            (plan.task_span, plan.milestone_span, plan.shift_tasks_by),
-            (None, None, 0)
-        );
-        assert_eq!(
-            plan.needs,
-            vec![],
-            "nothing to consent to until the crossing is settled"
-        );
+        assert_eq!((plan.task_span, plan.milestone_span, plan.shift_tasks_by), (None, None, 0));
+        assert_eq!(plan.needs, vec![], "nothing to consent to until the crossing is settled");
         // Growing up to the agreed date itself is not a crossing.
-        let ok = plan_task_dates(
-            PlanStatus::Confirmed,
-            &m,
-            mid(),
-            &[],
-            st,
-            span(d(12, 5), d(12, 10)),
-        )
-        .unwrap();
+        let ok = plan_task_dates(PlanStatus::Confirmed, &m, mid(), &[], st, span(d(12, 5), d(12, 10))).unwrap();
         assert_eq!(ok.crossing, None);
         assert_eq!(ok.milestone_span, Some(span(d(12, 1), d(12, 10))));
     }
@@ -1066,65 +933,25 @@ mod tests {
     fn client_facing_on_sent_plan_needs_consent() {
         let st = WorkStatus::NotStarted;
         let review = facts(MilestoneKind::Review, d(12, 1), d(12, 5), None);
-        let plan = plan_milestone_dates(
-            PlanStatus::Sent,
-            &review,
-            mid(),
-            &[],
-            span(d(12, 2), d(12, 6)),
-        )
-        .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Sent, &review, mid(), &[], span(d(12, 2), d(12, 6))).unwrap();
         assert_eq!(plan.needs, vec![Consent::WithdrawsSentPlan]);
         assert_eq!(plan.effect, EditEffect::WithdrawsSentPlan);
         let internal = facts(MilestoneKind::Internal, d(12, 1), d(12, 5), None);
-        let free = plan_milestone_dates(
-            PlanStatus::Sent,
-            &internal,
-            mid(),
-            &[],
-            span(d(12, 2), d(12, 6)),
-        )
-        .unwrap();
+        let free = plan_milestone_dates(PlanStatus::Sent, &internal, mid(), &[], span(d(12, 2), d(12, 6))).unwrap();
         assert_eq!(free.needs, vec![]);
         assert_eq!(free.effect, EditEffect::Free);
         // A task grown out of a client-facing milestone on a sent plan needs both.
-        let grown = plan_task_dates(
-            PlanStatus::Sent,
-            &review,
-            mid(),
-            &[],
-            st,
-            span(d(12, 3), d(12, 9)),
-        )
-        .unwrap();
-        assert_eq!(
-            grown.needs,
-            vec![Consent::WithdrawsSentPlan, Consent::ExtendsMilestone]
-        );
+        let grown = plan_task_dates(PlanStatus::Sent, &review, mid(), &[], st, span(d(12, 3), d(12, 9))).unwrap();
+        assert_eq!(grown.needs, vec![Consent::WithdrawsSentPlan, Consent::ExtendsMilestone]);
         // A task inside its milestone never touches the plan.
-        let inside = plan_task_dates(
-            PlanStatus::Sent,
-            &review,
-            mid(),
-            &[],
-            st,
-            span(d(12, 2), d(12, 4)),
-        )
-        .unwrap();
+        let inside = plan_task_dates(PlanStatus::Sent, &review, mid(), &[], st, span(d(12, 2), d(12, 4))).unwrap();
         assert_eq!((inside.needs, inside.effect), (vec![], EditEffect::Free));
     }
 
     #[test]
     fn confirmed_plan_inside_agreed_is_free() {
         let m = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 12)));
-        let plan = plan_milestone_dates(
-            PlanStatus::Confirmed,
-            &m,
-            mid(),
-            &[],
-            span(d(12, 4), d(12, 12)),
-        )
-        .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &[], span(d(12, 4), d(12, 12))).unwrap();
         assert_eq!(plan.needs, vec![]);
         assert_eq!(plan.effect, EditEffect::Free);
         assert_eq!(plan.crossing, None);
@@ -1132,23 +959,10 @@ mod tests {
 
     #[test]
     fn earlier_is_always_free() {
-        let m = facts(
-            MilestoneKind::Delivery,
-            d(12, 5),
-            d(12, 12),
-            Some(d(12, 12)),
-        );
-        for to in [
-            span(d(12, 1), d(12, 8)),
-            span(d(12, 5), d(12, 9)),
-            span(d(12, 2), d(12, 12)),
-        ] {
+        let m = facts(MilestoneKind::Delivery, d(12, 5), d(12, 12), Some(d(12, 12)));
+        for to in [span(d(12, 1), d(12, 8)), span(d(12, 5), d(12, 9)), span(d(12, 2), d(12, 12))] {
             let plan = plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &[], to).unwrap();
-            assert_eq!(
-                (plan.needs.is_empty(), plan.crossing),
-                (true, None),
-                "{to:?}"
-            );
+            assert_eq!((plan.needs.is_empty(), plan.crossing), (true, None), "{to:?}");
             assert_eq!(plan.effect, EditEffect::Free);
         }
     }
@@ -1166,14 +980,7 @@ mod tests {
         );
         let open = facts(MilestoneKind::Internal, d(12, 1), d(12, 5), None);
         assert_eq!(
-            plan_task_dates(
-                PlanStatus::Draft,
-                &open,
-                mid(),
-                &[],
-                WorkStatus::Done,
-                span(d(12, 2), d(12, 3))
-            ),
+            plan_task_dates(PlanStatus::Draft, &open, mid(), &[], WorkStatus::Done, span(d(12, 2), d(12, 3))),
             Err("done_read_only")
         );
     }
@@ -1182,90 +989,28 @@ mod tests {
     fn cannot_cross_agreed_date_by_any_change() {
         let m = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 10)));
         let tasks = [span(d(12, 2), d(12, 4))];
-        let wanted = |n: u32| Crossing {
-            milestone: mid(),
-            agreed: d(12, 10),
-            wanted: d(12, n),
-        };
+        let wanted = |n: u32| Crossing { milestone: mid(), agreed: d(12, 10), wanted: d(12, n) };
         let ip = WorkStatus::InProgress;
         let ns = WorkStatus::NotStarted;
         // (what is done, the plan it gets, the end it wanted)
         let table: Vec<(&str, Result<DatePlan, &'static str>, u32)> = vec![
-            (
-                "shift later",
-                plan_milestone_dates(
-                    PlanStatus::Confirmed,
-                    &m,
-                    mid(),
-                    &tasks,
-                    span(d(12, 5), d(12, 12)),
-                ),
-                12,
-            ),
-            (
-                "resize end later",
-                plan_milestone_dates(
-                    PlanStatus::Confirmed,
-                    &m,
-                    mid(),
-                    &tasks,
-                    span(d(12, 1), d(12, 11)),
-                ),
-                11,
-            ),
-            (
-                "shift later, no tasks",
-                plan_milestone_dates(PlanStatus::Draft, &m, mid(), &[], span(d(12, 4), d(12, 11))),
-                11,
-            ),
-            (
-                "task grown past",
-                plan_task_dates(
-                    PlanStatus::Confirmed,
-                    &m,
-                    mid(),
-                    &tasks,
-                    ns,
-                    span(d(12, 3), d(12, 13)),
-                ),
-                13,
-            ),
-            (
-                "task shifted past",
-                plan_task_dates(
-                    PlanStatus::Sent,
-                    &m,
-                    mid(),
-                    &tasks,
-                    ip,
-                    span(d(12, 9), d(12, 11)),
-                ),
-                11,
-            ),
+            ("shift later", plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &tasks, span(d(12, 5), d(12, 12))), 12),
+            ("resize end later", plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &tasks, span(d(12, 1), d(12, 11))), 11),
+            ("shift later, no tasks", plan_milestone_dates(PlanStatus::Draft, &m, mid(), &[], span(d(12, 4), d(12, 11))), 11),
+            ("task grown past", plan_task_dates(PlanStatus::Confirmed, &m, mid(), &tasks, ns, span(d(12, 3), d(12, 13))), 13),
+            ("task shifted past", plan_task_dates(PlanStatus::Sent, &m, mid(), &tasks, ip, span(d(12, 9), d(12, 11))), 11),
         ];
         for (what, plan, end) in table {
             let plan = plan.unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(plan.crossing, Some(wanted(end)), "{what}");
             assert_eq!(
-                (
-                    plan.milestone_span,
-                    plan.task_span,
-                    plan.shift_tasks_by,
-                    plan.needs
-                ),
+                (plan.milestone_span, plan.task_span, plan.shift_tasks_by, plan.needs),
                 (None, None, 0, vec![]),
                 "{what}: a crossing writes nothing"
             );
         }
         // One day short of the agreed date is not a crossing.
-        let plan = plan_milestone_dates(
-            PlanStatus::Confirmed,
-            &m,
-            mid(),
-            &[],
-            span(d(12, 2), d(12, 9)),
-        )
-        .unwrap();
+        let plan = plan_milestone_dates(PlanStatus::Confirmed, &m, mid(), &[], span(d(12, 2), d(12, 9))).unwrap();
         assert_eq!(plan.crossing, None);
     }
 
@@ -1278,18 +1023,8 @@ mod tests {
         // A shift past the agreed date passes once the client agreed the end it wants.
         let agreed = as_agreed(&m, d(12, 12));
         assert_eq!(agreed.agreed_date, Some(d(12, 12)));
-        assert_eq!(
-            (agreed.planned_start, agreed.planned_end),
-            (m.planned_start, m.planned_end)
-        );
-        let plan = plan_milestone_dates(
-            PlanStatus::Confirmed,
-            &agreed,
-            mid(),
-            &tasks,
-            span(d(12, 5), d(12, 12)),
-        )
-        .unwrap();
+        assert_eq!((agreed.planned_start, agreed.planned_end), (m.planned_start, m.planned_end));
+        let plan = plan_milestone_dates(PlanStatus::Confirmed, &agreed, mid(), &tasks, span(d(12, 5), d(12, 12))).unwrap();
         assert_eq!(plan.crossing, None);
         assert_eq!(plan.milestone_span, Some(span(d(12, 5), d(12, 12))));
         assert_eq!(plan.shift_tasks_by, 4);
@@ -1309,13 +1044,7 @@ mod tests {
         assert_eq!(plan.needs, vec![Consent::ExtendsMilestone]);
         // The other rules still hold: a resize may not strand a task, even when agreed.
         assert_eq!(
-            plan_milestone_dates(
-                PlanStatus::Confirmed,
-                &as_agreed(&m, d(12, 12)),
-                mid(),
-                &tasks,
-                span(d(12, 3), d(12, 12))
-            ),
+            plan_milestone_dates(PlanStatus::Confirmed, &as_agreed(&m, d(12, 12)), mid(), &tasks, span(d(12, 3), d(12, 12))),
             Err("tasks_outside_milestone")
         );
     }
@@ -1335,37 +1064,16 @@ mod tests {
         );
         // An earlier client date never stretches anything.
         let earlier = facts(MilestoneKind::Review, d(12, 1), d(12, 8), Some(d(12, 9)));
-        assert_eq!(
-            extension_after_approval(PlanStatus::Confirmed, &earlier, d(12, 10)),
-            None
-        );
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &earlier, d(12, 10)), None);
         // Already ending on (or after) the new date: nothing to do.
         let at = facts(MilestoneKind::Review, d(12, 1), d(12, 12), Some(d(12, 12)));
-        assert_eq!(
-            extension_after_approval(PlanStatus::Confirmed, &at, d(12, 10)),
-            None
-        );
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &at, d(12, 10)), None);
         // Finished work is never moved; nor is a milestone without an agreed date.
-        let done = MilestoneFacts {
-            status: WorkStatus::Done,
-            ..after
-        };
-        assert_eq!(
-            extension_after_approval(PlanStatus::Confirmed, &done, d(12, 10)),
-            None
-        );
-        let none = MilestoneFacts {
-            agreed_date: None,
-            ..after
-        };
-        assert_eq!(
-            extension_after_approval(PlanStatus::Confirmed, &none, d(12, 10)),
-            None
-        );
+        let done = MilestoneFacts { status: WorkStatus::Done, ..after };
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &done, d(12, 10)), None);
+        let none = MilestoneFacts { agreed_date: None, ..after };
+        assert_eq!(extension_after_approval(PlanStatus::Confirmed, &none, d(12, 10)), None);
         // A plan that waits on the client is never changed under it.
-        assert_eq!(
-            extension_after_approval(PlanStatus::Sent, &after, d(12, 10)),
-            None
-        );
+        assert_eq!(extension_after_approval(PlanStatus::Sent, &after, d(12, 10)), None);
     }
 }

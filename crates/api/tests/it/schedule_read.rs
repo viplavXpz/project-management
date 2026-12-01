@@ -63,10 +63,7 @@ fn ids(list: &Value) -> Vec<String> {
 async fn schedule_is_studio_only_and_scoped(pool: PgPool) {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let artist = s
         .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
         .await
@@ -80,41 +77,25 @@ async fn schedule_is_studio_only_and_scoped(pool: PgPool) {
         )
         .await
         .unwrap();
-    let viewer = s.staff("Vik", "vik@xperie.nz", viewer_role).await.unwrap();
+    let viewer = s
+        .staff("Vik", "vik@xperie.nz", viewer_role)
+        .await
+        .unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let client = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let alpha = s.project(company, "KES-1", "Alpha").await.unwrap();
     let beta = s.project(company, "KES-2", "Beta").await.unwrap();
-    s.member(
-        alpha,
-        client,
-        Some(h.roles.client_lead),
-        MemberStatus::Active,
-    )
-    .await
-    .unwrap();
+    s.member(alpha, client, Some(h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
     s.assign(alpha, artist).await.unwrap();
     s.assign(alpha, viewer).await.unwrap();
     let ma = s
-        .milestone(
-            alpha,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+        .milestone(alpha, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     let mb = s
-        .milestone(
-            beta,
-            0,
-            "Lighting",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+        .milestone(beta, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
 
@@ -126,12 +107,7 @@ async fn schedule_is_studio_only_and_scoped(pool: PgPool) {
     }
     // Signed out: like every other route.
     let res = h
-        .call(
-            Method::GET,
-            "/api/schedule?from=2026-12-01&to=2026-12-14",
-            None,
-            None,
-        )
+        .call(Method::GET, "/api/schedule?from=2026-12-01&to=2026-12-14", None, None)
         .await;
     assert!(res.status() == StatusCode::UNAUTHORIZED || res.status() == StatusCode::NOT_FOUND);
 
@@ -152,10 +128,7 @@ async fn schedule_is_studio_only_and_scoped(pool: PgPool) {
         "an Assigned-scope viewer sees only its projects"
     );
     assert_eq!(body["can_edit"], false);
-    assert_eq!(
-        body["milestones"][0]["editable"], false,
-        "read-only timeline"
-    );
+    assert_eq!(body["milestones"][0]["editable"], false, "read-only timeline");
     assert_eq!(ids(&body["projects"]), vec![alpha.to_string()]);
 }
 
@@ -168,19 +141,11 @@ async fn names_need_the_capability(pool: PgPool) {
         .filter(|c| *c != Cap::PeopleViewArtistNames)
         .collect();
     let role = s
-        .role(
-            Side::Studio,
-            "Planner",
-            Some(ProjectScope::All),
-            &nameless_caps,
-        )
+        .role(Side::Studio, "Planner", Some(ProjectScope::All), &nameless_caps)
         .await
         .unwrap();
     let planner = s.staff("Pia", "pia@xperie.nz", role).await.unwrap();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let artist = s
         .staff("Arjun", "arjun@xperie.nz", h.roles.artist)
         .await
@@ -188,25 +153,13 @@ async fn names_need_the_capability(pool: PgPool) {
     let company = s.client_company("Kestrel").await.unwrap();
     let p = s.project(company, "KES-1", "Alpha").await.unwrap();
     let m = s
-        .milestone(
-            p,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+        .milestone(p, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&h, p, m, artist).await;
 
-    let (status, body) = schedule(
-        &h,
-        &h.session_for(planner).await,
-        "2026-12-01",
-        "2026-12-14",
-    )
-    .await;
+    let (status, body) =
+        schedule(&h, &h.session_for(planner).await, "2026-12-01", "2026-12-14").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["names_visible"], false);
     let people = body["people"].as_array().unwrap();
@@ -229,10 +182,7 @@ async fn names_need_the_capability(pool: PgPool) {
 async fn window_limits(pool: PgPool) {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let session = h.session_for(lead).await;
     for (from, to, code) in [
         ("2026-12-02", "2026-12-01", "bad_window"),
@@ -241,20 +191,11 @@ async fn window_limits(pool: PgPool) {
         ("1999-12-31", "2000-01-02", "invalid_date"),
     ] {
         let (status, body) = schedule(&h, &session, from, to).await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "{from}..{to}: {body}"
-        );
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{from}..{to}: {body}");
         assert_eq!(body["error"], code, "{from}..{to}");
     }
     let res = h
-        .call(
-            Method::GET,
-            "/api/schedule?from=2026-12-01",
-            Some(&session),
-            None,
-        )
+        .call(Method::GET, "/api/schedule?from=2026-12-01", Some(&session), None)
         .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body_json(res).await["error"], "bad_window");
@@ -301,8 +242,7 @@ async fn today_is_ist(pool: PgPool) {
         .set(Utc.with_ymd_and_hms(2026, 12, 1, 18, 29, 59).unwrap());
     let (_, body) = schedule(&h, &session, "2026-12-01", "2026-12-14").await;
     assert_eq!(body["today"], "2026-12-01", "23:59:59 IST");
-    h.clock
-        .set(Utc.with_ymd_and_hms(2026, 12, 1, 18, 30, 0).unwrap());
+    h.clock.set(Utc.with_ymd_and_hms(2026, 12, 1, 18, 30, 0).unwrap());
     let (_, body) = schedule(&h, &session, "2026-12-01", "2026-12-14").await;
     assert_eq!(body["today"], "2026-12-02", "midnight IST");
 }
@@ -311,10 +251,7 @@ async fn today_is_ist(pool: PgPool) {
 async fn overbooked_intervals_in_response(pool: PgPool) {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let asha = s
         .staff("Asha", "asha@xperie.nz", h.roles.artist)
         .await
@@ -325,26 +262,12 @@ async fn overbooked_intervals_in_response(pool: PgPool) {
     // Asha: a whole internal milestone Tue 1 .. Fri 4 Dec on Alpha, and a task Thu 3 .. Mon 7
     // Dec on Beta (Saturday is a working day in the default calendar; Sunday 6 is not).
     let whole = s
-        .milestone(
-            p,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 4),
-        )
+        .milestone(p, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 4))
         .await
         .unwrap();
     assign_whole(&h, p, whole, asha).await;
     let split = s
-        .milestone(
-            q,
-            0,
-            "Lighting",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 10),
-        )
+        .milestone(q, 0, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 10))
         .await
         .unwrap();
     let task = s
@@ -354,14 +277,7 @@ async fn overbooked_intervals_in_response(pool: PgPool) {
     h.studio.assign(q, asha).await.unwrap();
     // A client-review window of hers overlapping both never counts (owner answer 5).
     let review = s
-        .milestone(
-            p,
-            1,
-            "Layout review",
-            MilestoneKind::Review,
-            d(12, 1),
-            d(12, 9),
-        )
+        .milestone(p, 1, "Layout review", MilestoneKind::Review, d(12, 1), d(12, 9))
         .await
         .unwrap();
     assign_whole(&h, p, review, asha).await;
@@ -405,33 +321,16 @@ async fn overbooked_intervals_in_response(pool: PgPool) {
 async fn turn_counts_right_without_client_login(pool: PgPool) {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let session = h.session_for(lead).await;
     let company = s.client_company("Atlas").await.unwrap();
     let c = s.project(company, "SCH-C", "Atlas reel").await.unwrap();
-    s.milestone(
-        c,
-        0,
-        "Storyboard",
-        MilestoneKind::Internal,
-        d(12, 1),
-        d(12, 8),
-    )
-    .await
-    .unwrap();
-    s.milestone(
-        c,
-        1,
-        "Delivery",
-        MilestoneKind::Delivery,
-        d(12, 9),
-        d(12, 15),
-    )
-    .await
-    .unwrap();
+    s.milestone(c, 0, "Storyboard", MilestoneKind::Internal, d(12, 1), d(12, 8))
+        .await
+        .unwrap();
+    s.milestone(c, 1, "Delivery", MilestoneKind::Delivery, d(12, 9), d(12, 15))
+        .await
+        .unwrap();
     let res = h
         .call(
             Method::POST,
@@ -449,9 +348,7 @@ async fn turn_counts_right_without_client_login(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(members, 0, "no client login");
-    let res = h
-        .call(Method::GET, "/api/projects", Some(&session), None)
-        .await;
+    let res = h.call(Method::GET, "/api/projects", Some(&session), None).await;
     let list = body_json(res).await;
     let row = list
         .as_array()
@@ -487,8 +384,8 @@ async fn year_window_within_budget(pool: PgPool) {
     assert_eq!(seeded["tasks"], 3000, "{seeded}");
 
     let session = h.session_for(lead).await;
-    let today =
-        chrono::NaiveDate::parse_from_str(seeded["today"].as_str().unwrap(), "%Y-%m-%d").unwrap();
+    let today = chrono::NaiveDate::parse_from_str(seeded["today"].as_str().unwrap(), "%Y-%m-%d")
+        .unwrap();
     let from = today - chrono::Duration::days(30);
     let to = from + chrono::Duration::days(364);
     let uri = format!("/api/schedule?from={from}&to={to}");

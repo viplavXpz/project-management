@@ -30,8 +30,8 @@ use chrono::NaiveDate;
 use db::audit::{AuditEntry, record};
 use db::my_work::{StatusOutcome, WorkRow};
 use db::tx::{with_user, with_user_read_only};
-use domain::can::can;
 use domain::capability::Cap;
+use domain::can::can;
 use domain::ids::{MilestoneId, ProjectId, TaskId};
 use domain::my_work::{WorkGroup, group_of, week_end};
 use domain::planning::{MilestoneKind, WorkStatus, today_ist};
@@ -255,18 +255,11 @@ fn item(
     )
 }
 
-fn fix(
-    cal: &Calendar<'_>,
-    today: NaiveDate,
-    due: NaiveDate,
-    r: db::assignments::FixRow,
-) -> WorkFix {
+fn fix(cal: &Calendar<'_>, today: NaiveDate, due: NaiveDate, r: db::assignments::FixRow) -> WorkFix {
     let left = if due < today {
         0
     } else {
-        Span::new(today, due)
-            .map(|s| cal.working_days(s))
-            .unwrap_or(0)
+        Span::new(today, due).map(|s| cal.working_days(s)).unwrap_or(0)
     };
     WorkFix {
         link: format!(
@@ -304,23 +297,19 @@ fn fix(
     security(("session" = [])),
     responses((status = 200, body = WorkView), (status = 404))
 )]
-async fn read(
-    State(state): State<AppState>,
-    Authed(p): Authed,
-) -> Result<Json<WorkView>, ApiError> {
+async fn read(State(state): State<AppState>, Authed(p): Authed) -> Result<Json<WorkView>, ApiError> {
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
     let today = today_ist(state.clock.now());
-    let (rows, truncated, calendar, fix_rows) =
-        with_user_read_only(&state.db, p.user_id, async |c| {
-            let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS).await?;
-            let calendar = db::calendar::get(c).await?;
-            let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
-            fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
-            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows))
-        })
-        .await?;
+    let (rows, truncated, calendar, fix_rows) = with_user_read_only(&state.db, p.user_id, async |c| {
+        let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS).await?;
+        let calendar = db::calendar::get(c).await?;
+        let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
+        fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
+        Ok::<_, ApiError>((rows, truncated, calendar, fix_rows))
+    })
+    .await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
     let cal = Calendar {
         weekdays: &calendar.weekdays,

@@ -23,10 +23,10 @@ mod history;
 mod invitations;
 mod isolation;
 mod media_access;
+mod my_work;
 #[cfg(feature = "test-endpoints")]
 mod media_fixture;
 mod model_view;
-mod my_work;
 mod openapi;
 mod ops;
 mod otp_sign_in;

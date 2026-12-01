@@ -240,10 +240,7 @@ pub async fn request_wanted(
     };
     let wanted = wanted.filter(|_| matches!(input.asked, Asked::Move(_)));
     let id = DateChangeId::new();
-    insert_request(
-        conn, project, id, input, wanted, &name, agreed, by, now, None,
-    )
-    .await?;
+    insert_request(conn, project, id, input, wanted, &name, agreed, by, now, None).await?;
     Ok(RequestOutcome::Created(id))
 }
 

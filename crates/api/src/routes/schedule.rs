@@ -227,8 +227,7 @@ pub struct ScheduleView {
 
 fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
     let raw = raw.ok_or(ApiError::Unprocessable("bad_window"))?;
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| ApiError::Unprocessable("bad_window"))
+    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d").map_err(|_| ApiError::Unprocessable("bad_window"))
 }
 
 /// Whether the caller may see studio people's names. The people of the schedule are
@@ -236,7 +235,8 @@ fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
 /// reaching every project holds it for any id; an Assigned-scope role on one of its projects.
 fn names_visible(p: &Principal) -> bool {
     can(p, Cap::PeopleViewArtistNames, Some(ProjectId(Uuid::nil())))
-        || p.memberships
+        || p
+            .memberships
             .keys()
             .any(|id| can(p, Cap::PeopleViewArtistNames, Some(*id)))
 }
@@ -645,9 +645,7 @@ async fn change(
         _ => None,
     };
     let record_reason = match &body.crossing {
-        Some(CrossingBody::Record {
-            reason: Some(r), ..
-        }) => Some(reason(r)?),
+        Some(CrossingBody::Record { reason: Some(r), .. }) => Some(reason(r)?),
         _ => None,
     };
     let dates = match &body.dates {

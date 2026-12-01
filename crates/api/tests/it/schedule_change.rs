@@ -5,8 +5,8 @@
 use axum::http::{Method, StatusCode};
 use chrono::NaiveDate;
 use db::testing::MemberStatus;
-use domain::capability::Cap;
 use domain::clock::Clock;
+use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, TaskId, UserId};
 use domain::planning::MilestoneKind;
 use domain::principal::{ProjectScope, Side};
@@ -20,8 +20,9 @@ fn d(month: u32, day: u32) -> NaiveDate {
 }
 
 async fn post(w: &World, session: &str, project: ProjectId, body: Value) -> (StatusCode, Value) {
-    let res =
-        w.h.call(
+    let res = w
+        .h
+        .call(
             Method::POST,
             &format!("/api/projects/{project}/schedule/change"),
             Some(session),
@@ -63,48 +64,21 @@ struct World {
 async fn world(pool: PgPool) -> World {
     let h = harness(pool).await;
     let s = h.studio.clone();
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", h.roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", h.roles.lead).await.unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let alpha = s.project(company, "KES-1", "Alpha").await.unwrap();
     let beta = s.project(company, "KES-2", "Beta").await.unwrap();
     let plain = s
-        .milestone(
-            alpha,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 7),
-            d(12, 11),
-        )
+        .milestone(alpha, 0, "Modelling", MilestoneKind::Internal, d(12, 7), d(12, 11))
         .await
         .unwrap();
     let split = s
-        .milestone(
-            alpha,
-            1,
-            "Lighting",
-            MilestoneKind::Internal,
-            d(12, 14),
-            d(12, 18),
-        )
+        .milestone(alpha, 1, "Lighting", MilestoneKind::Internal, d(12, 14), d(12, 18))
         .await
         .unwrap();
-    let task = s
-        .task(split, 0, "Rig", d(12, 14), d(12, 15), None)
-        .await
-        .unwrap();
+    let task = s.task(split, 0, "Rig", d(12, 14), d(12, 15), None).await.unwrap();
     let other = s
-        .milestone(
-            beta,
-            0,
-            "Comp",
-            MilestoneKind::Internal,
-            d(12, 7),
-            d(12, 11),
-        )
+        .milestone(beta, 0, "Comp", MilestoneKind::Internal, d(12, 7), d(12, 11))
         .await
         .unwrap();
     World {
@@ -134,11 +108,7 @@ async fn a_free_move_applies_and_answers_what_happened(pool: PgPool) {
         &w,
         &session,
         w.alpha,
-        move_milestone(
-            w.plain,
-            ("2026-12-07", "2026-12-11"),
-            ("2026-12-08", "2026-12-12"),
-        ),
+        move_milestone(w.plain, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12")),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -153,12 +123,7 @@ async fn a_free_move_applies_and_answers_what_happened(pool: PgPool) {
         &w,
         &session,
         w.alpha,
-        move_task(
-            w.task,
-            ("2026-12-14", "2026-12-15"),
-            ("2026-12-15", "2026-12-16"),
-            None,
-        ),
+        move_task(w.task, ("2026-12-14", "2026-12-15"), ("2026-12-15", "2026-12-16"), None),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -167,29 +132,17 @@ async fn a_free_move_applies_and_answers_what_happened(pool: PgPool) {
     for (what, body, code) in [
         (
             "end before start",
-            move_milestone(
-                w.plain,
-                ("2026-12-08", "2026-12-12"),
-                ("2026-12-10", "2026-12-09"),
-            ),
+            move_milestone(w.plain, ("2026-12-08", "2026-12-12"), ("2026-12-10", "2026-12-09")),
             "bad_dates",
         ),
         (
             "nothing to change",
-            move_milestone(
-                w.plain,
-                ("2026-12-08", "2026-12-12"),
-                ("2026-12-08", "2026-12-12"),
-            ),
+            move_milestone(w.plain, ("2026-12-08", "2026-12-12"), ("2026-12-08", "2026-12-12")),
             "nothing_to_change",
         ),
         (
             "a date nobody means",
-            move_milestone(
-                w.plain,
-                ("2026-12-08", "2026-12-12"),
-                ("2999-01-01", "2999-01-02"),
-            ),
+            move_milestone(w.plain, ("2026-12-08", "2026-12-12"), ("2999-01-01", "2999-01-02")),
             "invalid_date",
         ),
     ] {
@@ -207,13 +160,7 @@ async fn a_free_move_applies_and_answers_what_happened(pool: PgPool) {
 async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
     let w = world(pool).await;
     let s = w.h.studio.clone();
-    let body = || {
-        move_milestone(
-            w.plain,
-            ("2026-12-07", "2026-12-11"),
-            ("2026-12-08", "2026-12-12"),
-        )
-    };
+    let body = || move_milestone(w.plain, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12"));
     let role = |name: &'static str, caps: Vec<Cap>| {
         let s = s.clone();
         async move {
@@ -225,13 +172,7 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
     // Sees the schedule and may edit milestones on projects, but lacks `schedule.edit`.
     let view_only = role(
         "Viewer",
-        vec![
-            Cap::ProjectView,
-            Cap::ScheduleViewAll,
-            Cap::MilestoneEdit,
-            Cap::TaskEdit,
-            Cap::TaskAssign,
-        ],
+        vec![Cap::ProjectView, Cap::ScheduleViewAll, Cap::MilestoneEdit, Cap::TaskEdit, Cap::TaskAssign],
     )
     .await;
     let viewer = s.staff("Vik", "vik@xperie.nz", view_only).await.unwrap();
@@ -245,12 +186,7 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
     // the web can explain (gate C-2), not the 404 it reads as "someone changed it".
     let tasks_only = role(
         "Tasks",
-        vec![
-            Cap::ProjectView,
-            Cap::ScheduleViewAll,
-            Cap::ScheduleEdit,
-            Cap::TaskEdit,
-        ],
+        vec![Cap::ProjectView, Cap::ScheduleViewAll, Cap::ScheduleEdit, Cap::TaskEdit],
     )
     .await;
     let tasker = s.staff("Tara", "tara@xperie.nz", tasks_only).await.unwrap();
@@ -261,36 +197,17 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
         &w,
         &session,
         w.alpha,
-        move_task(
-            w.task,
-            ("2026-12-14", "2026-12-15"),
-            ("2026-12-15", "2026-12-16"),
-            None,
-        ),
+        move_task(w.task, ("2026-12-14", "2026-12-15"), ("2026-12-15", "2026-12-16"), None),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{res}");
-    let mut grow = move_task(
-        w.task,
-        ("2026-12-15", "2026-12-16"),
-        ("2026-12-17", "2026-12-22"),
-        None,
-    );
+    let mut grow = move_task(w.task, ("2026-12-15", "2026-12-16"), ("2026-12-17", "2026-12-22"), None);
     grow["accept"] = json!(["extends_milestone"]);
     let (status, res) = post(&w, &session, w.alpha, grow).await;
-    assert_eq!(
-        status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "stretching the milestone needs milestone.edit: {res}"
-    );
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "stretching the milestone needs milestone.edit: {res}");
     assert_eq!(res, json!({ "error": "needs_milestone_edit" }));
     // Nor may they reassign: that is `task.assign`.
-    let mut assign = move_task(
-        w.task,
-        ("2026-12-15", "2026-12-16"),
-        ("2026-12-15", "2026-12-16"),
-        None,
-    );
+    let mut assign = move_task(w.task, ("2026-12-15", "2026-12-16"), ("2026-12-15", "2026-12-16"), None);
     assign["assignee"] = json!({ "from": null, "to": tasker });
     assign["dates"] = Value::Null;
     let (status, _) = post(&w, &session, w.alpha, assign).await;
@@ -298,12 +215,7 @@ async fn needs_schedule_edit_and_project_caps(pool: PgPool) {
 
     // The lead may do all of it.
     let session = w.h.session_for(w.lead).await;
-    let mut assign = move_task(
-        w.task,
-        ("2026-12-15", "2026-12-16"),
-        ("2026-12-15", "2026-12-16"),
-        None,
-    );
+    let mut assign = move_task(w.task, ("2026-12-15", "2026-12-16"), ("2026-12-15", "2026-12-16"), None);
     assign["assignee"] = json!({ "from": null, "to": w.lead });
     assign["dates"] = Value::Null;
     let (status, res) = post(&w, &session, w.alpha, assign).await;
@@ -334,11 +246,7 @@ async fn preview_cannot_change_the_schedule(pool: PgPool) {
         &w,
         &token.encode(),
         w.alpha,
-        move_milestone(
-            w.plain,
-            ("2026-12-07", "2026-12-11"),
-            ("2026-12-08", "2026-12-12"),
-        ),
+        move_milestone(w.plain, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12")),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{res}");
@@ -352,41 +260,30 @@ async fn client_gets_not_found(pool: PgPool) {
     let s = w.h.studio.clone();
     let company = s.client_company("Lumen").await.unwrap();
     let client = s.client(company, "Riya", "riya@lumen.com").await.unwrap();
-    s.member(
-        w.alpha,
-        client,
-        Some(w.h.roles.client_lead),
-        MemberStatus::Active,
-    )
-    .await
-    .unwrap();
+    s.member(w.alpha, client, Some(w.h.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
     let session = w.h.session_for(client).await;
     let (status, res) = post(
         &w,
         &session,
         w.alpha,
-        move_milestone(
-            w.plain,
-            ("2026-12-07", "2026-12-11"),
-            ("2026-12-08", "2026-12-12"),
-        ),
+        move_milestone(w.plain, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12")),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(res, json!({ "error": "not_found" }));
     // Signed out too.
-    let res =
-        w.h.call(
+    let res = w
+        .h
+        .call(
             Method::POST,
             &format!("/api/projects/{}/schedule/change", w.alpha),
             None,
             Some(json!({})),
         )
         .await;
-    assert!(matches!(
-        res.status(),
-        StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED
-    ));
+    assert!(matches!(res.status(), StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED));
     assert_eq!(stored(&w, w.plain).await, (d(12, 7), d(12, 11)));
 }
 
@@ -400,11 +297,7 @@ async fn forged_ids_from_another_project_are_404(pool: PgPool) {
             &w,
             &session,
             w.alpha,
-            move_milestone(
-                id,
-                ("2026-12-07", "2026-12-11"),
-                ("2026-12-08", "2026-12-12"),
-            ),
+            move_milestone(id, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12")),
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{res}");
@@ -415,12 +308,7 @@ async fn forged_ids_from_another_project_are_404(pool: PgPool) {
         &w,
         &session,
         w.beta,
-        move_task(
-            w.task,
-            ("2026-12-14", "2026-12-15"),
-            ("2026-12-15", "2026-12-16"),
-            None,
-        ),
+        move_task(w.task, ("2026-12-14", "2026-12-15"), ("2026-12-15", "2026-12-16"), None),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -430,11 +318,7 @@ async fn forged_ids_from_another_project_are_404(pool: PgPool) {
         &w,
         &session,
         ProjectId::new(),
-        move_milestone(
-            w.plain,
-            ("2026-12-07", "2026-12-11"),
-            ("2026-12-08", "2026-12-12"),
-        ),
+        move_milestone(w.plain, ("2026-12-07", "2026-12-11"), ("2026-12-08", "2026-12-12")),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -444,38 +328,24 @@ async fn forged_ids_from_another_project_are_404(pool: PgPool) {
 async fn consent_round_trip(pool: PgPool) {
     let w = world(pool).await;
     let session = w.h.session_for(w.lead).await;
-    let review =
-        w.h.studio
-            .milestone(
-                w.alpha,
-                2,
-                "Layout review",
-                MilestoneKind::Review,
-                d(12, 21),
-                d(12, 23),
-            )
-            .await
-            .unwrap();
+    let review = w
+        .h
+        .studio
+        .milestone(w.alpha, 2, "Layout review", MilestoneKind::Review, d(12, 21), d(12, 23))
+        .await
+        .unwrap();
     sqlx::query("update app.projects set plan_status = 'sent' where id = $1")
         .bind(w.alpha.as_uuid())
         .execute(&w.h.db.admin)
         .await
         .unwrap();
-    let mut body = move_milestone(
-        review,
-        ("2026-12-21", "2026-12-23"),
-        ("2026-12-22", "2026-12-24"),
-    );
+    let mut body = move_milestone(review, ("2026-12-21", "2026-12-23"), ("2026-12-22", "2026-12-24"));
     let (status, res) = post(&w, &session, w.alpha, body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{res}");
     assert_eq!(res["status"], "needs_consent");
     assert_eq!(res["needs"], json!(["withdraws_sent_plan"]));
     assert!(res.get("crossing").is_none_or(Value::is_null));
-    assert_eq!(
-        stored(&w, review).await,
-        (d(12, 21), d(12, 23)),
-        "nothing written yet"
-    );
+    assert_eq!(stored(&w, review).await, (d(12, 21), d(12, 23)), "nothing written yet");
     // An unknown consent is a bad request, not silently ignored.
     body["accept"] = json!(["force"]);
     let (status, _) = post(&w, &session, w.alpha, body.clone()).await;
@@ -492,29 +362,19 @@ async fn consent_round_trip(pool: PgPool) {
 async fn a_crossing_answers_who_may_do_what(pool: PgPool) {
     let w = world(pool).await;
     let session = w.h.session_for(w.lead).await;
-    let review =
-        w.h.studio
-            .milestone(
-                w.alpha,
-                2,
-                "Layout review",
-                MilestoneKind::Review,
-                d(12, 21),
-                d(12, 23),
-            )
-            .await
-            .unwrap();
+    let review = w
+        .h
+        .studio
+        .milestone(w.alpha, 2, "Layout review", MilestoneKind::Review, d(12, 21), d(12, 23))
+        .await
+        .unwrap();
     w.h.studio.agree(review, d(12, 24)).await.unwrap();
     sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
         .bind(w.alpha.as_uuid())
         .execute(&w.h.db.admin)
         .await
         .unwrap();
-    let mut body = move_milestone(
-        review,
-        ("2026-12-21", "2026-12-23"),
-        ("2026-12-22", "2026-12-26"),
-    );
+    let mut body = move_milestone(review, ("2026-12-21", "2026-12-23"), ("2026-12-22", "2026-12-26"));
     body["accept"] = json!(["withdraws_sent_plan", "extends_milestone"]);
     let (status, res) = post(&w, &session, w.alpha, body).await;
     assert_eq!(status, StatusCode::OK, "{res}");
@@ -528,16 +388,9 @@ async fn a_crossing_answers_who_may_do_what(pool: PgPool) {
     assert_eq!(c["can_request"], true);
     assert_eq!(c["can_record"], true);
     // Where it would land if the client agrees (gate C-1); a milestone has no task name.
-    assert_eq!(
-        c["wanted_span"],
-        json!({ "start": "2026-12-22", "end": "2026-12-26" })
-    );
+    assert_eq!(c["wanted_span"], json!({ "start": "2026-12-22", "end": "2026-12-26" }));
     assert!(c.get("task_name").is_none());
-    assert_eq!(
-        stored(&w, review).await,
-        (d(12, 21), d(12, 23)),
-        "the agreed date holds"
-    );
+    assert_eq!(stored(&w, review).await, (d(12, 21), d(12, 23)), "the agreed date holds");
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -548,11 +401,7 @@ async fn stale_expected_is_409(pool: PgPool) {
         &w,
         &session,
         w.alpha,
-        move_milestone(
-            w.plain,
-            ("2026-12-06", "2026-12-10"),
-            ("2026-12-08", "2026-12-12"),
-        ),
+        move_milestone(w.plain, ("2026-12-06", "2026-12-10"), ("2026-12-08", "2026-12-12")),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{res}");
@@ -564,14 +413,8 @@ async fn stale_expected_is_409(pool: PgPool) {
 async fn reassigning_answers_who_lost_access(pool: PgPool) {
     let w = world(pool).await;
     let s = w.h.studio.clone();
-    let arjun = s
-        .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
-        .await
-        .unwrap();
-    let meera = s
-        .staff("Meera", "meera@xperie.nz", w.h.roles.artist)
-        .await
-        .unwrap();
+    let arjun = s.staff("Arjun", "arjun@xperie.nz", w.h.roles.artist).await.unwrap();
+    let meera = s.staff("Meera", "meera@xperie.nz", w.h.roles.artist).await.unwrap();
     sqlx::query("update app.tasks set assignee_user_id = $2 where id = $1")
         .bind(w.task.as_uuid())
         .bind(arjun.as_uuid())
@@ -592,16 +435,12 @@ async fn reassigning_answers_who_lost_access(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{res}");
     assert_eq!(res["status"], "needs_consent");
     assert_eq!(res["needs"], json!(["removes_access"]));
-    assert_eq!(
-        res["removes_access"],
-        json!({ "id": arjun, "name": "Arjun" })
-    );
-    let who: Option<uuid::Uuid> =
-        sqlx::query_scalar("select assignee_user_id from app.tasks where id = $1")
-            .bind(w.task.as_uuid())
-            .fetch_one(&w.h.db.admin)
-            .await
-            .unwrap();
+    assert_eq!(res["removes_access"], json!({ "id": arjun, "name": "Arjun" }));
+    let who: Option<uuid::Uuid> = sqlx::query_scalar("select assignee_user_id from app.tasks where id = $1")
+        .bind(w.task.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
     assert_eq!(who, Some(arjun.as_uuid()));
     body["accept"] = json!(["removes_access"]);
     let (status, res) = post(&w, &session, w.alpha, body).await;
@@ -621,12 +460,7 @@ async fn task_reassign_needs_task_edit_too(pool: PgPool) {
             Side::Studio,
             "Assigner",
             Some(ProjectScope::All),
-            &[
-                Cap::ProjectView,
-                Cap::ScheduleViewAll,
-                Cap::ScheduleEdit,
-                Cap::TaskAssign,
-            ],
+            &[Cap::ProjectView, Cap::ScheduleViewAll, Cap::ScheduleEdit, Cap::TaskAssign],
         )
         .await
         .unwrap();
@@ -640,47 +474,21 @@ async fn task_reassign_needs_task_edit_too(pool: PgPool) {
     });
     let (status, res) = post(&w, &session, w.alpha, body).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{res}");
-    let res =
-        w.h.call(
-            Method::GET,
-            "/api/schedule?from=2026-12-01&to=2026-12-31",
-            Some(&session),
-            None,
-        )
+    let res = w
+        .h
+        .call(Method::GET, "/api/schedule?from=2026-12-01&to=2026-12-31", Some(&session), None)
         .await;
     let view = body_json(res).await;
-    let task = view["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["id"] == json!(w.task))
-        .cloned()
-        .unwrap();
-    assert_eq!(
-        (task["can_assign"].clone(), task["can_stretch"].clone()),
-        (json!(false), json!(false))
-    );
+    let task = view["tasks"].as_array().unwrap().iter().find(|t| t["id"] == json!(w.task)).cloned().unwrap();
+    assert_eq!((task["can_assign"].clone(), task["can_stretch"].clone()), (json!(false), json!(false)));
     // A whole milestone (no tasks) is still given out with `task.assign` alone.
-    let res =
-        w.h.call(
-            Method::GET,
-            "/api/schedule?from=2026-12-01&to=2026-12-31",
-            Some(&w.h.session_for(w.lead).await),
-            None,
-        )
+    let res = w
+        .h
+        .call(Method::GET, "/api/schedule?from=2026-12-01&to=2026-12-31", Some(&w.h.session_for(w.lead).await), None)
         .await;
     let view = body_json(res).await;
-    let task = view["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["id"] == json!(w.task))
-        .cloned()
-        .unwrap();
-    assert_eq!(
-        (task["can_assign"].clone(), task["can_stretch"].clone()),
-        (json!(true), json!(true))
-    );
+    let task = view["tasks"].as_array().unwrap().iter().find(|t| t["id"] == json!(w.task)).cloned().unwrap();
+    assert_eq!((task["can_assign"].clone(), task["can_stretch"].clone()), (json!(true), json!(true)));
 }
 
 /// Gate C-4: the refusals of a whole-milestone reassignment have their own codes.
@@ -688,12 +496,11 @@ async fn task_reassign_needs_task_edit_too(pool: PgPool) {
 async fn milestone_reassign_codes(pool: PgPool) {
     let w = world(pool).await;
     let session = w.h.session_for(w.lead).await;
-    let split =
-        sqlx::query_scalar::<_, uuid::Uuid>("select milestone_id from app.tasks where id = $1")
-            .bind(w.task.as_uuid())
-            .fetch_one(&w.h.db.admin)
-            .await
-            .unwrap();
+    let split = sqlx::query_scalar::<_, uuid::Uuid>("select milestone_id from app.tasks where id = $1")
+        .bind(w.task.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
     let body = json!({
         "item": { "kind": "milestone", "id": split },
         "assignee": { "from": null, "to": w.lead },
@@ -701,13 +508,7 @@ async fn milestone_reassign_codes(pool: PgPool) {
         "accept": [],
     });
     let (status, res) = post(&w, &session, w.alpha, body).await;
-    assert_eq!(
-        (status, res),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({ "error": "assign_its_tasks" })
-        )
-    );
+    assert_eq!((status, res), (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "assign_its_tasks" })));
     let take = json!({
         "item": { "kind": "milestone", "id": w.plain },
         "assignee": { "from": null, "to": w.lead },
@@ -723,11 +524,5 @@ async fn milestone_reassign_codes(pool: PgPool) {
         "accept": [],
     });
     let (status, res) = post(&w, &session, w.alpha, again).await;
-    assert_eq!(
-        (status, res),
-        (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({ "error": "already_assigned" })
-        )
-    );
+    assert_eq!((status, res), (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": "already_assigned" })));
 }

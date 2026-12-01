@@ -30,12 +30,7 @@ async fn world(pool: PgPool) -> World {
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
     let lead_role = s
-        .role(
-            Side::Studio,
-            "Lead",
-            Some(ProjectScope::All),
-            &studio_offerable_caps(),
-        )
+        .role(Side::Studio, "Lead", Some(ProjectScope::All), &studio_offerable_caps())
         .await
         .unwrap();
     let artist_role = s
@@ -43,11 +38,7 @@ async fn world(pool: PgPool) -> World {
             Side::Studio,
             "Artist",
             Some(ProjectScope::Assigned),
-            &[
-                Cap::ProjectView,
-                Cap::MilestoneViewInternalWork,
-                Cap::WorkStatusOwn,
-            ],
+            &[Cap::ProjectView, Cap::MilestoneViewInternalWork, Cap::WorkStatusOwn],
         )
         .await
         .unwrap();
@@ -56,14 +47,8 @@ async fn world(pool: PgPool) -> World {
         .await
         .unwrap();
     let lead = s.staff("Lena", "lena@xperie.nz", lead_role).await.unwrap();
-    let me = s
-        .staff("Meera", "meera@xperie.nz", artist_role)
-        .await
-        .unwrap();
-    let other = s
-        .staff("Ravi", "ravi@xperie.nz", artist_role)
-        .await
-        .unwrap();
+    let me = s.staff("Meera", "meera@xperie.nz", artist_role).await.unwrap();
+    let other = s.staff("Ravi", "ravi@xperie.nz", artist_role).await.unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let client = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let alpha = s.project(company, "KES-1", "Alpha").await.unwrap();
@@ -74,16 +59,7 @@ async fn world(pool: PgPool) -> World {
     s.assign(alpha, me).await.unwrap();
     s.assign(alpha, other).await.unwrap();
     s.assign(beta, me).await.unwrap();
-    World {
-        db,
-        s,
-        lead,
-        me,
-        other,
-        client,
-        alpha,
-        beta,
-    }
+    World { db, s, lead, me, other, client, alpha, beta }
 }
 
 async fn assign_whole(s: &StudioFixture, project: ProjectId, m: MilestoneId, user: UserId) {
@@ -109,51 +85,26 @@ async fn run_mine(w: &World, user: UserId, limit: i64) -> (Vec<db::my_work::Work
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn mine_lists_tasks_and_whole_milestones_not_split_ones(pool: PgPool) {
     let w = world(pool).await;
-    let whole =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let whole = w
+        .s
+        .milestone(w.alpha, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, whole, w.me).await;
-    let split =
-        w.s.milestone(
-            w.alpha,
-            1,
-            "Lighting pass",
-            MilestoneKind::Internal,
-            d(12, 6),
-            d(12, 12),
-        )
+    let split = w
+        .s
+        .milestone(w.alpha, 1, "Lighting pass", MilestoneKind::Internal, d(12, 6), d(12, 12))
         .await
         .unwrap();
     // The split milestone is assigned to me whole as well (legacy), but it has tasks: only the
     // tasks are work.
     assign_whole(&w.s, w.alpha, split, w.me).await;
-    let mine_task =
-        w.s.task(split, 0, "Key light", d(12, 6), d(12, 8), Some(w.me))
-            .await
-            .unwrap();
-    w.s.task(split, 1, "Fill light", d(12, 9), d(12, 12), Some(w.other))
-        .await
-        .unwrap();
-    w.s.task(split, 2, "Unassigned", d(12, 9), d(12, 12), None)
-        .await
-        .unwrap();
-    let theirs =
-        w.s.milestone(
-            w.alpha,
-            2,
-            "Rigging",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let mine_task = w.s.task(split, 0, "Key light", d(12, 6), d(12, 8), Some(w.me)).await.unwrap();
+    w.s.task(split, 1, "Fill light", d(12, 9), d(12, 12), Some(w.other)).await.unwrap();
+    w.s.task(split, 2, "Unassigned", d(12, 9), d(12, 12), None).await.unwrap();
+    let theirs = w
+        .s
+        .milestone(w.alpha, 2, "Rigging", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, theirs, w.other).await;
@@ -161,10 +112,7 @@ async fn mine_lists_tasks_and_whole_milestones_not_split_ones(pool: PgPool) {
     let (rows, truncated) = run_mine(&w, w.me, 500).await;
     assert!(!truncated);
     let items: Vec<ItemRef> = rows.iter().map(|r| r.item).collect();
-    assert_eq!(
-        items,
-        vec![ItemRef::Milestone(whole), ItemRef::Task(mine_task)]
-    );
+    assert_eq!(items, vec![ItemRef::Milestone(whole), ItemRef::Task(mine_task)]);
     let t = &rows[1];
     assert_eq!(t.name, "Key light");
     assert_eq!(t.milestone_name, "Lighting pass");
@@ -178,15 +126,9 @@ async fn mine_lists_tasks_and_whole_milestones_not_split_ones(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn done_and_archived_left_out(pool: PgPool) {
     let w = world(pool).await;
-    let done =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Done one",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let done = w
+        .s
+        .milestone(w.alpha, 0, "Done one", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, done, w.me).await;
@@ -195,27 +137,15 @@ async fn done_and_archived_left_out(pool: PgPool) {
         .execute(&w.s.admin)
         .await
         .unwrap();
-    let open =
-        w.s.milestone(
-            w.alpha,
-            1,
-            "Open",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let open = w
+        .s
+        .milestone(w.alpha, 1, "Open", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, open, w.me).await;
-    let in_progress =
-        w.s.milestone(
-            w.alpha,
-            2,
-            "Going",
-            MilestoneKind::Internal,
-            d(12, 2),
-            d(12, 6),
-        )
+    let in_progress = w
+        .s
+        .milestone(w.alpha, 2, "Going", MilestoneKind::Internal, d(12, 2), d(12, 6))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, in_progress, w.me).await;
@@ -224,35 +154,20 @@ async fn done_and_archived_left_out(pool: PgPool) {
         .execute(&w.s.admin)
         .await
         .unwrap();
-    let parent =
-        w.s.milestone(
-            w.alpha,
-            3,
-            "Parent",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 9),
-        )
+    let parent = w
+        .s
+        .milestone(w.alpha, 3, "Parent", MilestoneKind::Internal, d(12, 1), d(12, 9))
         .await
         .unwrap();
-    let done_task =
-        w.s.task(parent, 0, "Finished", d(12, 1), d(12, 2), Some(w.me))
-            .await
-            .unwrap();
+    let done_task = w.s.task(parent, 0, "Finished", d(12, 1), d(12, 2), Some(w.me)).await.unwrap();
     sqlx::query("update app.tasks set status = 'done' where id = $1")
         .bind(done_task.as_uuid())
         .execute(&w.s.admin)
         .await
         .unwrap();
-    let in_beta =
-        w.s.milestone(
-            w.beta,
-            0,
-            "In archived",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let in_beta = w
+        .s
+        .milestone(w.beta, 0, "In archived", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.beta, in_beta, w.me).await;
@@ -264,11 +179,7 @@ async fn done_and_archived_left_out(pool: PgPool) {
 
     let (rows, _) = run_mine(&w, w.me, 500).await;
     let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(
-        names,
-        vec!["Open", "Going"],
-        "sorted by end: Open ends first"
-    );
+    assert_eq!(names, vec!["Open", "Going"], "sorted by end: Open ends first");
     assert_eq!(rows[1].status, WorkStatus::InProgress);
 }
 
@@ -276,8 +187,9 @@ async fn done_and_archived_left_out(pool: PgPool) {
 async fn limit_truncates_later(pool: PgPool) {
     let w = world(pool).await;
     for i in 0..5u32 {
-        let m =
-            w.s.milestone(
+        let m = w
+            .s
+            .milestone(
                 w.alpha,
                 i as i32,
                 &format!("M{i}"),
@@ -304,33 +216,18 @@ async fn limit_truncates_later(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn is_assignee_only_for_mine(pool: PgPool) {
     let w = world(pool).await;
-    let m =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Modelling", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     assign_whole(&w.s, w.alpha, m, w.me).await;
-    let split =
-        w.s.milestone(
-            w.alpha,
-            1,
-            "Lighting",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let split = w
+        .s
+        .milestone(w.alpha, 1, "Lighting", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
-    let t =
-        w.s.task(split, 0, "Key", d(12, 1), d(12, 2), Some(w.me))
-            .await
-            .unwrap();
+    let t = w.s.task(split, 0, "Key", d(12, 1), d(12, 2), Some(w.me)).await.unwrap();
     let ask = |item: ItemRef, user: UserId| {
         let pool = w.db.app.clone();
         async move {

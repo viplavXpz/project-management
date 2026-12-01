@@ -123,65 +123,36 @@ async fn assign_whole(s: &StudioFixture, project: ProjectId, m: MilestoneId, use
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn window_returns_overlapping_bars_only(pool: PgPool) {
     let w = world(pool).await;
-    let before =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Before",
-            MilestoneKind::Internal,
-            d(11, 1),
-            d(11, 30),
-        )
+    let before = w
+        .s
+        .milestone(w.alpha, 0, "Before", MilestoneKind::Internal, d(11, 1), d(11, 30))
         .await
         .unwrap();
-    let touching =
-        w.s.milestone(
-            w.alpha,
-            1,
-            "Touching",
-            MilestoneKind::Internal,
-            d(11, 20),
-            d(12, 1),
-        )
+    let touching = w
+        .s
+        .milestone(w.alpha, 1, "Touching", MilestoneKind::Internal, d(11, 20), d(12, 1))
         .await
         .unwrap();
-    let inside =
-        w.s.milestone(
-            w.alpha,
-            2,
-            "Inside",
-            MilestoneKind::Internal,
-            d(12, 3),
-            d(12, 5),
-        )
+    let inside = w
+        .s
+        .milestone(w.alpha, 2, "Inside", MilestoneKind::Internal, d(12, 3), d(12, 5))
         .await
         .unwrap();
-    let across =
-        w.s.milestone(
-            w.beta,
-            0,
-            "Across",
-            MilestoneKind::Internal,
-            d(11, 1),
-            d(12, 31),
-        )
+    let across = w
+        .s
+        .milestone(w.beta, 0, "Across", MilestoneKind::Internal, d(11, 1), d(12, 31))
         .await
         .unwrap();
-    let after =
-        w.s.milestone(
-            w.beta,
-            1,
-            "After",
-            MilestoneKind::Internal,
-            d(12, 11),
-            d(12, 20),
-        )
+    let after = w
+        .s
+        .milestone(w.beta, 1, "After", MilestoneKind::Internal, d(12, 11), d(12, 20))
         .await
         .unwrap();
-    let t_in =
-        w.s.task(across, 0, "Lighting", d(12, 9), d(12, 12), Some(w.artist))
-            .await
-            .unwrap();
+    let t_in = w
+        .s
+        .task(across, 0, "Lighting", d(12, 9), d(12, 12), Some(w.artist))
+        .await
+        .unwrap();
     w.s.task(across, 1, "Early", d(11, 2), d(11, 3), None)
         .await
         .unwrap();
@@ -211,24 +182,14 @@ async fn window_returns_overlapping_bars_only(pool: PgPool) {
     assert_eq!(m.task_count, 0);
     assert_eq!(m.span, span(d(12, 3), d(12, 5)));
     let a = got.milestones.iter().find(|m| m.id == across).unwrap();
-    assert_eq!(
-        a.task_count, 2,
-        "every task of the milestone, in the window or not"
-    );
+    assert_eq!(a.task_count, 2, "every task of the milestone, in the window or not");
     assert_eq!(got.tasks[0].assignee, Some(w.artist));
     assert_eq!(
-        got.projects
-            .iter()
-            .map(|p| p.code.as_str())
-            .collect::<Vec<_>>(),
+        got.projects.iter().map(|p| p.code.as_str()).collect::<Vec<_>>(),
         vec!["KES-1", "KES-2"]
     );
     assert_eq!(got.holidays, vec![(d(12, 4), "Founders day".to_string())]);
-    assert_eq!(
-        got.weekdays.len(),
-        6,
-        "the default calendar: Monday to Saturday"
-    );
+    assert_eq!(got.weekdays.len(), 6, "the default calendar: Monday to Saturday");
     let names: Vec<_> = got.people.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, vec!["Arjun", "Lena"], "studio people only, by name");
 }
@@ -236,36 +197,29 @@ async fn window_returns_overlapping_bars_only(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn people_assignable_or_booked(pool: PgPool) {
     let w = world(pool).await;
-    let role =
-        w.s.role(
-            Side::Studio,
-            "Free",
-            Some(ProjectScope::Assigned),
-            &[Cap::ProjectView],
-        )
+    let role = w
+        .s
+        .role(Side::Studio, "Free", Some(ProjectScope::Assigned), &[Cap::ProjectView])
         .await
         .unwrap();
-    let ended =
-        w.s.freelancer("Esha", "esha@xperie.nz", role, d(11, 25))
-            .await
-            .unwrap();
-    let ended_booked =
-        w.s.freelancer("Farah", "farah@xperie.nz", role, d(11, 26))
-            .await
-            .unwrap();
-    let current =
-        w.s.freelancer("Gita", "gita@xperie.nz", role, d(12, 1))
-            .await
-            .unwrap();
-    let m =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Modelling",
-            MilestoneKind::Internal,
-            d(11, 20),
-            d(12, 5),
-        )
+    let ended = w
+        .s
+        .freelancer("Esha", "esha@xperie.nz", role, d(11, 25))
+        .await
+        .unwrap();
+    let ended_booked = w
+        .s
+        .freelancer("Farah", "farah@xperie.nz", role, d(11, 26))
+        .await
+        .unwrap();
+    let current = w
+        .s
+        .freelancer("Gita", "gita@xperie.nz", role, d(12, 1))
+        .await
+        .unwrap();
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Modelling", MilestoneKind::Internal, d(11, 20), d(12, 5))
         .await
         .unwrap();
     w.s.task(m, 0, "Rig", d(11, 20), d(12, 2), Some(ended_booked))
@@ -273,10 +227,7 @@ async fn people_assignable_or_booked(pool: PgPool) {
         .unwrap();
     let got = rows(read(&w, w.lead, span(d(12, 1), d(12, 10))).await);
     let ids: Vec<UserId> = got.people.iter().map(|p| p.id).collect();
-    assert!(
-        !ids.contains(&ended),
-        "access ended before the window, nothing booked"
-    );
+    assert!(!ids.contains(&ended), "access ended before the window, nothing booked");
     assert!(ids.contains(&ended_booked), "booked in the window");
     let gita = got.people.iter().find(|p| p.id == current).unwrap();
     assert!(gita.is_freelancer);
@@ -286,26 +237,14 @@ async fn people_assignable_or_booked(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn archived_projects_are_left_out(pool: PgPool) {
     let w = world(pool).await;
-    let kept =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Kept",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let kept = w
+        .s
+        .milestone(w.alpha, 0, "Kept", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
-    let gone =
-        w.s.milestone(
-            w.beta,
-            0,
-            "Gone",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let gone = w
+        .s
+        .milestone(w.beta, 0, "Gone", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     w.s.task(gone, 0, "Gone task", d(12, 1), d(12, 2), None)
@@ -330,37 +269,19 @@ async fn archived_projects_are_left_out(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn agreed_how_portal_and_recorded(pool: PgPool) {
     let w = world(pool).await;
-    let review =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Layout review",
-            MilestoneKind::Review,
-            d(12, 6),
-            d(12, 10),
-        )
+    let review = w
+        .s
+        .milestone(w.alpha, 0, "Layout review", MilestoneKind::Review, d(12, 6), d(12, 10))
         .await
         .unwrap();
-    let delivery =
-        w.s.milestone(
-            w.alpha,
-            1,
-            "Final delivery",
-            MilestoneKind::Delivery,
-            d(12, 11),
-            d(12, 15),
-        )
+    let delivery = w
+        .s
+        .milestone(w.alpha, 1, "Final delivery", MilestoneKind::Delivery, d(12, 11), d(12, 15))
         .await
         .unwrap();
-    let old =
-        w.s.milestone(
-            w.beta,
-            0,
-            "Old data",
-            MilestoneKind::Review,
-            d(12, 1),
-            d(12, 3),
-        )
+    let old = w
+        .s
+        .milestone(w.beta, 0, "Old data", MilestoneKind::Review, d(12, 1), d(12, 3))
         .await
         .unwrap();
     w.s.agree(old, d(12, 3)).await.unwrap();
@@ -379,10 +300,7 @@ async fn agreed_how_portal_and_recorded(pool: PgPool) {
     })
     .await
     .unwrap();
-    assert!(
-        matches!(confirmed, ConfirmOutcome::Confirmed { .. }),
-        "{confirmed:?}"
-    );
+    assert!(matches!(confirmed, ConfirmOutcome::Confirmed { .. }), "{confirmed:?}");
 
     let agreement = Agreement {
         via: Channel::Call,
@@ -406,10 +324,7 @@ async fn agreed_how_portal_and_recorded(pool: PgPool) {
     })
     .await
     .unwrap();
-    assert!(
-        matches!(recorded, RecordChangeOutcome::Approved(_)),
-        "{recorded:?}"
-    );
+    assert!(matches!(recorded, RecordChangeOutcome::Approved(_)), "{recorded:?}");
 
     let got = rows(read(&w, w.lead, span(d(12, 1), d(12, 31))).await);
     let by_id = |id| got.milestones.iter().find(|m| m.id == id).unwrap();
@@ -440,27 +355,14 @@ async fn agreed_how_portal_and_recorded(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn pending_change_is_returned(pool: PgPool) {
     let w = world(pool).await;
-    let review =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Layout review",
-            MilestoneKind::Review,
-            d(12, 6),
-            d(12, 10),
-        )
+    let review = w
+        .s
+        .milestone(w.alpha, 0, "Layout review", MilestoneKind::Review, d(12, 6), d(12, 10))
         .await
         .unwrap();
-    w.s.milestone(
-        w.alpha,
-        1,
-        "Final delivery",
-        MilestoneKind::Delivery,
-        d(12, 11),
-        d(12, 15),
-    )
-    .await
-    .unwrap();
+    w.s.milestone(w.alpha, 1, "Final delivery", MilestoneKind::Delivery, d(12, 11), d(12, 15))
+        .await
+        .unwrap();
     let sent = with_user(&w.db.app, w.lead, async |c| {
         db::plans::send(c, w.alpha, w.lead, t0()).await
     })
@@ -474,10 +376,7 @@ async fn pending_change_is_returned(pool: PgPool) {
     })
     .await
     .unwrap();
-    assert!(
-        matches!(confirmed, ConfirmOutcome::Confirmed { .. }),
-        "{confirmed:?}"
-    );
+    assert!(matches!(confirmed, ConfirmOutcome::Confirmed { .. }), "{confirmed:?}");
     let asked_at = Utc.with_ymd_and_hms(2026, 11, 25, 9, 0, 0).unwrap();
     let outcome = with_user(&w.db.app, w.lead, async |c| {
         db::date_changes::request(
@@ -513,26 +412,14 @@ async fn pending_change_is_returned(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn artist_context_sees_only_assigned_projects(pool: PgPool) {
     let w = world(pool).await;
-    let mine =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Mine",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let mine = w
+        .s
+        .milestone(w.alpha, 0, "Mine", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
-    let other =
-        w.s.milestone(
-            w.beta,
-            0,
-            "Other",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 5),
-        )
+    let other = w
+        .s
+        .milestone(w.beta, 0, "Other", MilestoneKind::Internal, d(12, 1), d(12, 5))
         .await
         .unwrap();
     w.s.task(other, 0, "Hidden", d(12, 1), d(12, 2), Some(w.lead))
@@ -553,15 +440,9 @@ async fn artist_context_sees_only_assigned_projects(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn too_large_is_counted_before_loading(pool: PgPool) {
     let w = world(pool).await;
-    let m =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Huge",
-            MilestoneKind::Internal,
-            d(12, 1),
-            d(12, 31),
-        )
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Huge", MilestoneKind::Internal, d(12, 1), d(12, 31))
         .await
         .unwrap();
     // MAX_BARS tasks plus their milestone: one bar too many.
@@ -590,15 +471,9 @@ async fn too_large_is_counted_before_loading(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn client_context_reads_nothing(pool: PgPool) {
     let w = world(pool).await;
-    let m =
-        w.s.milestone(
-            w.alpha,
-            0,
-            "Review",
-            MilestoneKind::Review,
-            d(12, 1),
-            d(12, 5),
-        )
+    let m = w
+        .s
+        .milestone(w.alpha, 0, "Review", MilestoneKind::Review, d(12, 1), d(12, 5))
         .await
         .unwrap();
     w.s.task(m, 0, "Shot 1", d(12, 1), d(12, 2), Some(w.artist))
@@ -612,10 +487,7 @@ async fn client_context_reads_nothing(pool: PgPool) {
         got.milestones.iter().all(|m| m.assignees.is_empty()),
         "clients never see assignees"
     );
-    assert!(
-        got.holidays.is_empty() && got.weekdays.is_empty(),
-        "the calendar is studio-only"
-    );
+    assert!(got.holidays.is_empty() && got.weekdays.is_empty(), "the calendar is studio-only");
 }
 
 /// 0024: the date-range indexes exist, and the grant section gives `work.status_own` to the
@@ -650,12 +522,7 @@ async fn migration_0024_indexes_and_grant(pool: PgPool) {
         ));
     }
     let custom = s
-        .role(
-            Side::Studio,
-            "Custom",
-            Some(ProjectScope::Assigned),
-            &[Cap::ProjectView],
-        )
+        .role(Side::Studio, "Custom", Some(ProjectScope::Assigned), &[Cap::ProjectView])
         .await
         .unwrap();
     let migration = include_str!("../../migrations/0024_schedule.sql");
