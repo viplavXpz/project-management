@@ -3437,6 +3437,68 @@
         ]
       }
     },
+    "/api/projects/{id}/milestones/{mid}/review/reopen": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "reopen",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mid",
+            "in": "path",
+            "description": "Milestone id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenReviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "review_not_complete, note_required, note_too_long"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/milestones/{mid}/slots": {
       "get": {
         "tags": [
@@ -4446,6 +4508,46 @@
             "description": ""
           },
           "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/review": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "review",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewStateDoc"
+                }
+              }
+            }
+          },
+          "404": {
             "description": ""
           }
         },
@@ -5962,7 +6064,14 @@
             "description": ""
           },
           "422": {
-            "description": ""
+            "description": "not_approved names the final review; other codes are {error}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotApproved"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -8236,12 +8345,19 @@
           "waiting_on_client",
           "at_risk",
           "late",
-          "due_this_week"
+          "due_this_week",
+          "client_overdue"
         ],
         "properties": {
           "at_risk": {
             "type": "integer",
             "format": "int32",
+            "minimum": 0
+          },
+          "client_overdue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Projects whose client feedback is overdue (D21).",
             "minimum": 0
           },
           "due_this_week": {
@@ -9357,6 +9473,34 @@
           "status": {
             "type": "string",
             "description": "`uploading | uploaded | processing | ready | failed | corrupt | rejected`."
+          }
+        }
+      },
+      "FinalReviewRef": {
+        "type": "object",
+        "description": "The review whose approval releases the finals (Plan 4 D23).",
+        "required": [
+          "milestone_id",
+          "milestone_name",
+          "version_id",
+          "client_number"
+        ],
+        "properties": {
+          "client_number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "\"Version 2\" as the client knows it."
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -10549,6 +10693,265 @@
         ],
         "description": "Documentation-only union: the studio shape for studio users, the client shape for clients."
       },
+      "MilestoneReviewClient": {
+        "type": "object",
+        "description": "One milestone's review as client users read it.",
+        "required": [
+          "milestone_id",
+          "milestone_name",
+          "milestone_kind",
+          "milestone_status",
+          "state",
+          "items_total",
+          "items_approved",
+          "addressed_total",
+          "addressed_checked",
+          "drafts"
+        ],
+        "properties": {
+          "addressed_checked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "addressed_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "approved_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "approved_on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfClient",
+                "description": "Set when the studio recorded the approval on the client's behalf."
+              }
+            ]
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "current_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "drafts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Draft comments of the client's team on the current version (0 in a preview).",
+            "minimum": 0
+          },
+          "feedback_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "items_approved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "items_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "last_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "milestone_status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "with_client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
+      "MilestoneReviewStudio": {
+        "type": "object",
+        "description": "One milestone's review as studio users read it.",
+        "required": [
+          "milestone_id",
+          "milestone_name",
+          "milestone_kind",
+          "milestone_status",
+          "state",
+          "items_total",
+          "items_approved",
+          "addressed_total",
+          "addressed_checked",
+          "logged_count",
+          "client_started"
+        ],
+        "properties": {
+          "addressed_checked": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "addressed_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "approved_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "approved_on_behalf": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OnBehalfStudio"
+              }
+            ]
+          },
+          "client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "client_overdue_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While the client holds it and its feedback is late (studio only, D21)."
+          },
+          "client_started": {
+            "type": "boolean",
+            "description": "The client has started on the current version (D24: one bit, no count or content)."
+          },
+          "current_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "extra_request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The pending extra-round request of the current version."
+          },
+          "feedback_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "items_approved": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "items_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "last_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the last round sent on the current version."
+          },
+          "logged_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Logged client feedback on the current version not recorded yet (D38).",
+            "minimum": 0
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "milestone_kind": {
+            "$ref": "#/components/schemas/MilestoneKind"
+          },
+          "milestone_name": {
+            "type": "string"
+          },
+          "milestone_status": {
+            "$ref": "#/components/schemas/WorkStatus"
+          },
+          "reopen_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reopened_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "with_client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          }
+        }
+      },
       "MilestoneStudioView": {
         "type": "object",
         "description": "A milestone as studio users see it.",
@@ -10716,6 +11119,23 @@
             ],
             "format": "uuid",
             "description": "An addressed comment of this milestone the client said still needs work (D16)."
+          }
+        }
+      },
+      "NotApproved": {
+        "type": "object",
+        "description": "`422` for a release before the final review's approval.",
+        "required": [
+          "error",
+          "final_review"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Always `not_approved`."
+          },
+          "final_review": {
+            "$ref": "#/components/schemas/FinalReviewRef"
           }
         }
       },
@@ -11456,6 +11876,7 @@
           "name",
           "round_limit",
           "rounds_used",
+          "extra_rounds",
           "plan_status",
           "archived",
           "stage",
@@ -11473,6 +11894,11 @@
               "null"
             ],
             "format": "date"
+          },
+          "extra_rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Approved extra rounds."
           },
           "health": {
             "$ref": "#/components/schemas/Health",
@@ -11505,7 +11931,8 @@
           },
           "rounds_used": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Counted rounds (D4)."
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
@@ -11522,6 +11949,14 @@
           },
           "turn": {
             "$ref": "#/components/schemas/Turn"
+          },
+          "turn_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When it is the client's turn and they hold a review: the earliest feedback due day\n(\"Feedback was due Tue 2 Dec\": no health penalty, D21)."
           }
         }
       },
@@ -11535,6 +11970,7 @@
           "client_company_name",
           "round_limit",
           "rounds_used",
+          "extra_rounds",
           "feedback_send_mode",
           "plan_status",
           "archived",
@@ -11550,6 +11986,14 @@
           "client_company_name": {
             "type": "string"
           },
+          "client_overdue_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Studio only (D21): how many days the client's feedback is overdue, when it is."
+          },
           "code": {
             "type": "string"
           },
@@ -11564,6 +12008,11 @@
               "null"
             ],
             "format": "date"
+          },
+          "extra_rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Approved extra rounds (\"1/3 +1 extra\")."
           },
           "feedback_send_mode": {
             "type": "string"
@@ -11605,7 +12054,7 @@
           "rounds_used": {
             "type": "integer",
             "format": "int32",
-            "description": "Always 0 until Plan 4 (review rounds)."
+            "description": "Counted rounds (D4): approved extra rounds included, declined and \"not counted\" ones not."
           },
           "stage": {
             "$ref": "#/components/schemas/Stage"
@@ -11622,6 +12071,14 @@
           },
           "turn": {
             "$ref": "#/components/schemas/Turn"
+          },
+          "turn_due_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "When it is the client's turn and they hold a review: the earliest feedback due day."
           }
         }
       },
@@ -11923,6 +12380,18 @@
           }
         }
       },
+      "ReopenReviewBody": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Why the review is reopened (1–500 characters after trimming). The client reads it in\nthe project history."
+          }
+        }
+      },
       "ReopenedDraft": {
         "type": "object",
         "required": [
@@ -12144,6 +12613,83 @@
           "extra_pending",
           "approved"
         ]
+      },
+      "ReviewStateClient": {
+        "type": "object",
+        "required": [
+          "milestones",
+          "powers",
+          "round_next"
+        ],
+        "properties": {
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MilestoneReviewClient"
+            }
+          },
+          "powers": {
+            "$ref": "#/components/schemas/ClientPowers"
+          },
+          "round_next": {
+            "$ref": "#/components/schemas/RoundNext"
+          }
+        }
+      },
+      "ReviewStateDoc": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "Studio"
+            ],
+            "properties": {
+              "Studio": {
+                "$ref": "#/components/schemas/ReviewStateStudio"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "Client"
+            ],
+            "properties": {
+              "Client": {
+                "$ref": "#/components/schemas/ReviewStateClient"
+              }
+            }
+          }
+        ],
+        "description": "The response is `ReviewStateStudio` for studio users and `ReviewStateClient` for clients."
+      },
+      "ReviewStateStudio": {
+        "type": "object",
+        "required": [
+          "milestones",
+          "round_next",
+          "nobody_can_send",
+          "nobody_can_approve"
+        ],
+        "properties": {
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MilestoneReviewStudio"
+            }
+          },
+          "nobody_can_approve": {
+            "type": "boolean",
+            "description": "Nobody at the client can approve in the portal: record their approval (D40)."
+          },
+          "nobody_can_send": {
+            "type": "boolean",
+            "description": "Nobody at the client can send feedback in the portal: log what they tell you (D40)."
+          },
+          "round_next": {
+            "$ref": "#/components/schemas/RoundNext"
+          }
+        }
       },
       "RoleChoice": {
         "type": "object",

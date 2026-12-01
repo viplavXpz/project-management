@@ -35,6 +35,7 @@ export type HistoryEntry = HistoryEntryClient | HistoryEntryStudio;
 export type PlanConfirmedFacts = S['PlanConfirmedFacts'];
 export type DateChangeFacts = S['DateChangeFacts'];
 export type FinalsFacts = S['FinalsFacts'];
+export type ReviewEventFacts = S['ReviewEventFacts'];
 export type ProjectPersonStudio = S['ProjectPersonStudio'];
 /** A history line that is not a decided entry (for example a request the studio withdrew). */
 export interface HistoryTrace {

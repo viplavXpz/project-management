@@ -428,6 +428,8 @@ async fn final_version_only_on_delivery_milestone_and_released_not_shared(pool: 
     // Before release the client sees nothing.
     let none = run(&w, riya, async |c| db::finals::list_client(c, p1).await).await;
     assert!(none.is_empty());
+    // Plan 4 D23: the final review is approved and the plan confirmed.
+    w.s.ready_to_release(p1, lead).await.unwrap();
     let out = run(&w, lead, async |c| {
         versions::release(c, p1, fin, lead, now()).await
     })

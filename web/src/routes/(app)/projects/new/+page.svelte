@@ -243,14 +243,19 @@
 		inputmode="numeric"
 		bind:value={roundLimit}
 		aria-invalid={tried && roundsProblem ? 'true' : undefined}
-		aria-describedby={tried && roundsProblem ? 'rounds-error' : undefined}
+		aria-describedby={tried && roundsProblem ? 'rounds-error rounds-help' : 'rounds-help'}
 	/>
+	<p id="rounds-help" class="hint" data-testid="rounds-help">
+		{roundLimit === 0
+			? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
+			: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
+	</p>
 	{#if tried && roundsProblem}<p id="rounds-error" class="error-text field-error">{roundsProblem}</p>{/if}
 
-	<label for="mode">Who can send feedback to the studio</label>
+	<label for="mode">Who can send feedback</label>
 	<select id="mode" class="field" bind:value={sendMode}>
-		<option value="any_member">Anyone from the client side</option>
-		<option value="client_lead_only">Only a client lead</option>
+		<option value="any_member">Anyone at the client (default)</option>
+		<option value="client_lead_only">Only client leads</option>
 	</select>
 
 	<FormMessage {message} />

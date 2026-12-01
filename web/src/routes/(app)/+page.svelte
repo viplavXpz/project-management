@@ -2,7 +2,10 @@
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
-	import { STAGES, STAGE_LABEL, formatDay } from '$lib/format';
+	import { STAGES, STAGE_LABEL, formatDay, istToday } from '$lib/format';
+	import { roundsText, turnText } from '$lib/project/review-summary';
+
+	const today = istToday();
 
 	let { data } = $props();
 
@@ -21,6 +24,7 @@
 
 	const counterDefs = [
 		{ key: 'waiting', label: 'waiting on client', field: 'waiting_on_client' },
+		{ key: 'client_overdue', label: 'client feedback overdue', field: 'client_overdue' },
 		{ key: 'at_risk', label: 'at risk', field: 'at_risk' },
 		{ key: 'late', label: 'late', field: 'late' },
 		{ key: 'due_week', label: 'due this week', field: 'due_this_week' }
@@ -117,10 +121,20 @@
 						<StageSteps stage={project.stage} />
 					</div>
 					<dl class="facts">
-						<div><dt class="sr-only">Whose turn</dt><dd><TurnBadge turn={project.turn} /></dd></div>
 						<div>
-							<dt class="sr-only">Review rounds</dt>
-							<dd class="muted">Review rounds {project.rounds_used} of {project.round_limit}</dd>
+							<dt class="sr-only">Whose turn</dt>
+							<dd data-testid="turn-cell">
+								<TurnBadge turn={project.turn} />
+								{#if project.turn === 'client' && (project.turn_due_on || project.client_overdue_days)}
+									<span class:overdue={(project.client_overdue_days ?? 0) > 0}>
+										{#if (project.client_overdue_days ?? 0) > 0}<span aria-hidden="true">⚠ </span>{/if}{turnText(project, today).replace(/^Client · /, '')}
+									</span>
+								{/if}
+							</dd>
+						</div>
+						<div>
+							<dt class="sr-only">Rounds</dt>
+							<dd class="muted" data-testid="rounds-cell">Rounds {roundsText(project)}</dd>
 						</div>
 						<div>
 							<dt class="sr-only">Delivery</dt>
@@ -190,6 +204,9 @@
 		background: var(--surface-3);
 		color: var(--text-strong);
 		font-weight: 600;
+	}
+	.overdue {
+		color: var(--warn, #9a5b00);
 	}
 	.counters {
 		display: flex;

@@ -106,7 +106,8 @@
 		await recordDecision({
 			title: "Record the client's approval",
 			summary: `Approve ${versionLabel} of ${milestoneName} for the client?`,
-			items: started ? ['The client has unsent comments in the portal; they will not be sent.'] : undefined,
+			// D24/D39: one bit (app.client_review_started): no count, no content.
+			items: started ? ['The client has started this review in the portal; anything they have not sent will not be sent.'] : undefined,
 			confirmLabel: 'Record approval',
 			min: recordMin,
 			submit: async (agreed) => {

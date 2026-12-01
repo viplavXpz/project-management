@@ -44,7 +44,9 @@ pub async fn build(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
     .await?
     .ok_or(ApiError::Unprocessable("model_not_processed"))?;
 
-    let round = s.round(base.version.as_uuid(), 1, client.id, false, None).await?;
+    let round = s
+        .round(base.version.as_uuid(), 1, client.id, false, None)
+        .await?;
     let comment = s
         .comment(NewComment {
             body: "The cap is too shiny",

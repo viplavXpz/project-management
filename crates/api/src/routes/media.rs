@@ -494,7 +494,9 @@ async fn manifest(
             None
         };
         let model_view = if file.media_kind == MediaKind::Model {
-            db::model_view::get(c, file_id).await?.map(ModelViewBody::from)
+            db::model_view::get(c, file_id)
+                .await?
+                .map(ModelViewBody::from)
         } else {
             None
         };

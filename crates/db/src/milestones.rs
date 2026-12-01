@@ -814,6 +814,11 @@ pub async fn set_status(
     let Some(found) = get(conn, id).await? else {
         return Ok(StatusOutcome::NotFound);
     };
+    // Plan 4 D18: a review milestone's status follows the review, with or without portal
+    // versions (`review_status_automatic`; the database refuses it too).
+    if let Err(code) = domain::review::manual_status_allowed(found.kind) {
+        return Ok(StatusOutcome::Refused(code));
+    }
     if lock_project(conn, found.project_id).await?.is_none() {
         return Ok(StatusOutcome::NotFound);
     }
@@ -829,6 +834,99 @@ pub async fn set_status(
     }
     write_status(conn, id, status, now).await?;
     Ok(StatusOutcome::Applied)
+}
+
+/// Reopen a completed review (Plan 4 D18): a Lead (`version.share`, checked by the caller)
+/// moves a review milestone from Done back to In progress with a reason (1–500 characters,
+/// `note_required | note_too_long`). The approvals stay (D17). Refused with
+/// `review_not_complete` unless the milestone is a review milestone that is Done.
+///
+/// Under the project lock: the reopen columns are written first (the history row checks them),
+/// then the client-safe history row (`review_reopened` with the milestone's name and the reason:
+/// the client reads it, like a withdrawal reason), then the status through `review_core::apply_review_status`, and the
+/// audit entry `review.reopened` with the reason and before/after.
+pub async fn reopen_review(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    reason: &str,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<crate::versions::Outcome<()>, sqlx::Error> {
+    use crate::versions::Outcome;
+    let Some(found) = get(conn, id).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    let project = found.project_id;
+    if crate::versions::lock_media_project(conn, project)
+        .await?
+        .is_none()
+    {
+        return Ok(Outcome::NotFound);
+    }
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("select kind, status, name from app.milestones where id = $1")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((kind, status, name)) = row else {
+        return Ok(Outcome::NotFound);
+    };
+    if kind != MilestoneKind::Review.as_str() || status != WorkStatus::Done.as_str() {
+        return Ok(Outcome::Refused("review_not_complete"));
+    }
+    let reason = match domain::review::validate_note(reason) {
+        Ok(r) => r,
+        Err(code) => return Ok(Outcome::Refused(code)),
+    };
+    sqlx::query(
+        "update app.milestones set review_reopened_at = $2, review_reopen_reason = $3          where id = $1",
+    )
+    .bind(id.as_uuid())
+    .bind(now)
+    .bind(&reason)
+    .execute(&mut *conn)
+    .await?;
+    crate::history::append(
+        conn,
+        project,
+        &crate::history::NewHistory {
+            kind: crate::history::HistoryKind::ReviewReopened,
+            actor_side: domain::principal::Side::Studio,
+            actor: by,
+            on_behalf: None,
+            subject: id.as_uuid(),
+            happened_on: domain::planning::today_ist(now),
+            facts: serde_json::json!({ "milestone_name": name, "reason": reason }),
+        },
+        now,
+    )
+    .await?;
+    let after = crate::review_core::apply_review_status(
+        conn,
+        id,
+        domain::review::ReviewEvent::Reopened,
+        by,
+        now,
+    )
+    .await?;
+    crate::audit::record(
+        conn,
+        crate::versions::audit_entry(
+            by,
+            "review.reopened",
+            "milestone",
+            id.as_uuid(),
+            serde_json::json!({
+                "project": project,
+                "reason": reason,
+                "before": { "status": status },
+                "after": { "status": after.unwrap_or(WorkStatus::Done).as_str() },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

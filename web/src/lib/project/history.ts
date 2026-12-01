@@ -11,7 +11,8 @@ import type {
 	FinalsFacts,
 	HistoryEntryClient,
 	HistoryEntryStudio,
-	PlanConfirmedFacts
+	PlanConfirmedFacts,
+	ReviewEventFacts
 } from './types';
 
 /** Every channel, in the order the record dialog offers them. */
@@ -61,6 +62,11 @@ function quoted(text: string | null | undefined): string | undefined {
 	return t ? `“${t}”` : undefined;
 }
 
+/** D34: plan snapshots are never "versions" to people: the first is the plan, later ones updates. */
+function planName(f: PlanConfirmedFacts): string {
+	return (f.version ?? 1) > 1 ? 'Plan update' : 'Plan';
+}
+
 function finalName(f: FinalsFacts): string {
 	return f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
 }
@@ -74,6 +80,47 @@ function changeText(f: DateChangeFacts, verb: string, today: string): string {
 			return `Removing ${f.milestone_name} from the plan ${verb}`;
 		default:
 			return `Making ${f.milestone_name} studio-only ${verb}`;
+	}
+}
+
+/** "Version 2 of Hero film" (or the milestone alone when no version is named). */
+function reviewTarget(f: ReviewEventFacts): string {
+	return f.version_client_number ? `Version ${f.version_client_number} of ${f.milestone_name}` : f.milestone_name;
+}
+
+/**
+ * The review events of Plan 4 (D41). `who` is the decider as this audience reads it ("by Riya",
+ * "by the studio on your behalf · agreed on a call", "for the client by Lena · …"); `studioName`
+ * is who acted for the studio's own events ("the studio" for clients, the person for the studio).
+ */
+function reviewLine(
+	kind: string,
+	f: ReviewEventFacts,
+	who: string,
+	studioName: string,
+	note: string | undefined
+): HistoryLine | null {
+	const target = reviewTarget(f);
+	const round = f.round ? ` (round ${f.round})` : '';
+	switch (kind) {
+		case 'feedback_sent':
+			return line(`Feedback sent on ${target}${round} ${who}`, note);
+		case 'items_approved': {
+			const n = f.items_approved ?? 0;
+			return line(`${n} ${n === 1 ? 'item' : 'items'} approved on ${target} ${who}`, note);
+		}
+		case 'version_approved':
+			return line(`${target} approved ${who}`, note);
+		case 'extra_round_requested':
+			return line(`Extra round asked for on ${target}${round} ${who}`, note);
+		case 'extra_round_decided': {
+			const verb = f.decision === 'declined' ? 'not accepted' : 'accepted';
+			return line(`Extra round${f.round ? ` ${f.round}` : ''} ${verb} by ${studioName}`, quoted(f.reason));
+		}
+		case 'review_reopened':
+			return line(`Review of ${f.milestone_name} reopened by ${studioName}`, quoted(f.reason));
+		default:
+			return null;
 	}
 }
 
@@ -135,8 +182,7 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 	const note = quoted(ob?.note);
 	switch (e.kind) {
 		case 'plan_confirmed': {
-			const v = (e.facts as PlanConfirmedFacts).version;
-			return line(`Plan${v ? ` v${v}` : ''} confirmed ${who}`, note);
+			return line(`${planName(e.facts as PlanConfirmedFacts)} confirmed ${who}`, note);
 		}
 		case 'date_change_approved':
 		case 'date_change_declined': {
@@ -151,7 +197,7 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 			return line(`${finalName(f)} taken back by the studio`, quoted(f.reason));
 		}
 		default:
-			return line('');
+			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, 'the studio', note) ?? line('');
 	}
 }
 
@@ -166,8 +212,7 @@ function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 	const note = quoted(ob?.note);
 	switch (e.kind) {
 		case 'plan_confirmed': {
-			const v = (e.facts as PlanConfirmedFacts).version;
-			return line(`Plan v${v} confirmed ${who}`, note);
+			return line(`${planName(e.facts as PlanConfirmedFacts)} confirmed ${who}`, note);
 		}
 		case 'date_change_approved':
 		case 'date_change_declined': {
@@ -182,6 +227,6 @@ function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 			return line(`${finalName(f)} withdrawn by ${name}`, quoted(f.reason));
 		}
 		default:
-			return line('');
+			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, name, note) ?? line('');
 	}
 }

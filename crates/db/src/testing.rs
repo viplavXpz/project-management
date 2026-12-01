@@ -1122,6 +1122,62 @@ impl StudioFixture {
         Ok(id)
     }
 
+    /// Make `project` releasable (Plan 4 D23, B2-7), the way a Lead gets there: the plan is
+    /// confirmed, and the final review (the last review milestone by position, else the
+    /// Delivery milestone) gets a review version with one ready item, shared with the client
+    /// and approved by `by`. Using a review milestone when there is one leaves the Delivery
+    /// milestone's client numbers to the finals. Returns that review version. Written by the
+    /// owner.
+    pub async fn ready_to_release(&self, project: ProjectId, by: UserId) -> sqlx::Result<Uuid> {
+        sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+            .bind(project.as_uuid())
+            .execute(&self.admin)
+            .await?;
+        let delivery: Uuid = sqlx::query_scalar(
+            "select id from app.milestones where project_id = $1 \
+             and kind in ('review', 'delivery') \
+             order by kind = 'review' desc, position desc limit 1",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&self.admin)
+        .await?;
+        let (number, client_number): (i32, i32) = sqlx::query_as(
+            "select coalesce(max(number), 0) + 1, coalesce(max(client_number), 0) + 1 \
+             from app.versions where milestone_id = $1",
+        )
+        .bind(delivery)
+        .fetch_one(&self.admin)
+        .await?;
+        let slot = self
+            .slot(
+                MilestoneId(delivery),
+                100,
+                &format!(
+                    "Final review {}",
+                    &Uuid::now_v7().simple().to_string()[20..]
+                ),
+                by,
+            )
+            .await?;
+        let file = self
+            .file(NewFile::ready(project, "review", "final_review.mp4", by))
+            .await?;
+        let version = self
+            .version(NewVersion {
+                shared_as: Some(client_number),
+                items: &[(slot, file)],
+                ..NewVersion::internal(MilestoneId(delivery), number, by)
+            })
+            .await?;
+        let item: Uuid =
+            sqlx::query_scalar("select id from app.version_items where version_id = $1")
+                .bind(version)
+                .fetch_one(&self.admin)
+                .await?;
+        self.approval(item, by, None, None).await?;
+        Ok(version)
+    }
+
     /// Set a version's feedback due date (D20), as a share stamps it.
     pub async fn set_feedback_due(&self, version: Uuid, due: NaiveDate) -> sqlx::Result<()> {
         sqlx::query(

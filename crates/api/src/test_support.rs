@@ -348,6 +348,9 @@ async fn decisions_fixture(
             let file = fixture
                 .file(NewFile::ready(project, "final", "master.mp4", lead))
                 .await?;
+            // Plan 4 D23: finals are released only after the final review's approval (and a
+            // plan confirmed once, B2-7).
+            fixture.ready_to_release(project, lead).await?;
             let version = with_user(&state.db, lead, async |c| {
                 let slot =
                     done(db::slots::create(c, project, delivery, "Master film", lead, now).await?)?;

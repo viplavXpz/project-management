@@ -49,6 +49,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 			can: {
 				upload: caps.has('final.upload'),
 				release: caps.has('version.share'),
+				// Plan 4 D23: the release dialog records the client's approval of the final review.
+				record: caps.has('client_decision.record'),
 				// Renaming and removing items is `version.upload` in the API (slots routes).
 				manageSlots: caps.has('version.upload'),
 				// Studio downloads of masters: before release with final.upload or

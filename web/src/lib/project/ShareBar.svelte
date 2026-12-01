@@ -34,9 +34,29 @@
 	let shareTried = $state(false);
 
 	/** Refusals that mean the page is out of date: show them, then load what is true now. */
-	const STALE = new Set(['already_shared', 'not_shared', 'files_not_ready', 'empty_version', 'version_shared', 'version_frozen']);
+	const STALE = new Set([
+		'already_shared',
+		'not_shared',
+		'files_not_ready',
+		'empty_version',
+		'version_shared',
+		'version_frozen',
+		'review_approved',
+		'client_reviewing',
+		'logged_feedback_pending'
+	]);
+	/** Plan 4 D19/D24: what the share and unshare refusals mean here. */
+	const SHARE_TEXT: Record<string, string> = {
+		review_approved:
+			'The client approved this review. Reopen the review on the project page before sharing another version.',
+		client_reviewing: 'The client has started reviewing this version, so it stays with them.',
+		logged_feedback_pending: 'Record or discard the feedback logged on this version first, then take it back.'
+	};
 	async function settle(result: MutateResult, confirmed: boolean) {
-		message = messageOf(result, { confirmed });
+		message =
+			result.status === 'error' && result.code && SHARE_TEXT[result.code]
+				? SHARE_TEXT[result.code]
+				: messageOf(result, { confirmed });
 		if (result.status === 'error' && result.code && STALE.has(result.code)) {
 			await invalidate('app:versions').catch(() => {});
 		}

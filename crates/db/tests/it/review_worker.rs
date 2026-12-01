@@ -41,10 +41,7 @@ async fn world(pool: PgPool) -> World {
         let mut conn = db.admin.acquire().await.unwrap();
         seed_builtin_roles(&mut conn, s.id).await.unwrap()
     };
-    let lead = s
-        .staff("Lena", "lena@xperie.nz", roles.lead)
-        .await
-        .unwrap();
+    let lead = s.staff("Lena", "lena@xperie.nz", roles.lead).await.unwrap();
     let company = s.client_company("Kestrel").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let p1 = s.project(company, "KES-1", "Alpha").await.unwrap();
@@ -171,11 +168,10 @@ impl World {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn draft_is_never_snapshotted(pool: PgPool) {
     let w = world(pool).await;
-    let draft = w
-        .s
-        .comment(NewComment::draft(w.model_item, w.riya))
-        .await
-        .unwrap();
+    let draft =
+        w.s.comment(NewComment::draft(w.model_item, w.riya))
+            .await
+            .unwrap();
     w.set_pin(draft).await;
     assert!(
         worker_side::comment_for_snapshot(&w.worker, CommentId(draft))
@@ -208,11 +204,10 @@ async fn draft_is_never_snapshotted(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn logged_unrecorded_is_never_snapshotted(pool: PgPool) {
     let w = world(pool).await;
-    let logged = w
-        .s
-        .logged_comment(w.video_item, w.lead, "On the call: darker")
-        .await
-        .unwrap();
+    let logged =
+        w.s.logged_comment(w.video_item, w.lead, "On the call: darker")
+            .await
+            .unwrap();
     assert!(
         worker_side::comment_for_snapshot(&w.worker, CommentId(logged))
             .await
@@ -243,11 +238,10 @@ async fn logged_unrecorded_is_never_snapshotted(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn soft_deleted_draft_is_never_snapshotted(pool: PgPool) {
     let w = world(pool).await;
-    let draft = w
-        .s
-        .comment(NewComment::draft(w.model_item, w.riya))
-        .await
-        .unwrap();
+    let draft =
+        w.s.comment(NewComment::draft(w.model_item, w.riya))
+            .await
+            .unwrap();
     w.set_pin(draft).await;
     sqlx::query("update app.comments set deleted_at = now(), deleted_by = $2 where id = $1")
         .bind(draft)
@@ -267,11 +261,7 @@ async fn soft_deleted_draft_is_never_snapshotted(pool: PgPool) {
 async fn commit_snapshot_is_fenced(pool: PgPool) {
     let w = world(pool).await;
     let c = w.sent_pin(1).await;
-    let key = format!(
-        "s/{}/p/x/c/{}/snapshot.jpg",
-        w.s.id.as_uuid(),
-        c.as_uuid()
-    );
+    let key = format!("s/{}/p/x/c/{}/snapshot.jpg", w.s.id.as_uuid(), c.as_uuid());
     let first = w
         .claimed(
             JobKind::CommentSnapshot,
@@ -348,11 +338,10 @@ async fn commit_snapshot_is_fenced(pool: PgPool) {
 async fn commit_snapshot_of_a_draft_writes_nothing(pool: PgPool) {
     let w = world(pool).await;
     // A job queued by mistake for a draft: the commit refuses under the lock.
-    let draft = w
-        .s
-        .comment(NewComment::draft(w.model_item, w.riya))
-        .await
-        .unwrap();
+    let draft =
+        w.s.comment(NewComment::draft(w.model_item, w.riya))
+            .await
+            .unwrap();
     w.set_pin(draft).await;
     let c = CommentId(draft);
     let job = w
@@ -403,16 +392,23 @@ async fn commit_poster_is_fenced(pool: PgPool) {
         .unwrap()
         .unwrap();
     let rid = RenditionId::new();
-    let key = domain::media::object_key_rendition(w.s.id, project_of(&w, file).await, file, rid, "poster.png");
+    let key = domain::media::object_key_rendition(
+        w.s.id,
+        project_of(&w, file).await,
+        file,
+        rid,
+        "poster.png",
+    );
     let got = worker_side::commit_poster(&w.worker, &first, file, rid, &key, 2048, 960, 540, later)
         .await
         .unwrap();
     assert_eq!(got, CommitResult::LeaseLost);
     assert_eq!(posters(&w, file).await, Vec::<String>::new());
 
-    let got = worker_side::commit_poster(&w.worker, &second, file, rid, &key, 2048, 960, 540, later)
-        .await
-        .unwrap();
+    let got =
+        worker_side::commit_poster(&w.worker, &second, file, rid, &key, 2048, 960, 540, later)
+            .await
+            .unwrap();
     assert_eq!(got, CommitResult::Committed);
     assert_eq!(posters(&w, file).await, vec![key.clone()]);
     // Only the poster changed: the glb_web rendition stays current.
@@ -434,10 +430,17 @@ async fn commit_poster_is_fenced(pool: PgPool) {
         )
         .await;
     let rid2 = RenditionId::new();
-    let key2 = domain::media::object_key_rendition(w.s.id, project_of(&w, file).await, file, rid2, "poster.png");
-    let got = worker_side::commit_poster(&w.worker, &third, file, rid2, &key2, 2048, 960, 540, later)
-        .await
-        .unwrap();
+    let key2 = domain::media::object_key_rendition(
+        w.s.id,
+        project_of(&w, file).await,
+        file,
+        rid2,
+        "poster.png",
+    );
+    let got =
+        worker_side::commit_poster(&w.worker, &third, file, rid2, &key2, 2048, 960, 540, later)
+            .await
+            .unwrap();
     assert_eq!(got, CommitResult::Committed);
     assert_eq!(posters(&w, file).await, vec![key2]);
     let gc: Vec<String> = sqlx::query_scalar("select object_key from app.gc_queue")

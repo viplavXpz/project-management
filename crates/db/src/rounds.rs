@@ -44,7 +44,7 @@ use crate::audit::record;
 use crate::history::{self, HistoryKind, NewHistory};
 use crate::on_behalf::{self, OnBehalfRow};
 use crate::review_core::{allowing_review_write, apply_review_status, is_complete, review_facts};
-use crate::versions::{Outcome, audit_entry, lock_media_project, sqlstate_is};
+use crate::versions::{Outcome, audit_entry, lock_media_project};
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -176,37 +176,25 @@ pub(crate) async fn lock_target(
 }
 
 /// Move an addressed client comment to `to` (`verified` or `reopened`) from a studio context.
-/// A client's unsent check on the row (`pending_verdict`) cannot be cleared by the studio
-/// (guard `comment_not_visible`), and the row then fails `comments_verdict_check`; that one
-/// update is rolled back to its savepoint and the comment stays `addressed` (the client's own
-/// check already says the same). Ruling request filed (Slice B): let the studio clear the mark.
+/// A client's unsent check on the row (`pending_verdict`) is cleared in the same update: it no
+/// longer applies once the comment leaves `addressed` (migration 0023 lets the studio clear it
+/// on exactly this move, and never read or set it).
 pub(crate) async fn studio_close_addressed(
     conn: &mut PgConnection,
     id: Uuid,
     to: &str,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let mut sp = sqlx::Connection::begin(&mut *conn).await?;
-    let res = sqlx::query(
-        "update app.comments set status = $2, updated_at = $3 \
+    let r = sqlx::query(
+        "update app.comments set status = $2, pending_verdict = null, updated_at = $3 \
          where id = $1 and side = 'client' and status = 'addressed'",
     )
     .bind(id)
     .bind(to)
     .bind(now)
-    .execute(&mut *sp)
-    .await;
-    match res {
-        Ok(r) => {
-            sp.commit().await?;
-            Ok(r.rows_affected() == 1)
-        }
-        Err(e) if sqlstate_is(&e, "23514") => {
-            sp.rollback().await?;
-            Ok(false)
-        }
-        Err(e) => Err(e),
-    }
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
 }
 
 /// The project's send mode (D2), if the caller can see the project.
@@ -950,8 +938,8 @@ pub async fn approve_version(
 /// Approve the whole version for the client (D39): no `pending_comments` refusal (the client's
 /// word outside the portal is the decision; their drafts stay drafts and can no longer be
 /// sent). One `approval` record of the version, inserted first. Answers the outcome and whether
-/// the client had started reviewing in the portal as far as the studio may know (rounds or
-/// approvals on the version; client drafts are invisible to the studio: ruling request filed).
+/// the client had started reviewing the version before this approval ([`client_started`], read
+/// under the project lock before anything is written).
 pub async fn record_approval(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -960,27 +948,27 @@ pub async fn record_approval(
     version: VersionId,
     now: DateTime<Utc>,
 ) -> Result<(ApproveOutcome, bool), sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok((ApproveOutcome::NotFound, false));
+    }
+    let before = client_started(conn, version).await?;
     let o = approve_inner(conn, project, recorder, version, Some(agreement), now).await?;
-    let started = match o {
-        ApproveOutcome::Approved { .. } => client_started(conn, version).await?,
-        _ => false,
-    };
+    let started = matches!(o, ApproveOutcome::Approved { .. }) && before;
     Ok((o, started))
 }
 
-/// What the studio may know of the client having started on a version (D24 signal): a client
-/// round or approval on it. Client drafts and verdicts are invisible to every studio context.
+/// What the studio may know of the client having started on a version (D24 signal, one bit):
+/// a client draft, an unsent check, a round or an approval on it, recorded ones included
+/// (`app.client_review_started`, migration 0023; it reads drafts and checks for the studio
+/// without exposing them).
 pub async fn client_started(
     conn: &mut PgConnection,
     version: VersionId,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "select exists (select 1 from app.rounds where version_id = $1 and on_behalf_id is null) \
-             or exists (select 1 from app.approvals where version_id = $1 and on_behalf_id is null)",
-    )
-    .bind(version.as_uuid())
-    .fetch_one(conn)
-    .await
+    sqlx::query_scalar("select app.client_review_started($1)")
+        .bind(version.as_uuid())
+        .fetch_one(conn)
+        .await
 }
 
 async fn approve_inner(

@@ -8,8 +8,8 @@ type Studio = components['schemas']['ProjectSummaryStudio'];
 type Client = components['schemas']['ProjectSummaryClient'];
 type Counters = components['schemas']['Counters'];
 
-export type Filter = 'waiting' | 'at_risk' | 'late' | 'due_week';
-const FILTERS: Filter[] = ['waiting', 'at_risk', 'late', 'due_week'];
+export type Filter = 'waiting' | 'client_overdue' | 'at_risk' | 'late' | 'due_week';
+const FILTERS: Filter[] = ['waiting', 'client_overdue', 'at_risk', 'late', 'due_week'];
 
 /** The projects this person may see: the studio's projects home, or a client's project cards. */
 export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
@@ -43,6 +43,8 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 		switch (filter) {
 			case 'waiting':
 				return p.turn === 'client';
+			case 'client_overdue':
+				return (p.client_overdue_days ?? 0) > 0;
 			case 'at_risk':
 				return p.health === 'at_risk';
 			case 'late':

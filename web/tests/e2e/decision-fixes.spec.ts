@@ -273,7 +273,7 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 
 	const studioHistory = page.getByRole('region', { name: 'History' }).getByRole('listitem').first();
 	await expect(studioHistory).toContainText(
-		`Plan v1 confirmed for the client by Lena · agreed in a meeting · recorded ${dayShort(istDay())}`
+		`Plan confirmed for the client by Lena · agreed in a meeting · recorded ${dayShort(istDay())}`
 	);
 	await expect(studioHistory.locator('time')).toHaveText(dayShort(agreed));
 	// The day is not said twice on a line.
@@ -285,7 +285,7 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 	await open(client);
 	const entry = client.getByRole('region', { name: 'History' }).getByRole('listitem').first();
 	await expect(entry).toContainText(
-		`Plan v1 confirmed by the studio on your behalf · agreed in a meeting · recorded ${dayShort(istDay())}`
+		`Plan confirmed by the studio on your behalf · agreed in a meeting · recorded ${dayShort(istDay())}`
 	);
 	expect(await client.locator('body').innerText()).not.toContain('Lena');
 	await client.context().close();
@@ -302,7 +302,7 @@ test('a_client_decision_is_tagged_client_in_the_studio_history', async ({ page, 
 	await riya.dispose();
 	await open(page);
 	await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem').first()).toContainText(
-		'Plan v1 confirmed by Riya (client)'
+		'Plan confirmed by Riya (client)'
 	);
 });
 

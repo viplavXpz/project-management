@@ -606,7 +606,7 @@ async fn list_counters_and_computed_fields_match_the_projects(pool: PgPool) {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         counters,
-        json!({ "waiting_on_client": 2, "at_risk": 1, "late": 1, "due_this_week": 1 })
+        json!({ "waiting_on_client": 2, "at_risk": 1, "late": 1, "due_this_week": 1, "client_overdue": 0 })
     );
     let _ = (on_track_this_week, late, waiting);
 }
