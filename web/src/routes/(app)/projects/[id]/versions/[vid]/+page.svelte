@@ -23,8 +23,10 @@
 	import CommentPanel from '$lib/review/CommentPanel.svelte';
 	import Composer from '$lib/review/Composer.svelte';
 	import { createCommentStore } from '$lib/review/store.svelte';
+	import ReviewActions from '$lib/review/ReviewActions.svelte';
+	import type { ListedComment, ListedItem } from '$lib/review/dialogs';
 	import { markSummary } from '$lib/review/vocabulary';
-	import type { AnchorBody, Comment } from '$lib/review/types';
+	import { authorName, type AnchorBody, type Comment } from '$lib/review/types';
 	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
 	import { sendJson } from '$lib/api/client';
 	import type { ContentBox } from '$lib/review/anchors';
@@ -215,6 +217,15 @@
 				: null
 	);
 	const panelItems = $derived(items.map((i) => ({ id: i.id, name: i.slot_name, fps: i.file.fps ?? null })));
+	// Slice B: what the send, approve and record dialogs list.
+	const actionComments = $derived<ListedComment[]>(
+		(store.comments as Comment[]).map((c) => ({
+			id: c.id,
+			label: `${c.number ? `#${c.number}` : 'Draft'} · ${authorName(c)}: ${c.body}`,
+			item: c.slot_name
+		}))
+	);
+	const actionItems = $derived<ListedItem[]>(items.map((i) => ({ id: i.id, name: i.slot_name })));
 	const frameWhere = $derived(kind === 'video' ? `, frame ${frame + 1}` : '');
 
 	// 3D pins (Slice C): the pin button, the badges, the studio look tools.
@@ -581,6 +592,17 @@
 		{/if}
 
 		<!-- slice B: actions -->
+		<ReviewActions
+			projectId={data.id}
+			versionId={data.version.id}
+			versionLabel={shortTitle}
+			{milestoneName}
+			comments={actionComments}
+			items={actionItems}
+			canDecideExtra={data.can.includes('extra_round.decide')}
+			onchanged={() => store.refresh()}
+		/>
+		<!-- /slice B: actions -->
 
 		{#if items.length > 1}
 			<nav class="bottom-bar" aria-label="Move between items" data-testid="bottom-bar">
