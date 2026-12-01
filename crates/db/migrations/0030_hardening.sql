@@ -1,0 +1,553 @@
+-- Plan 8: production hardening. Each slice appends its own section, headed `-- H<n>: …`.
+-- Nothing here references objects created by 0026–0029 (Plans 6 and 7).
+
+------------------------------------------------------------------------------------------
+-- H5: personal data (export, erasure as anonymisation, note redaction, re-apply after a
+--     restore) and an Admin's deletion and restore of an archived project's media.
+------------------------------------------------------------------------------------------
+--
+-- Erasure (D12, owner answer Q2) anonymises: the name becomes "Former client member" /
+-- "Former studio member", email, phone and the Google binding are removed, the person's sign-in
+-- state (sessions, codes, send logs, invitations addressed to them) is deleted, the history's
+-- copies of their name are rewritten and contact values in audit data become "[erased]".
+-- Comments, decisions and history stay. Agreement notes the Admin picks are replaced by
+-- "[Removed at the person's request on 2 Dec 2026]" in the record and in every copy (audit,
+-- history facts).
+--
+-- Redaction is the only hole in the append-only records (D13), and a narrow one:
+-- * the writes happen only inside owner-owned SECURITY DEFINER functions (current_user is
+--   xp_migrator there, so app.guard_append_only lets them through), with search_path pinned;
+-- * each callable function re-checks that the context is an active studio user holding
+--   `users.manage` (app.current_user_has_studio_cap); clients, artists and Leads get
+--   `insufficient_privilege`;
+-- * the replacement text is computed inside from the instant (never passed in), and only the
+--   `note` column and the listed JSON paths change;
+-- * a note may be redacted only on a project of the erased person (their membership in any
+--   status, or a record they made themselves).
+--
+-- Every erasure and redaction is logged in app.privacy_requests without names or contacts, so
+-- app.privacy_reapply() (owner only; deploy/backup/restore.sh runs it) replays them after a
+-- restore brings the old values back.
+--
+-- Media (D15, owner answer "retention"): app.media_delete_project soft-deletes every live file
+-- of an ARCHIVED project in one batch (app.media_batch); the normal 30-day purge then queues
+-- the objects (B2 keeps hidden versions 30 days more). app.media_restore_project undoes the
+-- newest batch while none of its files has been queued for purge.
+
+-- Erased people have no contact at all: the "email or phone" rule allows that only for them,
+-- and an erased person can never be active again.
+alter table app.users add column erased_at timestamptz null;
+do $$
+declare
+    v_name text;
+begin
+    select conname into v_name
+    from pg_constraint
+    where conrelid = 'app.users'::regclass and contype = 'c'
+      and pg_get_constraintdef(oid) ilike '%email IS NOT NULL%OR%phone IS NOT NULL%';
+    if v_name is null then
+        raise exception 'users contact check not found';
+    end if;
+    execute format('alter table app.users drop constraint %I', v_name);
+end
+$$;
+alter table app.users
+    add constraint users_contact_check
+        check (email is not null or phone is not null or erased_at is not null),
+    add constraint users_erased_deactivated_check
+        check (erased_at is null or status = 'deactivated');
+
+-- The ledger. No names, no contacts: ids, kind, instants and the Admin's reason (the API
+-- refuses a reason that contains the person's name, email or phone).
+create table app.privacy_requests (
+    id           uuid primary key default uuidv7(),
+    studio_id    uuid not null references app.studios (id),
+    kind         text not null check (kind in ('export', 'erasure', 'note_redaction')),
+    subject_user uuid null,
+    record_ids   uuid[] not null default '{}',
+    at           timestamptz not null,
+    by_user      uuid not null,
+    reason       text not null check (char_length(btrim(reason)) between 1 and 300),
+    created_at   timestamptz not null default now(),
+    check (kind <> 'erasure' or subject_user is not null),
+    check (kind <> 'note_redaction' or cardinality(record_ids) = 1)
+);
+create index privacy_requests_studio_at_idx on app.privacy_requests (studio_id, at);
+
+alter table app.privacy_requests enable row level security;
+alter table app.privacy_requests force row level security;
+create policy owner_all on app.privacy_requests as permissive for all to xp_migrator
+    using (true) with check (true);
+create trigger privacy_requests_append_only before update or delete on app.privacy_requests
+    for each row execute function app.guard_append_only();
+
+-- Whether the context user is an active studio user whose role holds `p_cap` (a freelancer
+-- only until their access end, IST). SECURITY DEFINER: reads memberships and role
+-- capabilities whatever the caller's view.
+create function app.current_user_has_studio_cap(p_cap text) returns boolean
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select exists (
+        select 1
+        from app.users u
+        join app.studio_memberships m on m.user_id = u.id and m.studio_id = u.studio_id
+        join app.role_capabilities rc on rc.role_id = m.role_id and rc.studio_id = m.studio_id
+        where u.id = app.current_user_id()
+          and u.status = 'active'
+          and u.side = 'studio'
+          and rc.cap_key = p_cap
+          and (not m.is_freelancer
+               or m.access_ends_on >= (now() at time zone 'Asia/Kolkata')::date)
+    )
+$$;
+
+create policy app_select on app.privacy_requests as permissive for select to xp_app
+    using (studio_id = (select app.current_studio_id())
+           and (select app.current_user_has_studio_cap('users.manage')));
+grant select on app.privacy_requests to xp_app;
+
+-- The fixed redaction text for an instant (the IST day): never chosen by a caller.
+create function app.privacy_redaction_text(p_at timestamptz) returns text
+language sql immutable
+set search_path = app, pg_temp
+as $$
+    select '[Removed at the person''s request on '
+           || to_char(p_at at time zone 'Asia/Kolkata', 'FMDD Mon YYYY') || ']'
+$$;
+
+-- `p` with every string under a contact key (email, phone, identifier, to) equal to one of
+-- `p_contacts` (lower case) replaced by "[erased]", and every string under a name key
+-- (display_name, actor_name) equal to one of `p_names` replaced by `p_anon`, at any depth.
+create function app.privacy_scrub(p jsonb, p_contacts text[], p_names text[], p_anon text)
+returns jsonb
+language plpgsql immutable
+set search_path = app, pg_temp
+as $$
+declare
+    v_key text;
+    v_val jsonb;
+    v_out jsonb;
+begin
+    if jsonb_typeof(p) = 'object' then
+        v_out := '{}'::jsonb;
+        for v_key, v_val in select key, value from jsonb_each(p) loop
+            if jsonb_typeof(v_val) = 'string'
+               and v_key in ('email', 'phone', 'identifier', 'to')
+               and lower(v_val #>> '{}') = any(p_contacts) then
+                v_out := v_out || jsonb_build_object(v_key, '[erased]');
+            elsif jsonb_typeof(v_val) = 'string'
+               and v_key in ('display_name', 'actor_name')
+               and (v_val #>> '{}') = any(p_names) then
+                v_out := v_out || jsonb_build_object(v_key, p_anon);
+            else
+                v_out := v_out || jsonb_build_object(v_key,
+                                                     app.privacy_scrub(v_val, p_contacts, p_names, p_anon));
+            end if;
+        end loop;
+        return v_out;
+    elsif jsonb_typeof(p) = 'array' then
+        select coalesce(jsonb_agg(app.privacy_scrub(e, p_contacts, p_names, p_anon) order by n), '[]'::jsonb)
+        into v_out
+        from jsonb_array_elements(p) with ordinality as a(e, n);
+        return v_out;
+    end if;
+    return p;
+end
+$$;
+
+-- The data side of an erasure, idempotent (also run by app.privacy_reapply). Not callable by
+-- xp_app: the checked entry point is app.privacy_erase_user.
+create function app.privacy_erase_core(p_user uuid, p_at timestamptz) returns boolean
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid;
+    v_side text;
+    v_name text;
+    v_email text;
+    v_phone text;
+    v_anon text;
+    v_contacts text[];
+begin
+    select u.studio_id, u.side, u.display_name, u.email::text, u.phone
+    into v_studio, v_side, v_name, v_email, v_phone
+    from app.users u where u.id = p_user
+    for update;
+    if not found then
+        return false;
+    end if;
+    v_anon := case when v_side = 'client' then 'Former client member' else 'Former studio member' end;
+    v_contacts := array_remove(array[lower(v_email), lower(v_phone)], null);
+
+    -- Sign-in state: sessions (and previews of them), codes and send logs by identifier,
+    -- invitation throttling by identifier, invitations addressed to them (their delivery rows
+    -- go with them).
+    delete from app.sessions s
+    where s.studio_id = v_studio and (s.user_id = p_user or s.preview_target_id = p_user);
+    if cardinality(v_contacts) > 0 then
+        delete from app.otp_challenges c
+        where c.studio_id = v_studio and lower(c.identifier) = any(v_contacts);
+        delete from app.otp_send_log l
+        where l.studio_id = v_studio and lower(l.identifier) = any(v_contacts);
+        delete from app.invite_throttle_log t
+        where t.studio_id = v_studio and t.kind = 'delivery' and lower(t.subject) = any(v_contacts);
+    end if;
+    delete from app.invitations i where i.studio_id = v_studio and i.user_id = p_user;
+
+    -- Copies of the name in the history, and contact values (and, on rows about them, the
+    -- name) in audit data.
+    update app.project_history h
+    set facts = jsonb_set(h.facts, '{actor_name}', to_jsonb(v_anon))
+    where h.studio_id = v_studio and h.actor_id = p_user
+      and h.facts ? 'actor_name' and h.facts ->> 'actor_name' is distinct from v_anon;
+    if cardinality(v_contacts) > 0 then
+        update app.audit_events a
+        set data = app.privacy_scrub(a.data, v_contacts, array[]::text[], v_anon)
+        where a.studio_id = v_studio
+          and exists (select 1 from unnest(v_contacts) c
+                      where strpos(lower(a.data::text), c) > 0);
+    end if;
+    if v_name is distinct from v_anon then
+        update app.audit_events a
+        set data = app.privacy_scrub(a.data, array[]::text[], array[v_name], v_anon)
+        where a.studio_id = v_studio
+          and (a.target_id = p_user or a.actor_user_id = p_user)
+          and strpos(a.data::text, v_name) > 0;
+    end if;
+
+    -- The person: anonymous, no contact, no Google binding, deactivated for good.
+    update app.users u
+    set display_name = v_anon,
+        email = null,
+        phone = null,
+        google_sub = null,
+        status = 'deactivated',
+        deactivated_at = coalesce(u.deactivated_at, p_at),
+        erased_at = coalesce(u.erased_at, p_at)
+    where u.id = p_user;
+    return true;
+end
+$$;
+
+-- The data side of a note redaction, idempotent. Not callable by xp_app.
+create function app.privacy_redact_core(p_record uuid, p_at timestamptz) returns boolean
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_text text := app.privacy_redaction_text(p_at);
+    v_studio uuid;
+begin
+    select r.studio_id into v_studio from app.on_behalf_records r where r.id = p_record;
+    if not found then
+        return false;
+    end if;
+    update app.on_behalf_records r set note = v_text
+    where r.id = p_record and r.note is distinct from v_text;
+    update app.audit_events a
+    set data = jsonb_set(a.data, '{on_behalf,note}', to_jsonb(v_text))
+    where a.studio_id = v_studio
+      and a.data -> 'on_behalf' ->> 'id' = p_record::text
+      and a.data -> 'on_behalf' ? 'note'
+      and a.data -> 'on_behalf' ->> 'note' is distinct from v_text;
+    update app.project_history h
+    set facts = jsonb_set(h.facts, '{note}', to_jsonb(v_text))
+    where h.studio_id = v_studio and h.on_behalf_id = p_record
+      and h.facts ? 'note' and h.facts ->> 'note' is distinct from v_text;
+    return true;
+end
+$$;
+
+-- Whether `p_record` is a note on a project of `p_user` (any membership, or recorded by them).
+create function app.privacy_note_is_theirs(p_record uuid, p_user uuid) returns boolean
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select exists (
+        select 1 from app.on_behalf_records r
+        where r.id = p_record
+          and r.studio_id = app.current_studio_id()
+          and (r.recorded_by = p_user
+               or exists (select 1 from app.project_members pm
+                          where pm.project_id = r.project_id and pm.user_id = p_user))
+    )
+$$;
+
+-- Erase `p_user` and redact the notes `p_redact` (each on one of their projects), at `p_at`,
+-- for `p_reason`; logs one `erasure` row. The caller (db::privacy::erase) has already refused
+-- self, the last Admin and a mismatched confirmation, and deactivated the person (audited).
+-- Raises insufficient_privilege for anyone but an active studio user with users.manage, for a
+-- person outside the caller's studio, and for a note not on the person's projects.
+create function app.privacy_erase_user(p_user uuid, p_at timestamptz, p_reason text,
+                                       p_redact uuid[])
+returns integer
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+    v_by uuid := app.current_user_id();
+    v_record uuid;
+    v_redacted integer := 0;
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'privacy erasure needs users.manage' using errcode = '42501';
+    end if;
+    if p_user = v_by then
+        raise exception 'cannot erase oneself' using errcode = '42501';
+    end if;
+    if not exists (select 1 from app.users u where u.id = p_user and u.studio_id = v_studio) then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
+    foreach v_record in array coalesce(p_redact, '{}') loop
+        if not exists (select 1 from app.on_behalf_records r
+                       where r.id = v_record and r.studio_id = v_studio)
+           or not app.privacy_note_is_theirs(v_record, p_user) then
+            raise exception 'note not on their projects' using errcode = '42501';
+        end if;
+    end loop;
+    perform app.privacy_erase_core(p_user, p_at);
+    foreach v_record in array coalesce(p_redact, '{}') loop
+        perform app.privacy_redact_core(v_record, p_at);
+        v_redacted := v_redacted + 1;
+    end loop;
+    insert into app.privacy_requests (studio_id, kind, subject_user, record_ids, at, by_user, reason)
+    values (v_studio, 'erasure', p_user, coalesce(p_redact, '{}'), p_at, v_by, p_reason);
+    return v_redacted;
+end
+$$;
+
+-- Redact one note on its own (a person's request without an erasure), logged as
+-- `note_redaction`. Same checks as app.privacy_erase_user, except that any record of the
+-- caller's studio qualifies (the route decides which person it is for).
+create function app.privacy_redact_note(p_record uuid, p_at timestamptz, p_reason text)
+returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'note redaction needs users.manage' using errcode = '42501';
+    end if;
+    if not exists (select 1 from app.on_behalf_records r
+                   where r.id = p_record and r.studio_id = v_studio) then
+        raise exception 'no such record' using errcode = '42501';
+    end if;
+    perform app.privacy_redact_core(p_record, p_at);
+    insert into app.privacy_requests (studio_id, kind, record_ids, at, by_user, reason)
+    values (v_studio, 'note_redaction', array[p_record], p_at, app.current_user_id(), p_reason);
+end
+$$;
+
+-- Log a personal-data export (no content).
+create function app.privacy_log_export(p_user uuid, p_at timestamptz, p_reason text)
+returns void
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_studio uuid := app.current_studio_id();
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'privacy export needs users.manage' using errcode = '42501';
+    end if;
+    if not exists (select 1 from app.users u where u.id = p_user and u.studio_id = v_studio) then
+        raise exception 'no such person' using errcode = '42501';
+    end if;
+    insert into app.privacy_requests (studio_id, kind, subject_user, at, by_user, reason)
+    values (v_studio, 'export', p_user, p_at, app.current_user_id(), p_reason);
+end
+$$;
+
+-- The person's sessions (sessions are not readable by xp_app): how many, and the last seen.
+create function app.privacy_session_summary(p_user uuid)
+returns table (sessions integer, last_seen_at timestamptz)
+language plpgsql stable security definer
+set search_path = app, pg_temp
+as $$
+begin
+    if not app.current_user_has_studio_cap('users.manage') then
+        raise exception 'needs users.manage' using errcode = '42501';
+    end if;
+    return query
+    select count(*)::integer, max(s.last_seen_at)
+    from app.sessions s
+    where s.user_id = p_user and s.studio_id = app.current_studio_id()
+      and s.preview_target_id is null;
+end
+$$;
+
+-- Replay every logged erasure and redaction, oldest first (after a restore brought old values
+-- back). Idempotent. Owner only: restore.sh runs it as the superuser.
+create function app.privacy_reapply() returns integer
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+declare
+    v_req record;
+    v_record uuid;
+    v_count integer := 0;
+begin
+    for v_req in
+        select * from app.privacy_requests where kind in ('erasure', 'note_redaction')
+        order by at, id
+    loop
+        if v_req.kind = 'erasure' then
+            perform app.privacy_erase_core(v_req.subject_user, v_req.at);
+        end if;
+        foreach v_record in array v_req.record_ids loop
+            perform app.privacy_redact_core(v_record, v_req.at);
+        end loop;
+        v_count := v_count + 1;
+    end loop;
+    return v_count;
+end
+$$;
+
+revoke all on function app.current_user_has_studio_cap(text) from public;
+revoke all on function app.privacy_redaction_text(timestamptz) from public;
+revoke all on function app.privacy_scrub(jsonb, text[], text[], text) from public;
+revoke all on function app.privacy_erase_core(uuid, timestamptz) from public;
+revoke all on function app.privacy_redact_core(uuid, timestamptz) from public;
+revoke all on function app.privacy_note_is_theirs(uuid, uuid) from public;
+revoke all on function app.privacy_erase_user(uuid, timestamptz, text, uuid[]) from public;
+revoke all on function app.privacy_redact_note(uuid, timestamptz, text) from public;
+revoke all on function app.privacy_log_export(uuid, timestamptz, text) from public;
+revoke all on function app.privacy_session_summary(uuid) from public;
+revoke all on function app.privacy_reapply() from public;
+
+grant execute on function app.current_user_has_studio_cap(text) to xp_app;
+grant execute on function app.privacy_redaction_text(timestamptz) to xp_app;
+grant execute on function app.privacy_note_is_theirs(uuid, uuid) to xp_app;
+grant execute on function app.privacy_erase_user(uuid, timestamptz, text, uuid[]) to xp_app;
+grant execute on function app.privacy_redact_note(uuid, timestamptz, text) to xp_app;
+grant execute on function app.privacy_log_export(uuid, timestamptz, text) to xp_app;
+grant execute on function app.privacy_session_summary(uuid) to xp_app;
+
+-- Media batches: what an Admin's "Delete this project's media" soft-deleted, for undo.
+create table app.media_batch (
+    id          uuid primary key default uuidv7(),
+    studio_id   uuid not null references app.studios (id),
+    project_id  uuid not null,
+    file_ids    uuid[] not null check (cardinality(file_ids) > 0),
+    bytes       bigint not null check (bytes >= 0),
+    deleted_at  timestamptz not null,
+    deleted_by  uuid not null,
+    restored_at timestamptz null,
+    restored_by uuid null,
+    foreign key (project_id, studio_id) references app.projects (id, studio_id) on delete cascade,
+    foreign key (deleted_by, studio_id) references app.users (id, studio_id),
+    foreign key (restored_by, studio_id) references app.users (id, studio_id),
+    check ((restored_at is null) = (restored_by is null))
+);
+create index media_batch_project_idx on app.media_batch (project_id, deleted_at desc);
+
+alter table app.media_batch enable row level security;
+alter table app.media_batch force row level security;
+create policy owner_all on app.media_batch as permissive for all to xp_migrator
+    using (true) with check (true);
+create policy app_select on app.media_batch as permissive for select to xp_app
+    using (project_id in (select app.visible_project_ids())
+           and (select app.current_user_has_studio_cap('settings.manage')));
+grant select on app.media_batch to xp_app;
+
+-- Soft-delete every live file of an archived project (originals of review files, finals and
+-- briefs; their renditions follow the files in the purge) as one batch. Outcome
+-- `project_not_archived`, or `ok` with the counts (0 files: nothing recorded).
+create function app.media_delete_project(p_project uuid, p_at timestamptz)
+returns table (outcome text, files integer, bytes bigint)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+#variable_conflict use_column
+declare
+    v_studio uuid := app.current_studio_id();
+    v_by uuid := app.current_user_id();
+    v_archived boolean;
+    v_ids uuid[];
+    v_bytes bigint;
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('settings.manage') then
+        raise exception 'media deletion needs settings.manage' using errcode = '42501';
+    end if;
+    select p.archived_at is not null into v_archived
+    from app.projects p
+    where p.id = p_project and p.studio_id = v_studio
+      and p.id in (select app.visible_project_ids())
+    for no key update;
+    if not found then
+        raise exception 'no such project' using errcode = '42501';
+    end if;
+    if not v_archived then
+        return query select 'project_not_archived'::text, 0, 0::bigint;
+        return;
+    end if;
+    with gone as (
+        update app.files f set deleted_at = p_at, deleted_by = v_by
+        where f.project_id = p_project and f.studio_id = v_studio and f.deleted_at is null
+        returning f.id, f.size_bytes
+    )
+    select coalesce(array_agg(id order by id), '{}'), coalesce(sum(size_bytes), 0)::bigint
+    into v_ids, v_bytes from gone;
+    if cardinality(v_ids) > 0 then
+        insert into app.media_batch (studio_id, project_id, file_ids, bytes, deleted_at, deleted_by)
+        values (v_studio, p_project, v_ids, v_bytes, p_at, v_by);
+    end if;
+    return query select 'ok'::text, cardinality(v_ids), v_bytes;
+end
+$$;
+
+-- Undo the newest batch of the project. Outcomes: `nothing_to_restore` (no batch left to
+-- undo), `too_late_to_restore` (a file of it has been queued for purge: its objects are going
+-- or gone), or `ok` with the number of files restored.
+create function app.media_restore_project(p_project uuid, p_at timestamptz)
+returns table (outcome text, files integer)
+language plpgsql volatile security definer
+set search_path = app, pg_temp
+as $$
+#variable_conflict use_column
+declare
+    v_studio uuid := app.current_studio_id();
+    v_by uuid := app.current_user_id();
+    v_batch app.media_batch;
+    v_n integer;
+begin
+    if v_studio is null or not app.current_user_has_studio_cap('settings.manage') then
+        raise exception 'media restore needs settings.manage' using errcode = '42501';
+    end if;
+    perform 1 from app.projects p
+    where p.id = p_project and p.studio_id = v_studio
+      and p.id in (select app.visible_project_ids())
+    for no key update;
+    if not found then
+        raise exception 'no such project' using errcode = '42501';
+    end if;
+    select * into v_batch from app.media_batch b
+    where b.project_id = p_project and b.restored_at is null
+    order by b.deleted_at desc, b.id desc
+    limit 1;
+    if not found then
+        return query select 'nothing_to_restore'::text, 0;
+        return;
+    end if;
+    if exists (select 1 from app.files f
+               where f.id = any(v_batch.file_ids) and 'objects_purged' = any(f.flags)) then
+        return query select 'too_late_to_restore'::text, 0;
+        return;
+    end if;
+    update app.files f set deleted_at = null, deleted_by = null
+    where f.id = any(v_batch.file_ids) and f.deleted_at = v_batch.deleted_at;
+    get diagnostics v_n = row_count;
+    update app.media_batch b set restored_at = p_at, restored_by = v_by where b.id = v_batch.id;
+    return query select 'ok'::text, v_n;
+end
+$$;
+
+revoke all on function app.media_delete_project(uuid, timestamptz) from public;
+revoke all on function app.media_restore_project(uuid, timestamptz) from public;
+grant execute on function app.media_delete_project(uuid, timestamptz) to xp_app;
+grant execute on function app.media_restore_project(uuid, timestamptz) to xp_app;

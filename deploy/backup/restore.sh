@@ -86,6 +86,22 @@ trap restart EXIT
 [[ -s "$dump" ]] || { echo "the dump disappeared: $dump" >&2; exit 66; }
 "${compose[@]}" exec -T postgres pg_restore --list >/dev/null <"$dump"
 
+# Plan 8 H5: the privacy ledger (erasures and note redactions: ids only, no personal data) of
+# the live database. A dump older than an erasure brings the person's old details back; the
+# ledger is replayed after the restore (app.privacy_reapply), so they are erased again.
+ledger="$here/local/privacy-ledger-$(date -u +%Y%m%dT%H%M%SZ).copy"
+mkdir -p "$here/local"
+has_ledger() {
+	"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -tAc \
+		"select to_regclass('app.privacy_requests') is not null" | grep -q t
+}
+if has_ledger; then
+	"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 \
+		-c '\copy app.privacy_requests to pstdout' >"$ledger"
+else
+	: >"$ledger"
+fi
+
 stopped=true
 # The workers finish nothing mid-restore: a stop releases their leases (the jobs are queued
 # again in the restored database only if the dump has them).
@@ -100,6 +116,20 @@ SQL
 # create them; grants and row-level security policies are part of the dump.
 "${compose[@]}" exec -T postgres pg_restore -U postgres -d xperienz --exit-on-error \
 	--no-owner --role=xp_migrator <"$dump"
+# Plan 8 H5: put the ledger back (rows the dump already has are kept) and re-apply every
+# erasure and redaction, before anything can read the restored data.
+if has_ledger; then
+	"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 \
+		-c 'create temp table ledger (like app.privacy_requests)' \
+		-c '\copy ledger from pstdin' \
+		-c 'insert into app.privacy_requests select * from ledger on conflict (id) do nothing' <"$ledger"
+	reapplied="$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -tAc \
+		'select app.privacy_reapply()')"
+	echo "re-applied ${reapplied//[[:space:]]/} recorded erasures and note redactions"
+else
+	echo "WARNING: this dump predates the privacy ledger (migration 0030). Once the API has migrated it," >&2
+	echo "load $ledger into app.privacy_requests and run 'select app.privacy_reapply()' (see docs/operations/personal-data.md)." >&2
+fi
 stopped=false
 "${compose[@]}" up -d "${writers[@]}"
 echo "restored $(basename "$dump"); api, web and the workers restarted"

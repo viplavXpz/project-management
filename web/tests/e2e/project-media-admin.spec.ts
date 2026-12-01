@@ -1,0 +1,73 @@
+import { expect, test, type Page } from '@playwright/test';
+import { API, WEB } from './stack';
+
+// Plan 8 H5 (D15): an Admin deletes an archived project's media by hand and restores it.
+test.use({ baseURL: WEB });
+
+interface Seed {
+	admin_email: string;
+	lead_email: string;
+	project_visible: string;
+}
+let seed: Seed;
+
+test.beforeEach(async ({ request }) => {
+	const res = await request.post(`${API}/api/test/seed`);
+	expect(res.ok(), 'the test seed must succeed').toBeTruthy();
+	seed = await res.json();
+});
+
+async function signInAs(page: Page, email: string) {
+	const res = await page.request.post('/api/test/sign-in-as', { data: { email } });
+	expect(res.status()).toBe(204);
+}
+
+async function open(page: Page, url: string) {
+	await page.goto(url);
+	await page.locator('html[data-hydrated]').waitFor();
+}
+
+test('admin_deletes_and_restores_archived_media', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	// A stored file, then the project is archived.
+	const file = await page.request.post('/api/test/media-fixture', {
+		data: { project_id: seed.project_visible, fixture: 'image' }
+	});
+	expect(file.ok()).toBeTruthy();
+	const project = await (await page.request.get(`/api/projects/${seed.project_visible}`)).json();
+	expect((await page.request.post(`/api/projects/${seed.project_visible}/archive`)).ok()).toBeTruthy();
+
+	await open(page, `/projects/${seed.project_visible}`);
+	const media = page.getByTestId('project-media');
+	await expect(media).toContainText('1 files');
+	await media.getByRole('button', { name: "Delete this project's media" }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Its history, comments and decisions stay.');
+	const confirm = dialog.getByRole('button', { name: 'Delete media' });
+	await expect(confirm).toBeDisabled();
+	await dialog.getByTestId('media-confirm-code').fill(String(project.code).toLowerCase());
+	await confirm.click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByTestId('toast').filter({ hasText: 'You can restore them for 30 days' })).toBeVisible();
+	await expect(media.getByTestId('media-deleted-line')).toContainText('Media deleted on');
+	await expect(media.getByTestId('media-deleted-line')).toContainText('· Restore until');
+	await expect(media).toContainText('No media is stored for this project.');
+
+	await media.getByRole('button', { name: 'Restore media' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Restored 1 files.' })).toBeVisible();
+	await expect(media).toContainText('1 files');
+	await expect(media.getByTestId('media-deleted-line')).toHaveCount(0);
+});
+
+test('media_admin_only_for_archived_projects_and_admins', async ({ page, browser }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, `/projects/${seed.project_visible}`);
+	// Not archived: nothing to delete here.
+	await expect(page.getByTestId('project-media')).toHaveCount(0);
+	expect((await page.request.post(`/api/projects/${seed.project_visible}/archive`)).ok()).toBeTruthy();
+
+	const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(lead, seed.lead_email);
+	await open(lead, `/projects/${seed.project_visible}`);
+	await expect(lead.getByTestId('project-media')).toHaveCount(0);
+});

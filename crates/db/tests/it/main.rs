@@ -33,3 +33,6 @@ mod uploads;
 mod versions;
 mod worker_gate;
 mod worker_side;
+// Plan 8:
+mod media_delete;
+mod privacy;

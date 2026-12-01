@@ -324,6 +324,138 @@
         ]
       }
     },
+    "/api/admin/people/{id}/data-export": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "export",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The person's data as a JSON attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/people/{id}/erase": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "erase",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EraseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "cannot_erase_self, last_admin, confirm_mismatch, not_on_their_projects, already_erased, invalid_reason, reason_has_personal_data, role_exceeds_actor"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/people/{id}/privacy": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "summary",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonPrivacyView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/preview/exit": {
       "post": {
         "tags": [
@@ -370,6 +502,151 @@
           },
           "422": {
             "description": "preview_needs_all_projects, preview_target_stronger, preview_access_ended"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/projects/{id}/media": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "status",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMediaView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/projects/{id}/media/delete": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaDeleteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaDeleted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "project_not_archived, confirm_mismatch"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/admin/projects/{id}/media/restore": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "restore",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaRestored"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "nothing_to_restore, too_late_to_restore"
           }
         },
         "security": [
@@ -9808,6 +10085,32 @@
           }
         }
       },
+      "EraseBody": {
+        "type": "object",
+        "required": [
+          "confirm_name",
+          "reason"
+        ],
+        "properties": {
+          "confirm_name": {
+            "type": "string",
+            "description": "The person's name, typed by the Admin."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why (1–300 characters, without the person's name or contact details)."
+          },
+          "redact_notes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Agreement notes (on-behalf record ids) to replace; each on one of their projects."
+          }
+        },
+        "additionalProperties": false
+      },
       "ExtraRoundDecideBody": {
         "type": "object",
         "required": [
@@ -10832,6 +11135,71 @@
           }
         }
       },
+      "MediaDeleteBody": {
+        "type": "object",
+        "required": [
+          "confirm_code"
+        ],
+        "properties": {
+          "confirm_code": {
+            "type": "string",
+            "description": "The project code, typed by the Admin (case-insensitive)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MediaDeleted": {
+        "type": "object",
+        "required": [
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "MediaDeletionView": {
+        "type": "object",
+        "description": "The newest deletion of the project's media that is not undone.",
+        "required": [
+          "deleted_at",
+          "deleted_by",
+          "files",
+          "bytes",
+          "restore_until",
+          "restorable"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deleted_at": {
+            "type": "string"
+          },
+          "deleted_by": {
+            "type": "string"
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "restorable": {
+            "type": "boolean"
+          },
+          "restore_until": {
+            "type": "string",
+            "description": "After this instant the objects are queued for purge and it cannot be undone."
+          }
+        }
+      },
       "MediaKind": {
         "type": "string",
         "description": "What kind of media a file is; decides its pipeline and player.",
@@ -11114,6 +11482,18 @@
         "properties": {
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "MediaRestored": {
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -11954,6 +12334,47 @@
           }
         }
       },
+      "PersonPrivacyView": {
+        "type": "object",
+        "description": "The person as the personal-data page shows them.",
+        "required": [
+          "id",
+          "display_name",
+          "side",
+          "status",
+          "notes"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "erased_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set once the person has been erased."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PrivacyNoteView"
+            },
+            "description": "Notes mentioning them first, then the other notes on their projects."
+          },
+          "side": {
+            "type": "string",
+            "description": "`studio | client`."
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "PersonRef": {
         "type": "object",
         "required": [
@@ -12293,6 +12714,50 @@
           }
         }
       },
+      "PrivacyNoteView": {
+        "type": "object",
+        "description": "An agreement note on one of the person's projects.",
+        "required": [
+          "id",
+          "project_code",
+          "project_name",
+          "agreed_on",
+          "recorded_at",
+          "note",
+          "mentions",
+          "redacted"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mentions": {
+            "type": "boolean",
+            "description": "The note contains the person's name, email or phone."
+          },
+          "note": {
+            "type": "string"
+          },
+          "project_code": {
+            "type": "string"
+          },
+          "project_name": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "Already removed at someone's request."
+          }
+        }
+      },
       "ProjectBody": {
         "type": "object",
         "required": [
@@ -12368,6 +12833,37 @@
           }
         ],
         "description": "Documentation-only: the list is the studio shape for studio users, the client shape for\nclient users (per-audience projections; data is removed, never hidden)."
+      },
+      "ProjectMediaView": {
+        "type": "object",
+        "required": [
+          "archived",
+          "live_files",
+          "live_bytes"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "deleted": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MediaDeletionView"
+              }
+            ]
+          },
+          "live_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "live_files": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "ProjectPeopleClient": {
         "type": "object",

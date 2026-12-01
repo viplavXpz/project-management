@@ -121,6 +121,17 @@ services:
   postgres:
     image: postgres:18.7
     restart: unless-stopped
+    # Plan 8 H5 (D14): the server log never holds row values or statement text (no DETAIL
+    # "Failing row contains (...)" with an agreement note, no STATEMENT line). H8 moves these
+    # into the custom image's deploy/postgres/postgresql.conf.d/hardening.conf.
+    command:
+      - postgres
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_statement=none
     init: true
     logging: *logging
     # Plenty of time to finish a checkpoint on `docker compose down`/`stop`.
