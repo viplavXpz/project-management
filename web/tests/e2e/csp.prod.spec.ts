@@ -280,21 +280,19 @@ test('prod_build_media_has_no_csp_violations', async ({ page }) => {
 	await expect(page.locator('[data-testid="media-stage"] canvas')).toBeVisible({ timeout: 30_000 });
 
 	// One real 20 MiB upload through the uploader (Task 16) on the versions page.
-	const other = await page.request.post(`/api/projects/${project}/versions`, {
-		data: { milestone_id: review.id, kind: 'review' }
-	});
-	const target = (await other.json()) as { number: number };
 	await page.goto(`/projects/${project}/versions`);
 	await page.locator('html[data-hydrated]').waitFor();
-	const row = page.locator(`[data-testid="version-row"][data-version="${target.number}"]`);
-	await row.getByTestId('item-choice').selectOption({ label: 'A new item…' });
-	await row.getByTestId('new-item-name').fill('Upload check');
-	await row.getByTestId('choose-item').click();
+	const add = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' });
 	const size = 20 * 1024 * 1024;
 	const buffer = Buffer.alloc(size, 5);
 	buffer.write('\0\0\0\x18ftypisom', 0, 'latin1');
-	await row.getByTestId('upload-input').setInputFiles({ name: 'csp-20mib.mp4', mimeType: 'video/mp4', buffer });
-	await expect(row.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, {
+	await add.getByTestId('add-files-input').setInputFiles({ name: 'csp-20mib.mp4', mimeType: 'video/mp4', buffer });
+	const sheet = page.getByTestId('add-files-sheet');
+	await expect(sheet.getByTestId('add-files-start')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+	await sheet.getByTestId('file-target').selectOption({ label: 'A new item' });
+	await sheet.getByTestId('item-name-input').fill('Upload check');
+	await sheet.getByTestId('add-files-start').click();
+	await expect(add.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, {
 		timeout: 120_000
 	});
 

@@ -72,7 +72,7 @@ export function thingSentence(t: Thing, today: string): string {
 			return `${client}: confirm the ${t.plan_update ? 'new plan' : 'plan'}`;
 		case 'decide_date_change':
 			if (t.change_kind === 'remove') return `${client}: answer about taking ${what} off the plan`;
-			if (t.change_kind === 'make_internal') return `${client}: answer about ${what} becoming studio work`;
+			if (t.change_kind === 'make_internal') return `${client}: answer about ${what} becoming internal`;
 			return `${client}: answer the new date for ${what}`;
 		case 'review':
 			return `${client}: review ${what}, ${versionName(t)}`;

@@ -311,6 +311,8 @@ for (const [name, size] of [
 			expect(axe.violations, JSON.stringify(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]))).toEqual([]);
 			await page.keyboard.press('Escape');
 			await openMenu(page, 'Arjun');
+			// The menu fades in: its colours are measured once it stands.
+			await page.locator('.ui-panel').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 			const menu = await new AxeBuilder({ page }).include('.ui-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
 			expect(menu.violations).toEqual([]);
 		});

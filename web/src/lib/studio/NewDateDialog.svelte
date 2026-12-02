@@ -83,7 +83,7 @@
 				? `New date for ${request.name}`
 				: kind === 'remove'
 					? `Take ${request.name} off the plan?`
-					: `Make ${request.name} studio work?`
+					: `Make ${request.name} internal?`
 	);
 	const MESSAGES: Record<string, string> = {
 		dates_out_of_order:
@@ -168,7 +168,7 @@
 				<p class="small">
 					It stays in the plan with its agreed date until they approve. If they do, {kind === 'remove'
 						? 'it is removed with its tasks'
-						: 'it becomes studio work without an agreed date'} and the plan reopens: you then send it to them again to confirm.
+						: 'it becomes internal without an agreed date'} and the plan reopens: you then send it to them again to confirm.
 				</p>
 			{/if}
 			<FormMessage {message} />

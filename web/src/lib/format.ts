@@ -130,7 +130,7 @@ export const HEALTH_LABEL = { on_track: 'On track', at_risk: 'At risk', late: 'L
 export type Health = keyof typeof HEALTH_LABEL;
 
 export const KIND_LABEL = {
-	review: 'Client review',
+	review: 'Review',
 	internal: 'Internal',
 	delivery: 'Final delivery'
 } as const;

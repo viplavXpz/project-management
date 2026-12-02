@@ -174,7 +174,7 @@
 		{:else}
 			<p class="defaults">
 				{defaults}
-				<button type="button" class="btn text" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
+				<button type="button" class="btn text start" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
 			</p>
 		{/if}
 
@@ -219,6 +219,9 @@
 </div>
 
 <style>
+	.start {
+		padding: 0;
+	}
 	.narrow {
 		max-width: 480px;
 		margin: 0 auto;

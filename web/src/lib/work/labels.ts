@@ -17,9 +17,10 @@ export const STATUS_OPTIONS = [
 ] as const;
 export type WorkStatusValue = (typeof STATUS_OPTIONS)[number]['value'];
 
-/** "started 2 Dec", "starts today" or "starts Mon 8 Dec". `today` comes from the API (IST). */
+/** "starts today" or "starts Mon 8 Dec"; nothing once the planned day is past. `today` comes from the API (IST). */
 export function startLabel(start: string, today: string): string {
-	if (start < today) return `started ${formatDay(start)}`;
+	// The planned first day is in the row's dates; nobody said the work began then.
+	if (start < today) return '';
 	if (start === today) return 'starts today';
 	return `starts ${formatDayWithWeekday(start)}`;
 }
@@ -48,11 +49,11 @@ export interface DoneRule {
 
 /**
  * The short reason Done is not offered (gate S-1): a review task is done when the client
- * approves, a delivery task when the files are released. Null when Done may be chosen.
+ * approves, a delivery task when the files are delivered. Null when Done may be chosen.
  */
 export function doneHint(item: DoneRule): string | null {
 	if (item.can_set_done) return null;
-	return item.milestone.kind === 'delivery' ? 'Done when the files are released' : 'Done when the client approves';
+	return item.milestone.kind === 'delivery' ? 'Done when the files are delivered' : 'Done when the client approves';
 }
 
 /** The dates line: "Dates not set yet" for a template's placeholder dates (gate C-6), else null. */

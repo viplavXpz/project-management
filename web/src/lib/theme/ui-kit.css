@@ -22,6 +22,11 @@
 	z-index: var(--z-dialog);
 	background: var(--scrim);
 }
+/* A question asked from inside another dialog lies on top of it, wherever each is in the page. */
+.ui-overlay.confirm,
+.ui-dialog.confirm {
+	z-index: calc(var(--z-dialog) + 10);
+}
 .ui-overlay[data-state='open'] {
 	animation: ui-fade-in 120ms ease-out;
 }
