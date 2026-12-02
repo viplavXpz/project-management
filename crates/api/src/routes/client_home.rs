@@ -15,9 +15,13 @@
 //! of a client person sees that person's home; draft counts never reach a preview.
 //! Name, health, delivery date and rounds come from `GET /api/projects`, joined by the page.
 
+use std::collections::HashMap;
+
 use axum::{Json, Router, extract::State, routing::get};
 use chrono::NaiveDate;
 use db::tx::with_user_read_only;
+use domain::can::can;
+use domain::capability::Cap;
 use domain::needs_you::{needs, powers_of, sort_needs};
 use domain::planning::today_ist;
 use domain::principal::Side;
@@ -53,6 +57,10 @@ pub struct HomeProjectView {
     pub needs: u32,
     /// `false` beyond the 30 most recently active projects: no steps, no items (D19).
     pub detailed: bool,
+    /// The day final files were last released to people who may download them. Absent when there
+    /// are none (or the project is not `detailed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_ready_on: Option<NaiveDate>,
 }
 
 /// One of the newest decisions across projects.
@@ -98,27 +106,31 @@ async fn home(
         return Err(ApiError::NotFound);
     }
     let today = today_ist(state.clock.now());
-    let (name, loaded, contacts) = with_user_read_only(&state.db, p.user_id, async |c| {
-        read_timeout(c).await?;
-        let name = db::users::display_name(c, p.user_id)
-            .await?
-            .unwrap_or_default();
-        let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT, &p).await?;
-        // Only a recorded decision can name the contact (`ApprovalHow`).
-        let ids: Vec<_> = loaded
-            .detailed
-            .iter()
-            .filter(|h| h.recent.iter().any(|r| r.on_behalf.is_some()))
-            .map(|h| h.id)
-            .collect();
-        let contacts = db::contact::recording_contacts(c, &ids).await?;
-        Ok::<_, sqlx::Error>((name, loaded, contacts))
-    })
-    .await?;
-    let preview = p.preview_of.is_some();
+    let (name, loaded, contacts, colleagues, finals) =
+        with_user_read_only(&state.db, p.user_id, async |c| {
+            read_timeout(c).await?;
+            let name = db::users::display_name(c, p.user_id)
+                .await?
+                .unwrap_or_default();
+            let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT, &p).await?;
+            // Only a recorded decision can name the contact (`ApprovalHow`).
+            let ids: Vec<_> = loaded
+                .detailed
+                .iter()
+                .filter(|h| h.recent.iter().any(|r| r.on_behalf.is_some()))
+                .map(|h| h.id)
+                .collect();
+            let contacts = db::contact::recording_contacts(c, &ids).await?;
+            let shown: Vec<_> = loaded.detailed.iter().map(|h| h.id).collect();
+            let colleagues = db::client_progress::colleagues_many(c, &shown).await?;
+            let finals = db::client_progress::finals_released_many(c, &shown).await?;
+            Ok::<_, sqlx::Error>((name, loaded, contacts, colleagues, finals))
+        })
+        .await?;
     let truncated = loaded.truncated();
 
     let mut waiting = Vec::new();
+    let mut modes = HashMap::new();
     let mut projects = Vec::new();
     let mut recent = Vec::new();
     for h in loaded.detailed {
@@ -129,7 +141,12 @@ async fn home(
             steps: progress_steps(h.milestones.iter().map(|m| (m.name.as_str(), m.status))),
             needs: u32::try_from(items.len()).unwrap_or(u32::MAX),
             detailed: true,
+            files_ready_on: finals
+                .get(&h.id.as_uuid())
+                .copied()
+                .filter(|_| can(&p, Cap::FinalDownload, Some(h.id))),
         });
+        modes.insert(h.id, h.needs.send_mode);
         waiting.extend(items);
         for row in h.recent {
             recent.push((h.id, h.name.clone(), row));
@@ -161,12 +178,20 @@ async fn home(
             steps: Vec::new(),
             needs: 0,
             detailed: false,
+            files_ready_on: None,
         });
     }
     Ok(Json(ClientHome {
         today,
         first_name: first_name(&name),
-        needs_you: waiting.into_iter().map(|n| need_item(n, preview)).collect(),
+        needs_you: waiting
+            .into_iter()
+            .map(|n| {
+                let mode = modes.get(&n.project).copied().unwrap_or_default();
+                let people = colleagues.get(&n.project.as_uuid());
+                need_item(n, &p, mode, people.map_or(&[], Vec::as_slice))
+            })
+            .collect(),
         truncated,
         projects,
         recent,

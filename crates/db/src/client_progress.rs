@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::ProjectId;
+use domain::ids::{ProjectId, UserId};
 use domain::needs_you::{
     ChangeWaiting, NeedKind, NeedsFacts, PlanWaiting, ReviewWaiting, change_waits, client_due_on,
     plan_waits, review_waits,
@@ -203,6 +203,64 @@ async fn member_caps_many(
         }
     }
     Ok(out)
+}
+
+/// One active client member of a project and what their project role lets them do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Colleague {
+    pub user: UserId,
+    pub name: String,
+    pub caps: Vec<Cap>,
+}
+
+/// The active client members of each project by name, with their capabilities (one statement):
+/// the same people [`member_caps_many`] counts. "Riya is confirming the dates" names them, so a
+/// page never says a role. Client context: RLS shows a client their own project's people only.
+pub async fn colleagues_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<HashMap<Uuid, Vec<Colleague>>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows: Vec<(Uuid, Uuid, String, Vec<String>)> = sqlx::query_as(
+        "select pm.project_id, u.id, u.display_name, array_agg(rc.cap_key order by rc.cap_key) \
+         from app.project_members pm \
+         join app.users u on u.id = pm.user_id and u.studio_id = pm.studio_id \
+         join app.role_capabilities rc on rc.role_id = pm.role_id \
+         where pm.project_id = any($1) and pm.role_id is not null and pm.status = 'active' \
+           and u.side = 'client' and u.status = 'active' \
+         group by pm.project_id, u.id, u.display_name \
+         order by pm.project_id, lower(u.display_name), u.id",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out: HashMap<Uuid, Vec<Colleague>> = HashMap::new();
+    for (project, user, name, keys) in rows {
+        out.entry(project).or_default().push(Colleague {
+            user: UserId(user),
+            name,
+            caps: keys.iter().filter_map(|k| Cap::from_key(k)).collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// The day (IST) of the latest final release of each project that has one (one statement; RLS
+/// shows a client the released ones only).
+pub async fn finals_released_many(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<HashMap<Uuid, chrono::NaiveDate>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "select project_id, max(released_at) from app.versions \
+         where project_id = any($1) and kind = 'final' and released_at is not null \
+         group by project_id",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(|(p, at)| (p, today_ist(at))).collect())
 }
 
 /// Whether `p` may see `project` at all (gate S-1): RLS gives the memberships, the capability

@@ -576,6 +576,62 @@ async fn client_lead_present_per_item(pool: PgPool) {
     assert_eq!(progress["needs_you"][0]["client_lead_present"], json!(true));
 }
 
+/// UX redesign W2: the page names the colleagues a person waits for, never a role. Only active
+/// people of that project, never the reader, and never with an id.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn waits_for_names_active_colleagues_only(pool: PgPool) {
+    let w = world(pool).await;
+    let dev = w.progress(&w.dev, w.w.alpha).await;
+    let names = |body: &Value, n: usize| body["needs_you"][n].get("waits_for").cloned();
+    // The plan and the change are Riya's; the review is Dev's own to send.
+    assert_eq!(names(&dev, 0), Some(json!(["Riya"])));
+    assert_eq!(names(&dev, 1), Some(json!(["Riya"])));
+    assert_eq!(names(&dev, 2), None);
+    assert_eq!(w.home(&w.dev).await["needs_you"], dev["needs_you"]);
+    // Riya can finish all of it; on Epsilon nobody can, so there is nobody to name.
+    let riya = w.progress(&w.riya, w.w.alpha).await;
+    assert!((0..3).all(|n| names(&riya, n).is_none()), "{riya}");
+    let eps = w.progress(&w.riya, w.w.epsilon).await;
+    assert_eq!(names(&eps, 0), None);
+    // A deactivated lead is not named.
+    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+        .bind(w.w.riya.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(names(&w.progress(&w.dev, w.w.alpha).await, 0), None);
+}
+
+/// UX redesign W2: the home knows which projects have final files, for people who may download
+/// them; a final the studio took back is not one.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn home_says_where_final_files_are_ready(pool: PgPool) {
+    let w = world(pool).await;
+    let of = |body: &Value, id| {
+        let all = body["projects"].as_array().unwrap();
+        let p = all.iter().find(|p| p["project_id"] == json!(id)).unwrap();
+        p.get("files_ready_on").cloned()
+    };
+    // Beta's only final was taken back.
+    assert_eq!(of(&w.home(&w.riya).await, w.w.beta), None);
+    sqlx::query("update app.versions set released_at = now(), withdrawn_at = null where id = $1")
+        .bind(w.w.beta_final.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let body = w.home(&w.riya).await;
+    assert!(of(&body, w.w.beta).is_some(), "{body}");
+    assert_eq!(of(&body, w.w.alpha), None);
+    sqlx::query(
+        "delete from app.role_capabilities where role_id = $1 and cap_key = 'final.download'",
+    )
+    .bind(w.w.roles.client_lead.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(of(&w.home(&w.riya).await, w.w.beta), None);
+}
+
 /// Gate S-4: no client response carries the contact's id, under any name.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn no_client_response_carries_the_contact_id(pool: PgPool) {
