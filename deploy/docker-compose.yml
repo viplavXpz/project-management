@@ -477,8 +477,26 @@ services:
       APP_HOST: ${APP_HOST:?set APP_HOST (the public host name) in deploy/.env}
       # Plan 8 H8: the address Let's Encrypt sends expiry and problem notices to, and the ACME
       # directory (Let's Encrypt staging for a rehearsal: see docs/operations/deploy.md).
-      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL (a monitored mailbox) in deploy/.env}
+      # May be empty only on this machine (APP_HOST localhost): the command below then fills in a
+      # placeholder, because Caddy rejects an empty `email`. For any other host it must be set,
+      # and Caddy does not start without it.
+      ACME_EMAIL: ${ACME_EMAIL:-}
       ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    command:
+      - sh
+      - -c
+      - |
+        case "$$APP_HOST" in
+          localhost|*.localhost|127.0.0.1|::1)
+            : "$${ACME_EMAIL:=acme-contact-not-set@localhost.invalid}" ;;
+          *)
+            if [ -z "$$ACME_EMAIL" ]; then
+              echo "ACME_EMAIL is required for APP_HOST=$$APP_HOST (set a monitored mailbox in deploy/.env)" >&2
+              exit 1
+            fi ;;
+        esac
+        export ACME_EMAIL
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

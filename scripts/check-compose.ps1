@@ -16,8 +16,9 @@ $required = @(
   "WORKER_DB_PASSWORD", "NOTIFIER_DB_PASSWORD", "WATCHDOG_DB_PASSWORD", "NOTIFY_UNSUBSCRIBE_SECRET",
   "STORAGE_ENDPOINT", "STORAGE_PUBLIC_ENDPOINT", "STORAGE_REGION", "STORAGE_BUCKET",
   "STORAGE_ACCESS_KEY_ID", "STORAGE_SECRET_ACCESS_KEY", "RENDER_SECRET",
-  # Plan 8 H8: certificate contact and the WAL-G backup target and key.
-  "ACME_EMAIL", "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID",
+  # Plan 8 H8: the WAL-G backup target and key. (ACME_EMAIL is checked below instead: it may be
+  # empty for localhost only, and Caddy's start command refuses an empty one for any other host.)
+  "BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID",
   "BACKUP_S3_SECRET_ACCESS_KEY", "WALG_LIBSODIUM_KEY"
 )
 # Every variable the stack needs, with a harmless placeholder.
@@ -230,6 +231,8 @@ try {
       foreach ($k in @("APP_HOST", "ACME_EMAIL", "ACME_CA")) {
         if (-not $cfg.services.caddy.environment.$k) { Add-Failure "caddy environment lacks $k" }
       }
+      $caddyCommand = ($cfg.services.caddy.command -join " ")
+      if ($caddyCommand -notmatch 'ACME_EMAIL is required') { Add-Failure "caddy's start command must refuse an empty ACME_EMAIL for a host that is not localhost" }
       $caddyfile = Get-Content -Raw -LiteralPath (Join-Path $root "deploy\Caddyfile")
       if ($caddyfile -notmatch 'email\s+\{\$ACME_EMAIL\}') { Add-Failure "Caddyfile lacks the global 'email {`$ACME_EMAIL}'" }
       if (([regex]::Matches($caddyfile, 'lb_try_duration\s+30s')).Count -lt 2 -or ([regex]::Matches($caddyfile, 'lb_try_interval\s+250ms')).Count -lt 2) {
