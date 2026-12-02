@@ -1433,3 +1433,165 @@ async fn erasure_leaves_other_people_and_projects_alone(pool: PgPool) {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// XSEC-4 leftovers: other letter case, national phone forms. NEW-1: a big studio
+// ---------------------------------------------------------------------------------------------
+
+/// Erasing "Ram" also takes out "RAM" and "ram" as words (not "program"), and the phone number
+/// in the forms people write it, with or without the country code.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_covers_other_letter_case_and_national_phone_forms(pool: PgPool) {
+    let w = world(pool).await;
+    let company: Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.p1.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let user =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: "Ram",
+            email: Some("ram@other.test"),
+            phone: Some("+14155550123"),
+            google_sub: None,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    w.s.link_client(user, domain::ids::ClientCompanyId(company))
+        .await
+        .unwrap();
+    w.s.member(w.p1, user, Some(w.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    let phones = [
+        "+14155550123",
+        "+1 415 555 0123",
+        "1-415-555-0123",
+        "415-555-0123",
+        "(415) 555-0123",
+        "415.555.0123",
+        "4155550123",
+    ];
+    let text = format!(
+        "RAM confirmed. ram said ok, Ram too, RAM's note. Call {}. program and Programs stay. \
+         Not theirs: 415-555-0199 and +14155550124.",
+        phones.join(" or ")
+    );
+    sqlx::query(
+        "insert into app.notifications (studio_id, user_id, event, category, project_id, title, body, created_at) \
+         values ($1, $2, 'client_decision', 'client_answers', $3, 'RAM confirmed', $4, now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.lead.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(&text)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let i = EraseInput {
+        user,
+        confirm_name: "Ram".into(),
+        reason: "Asked by email".into(),
+        redact: vec![],
+    };
+    assert_eq!(
+        erase_as(&w, w.admin, i).await.unwrap(),
+        EraseOutcome::Erased { redacted: 0 }
+    );
+    let (title, body): (String, String) =
+        sqlx::query_as("select title, body from app.notifications")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(title, "Former client member confirmed");
+    // "program" and "Programs" keep their letters; no other "ram" is left.
+    assert!(
+        !body.to_lowercase().replace("program", "").contains("ram"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("555 0123") && !body.contains("555-0123") && !body.contains("5550123"),
+        "{body}"
+    );
+    assert!(body.contains("program and Programs stay"), "{body}");
+    assert!(
+        body.contains("415-555-0199") && body.contains("+14155550124"),
+        "other people's numbers stay: {body}"
+    );
+}
+
+/// NEW-1: erasing a person in a studio with about 100 000 notices and 3 000 queued messages
+/// finishes well inside the 20 second statement limit (here: ten), also for a name without
+/// ASCII letters, which no cheap letter probe can pre-filter.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_in_a_busy_studio_stays_inside_the_time_limit(pool: PgPool) {
+    let w = world(pool).await;
+    let user = named_client(&w, "राम शर्मा", 10).await;
+    sqlx::query(
+        "insert into app.notify_outbox (studio_id, source, action, project_id, data, at, status) \
+         select $1, 'audit', 'plan.confirmed', case when g % 2 = 0 then $2 end, \
+                jsonb_build_object('title', 'Lobby film: plan confirmed ' || g, \
+                    'by', case when g % 20 = 0 then 'राम शर्मा (mail10@other.test)' else 'someone' end), \
+                now(), 'done' \
+         from generate_series(1, 100000) g",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notifications (studio_id, outbox_id, user_id, event, category, project_id, title, body, created_at) \
+         select $1, o.id, $3, 'plan_confirmed', 'reviews', o.project_id, \
+                'Lobby film: V' || o.n || ' ready for review', \
+                case when o.n % 20 = 0 then 'राम शर्मा confirmed the plan, call +91 98123 45610 or mail10@other.test' \
+                     else 'Please review the new version of the lobby film and send your notes by Friday ' || o.n end, \
+                now() \
+         from (select id, project_id, row_number() over () n from app.notify_outbox) o",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, status, send_after, payload) \
+         select $1, 'client_decision', $2, 'email', 'k:perf:' || g, 'queued', now(), \
+                jsonb_build_object('email_text', case when g % 2 = 0 then 'राम शर्मा confirmed (mail10@other.test)' \
+                                                      else 'Plan confirmed for the lobby film' end) \
+         from generate_series(1, 3000) g",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let i = EraseInput {
+        user,
+        confirm_name: "राम शर्मा".into(),
+        reason: "Asked by email".into(),
+        redact: vec![],
+    };
+    let started = std::time::Instant::now();
+    let out = with_user(&w.db.app, w.admin, async |c| {
+        sqlx::query("set local statement_timeout = '10s'")
+            .execute(&mut *c)
+            .await?;
+        erase(c, w.admin, &i, t0()).await
+    })
+    .await
+    .expect("the erasure is not rolled back by the statement timeout");
+    eprintln!("erasure of a busy studio took {:?}", started.elapsed());
+    assert_eq!(out, EraseOutcome::Erased { redacted: 0 });
+    let left: i64 = sqlx::query_scalar(
+        "select count(*) from app.notifications where body like '%राम%' or body like '%mail10@%'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}

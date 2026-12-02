@@ -784,3 +784,66 @@ async fn lookup_columns_are_indexed(pool: PgPool) {
         assert!(found, "{table}.{column} has an index");
     }
 }
+
+/// RACE-1 leftover: a task write that waited for the project lock finishes its milestone at a
+/// time not earlier than what it waited for (the project's latest entry), like a milestone write.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn task_writes_complete_the_milestone_after_the_lock(pool: PgPool) {
+    let w = world(pool).await;
+    let later = Utc
+        .with_ymd_and_hms(2026, 12, 20, 9, 0, 0)
+        .single()
+        .unwrap();
+    for which in ["status", "delete"] {
+        let a =
+            w.s.task(w.review, 0, "Blocking", d(12, 6), d(12, 8), None)
+                .await
+                .unwrap();
+        let b =
+            w.s.task(w.review, 1, "Lighting", d(12, 8), d(12, 10), None)
+                .await
+                .unwrap();
+        sqlx::query(
+            "update app.milestones set status = 'not_started', completed_at = null where id = $1",
+        )
+        .bind(w.review.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        sqlx::query("update app.tasks set status = 'done' where id = $1")
+            .bind(a.as_uuid())
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        // The entry the write queued behind: the project's latest, later than the caller's clock.
+        sqlx::query(
+            "insert into app.audit_events (studio_id, action, target_type, target_id, data, at) \
+             select studio_id, 'project.updated', 'project', id, '{}'::jsonb, $2 \
+             from app.projects where id = $1",
+        )
+        .bind(w.project.as_uuid())
+        .bind(later)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        let mut tx = begin(&w).await;
+        let out = if which == "status" {
+            db::tasks::set_status(&mut tx, b, WorkStatus::Done, t0()).await
+        } else {
+            db::tasks::delete(&mut tx, b, t0()).await
+        }
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(out, TaskOutcome::Applied, "{which}");
+        assert_eq!(milestone_status(&w, w.review).await, "done", "{which}");
+        let at = completed_at(&w, w.review).await.expect("completed_at");
+        assert!(at >= later, "{which}: {at} is before {later}");
+        for t in [a, b] {
+            sqlx::query("delete from app.tasks where id = $1")
+                .bind(t.as_uuid())
+                .execute(&w.db.admin)
+                .await
+                .unwrap();
+        }
+    }
+}

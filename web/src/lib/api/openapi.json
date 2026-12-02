@@ -9278,6 +9278,9 @@
       },
       "AssigneeBody": {
         "type": "object",
+        "required": [
+          "user_id"
+        ],
         "properties": {
           "user_id": {
             "type": [
@@ -9285,7 +9288,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The studio person to give the comment to; `null` takes it back."
+            "description": "The studio person to give the comment to; `null` takes it back. The key is required."
           }
         },
         "additionalProperties": false
@@ -9744,15 +9747,19 @@
       },
       "BriefNoteBody": {
         "type": "object",
+        "required": [
+          "note"
+        ],
         "properties": {
           "note": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Up to 300 characters; empty clears it."
+            "description": "Up to 300 characters; empty or `null` clears it. The key is required: `{}` no longer\nclears the note."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "BriefStudio": {
         "type": "object",
@@ -12160,7 +12167,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "EditResult": {
         "type": "object",

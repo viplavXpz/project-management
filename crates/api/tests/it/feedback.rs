@@ -486,3 +486,34 @@ async fn fixture_state_assigned_reads_back(pool: PgPool) {
     }
     assert_eq!(rows.iter().map(|r| r.1).sum::<i64>(), 4);
 }
+
+/// FUZZ-13: the assignee route names `user_id`; `{}` or a misspelt field must not take the
+/// comment back, `null` does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assignee_needs_the_field(pool: PgPool) {
+    let w = w(pool).await;
+    let c = w.sent(1).await;
+    let (st, _) = w.assign(&w.lena_s, c, Some(w.arun)).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+    for body in [json!({}), json!({"usr_id": null})] {
+        let (st, _) = w
+            .call(
+                Method::PUT,
+                &format!("/api/projects/{}/comments/{c}/assignee", w.p1),
+                &w.lena_s,
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        let n: i64 = sqlx::query_scalar(
+            "select count(*) from app.comment_assignments where comment_id = $1",
+        )
+        .bind(c)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(n, 1, "{body}");
+    }
+    let (st, _) = w.assign(&w.lena_s, c, None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+}

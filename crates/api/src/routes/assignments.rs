@@ -40,7 +40,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssigneeBody {
-    /// The studio person to give the comment to; `null` takes it back.
+    /// The studio person to give the comment to; `null` takes it back. The key is required.
+    #[serde(deserialize_with = "crate::routes::milestones::nullable")]
+    #[schema(required = true)]
     pub user_id: Option<Uuid>,
 }
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { newIdempotencyKey, takeIdempotencyKey, withIdempotencyKey } from './idempotency';
+import {
+	keyForRequest,
+	newIdempotencyKey,
+	requestSignature,
+	requestSettled,
+	takeIdempotencyKey,
+	withIdempotencyKey
+} from './idempotency';
 
 describe('idempotency keys', () => {
 	it('makes keys the API accepts', () => {
@@ -33,5 +40,48 @@ describe('idempotency keys', () => {
 			})
 		).toThrow('boom');
 		expect(takeIdempotencyKey('POST')).toBeNull();
+	});
+});
+
+describe('retry after a lost response (RACE-6)', () => {
+	const sig = requestSignature('POST', '/api/projects/p/milestones', '{"name":"Layout"}');
+
+	it('sends the same key again for the same request after a network failure', () => {
+		const first = keyForRequest(sig, 'click-key-0010');
+		expect(first).toBe('click-key-0010');
+		requestSettled(sig, first, false);
+		// A new click, a new fresh key, the same method, URL and body: the old key is reused.
+		expect(keyForRequest(sig, 'click-key-0011')).toBe('click-key-0010');
+		requestSettled(sig, 'click-key-0010', false);
+		expect(keyForRequest(sig, 'click-key-0012')).toBe('click-key-0010');
+	});
+
+	it('uses a fresh key once the server has answered, whatever the answer', () => {
+		requestSettled(sig, 'click-key-0020', false);
+		expect(keyForRequest(sig, 'click-key-0021')).toBe('click-key-0020');
+		requestSettled(sig, 'click-key-0020', true);
+		expect(keyForRequest(sig, 'click-key-0022')).toBe('click-key-0022');
+	});
+
+	it('does not reuse the key for another body, URL or method', () => {
+		requestSettled(sig, 'click-key-0030', false);
+		for (const other of [
+			requestSignature('POST', '/api/projects/p/milestones', '{"name":"Edit"}'),
+			requestSignature('POST', '/api/projects/q/milestones', '{"name":"Layout"}'),
+			requestSignature('PUT', '/api/projects/p/milestones', '{"name":"Layout"}')
+		]) {
+			expect(keyForRequest(other, 'click-key-0031')).toBe('click-key-0031');
+		}
+		// A body that cannot be compared (a file) never reuses a key.
+		expect(requestSignature('POST', '/api/x', new Blob(['x']))).toBeNull();
+		expect(keyForRequest(null, 'click-key-0032')).toBe('click-key-0032');
+		requestSettled(null, 'click-key-0032', false);
+		expect(keyForRequest(null, 'click-key-0033')).toBe('click-key-0033');
+	});
+
+	it('forgets a failure after a while', () => {
+		const now = Date.now();
+		requestSettled(sig, 'click-key-0040', false, now - 11 * 60 * 1000);
+		expect(keyForRequest(sig, 'click-key-0041')).toBe('click-key-0041');
 	});
 });
