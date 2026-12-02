@@ -73,7 +73,7 @@
 
 	async function markAll() {
 		try {
-			const res = await sendJson(fetch, 'POST', '/api/me/notices/read', {});
+			const res = await sendJson(fetch, 'POST', '/api/me/notices/read', { all: true });
 			if (!res.ok) throw new Error('read');
 			unread = 0;
 			items = items.map((n) => ({ ...n, read: true }));

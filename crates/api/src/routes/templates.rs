@@ -4,7 +4,7 @@
 //! - `POST /api/projects/{id}/templates/{tid}/apply` needs `milestone.edit` on the project and
 //!   an empty project (`422 project_not_empty`).
 //!
-//! Errors: `422 empty_plan | delivery_required | invalid_name`, `409 name_taken`.
+//! Errors: `422 empty_plan | delivery_required | invalid_name | too_many_items`, `409 name_taken`.
 
 use axum::{
     Json, Router,
@@ -105,20 +105,19 @@ async fn create(
     body: Result<Json<CreateTemplate>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     require(&p, Cap::ProjectCreate)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = body.name.trim();
     if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
-    if body.items.len() > MAX_ITEMS
-        || body.items.iter().any(|i| {
-            i.name.trim().is_empty()
-                || crate::scope::has_control(&i.name)
-                || i.name.chars().count() > NAME_MAX_CHARS
-        })
-    {
+    if body.items.len() > MAX_ITEMS {
+        return Err(ApiError::Unprocessable("too_many_items"));
+    }
+    if body.items.iter().any(|i| {
+        i.name.trim().is_empty()
+            || crate::scope::has_control(&i.name)
+            || i.name.chars().count() > NAME_MAX_CHARS
+    }) {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
     let items: Vec<TemplateItem> = body
@@ -217,10 +216,8 @@ async fn apply(
     let project: ProjectId = parse_id(&raw_project)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
     let template: TemplateId = parse_id(&raw_template)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[body.start_date])?;
     let start = body.start_date.unwrap_or_else(|| today_ist(now));
     with_user(&state.db, p.user_id, async |c| {

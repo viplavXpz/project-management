@@ -160,10 +160,8 @@ async fn decide(
     let project = parse_project_id(&raw)?;
     let request: ApprovalRequestId = parse_id(&raw_q)?;
     require_in(&p, Cap::ExtraRoundDecide, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(
         &state.db,
         p.user_id,

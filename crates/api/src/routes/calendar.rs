@@ -3,7 +3,7 @@
 //! - `GET|PUT /api/admin/calendar`. Weekdays are ISO numbers (1 = Monday ... 7 = Sunday), times
 //!   are `HH:MM` studio time (IST). A change applies going forward and never moves a date the
 //!   client already agreed.
-//! - Errors: `422 invalid_weekdays | invalid_hours | invalid_holidays`.
+//! - Errors: `422 invalid_weekdays | invalid_hours | invalid_holidays | duplicate_holiday | holiday_in_past`.
 
 use axum::{
     Json, Router,
@@ -111,7 +111,11 @@ fn parse(body: CalendarView) -> Result<Calendar, ApiError> {
         .map(|h| (h.date, h.name.trim().to_string()))
         .collect();
     holidays.sort();
-    holidays.dedup_by_key(|(date, _)| *date);
+    // Two entries for one day used to keep the alphabetically first name and drop the other
+    // silently (FUZZ-11, STUDIO-12).
+    if holidays.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(ApiError::Unprocessable("duplicate_holiday"));
+    }
     Ok(Calendar {
         weekdays: days,
         day_start: start,
@@ -146,12 +150,20 @@ async fn replace(
     body: Result<Json<CalendarView>, JsonRejection>,
 ) -> Result<Json<CalendarView>, ApiError> {
     require(&p, Cap::SettingsManage)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let wanted = parse(body)?;
     let now = state.clock.now();
+    let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
     let saved = with_user(&state.db, p.user_id, async |c| {
+        // A holiday that already passed cannot be added now (one saved earlier stays).
+        let stored = db::calendar::get(c).await?;
+        if wanted
+            .holidays
+            .iter()
+            .any(|(d, _)| *d < today && !stored.holidays.iter().any(|(s, _)| s == d))
+        {
+            return Err(ApiError::Unprocessable("holiday_in_past"));
+        }
         db::calendar::put(c, &wanted).await?;
         record(
             c,

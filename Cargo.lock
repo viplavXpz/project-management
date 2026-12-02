@@ -1087,6 +1087,7 @@ dependencies = [
  "serde_json",
  "strum",
  "thiserror",
+ "unicode-normalization",
  "utoipa",
  "uuid",
 ]

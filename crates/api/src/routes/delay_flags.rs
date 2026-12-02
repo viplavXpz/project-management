@@ -35,6 +35,7 @@ pub fn router() -> Router<AppState> {
 const NOTE_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateFlag {
     pub milestone_id: Option<Uuid>,
     pub expected_on: NaiveDate,
@@ -62,9 +63,7 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::DateChangeRequest, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[Some(body.expected_on), Some(body.arrived_on)])?;
     let note = body.note.as_deref().unwrap_or("").trim();
     if crate::scope::has_control(note) || note.chars().count() > NOTE_MAX_CHARS {

@@ -28,6 +28,32 @@ pub fn has_hidden_or_control(text: &str) -> bool {
         .any(|c| c.is_control() || is_invisible_or_bidi(c))
 }
 
+/// The text in compatibility-normalised form (NFKC): an accent spelled with a combining mark
+/// equals the precomposed letter, a full-width `Ｅ` is `E` (FUZZ-10). Names that must stay unique
+/// are stored in this form.
+pub fn nfkc(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfkc().collect()
+}
+
+/// Bidirectional overrides, embeddings and isolates: text that reorders what follows it, so
+/// "gpj.exe" can read as "exe.jpg" (FUZZ-3).
+pub fn is_bidi_override(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Whether a character may appear in multi-line text people read (comments, notes, reasons):
+/// letters, marks and symbols, newline and tab; no other control and no bidi override
+/// (FUZZ-3, FUZZ-4: one rule for every multi-line field).
+pub fn multiline_char_ok(c: char) -> bool {
+    c == '\n' || c == '\t' || (!c.is_control() && !is_bidi_override(c))
+}
+
+/// Line endings as `\n`: `\r\n` and a lone `\r` both become a newline (FUZZ-4).
+pub fn normalise_newlines(raw: &str) -> String {
+    raw.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// Dots that mail clients and browsers may read as `.` in a link: the ideographic and
 /// full-width full stops (review S3-7).
 fn is_dot(c: char) -> bool {
@@ -108,6 +134,19 @@ mod tests {
             "Riya\u{2029}Shah",
         ] {
             assert_eq!(clean_display_name(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn multiline_rule_is_one_rule() {
+        assert_eq!(normalise_newlines("a\r\nb\rc\nd"), "a\nb\nc\nd");
+        for ok in ['a', '\n', '\t', '\u{200D}', '\u{200F}', '\u{1F600}'] {
+            assert!(multiline_char_ok(ok), "{ok:?}");
+        }
+        for bad in [
+            '\0', '\r', '\u{1B}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+        ] {
+            assert!(!multiline_char_ok(bad), "{bad:?}");
         }
     }
 

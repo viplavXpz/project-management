@@ -375,10 +375,8 @@ async fn set_status(
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         // Not the assignee, or no capability on this project: the identical 404.
         let project = db::my_work::is_assignee(c, target, p.user_id)

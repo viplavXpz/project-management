@@ -317,7 +317,10 @@ enum StatusIn {
 struct UpdateBody {
     role_id: Option<RoleId>,
     status: Option<StatusIn>,
-    access_ends_on: Option<NaiveDate>,
+    /// A date; `null` is refused (`end_date_required`): a freelancer's access always has an end.
+    #[serde(default, deserialize_with = "crate::routes::milestones::present")]
+    #[schema(value_type = Option<NaiveDate>)]
+    access_ends_on: Option<Option<NaiveDate>>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -336,13 +339,15 @@ async fn update(
 ) -> Result<Response, ApiError> {
     require_users_manage(&p)?;
     let target = UserId(raw.parse::<Uuid>().map_err(|_| ApiError::NotFound)?);
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
-    if body.role_id.is_none() && body.status.is_none() && body.access_ends_on.is_none() {
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if matches!(body.access_ends_on, Some(None)) {
+        return Err(ApiError::Unprocessable("end_date_required"));
+    }
+    let ends_on_in: Option<NaiveDate> = body.access_ends_on.flatten();
+    if body.role_id.is_none() && body.status.is_none() && ends_on_in.is_none() {
         return Err(ApiError::InvalidRequest);
     }
-    crate::scope::check_dates(&[body.access_ends_on])?;
+    crate::scope::check_dates(&[ends_on_in])?;
     let now = state.clock.now();
     let today = now.with_timezone(&studio_tz()).date_naive();
 
@@ -393,7 +398,7 @@ async fn update(
                 Some(role)
             }
         };
-        if let Some(ends_on) = body.access_ends_on
+        if let Some(ends_on) = ends_on_in
             && (!before.is_freelancer || ends_on < today)
         {
             return Err(unprocessable("access_end_invalid"));
@@ -448,7 +453,7 @@ async fn update(
             )
             .await?;
         }
-        if let Some(ends_on) = body.access_ends_on
+        if let Some(ends_on) = ends_on_in
             && before.access_ends_on != Some(ends_on)
         {
             if !users::set_access_end(conn, target, ends_on).await? {
@@ -501,9 +506,7 @@ async fn update(
         };
         // A changed role or access end applies from a fresh sign-in (review S-12).
         let role_changed = body.role_id.is_some_and(|r| before.role_id != Some(r));
-        let end_changed = body
-            .access_ends_on
-            .is_some_and(|d| before.access_ends_on != Some(d));
+        let end_changed = ends_on_in.is_some_and(|d| before.access_ends_on != Some(d));
         // (Not the actor's own session: the person making the change stays signed in.)
         if (role_changed || end_changed) && !deactivating && target != p.user_id {
             db::sessions::revoke_for_user(&mut *conn, target).await?;

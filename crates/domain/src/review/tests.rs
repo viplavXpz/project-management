@@ -294,7 +294,11 @@ fn body_and_note_rules() {
         validate_body(&"é".repeat(MAX_BODY_CHARS + 1)),
         Err("comment_too_long")
     );
-    assert_eq!(validate_body("tab\there"), Err("bad_characters"));
+    // FUZZ-4: one rule for multi-line text: tab and a bare carriage return are text, a bidi
+    // override is not (FUZZ-3).
+    assert_eq!(validate_body("tab\there"), Ok("tab\there".into()));
+    assert_eq!(validate_body("a\rb"), Ok("a\nb".into()));
+    assert_eq!(validate_body("x\u{202e}gpj"), Err("bad_characters"));
     assert_eq!(validate_body("bell\u{7}"), Err("bad_characters"));
 
     assert_eq!(validate_note("  Out of scope  "), Ok("Out of scope".into()));

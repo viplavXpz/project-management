@@ -76,10 +76,8 @@ async fn verdict(
     body: Result<Json<VerdictBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let (project, comment) = client_ids(&p, &raw, &raw_c)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         outcome(
             db::verdicts::set_verdict(c, project, comment, p.user_id, body.verified, now).await?,
@@ -164,9 +162,7 @@ async fn reopen(
     body: Result<Json<ReopenBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let (project, original) = client_ids(&p, &raw, &raw_c)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = ReopenInput {
         item: VersionItemId(body.item_id),
         body: body.body,

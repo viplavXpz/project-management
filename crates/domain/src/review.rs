@@ -328,9 +328,9 @@ pub const MAX_DRAFTS_PER_VERSION: i64 = 500;
 /// Trim, normalise `\r\n` to `\n`, and refuse other control characters (the client and the
 /// studio read the text verbatim).
 fn clean_text(raw: &str) -> Result<String, &'static str> {
-    let text = raw.replace("\r\n", "\n");
+    let text = crate::text::normalise_newlines(raw);
     let text = text.trim();
-    if text.chars().any(|c| c.is_control() && c != '\n') {
+    if !text.chars().all(crate::text::multiline_char_ok) {
         return Err("bad_characters");
     }
     Ok(text.to_string())

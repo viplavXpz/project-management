@@ -642,10 +642,7 @@ async fn withdrawing_a_pending_request(pool: PgPool) {
     .await
     .unwrap();
     assert!(withdrawn);
-    assert_eq!(
-        decide(&w, w.riya, id, true).await,
-        DecideOutcome::AlreadyDecided
-    );
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Withdrawn);
     assert_eq!(agreed(&w, w.review).await, Some(d(12, 10)));
 }
 

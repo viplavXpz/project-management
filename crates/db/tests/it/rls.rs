@@ -1100,6 +1100,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "privacy_redact_note",
         "privacy_session_summary",
         "project_contact",
+        // FX2 (FUZZ-1): whether a project is archived, whatever the caller's view.
+        "project_is_archived",
         "projects_contact_guard",
         "projects_default_contact",
         "recording_decision",

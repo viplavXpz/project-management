@@ -133,8 +133,11 @@ async fn read(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetContact {
-    /// The new contact, or null to clear it.
+    /// The new contact, or null to clear it. The key is required: `{}` no longer clears.
+    #[serde(deserialize_with = "crate::routes::milestones::nullable")]
+    #[schema(required = true)]
     pub user_id: Option<Uuid>,
 }
 
@@ -153,9 +156,7 @@ async fn replace(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::ProjectEdit, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.user_id.is_some() {
         require_in(&p, Cap::PeopleViewArtistNames, project)?;
     }

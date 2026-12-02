@@ -327,6 +327,7 @@ async fn assignable(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateMilestone {
     pub name: String,
     pub kind: MilestoneKind,
@@ -349,9 +350,7 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[Some(body.planned_start), Some(body.planned_end)])?;
     let name = clean_name(&body.name)?;
     let now = state.clock.now();
@@ -414,11 +413,35 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
+/// A value, or absent; an explicit `null` is an error (FUZZ-13: it used to be read as "absent"
+/// and ignored without a word).
+pub(crate) fn not_null<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// A value or `null`, but the key must be there (FUZZ-13: `PUT {}` used to clear the setting).
+pub(crate) fn nullable<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d)
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateMilestone {
+    #[serde(default, deserialize_with = "not_null")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "not_null")]
     pub kind: Option<MilestoneKind>,
+    #[serde(default, deserialize_with = "not_null")]
     pub planned_start: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "not_null")]
     pub planned_end: Option<NaiveDate>,
     /// Accepted only so it can be refused: agreed dates move through date-change requests
     /// (`422 date_locked`). Sending the date it already has is a no-op.
@@ -443,9 +466,7 @@ async fn update(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
     let id: MilestoneId = parse_id(&raw_milestone)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[
         body.planned_start,
         body.planned_end,
@@ -525,6 +546,7 @@ async fn remove(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReorderBody {
     /// Every milestone of the project, in the new order.
     pub ids: Vec<Uuid>,
@@ -545,9 +567,7 @@ async fn reorder(
 ) -> Result<Json<EditResult>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let ids: Vec<MilestoneId> = body.ids.into_iter().map(MilestoneId).collect();
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
@@ -572,6 +592,7 @@ async fn reorder(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AssigneesBody {
     pub user_ids: Vec<Uuid>,
 }
@@ -592,13 +613,19 @@ async fn assign(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::TaskAssign, project)?;
     let id: MilestoneId = parse_id(&raw_milestone)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
-    if body.user_ids.len() > MAX_ASSIGNEES {
-        return Err(ApiError::Unprocessable("invalid_assignee"));
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    // The same person twice is one person; only more than the limit of different people is
+    // refused, with its own code (FUZZ-9).
+    let mut distinct: Vec<uuid::Uuid> = Vec::with_capacity(body.user_ids.len());
+    for id in body.user_ids {
+        if !distinct.contains(&id) {
+            distinct.push(id);
+        }
     }
-    let users: Vec<UserId> = body.user_ids.into_iter().map(UserId).collect();
+    if distinct.len() > MAX_ASSIGNEES {
+        return Err(ApiError::Unprocessable("too_many_assignees"));
+    }
+    let users: Vec<UserId> = distinct.into_iter().map(UserId).collect();
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
@@ -658,6 +685,7 @@ async fn assign(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StatusBody {
     pub status: WorkStatus,
 }
@@ -678,10 +706,8 @@ async fn set_status(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::TaskEdit, project)?;
     let id: MilestoneId = parse_id(&raw_milestone)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
         match db::milestones::set_status(c, id, body.status, now).await? {

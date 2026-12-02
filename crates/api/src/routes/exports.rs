@@ -235,9 +235,7 @@ async fn request_pdf(
     if let Some(limited) = crate::abuse::export_limit(&state, p.user_id).await? {
         return Ok(limited);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.format != "pdf" {
         return Err(ApiError::Unprocessable("unsupported_format"));
     }

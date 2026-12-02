@@ -658,6 +658,15 @@ pub async fn redact_note(
     if mentions_person(reason, &name, email.as_deref(), phone.as_deref()) {
         return Ok(RedactOutcome::Refused("reason_has_personal_data"));
     }
+    // A note that does not exist is "not found", not "not on their projects" (PERM-4).
+    let note_exists: bool =
+        sqlx::query_scalar("select exists (select 1 from app.on_behalf_records where id = $1)")
+            .bind(record_id.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    if !note_exists {
+        return Ok(RedactOutcome::NotFound);
+    }
     let theirs: bool = sqlx::query_scalar("select app.privacy_note_is_theirs($1, $2)")
         .bind(record_id.as_uuid())
         .bind(user.as_uuid())

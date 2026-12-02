@@ -100,6 +100,8 @@ pub enum DecideOutcome {
     Approved,
     Declined,
     AlreadyDecided,
+    /// The studio withdrew the request before it was decided (CLIENT-4: its own wording).
+    Withdrawn,
     NotFound,
     /// Nothing was changed: the plan is Sent (`plan_sent`), the milestone's planned end moved past
     /// the requested date meanwhile (`planned_end_after_new_date`), the move would now break the
@@ -434,7 +436,7 @@ pub async fn record_agreed_change(
             DecideOutcome::Approved => RecordChangeOutcome::Approved(id),
             DecideOutcome::Refused(code) => RecordChangeOutcome::Refused(code),
             DecideOutcome::NotFound => RecordChangeOutcome::NotFound,
-            DecideOutcome::AlreadyDecided | DecideOutcome::Declined => {
+            DecideOutcome::AlreadyDecided | DecideOutcome::Withdrawn | DecideOutcome::Declined => {
                 RecordChangeOutcome::Refused("already_decided")
             }
         };
@@ -542,7 +544,11 @@ async fn decide_in_window(
         Decision::Decline
     };
     if approval::decide(status, kind.into(), decision, note).is_err() {
-        return Ok(DecideOutcome::AlreadyDecided);
+        return Ok(if status == ApprovalStatus::Withdrawn {
+            DecideOutcome::Withdrawn
+        } else {
+            DecideOutcome::AlreadyDecided
+        });
     }
     let (actor, recorded) = match who {
         Who::Client => (Side::Client, false),
@@ -726,6 +732,8 @@ pub async fn withdraw(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
+    // Taking a request back is allowed on an archived project too.
+    crate::review_core::allow_archived_writes(conn).await?;
     // The one approval primitive (Plan 4 D7): only a pending request is taken back.
     let status: Option<String> =
         sqlx::query_scalar("select status from app.date_change_requests where id = $1")

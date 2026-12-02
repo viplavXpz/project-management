@@ -47,6 +47,16 @@ pub(crate) async fn allowing_review_write<T>(
     Ok(value)
 }
 
+/// Let the rest of this transaction write to an archived project's rows: the database refuses
+/// every request-path write there (migration 0037) except taking something back (withdrawing a
+/// released final or a pending request), which stays possible. Transaction-local.
+pub(crate) async fn allow_archived_writes(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('app.archived_ok', 'on', true)")
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Mark the rest of the transaction as the recorded client decision `record` (fix round A,
 /// S-4), or clear it: `app.recorded_decision` (transaction-local) names an on-behalf record the
 /// caller just inserted, which is what lets a studio context move addressed comments to verified

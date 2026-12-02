@@ -115,10 +115,8 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::CommentCreate, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let id = with_user(&state.db, p.user_id, async |c| {
         outcome_of(
             db::conflicts::flag(

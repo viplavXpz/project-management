@@ -493,9 +493,12 @@ async fn list(
     match p.side {
         Side::Client => {
             let (rows, names) = with_user(&state.db, p.user_id, async |c| {
+                if !crate::scope::project_visible(c, project).await? {
+                    return Err(ApiError::NotFound);
+                }
                 let rows = db::versions::list_client(c, project).await?;
                 let names = milestone_names(c, project).await?;
-                Ok::<_, sqlx::Error>((rows, names))
+                Ok::<_, ApiError>((rows, names))
             })
             .await?;
             let out: Vec<VersionClient> = rows
@@ -507,9 +510,12 @@ async fn list(
         }
         Side::Studio => {
             let (rows, names) = with_user(&state.db, p.user_id, async |c| {
+                if !crate::scope::project_visible(c, project).await? {
+                    return Err(ApiError::NotFound);
+                }
                 let rows = db::versions::list_studio(c, project, milestone, internal).await?;
                 let names = creator_names(c, &p, project, &rows).await?;
-                Ok::<_, sqlx::Error>((rows, names))
+                Ok::<_, ApiError>((rows, names))
             })
             .await?;
             let out: Vec<VersionStudio> = rows
@@ -571,6 +577,7 @@ async fn get_one(
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateVersion {
     pub milestone_id: Uuid,
     pub kind: VersionKind,
@@ -604,9 +611,7 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     any_write(&p, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     require_in(&p, write_cap(body.kind), project)?;
     check_label(body.label.as_deref())?;
     let now = state.clock.now();
@@ -631,6 +636,7 @@ async fn create(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateVersion {
     /// Absent: unchanged; `null` or blank: cleared.
     #[serde(default, deserialize_with = "present")]
@@ -658,9 +664,7 @@ async fn update(
     let project = parse_project_id(&raw_project)?;
     any_write(&p, project)?;
     let id: VersionId = parse_id(&raw_version)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     check_label(body.label.as_ref().and_then(|l| l.as_deref()))?;
     if body
         .note
@@ -754,9 +758,7 @@ async fn set_items(
     let project = parse_project_id(&raw_project)?;
     any_write(&p, project)?;
     let id: VersionId = parse_id(&raw_version)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.items.len() > MAX_ITEMS {
         return Err(ApiError::InvalidRequest);
     }
@@ -812,9 +814,7 @@ async fn put_item(
     any_write(&p, project)?;
     let id: VersionId = parse_id(&raw_version)?;
     let slot: SlotId = parse_id(&raw_slot)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let file = match (body.file_id, body.carry_from_version_id) {
         (Some(f), None) => FileRef::Uploaded(FileId(f)),
         (None, Some(v)) => FileRef::CarryFrom(VersionId(v)),
@@ -998,7 +998,10 @@ async fn unattached(
     };
     require_in(&p, crate::routes::uploads::purpose_cap(purpose), project)?;
     let rows = with_user(&state.db, p.user_id, async |c| {
-        db::files::list_unattached(c, project, purpose).await
+        if !crate::scope::project_visible(c, project).await? {
+            return Err(ApiError::NotFound);
+        }
+        Ok(db::files::list_unattached(c, project, purpose).await?)
     })
     .await?;
     Ok(Json(

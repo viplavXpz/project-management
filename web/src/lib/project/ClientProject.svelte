@@ -184,7 +184,12 @@
 	const DECIDE_MESSAGES: Record<string, string> = {
 		already_confirmed: 'This plan has already been confirmed. Reload the page to see it.',
 		request_stale: 'The date this request asked about has changed since. The studio can send you a new request.',
-		already_decided: 'This request has already been decided. Reload the page to see how.',
+		already_decided: 'This request has already been decided. The page now shows how.',
+		// CLIENT-4: the studio took the request back before it was decided.
+		request_withdrawn: 'The studio withdrew this request, so there is nothing to decide. The page now shows what is current.',
+		// CLIENT-5: the person lost the right to decide (demoted, or removed from the project).
+		not_found:
+			'You can no longer confirm or decide this. Ask a client lead on your team, or the studio. The page now shows what you can do.',
 		date_locked: 'This date is agreed. Changing it needs your approval: the studio sends you a request.',
 		plan_sent: 'Please confirm the plan first; then you can decide this request.',
 		dates_out_of_order:

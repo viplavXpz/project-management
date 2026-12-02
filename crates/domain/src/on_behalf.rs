@@ -90,14 +90,15 @@ pub fn validate_agreement(
     project_created_ist: NaiveDate,
 ) -> Result<Agreement, &'static str> {
     let via = Channel::parse(&a.via).ok_or("bad_channel")?;
-    let note = a.note.trim();
+    let note = crate::text::normalise_newlines(&a.note);
+    let note = note.trim();
     if note.is_empty() {
         return Err("agreement_note_required");
     }
     if note.chars().count() > MAX_AGREEMENT_NOTE {
         return Err("agreement_note_too_long");
     }
-    if note.chars().any(|c| c.is_control() && c != '\n') {
+    if !note.chars().all(crate::text::multiline_char_ok) {
         return Err("agreement_bad_characters");
     }
     if a.agreed_on > today_ist {
@@ -245,7 +246,7 @@ mod tests {
             Err("agreement_bad_characters")
         );
         assert_eq!(
-            check(&input("call", today, "agreed\tthen")),
+            check(&input("call", today, "agreed\u{202e}then")),
             Err("agreement_bad_characters")
         );
         assert_eq!(

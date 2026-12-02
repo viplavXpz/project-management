@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AssigneeBody {
     /// The studio person to give the comment to; `null` takes it back.
     pub user_id: Option<Uuid>,
@@ -60,10 +61,8 @@ async fn set_assignee(
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::CommentAssign, project)?;
     let comment: CommentId = parse_id(&raw_c)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         outcome(
             db::assignments::assign(

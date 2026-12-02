@@ -37,6 +37,10 @@ pub enum ApiError {
     /// A malformed request body: `400 {"error":"invalid_request"}`.
     #[error("invalid request")]
     InvalidRequest,
+    /// A malformed request body that names the field at fault:
+    /// `400 {"error":"invalid_request","field":"<name>"}` (FUZZ-7).
+    #[error("invalid request: {0:?}")]
+    BadBody(Option<String>),
     /// An internal failure that is not a database error. The text must never contain a
     /// secret, code or token.
     #[error("internal error: {0}")]
@@ -53,6 +57,12 @@ impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
         if db::on_behalf::is_duplicate_record(&e) {
             ApiError::Conflict("already_recorded")
+        } else if e
+            .as_database_error()
+            .is_some_and(|d| d.message() == "project_archived")
+        {
+            // The database refuses every planning write on an archived project (FUZZ-1).
+            ApiError::Unprocessable("project_archived")
         } else {
             ApiError::Db(e)
         }
@@ -70,8 +80,48 @@ impl From<storage::StorageError> for ApiError {
     }
 }
 
+impl ApiError {
+    /// A rejected JSON body: `400 invalid_request`, naming the field when serde knows it.
+    pub fn bad_json(e: axum::extract::rejection::JsonRejection) -> Self {
+        ApiError::BadBody(field_of(&e.body_text()))
+    }
+}
+
+/// The field a serde failure message names: "…target type: planned_end: invalid…" or
+/// "missing field `name`" / "unknown field `x`". Never echoes a value.
+pub(crate) fn field_of(message: &str) -> Option<String> {
+    let tick = |after: &str| {
+        let rest = message.split_once(after)?.1;
+        let name = rest.strip_prefix('`')?.split('`').next()?;
+        valid_field(name).then(|| name.to_string())
+    };
+    if let Some(f) = tick("missing field ").or_else(|| tick("unknown field ")) {
+        return Some(f);
+    }
+    let rest = message
+        .split_once("target type: ")
+        .or_else(|| message.split_once("query string: "))?
+        .1;
+    let head = rest.split_once(": ")?.0;
+    valid_field(head).then(|| head.to_string())
+}
+
+fn valid_field(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '[' | ']'))
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if let ApiError::BadBody(field) = &self {
+            let body = match field {
+                Some(f) => json!({ "error": "invalid_request", "field": f }),
+                None => json!({ "error": "invalid_request" }),
+            };
+            return (StatusCode::BAD_REQUEST, Json(body)).into_response();
+        }
         let (status, code) = match &self {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
@@ -88,7 +138,9 @@ impl IntoResponse for ApiError {
             ApiError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::InvalidCode => (StatusCode::BAD_REQUEST, "invalid_code"),
-            ApiError::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid_request"),
+            ApiError::InvalidRequest | ApiError::BadBody(_) => {
+                (StatusCode::BAD_REQUEST, "invalid_request")
+            }
         };
         (status, Json(json!({ "error": code }))).into_response()
     }

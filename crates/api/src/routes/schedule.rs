@@ -53,9 +53,11 @@ pub fn router() -> Router<AppState> {
 /// The window to read: both days inclusive, at most 400 days.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 pub struct ScheduleQuery {
-    /// First day, `YYYY-MM-DD`.
+    /// First day, `YYYY-MM-DD`. Required (`422 bad_window` without it).
+    #[param(required = true)]
     pub from: Option<String>,
-    /// Last day, `YYYY-MM-DD`.
+    /// Last day, `YYYY-MM-DD`. Required (`422 bad_window` without it).
+    #[param(required = true)]
     pub to: Option<String>,
 }
 
@@ -227,8 +229,7 @@ pub struct ScheduleView {
 
 fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
     let raw = raw.ok_or(ApiError::Unprocessable("bad_window"))?;
-    NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
-        .map_err(|_| ApiError::Unprocessable("bad_window"))
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| ApiError::Unprocessable("bad_window"))
 }
 
 /// Whether the caller may see studio people's names. The people of the schedule are
@@ -619,9 +620,7 @@ async fn change(
     let project = parse_project_id(&raw_project)?;
     require(&p, Cap::ScheduleEdit)?;
     crate::abuse::schedule_change(p.user_id)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     require_change_caps(
         &p,
         project,

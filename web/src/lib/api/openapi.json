@@ -8219,7 +8219,7 @@
           {
             "name": "from",
             "in": "path",
-            "description": "First day, `YYYY-MM-DD`.",
+            "description": "First day, `YYYY-MM-DD`. Required (`422 bad_window` without it).",
             "required": true,
             "schema": {
               "type": [
@@ -8231,7 +8231,7 @@
           {
             "name": "to",
             "in": "path",
-            "description": "Last day, `YYYY-MM-DD`.",
+            "description": "Last day, `YYYY-MM-DD`. Required (`422 bad_window` without it).",
             "required": true,
             "schema": {
               "type": [
@@ -9133,7 +9133,8 @@
             "format": "uuid",
             "description": "The studio person to give the comment to; `null` takes it back."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AssigneesBody": {
         "type": "object",
@@ -9148,7 +9149,8 @@
               "format": "uuid"
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "AuditOnBehalf": {
         "type": "object",
@@ -11086,7 +11088,8 @@
           "name": {
             "type": "string"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateFlag": {
         "type": "object",
@@ -11116,7 +11119,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateMilestone": {
         "type": "object",
@@ -11141,7 +11145,8 @@
             "type": "string",
             "format": "date"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateProject": {
         "type": "object",
@@ -11190,7 +11195,8 @@
             "format": "uuid",
             "description": "Start from a saved milestone list."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateRequest": {
         "type": "object",
@@ -11253,7 +11259,8 @@
             "type": "string",
             "format": "date"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateTemplate": {
         "type": "object",
@@ -11302,7 +11309,8 @@
             "type": "string",
             "format": "uuid"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Created": {
         "type": "object",
@@ -13725,7 +13733,8 @@
             "type": "boolean",
             "description": "Also make a 2160p proxy of 4K sources (applies to files processed from now on)."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "MediaSettingsView": {
         "type": "object",
@@ -14609,7 +14618,8 @@
             "type": "boolean",
             "description": "\"Also send to the client\". Absent means false."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NoteView": {
         "type": "object",
@@ -15867,6 +15877,13 @@
       "ReadBody": {
         "type": "object",
         "properties": {
+          "all": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true` marks every notice read. Required for \"all\": an empty or unrecognised body used\nto mark them all (FUZZ-5)."
+          },
           "ids": {
             "type": [
               "array",
@@ -15875,7 +15892,7 @@
             "items": {
               "$ref": "#/components/schemas/NoticeId"
             },
-            "description": "Notices to mark read; leave out for all."
+            "description": "Notices to mark read."
           }
         }
       },
@@ -16282,7 +16299,8 @@
             },
             "description": "Every milestone of the project, in the new order."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "Reprocess": {
         "type": "object",
@@ -17856,6 +17874,9 @@
       },
       "SetContact": {
         "type": "object",
+        "required": [
+          "user_id"
+        ],
         "properties": {
           "user_id": {
             "type": [
@@ -17863,9 +17884,10 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The new contact, or null to clear it."
+            "description": "The new contact, or null to clear it. The key is required: `{}` no longer clears."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SetItems": {
         "type": "object",
@@ -17961,7 +17983,8 @@
             "type": "string",
             "description": "1 to 80 characters, one line, unique on the milestone ignoring case."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SlotView": {
         "type": "object",
@@ -18017,7 +18040,8 @@
           "status": {
             "$ref": "#/components/schemas/WorkStatus"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "StatusIn": {
         "type": "string",
@@ -18210,7 +18234,8 @@
           "status": {
             "$ref": "#/components/schemas/WorkStatus"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "TaskView": {
         "type": "object",
@@ -18476,7 +18501,8 @@
             ],
             "format": "date"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateProject": {
         "type": "object",
@@ -18507,7 +18533,8 @@
             ],
             "format": "int32"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateTask": {
         "type": "object",
@@ -18540,7 +18567,8 @@
             ],
             "format": "date"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateVersion": {
         "type": "object",
@@ -18559,7 +18587,8 @@
             ],
             "description": "Absent: unchanged; `null` or blank: cleared. Up to 500 characters."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UploadCompleted": {
         "type": "object",
@@ -18755,7 +18784,8 @@
               "string",
               "null"
             ],
-            "format": "date"
+            "format": "date",
+            "description": "A date; `null` is refused (`end_date_required`): a freelancer's access always has an end."
           },
           "role_id": {
             "oneOf": [

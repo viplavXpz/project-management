@@ -296,7 +296,7 @@ async fn creation_errors_are_specific(pool: PgPool) {
         (status, reply),
         (
             StatusCode::BAD_REQUEST,
-            json!({ "error": "invalid_request" })
+            json!({ "error": "invalid_request", "field": "nonsense" })
         )
     );
     // Only the first project was created.

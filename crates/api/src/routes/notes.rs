@@ -35,6 +35,7 @@ pub fn router() -> Router<AppState> {
 const NOTE_MAX_CHARS: usize = 200;
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NoteBody {
     pub body: String,
     /// "Also send to the client". Absent means false.
@@ -57,9 +58,7 @@ async fn replace(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::StudioNotePost, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let text = body.body.trim();
     if crate::scope::has_control(text) || text.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));

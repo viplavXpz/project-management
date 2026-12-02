@@ -72,10 +72,8 @@ async fn set_look(
     let project = parse_project_id(&raw_project)?;
     let file: FileId = parse_id(&raw_file)?;
     require_in(&p, Cap::VersionUpload, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         let look = ModelLook {
             lighting: body.lighting,

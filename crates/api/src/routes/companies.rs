@@ -32,6 +32,7 @@ pub struct CompanyView {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateCompany {
     pub name: String,
 }
@@ -69,9 +70,7 @@ async fn create(
     body: Result<Json<CreateCompany>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     require(&p, Cap::ProjectCreate)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = body.name.trim();
     if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));

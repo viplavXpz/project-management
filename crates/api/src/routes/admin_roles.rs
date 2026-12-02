@@ -196,7 +196,8 @@ fn snapshot(r: &RoleRecord) -> serde_json::Value {
 }
 
 fn role_name(raw: &str) -> Result<String, ApiError> {
-    let name = raw.trim();
+    let name = domain::text::nfkc(raw.trim());
+    let name = name.as_str();
     if name.is_empty() || name.chars().count() > NAME_MAX_CHARS || crate::scope::has_control(name) {
         return Err(unprocessable("invalid_name"));
     }
@@ -327,9 +328,7 @@ async fn create(
     body: Result<Json<CreateBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     require_roles_manage(&p)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let side: Side = body.side.into();
     let name = role_name(&body.name)?;
     if body.caps.is_none() && body.copy_from.is_none() {
@@ -435,9 +434,7 @@ async fn update(
 ) -> Result<Response, ApiError> {
     require_roles_manage(&p)?;
     let id = parse_role_id(&raw)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.name.is_none() && body.project_scope.is_none() && body.caps.is_none() {
         return Err(ApiError::InvalidRequest);
     }
@@ -486,7 +483,11 @@ async fn update(
                 return Err(unprocessable("role_exceeds_actor"));
             }
         }
-        if is_admin_role && (scope_change.is_some() || caps_change.is_some()) {
+        if is_admin_role
+            && (scope_change.is_some()
+                || caps_change.is_some()
+                || name.as_deref().is_some_and(|n| n != before.name))
+        {
             return Err(unprocessable("admin_role_fixed"));
         }
         if before.is_builtin && scope_change.is_some() {

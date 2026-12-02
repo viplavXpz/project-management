@@ -210,9 +210,7 @@ async fn begin(
     {
         return Err(ApiError::NotFound);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     require_in(&p, purpose_cap(body.purpose), project)?;
     let slot = match (body.slot_id, body.slot_name.as_deref()) {
         (Some(_), Some(_)) => return Err(ApiError::InvalidRequest),
@@ -353,9 +351,6 @@ async fn sign_parts(
     body: Result<Json<PartsRequest>, JsonRejection>,
 ) -> Result<Json<SignedParts>, ApiError> {
     let row = own(&state, &p, &raw).await?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
     if row.status != "active" {
         return Err(ApiError::Unprocessable("upload_not_active"));
@@ -363,6 +358,7 @@ async fn sign_parts(
     if row.expires_at <= now {
         return Err(ApiError::Unprocessable("upload_expired"));
     }
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     check_part_request(row.plan, &body.parts).map_err(ApiError::Unprocessable)?;
     // No new bytes for an archived project (S-7).
     let archived: Option<bool> = with_user(&state.db, p.user_id, async |c| {
