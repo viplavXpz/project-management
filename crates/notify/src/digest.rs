@@ -1,27 +1,24 @@
 //! The daily studio digest (D19): at or after 09:00 IST on studio working days, each active
 //! studio person holding `notify.digest` (built-in Admin and Lead) gets one email over the
-//! projects they can see. Sections: waiting on the client, overdue, at risk, due this week,
+//! projects they can see. It is the studio home by email (`db::studio_home`, the one source of
+//! both): what needs the person and what waits on clients, then overdue, at risk, due this week,
 //! decisions recorded since the person's last summary (P-2: Saturday's decisions reach Monday's
 //! summary), and for people who edit the schedule the clashes still open (P-4). Skipped, with
-//! no row at all, when every section is empty.
+//! no row at all, when there is nothing to say.
 //!
-//! Health, turn and overdue come from `domain::planning` over `db::projects::facts_all`, the facts
-//! the Projects home uses; nothing here decides them differently. The "waiting" and review due
-//! days come from [`crate::waiting::client_waiting`], the same source as the reminders.
+//! Every row names its project: the code is generated and hidden (owner answer 7).
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
-use db::notify_side::{reaches, studio_principals};
-use db::projects::PlanFacts;
+use db::notify_side::studio_principals;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{ProjectId, StudioId, UserId};
 use domain::notify::wording::{DIGEST_HEADINGS, EventFacts, day, decision_phrase};
-use domain::planning::{
-    Health, MilestoneFacts, ProjectFacts, WorkStatus, health, today_ist, turn_due_with,
-};
+use domain::planning::{Health, WorkStatus, today_ist};
 use domain::principal::Principal;
+use domain::studio_home::{HealthReasonCode, HealthReasonView, StudioItem, StudioItemKind};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -30,7 +27,7 @@ use crate::NotifyError;
 use crate::facts::Loaded;
 use crate::outbox::OutboxRow;
 use crate::recipients::Who;
-use crate::waiting::{Waiting, WaitingKind, client_waiting, studio_calendar};
+use crate::waiting::studio_calendar;
 
 pub const DIGEST_AT_IST: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 /// Rows shown per section; the rest read "and N more".
@@ -50,6 +47,12 @@ pub struct DigestLine {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DigestSections {
+    /// What needs the person (the studio home's first group), double-bookings aside: those are
+    /// `clashes`.
+    pub needs_you: Vec<DigestLine>,
+    /// Some line of `needs_you` is more than the offer to archive a delivered project, which
+    /// alone is no reason for an email.
+    pub pressing: bool,
     pub waiting: Vec<DigestLine>,
     pub overdue: Vec<DigestLine>,
     pub at_risk: Vec<DigestLine>,
@@ -64,11 +67,14 @@ pub struct DigestSections {
     pub clashes: Vec<String>,
 }
 
-/// The page the summary's button opens (NOTIFY-8): the Projects home showing the projects of its
+/// The page the summary's button opens (NOTIFY-8): the home, whose first group is "Needs you",
+/// when something needs the person; otherwise the Projects home showing the projects of its
 /// most pressing section (the counters above it lead to the others), the schedule for clashes
 /// alone, the project of a recorded decision alone.
 pub fn landing(s: &DigestSections) -> String {
-    if s.late {
+    if !s.needs_you.is_empty() {
+        "/".into()
+    } else if s.late {
         "/?filter=late".into()
     } else if !s.at_risk.is_empty() {
         "/?filter=at_risk".into()
@@ -89,7 +95,8 @@ pub fn landing(s: &DigestSections) -> String {
 }
 
 pub fn is_empty(s: &DigestSections) -> bool {
-    s.waiting.is_empty()
+    !s.pressing
+        && s.waiting.is_empty()
         && s.overdue.is_empty()
         && s.at_risk.is_empty()
         && s.due_this_week.is_empty()
@@ -147,29 +154,136 @@ fn days(n: i64) -> String {
     }
 }
 
-fn what(w: &Waiting) -> String {
-    let milestone = w.milestone.as_deref().unwrap_or("the review");
-    match w.kind {
-        WaitingKind::Review => {
-            format!("feedback on {milestone} V{}", w.version_number.unwrap_or(1))
+fn milestone(i: &StudioItem) -> &str {
+    i.milestone_name.as_deref().unwrap_or("the review")
+}
+
+/// " V2", the studio's own number where the item has one.
+fn version(i: &StudioItem) -> String {
+    i.version_number
+        .or(i.client_number)
+        .map(|n| format!(" V{n}"))
+        .unwrap_or_default()
+}
+
+/// A "needs you" row in words, without its project ("assign 3 comments on Lighting V3").
+fn need_text(i: &StudioItem, today: NaiveDate) -> String {
+    let count = |n: usize| match n {
+        1 => "1 comment".to_string(),
+        n => format!("{n} comments"),
+    };
+    let text = match i.kind {
+        StudioItemKind::ExtraRound => format!(
+            "answer the extra round {} on {}{}",
+            i.round_number.unwrap_or_default(),
+            milestone(i),
+            version(i)
+        ),
+        StudioItemKind::UnassignedFeedback => format!(
+            "assign {} on {}{}",
+            count(i.comment_ids.as_ref().map_or(0, Vec::len)),
+            milestone(i),
+            version(i)
+        ),
+        StudioItemKind::VersionReadyToShare => {
+            format!("{}{} is ready to share", milestone(i), version(i))
         }
-        WaitingKind::Plan => "confirming the plan".to_string(),
-        WaitingKind::DateChange => format!("the date change for {milestone}"),
+        StudioItemKind::ClientLate => {
+            let late = i.overdue_days.unwrap_or_default();
+            let what = format!("feedback on {} came {} late", milestone(i), days(late));
+            return match &i.new_date {
+                Some(n) => format!(
+                    "{what}, ask for a new date for {} or keep {}",
+                    n.milestone_name,
+                    day(n.agreed_date)
+                ),
+                None => what,
+            };
+        }
+        StudioItemKind::PlanNotSent if i.plan_update == Some(true) => {
+            "the changed plan is not sent".to_string()
+        }
+        StudioItemKind::PlanNotSent => "the plan is not sent".to_string(),
+        StudioItemKind::ClientNotSignedIn => {
+            let names: Vec<&str> = i
+                .invited
+                .iter()
+                .flatten()
+                .map(|p| p.name.as_str())
+                .collect();
+            format!("not signed in yet: {}", names.join(", "))
+        }
+        StudioItemKind::DeliveredArchive => "delivered, archive it?".to_string(),
+        // Not "needs you" rows without their own wording.
+        StudioItemKind::DoubleBooking
+        | StudioItemKind::ConfirmPlan
+        | StudioItemKind::DecideDateChange
+        | StudioItemKind::Review => String::new(),
+    };
+    match i.since_on.filter(|s| *s < today) {
+        Some(since) => format!("{text} (since {})", day(since)),
+        None => text,
     }
 }
 
-fn planning(facts: &PlanFacts) -> ProjectFacts<'_> {
-    ProjectFacts {
-        plan: facts.plan,
-        milestones: &facts.milestones,
-        pending_date_change: facts.pending_date_change,
-        client_reviews: &facts.client_reviews,
-        ever_sent: facts.ever_sent,
-        ever_confirmed: facts.ever_confirmed,
+/// A "waiting on the client" row in words, without its project.
+fn waiting_text(i: &StudioItem, today: NaiveDate) -> String {
+    let what = match i.kind {
+        StudioItemKind::ConfirmPlan => "confirming the plan".to_string(),
+        StudioItemKind::DecideDateChange => format!("the date change for {}", milestone(i)),
+        _ => format!("feedback on {}{}", milestone(i), version(i)),
+    };
+    let mut text = what;
+    if let Some(since) = i.since_on {
+        let waited = (today - since).num_days().max(0);
+        text.push_str(&format!(
+            ", with the client {} (since {})",
+            days(waited),
+            day(since)
+        ));
+    }
+    if let Some(due) = i.due_on {
+        text.push_str(&format!(", due {}", day(due)));
+    }
+    // An overdue review is said once, here, not again under Overdue.
+    if let Some(n) = i.overdue_days {
+        text.push_str(&format!(", overdue by {}", days(n)));
+    }
+    text
+}
+
+/// A double-booking in words.
+fn clash_text(i: &StudioItem) -> String {
+    let things: Vec<String> = i
+        .booked
+        .iter()
+        .flatten()
+        .map(|b| format!("{}: {}", b.project_name, b.name))
+        .collect();
+    let range = match (i.from, i.to) {
+        (Some(from), Some(to)) => domain::notify::wording::range(from, to),
+        _ => String::new(),
+    };
+    format!(
+        "{} is double-booked {range}: {}",
+        i.person_name.as_deref().unwrap_or("Someone"),
+        things.join(", ")
+    )
+}
+
+/// Why a project is in trouble, in words.
+fn reason_text(r: &HealthReasonView) -> String {
+    let name = r.milestone_name.as_deref().unwrap_or("a milestone");
+    match (r.code, r.due_on) {
+        (HealthReasonCode::MilestoneLate, Some(due)) => format!("{name} was due {}", day(due)),
+        (HealthReasonCode::MilestoneOverrun, Some(end)) => {
+            format!("{name} is past its planned end ({})", day(end))
+        }
+        _ => "a date change is waiting for the client".to_string(),
     }
 }
 
-/// The digest's five sections for `user` (over the projects they can see) on IST day `today`.
+/// The digest's sections for `user` (over the projects they can see) on IST day `today`.
 pub async fn sections_for(
     conn: &mut PgConnection,
     user: &Principal,
@@ -177,129 +291,58 @@ pub async fn sections_for(
 ) -> Result<DigestSections, sqlx::Error> {
     let studio: StudioId = user.studio_id;
     let calendar = studio_calendar(conn, studio).await?;
-    let projects: Vec<(Uuid, String)> = sqlx::query_as(
-        "select id, code from app.projects where studio_id = $1 and archived_at is null \
-         order by code, id",
-    )
-    .bind(studio.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
-    let visible: Vec<(ProjectId, String)> = projects
-        .into_iter()
-        .map(|(id, code)| (ProjectId(id), code))
-        .filter(|(id, _)| reaches(user, *id))
-        .collect();
-    let codes: HashMap<ProjectId, &str> = visible.iter().map(|(p, c)| (*p, c.as_str())).collect();
-    let mut s = DigestSections::default();
-
-    // Waiting on the client, and the review due days of this week.
-    let mut waiting = client_waiting(conn, studio, &calendar.cal(), ist_start(today)).await?;
-    // The Projects home's facts (SPEC-4): every studio's for the notifier, read through the
-    // caller's visible projects of this studio only.
-    let all_facts = db::projects::facts_all(conn).await?;
-    // The project whose turn is due first leads, each with its own items by due day.
-    let turn_due: HashMap<ProjectId, NaiveDate> = visible
+    let home = db::studio_home::load(conn, user, None, ist_start(today)).await?;
+    let names: HashMap<ProjectId, &str> = home
+        .running
         .iter()
-        .filter_map(|(p, _)| {
-            let facts = all_facts.get(&p.as_uuid())?;
-            Some((*p, turn_due_with(&planning(facts), &facts.waiting_due)?))
-        })
+        .map(|r| (ProjectId(r.project_id), r.name.as_str()))
         .collect();
-    waiting.sort_by_key(|w| {
-        (
-            turn_due.get(&w.project).copied(),
-            w.project.as_uuid(),
-            w.due,
-        )
-    });
-    for w in waiting {
-        let Some(code) = codes.get(&w.project) else {
-            continue;
-        };
-        let waited = (today - w.since).num_days().max(0);
-        // An overdue review is said once, here ("overdue by N days"), not again under Overdue.
-        let late = if w.due < today {
-            format!(", overdue by {}", days((today - w.due).num_days()))
+    let line = |i: &StudioItem, text: String| DigestLine {
+        project: ProjectId(i.project_id.unwrap_or_default()),
+        text: format!("{}: {text}", i.project_name.as_deref().unwrap_or_default()),
+    };
+    let mut s = DigestSections {
+        pressing: home.needs_you.iter().any(|i| {
+            !matches!(
+                i.kind,
+                StudioItemKind::DeliveredArchive | StudioItemKind::DoubleBooking
+            )
+        }),
+        waiting: home
+            .waiting
+            .iter()
+            .map(|i| line(i, waiting_text(i, today)))
+            .collect(),
+        ..DigestSections::default()
+    };
+    for i in &home.needs_you {
+        // Clashes are for the people who fix them (P-4): the home lists them to nobody else.
+        if i.kind == StudioItemKind::DoubleBooking {
+            s.clashes.push(clash_text(i));
         } else {
-            String::new()
-        };
-        s.waiting.push(DigestLine {
-            project: w.project,
-            text: format!(
-                "{code}: {}, with the client {} (since {}), due {}{late}",
-                what(&w),
-                days(waited),
-                day(w.since),
-                day(w.due)
-            ),
-        });
+            s.needs_you.push(line(i, need_text(i, today)));
+        }
     }
 
-    // Health, overdue milestones and agreed dates, from the Projects home's facts.
-    let ids: Vec<Uuid> = visible.iter().map(|(p, _)| p.as_uuid()).collect();
-    let names: Vec<(Uuid, i32, String)> = sqlx::query_as(
-        "select project_id, position, name from app.milestones where project_id = any($1)",
-    )
-    .bind(&ids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let name_of: HashMap<(Uuid, i32), String> =
-        names.into_iter().map(|(p, pos, n)| ((p, pos), n)).collect();
-    for (project, code) in &visible {
-        let Some(facts) = all_facts.get(&project.as_uuid()) else {
+    // Health, overdue milestones and agreed dates, from the same facts.
+    for r in &home.running {
+        let project = ProjectId(r.project_id);
+        let Some(facts) = home.facts.get(&r.project_id) else {
             continue;
         };
-        let f = planning(facts);
-        let the_name = |position: i32| {
-            name_of
-                .get(&(project.as_uuid(), position))
-                .map_or("a milestone", String::as_str)
-        };
-        let h = health(&f, today);
-        if h != Health::OnTrack {
-            let open = |m: &&MilestoneFacts| {
-                m.status != WorkStatus::Done
-                    && !m.dates_placeholder
-                    && !facts
-                        .client_reviews
-                        .iter()
-                        .any(|r| r.position == m.position)
-            };
-            let reason = if h == Health::Late {
-                facts
-                    .milestones
-                    .iter()
-                    .filter(open)
-                    .filter(|m| m.kind.client_facing())
-                    .map(|m| (m.agreed_date.unwrap_or(m.planned_end), m.position))
-                    .filter(|(due, _)| today > *due)
-                    .min()
-                    .map(|(due, position)| format!("{} was due {}", the_name(position), day(due)))
-            } else if facts.pending_date_change {
-                Some("a date change is waiting for the client".to_string())
+        let f = facts.planning();
+        if r.health != Health::OnTrack {
+            let label = if r.health == Health::Late {
+                "late"
             } else {
-                facts
-                    .milestones
-                    .iter()
-                    .filter(open)
-                    .filter(|m| today > m.planned_end)
-                    .map(|m| (m.planned_end, m.position))
-                    .min()
-                    .map(|(end, position)| {
-                        format!(
-                            "{} is past its planned end ({})",
-                            the_name(position),
-                            day(end)
-                        )
-                    })
+                "at risk"
             };
-            let label = if h == Health::Late { "late" } else { "at risk" };
-            s.late |= h == Health::Late;
+            s.late |= r.health == Health::Late;
             s.at_risk.push(DigestLine {
-                project: *project,
-                text: match reason {
-                    Some(r) => format!("{code}: {label}, {r}"),
-                    None => format!("{code}: {label}"),
+                project,
+                text: match &r.health_reason {
+                    Some(why) => format!("{}: {label}, {}", r.name, reason_text(why)),
+                    None => format!("{}: {label}", r.name),
                 },
             });
         }
@@ -311,13 +354,17 @@ pub async fn sections_for(
                 .client_reviews
                 .iter()
                 .any(|r| r.position == m.position);
-            let due = m.agreed_date.unwrap_or(m.planned_end);
+            let due = domain::planning::due(m);
             if facts.ever_sent && m.kind.client_facing() && !held && today > due {
+                let name = facts
+                    .milestone_names
+                    .get(&m.position)
+                    .map_or("a milestone", |(_, n)| n.as_str());
                 s.overdue.push(DigestLine {
-                    project: *project,
+                    project,
                     text: format!(
-                        "{code}: {} was due {} ({} ago)",
-                        the_name(m.position),
+                        "{}: {name} was due {} ({} ago)",
+                        r.name,
                         day(due),
                         days((today - due).num_days())
                     ),
@@ -329,8 +376,8 @@ pub async fn sections_for(
         // is said under "Waiting on the client".
         if let Some(due) = domain::planning::delivery_due_this_week(&f, today) {
             s.due_this_week.push(DigestLine {
-                project: *project,
-                text: format!("{code}: delivery due {}", day(due)),
+                project,
+                text: format!("{}: delivery due {}", r.name, day(due)),
             });
         }
     }
@@ -353,7 +400,7 @@ pub async fn sections_for(
     .await?;
     for (project, kind, facts, project_name, recorder) in recorded {
         let project = ProjectId(project);
-        let Some(code) = codes.get(&project) else {
+        let Some(name) = names.get(&project) else {
             continue;
         };
         let Some(phrase) = decision_phrase(&kind, &project_name, &facts, false) else {
@@ -361,13 +408,8 @@ pub async fn sections_for(
         };
         s.recorded_yesterday.push(DigestLine {
             project,
-            text: format!("{code}: {phrase}, recorded by {recorder}"),
+            text: format!("{name}: {phrase}, recorded by {recorder}"),
         });
-    }
-
-    // Clashes still open, for the people who fix them (P-4).
-    if can(user, Cap::ScheduleEdit, None) {
-        s.clashes = crate::clashes::open_lines(conn, studio, today).await?;
     }
     Ok(s)
 }
@@ -398,7 +440,8 @@ fn section(out: &mut String, heading: &str, lines: &[DigestLine], origin: &str) 
 /// link to the project on every row.
 pub fn render(s: &DigestSections, origin: &str) -> String {
     let mut out = String::new();
-    let [waiting, overdue, at_risk, due, recorded, clashes] = DIGEST_HEADINGS;
+    let [needs_you, waiting, overdue, at_risk, due, recorded, clashes] = DIGEST_HEADINGS;
+    section(&mut out, needs_you, &s.needs_you, origin);
     section(&mut out, waiting, &s.waiting, origin);
     section(&mut out, overdue, &s.overdue, origin);
     section(&mut out, at_risk, &s.at_risk, origin);

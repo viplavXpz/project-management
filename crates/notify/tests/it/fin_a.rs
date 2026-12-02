@@ -341,6 +341,12 @@ async fn the_buttons_of_several_assignments_open_my_work(pool: PgPool) {
 async fn the_digest_button_opens_what_it_is_about(pool: PgPool) {
     let w = world(pool).await;
     open_review(&w, ist(1, 9, 0), Some(d(12, 4))).await;
+    // Nothing needs the studio: the plan was sent and confirmed.
+    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+        .bind(w.project.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     let now = ist(2, 9, 5);
     assert_eq!(digest::scan(&w.notifier, ORIGIN, now).await.unwrap(), 2);
     fanout(&w, now).await;
@@ -367,6 +373,16 @@ async fn the_digest_button_opens_what_it_is_about(pool: PgPool) {
     };
     let base = DigestSections::default;
     for (s, want) in [
+        // What needs the person comes first: the home leads with it.
+        (
+            DigestSections {
+                needs_you: line("assign"),
+                late: true,
+                waiting: line("x"),
+                ..base()
+            },
+            "/".to_string(),
+        ),
         (
             DigestSections {
                 late: true,

@@ -43,6 +43,20 @@ pub fn can(p: &Principal, cap: Cap, project: Option<ProjectId>) -> bool {
     }
 }
 
+/// Whether `p` may see studio people's names on studio-wide lists (the schedule, the studio
+/// home): the capability held on any project the person reaches is enough. A role reaching every
+/// project holds it for any id; an Assigned-scope role on one of its projects.
+pub fn sees_artist_names(p: &Principal) -> bool {
+    can(
+        p,
+        Cap::PeopleViewArtistNames,
+        Some(ProjectId(uuid::Uuid::nil())),
+    ) || p
+        .memberships
+        .keys()
+        .any(|id| can(p, Cap::PeopleViewArtistNames, Some(*id)))
+}
+
 /// Whether a studio-side actor may hand out (assign, invite into, preview as, or edit a role to)
 /// a studio grant with these capabilities and this reach: never more than the actor holds
 /// themself. Only a studio actor with a studio role can grant anything; a grant reaching every

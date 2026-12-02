@@ -57,7 +57,7 @@ pub async fn needs_facts_many(
 /// [`needs_facts_many`] with the client's review states already loaded for these projects
 /// (`review_state::for_projects(…, Side::Client)`), so a caller that needs them too reads them
 /// once (C-7). `None` loads them here.
-async fn needs_facts_loaded(
+pub(crate) async fn needs_facts_loaded(
     conn: &mut PgConnection,
     projects: &[ProjectId],
     reviews: Option<HashMap<Uuid, Vec<review_state::MilestoneReview>>>,
@@ -242,6 +242,8 @@ pub struct Standing {
     pub lines: Vec<MilestoneLine>,
     /// Every review milestone with a shared version (`review_state::for_project`).
     pub seen: Vec<SeenCandidate>,
+    /// Released finals, by release (`finals::list_client`).
+    pub finals: Vec<finals::FinalClientRow>,
     /// Finals the studio took back and has not released again (`finals::list_client_withdrawn`).
     pub withdrawn: Vec<finals::WithdrawnClientRow>,
     /// The newest history entries, up to `RECENT_HISTORY + 1` (the extra one means "more").
@@ -291,6 +293,7 @@ async fn standing_from(
         .await?
         .into_iter()
         .map(|m| MilestoneLine {
+            id: m.id,
             with_client: reviews
                 .iter()
                 .any(|r| r.milestone_id == m.id && r.state == ReviewState::WithClient),
@@ -306,6 +309,7 @@ async fn standing_from(
         .into_iter()
         .filter_map(|r| {
             Some(SeenCandidate {
+                milestone: r.milestone_id,
                 milestone_name: r.milestone_name,
                 position: r.position,
                 version: r.current_version?,
@@ -317,6 +321,7 @@ async fn standing_from(
             })
         })
         .collect();
+    let released = finals::list_client(conn, project).await?;
     let withdrawn = finals::list_client_withdrawn(conn, project).await?;
     let recent = history::page(conn, project, RECENT_HISTORY as i64 + 1, None)
         .await?
@@ -324,6 +329,7 @@ async fn standing_from(
     Ok(Standing {
         lines,
         seen,
+        finals: released,
         withdrawn,
         recent,
     })

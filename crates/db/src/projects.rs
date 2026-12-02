@@ -10,7 +10,11 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{ClientCompanyId, ProjectId};
-use domain::planning::{ClientReview, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus};
+use domain::planning::{
+    self, ClientReview, HealthReason, MilestoneFacts, MilestoneKind, PlanStatus, ProjectFacts,
+    WorkStatus,
+};
+use domain::studio_home::{HealthReasonCode, HealthReasonView, NextDate};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -225,6 +229,121 @@ pub struct PlanFacts {
     /// SPEC-3: the due days of what else waits on the client (a sent plan, pending date-change
     /// requests), by the one rule `domain::needs_you::client_due_on`.
     pub waiting_due: Vec<NaiveDate>,
+    /// The id and name of each milestone, by position. Live names: never for a client (a draft
+    /// plan's renames are hidden from them; `milestones::list_client` decides what they read).
+    pub milestone_names: HashMap<i32, (Uuid, String)>,
+    /// The oldest pending date-change request. Studio only, like [`Self::health_reason`].
+    pub pending_change: Option<PendingChangeFact>,
+}
+
+/// What a pending date-change request asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingChangeFact {
+    pub milestone: Option<Uuid>,
+    pub milestone_name: String,
+    /// Moves only.
+    pub to: Option<NaiveDate>,
+}
+
+impl PlanFacts {
+    /// No plan at all (a project without any facts).
+    pub fn empty() -> Self {
+        PlanFacts {
+            plan: PlanStatus::Draft,
+            milestones: Vec::new(),
+            pending_date_change: false,
+            ever_sent: false,
+            ever_confirmed: false,
+            client_reviews: Vec::new(),
+            rounds_used: 0,
+            extra_rounds: 0,
+            waiting_due: Vec::new(),
+            milestone_names: HashMap::new(),
+            pending_change: None,
+        }
+    }
+
+    /// The facts the planning rules take.
+    pub fn planning(&self) -> ProjectFacts<'_> {
+        ProjectFacts {
+            plan: self.plan,
+            milestones: &self.milestones,
+            pending_date_change: self.pending_date_change,
+            client_reviews: &self.client_reviews,
+            ever_sent: self.ever_sent,
+            ever_confirmed: self.ever_confirmed,
+        }
+    }
+
+    fn named(&self, position: i32) -> (Option<Uuid>, Option<String>) {
+        match self.milestone_names.get(&position) {
+            Some((id, name)) => (Some(*id), Some(name.clone())),
+            None => (None, None),
+        }
+    }
+
+    /// Why the project is late or at risk, as data (`None`: on track). Studio only. The Projects
+    /// list, the studio home, the project page and the daily summary all read this.
+    pub fn health_reason(&self, today: NaiveDate) -> Option<HealthReasonView> {
+        Some(match planning::health_reason(&self.planning(), today)? {
+            HealthReason::MilestoneLate {
+                position,
+                due,
+                agreed,
+            } => {
+                let (milestone_id, milestone_name) = self.named(position);
+                HealthReasonView {
+                    code: HealthReasonCode::MilestoneLate,
+                    milestone_id,
+                    milestone_name,
+                    due_on: Some(due),
+                    agreed: Some(agreed),
+                    overdue_days: Some((today - due).num_days()),
+                    asked_date: None,
+                }
+            }
+            HealthReason::DateChangeWaiting => HealthReasonView {
+                code: HealthReasonCode::DateChangeWaiting,
+                milestone_id: self.pending_change.as_ref().and_then(|c| c.milestone),
+                milestone_name: self
+                    .pending_change
+                    .as_ref()
+                    .map(|c| c.milestone_name.clone()),
+                due_on: None,
+                agreed: None,
+                overdue_days: None,
+                asked_date: self.pending_change.as_ref().and_then(|c| c.to),
+            },
+            HealthReason::MilestoneOverrun {
+                position,
+                planned_end,
+            } => {
+                let (milestone_id, milestone_name) = self.named(position);
+                HealthReasonView {
+                    code: HealthReasonCode::MilestoneOverrun,
+                    milestone_id,
+                    milestone_name,
+                    due_on: Some(planned_end),
+                    agreed: None,
+                    overdue_days: Some((today - planned_end).num_days()),
+                    asked_date: None,
+                }
+            }
+        })
+    }
+
+    /// The project's next date (studio names).
+    pub fn next_date(&self) -> Option<NextDate> {
+        let m = planning::next_milestone(&self.planning()).copied()?;
+        let (id, name) = self.milestone_names.get(&m.position)?.clone();
+        Some(NextDate {
+            milestone_id: id,
+            milestone_name: name,
+            kind: m.kind,
+            due_on: planning::due(&m),
+            agreed: m.agreed_date.is_some(),
+        })
+    }
 }
 
 type MilestoneFactsRow = (
@@ -236,13 +355,20 @@ type MilestoneFactsRow = (
     chrono::NaiveDate,
     Option<chrono::NaiveDate>,
     bool,
+    Uuid,
+    String,
 );
 
+/// The review states of the projects (`review_state::for_projects(…, Side::Studio)`).
+type Reviews = HashMap<Uuid, Vec<crate::review_state::MilestoneReview>>;
+
+/// The facts of `only` (`None`: every project the caller sees), with a fixed number of
+/// statements. `reviews`: the studio-side review states when the caller has them already.
 async fn load_facts(
     conn: &mut PgConnection,
-    only: Option<ProjectId>,
+    only: Option<&[Uuid]>,
+    reviews: Option<&Reviews>,
 ) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
-    let only = only.map(|p| p.as_uuid());
     let projects: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
         "select p.id, p.plan_status, \
                 p.plan_status <> 'draft' \
@@ -250,7 +376,7 @@ async fn load_facts(
                 p.plan_status = 'confirmed' \
                     or exists (select 1 from app.plan_snapshots s \
                                where s.project_id = p.id and s.confirmed_at is not null) \
-         from app.projects p where ($1::uuid is null or p.id = $1)",
+         from app.projects p where ($1::uuid[] is null or p.id = any($1))",
     )
     .bind(only)
     .fetch_all(&mut *conn)
@@ -262,22 +388,18 @@ async fn load_facts(
                 id,
                 PlanFacts {
                     plan: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
-                    milestones: Vec::new(),
-                    pending_date_change: false,
                     ever_sent,
                     ever_confirmed,
-                    client_reviews: Vec::new(),
-                    rounds_used: 0,
-                    extra_rounds: 0,
-                    waiting_due: Vec::new(),
+                    ..PlanFacts::empty()
                 },
             )
         })
         .collect();
     let milestones: Vec<MilestoneFactsRow> = sqlx::query_as(
         "select project_id, position, kind, status, planned_start, planned_end, agreed_date, \
-                dates_placeholder \
-         from app.milestones where ($1::uuid is null or project_id = $1) order by project_id, position",
+                dates_placeholder, id, name \
+         from app.milestones where ($1::uuid[] is null or project_id = any($1)) \
+         order by project_id, position",
     )
     .bind(only)
     .fetch_all(&mut *conn)
@@ -291,6 +413,8 @@ async fn load_facts(
         planned_end,
         agreed_date,
         dates_placeholder,
+        id,
+        name,
     ) in milestones
     {
         if let (Some(facts), Some(kind), Some(status)) = (
@@ -298,6 +422,7 @@ async fn load_facts(
             MilestoneKind::parse(&kind),
             WorkStatus::parse(&status),
         ) {
+            facts.milestone_names.insert(position, (id, name));
             facts.milestones.push(MilestoneFacts {
                 position,
                 kind,
@@ -309,27 +434,38 @@ async fn load_facts(
             });
         }
     }
-    let pending: Vec<Uuid> = sqlx::query_scalar(
-        "select distinct project_id from app.date_change_requests \
-         where status = 'pending' and ($1::uuid is null or project_id = $1)",
+    let pending: Vec<(Uuid, Option<Uuid>, String, Option<NaiveDate>)> = sqlx::query_as(
+        "select distinct on (project_id) project_id, milestone_id, milestone_name, to_date \
+         from app.date_change_requests \
+         where status = 'pending' and ($1::uuid[] is null or project_id = any($1)) \
+         order by project_id, requested_at, id",
     )
     .bind(only)
     .fetch_all(&mut *conn)
     .await?;
-    for project in pending {
+    for (project, milestone, milestone_name, to) in pending {
         if let Some(facts) = out.get_mut(&project) {
             facts.pending_date_change = true;
+            facts.pending_change = Some(PendingChangeFact {
+                milestone,
+                milestone_name,
+                to,
+            });
         }
     }
-    let ids: Vec<ProjectId> = out.keys().copied().map(ProjectId).collect();
-    for (project, reviews) in crate::review_state::client_reviews(&mut *conn, &ids).await? {
+    let held = match reviews {
+        Some(r) => crate::review_state::held_by_client(r),
+        None => {
+            let ids: Vec<ProjectId> = out.keys().copied().map(ProjectId).collect();
+            crate::review_state::client_reviews(&mut *conn, &ids).await?
+        }
+    };
+    for (project, reviews) in held {
         if let Some(facts) = out.get_mut(&project) {
             facts.client_reviews = reviews;
         }
     }
-    for (project, (used, extra)) in
-        crate::review_state::round_counts(&mut *conn, only.map(ProjectId)).await?
-    {
+    for (project, (used, extra)) in crate::review_state::round_counts(&mut *conn, only).await? {
         if let Some(facts) = out.get_mut(&project) {
             facts.rounds_used = used;
             facts.extra_rounds = extra;
@@ -343,7 +479,7 @@ async fn load_facts(
 /// and of each pending date-change request, on each project's studio calendar.
 async fn waiting_due(
     conn: &mut PgConnection,
-    only: Option<Uuid>,
+    only: Option<&[Uuid]>,
     out: &mut HashMap<Uuid, PlanFacts>,
 ) -> Result<(), sqlx::Error> {
     use domain::needs_you::{NeedKind, client_due_on};
@@ -353,13 +489,13 @@ async fn waiting_due(
          select distinct on (s.project_id) s.project_id, p.studio_id, 'plan'::text, s.sent_at \
          from app.plan_snapshots s join app.projects p on p.id = s.project_id \
          where p.plan_status = 'sent' and s.status in ('sent', 'confirmed') \
-         and ($1::uuid is null or s.project_id = $1) \
+         and ($1::uuid[] is null or s.project_id = any($1)) \
          and s.status = 'sent' \
          order by s.project_id, s.version desc) plans \
          union all \
          select r.project_id, p.studio_id, 'change', r.requested_at \
          from app.date_change_requests r join app.projects p on p.id = r.project_id \
-         where r.status = 'pending' and ($1::uuid is null or r.project_id = $1)",
+         where r.status = 'pending' and ($1::uuid[] is null or r.project_id = any($1))",
     )
     .bind(only)
     .fetch_all(&mut *conn)
@@ -392,11 +528,23 @@ pub async fn facts(
     conn: &mut PgConnection,
     id: ProjectId,
 ) -> Result<Option<PlanFacts>, sqlx::Error> {
-    Ok(load_facts(conn, Some(id)).await?.remove(&id.as_uuid()))
+    Ok(load_facts(conn, Some(&[id.as_uuid()]), None)
+        .await?
+        .remove(&id.as_uuid()))
+}
+
+/// The planning facts of `ids` (the visible ones), from their studio-side review states. The
+/// same rules as [`facts_all`], which they share.
+pub async fn facts_many(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    reviews: &Reviews,
+) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
+    load_facts(conn, Some(ids), Some(reviews)).await
 }
 
 /// The planning facts of every project the caller can see, keyed by project id. The notifier has
 /// no user context and gets every studio's: it picks its projects from the map (the digest does).
 pub async fn facts_all(conn: &mut PgConnection) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
-    load_facts(conn, None).await
+    load_facts(conn, None, None).await
 }

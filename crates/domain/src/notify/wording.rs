@@ -623,7 +623,8 @@ pub fn sentence(s: &str) -> String {
 
 /// The headings of the digest's sections; [`email_html`] draws a body that starts with one of
 /// them as headings and lists, each project a link (P-1).
-pub const DIGEST_HEADINGS: [&str; 6] = [
+pub const DIGEST_HEADINGS: [&str; 7] = [
+    "Needs you",
     "Waiting on the client",
     "Overdue",
     "At risk",

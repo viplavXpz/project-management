@@ -3,6 +3,9 @@
 //! - `POST /api/projects/{id}/delay-flags` (`date_change.request`: the lead decides what to do
 //!   about a delay): `201 {id}`; `422 not_late | invalid_note`.
 //! - `GET /api/projects/{id}/delay-flags` (`delay_flag.view`).
+//! - `POST /api/projects/{id}/delay-flags/{fid}/settle` (`date_change.request`): `204`. The dates
+//!   stay as they are: the delay leaves the studio home's "needs you" (asking the client for a
+//!   new date settles it by itself). The flag stays. Settling twice is fine.
 //!
 //! Nothing shifts automatically; the flag is evidence the lead can act on.
 
@@ -11,13 +14,13 @@ use axum::{
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use chrono::NaiveDate;
 use db::delay_flags::{FlagOutcome, NewFlag};
 use db::tx::with_user;
 use domain::capability::Cap;
-use domain::ids::MilestoneId;
+use domain::ids::{DelayFlagId, MilestoneId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,11 +28,13 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    scope::{instant, parse_project_id, require_in},
+    scope::{instant, parse_id, parse_project_id, require_in},
 };
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/projects/{id}/delay-flags", get(list).post(create))
+    Router::new()
+        .route("/api/projects/{id}/delay-flags", get(list).post(create))
+        .route("/api/projects/{id}/delay-flags/{fid}/settle", post(settle))
 }
 
 const NOTE_MAX_CHARS: usize = 500;
@@ -103,6 +108,9 @@ pub struct DelayFlagView {
     /// `manual` now; `auto` once reviews create flags themselves (Plan 4).
     pub source: String,
     pub created_at: String,
+    /// When somebody decided that the dates stay as they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<String>,
 }
 
 #[utoipa::path(
@@ -137,15 +145,44 @@ async fn list(
                 note: f.note,
                 source: f.source,
                 created_at: instant(f.created_at),
+                settled_at: f.settled_at.map(instant),
             })
             .collect(),
     ))
 }
 
+#[utoipa::path(
+    post, path = "/api/projects/{id}/delay-flags/{fid}/settle", tag = "planning",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("fid" = uuid::Uuid, Path, description = "Delay flag id")),
+    responses((status = 204), (status = 403), (status = 404),
+              (status = 422, description = "project_archived"))
+)]
+async fn settle(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw, raw_f)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::DateChangeRequest, project)?;
+    let flag: DelayFlagId = parse_id(&raw_f)?;
+    let now = state.clock.now();
+    let found = with_user(&state.db, p.user_id, async |c| {
+        db::delay_flags::settle(c, project, flag, p.user_id, now).await
+    })
+    .await?;
+    if found {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(create, list),
+    paths(create, list, settle),
     components(schemas(CreateFlag, CreatedFlag, DelayFlagView))
 )]
 pub struct Doc;

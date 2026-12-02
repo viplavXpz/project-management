@@ -477,6 +477,56 @@ async fn client_stream_never_gets_studio_hints(pool: PgPool) {
     assert_eq!(c[0]["s"], w.version.to_string());
 }
 
+/// UX redesign S2 (owner answer 5): a project getting into trouble, a client delay and its
+/// settling say nothing to the client. A hint names a topic and ids, never a state.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_stream_never_says_at_risk(pool: PgPool) {
+    let w = world(pool).await;
+    let mut client = w.open(w.client).await;
+    let flag: Uuid = sqlx::query_scalar(
+        "insert into app.client_delay_flags (studio_id, project_id, milestone_id, expected_on,          arrived_on, source, created_at)          values ($1, $2, $3, '2026-11-20', '2026-11-24', 'auto', now()) returning id",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.a.as_uuid())
+    .bind(w.milestone.as_uuid())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "update app.client_delay_flags set settled_at = now(), settled_by = $2 where id = $1",
+    )
+    .bind(flag)
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let seen = w.settle(&mut client).await;
+    assert!(
+        changes(&seen).is_empty(),
+        "delays are the studio's: {seen:?}"
+    );
+    // At risk for the studio: the milestone ran past its planned end, and a change is asked for.
+    sqlx::query(
+        "update app.milestones set planned_start = '2026-11-20', planned_end = '2026-11-25'          where id = $1",
+    )
+    .bind(w.milestone.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let seen = w.settle(&mut client).await;
+    for e in &seen {
+        assert!(!e.data.to_lowercase().contains("risk"), "{e:?}");
+    }
+    for c in changes(&seen) {
+        let mut keys: Vec<&String> = c.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert!(
+            keys.iter().all(|k| ["p", "s", "t"].contains(&k.as_str())),
+            "a hint is a topic and ids: {c}"
+        );
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn studio_stream_never_gets_drafts(pool: PgPool) {
     let w = world(pool).await;

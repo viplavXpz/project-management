@@ -381,7 +381,10 @@ async fn client_overdue_days_studio_only(pool: PgPool) {
     // Clients read when it was due, never how late, in no response.
     let client = w.project(&w.riya_s).await;
     assert_eq!(client["turn_due_on"], "2026-11-28");
-    assert_eq!(client["health"], "on_track");
+    assert!(
+        client.get("health").is_none() && client.get("late").is_none(),
+        "{client}"
+    );
     for body in [
         client,
         w.ok(Method::GET, "/api/projects", &w.riya_s, None).await,

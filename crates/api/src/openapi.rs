@@ -81,6 +81,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         // Plan 6 client home and progress.
         ("client_progress", routes::client_progress::Doc::openapi()),
         ("client_home", routes::client_home::Doc::openapi()),
+        // UX redesign S2.
+        ("studio_home", routes::studio_home::Doc::openapi()),
     ]
 }
 

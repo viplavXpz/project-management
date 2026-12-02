@@ -23,6 +23,8 @@ pub struct DelayFlagRow {
     pub source: String,
     pub flagged_by: Option<UserId>,
     pub created_at: DateTime<Utc>,
+    /// Somebody decided the dates stay as they are.
+    pub settled_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +159,57 @@ pub async fn create_auto(
     Ok(Some(id))
 }
 
+/// The studio decided what a client delay does to the dates: nothing. The flag stays as evidence
+/// and leaves the studio home. `false` when there is no such flag on the project for the caller.
+/// Settling twice is the same as once. Audited.
+pub async fn settle(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    flag: DelayFlagId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let found: Option<Option<DateTime<Utc>>> = sqlx::query_scalar(
+        "select settled_at from app.client_delay_flags where id = $1 and project_id = $2",
+    )
+    .bind(flag.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(settled) = found else {
+        return Ok(false);
+    };
+    if settled.is_some() {
+        return Ok(true);
+    }
+    let changed = sqlx::query(
+        "update app.client_delay_flags set settled_at = $2, settled_by = $3 \
+         where id = $1 and settled_at is null",
+    )
+    .bind(flag.as_uuid())
+    .bind(now)
+    .bind(by.as_uuid())
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if changed == 1 {
+        record(
+            conn,
+            AuditEntry {
+                actor: Some(by),
+                preview_of: None,
+                action: "delay_flag.settled",
+                target_type: "project",
+                target_id: Some(project.as_uuid()),
+                data: serde_json::json!({ "flag": flag }),
+                at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(true)
+}
+
 type Raw = (
     Uuid,
     Option<Uuid>,
@@ -167,6 +220,7 @@ type Raw = (
     String,
     Option<Uuid>,
     DateTime<Utc>,
+    Option<DateTime<Utc>>,
 );
 
 pub async fn list(
@@ -175,7 +229,7 @@ pub async fn list(
 ) -> Result<Vec<DelayFlagRow>, sqlx::Error> {
     let rows: Vec<Raw> = sqlx::query_as(
         "select f.id, f.milestone_id, m.name, f.expected_on, f.arrived_on, f.note, f.source, \
-                f.flagged_by, f.created_at \
+                f.flagged_by, f.created_at, f.settled_at \
          from app.client_delay_flags f left join app.milestones m on m.id = f.milestone_id \
          where f.project_id = $1 order by f.created_at desc, f.id desc",
     )
@@ -185,7 +239,18 @@ pub async fn list(
     Ok(rows
         .into_iter()
         .map(
-            |(id, milestone, name, expected_on, arrived_on, note, source, by, created_at)| {
+            |(
+                id,
+                milestone,
+                name,
+                expected_on,
+                arrived_on,
+                note,
+                source,
+                by,
+                created_at,
+                settled_at,
+            )| {
                 DelayFlagRow {
                     id: DelayFlagId(id),
                     milestone_id: milestone.map(MilestoneId),
@@ -197,6 +262,7 @@ pub async fn list(
                     source,
                     flagged_by: by.map(UserId),
                     created_at,
+                    settled_at,
                 }
             },
         )

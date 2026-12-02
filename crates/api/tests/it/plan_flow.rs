@@ -680,7 +680,10 @@ async fn a_draft_plan_is_invisible_to_the_client(pool: PgPool) {
         seen.get("delivery_date").is_none(),
         "no delivery date from a draft: {seen}"
     );
-    assert_eq!(seen["health"], "on_track");
+    assert!(
+        seen.get("health").is_none() && seen.get("late").is_none(),
+        "{seen}"
+    );
     // The studio still sees its own draft.
     let (_, studio) = call(&w, Method::GET, &project, &w.lena_s, None).await;
     assert_eq!(studio["delivery_date"], "2026-12-15");

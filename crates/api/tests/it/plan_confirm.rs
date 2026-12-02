@@ -468,6 +468,21 @@ async fn date_change_flow_end_to_end(pool: PgPool) {
         ),
         (Some("at_risk"), Some("client"), Some("with_client"))
     );
+    // Why, as data; the client reads nothing of it (owner answer 5).
+    assert_eq!(
+        project["health_reason"],
+        json!({
+            "code": "date_change_waiting",
+            "milestone_id": w.review.as_uuid(),
+            "milestone_name": "Layout review",
+            "asked_date": "2026-12-12",
+        })
+    );
+    let (_, seen) = call(&w, Method::GET, &project_uri(&w), &w.riya_s, None).await;
+    assert!(
+        seen.get("health").is_none() && !seen.to_string().contains("risk"),
+        "{seen}"
+    );
     let (_, ms) = call(
         &w,
         Method::GET,

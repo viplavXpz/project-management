@@ -11,7 +11,9 @@
 //!   `withdrawn_finals` (never who withdrew), `recent_history` (the newest 5 as the history
 //!   route reads them for a client; recorded entries carry how/when/note and never the
 //!   recorder) and `history_more`.
-//! - Lateness is never a field: items carry `due_on` only (D21; SPEC-3: a plan or date change
+//! - UX redesign S2 adds `your_turn` (the first need the caller can do something about),
+//!   `timeline` (one row per step, with its latest shared version) and `files_ready`.
+//! - Lateness is never a field of an item: items carry `due_on` only (D21; SPEC-3: a plan or date change
 //!   two working days after it was sent, a review its feedback day).
 //! - One read-only transaction per response (`statement_timeout` 5 s).
 
@@ -22,12 +24,16 @@ use axum::{
 };
 use chrono::NaiveDate;
 use db::tx::with_user_read_only;
+use domain::can::can;
 use domain::capability::Cap;
+use domain::media::MediaKind;
 use domain::needs_you::{Need, NeedDetail, NeedKind, needs, powers_of};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, today_ist};
 use domain::principal::Side;
-use domain::progress::{ProgressStep, latest_seen, next_from_us, progress_steps};
+use domain::progress::{
+    ProgressStep, TimelineState, latest_seen, next_from_us, progress_steps, timeline_state,
+};
 use domain::review::ReviewState;
 use serde::Serialize;
 use uuid::Uuid;
@@ -147,6 +153,56 @@ pub struct WithdrawnFinalView {
     pub reason: String,
 }
 
+/// The latest version of a step the client was given.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct TimelineVersion {
+    pub version_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_number: Option<i32>,
+    pub shared_on: NaiveDate,
+    pub state: ReviewState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_on: Option<NaiveDate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_behalf: Option<SeenOnBehalf>,
+}
+
+/// One step of the project, as the client reads the plan.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct TimelineRow {
+    pub milestone_id: Uuid,
+    pub name: String,
+    pub kind: MilestoneKind,
+    pub state: TimelineState,
+    /// Absent when the client is shown no date (internal steps, a plan never sent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<NaiveDate>,
+    /// The client agreed to `due_on`.
+    pub agreed: bool,
+    /// Absent before the first share, and for who may not open versions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<TimelineVersion>,
+}
+
+/// A released file. Download: `POST /api/projects/{id}/files/{file_id}/download`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReadyFile {
+    pub file_id: Uuid,
+    /// The item's name, never the file's own.
+    pub name: String,
+    pub media_kind: MediaKind,
+    pub size_bytes: i64,
+}
+
+/// The final files the client can download now.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct FilesReady {
+    /// The day of the latest release.
+    pub released_on: NaiveDate,
+    /// Newest release first.
+    pub files: Vec<ReadyFile>,
+}
+
 /// The client's progress on one project. Plan 6 S2 adds the contact.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ClientProgress {
@@ -154,6 +210,15 @@ pub struct ClientProgress {
     pub today: NaiveDate,
     /// What waits on the client, in the within-project order (D4).
     pub needs_you: Vec<NeedItem>,
+    /// "Your turn": the first item of `needs_you` the caller can do something about and that does
+    /// not wait for another one. Absent when it is nobody's turn, or a colleague's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub your_turn: Option<NeedItem>,
+    /// Every step the client sees, in plan order.
+    pub timeline: Vec<TimelineRow>,
+    /// Present when final files are released and the caller may download them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files_ready: Option<FilesReady>,
     /// The first milestone the studio owes (D11); absent when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_from_us: Option<NextFromUsView>,
@@ -307,6 +372,58 @@ async fn progress(
             .recorded
             .map(|(via, agreed_on)| SeenOnBehalf { via, agreed_on }),
     });
+    let see_versions = powers.open_review;
+    let timeline = standing
+        .lines
+        .iter()
+        .map(|l| {
+            let seen = standing.seen.iter().find(|s| s.milestone == l.id);
+            TimelineRow {
+                milestone_id: l.id.as_uuid(),
+                name: l.name.clone(),
+                kind: l.kind,
+                state: timeline_state(l.kind, l.status, seen.map(|s| s.state)),
+                due_on: l.due_on,
+                agreed: l.agreed,
+                version: seen.filter(|_| see_versions).map(|s| TimelineVersion {
+                    version_id: s.version.as_uuid(),
+                    client_number: s.client_number,
+                    shared_on: s.shared_on,
+                    state: s.state,
+                    approved_on: s.approved_on,
+                    on_behalf: s
+                        .recorded
+                        .map(|(via, agreed_on)| SeenOnBehalf { via, agreed_on }),
+                }),
+            }
+        })
+        .collect();
+    let files_ready = standing
+        .finals
+        .last()
+        .map(|f| today_ist(f.released_at))
+        .filter(|_| can(&p, Cap::FinalDownload, Some(project)))
+        .map(|released_on| FilesReady {
+            released_on,
+            files: standing
+                .finals
+                .iter()
+                .rev()
+                .flat_map(|f| &f.items)
+                .map(|i| ReadyFile {
+                    file_id: i.file_id.as_uuid(),
+                    name: i.slot_name.clone(),
+                    media_kind: i.media_kind,
+                    size_bytes: i.size_bytes,
+                })
+                .collect(),
+        });
+    let waiting = needs(&facts, powers);
+    let your_turn = waiting
+        .iter()
+        .find(|n| n.can_act && n.can_open && !n.blocked_by_plan)
+        .cloned()
+        .map(|n| need_item(n, preview));
     let withdrawn_finals = standing
         .withdrawn
         .into_iter()
@@ -326,10 +443,10 @@ async fn progress(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(ClientProgress {
         today,
-        needs_you: needs(&facts, powers)
-            .into_iter()
-            .map(|n| need_item(n, preview))
-            .collect(),
+        needs_you: waiting.into_iter().map(|n| need_item(n, preview)).collect(),
+        your_turn,
+        timeline,
+        files_ready,
         next_from_us: next,
         latest_seen: seen,
         withdrawn_finals,
@@ -359,7 +476,12 @@ async fn progress(
         ReviewState,
         Channel,
         ContactItem,
-        ProgressStep
+        ProgressStep,
+        TimelineRow,
+        TimelineState,
+        TimelineVersion,
+        FilesReady,
+        ReadyFile
     ))
 )]
 pub struct Doc;

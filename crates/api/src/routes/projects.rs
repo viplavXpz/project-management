@@ -11,6 +11,8 @@
 //! `404 not_found`. Errors: `409 code_taken`, `422 invalid_code | invalid_name | invalid_job_type |
 //! invalid_round_limit | invalid_send_mode | unknown_company | unknown_template`.
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State, rejection::JsonRejection},
@@ -25,10 +27,11 @@ use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
 use domain::planning::{
-    Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, client_overdue_days,
-    delivery_date, health, plan_update, stage, today_ist, turn, turn_due_with,
+    Health, PlanStatus, PlanUpdate, Stage, Turn, client_late, client_overdue_days, delivery_date,
+    health, plan_update, stage, today_ist, turn, turn_due_with,
 };
 use domain::principal::{Principal, Side};
+use domain::studio_home::{HealthReasonCode, HealthReasonView};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -80,6 +83,10 @@ pub struct ProjectSummaryStudio {
     pub archived: bool,
     pub stage: Stage,
     pub health: Health,
+    /// Why, as data (the daily summary's own source). Present exactly when `health` is not
+    /// `on_track`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_reason: Option<HealthReasonView>,
     pub turn: Turn,
     /// A plan confirmed before is being changed: `not_sent` or `waiting_for_client`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,7 +108,15 @@ pub struct ProjectSummaryStudio {
     pub created_on: NaiveDate,
 }
 
-/// What client users see of a project. No code, company, job type or members.
+/// The agreed date that was missed: the client's one sentence about lateness (owner answer 5).
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ClientLate {
+    pub milestone_name: String,
+    pub agreed_date: NaiveDate,
+}
+
+/// What client users see of a project. No health (At risk and the reasons behind it are the
+/// studio's): only `late`. No code, company, job type or members.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProjectSummaryClient {
     pub id: Uuid,
@@ -115,8 +130,9 @@ pub struct ProjectSummaryClient {
     /// Archived: still readable, nothing can be changed or uploaded.
     pub archived: bool,
     pub stage: Stage,
-    /// Judged on the dates the client was given only.
-    pub health: Health,
+    /// Present only when an agreed date was missed: the earliest one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub late: Option<ClientLate>,
     pub turn: Turn,
     /// The studio is changing a plan confirmed before (`not_sent`), or the change waits for the
     /// client (`waiting_for_client`).
@@ -137,8 +153,6 @@ struct Computed {
     stage: Stage,
     /// The studio's view: internal overruns count as At risk.
     health: Health,
-    /// The client's view: client-facing dates only.
-    client_health: Health,
     turn: Turn,
     delivery_date: Option<NaiveDate>,
     plan_update: Option<PlanUpdate>,
@@ -148,18 +162,10 @@ struct Computed {
 }
 
 fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
-    let f = ProjectFacts {
-        plan: facts.plan,
-        milestones: &facts.milestones,
-        pending_date_change: facts.pending_date_change,
-        client_reviews: &facts.client_reviews,
-        ever_sent: facts.ever_sent,
-        ever_confirmed: facts.ever_confirmed,
-    };
+    let f = facts.planning();
     Computed {
         stage: stage(&f),
         health: health(&f, today),
-        client_health: client_health(&f, today),
         turn: turn(&f),
         delivery_date: delivery_date(&f),
         plan_update: plan_update(&f),
@@ -170,20 +176,6 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
 
 fn rounds(n: u32) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
-}
-
-fn empty_facts() -> PlanFacts {
-    PlanFacts {
-        plan: PlanStatus::Draft,
-        milestones: Vec::new(),
-        pending_date_change: false,
-        ever_sent: false,
-        ever_confirmed: false,
-        client_reviews: Vec::new(),
-        rounds_used: 0,
-        extra_rounds: 0,
-        waiting_due: Vec::new(),
-    }
 }
 
 fn note_view(note: Option<&(String, DateTime<Utc>)>) -> Option<NoteView> {
@@ -197,7 +189,7 @@ fn plan_status_of(text: &str) -> PlanStatus {
     PlanStatus::parse(text).unwrap_or(PlanStatus::Draft)
 }
 
-fn studio_view(
+pub(crate) fn studio_view(
     row: StudioProject,
     facts: &PlanFacts,
     note: Option<&(String, DateTime<Utc>)>,
@@ -218,6 +210,7 @@ fn studio_view(
         archived: row.archived_at.is_some(),
         stage: c.stage,
         health: c.health,
+        health_reason: facts.health_reason(today),
         turn: c.turn,
         plan_update: c.plan_update,
         delivery_date: c.delivery_date,
@@ -228,9 +221,49 @@ fn studio_view(
     }
 }
 
+/// The missed agreed date of each project that has one, with the milestone's name as the client
+/// reads it: `milestones::list_client_many` (while a sent plan is being changed, the plan they
+/// were last sent), never the live one.
+async fn client_lates(
+    c: &mut sqlx::PgConnection,
+    facts: &HashMap<Uuid, PlanFacts>,
+    today: NaiveDate,
+) -> Result<HashMap<Uuid, ClientLate>, sqlx::Error> {
+    let late: Vec<(Uuid, Uuid, NaiveDate)> = facts
+        .iter()
+        .filter_map(|(project, f)| {
+            let (position, agreed) = client_late(&f.planning(), today)?;
+            let (milestone, _) = f.milestone_names.get(&position)?;
+            Some((*project, *milestone, agreed))
+        })
+        .collect();
+    if late.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<ProjectId> = late.iter().map(|(p, ..)| ProjectId(*p)).collect();
+    let shown = db::milestones::list_client_many(c, &ids).await?;
+    Ok(late
+        .into_iter()
+        .filter_map(|(project, milestone, agreed_date)| {
+            let m = shown
+                .get(&project)?
+                .iter()
+                .find(|m| m.id.as_uuid() == milestone)?;
+            Some((
+                project,
+                ClientLate {
+                    milestone_name: m.name.clone(),
+                    agreed_date,
+                },
+            ))
+        })
+        .collect())
+}
+
 fn client_view(
     row: ClientProject,
     facts: &PlanFacts,
+    late: Option<ClientLate>,
     note: Option<&(String, DateTime<Utc>)>,
     today: NaiveDate,
 ) -> ProjectSummaryClient {
@@ -253,7 +286,7 @@ fn client_view(
         plan_status: plan_status_of(&row.plan_status),
         archived: row.archived,
         stage: c.stage,
-        health: c.client_health,
+        late,
         turn: c.turn,
         plan_update: c.plan_update,
         delivery_date: c.delivery_date,
@@ -291,7 +324,7 @@ async fn list(
                 Ok::<_, ApiError>((rows, facts, notes))
             })
             .await?;
-            let blank = empty_facts();
+            let blank = PlanFacts::empty();
             let out: Vec<ProjectSummaryStudio> = rows
                 .into_iter()
                 .filter(|r| visible(r.id))
@@ -303,20 +336,27 @@ async fn list(
             Ok(Json(out).into_response())
         }
         Side::Client => {
-            let (rows, facts, notes) = with_user(&state.db, p.user_id, async |c| {
+            let (rows, facts, notes, mut late) = with_user(&state.db, p.user_id, async |c| {
                 let rows = db::projects::list_client(c).await?;
                 let facts = db::projects::facts_all(c).await?;
                 let notes = db::notes::current_all(c).await?;
-                Ok::<_, ApiError>((rows, facts, notes))
+                let late = client_lates(c, &facts, today).await?;
+                Ok::<_, ApiError>((rows, facts, notes, late))
             })
             .await?;
-            let blank = empty_facts();
+            let blank = PlanFacts::empty();
             let out: Vec<ProjectSummaryClient> = rows
                 .into_iter()
                 .filter(|r| visible(r.id))
                 .map(|r| {
                     let id = r.id;
-                    client_view(r, facts.get(&id).unwrap_or(&blank), notes.get(&id), today)
+                    client_view(
+                        r,
+                        facts.get(&id).unwrap_or(&blank),
+                        late.remove(&id),
+                        notes.get(&id),
+                        today,
+                    )
                 })
                 .collect();
             Ok(Json(out).into_response())
@@ -346,7 +386,7 @@ async fn detail(
             let (facts, note) = with_user(&state.db, p.user_id, async |c| {
                 let facts = db::projects::facts(c, id)
                     .await?
-                    .unwrap_or_else(empty_facts);
+                    .unwrap_or_else(PlanFacts::empty);
                 let note = db::notes::current(c, id).await?;
                 Ok::<_, ApiError>((facts, note))
             })
@@ -358,15 +398,18 @@ async fn detail(
                 db::projects::get_client(c, id).await
             })
             .await?;
-            let (facts, note) = with_user(&state.db, p.user_id, async |c| {
+            let (facts, note, late) = with_user(&state.db, p.user_id, async |c| {
                 let facts = db::projects::facts(c, id)
                     .await?
-                    .unwrap_or_else(empty_facts);
+                    .unwrap_or_else(PlanFacts::empty);
+                let facts = HashMap::from([(id.as_uuid(), facts)]);
+                let late = client_lates(c, &facts, today).await?.remove(&id.as_uuid());
                 let note = db::notes::current(c, id).await?;
-                Ok::<_, ApiError>((facts, note))
+                Ok::<_, ApiError>((facts, note, late))
             })
             .await?;
-            Ok(Json(client_view(row, &facts, note.as_ref(), today)).into_response())
+            let facts = &facts[&id.as_uuid()];
+            Ok(Json(client_view(row, facts, late, note.as_ref(), today)).into_response())
         }
     }
 }
@@ -740,6 +783,9 @@ enum ProjectDetailDoc {
     components(schemas(
         ProjectSummaryStudio,
         ProjectSummaryClient,
+        ClientLate,
+        HealthReasonView,
+        HealthReasonCode,
         NoteView,
         Counters,
         CreateProject,

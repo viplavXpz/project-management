@@ -106,6 +106,10 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         // Plan 6 client home and progress.
         ("/api/projects/{id}/progress", &["get"]),
         ("/api/me/home", &["get"]),
+        // UX redesign S2.
+        ("/api/home/studio", &["get"]),
+        ("/api/projects/{id}/overview", &["get"]),
+        ("/api/projects/{id}/delay-flags/{fid}/settle", &["post"]),
     ] {
         let item = paths
             .get(path)
@@ -136,8 +140,8 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "archived",
             "delivery_date",
             "extra_rounds",
-            "health",
             "id",
+            "late",
             "name",
             "plan_status",
             "plan_update",
@@ -161,6 +165,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
             "extra_rounds",
             "feedback_send_mode",
             "health",
+            "health_reason",
             "id",
             "job_type",
             "name",

@@ -48,6 +48,7 @@ pub mod schedule;
 pub mod sharing;
 pub mod slots;
 pub mod snapshots;
+pub mod studio_home;
 pub mod tasks;
 pub mod templates;
 pub mod uploads;
