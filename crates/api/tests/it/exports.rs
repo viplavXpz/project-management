@@ -248,7 +248,7 @@ async fn csv_has_bom_crlf_and_header(pool: PgPool) {
         "\"Decision history\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\",\"\""
     );
     assert!(
-        lines[1].starts_with("\"Project\",\"KES-1 · Alpha\""),
+        lines[1].starts_with("\"Project\",\"Alpha\""),
         "{}",
         lines[1]
     );

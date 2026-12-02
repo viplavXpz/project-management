@@ -55,15 +55,11 @@ pub fn html_document(h: &ExportHeader, rows: &[ExportRow], fingerprint: &str) ->
     let e = html_escape;
     let mut out = String::with_capacity(2048 + rows.len() * 400);
     out.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">");
-    out.push_str(&format!(
-        "<title>Decision history · {} · {}</title>",
-        e(&h.code),
-        e(&h.name)
-    ));
+    out.push_str(&format!("<title>Decision history · {}</title>", e(&h.name)));
     out.push_str(&format!("<style>{STYLE}</style></head><body>"));
     out.push_str("<h1>Decision history</h1><dl class=\"head\">");
     for (k, v) in [
-        ("Project", format!("{} · {}", h.code, h.name)),
+        ("Project", h.name.clone()),
         ("Client", h.company.clone()),
         (
             "Exported by",

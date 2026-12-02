@@ -64,6 +64,7 @@ export class CommentStore {
 	private cursor: string | null = null;
 	private fetcher: typeof fetch;
 	private polling: Promise<void> | null = null;
+	private refreshing: Promise<void> | null = null;
 	private order = createReadOrder();
 
 	constructor(o: StoreOptions) {
@@ -139,14 +140,25 @@ export class CommentStore {
 
 	/** The changes since the last read (one request at a time). */
 	poll(): Promise<void> {
-		this.polling ??= this.load(this.cursor).finally(() => (this.polling = null));
+		// After a full read under way: its answer says more than the changes do (a "Looks good" is not
+		// part of the comment), so a quicker poll must not push it out of the order.
+		this.polling ??= (async () => {
+			await this.refreshing;
+			await this.load(this.cursor);
+		})().finally(() => (this.polling = null));
 		return this.polling;
 	}
 
 	/** The whole list again (after a write of one's own). */
 	async refresh(): Promise<void> {
-		await this.polling;
-		await this.load(null);
+		const before = this.polling;
+		const mine = (async () => {
+			await before;
+			await this.load(null);
+		})();
+		this.refreshing = mine;
+		await mine;
+		if (this.refreshing === mine) this.refreshing = null;
 	}
 
 	/** Poll while the page is open; returns the function that stops it. */

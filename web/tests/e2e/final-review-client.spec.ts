@@ -64,6 +64,18 @@ test('a_declined_change_counts_in_the_second_review_with_its_reason', async ({ p
 	await expect(actions(page)).toContainText('Approved by you');
 });
 
+test('fine_without_it_survives_a_reload', async ({ page, request }) => {
+	const f = await declined(page, request);
+	await openReview(page, f);
+	await page.getByTestId('all-good').click();
+	await page.getByTestId('not-made').getByRole('button', { name: 'Fine without it' }).click();
+	await expect(page.getByTestId('approve')).toHaveText('Approve without 1 change');
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('approve')).toHaveText('Approve without 1 change');
+	await expect(page.getByTestId('not-made').getByRole('button', { name: 'Fine without it' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('an_answer_can_be_changed_and_the_unsent_comment_goes_with_undo', async ({ page, request }) => {
 	const f = await declined(page, request);
 	await openReview(page, f);
