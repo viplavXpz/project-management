@@ -483,7 +483,8 @@ test('a lead takes a project with no template all the way to the client', async 
 test('a lead can open the admin area for client companies', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/');
-	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin' }).click();
+	await page.getByTestId('account').click();
+	await page.getByRole('menuitem', { name: 'Admin' }).click();
 	await expect(page).toHaveURL(/\/admin\/clients$/);
 	await expect(page.getByRole('heading', { name: 'Clients' })).toBeVisible();
 	await page.goto('/admin');

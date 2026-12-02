@@ -325,6 +325,10 @@ input[type='radio'] {
 	padding: var(--space-5);
 }
 
+section.card + section.card {
+	margin-top: var(--space-5);
+}
+
 .muted {
 	color: var(--text-2);
 }
@@ -336,6 +340,7 @@ input[type='radio'] {
 /* Hint under a field or button. */
 .hint {
 	font: var(--t-label);
+	font-weight: 400;
 	color: var(--text-2);
 	margin: var(--space-1) 0 0;
 }
@@ -373,6 +378,15 @@ section {
 	input[type='radio'] {
 		width: 22px;
 		height: 22px;
+	}
+}
+
+/* iOS zooms the page into any field under 16px. */
+@media (max-width: 767px) {
+	input,
+	select,
+	textarea {
+		font-size: 16px !important;
 	}
 }
 

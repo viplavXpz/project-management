@@ -78,6 +78,9 @@
 		color: var(--text-2);
 		margin: 0;
 	}
+	p {
+		font-weight: 400;
+	}
 	.err {
 		color: var(--danger);
 	}

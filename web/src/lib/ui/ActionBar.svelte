@@ -79,6 +79,7 @@
 	p {
 		margin: 0;
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	.buttons {

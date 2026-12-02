@@ -139,7 +139,7 @@
 	background: var(--surface-3);
 }
 .ui-item[data-disabled] {
-	opacity: 0.5;
+	color: var(--text-2);
 	cursor: not-allowed;
 }
 .ui-item.danger {
@@ -471,7 +471,6 @@ input.ui-field {
 	animation: ui-slide-in var(--slide);
 }
 .ui-side.sheet {
-	z-index: var(--z-dialog);
 	width: 100%;
 	border: 0;
 }

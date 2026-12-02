@@ -48,7 +48,7 @@ test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/roles');
 	await page.getByRole('button', { name: /^Preview as Artist/ }).click();
-	await page.waitForURL(/\/$/);
+	await page.waitForURL(/\/my-work$/);
 	await expect(page.getByTestId('preview-banner')).toContainText('Viewing as the Artist role');
 	// The banner is there before its button works.
 	await page.locator('html[data-hydrated]').waitFor();

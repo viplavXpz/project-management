@@ -318,9 +318,10 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 	const overflow2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow2).toBeLessThanOrEqual(0);
 	// QA3-17: the header's words stay whole (one line each), never broken letter by letter.
-	const header = page.locator('header.bar');
-	for (const name of ['Projects', 'Sign out']) {
-		const el = header.getByRole(name === 'Sign out' ? 'button' : 'link', { name, exact: true });
+	const header = page.getByTestId('top-bar');
+	expect((await header.boundingBox())!.height, 'one header row').toBeLessThanOrEqual(56);
+	for (const el of await header.getByRole('navigation').getByRole('link').all()) {
+		const name = await el.innerText();
 		const lineHeight = await el.evaluate((n) => parseFloat(getComputedStyle(n).lineHeight) || 24);
 		const textHeight = await el.evaluate((n) => {
 			const r = document.createRange();

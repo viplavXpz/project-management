@@ -449,9 +449,6 @@
 	.action {
 		margin-bottom: var(--space-4);
 	}
-	.action.needs {
-		border-color: var(--text-strong);
-	}
 	.action.needs h2 {
 		color: var(--text-strong);
 	}

@@ -414,6 +414,7 @@
 		font-weight: 600;
 		/* Very long names wrap inside their cell instead of stretching the table. */
 		max-width: 20rem;
+		min-width: 12ch;
 		overflow-wrap: anywhere;
 	}
 	.contact {
@@ -424,10 +425,10 @@
 	}
 	.actions {
 		text-align: right;
-		white-space: nowrap;
+		white-space: normal;
 	}
-	.actions .btn + .btn {
-		margin-left: var(--space-2);
+	.actions .btn {
+		margin: 2px 0 2px var(--space-2);
 	}
 	.slim {
 		min-height: 40px;
@@ -484,8 +485,8 @@
 			gap: var(--space-2);
 			padding-top: var(--space-2);
 		}
-		.actions .btn + .btn {
-			margin-left: 0;
+		.actions .btn {
+			margin: 0;
 		}
 		.slim {
 			min-height: 44px;

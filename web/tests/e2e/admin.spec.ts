@@ -86,12 +86,16 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	const banner = page.getByTestId('preview-banner');
 	await expect(banner).toContainText('Viewing as Riya — read-only');
 	// Exactly what Riya sees: her project, not the other one, and no Admin area.
-	await expect(page.getByRole('link', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Beta' })).toHaveCount(0);
-	await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Admin')).toHaveCount(0);
+	// (Riya has one project, so it opens directly; a client has no menu.)
+	await expect(page.getByRole('heading', { level: 1, name: 'Alpha' })).toBeVisible();
+	await expect(page.getByText('Beta')).toHaveCount(0);
+	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
 
 	// The preview start reloads the page: wait until it is interactive before clicking.
 	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByTestId('account').click();
+	await expect(page.getByRole('menuitem')).toHaveText(['Settings', 'Sign out']);
+	await page.keyboard.press('Escape');
 	await banner.getByRole('button', { name: 'Exit preview' }).click();
 	await expect(page.getByTestId('preview-banner')).toHaveCount(0);
 	await open(page, '/admin/people');

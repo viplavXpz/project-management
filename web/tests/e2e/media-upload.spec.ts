@@ -274,14 +274,14 @@ test('in_app_link_while_uploading_asks_before_leaving (F-2)', async ({ page }, i
 	await page.getByTestId('upload-input').setInputFiles(fileOnDisk(info, 'hero.mp4', 40 * MIB));
 	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
 	const here = page.url();
-	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Leave this page while files are uploading?');
 	await dialog.getByRole('button', { name: 'Stay and keep uploading' }).click();
 	expect(page.url()).toBe(here);
 	await expect(row(page)).toHaveAttribute('data-state', 'uploading');
 	// Choosing to leave does leave.
-	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Projects' }).click();
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Home' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Leave page' }).click();
 	await expect(page).not.toHaveURL(here);
 });

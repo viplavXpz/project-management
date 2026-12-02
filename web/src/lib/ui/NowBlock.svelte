@@ -11,7 +11,8 @@
 	 * <NowBlock nothing="Nothing for you. Next: Extra review, Tue 22 Dec" />
 	 * ```
 	 *
-	 * A changed sentence (a live update) is read out once, politely.
+	 * A changed sentence (a live update) is read out once, politely. So keep one NowBlock on the
+	 * page and change its props; do not swap two of them in an `{#if}`.
 	 */
 	import ActionButton from './ActionButton.svelte';
 	import type { Action } from './types';
@@ -104,6 +105,7 @@
 	p {
 		margin: 0;
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	.also {

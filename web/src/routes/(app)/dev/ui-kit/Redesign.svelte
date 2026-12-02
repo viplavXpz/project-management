@@ -85,17 +85,15 @@
 </section>
 
 <section data-testid="kit-now">
-	{#if needs}
-		<NowBlock
-			sentence="Waiting for Kestrel to confirm the plan"
-			detail="Due tomorrow, Thu 3 Dec"
-			action={{ label: 'Client said…', onclick: () => (needs = false) }}
-			second={{ label: 'Copy message', onclick: () => toast('Message copied') }}
-			more={[{ sentence: '9 comments are not assigned', detail: 'Hero film, Version 1', action: { label: 'Assign 9 comments', onclick: () => (last = 'assign') } }]}
-		/>
-	{:else}
-		<NowBlock nothing="Nothing for you. Next: Extra review, Tue 22 Dec" />
-	{/if}
+	<!-- One NowBlock whose props change: it can only announce a change it lives through. -->
+	<NowBlock
+		sentence={needs ? 'Waiting for Kestrel to confirm the plan' : undefined}
+		detail="Due tomorrow, Thu 3 Dec"
+		action={{ label: 'Client said…', onclick: () => (needs = false) }}
+		second={{ label: 'Copy message', onclick: () => toast('Message copied') }}
+		more={[{ sentence: '9 comments are not assigned', detail: 'Hero film, Version 1', action: { label: 'Assign 9 comments', onclick: () => (last = 'assign') } }]}
+		nothing="Nothing for you. Next: Extra review, Tue 22 Dec"
+	/>
 </section>
 
 <section data-testid="kit-list">

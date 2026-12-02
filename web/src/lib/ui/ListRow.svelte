@@ -158,6 +158,7 @@
 	}
 	.date {
 		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
 	}
 	.lead {
@@ -202,6 +203,7 @@
 		.detail {
 			grid-area: detail;
 			font: var(--t-label);
+			font-weight: 400;
 			color: var(--text-2);
 		}
 		.date {

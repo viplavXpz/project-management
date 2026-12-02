@@ -4,7 +4,8 @@ import { API, WEB } from './stack';
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
 
-const ACCENT = 'rgb(226, 111, 38)';
+// The focus ring is white, never the main button's orange (redesign, system.md H5).
+const FOCUS = 'rgb(255, 255, 255)';
 
 let seed: {
 	admin_email: string;
@@ -151,7 +152,7 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 		await page.keyboard.press('Tab');
 	}
 	await expect(id).toBeFocused();
-	await expect(id).toHaveCSS('outline-color', ACCENT);
+	await expect(id).toHaveCSS('outline-color', FOCUS);
 	await expect(id).toHaveCSS('outline-style', 'solid');
 	await page.keyboard.type(seed.client_email);
 	const before = await latestCode(request, seed.client_email);
@@ -160,13 +161,13 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 		await page.keyboard.press('Tab');
 	}
 	await expect(submit).toBeFocused();
-	await expect(submit).toHaveCSS('outline-color', ACCENT);
+	await expect(submit).toHaveCSS('outline-color', FOCUS);
 	await page.keyboard.press('Enter');
 
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	const code = page.getByLabel('6-digit code');
 	await expect(code).toBeFocused();
-	await expect(code).toHaveCSS('outline-color', ACCENT);
+	await expect(code).toHaveCSS('outline-color', FOCUS);
 	let fresh = before;
 	for (let i = 0; i < 40 && (!fresh || fresh === before); i++) {
 		await new Promise((r) => setTimeout(r, 250));
@@ -187,7 +188,8 @@ test('signing out returns to the sign-in page', async ({ page, request }) => {
 	await open(page, '/sign-in');
 	await signIn(page, request, seed.client_email);
 	await expect(page).toHaveURL(/\/$/);
-	await page.getByRole('button', { name: 'Sign out' }).click();
+	await page.getByTestId('account').click();
+	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/sign-in/);
 	await open(page, '/');
 	await expect(page).toHaveURL(/\/sign-in\?return_to=/);

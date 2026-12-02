@@ -161,6 +161,7 @@
 		display: flex;
 		gap: var(--space-2);
 		flex-wrap: wrap;
+		align-items: center;
 		margin-bottom: var(--space-3);
 		color: var(--text-2);
 	}
@@ -168,6 +169,9 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
+	}
+	section.card {
+		margin-bottom: var(--space-5);
 	}
 	.intro {
 		margin: 0 0 var(--space-5);
