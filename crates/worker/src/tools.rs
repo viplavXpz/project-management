@@ -83,7 +83,7 @@ pub fn input_truncated(stderr: &str) -> bool {
 }
 
 /// Whether a tool that still succeeded reported damaged picture data (MEDIA-3): libvips warns
-/// `error in tile` and `premature end of JPEG image`, ffmpeg's decoders report errors while
+/// `error in tile`, `premature end of JPEG image` and `pngload: invalid scanline filter`, ffmpeg's decoders report errors while
 /// decoding, missing references or invalid data.
 pub fn decode_damage(stderr: &str) -> bool {
     let s = stderr.to_ascii_lowercase();
@@ -99,6 +99,23 @@ pub fn decode_damage(stderr: &str) -> bool {
             "non-existing pps",
             "decode_slice_header error",
             "no frame!",
+            // libpng (through libvips): the pixel stream is damaged. Metadata warnings (iCCP,
+            // tEXt, bKGD, gAMA, tIME, sBIT ...) are not listed on purpose: the picture is fine.
+            "invalid scanline filter",
+            "stream too short",
+            // zlib inside PNG and TIFF.
+            "incorrect data check",
+            "incorrect header check",
+            "invalid distance",
+            "invalid block type",
+            "invalid stored block",
+            "invalid code lengths",
+            "invalid literal",
+            "invalid bit length",
+            // libtiff.
+            "decoding error",
+            "not yet in table",
+            "buffer overrun",
         ]
         .iter()
         .any(|m| s.contains(m))
@@ -372,5 +389,48 @@ mod tests {
         assert!(!decode_damage(
             "deprecated pixel format used, make sure you did set range correctly"
         ));
+    }
+
+    /// Retest MEDIA-3: what libvips, libpng, zlib, libtiff and libjpeg really print (seen in the
+    /// worker tool image, vips 8.16.1) for a file whose pixel data is damaged but which still
+    /// decodes, and the warnings about metadata that must stay unflagged.
+    #[test]
+    fn decode_damage_knows_the_warnings_of_damaged_pixels() {
+        for damaged in [
+            // PNG with bytes overwritten mid-file, or its IDAT stream cut short.
+            "(vips:89): VIPS-WARNING **: 10:11:32.232: pngload: invalid scanline filter",
+            "(vips:145): VIPS-WARNING **: 10:11:32.550: pngload: IDAT stream too short",
+            "(vips:131): VIPS-WARNING **: 10:11:32.470: pngload: end of stream",
+            "pngload: IDAT: incorrect data check",
+            "pngload: IDAT: invalid distance too far back",
+            "pngload: IDAT: invalid block type",
+            // TIFF.
+            "ZIPDecode: Decoding error at scanline 128",
+            "LZWDecode: Corrupted LZW table at scanline 12",
+            "source input: Using code not yet in table",
+            "(vips:237): VIPS-WARNING **: Discarding 113 bytes to avoid buffer overrun",
+            "(vips:195): VIPS-WARNING **: error in tile 0 x 128",
+            // JPEG.
+            "(vips:159): VIPS-WARNING **: VipsJpeg: Corrupt JPEG data: premature end of data segment",
+        ] {
+            assert!(decode_damage(damaged), "{damaged}");
+        }
+        for harmless in [
+            "pngload: iCCP: known incorrect sRGB profile",
+            "pngload: iCCP: profile 'x': 'RGB ': RGB color space not permitted on grayscale PNG",
+            "pngload: tEXt: invalid keyword",
+            "pngload: bKGD: invalid index",
+            "pngload: gAMA: invalid",
+            "pngload: tIME: invalid time",
+            "pngload: sBIT: invalid",
+            "pngload: Interlace handling should be turned on when using png_read_image",
+            "TIFFReadDirectory: Warning, Unknown field with tag 33550 (0x830e) encountered.",
+            "TIFFFieldWithTag: unknown tag 700",
+            "exif: ignoring bad tag 0x9000",
+            "VipsJpeg: Unsupported marker type 0xfe",
+            "(vips:1): VIPS-WARNING **: profile mismatch, assuming sRGB",
+        ] {
+            assert!(!decode_damage(harmless), "{harmless}");
+        }
     }
 }

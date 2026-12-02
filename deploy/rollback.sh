@@ -9,7 +9,9 @@
 # (migrations are expand-contract). It REFUSES when any release after the target is marked
 # `contract` in deploy/releases.log (a release-started line counts: the migration may have run
 # before the release failed): that release changed the schema in a way the old code cannot use,
-# and only a database restore (deploy/backup/restore.sh) can undo it. It also refuses a tag that
+# and only a database restore (deploy/backup/restore.sh) can undo it. The restore starts the release
+# named by XP_IMAGE_TAG in deploy/.env, so the refusal also says when that must be set to the target
+# FIRST (otherwise the restored database is migrated again by the release being undone). It also refuses a tag that
 # was never released here. After a failed release, `rollback.sh` alone returns to the last good
 # release. On success it records the rollback and sets XP_IMAGE_TAG in deploy/.env.
 # compose, releases_log and the helpers come from the sourced file.
@@ -65,8 +67,17 @@ if [[ "$contracts" == "unknown" ]]; then
 fi
 if [[ -n "$contracts" ]]; then
 	echo "rollback: release(s) $contracts after $target contain a contract migration; the code of $target cannot run on the new schema." >&2
-	echo "          Restore the database from before it instead: deploy/backup/restore.sh --pitr \"<time before that release>\"" >&2
-	echo "          (deploy/backup/README.md, \"Restore\"), then start $target." >&2
+	# OPS-16: restore.sh starts the writers on the tag in deploy/.env. While that is not the target,
+	# the restored database would be migrated all over again by that release's migrate step.
+	env_tag="$(sed -n 's/^XP_IMAGE_TAG=//p' "$env_file" 2>/dev/null | tail -n 1)"
+	if [[ "$env_tag" != "$target" ]]; then
+		echo "rollback: do not run restore.sh yet: deploy/.env starts ${env_tag:-no release} (XP_IMAGE_TAG), so a restore now would start it on the restored" >&2
+		echo "          database and its migration would apply the contract change all over again. Set XP_IMAGE_TAG=$target in deploy/.env FIRST." >&2
+	else
+		echo "          deploy/.env already starts $target (XP_IMAGE_TAG), so the restore below is safe." >&2
+	fi
+	echo "          Restore the database from before it: deploy/backup/restore.sh --pitr \"<time before that release>\"" >&2
+	echo "          (deploy/backup/README.md, \"Restore\"); it starts $target when it is done." >&2
 	exit 1
 fi
 
