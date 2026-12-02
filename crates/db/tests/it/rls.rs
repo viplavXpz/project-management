@@ -1057,6 +1057,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "notify_apply_provider_event",
         "notify_context_is_studio",
         "notify_enqueue_test",
+        "notify_forget_core",
         "notify_forget_person",
         "notify_from_audit",
         "notify_from_history",
@@ -1136,6 +1137,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_reapply",
             "privacy_redact_core",
             "privacy_scrub",
+            // FX8: the notification side of an erasure and its helpers (owner only).
+            "notify_forget_core",
+            "privacy_scrub_text",
+            "privacy_scrub_text_json",
+            "privacy_rx_literal",
             // Plan 8 H2: run by the audit_events trigger, never called by xp_app.
             "audit_derive_project",
             "audit_project_of",

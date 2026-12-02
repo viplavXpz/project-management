@@ -453,11 +453,7 @@ pub async fn small(
         14,
     )
     .await?;
-    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-        .bind(epsilon.as_uuid())
-        .execute(&s.admin)
-        .await
-        .map_err(err)?;
+    s.confirm_plan(epsilon, lena).await.map_err(err)?;
     let (epsilon_version, _) = shared_version(
         s,
         epsilon,
@@ -697,11 +693,7 @@ pub async fn big(s: &StudioFixture, app: &PgPool, now: DateTime<Utc>) -> Fixture
             }
         }
         // Confirmed, with the client-facing dates agreed.
-        sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-            .bind(p.as_uuid())
-            .execute(&s.admin)
-            .await
-            .map_err(err)?;
+        s.confirm_plan(p, lena).await.map_err(err)?;
         let agreed: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
             "select id, planned_end from app.milestones where project_id = $1 and kind <> 'internal'",
         )

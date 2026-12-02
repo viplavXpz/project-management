@@ -142,9 +142,12 @@ Contract C7-3. Plan 8 owns `crates/db/src/privacy.rs`; Plan 7 adds one line to e
 - `FORGET_HOOKS`: Plan 7's `forget_person`, a `ForgetFn`:
   `fn(&mut PgConnection, UserId, DateTime<Utc>) -> ConnFuture<()>`. It runs inside the erasure's
   transaction, after the deactivation and **before** the anonymisation, so the person's phone is
-  still in `app.users` for the opt-out tombstone. It must not log it. It is not re-run by
-  `app.privacy_reapply()` after a restore: if Plan 7 needs that, it adds its own idempotent SQL
-  step to `app.privacy_erase_core` in its migration (0028/0029 may not reference 0030, so this is
-  a follow-up in 0031 or later).
+  still in `app.users` for the opt-out tombstone. It must not log it. Since migration 0038 its data side is `app.notify_forget_core`,
+  which `app.privacy_reapply()` also replays after a restore (before the erasure core, while the
+  restored row still holds the name, email and phone). Besides the person's own notification
+  rows it scrubs their name, email and phone (text matches, case-insensitive; phone with or
+  without spaces and dashes) from `notify_outbox.data`, other people's in-app notices
+  (title and body) and queued message payloads, and blanks the forwarded text of their WhatsApp
+  replies (their notice body becomes the removal text; unsent emails of it are cancelled).
 
 Purges of Plan 7's own tables are Plan 7's (C7-5).

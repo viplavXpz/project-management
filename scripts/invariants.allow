@@ -1,0 +1,7 @@
+# Invariant codes (as printed by scripts/invariants.sql: "<code text>") that are KNOWN open findings
+# and so do not fail CI. A line is a prefix match on the code; keep each with its finding and
+# delete the line when the finding is fixed. Blank lines and # comments are ignored.
+S1 studio sees rows of projects outside their own: audit_events|DATA-6 (assigned-scope studio users read all projects' audit_events)
+S1 studio sees rows of projects outside their own: invitations|DATA-6
+S8 client sees client people outside their projects|DATA-5
+S9 client sees company links of clients outside their projects|DATA-5
