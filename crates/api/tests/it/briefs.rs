@@ -320,3 +320,36 @@ async fn brief_downloads_are_attachments_octet_stream(pool: PgPool) {
     assert_eq!(logged.len(), 1);
     assert_eq!(logged[0]["purpose"], "brief");
 }
+
+/// FUZZ-13: a note edit names the note. `{}` or a misspelt field must not clear it; `null`
+/// clears it on purpose.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn note_edit_needs_the_field(pool: PgPool) {
+    let w = world(pool).await;
+    let file = studio_brief(&w).await;
+    let uri = format!("{}/{file}", brief_uri(&w));
+    let note = |w: &MediaWorld| {
+        let pool = w.h.db.admin.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<String>>("select note from app.files where id = $1")
+                .bind(file)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let res = w
+        .call(Method::PATCH, &uri, &w.lead_s, Some(json!({"note": "Keep me"})))
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    for body in [json!({}), json!({"nte": "typo"}), json!({"note": "ok", "extra": 1})] {
+        let res = w.call(Method::PATCH, &uri, &w.lead_s, Some(body.clone())).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(note(&w).await.as_deref(), Some("Keep me"), "{body}");
+    }
+    let res = w
+        .call(Method::PATCH, &uri, &w.lead_s, Some(json!({"note": null})))
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert_eq!(note(&w).await, None);
+}

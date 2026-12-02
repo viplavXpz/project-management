@@ -230,8 +230,12 @@ fn ids(raw_project: &str, raw_file: &str) -> Result<(ProjectId, FileId), ApiErro
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BriefNoteBody {
-    /// Up to 300 characters; empty clears it.
+    /// Up to 300 characters; empty or `null` clears it. The key is required: `{}` no longer
+    /// clears the note.
+    #[serde(deserialize_with = "crate::routes::milestones::nullable")]
+    #[schema(required = true)]
     pub note: Option<String>,
 }
 

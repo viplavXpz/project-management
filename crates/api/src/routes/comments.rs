@@ -791,6 +791,7 @@ pub struct NewLoggedBody {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EditCommentBody {
     pub body: Option<String>,
     pub anchor: Option<AnchorBody>,
