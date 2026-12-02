@@ -37,6 +37,10 @@ jobs:
         run: |
           bash deploy/tests/release-selftest.sh
           bash deploy/backup/drill.sh --selftest
+          # OPS-1: the Docker step of provision.sh in an ubuntu:24.04 container.
+          bash deploy/tests/provision-selftest.sh
+          # OPS-2/3: real WAL-G + Postgres + S3 point-in-time chain (several minutes).
+          bash deploy/tests/pitr-integration.sh
           pwsh -NoProfile -File scripts/b2-bucket.ps1 -SelfTest
       - name: Secret scan (patterns)
         run: pwsh -NoProfile -File scripts/ci-secret-scan.ps1

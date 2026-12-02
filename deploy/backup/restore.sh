@@ -63,6 +63,27 @@ rclone() {
 remote="dest:$(setting BACKUP_S3_BUCKET)/$(setting BACKUP_S3_PREFIX xperienz)"
 walg() { "${compose[@]}" exec -T -u postgres postgres xp-walg "$@" </dev/null; }
 
+# Reset every one-off recovery setting, one statement each, and check that none is left in
+# postgresql.auto.conf. Exits non-zero (with a message) on any failure.
+reset_recovery_settings() {
+	local s left
+	for s in recovery_target_time recovery_target_action restore_command; do
+		if ! "${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qc \
+			"alter system reset $s" </dev/null >/dev/null; then
+			echo "restore: could not reset $s: the recovery settings would stay behind and corrupt the NEXT restore. Fix it by hand (alter system reset $s) before taking a base backup." >&2
+			exit 1
+		fi
+	done
+	"${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -qc 'select pg_reload_conf()' </dev/null >/dev/null ||
+		{ echo "restore: pg_reload_conf failed" >&2; exit 1; }
+	left="$("${compose[@]}" exec -T postgres psql -U postgres -d postgres -v ON_ERROR_STOP=1 -tAc \
+		"select count(*) from pg_file_settings where sourcefile like '%postgresql.auto.conf' and (name like 'recovery\_%' or name = 'restore_command')" </dev/null | tr -d '[:space:]')" || left=error
+	if [[ "$left" != 0 ]]; then
+		echo "restore: recovery settings are still in postgresql.auto.conf (found: $left). Remove them before the next base backup." >&2
+		exit 1
+	fi
+}
+
 mode=dump
 pitr_target=""
 skip_safety=false
@@ -116,11 +137,19 @@ if [[ "$mode" == "pitr" ]]; then
 fi
 # Fix round C-1: the writers come back on the release this server runs.
 use_release_tags
+# OPS-5: the notifier replays the outbox: a rewound database would make it resend notices that
+# were already delivered, so it is stopped and restarted with the writers.
+if "${compose[@]}" config --services 2>/dev/null | grep -qx notifier; then writers+=(notifier); fi
 
 if [[ "$mode" == "pitr" ]]; then
 	best="$(pick_base "$pitr_target")"
 	[[ "$pitr_target" == "latest" ]] || pitr_target="$(numeric_offset_time "$pitr_target")"
 	[[ -n "$best" ]] || { echo "no base backup finished before $pitr_target: see --list-backups" >&2; exit 66; }
+	# OPS-12: a time in the future can never be restored: say so now, before anything is stopped.
+	if [[ "$pitr_target" != "latest" ]] && (($(date -d "$pitr_target" +%s) > $(date +%s))); then
+		echo "refused: $pitr_target is in the future; nothing was stopped. Use a past time, or --pitr latest." >&2
+		exit 65
+	fi
 	base="$best"
 	echo "point in time: $pitr_target, from base backup $base"
 else
@@ -267,9 +296,11 @@ else
 			exit 1
 		fi
 	done
-	# The one-off recovery settings must not stay behind.
-	"${compose[@]}" exec -T postgres psql -U postgres -d postgres -qc \
-		"alter system reset recovery_target_time; alter system reset recovery_target_action; alter system reset restore_command" </dev/null >/dev/null || true
+	# The one-off recovery settings must not stay behind (OPS-2): a base backup taken later would
+	# carry them, and a later restore would stop at the OLD target and miss newer rows. Every
+	# setting is reset in its OWN statement (ALTER SYSTEM cannot run in a transaction block, which
+	# is what a multi-statement -c is), and a failure stops the restore loudly: it is never ignored.
+	reset_recovery_settings
 	stopped=true
 fi
 

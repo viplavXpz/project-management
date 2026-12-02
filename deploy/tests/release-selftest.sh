@@ -41,10 +41,12 @@ FAKE
 	: >"$d/docker-compose.yml"
 	{
 		echo "APP_HOST=portal.example.test"
-		for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET; do
+		for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD NOTIFIER_DB_PASSWORD WATCHDOG_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET NOTIFY_UNSUBSCRIBE_SECRET; do
 			echo "$k=$(hex $RANDOM)"
 		done
 		echo "WALG_LIBSODIUM_KEY=$(hex $RANDOM)"
+		echo "STORAGE_ACCESS_KEY_ID=storekeyid01"
+		echo "STORAGE_SECRET_ACCESS_KEY=$(hex $RANDOM)"
 		echo "BACKUP_S3_ENDPOINT=https://s3.example.test"
 		echo "BACKUP_S3_BUCKET=backups"
 		echo "BACKUP_S3_ACCESS_KEY_ID=keyid0001"
@@ -62,7 +64,7 @@ run_in() {
 	out="$(env XP_DEPLOY_DIR="$d" XP_DOCKER="$here/fake-compose.sh" XP_CURL="$here/fake-curl.sh" \
 		FAKE_LOG="$d/calls.log" XP_WAIT_MAX=2 XP_WAIT_STEP=1 \
 		FAKE_FAIL="${FAKE_FAIL:-}" FAKE_UNHEALTHY="${FAKE_UNHEALTHY:-}" \
-		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
+		FAKE_NO_POSTGRES="${FAKE_NO_POSTGRES:-}" FAKE_FAIL_CURL="${FAKE_FAIL_CURL:-}" FAKE_ANSWERS="${FAKE_ANSWERS:-}" \
 		RESTORE_ARCHIVE_WAIT_SECS=3 RESTORE_WAIT_STEP=1 RESTORE_WAIT_SECS=3 \
 		bash "$d/$script" "$@" 2>&1 <<<"${STDIN_TEXT:-}")"
 	status=$?
@@ -374,7 +376,7 @@ walg_listing='[{"backup_name":"base_B","finish_time":"2026-11-30T20:45:10Z"},{"b
 answers() { local f="$1"; shift; printf '%s\n' "$@" >"$f"; }
 
 restore_answers() {
-	local d="$1"
+	local d="$1" left="${2:-0}"
 	# The switch is at 2026-12-01T00:00:00Z (epoch 1796083200).
 	answers "$d/answers" \
 		"backup-list --detail --json	$walg_listing" \
@@ -382,6 +384,7 @@ restore_answers() {
 		"from pg_stat_archiver	000000010000000000000004" \
 		"from pg_stat_archiver	000000010000000000000005" \
 		"pg_is_in_recovery()	f" \
+		"from pg_file_settings	$left" \
 		"to_regclass('app.privacy_requests')	t" \
 		"privacy_reapply()	0"
 }
@@ -501,6 +504,91 @@ case_backup_secret() {
 	pass backups_never_delete
 }
 
+# restore_resets_each_recovery_setting_alone (OPS-2): every one-off recovery setting is reset in
+# its own psql call (ALTER SYSTEM cannot share a transaction block), and a failed reset stops the
+# restore loudly instead of being ignored.
+case_restore_reset_settings() {
+	local d s
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-11-30 23:00:00Z"
+	((status == 0)) || { fail restore_resets_each_recovery_setting_alone "pitr failed: $out"; return; }
+	for s in recovery_target_time recovery_target_action restore_command; do
+		grep -qF "alter system reset $s [tag=" <<<"$log" ||
+			{ fail restore_resets_each_recovery_setting_alone "no separate 'alter system reset $s' call: $(grep -F 'alter system' <<<"$log")"; return; }
+	done
+	if grep -F 'alter system' <<<"$log" | grep -q ';'; then
+		fail restore_resets_each_recovery_setting_alone "several statements in one call"
+		return
+	fi
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_FAIL="alter system reset restore_command" FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-11-30 23:00:00Z"
+	if ((status == 0)); then fail restore_resets_each_recovery_setting_alone "a failed reset was ignored"; return; fi
+	grep -q "could not reset restore_command" <<<"$out" || { fail restore_resets_each_recovery_setting_alone "no loud message: $out"; return; }
+	# Settings still in postgresql.auto.conf after the resets: also a failure.
+	d="$(new_dir)"
+	restore_answers "$d" 2
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2026-11-30 23:00:00Z"
+	if ((status == 0)); then fail restore_resets_each_recovery_setting_alone "leftover settings were ignored"; return; fi
+	pass restore_resets_each_recovery_setting_alone
+}
+
+# restore_stops_the_notifier (OPS-5)
+case_restore_notifier() {
+	local d stop
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail restore_stops_the_notifier "restore failed: $out"; return; }
+	stop="$(line_of 'stop web api worker-video worker-general notifier')"
+	((stop > 0)) || { fail restore_stops_the_notifier "notifier not stopped: $(grep -F stop <<<"$log")"; return; }
+	grep -q "^up -d web api worker-video worker-general notifier" <<<"$log" || { fail restore_stops_the_notifier "notifier not restarted"; return; }
+	pass restore_stops_the_notifier
+}
+
+# restore_refuses_a_future_time_before_stopping_anything (OPS-12)
+case_restore_future() {
+	local d
+	d="$(new_dir)"
+	restore_answers "$d"
+	echo "XP_IMAGE_TAG=abc123" >>"$d/.env"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh --pitr "2999-01-01 00:00:00Z"
+	if ((status == 0)) || grep -qE "^stop " <<<"$log"; then
+		fail restore_refuses_a_future_time_before_stopping_anything "status $status; stop calls: $(grep -E '^stop ' <<<"$log")"
+		return
+	fi
+	grep -q "in the future" <<<"$out" || { fail restore_refuses_a_future_time_before_stopping_anything "no message: $out"; return; }
+	pass restore_refuses_a_future_time_before_stopping_anything
+}
+
+# release_probes_the_api_through_caddy_right_after_rolling_it (OPS-7)
+case_early_probe() {
+	local d api web probe
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail release_probes_the_api_through_caddy_right_after_rolling_it "release failed: $out"; return; }
+	api="$(line_of 'up -d --no-deps api')"
+	web="$(line_of 'up -d --no-deps web')"
+	probe="$(grep -n -F -m1 'curl ' <<<"$log" | cut -d: -f1)"
+	((api > 0 && web > api && probe > api && probe < web)) ||
+		{ fail release_probes_the_api_through_caddy_right_after_rolling_it "api at $api, probe at ${probe:-none}, web at $web"; return; }
+	# A probe that fails stops the release before web and the workers are touched.
+	d="$(new_dir)"
+	FAKE_FAIL_CURL=1 run_in "$d" release.sh abc123
+	if ((status == 0)); then fail release_probes_the_api_through_caddy_right_after_rolling_it "a failing probe did not fail the release"; return; fi
+	if grep -q "up -d --no-deps web" <<<"$log"; then
+		fail release_probes_the_api_through_caddy_right_after_rolling_it "web was rolled after a failed probe"
+		return
+	fi
+	pass release_probes_the_api_through_caddy_right_after_rolling_it
+}
+
 case_failed_migrate
 case_order
 case_roll_all_api_image_services
@@ -518,6 +606,10 @@ case_restore_tag
 case_restore_order
 case_restore_switch_wal
 case_restore_time
+case_restore_reset_settings
+case_restore_notifier
+case_early_probe
+case_restore_future
 case_backup_secret
 
 echo "release-selftest: $passes passed, $fails failed"

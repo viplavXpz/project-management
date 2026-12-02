@@ -34,7 +34,9 @@ SES, from `SES_FROM`, when
 - the database refuses an alert; or
 - the notifier has not sent an Admin alert after 3 minutes (it is stopped or stuck).
 
-`xp-notifier alert` does the same when it cannot reach the database. The fallback email carries the
+`xp-notifier alert` does the same when it cannot reach the database; run it inside the notifier
+container (`xp exec notifier xp-notifier alert --kind ops_test --title "..." --detail "..."`), which
+gets `ALERT_FALLBACK_EMAIL` from `deploy/.env` like the watchdog does. The fallback email carries the
 same title and details and says it was sent directly. Each alert is emailed once per six hours.
 
 **Choose addresses that do not depend on this server**: a personal inbox of the owner and one
@@ -49,10 +51,11 @@ the one email path that works. Set it before launch.
 
 | Alert | When | Repeats |
 |---|---|---|
-| **The site is down** (`site_down`) | two checks a minute apart both failed: the API (`/api/health/ready`) or the web app (`/sign-in`) | every 30 minutes while down |
+| **The site is down** (`site_down`) | two checks a minute apart both failed: the API (`/api/health/ready`) or the web app (`/sign-in`) | every 30 minutes while down; a second outage after a recovery is always a new alert, even inside the same 30 minutes |
 | **The site is back** (`site_recovered`) | the first good check after one | once |
 | **Disk space is low** (`disk_low`) | the Docker disk or a worker scratch pool has less than 15 % free (or less than 10 GiB on a disk of 40 GiB or more) | daily |
 | **Disk almost full** (`disk_full`) | less than 5 % free | hourly |
+| **Disk space is back to normal** | a disk that was low is above the line again (sent as a "site is back" kind of notice) | once |
 | **The nightly dump / base backup / restore drill failed** (`backup_failed`) | the newest run of that kind reported a failure | daily |
 | **No good backup in 26 hours** (`backup_missing`) | no good dump or no good base backup for 26 hours (or none at all 26 hours after the watchdog first ran) | daily |
 | **WAL archiving is failing** (`archiver_failing`) | the last archive attempt failed, or nothing was archived for 30 minutes | hourly |
@@ -72,7 +75,12 @@ the default in the production compose file.
   previous release.
 - **Disk:** `docker system df`; prune old images (`docker image prune -a` after a release is
   healthy); check the scratch volumes (`worker-*`) for stuck jobs; the render scratch. A full disk
-  also stops Postgres.
+  also stops Postgres. The watchdog measures the path in `WATCHDOG_DISK_PATH` (default `/`, the
+  disk Docker's data is on); the compose file passes it through.
+  **To test the disk alert** without filling the real disk: set `WATCHDOG_DISK_PATH` to a small
+  separate mount (for example a 1 GB tmpfs mounted into the watchdog), fill it past 85 % with
+  `dd`, wait two minutes for "Disk space is low", delete the file and wait for "Disk space is back
+  to normal". Do not fill the Docker disk itself: a full disk stops Postgres.
 - **Backups:** read the newest run on the System page; run `deploy/backup/backup.sh` by hand and
   read its output; check the backup bucket and key (`scripts/b2-bucket.ps1 -Check`).
 - **WAL archiving:** `docker compose logs postgres | grep -i archive`; usually the bucket key or a
@@ -103,7 +111,9 @@ watchdog dies with it, and only an outside check can notice. Two free options; u
    and put its ping URL in `deploy/.env`:
    `WATCHDOG_HEARTBEAT_URL=https://hc-ping.com/<uuid>`. The watchdog pings it every 5 minutes while
    it can reach the database; when the pings stop, the service alerts you. `BACKUP_ALERT_URL` is a
-   separate check for the nightly backup.
+   separate check for the nightly dump, and `BASEBACKUP_ALERT_URL` another for the nightly base
+   backup (never share one URL between the two jobs: a good run of one would hide the other
+   failing).
 2. **HTTP monitor.** An uptime monitor (UptimeRobot, Better Stack, Pingdom) that requests
    `https://<APP_HOST>/api/health/ready` every minute and expects `200`, alerting by email and phone
    to the owner. It also catches DNS, certificate and routing faults seen from outside.

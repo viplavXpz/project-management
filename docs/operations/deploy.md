@@ -125,7 +125,10 @@ the pre-release dump and skips nothing else. When it finishes it writes `XP_IMAG
 `deploy/.env`: from then on every `xp` command, `restore.sh` and `drill.sh` use that release.
 Never `export XP_IMAGE_TAG` in your shell (it overrides the file). Check: `xp ps`
 shows everything `healthy`, `curl -fsS https://<APP_HOST>/api/health/ready` answers
-`{"status":"ok",...}`, and the bootstrap's invitation email arrives. Then set up the backups
+`{"status":"ok",...}`, and the bootstrap printed "Studio ready ... has been invited as the first
+Admin". **The bootstrap sends no email**: open `https://<APP_HOST>/sign-in` and sign in with that
+address (Google, or ask for a code; the code email goes out only when email sending is configured and
+on). Then set up the backups
 (`deploy/backup/README.md` section 1: first base backup, first dump, cron lines) and run a drill
 (`deploy/backup/drill.sh`) before inviting anyone.
 

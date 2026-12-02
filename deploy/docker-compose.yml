@@ -331,6 +331,9 @@ services:
       NOTIFY_UNSUBSCRIBE_SECRET: ${NOTIFY_UNSUBSCRIBE_SECRET:?set NOTIFY_UNSUBSCRIBE_SECRET (openssl rand -hex 32) in deploy/.env}
       NOTIFY_EMAIL: ${NOTIFY_EMAIL:-off}
       NOTIFY_WHATSAPP: ${NOTIFY_WHATSAPP:-off}
+      # OPS-6: `xp-notifier alert` (run with `docker compose exec notifier`) emails these addresses
+      # directly when the database cannot take the alert; without this it only errors.
+      ALERT_FALLBACK_EMAIL: ${ALERT_FALLBACK_EMAIL:-}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-ses}
       SES_REGION: ${SES_REGION:-${AWS_SES_REGION:-}}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-${AWS_SES_ACCESS_KEY_ID:-}}
@@ -399,6 +402,8 @@ services:
       WATCHDOG_HEARTBEAT_URL: ${WATCHDOG_HEARTBEAT_URL:-}
       # Backups and the WAL archive are expected in this stack: alert when they are missing.
       WATCHDOG_EXPECT_BACKUPS: ${WATCHDOG_EXPECT_BACKUPS:-on}
+      # The path whose free space is watched (default /: the disk Docker's data lives on).
+      WATCHDOG_DISK_PATH: ${WATCHDOG_DISK_PATH:-/}
       # Where an alert is emailed directly when the database or the notifier cannot carry it
       # (comma separated). The only alert setting the watchdog adds to the notifier's.
       ALERT_FALLBACK_EMAIL: ${ALERT_FALLBACK_EMAIL:-}

@@ -83,7 +83,14 @@ if [[ -z "$("${compose[@]}" ps -q postgres 2>/dev/null)" ]]; then
 	"${compose[@]}" up -d postgres
 	wait_healthy postgres
 fi
-"$deploy/backup/backup.sh" --local-only
+# A database that was never migrated (the first release) holds nothing worth a dump: skip it
+# instead of dumping an empty database and counting that as a backup (OPS-11).
+has_app="$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -qtA 	-c "select to_regnamespace('app') is not null" </dev/null 2>/dev/null | tr -d '[:space:]')" || has_app=""
+if [[ "$has_app" == f ]]; then
+	say "the database is empty (first release): no pre-release dump"
+else
+	"$deploy/backup/backup.sh" --local-only
+fi
 
 if $build; then
 	"${compose[@]}" build "${app_services[@]}"

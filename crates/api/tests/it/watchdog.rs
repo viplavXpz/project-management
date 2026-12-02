@@ -52,6 +52,40 @@ fn keys(v: &checks::Verdict) -> Vec<(&'static str, String)> {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn a_recovered_disk_is_announced_once() {
+    // OPS-14: low, still low (no notice), then fine: one "back to normal" notice, then quiet.
+    let gib = 1024_i64 * 1024 * 1024;
+    let mut low = std::collections::BTreeSet::new();
+    let s_low = sample("docker", 5 * gib, 100 * gib);
+    let s_ok = sample("docker", 60 * gib, 100 * gib);
+    assert!(
+        checks::disk_recovered(&mut low, std::slice::from_ref(&s_low), t0(), ORIGIN).is_empty()
+    );
+    assert!(checks::disk_recovered(&mut low, &[s_low], t0(), ORIGIN).is_empty());
+    let back = checks::disk_recovered(&mut low, std::slice::from_ref(&s_ok), t0(), ORIGIN);
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].kind, "SiteRecovered");
+    assert!(back[0].title.contains("docker"));
+    assert!(checks::disk_recovered(&mut low, &[s_ok], t0(), ORIGIN).is_empty());
+}
+
+#[test]
+fn second_outage_in_the_same_bucket_alerts_again() {
+    // OPS-4: down, up, down again inside one 30-minute bucket: the second outage is a new alert.
+    let mut s = SiteState::default();
+    checks::site(&mut s, &down(), t0(), ORIGIN);
+    let first = checks::site(&mut s, &down(), t0() + Duration::minutes(1), ORIGIN);
+    checks::site(&mut s, &up(), t0() + Duration::minutes(3), ORIGIN);
+    checks::site(&mut s, &down(), t0() + Duration::minutes(5), ORIGIN);
+    let second = checks::site(&mut s, &down(), t0() + Duration::minutes(6), ORIGIN);
+    assert_eq!(second.alerts.len(), 1);
+    assert_ne!(
+        first.alerts[0].dedupe_key, second.alerts[0].dedupe_key,
+        "the second outage must not be swallowed by the first one's dedupe window"
+    );
+}
+
+#[test]
 fn site_two_strikes_then_recovered() {
     let mut s = SiteState::default();
     let one = checks::site(&mut s, &down(), t0(), ORIGIN);
