@@ -339,7 +339,8 @@ before it (also when that release failed after migrating) and tells you to resto
 to just before that release (`restore.sh --pitr`, section 2) and start the previous tag. **Set
 `XP_IMAGE_TAG=<the previous tag>` in `deploy/.env` first**: `restore.sh` starts the writers on the tag
 in that file, and on the failed release the `migrate` step would apply the contract migration to the
-restored database all over again. It also
+restored database all over again. `rollback.sh` checks this: while `XP_IMAGE_TAG` is not the target it
+says "do not run restore.sh yet" and names the value to set. It also
 refuses a tag that was never released on this server. Release notes say when a release is a
 contract release.
 

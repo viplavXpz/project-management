@@ -192,6 +192,48 @@ case_rollback_contract() {
 	pass rollback_refuses_contract_release
 }
 
+# --- rollback_contract_refuses_the_unsafe_restore_order (OPS-16) --------------------------------
+# After a contract release, restore.sh starts the writers on the tag in deploy/.env, and that
+# release's migrate step would apply the contract migration to the restored database all over
+# again. So rollback.sh must say so (and what to do first) while deploy/.env still names a
+# release other than the target, and only point at restore.sh once the file names the target.
+case_rollback_contract_order() {
+	local d
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=contract action=release"
+	} >"$d/releases.log"
+	# (a) deploy/.env still starts the contract release: unsafe order.
+	echo "XP_IMAGE_TAG=bbb222" >>"$d/.env"
+	run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then fail rollback_contract_refuses_the_unsafe_restore_order "(a) rollback went ahead or touched a container"; return; fi
+	grep -q "do not run restore.sh yet" <<<"$out" || { fail rollback_contract_refuses_the_unsafe_restore_order "(a) no unsafe-order sentence: $out"; return; }
+	grep -q "XP_IMAGE_TAG=aaa111" <<<"$out" || { fail rollback_contract_refuses_the_unsafe_restore_order "(a) does not name the tag to set: $out"; return; }
+	# (b) no tag at all in deploy/.env is the same danger (restore.sh would refuse, but say it here).
+	d="$(new_dir)"
+	cp "$d/.env" "$d/.env.keep"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=contract action=release"
+	} >"$d/releases.log"
+	run_in "$d" rollback.sh
+	grep -q "do not run restore.sh yet" <<<"$out" || { fail rollback_contract_refuses_the_unsafe_restore_order "(b) no sentence without a tag: $out"; return; }
+	# (c) deploy/.env names the target: still refused (the database is what must go back), but the
+	# next step is the restore, with no unsafe-order warning.
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=contract action=release"
+	} >"$d/releases.log"
+	echo "XP_IMAGE_TAG=aaa111" >>"$d/.env"
+	run_in "$d" rollback.sh
+	if ((status == 0)) || grep -q "up -d" <<<"$log"; then fail rollback_contract_refuses_the_unsafe_restore_order "(c) rollback went ahead or touched a container"; return; fi
+	if grep -q "do not run restore.sh yet" <<<"$out"; then fail rollback_contract_refuses_the_unsafe_restore_order "(c) warned although deploy/.env is right: $out"; return; fi
+	grep -q "restore.sh --pitr" <<<"$out" || { fail rollback_contract_refuses_the_unsafe_restore_order "(c) no pointer to the restore: $out"; return; }
+	pass rollback_contract_refuses_the_unsafe_restore_order
+}
+
 # --- release_refuses_bad_env ------------------------------------------------------------------
 case_bad_env() {
 	local d ok=true
@@ -594,6 +636,7 @@ case_order
 case_roll_all_api_image_services
 case_rollback
 case_rollback_contract
+case_rollback_contract_order
 case_bad_env
 case_release_started
 case_contract_after_target
