@@ -36,3 +36,42 @@ export function takeIdempotencyKey(method: string | undefined): string | null {
 	pending = null;
 	return key;
 }
+
+// ---- Retry after a lost response (RACE-6) ----------------------------------------------------
+//
+// A write whose response never arrived may or may not have been committed. Sending the same
+// request again with a new key could make it twice; with the same key the API answers with the
+// first answer. So the last request that failed without any response is remembered (method,
+// URL and body, with its key) and a repeat of exactly that request reuses the key. Any answer
+// from the server, success or refusal, ends the memory. It also ends after a while: the API
+// keeps keys only for a limited time.
+
+const REMEMBER_MS = 10 * 60 * 1000;
+
+let lost: { signature: string; key: string; at: number } | null = null;
+
+/** What makes two requests "the same": method, URL and a text body. Null when it cannot be
+ *  compared (a file, form data): such a request never reuses a key. */
+export function requestSignature(method: string | undefined, url: string, body: unknown): string | null {
+	if (body !== undefined && body !== null && typeof body !== 'string') return null;
+	return JSON.stringify([(method ?? 'GET').toUpperCase(), url, body ?? null]);
+}
+
+/** The key to send: the remembered one when this is the same request that just failed, else
+ *  `fresh`. */
+export function keyForRequest(signature: string | null, fresh: string, now = Date.now()): string {
+	if (signature !== null && lost && lost.signature === signature && now - lost.at <= REMEMBER_MS) {
+		return lost.key;
+	}
+	return fresh;
+}
+
+/** Record how a keyed request ended: `answered` is whether any response came back. */
+export function requestSettled(signature: string | null, key: string, answered: boolean, now = Date.now()): void {
+	if (signature === null) return;
+	if (answered) {
+		if (lost?.signature === signature) lost = null;
+		return;
+	}
+	lost = { signature, key, at: now };
+}

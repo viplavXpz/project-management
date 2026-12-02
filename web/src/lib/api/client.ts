@@ -1,5 +1,5 @@
 import { browser } from '$app/env';
-import { takeIdempotencyKey } from './idempotency';
+import { keyForRequest, requestSettled, requestSignature, takeIdempotencyKey } from './idempotency';
 
 /**
  * Where the API lives. In the browser everything is same-origin (`/api/...`, proxied by Vite in
@@ -24,9 +24,23 @@ export function api(fetchFn: typeof fetch, path: string, init: ApiInit = {}): Pr
 	const headers = new Headers(h);
 	if (!browser && cookie) headers.set('cookie', cookie);
 	// One key per click (RACE-6): see ./idempotency.ts.
-	const key = headers.has('idempotency-key') ? null : takeIdempotencyKey(rest.method);
-	if (key) headers.set('Idempotency-Key', key);
-	return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' });
+	const fresh = headers.has('idempotency-key') ? null : takeIdempotencyKey(rest.method);
+	if (!fresh) return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' });
+	// After a lost response the same request goes out with the same key, so a write the server
+	// already committed is not made twice.
+	const signature = requestSignature(rest.method, path, rest.body);
+	const key = keyForRequest(signature, fresh);
+	headers.set('Idempotency-Key', key);
+	return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' }).then(
+		(res) => {
+			requestSettled(signature, key, true);
+			return res;
+		},
+		(err: unknown) => {
+			requestSettled(signature, key, false);
+			throw err;
+		}
+	);
 }
 
 /** Send a JSON body with any method (PUT, PATCH, DELETE, POST). */
