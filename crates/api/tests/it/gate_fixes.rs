@@ -200,7 +200,10 @@ async fn deleting_a_milestone_releases_people_left_without_assignments(pool: PgP
     let (status, _) = call(
         h,
         Method::DELETE,
-        &format!("/api/projects/{}/milestones/{}", w.p1, p.review),
+        &format!(
+            "/api/projects/{}/milestones/{}?accept_access_ends=true",
+            w.p1, p.review
+        ),
         &w.asha_s,
         None,
     )

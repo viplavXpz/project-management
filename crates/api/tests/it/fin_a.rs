@@ -58,6 +58,26 @@ impl W {
         )
     }
 
+    /// The client approves a date-change request.
+    async fn decide(&self, request: uuid::Uuid) -> (StatusCode, Value) {
+        let res = self
+            .h
+            .call(
+                Method::POST,
+                &format!("/api/date-changes/{request}/decide"),
+                Some(&self.client_s),
+                Some(json!({"approve": true})),
+            )
+            .await;
+        let status = res.status();
+        let body = if status == StatusCode::NO_CONTENT {
+            Value::Null
+        } else {
+            body_json(res).await
+        };
+        (status, body)
+    }
+
     async fn refused(&self, method: Method, path: &str, body: Value) {
         let (code, got) = self.call(&self.lead_s, method, path, Some(body)).await;
         assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {got}");
@@ -226,14 +246,7 @@ async fn other_milestones_cannot_strand_a_pending_request(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(order[4..], ["Extra look", "Delivery"], "{order:?}");
-    let (code, got) = w
-        .call(
-            &w.client_s,
-            Method::POST,
-            &format!("/date-changes/{delivery_request}/approve"),
-            None,
-        )
-        .await;
+    let (code, got) = w.decide(delivery_request).await;
     assert!(code.is_success(), "{code} {got}");
 
     // Changes that leave it approvable go through, and then the client's approval works.
@@ -246,14 +259,7 @@ async fn other_milestones_cannot_strand_a_pending_request(pool: PgPool) {
         )
         .await;
     assert_eq!(code, StatusCode::OK, "{got}");
-    let (code, got) = w
-        .call(
-            &w.client_s,
-            Method::POST,
-            &format!("/date-changes/{}/approve", w.request),
-            None,
-        )
-        .await;
+    let (code, got) = w.decide(w.request).await;
     assert!(code.is_success(), "{code} {got}");
 }
 

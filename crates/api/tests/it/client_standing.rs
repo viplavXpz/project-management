@@ -180,16 +180,17 @@ async fn withdrawn_finals_listed_with_reason_no_name(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn next_from_us_follows_plan_order(pool: PgPool) {
     let w = world(pool).await;
-    // Alpha: "Hero film" is with the client, so the studio's next is the delivery.
+    // Alpha: "Hero film" is with the client, so the studio's next is the extra review. It was added
+    // while the delivery's move waited for the client, so it went before the delivery (CLIENT-13).
     let a = w.progress(w.w.alpha).await;
-    assert_eq!(a["next_from_us"]["milestone_name"], json!("Final delivery"));
-    assert_eq!(a["next_from_us"]["kind"], json!("delivery"));
+    assert_eq!(a["next_from_us"]["milestone_name"], json!("Extra review"));
+    assert_eq!(a["next_from_us"]["kind"], json!("review"));
     assert_eq!(
         a["next_from_us"]["due_on"],
         json!(w.w.today + Duration::days(20))
     );
-    // The first plan was confirmed, so its dates are agreed.
-    assert_eq!(a["next_from_us"]["agreed"], json!(true));
+    // Only the first plan was confirmed: this one's date is not agreed yet.
+    assert_eq!(a["next_from_us"]["agreed"], json!(false));
     // Beta: "Look review" is with the studio (feedback sent): the studio's turn.
     let b = w.progress(w.w.beta).await;
     assert_eq!(b["next_from_us"]["milestone_name"], json!("Look review"));
