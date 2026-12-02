@@ -162,6 +162,7 @@ test('a_changed_plan_closes_the_dialog_and_the_page_says_so', async ({ page }) =
 test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
+	await page.getByLabel('Client company').selectOption({ index: 1 });
 	await page.getByLabel('Project code').fill('PRE-CHECK-1');
 	await page.getByLabel('Project name').fill('Pre-check plan');
 	await page.getByRole('button', { name: 'Create project' }).click();
@@ -386,4 +387,23 @@ test('admin_people_says_which_projects_were_left_without_a_decider', async ({ pa
 	await expect(page.getByTestId('people-notice')).toHaveText(
 		'Nobody at the client can confirm or decide in the portal now on Alpha and Beta. Record their decisions in each project.'
 	);
+});
+
+test('the record dialog labels are plain text, not drawn as input boxes', async ({ page }) => {
+	await fixture(page, 'sent');
+	await signInAs(page, seed.lead_email);
+	await open(page);
+	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
+	const dialog = recordDialog(page);
+	for (const name of ['When?', 'Note for the record']) {
+		const label = dialog.locator('label', { hasText: name });
+		const box = await label.evaluate((el) => {
+			const c = getComputedStyle(el);
+			return { border: c.borderTopWidth, minHeight: c.minHeight, background: c.backgroundColor };
+		});
+		expect(box.border, `${name} has no border`).toBe('0px');
+		expect(box.minHeight, `${name} is not a 48px box`).not.toBe('48px');
+		expect(box.background, `${name} has no fill`).toBe('rgba(0, 0, 0, 0)');
+	}
+	await page.screenshot({ path: 'test-results/record-dialog.png' });
 });

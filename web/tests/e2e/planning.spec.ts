@@ -50,6 +50,7 @@ test('lead creates a project from a template @ci', async ({ page }) => {
 	await expect(page).toHaveURL(/\/projects\/new$/);
 	await page.locator('html[data-hydrated]').waitFor();
 
+	await page.getByLabel('Client company').selectOption({ index: 1 });
 	await page.getByLabel('Project code').fill('KES-2030-9');
 	await page.getByLabel('Project name').fill('Spring film');
 	await page.getByLabel('Kind of job').fill('3D video');
@@ -58,6 +59,20 @@ test('lead creates a project from a template @ci', async ({ page }) => {
 
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
 	await expect(page.getByRole('heading', { name: 'Spring film' })).toBeVisible();
+});
+
+test('a new project starts with no client company chosen', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await open(page, '/projects/new');
+	const company = page.getByLabel('Client company');
+	await expect(company).toHaveValue('');
+	await expect(company.locator('option:checked')).toHaveText('Choose a client company');
+	await expect(company.locator('option:checked')).toBeDisabled();
+	await page.getByLabel('Project code').fill('NO-CO-1');
+	await page.getByLabel('Project name').fill('No company');
+	await page.getByRole('button', { name: 'Create project' }).click();
+	await expect(page.getByText('Choose or add a client company first.')).toBeVisible();
+	await expect(page).toHaveURL(/\/projects\/new$/);
 });
 
 test('a new client company can be added while creating a project', async ({ page }) => {
@@ -425,6 +440,7 @@ test('admin adds a client company', async ({ page }) => {
 test('a lead takes a project with no template all the way to the client', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
+	await page.getByLabel('Client company').selectOption({ index: 1 });
 	await page.getByLabel('Project code').fill('QA-FLOW-1');
 	await page.getByLabel('Project name').fill('Hand-built plan');
 	await page.getByRole('button', { name: 'Create project' }).click();

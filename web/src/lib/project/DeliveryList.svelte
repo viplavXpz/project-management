@@ -12,7 +12,7 @@
 	import { onMount } from 'svelte';
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import { DOWNLOAD_UNAVAILABLE, clickDownload, saveFromUrl } from '$lib/media/download';
-	import { clientNotified, loadSending, type Sending } from '$lib/notify/sending';
+	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import { codeText } from '$lib/admin/errors';
@@ -96,10 +96,12 @@
 
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
 	let sending = $state<Sending | null>(null);
+	let reach = $state<Reach | null>(null);
 	onMount(async () => {
 		sending = await loadSending();
+		if (props.side === 'studio') reach = await loadReach(props.project);
 	});
-	const NOT_NOTIFIED = $derived(clientNotified(sending));
+	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
 
 	async function release(v: FinalVersionStudio, key: string) {
 		messages[key] = '';

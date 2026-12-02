@@ -92,7 +92,7 @@
 
 <Dialog bind:open title="Mark this round not counted?" size="sm" dismissible={!mutator.busy}>
 	<p>It stays in the history but no longer counts against the included rounds. This cannot be undone.</p>
-	<label class="field">
+	<label class="form-row">
 		<span>Reason</span>
 		<textarea bind:value={reason} maxlength="500" rows="3" required></textarea>
 	</label>
@@ -125,7 +125,7 @@
 		color: var(--text-2);
 		font-size: 0.9em;
 	}
-	.field {
+	.form-row {
 		display: grid;
 		gap: 0.25rem;
 	}

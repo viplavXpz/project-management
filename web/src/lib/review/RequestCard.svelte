@@ -65,7 +65,7 @@
 </article>
 
 <Dialog bind:open={declining} title="Decline the extra round?" size="sm" dismissible={!mutator.busy}>
-	<label class="field">
+	<label class="form-row">
 		<span>Reason (the client reads it)</span>
 		<textarea bind:value={note} maxlength="500" rows="3" required></textarea>
 	</label>
@@ -96,7 +96,7 @@
 		flex-wrap: wrap;
 		gap: 0.5rem;
 	}
-	.field {
+	.form-row {
 		display: grid;
 		gap: 0.25rem;
 	}

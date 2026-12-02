@@ -140,7 +140,7 @@
 
 <Dialog bind:open={reopenOpen} title="Reopen the review of {reopening?.milestone_name ?? ''}?" size="sm" dismissible={!mutator.busy}>
 	<p>The milestone goes back to In progress and its approvals stay. Share the next version for the client to review it.</p>
-	<label class="field">
+	<label class="form-row">
 		<span>Reason (the client reads it in the project history)</span>
 		<textarea bind:value={reason} maxlength="500" rows="3" required></textarea>
 	</label>
@@ -210,7 +210,7 @@
 		border: 1px solid var(--border);
 		border-radius: 0.5rem;
 	}
-	.field {
+	.form-row {
 		display: grid;
 		gap: 0.25rem;
 	}

@@ -40,7 +40,7 @@
 	<!-- P-4: unfinished brief uploads, once, at the top. -->
 	<UnfinishedUploads project={data.id} purposes={['brief']} onuploaded={() => void invalidateAll()} />
 	<div class="card upload">
-		<div class="field note">
+		<div class="form-row note">
 			<label for="brief-note">Note for the next files (optional)</label>
 			<input
 				id="brief-note"
