@@ -127,7 +127,7 @@
 	const canRecordPlan = $derived(canRecord && (plan.plan_status === 'sent' || has('plan.send')));
 	onMount(() => {
 		ready = true;
-		void Promise.all([loadSending(), loadReach(id)]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
+		void Promise.all([loadSending(), has('client.invite') ? loadReach(id) : null]).then(([s, r]) => (told = planTold(s, r, has('client.invite'))));
 		void followHash();
 		const onhash = () => void followHash();
 		window.addEventListener('hashchange', onhash);
@@ -403,8 +403,8 @@
 	{#snippet side()}
 		{#if allowed.people}
 			<button type="button" class="people" aria-label="People: {everyone.join(', ') || 'nobody yet'}" aria-expanded={key === 'people'} onclick={() => panel.open('people')}>
-				{#each everyone.slice(0, 4) as name (name)}<span class="face" aria-hidden="true">{initials(name)}</span>{/each}
-				<span class="face" aria-hidden="true">{#if everyone.length > 4}+{everyone.length - 4}{:else}<Icon path={PLUS} size={16} />{/if}</span>
+				{#each everyone.slice(0, 4) as name (name)}<span class="face" data-i={initials(name)} aria-hidden="true"></span>{/each}
+				<span class="face" data-i={everyone.length > 4 ? `+${everyone.length - 4}` : undefined} aria-hidden="true">{#if everyone.length <= 4}<Icon path={PLUS} size={16} />{/if}</span>
 			</button>
 		{/if}
 		{#if canRecord && !data.previewing}<button type="button" class="btn quiet" onclick={() => clientSaid()}>Client said…</button>{/if}
@@ -659,6 +659,10 @@
 		background: var(--surface-3);
 		font: var(--t-tiny);
 		color: var(--text-strong);
+	}
+	/* Drawn, not text: the button's name is the people's names. */
+	.face[data-i]::before {
+		content: attr(data-i);
 	}
 	.people:hover .face {
 		background: var(--surface-2);

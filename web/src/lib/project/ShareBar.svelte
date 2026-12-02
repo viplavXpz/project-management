@@ -86,7 +86,7 @@
 	let reach = $state<Reach | null>(null);
 	async function loadTold() {
 		sending = await loadSending();
-		reach = await loadReach(projectId);
+		if (actions.share || actions.unshare) reach = await loadReach(projectId);
 	}
 	onMount(loadTold);
 	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
