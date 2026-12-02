@@ -22,7 +22,7 @@
 	import Timeline from '$lib/schedule/Timeline.svelte';
 	import UnassignedTray from '$lib/schedule/UnassignedTray.svelte';
 	import { addDays, dayNumber, formatRange } from '$lib/schedule/dates';
-	import { buildLayout, clashesOf, freePeople, type BarModel, type Clash } from '$lib/schedule/layout';
+	import { buildLayout, clashesOf, freePeople, takers, type BarModel, type Clash } from '$lib/schedule/layout';
 	import { DAY_WIDTH, ZOOMS, ZOOM_LABEL, type ProjectInfo, type ScheduleView, type ViewMode, type Zoom } from '$lib/schedule/types';
 	import { ScheduleWindow } from '$lib/schedule/window.svelte';
 
@@ -132,8 +132,8 @@
 		timeline?.scrollToDay(dayNumber(firstDay) + dir * STEP[zoom] + 1);
 	}
 	const freeFor = (bar: BarModel) =>
-		freePeople(schedule, { start: bar.start, end: bar.end })
-			.map((id) => ({ id, name: names.get(id) ?? '' }))
+		takers(schedule, { start: bar.start, end: bar.end })
+			.map((t) => ({ ...t, name: names.get(t.id) ?? '' }))
 			.filter((p) => p.name && p.id !== clashShown?.personId);
 
 	// Keep the address in step (view, zoom, first day, list), without reloading.

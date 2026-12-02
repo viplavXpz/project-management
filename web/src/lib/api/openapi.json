@@ -17267,6 +17267,29 @@
           }
         }
       },
+      "PersonTold": {
+        "type": "object",
+        "description": "How an active person is told about things on the project now.",
+        "required": [
+          "email",
+          "whatsapp",
+          "quiet"
+        ],
+        "properties": {
+          "email": {
+            "type": "boolean",
+            "description": "They can get email (the studio's own sending switches aside)."
+          },
+          "quiet": {
+            "type": "boolean",
+            "description": "It is between 21:00 and 09:00 where they are: messages wait until 9:00 their time."
+          },
+          "whatsapp": {
+            "type": "boolean",
+            "description": "They can get WhatsApp messages."
+          }
+        }
+      },
       "Pin": {
         "type": "object",
         "description": "A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`.",
@@ -18154,6 +18177,17 @@
           "status": {
             "type": "string",
             "description": "`active`, `invited`, `expired` or `withdrawn`."
+          },
+          "told": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PersonTold",
+                "description": "Active people only."
+              }
+            ]
           },
           "user_id": {
             "type": "string",
@@ -20480,7 +20514,8 @@
         "type": "object",
         "required": [
           "id",
-          "is_freelancer"
+          "is_freelancer",
+          "manages"
         ],
         "properties": {
           "access_ends_on": {
@@ -20495,6 +20530,10 @@
           },
           "is_freelancer": {
             "type": "boolean"
+          },
+          "manages": {
+            "type": "boolean",
+            "description": "Their role gives out work (an Admin or a Lead): the web offers artists before them."
           },
           "name": {
             "type": [
@@ -21550,6 +21589,16 @@
             ],
             "format": "int32",
             "description": "The studio's own number of the version (\"V3\")."
+          },
+          "waiting_for": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Waiting rows nobody active can answer: the invited people (their names) who could once\nthey signed in."
           }
         }
       },
@@ -21645,6 +21694,7 @@
           "checks",
           "disks",
           "backups",
+          "backups_expected",
           "recent_alerts",
           "test_alerts_left"
         ],
@@ -21664,6 +21714,10 @@
             "items": {
               "$ref": "#/components/schemas/BackupView"
             }
+          },
+          "backups_expected": {
+            "type": "boolean",
+            "description": "This is a production build: missing backups and archiving that is off are worth saying.\nA test or development build (feature `test-endpoints`) never has either."
           },
           "checks": {
             "type": "array",
@@ -22986,6 +23040,17 @@
             "type": "boolean",
             "description": "A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it."
           },
+          "in_draft": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkFixDraft",
+                "description": "Files for it are in a draft that is not shared yet: not the artist's work to fix any more."
+              }
+            ]
+          },
           "is_pin": {
             "type": "boolean"
           },
@@ -23032,6 +23097,26 @@
             "format": "int32",
             "description": "Working days from today to the due day; 0 once overdue.",
             "minimum": 0
+          }
+        }
+      },
+      "WorkFixDraft": {
+        "type": "object",
+        "description": "\"In Draft 2, with Lena\".",
+        "required": [
+          "number"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "with": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The project's contact, who shares it (absent: the project has none)."
           }
         }
       },
@@ -23166,6 +23251,14 @@
           },
           "status": {
             "$ref": "#/components/schemas/WorkStatus"
+          },
+          "with_client_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The client has the milestone's version since this day (IST): the work is not the\nperson's to finish now, and never Overdue."
           },
           "working_days_left": {
             "type": "integer",

@@ -72,6 +72,8 @@ pub struct WindowPerson {
     pub name: String,
     pub is_freelancer: bool,
     pub access_ends_on: Option<NaiveDate>,
+    /// Their role gives out work (`task.assign`): an Admin or a Lead, not an artist.
+    pub manages: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,8 +394,11 @@ pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome
         .collect();
     booked.sort_unstable();
     booked.dedup();
-    let people: Vec<(Uuid, String, Option<bool>, Option<NaiveDate>)> = sqlx::query_as(
-        "select u.id, u.display_name, sm.is_freelancer, sm.access_ends_on \
+    type PersonTuple = (Uuid, String, Option<bool>, Option<NaiveDate>, bool);
+    let people: Vec<PersonTuple> = sqlx::query_as(
+        "select u.id, u.display_name, sm.is_freelancer, sm.access_ends_on, \
+                exists (select 1 from app.role_capabilities rc \
+                        where rc.role_id = sm.role_id and rc.cap_key = 'task.assign') \
          from app.users u \
          left join app.studio_memberships sm on sm.user_id = u.id \
          where u.side = 'studio' \
@@ -408,11 +413,12 @@ pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome
     .await?;
     let people = people
         .into_iter()
-        .map(|(id, name, freelancer, ends)| WindowPerson {
+        .map(|(id, name, freelancer, ends, manages)| WindowPerson {
             id: UserId(id),
             name,
             is_freelancer: freelancer.unwrap_or(false),
             access_ends_on: ends,
+            manages,
         })
         .collect();
 

@@ -5,6 +5,8 @@ import {
 	atTime,
 	changesOf,
 	clientBar,
+	declinedOf,
+	madeLine,
 	nameList,
 	shownNumbers,
 	startTicked,
@@ -96,6 +98,16 @@ describe('the approve button says only what is so (M5)', () => {
 		expect(approveLabel([change(), change({ made: false, answer: null })])).toBe('Approve without 1 change');
 		expect(approveLabel([change(), change({ made: false, answer: 'fine' }), change({ made: false })])).toBe('Approve without 2 changes');
 	});
+	it('counts a declined change and never says all look good (B2)', () => {
+		const seven = Array.from({ length: 7 }, () => change());
+		const no = change({ made: false, declined: true, reason: 'A second candle would hide the figs', answer: 'fine' });
+		expect(madeLine([...seven, no])).toBe('What you asked for: 7 of 8 made, 1 not changing');
+		expect(madeLine([...seven, change({ made: false })])).toBe('What you asked for: 7 of 8 made');
+		expect(approveLabel([...seven, no])).toBe('Approve without 1 change');
+		expect(approveLabel([...seven, { ...no, answer: null, looked: false }])).toBe('Approve');
+		expect(bar({ changes: [...seven, no] }).note[1]).toBe('1 change not being made');
+		expect(bar({ changes: [...seven, no, change({ made: false })] }).note[1]).toBe('1 change not made yet, 1 not being made');
+	});
 	it('is quiet until every change was looked at (5a)', () => {
 		const half = bar({ changes: [change(), change({ looked: false, answer: null })] });
 		expect(half.main).toBeUndefined();
@@ -134,6 +146,15 @@ describe('client bar by state', () => {
 		expect(b.main?.label).toBe("I'm done, tell Riya");
 		expect(b.second).toEqual({ key: 'send', label: 'Send 1', name: 'Send 1 comment' });
 		expect(b.note[1]).toBe('Riya or you can send. Uses round 1 of 3');
+	});
+	it('a reviewer who said done reads it, and Send stays quiet (S9)', () => {
+		const ready = { ...toRiya, done: true, may_tell: false };
+		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready }), ticked: 1 });
+		expect(b.note[1]).toBe('Riya knows you are done');
+		expect(b.main).toBeUndefined();
+		expect(b.second?.key).toBe('send');
+		const second = bar({ panel: panel({ powers: reviewer, ready }), changes: [change()] });
+		expect(second.note).toContain('Riya knows you are done');
 	});
 	it('a reviewer who may not send reads who can', () => {
 		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: { ...reviewer, send: false }, ready: toRiya }) });
@@ -238,6 +259,28 @@ describe('small rules', () => {
 		const rows = [c({ id: 'b', created_at: '2026-12-01T11:00:00Z' }), c({ id: 'a' }), c({ id: 's', status: 'with_studio', number: 4 })];
 		const m = shownNumbers(rows, [6]);
 		expect([m.get('s'), m.get('a'), m.get('b')]).toEqual([4, 7, 8]);
+	});
+	it('gives those that stay behind the last numbers, so a send changes none', () => {
+		const before = [c({ id: 'a', disputed: true }), c({ id: 'b', created_at: '2026-12-01T11:00:00Z' }), c({ id: 'h', held_back_by_name: 'Riya', created_at: '2026-12-01T10:30:00Z' })];
+		const m = shownNumbers(before, [], new Set(['a']));
+		expect([m.get('b'), m.get('a'), m.get('h')]).toEqual([1, 2, 3]);
+		const after = shownNumbers([before[0], c({ id: 'b', status: 'with_studio', number: 1 }), before[2]], [], new Set(['a']));
+		expect([after.get('b'), after.get('a'), after.get('h')]).toEqual([1, 2, 3]);
+	});
+	it('finds what was declined since the client last looked', () => {
+		const row = (o: Record<string, unknown>) => c({ status: 'not_changing', version_id: 'v1', updated_at: '2026-12-02T10:00:00Z', not_changing_reason: 'No', slot_name: 'Hero', body: 'x', number: 8, ...o });
+		const rows = [row({ id: 'new' }), row({ id: 'old', updated_at: '2026-11-20T10:00:00Z' }), row({ id: 'open', status: 'with_studio' })];
+		expect(declinedOf(rows, '2026-12-01T10:00:00Z')).toEqual([{ comment_id: 'new', number: 8, body: 'x', item: 'Hero', declined: true, reason: 'No' }]);
+	});
+	it('lists a declined change of the version before, whatever the clocks say', () => {
+		// Two clocks (API and database) can put the refusal a moment before the sharing it followed.
+		const row = c({ id: 'prev', number: 8, status: 'not_changing', body: 'x', slot_name: 'Hero', version_id: 'v1', updated_at: '2026-12-01T09:59:59.900Z', not_changing_reason: 'No' });
+		expect(declinedOf([row], '2026-12-01T10:00:00Z', 'v1').map((d) => d.comment_id)).toEqual(['prev']);
+		expect(declinedOf([{ ...row, version_id: 'v0' } as Comment], '2026-12-01T10:00:00Z', 'v1')).toEqual([]);
+	});
+	it('keeps a change that was sent back in the count', () => {
+		const list = changesOf([c({ id: '1', number: 1, status: 'reopened', addressed_in_client_number: 2, body: 'one', slot_name: 'Hero' })], [], new Set(), new Set());
+		expect(list).toMatchObject([{ id: '1', made: true, answer: 'not_yet', looked: true, back: true }]);
 	});
 	it('lists what was made and what was not, in order, with the answers', () => {
 		const list = changesOf(

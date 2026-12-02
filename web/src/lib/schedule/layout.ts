@@ -444,19 +444,30 @@ export function pendingSentence(p: SchedulePendingChange): string {
  * whole. Freelancers whose access ends before the span ends are left out. In people order.
  */
 export function freePeople(view: ScheduleView, span: { start: string; end: string }): string[] {
+	const busy = busyDays(view, span);
+	return staying(view, span)
+		.filter((p) => !busy.has(p.id))
+		.map((p) => p.id);
+}
+
+/** Everyone whose access lasts until the span's end. */
+const staying = (view: ScheduleView, span: { end: string }) =>
+	view.people.filter((p) => !(p.access_ends_on && p.access_ends_on < span.end));
+
+/** By person: the working days of the span on which they have a booking already. */
+function busyDays(view: ScheduleView, span: { start: string; end: string }): Map<string, Set<number>> {
 	const holidays = new Set(view.holidays.map((h) => h.date));
 	const startN = dayNumber(span.start);
 	const endN = dayNumber(span.end);
 	const placeholder = new Map(view.milestones.map((m) => [m.id, m.dates_placeholder]));
-	const busy = new Set<string>();
+	const busy = new Map<string, Set<number>>();
 	const claims = (person: string, start: string, end: string) => {
 		const a = Math.max(startN, dayNumber(start));
 		const b = Math.min(endN, dayNumber(end));
 		for (let n = a; n <= b; n++) {
-			if (isWorking(dayFromNumber(n), view.weekdays, holidays)) {
-				busy.add(person);
-				return;
-			}
+			if (!isWorking(dayFromNumber(n), view.weekdays, holidays)) continue;
+			const days = busy.get(person) ?? new Set<number>();
+			busy.set(person, days.add(n));
 		}
 	};
 	for (const t of view.tasks) {
@@ -467,7 +478,32 @@ export function freePeople(view: ScheduleView, span: { start: string; end: strin
 			for (const person of m.assignees) claims(person, m.start, m.end);
 		}
 	}
-	return view.people
-		.filter((p) => !busy.has(p.id) && !(p.access_ends_on && p.access_ends_on < span.end))
-		.map((p) => p.id);
+	return busy;
+}
+
+export interface Taker {
+	id: string;
+	/** Working days of the span they are booked on already. */
+	busy: number;
+	/** Working days of the span. */
+	days: number;
+}
+
+/**
+ * Who a double-booked job can go to: free artists, then artists free on at least one of its days
+ * (the fewest clashes first), then free people who run projects. Artists are often booked for a
+ * day of a long job; without them only the Admin and the Lead were left to choose from.
+ */
+export function takers(view: ScheduleView, span: { start: string; end: string }): Taker[] {
+	const holidays = new Set(view.holidays.map((h) => h.date));
+	let days = 0;
+	for (let n = dayNumber(span.start); n <= dayNumber(span.end); n++) {
+		if (isWorking(dayFromNumber(n), view.weekdays, holidays)) days++;
+	}
+	const busy = busyDays(view, span);
+	return staying(view, span)
+		.map((p) => ({ id: p.id, manages: p.manages, busy: busy.get(p.id)?.size ?? 0 }))
+		.filter((p) => p.busy === 0 || (!p.manages && p.busy < days))
+		.sort((a, b) => Number(a.manages) - Number(b.manages) || a.busy - b.busy)
+		.map(({ id, busy }) => ({ id, busy, days }));
 }

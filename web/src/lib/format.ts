@@ -106,6 +106,12 @@ export function istToday(now: Date = new Date()): string {
 	return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+/** The studio's calendar day (IST) an instant falls on: its first ten characters are the UTC day,
+ *  which is the day before between 00:00 and 05:30 in India. */
+export function instantDay(instant: string): string {
+	return istToday(new Date(instant));
+}
+
 /** A calendar day moved by whole years (29 Feb moves to 28 Feb in a year without it). */
 export function addYears(day: string, years: number): string {
 	const [y, m, d] = day.split('-').map(Number);

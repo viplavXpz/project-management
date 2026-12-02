@@ -1141,10 +1141,19 @@ async fn a_client_asks_about_the_plan_and_it_stays_as_sent(pool: PgPool) {
     assert_eq!(post(&w, &send, Value::Null).await.0, StatusCode::OK);
     assert_eq!(open(&w.lena_s).await.1, json!([]));
     assert_eq!(ask(&ben, "Again").await.1["version"], 2);
-    // Confirmed: closed.
+    // Confirmed: the question still waits for its answer (decisions.md 19), until it has one.
     let confirm = format!("{base}/confirm");
     let (status, _) = call(&w, Method::POST, &confirm, &riya, json!({ "version": 2 })).await;
     assert_eq!(status, StatusCode::OK);
+    let (_, left) = open(&w.lena_s).await;
+    assert_eq!(left.as_array().unwrap().len(), 1, "{left}");
+    let (_, home) = call(&w, Method::GET, "/api/home/studio", &w.lena_s, Value::Null).await;
+    assert!(home.to_string().contains("plan_question"), "{home}");
+    let answer = format!("{all}/{}/answered", left[0]["id"].as_str().unwrap());
+    assert_eq!(
+        post(&w, &answer, Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(open(&w.lena_s).await.1, json!([]));
 
     // The table cannot be written around the function.

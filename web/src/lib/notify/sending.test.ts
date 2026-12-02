@@ -14,6 +14,25 @@ describe('what the studio is told about notifying the client (STUDIO-3)', () => 
 		expect(planNotified({ email: false, whatsapp: false })).toMatch(/Nothing notifies them yet/);
 	});
 
+	describe('names only the channels people have, and when they are told (final review S1)', () => {
+		const both = { email: true, whatsapp: true };
+		const p = (name: string, email: boolean, whatsapp: boolean, quiet: boolean) => ({ name, status: 'active', told: { email, whatsapp, quiet } });
+		it('leaves out a channel nobody at the client has', () => {
+			expect(clientNotified(both, reachOf([p('Riya', true, false, false)]))).toBe('The client is notified by email.');
+			expect(clientNotified(both, reachOf([p('Riya', true, false, false), p('Sam', false, true, false)]))).toBe('The client is notified by email and WhatsApp.');
+			expect(planNotified({ email: true, whatsapp: false }, reachOf([p('Sam', false, true, false)]))).toMatch(/^Nothing notifies them yet/);
+		});
+		it('says when, at night', () => {
+			expect(clientNotified(both, reachOf([p('Riya', true, false, true)]))).toBe('The client is notified by email. They are told at 9:00 their time.');
+			expect(planNotified(both, reachOf([p('Riya', true, true, true), p('Sam', true, true, false)]))).toBe(
+				'They are notified by email and WhatsApp. Riya is told at 9:00 their time.'
+			);
+			expect(planTold(both, reachOf([p('Riya', true, false, true)]), true)).toBe('They are notified by email. They are told at 9:00 their time.');
+			// Nothing goes out: no promise of a time.
+			expect(clientNotified({ email: false, whatsapp: false }, reachOf([p('Riya', true, true, true)]))).toBe(NOT_NOTIFIED);
+		});
+	});
+
 	describe('invited people who have not signed in get no message', () => {
 		const both = { email: true, whatsapp: true };
 		const p = (name: string, status: string) => ({ name, status });

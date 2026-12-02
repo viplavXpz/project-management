@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearDrafts, keepDraft, readDraft } from './draft-store';
+import { clearDrafts, keepDraft, keepOpened, keepRoom, openedItems, readDraft, readOpened, readRoom } from './draft-store';
 
 function memory() {
 	const m = new Map<string, string>();
@@ -66,5 +66,27 @@ describe('composer draft kept across sign-in', () => {
 		expect(() => clearDrafts(broken)).not.toThrow();
 		expect(readDraft('riya', 'v1', broken)).toBe('');
 		expect(readDraft('riya', 'v1', null)).toBe('');
+	});
+});
+
+describe('opened items (S4)', () => {
+	it('are remembered on the device, per person, also after signing out', () => {
+		const tab = memory();
+		const device = memory();
+		keepRoom('riya', 'v1', { opened: ['a'], looked: ['x'], fine: [], wanted: {}, approve: [] }, tab);
+		keepOpened('riya', 'v1', ['a'], device);
+		clearDrafts(tab);
+		expect(readRoom('riya', 'v1', tab).opened).toEqual([]);
+		expect(readOpened('riya', 'v1', device)).toEqual(['a']);
+		expect(readOpened('dev', 'v1', device)).toEqual([]);
+		device.setItem('xp:opened:riya:v2', '{"a":1}');
+		expect(readOpened('riya', 'v2', device)).toEqual([]);
+	});
+	it('count an item with a comment of one’s own, never a colleague’s', () => {
+		const rows = [
+			{ item_id: 'film', mine: true },
+			{ item_id: 'bottle', mine: false }
+		];
+		expect([...openedItems(['still'], rows)].sort()).toEqual(['film', 'still']);
 	});
 });

@@ -123,6 +123,34 @@ test('upload_sheet_ticks_only_what_is_done_and_the_button_names_its_result', asy
 	await expect(page.getByTestId('add-files-start')).toHaveText('Add Draft 2, 1 of 1 fixed');
 });
 
+// Final review S6: once a draft claims the fix it is with the lead: no longer work to fix.
+test('a_fix_in_a_draft_says_so_and_is_not_counted', async ({ page }) => {
+	await openMyWork(page, fx);
+	await expect(page.locator('[data-work-fixes] h2')).toHaveText('1 comment from the client to fix');
+	const before = (await page.getByTestId('add-files').first().boundingBox())!;
+	const versions = (await (await page.request.get(`/api/projects/${fx.project}/versions`)).json()) as { id: string; number: number; milestone_id: string }[];
+	const v1 = versions.find((v) => v.id === fx.fix.version)!;
+	const headers = { origin: WEB };
+	const made = await page.request.post(`/api/projects/${fx.project}/versions`, {
+		data: { milestone_id: v1.milestone_id, kind: 'review', copy_items_from: v1.id },
+		headers
+	});
+	expect(made.ok(), await made.text()).toBeTruthy();
+	const draft = (await made.json()) as { id: string };
+	const marked = await page.request.put(`/api/projects/${fx.project}/versions/${draft.id}/addresses/${fx.fix.comment}`, { headers });
+	expect(marked.ok(), await marked.text()).toBeTruthy();
+	// By itself (a live hint), or at the latest after a reload.
+	await expect(card(page, fx).getByTestId('fix-in-draft')).toHaveText(/^In Draft 2, with /);
+	await expect(page.locator('[data-work-fixes] h2')).toHaveText('Comments from clients, nothing left to fix');
+	await expect(strip(page, fx)).toHaveCount(0);
+	await expect(page.getByText('Not started').and(card(page, fx).getByText('Not started'))).toHaveCount(0);
+	// The button stays where it was.
+	const after = (await page.getByTestId('add-files').first().boundingBox())!;
+	expect(Math.abs(after.x - before.x)).toBeLessThan(2);
+	const axe = await new AxeBuilder({ page }).analyze();
+	expect(axe.violations).toEqual([]);
+});
+
 test('upload_runs_in_the_background_makes_the_draft_and_ticks_the_fix', async ({ page }, info) => {
 	test.skip(process.env.E2E_STORAGE !== 'garage', 'real uploads need the API on Garage');
 	test.setTimeout(180_000);

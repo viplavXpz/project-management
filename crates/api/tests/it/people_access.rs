@@ -1211,3 +1211,76 @@ async fn a_freelancer_whose_access_ended_is_marked_not_assignable_and_not_previe
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h.me(&wk.arjun_s).await.status(), StatusCode::UNAUTHORIZED);
 }
+
+/// Final review S1: how each active person is told now: the channels they have, and whether it
+/// is night for them. A client inviter gets none of it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn people_say_how_they_are_told_now(pool: PgPool) {
+    use domain::clock::Clock;
+    let w = world(pool).await;
+    let h = &w.h;
+    let path = format!("/api/projects/{}/people", w.p1);
+    let riya = async || -> Value {
+        let (status, body) = call(h, Method::GET, &path, &w.asha_s, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let people = body["people"].as_array().unwrap();
+        people.iter().find(|p| p["name"] == "Riya").unwrap()["told"].clone()
+    };
+    // 20:30 UTC: 02:00 in India, 15:30 in New York, 21:30 or 22:30 in Berlin.
+    let late = h
+        .clock
+        .now()
+        .date_naive()
+        .and_hms_opt(20, 30, 0)
+        .unwrap()
+        .and_utc();
+    h.clock.set(late);
+    // Email only, in the studio's zone until hers is known.
+    assert_eq!(
+        riya().await,
+        json!({ "email": true, "whatsapp": false, "quiet": true })
+    );
+    // Her own zone decides; a number counts once she saw the WhatsApp notice.
+    for (tz, quiet) in [("America/New_York", false), ("Europe/Berlin", true)] {
+        sqlx::query(
+            "insert into app.notify_profiles \
+               (user_id, studio_id, time_zone, time_zone_source, whatsapp_informed_at) \
+             select id, studio_id, $2, 'manual', now() from app.users where id = $1 \
+             on conflict (user_id) do update set time_zone = excluded.time_zone, \
+               time_zone_source = 'manual', whatsapp_informed_at = now()",
+        )
+        .bind(w.riya.as_uuid())
+        .bind(tz)
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+        sqlx::query("update app.users set phone = '+919800000017' where id = $1")
+            .bind(w.riya.as_uuid())
+            .execute(&h.db.admin)
+            .await
+            .unwrap();
+        assert_eq!(
+            riya().await,
+            json!({ "email": true, "whatsapp": true, "quiet": quiet }),
+            "{tz}"
+        );
+    }
+    // She said STOP, and her address bounced.
+    sqlx::query(
+        "update app.notify_profiles set whatsapp_opted_out_at = now(), \
+           whatsapp_opt_out_source = 'portal', email_suppressed_at = now(), \
+           email_suppressed_reason = 'bounce', email_suppressed_address = 'RIYA@kestrel.com' \
+         where user_id = $1",
+    )
+    .bind(w.riya.as_uuid())
+    .execute(&h.db.admin)
+    .await
+    .unwrap();
+    let told = riya().await;
+    assert_eq!(
+        (&told["email"], &told["whatsapp"]),
+        (&json!(false), &json!(false))
+    );
+    let (_, body) = call(h, Method::GET, &path, &w.riya_s, None).await;
+    assert!(!body.to_string().contains("told"), "{body}");
+}

@@ -9,10 +9,9 @@
 	let { data } = $props();
 	provideMutator();
 
-	// Plan 7 (D26): a live hint about work or planning refetches the list at once.
-	$effect(() =>
-		onLive(['work', 'planning'], () => void invalidate((u) => u.pathname === '/api/me/work'))
-	);
+	// Plan 7 (D26): a live hint about work or planning refetches the list at once (comments and
+	// versions come through the page's own names, after a moment of quiet).
+	$effect(() => onLive(['work', 'planning'], () => void invalidate('app:work')));
 
 	// D19: My work also refetches when the window gets focus (the fallback when live is down).
 	$effect(() => {

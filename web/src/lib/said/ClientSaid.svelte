@@ -196,7 +196,7 @@
 		forChanges && forChanges.items.length > 1 ? forChanges.items.filter((i) => !forChanges.panel.approved_items.includes(i.id)) : []
 	);
 	const on = $derived(lines.filter((l) => l.on && l.text.trim() !== ''));
-	const waitingText = $derived(splitPaste(paste).length);
+	const waitingText = $derived(splitPaste(paste).filter((l) => l.on).length);
 	const count = $derived(on.length + noted.length + waitingText);
 	const answers = $derived(
 		checkable.filter((id) => checks[id]).length + approvable.filter((i) => approved[i.id]).length
@@ -211,7 +211,32 @@
 		const items = new Set(forChanges?.items.map((i) => i.id));
 		lines = [...lines, ...splitPaste(text).map((l) => ({ ...l, id: nextLine++, item: items.has(about) ? about : '' }))];
 	}
-	/** What is in the box becomes lines: on paste, on Enter, on leaving it and before recording. */
+	/**
+	 * Leaving the box turns its text into lines, which moves everything below it: never under a finger
+	 * that is down, or the click that left the box would land beside its button (S3).
+	 */
+	let pressing = false;
+	let left = false;
+	function leave() {
+		left = true;
+		if (!pressing) setTimeout(takeLeft, 150);
+	}
+	function takeLeft() {
+		if (!left || pressing) return;
+		left = false;
+		// Back in the box: still writing.
+		if (document.activeElement?.id !== `${uid}-paste`) take();
+	}
+	function released() {
+		pressing = false;
+		if (left) setTimeout(takeLeft, 150);
+	}
+	/** "Changes" was chosen: the next thing is writing, unless the person went on already. */
+	function writeNext(box: HTMLTextAreaElement) {
+		const at = document.activeElement;
+		if (lines.length === 0 && noted.length === 0 && (!at || at === document.body || at.closest('.said .choices'))) box.focus();
+	}
+	/** What is in the box becomes lines: on paste, on Enter, after leaving it and before recording. */
 	function take() {
 		if (paste.trim() === '') return;
 		addLines(paste);
@@ -393,7 +418,7 @@
 </script>
 
 <!-- Before the dialog's own layer sees it: closing asks first when something was written. -->
-<svelte:window onkeydowncapture={escape} />
+<svelte:window onkeydowncapture={escape} onpointerdowncapture={() => (pressing = true)} onpointerupcapture={released} onpointercancelcapture={released} />
 
 {#snippet answer(c: Choice)}
 	{@const isOn = ticked.includes(c.key)}
@@ -433,7 +458,7 @@
 		<p>Loading the version.</p>
 	{:else}
 		<label class="lbl" for="{uid}-paste">{lines.length > 0 ? 'Add more' : 'Paste or type what they said. Each line is a comment.'}</label>
-		<textarea id="{uid}-paste" class="input" rows={lines.length > 0 ? 1 : 3} bind:value={paste} {onpaste} {onkeydown} onblur={take} data-testid="said-paste"></textarea>
+		<textarea id="{uid}-paste" class="input" rows={lines.length > 0 ? 1 : 3} bind:value={paste} {onpaste} {onkeydown} onblur={leave} use:writeNext data-testid="said-paste"></textarea>
 		{#if forChanges.items.length > 1 && lines.length > 0}
 			<label class="about">
 				<span class="lbl">About</span>

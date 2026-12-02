@@ -187,7 +187,7 @@
 			<div class="text">
 				<a class="what" href={hrefOf(t)}>{sentence}</a>
 				<p class="facts">
-					{#if showProject && t.project_id}<a class="project" href="/projects/{t.project_id}">{t.project_name}</a>{facts.length > 0 || late ? ', ' : ''}{/if}<span
+					{#if showProject && t.project_id}<a class="project" href="/projects/{t.project_id}">{t.project_name}</a>{facts.length > 0 ? ', ' : late ? ' ' : ''}{/if}<span
 						>{showProject ? facts.join(', ') : capital(facts.join(', '))}</span
 					>
 					{#if late}<Status kind="late" text={late} />{/if}

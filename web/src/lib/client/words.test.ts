@@ -196,6 +196,9 @@ describe('the project page', () => {
 	it('counts rounds', () => {
 		expect(roundsLine({ rounds_used: 1, round_limit: 3, extra_rounds: 0 })).toBe('1 of 3 feedback rounds used');
 		expect(roundsLine({ rounds_used: 4, round_limit: 3, extra_rounds: 1 })).toBe('3 of 3 feedback rounds used, and 1 extra');
+		// S5: an extra round that waits is named, and never counted into the agreed ones.
+		expect(roundsLine({ rounds_used: 3, round_limit: 2, extra_rounds: 0 }, 'Lena')).toBe('2 of 2 feedback rounds used. Extra round asked, Lena will answer');
+		expect(roundsLine({ rounds_used: 3, round_limit: 2, extra_rounds: 0 })).toBe('2 of 2 feedback rounds used');
 	});
 });
 

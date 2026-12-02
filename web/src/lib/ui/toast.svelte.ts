@@ -85,6 +85,11 @@ export function dismissDone() {
 	for (const id of staleOkIds(toasts)) dismiss(id);
 }
 
+/** What could be taken back no longer can (the version was approved): no toast offers it. */
+export function dismissUndo() {
+	for (const t of toasts.filter((x) => x.undo)) dismiss(t.id);
+}
+
 export function dismiss(id: number) {
 	start(id, 0);
 	const i = toasts.findIndex((t) => t.id === id);

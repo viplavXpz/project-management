@@ -7,7 +7,7 @@
 	 * never an artist name.
 	 */
 	import BoardThumb from '$lib/review/BoardThumb.svelte';
-	import { fixPlaceLabel, fixSourceLabel, FIX_OPTIONS, type FixState } from './labels';
+	import { fixPlaceLabel, inDraftLabel, fixSourceLabel, FIX_OPTIONS, type FixState } from './labels';
 	import type { WorkFixData } from './types';
 	import StatusStrip from './StatusStrip.svelte';
 
@@ -27,11 +27,12 @@
 
 	const place = $derived(fixPlaceLabel(fix));
 	const text = $derived(fix.no_text ? 'No text. Look at the frame.' : fix.body);
-	const done = $derived(state === 'done');
+	const inDraft = $derived(fix.in_draft ?? null);
+	const done = $derived(state === 'done' || !!inDraft);
 	const disputed = $derived(fix.disputed_by ?? []);
 </script>
 
-<article class="fix" class:done id="item-{fix.comment_id}" data-work-fix={fix.comment_id} aria-label={`${place}${done ? ', done' : ''}`}>
+<article class="fix" class:done id="item-{fix.comment_id}" data-work-fix={fix.comment_id} aria-label={`${place}${inDraft ? `, ${inDraftLabel(inDraft)}` : done ? ', done' : ''}`}>
 	{#if !done}
 		<div class="thumb">
 			<BoardThumb projectId={fix.project.id} commentId={fix.comment_id} hasSnapshot={fix.has_snapshot} alt={place} />
@@ -49,10 +50,10 @@
 			</p>
 		{/if}
 		<div class="controls">
-			<StatusStrip label={`Status of ${place}`} options={FIX_OPTIONS} value={state} {busy} onselect={(v) => onstate(v as FixState)} />
+			{#if inDraft}<p class="hint" data-testid="fix-in-draft">{inDraftLabel(inDraft)}</p>{:else}<StatusStrip label={`Status of ${place}`} options={FIX_OPTIONS} value={state} {busy} onselect={(v) => onstate(v as FixState)} />{/if}
 			<a class="open" href={fix.link} data-testid="fix-link">Open frame<span class="sr-only"> for {place}</span></a>
 		</div>
-		{#if done}<p class="hint" data-testid="fix-done-hint">Done, waiting for the next version</p>{/if}
+		{#if done && !inDraft}<p class="hint" data-testid="fix-done-hint">Done, waiting for the next version</p>{/if}
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 	</div>
 </article>

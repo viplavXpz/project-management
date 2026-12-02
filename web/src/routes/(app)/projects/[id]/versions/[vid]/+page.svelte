@@ -19,7 +19,7 @@
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
-	import { istToday, rowDay } from '$lib/format';
+	import { instantDay, istToday, rowDay } from '$lib/format';
 	import MediaStage from '$lib/media/MediaStage.svelte';
 	import { formatBytes, formatDuration } from '$lib/media/format';
 	import type { Marking } from '$lib/media/gestures';
@@ -50,9 +50,9 @@
 	import RoundsDialog from '$lib/review/RoundsDialog.svelte';
 	import { type ContentBox } from '$lib/review/anchors';
 	import { isStudioPanel, type ListedComment, type RoundPanel } from '$lib/review/dialogs';
-	import { keepDraft, keepRoom, readDraft, readRoom, type RoomMemory } from '$lib/review/draft-store';
+	import { keepDraft, keepOpened, keepRoom, openedItems, readDraft, readOpened, readRoom, type RoomMemory } from '$lib/review/draft-store';
 	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
-	import { changesOf, roundCost, shownNumbers, whereText, type Change, type NotMade } from '$lib/review/room-rules';
+	import { changesOf, declinedOf, roundCost, shownNumbers, whereText, type Change, type NotMade } from '$lib/review/room-rules';
 	import { createCommentStore } from '$lib/review/store.svelte';
 	import { setStudioContext } from '$lib/review/studio-context';
 	import { authorName, isStudioComment, isUnsent, type AnchorBody, type Comment } from '$lib/review/types';
@@ -322,27 +322,41 @@
 		if (typeof sessionStorage === 'undefined') return;
 		untrack(() => {
 			memory = readRoom(data.viewer, key);
+			memory.opened = [...new Set([...memory.opened, ...readOpened(data.viewer, key)])];
 			remembered = true;
 		});
 	});
 	$effect(() => {
-		if (remembered) keepRoom(data.viewer, memoryKey, $state.snapshot(memory));
+		if (!remembered) return;
+		keepRoom(data.viewer, memoryKey, $state.snapshot(memory));
+		keepOpened(data.viewer, memoryKey, $state.snapshot(memory.opened));
 	});
 	$effect(() => {
 		const id = shown?.id;
 		if (id && manifest?.file_id === current) untrack(() => !memory.opened.includes(id) && memory.opened.push(id));
 	});
-	const unopened = $derived(items.filter((i) => !memory.opened.includes(i.id)).map((i) => i.slot_name));
+	const openedHere = $derived(openedItems(memory.opened, rows));
+	const unopened = $derived(items.filter((i) => !openedHere.has(i.id)).map((i) => i.slot_name));
 
-	// The words of the changes the studio has not made live on the version they were asked on.
-	let notMadeRows = $state<Comment[]>([]);
+	// The words of the changes the studio has not made live on the version they were asked on, and so do the
+	// declined ones and the numbers given so far: the earlier versions' comments are read once, and again
+	// when what is still open changes.
+	let earlierRows = $state<Comment[]>([]);
+	const earlier = $derived(
+		studio || !clientPanel?.is_current || clientPanel.approved
+			? []
+			: (data.siblings as VersionClient[])
+					.filter((v) => v.client_number < (clientNumber ?? 0))
+					.sort((a, b) => b.client_number - a.client_number)
+	);
+	const earlierKey = $derived(earlier.map((v) => v.id).join());
 	const carried = $derived(clientPanel?.carried_open_comments ?? []);
 	const carriedKey = $derived(carried.map((c) => c.comment_id).join());
 	$effect(() => {
 		void carriedKey;
-		const want = untrack(() => carried);
-		const versions = [...new Set(want.map((c) => c.version_id))];
-		if (versions.length === 0) return void (notMadeRows = []);
+		void earlierKey;
+		const versions = untrack(() => [...new Set([...earlier.map((v) => v.id), ...carried.map((c) => c.version_id)])]);
+		if (versions.length === 0) return void (earlierRows = []);
 		let cancelled = false;
 		void Promise.all(
 			versions.map((v) =>
@@ -351,19 +365,20 @@
 					.catch(() => [])
 			)
 		).then((all) => {
-			const ids = new Set(want.map((c) => c.comment_id));
-			if (!cancelled) notMadeRows = all.flat().filter((c) => ids.has(c.id));
+			// A change an earlier version made is listed there and where it was asked.
+			if (!cancelled) earlierRows = [...new Map(all.flat().map((c) => [c.id, c])).values()];
 		});
 		return () => {
 			cancelled = true;
 		};
 	});
-	const notMade = $derived<NotMade[]>(
-		carried.map((c) => {
-			const row = notMadeRows.find((r) => r.id === c.comment_id);
+	const notMade = $derived<NotMade[]>([
+		...carried.map((c) => {
+			const row = earlierRows.find((r) => r.id === c.comment_id);
 			return { comment_id: c.comment_id, number: c.number, body: row?.body ?? `Comment ${c.number ?? ''}`, item: row?.slot_name ?? `Version ${c.version_client_number ?? ''}` };
-		})
-	);
+		}),
+		...declinedOf(earlierRows, earlier[0]?.shared_at, earlier[0]?.id)
+	]);
 	const changes = $derived<Change[]>(
 		// Only on the version that is with the client now: on an earlier one they are its own sent comments.
 		studio || !clientPanel?.is_current || clientPanel.approved
@@ -378,7 +393,8 @@
 	const numbers = $derived(
 		shownNumbers(
 			board ? (board.comments as Comment[]) : rows,
-			carried.map((c) => c.number ?? 0)
+			[...carried, ...earlierRows].map((c) => c.number ?? 0),
+			new Set(store.disputes.map((d) => d.comment_id))
 		)
 	);
 	const mayAnswer = $derived(!!clientPanel && clientPanel.is_current && !clientPanel.approved && !clientPanel.archived && store.composer.allowed);
@@ -432,6 +448,8 @@
 	let composing = $state(false);
 	let composeRange = $state<[number, number] | null>(null);
 	let composeError = $state('');
+	/** The box opened with words typed before, not with words of this moment. */
+	let restored = $state(false);
 	let area = $state(false);
 	let pendingSeek = $state<number | null>(null);
 	let stepper: ChangeStepper | undefined = $state();
@@ -509,7 +527,10 @@
 	async function startCompose(next: Pending) {
 		const fresh = !composing;
 		composeError = '';
-		if (fresh) composeRange = null;
+		if (fresh) {
+			composeRange = null;
+			restored = !next.about && draftText !== '';
+		}
 		area = false;
 		pending = next;
 		composing = true;
@@ -551,7 +572,7 @@
 
 	/** "Not yet" on a change (D16, M10), "Still want it", or a client's "not yet" the studio writes down. */
 	async function notYet(id: string, log = false) {
-		const old = [...rows, ...notMadeRows].find((c) => c.id === id);
+		const old = [...rows, ...earlierRows].find((c) => c.id === id);
 		const item = old && (items.find((i) => i.slot_name === old.slot_name) ?? items[0]);
 		if (!old || !item) return void toast('That item is not part of this version.', 'error');
 		if (log) await menuGone();
@@ -611,20 +632,25 @@
 					: about.made
 						? sendJson(fetch, 'POST', `${p}/comments/${encodeURIComponent(about.id)}/reopen`, input)
 						: sendJson(fetch, 'POST', `${p}/versions/${encodeURIComponent(data.version.id)}/comments`, input),
-			{ invalidate: false }
+			{
+				invalidate: false,
+				// Still busy while the list is read: the next answer must see this comment.
+				onOk: async (d) => {
+					if (!about.made && d?.id) {
+						memory.wanted = { ...memory.wanted, [d.id]: about.id };
+						memory.fine = memory.fine.filter((x) => x !== about.id);
+					}
+					await store.refresh();
+				}
+			}
 		);
 		if (result.status === 'error') {
 			composeError = messageOf(result);
 			return;
 		}
 		if (result.status !== 'ok') return;
-		if (!about.made && result.data?.id) {
-			memory.wanted = { ...memory.wanted, [result.data.id]: about.id };
-			memory.fine = memory.fine.filter((x) => x !== about.id);
-		}
 		composing = false;
 		pending = null;
-		await store.refresh();
 		stepper?.next();
 	}
 
@@ -666,7 +692,7 @@
 
 	/** A change is on the screen of the stepper: show it, and it counts as looked at. */
 	function showChange(c: Change) {
-		const row = [...rows, ...notMadeRows].find((x) => x.id === c.id);
+		const row = [...rows, ...earlierRows].find((x) => x.id === c.id);
 		store.select(c.id);
 		if (row) openComment(row);
 		looked(c.id);
@@ -708,6 +734,47 @@
 		});
 		if (result.status === 'error') toast(messageOf(result), 'error');
 		await store.refresh();
+	}
+	/** Another answer after "Not yet" or "Still want it": the unsent comment goes, the new answer stands, Undo
+	 *  brings the comment back. Returns why not, or ''. */
+	async function changeAnswer(c: Change): Promise<string> {
+		const draft = rows.find((r) => isUnsent(r) && !isStudioComment(r) && (r.reopens === c.id || memory.wanted[r.id] === c.id));
+		if (!draft) return 'This one was sent back to the studio already.';
+		if (!draft.mine) return `${authorName(draft)} asked for this again. Only they can take that comment back.`;
+		const p = `/api/projects/${encodeURIComponent(data.id)}`;
+		const again = { item_id: draft.item_id, body: draft.body, anchor: anchorOf(draft) };
+		const verdict = (verified: boolean) => sendJson(fetch, 'PUT', `${p}/comments/${encodeURIComponent(c.id)}/verdict`, { verified });
+		const result = await mutator.run(
+			async () => {
+				const gone = await sendJson(fetch, 'DELETE', `${p}/comments/${encodeURIComponent(draft.id)}`);
+				return gone.ok && c.made ? verdict(true) : gone;
+			},
+			{
+				invalidate: false,
+				done: 'Your comment on it is taken back',
+				onOk: () => store.refresh(),
+				undo: async () => {
+					// Reopening clears the "looks good" mark by itself.
+					const res = c.made
+						? await sendJson(fetch, 'POST', `${p}/comments/${encodeURIComponent(c.id)}/reopen`, again)
+						: await sendJson(fetch, 'POST', `${p}/versions/${encodeURIComponent(data.version.id)}/comments`, again);
+					if (res.ok && !c.made) {
+						const { id } = (await res.clone().json()) as { id: string };
+						memory.wanted = { ...memory.wanted, [id]: c.id };
+						memory.fine = memory.fine.filter((x) => x !== c.id);
+					}
+					void store.refresh();
+					return res;
+				}
+			}
+		);
+		if (result.status === 'ok') {
+			if (!c.made) fine(c.id, true);
+			return '';
+		}
+		// Half of it may have happened: show what is true now.
+		await store.refresh();
+		return messageOf(result);
 	}
 	function fine(id: string, on: boolean) {
 		memory.fine = on ? [...memory.fine, id] : memory.fine.filter((x) => x !== id);
@@ -841,14 +908,14 @@
 					shared: sv.visibility === 'shared',
 					company: data.project.client_company_name,
 					madeBy: sv.created_by,
-					madeOn: rowDay(sv.created_at.slice(0, 10)) === rowDay(istToday()) ? 'today' : rowDay(sv.created_at.slice(0, 10)),
+					madeOn: instantDay(sv.created_at) === istToday() ? 'today' : rowDay(instantDay(sv.created_at)),
 					mayShare: !!acts?.share,
 					shareBlocked: acts?.share ? (shareBlockReason(sv, { archived: data.project.archived, milestoneKind: (data.milestone?.kind ?? 'review') as MilestoneKind }) ?? '') : '',
 					fixed: fixedCount,
 					mayAssign: writable && can.has('comment.assign'),
 					uploading: sv.uploading ?? [],
 					mayUpload: writable && can.has('version.upload'),
-					givenOn: sv.shared_at ? rowDay(sv.shared_at.slice(0, 10)) : ''
+					givenOn: sv.shared_at ? rowDay(instantDay(sv.shared_at)) : ''
 				}
 			: null
 	);
@@ -1083,6 +1150,7 @@
 						onshow={showChange}
 						onnotyet={(id) => void notYet(id)}
 						onfine={fine}
+						onchangeanswer={changeAnswer}
 						{allGoodFor}
 						onallgood={allGood}
 						onanswered={() => void store.refresh()}
@@ -1106,6 +1174,7 @@
 						onopen={openComment}
 						onnotyet={(id) => void notYet(id)}
 						onfine={fine}
+						onchangeanswer={changeAnswer}
 						{allGoodFor}
 						onallgood={allGood}
 						onanswered={refreshed}
@@ -1165,7 +1234,7 @@
 				busy={mutator.busy}
 				error={composeError}
 				initial={pending?.about ? '' : draftText}
-				restored={!pending?.about && draftText !== ''}
+				{restored}
 				optional={!!pending?.about?.made && !pending.about.log}
 				saveLabel={pending?.about ? 'Next' : 'Add'}
 				placeholder={pending?.about ? (data.side === 'client' && contact ? `${contact.name.split(' ')[0]} may ask if you leave it empty` : '') : 'What should change?'}

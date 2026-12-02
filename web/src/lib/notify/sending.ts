@@ -36,13 +36,43 @@ export interface Reach {
 	active: number;
 	/** Names of invited people who have not signed in yet. */
 	waiting: string[];
+	/** Which channels the active people have at all (left out: not known, the switches decide). */
+	channels?: Sending;
+	/** Active people for whom it is night (21:00 to 9:00): messages wait until 9:00 their time. */
+	asleep?: string[];
 }
 
-export function reachOf(people: { name: string; status: string }[]): Reach {
-	return {
-		active: people.filter((p) => p.status === 'active').length,
+export interface ReachPerson {
+	name: string;
+	status: string;
+	told?: { email: boolean; whatsapp: boolean; quiet: boolean } | null;
+}
+
+export function reachOf(people: ReachPerson[]): Reach {
+	const active = people.filter((p) => p.status === 'active');
+	const known = active.filter((p) => p.told);
+	const out: Reach = {
+		active: active.length,
 		waiting: people.filter((p) => p.status === 'invited' || p.status === 'expired').map((p) => p.name)
 	};
+	if (known.length > 0) {
+		out.channels = { email: known.some((p) => p.told!.email), whatsapp: known.some((p) => p.told!.whatsapp) };
+		out.asleep = known.filter((p) => p.told!.quiet && (p.told!.email || p.told!.whatsapp)).map((p) => p.name);
+	}
+	return out;
+}
+
+/** The studio's sending switches, less the channels nobody at the client has. */
+function used(s: Sending | null, r: Reach | null | undefined): Sending | null {
+	return s && r?.channels ? { email: s.email && r.channels.email, whatsapp: s.whatsapp && r.channels.whatsapp } : s;
+}
+
+/** " They are told at 9:00 their time.": at night messages wait for the morning. */
+function whenTold(s: Sending | null, r: Reach | null | undefined): string {
+	const asleep = r?.asleep ?? [];
+	if (!anyChannel(s) || asleep.length === 0) return '';
+	if (asleep.length === r!.active) return ' They are told at 9:00 their time.';
+	return ` ${nameList(asleep)} ${asleep.length === 1 ? 'is' : 'are'} told at 9:00 their time.`;
 }
 
 const reachCache = new Map<string, { at: number; value: Promise<Reach | null> }>();
@@ -58,7 +88,7 @@ export function loadReach(project: string, f: typeof fetch = fetch): Promise<Rea
 			const { api } = await import('$lib/api/client');
 			const res = await api(f, `/api/projects/${project}/people`);
 			if (!res.ok) return null;
-			const body = (await res.json()) as { people?: { name: string; status: string }[] };
+			const body = (await res.json()) as { people?: ReachPerson[] };
 			return body.people ? reachOf(body.people) : null;
 		} catch {
 			return null;
@@ -95,14 +125,15 @@ function waitingToo(s: Sending | null, r: Reach | null | undefined): string {
 export const NOT_NOTIFIED = 'The client isn’t notified automatically yet. Send them the link.';
 
 /** "The client is notified by email and WhatsApp.", or the old words when nothing is sent. */
-export function clientNotified(s: Sending | null, reach?: Reach | null): string {
+export function clientNotified(switches: Sending | null, reach?: Reach | null): string {
+	const s = used(switches, reach);
 	if (onlyWaiting(reach)) return waitingOnly(reach!);
 	if (nobody(reach)) return NOT_NOTIFIED;
 	let t = NOT_NOTIFIED;
 	if (s?.email && s.whatsapp) t = 'The client is notified by email and WhatsApp.';
 	else if (s?.email) t = 'The client is notified by email.';
 	else if (s?.whatsapp) t = 'The client is notified on WhatsApp.';
-	return t + waitingToo(s, reach);
+	return t + whenTold(s, reach) + waitingToo(s, reach);
 }
 
 /** Whether the client is told by the portal at all. */
@@ -140,18 +171,19 @@ export function planTold(
 	}
 	// The people who signed in, unless the invited ones are all there is.
 	if (parts.length === 0 || !reach || reach.active > 0) {
-		parts.unshift(planNotified(s, reach && { active: reach.active, waiting: [] }));
+		parts.unshift(planNotified(s, reach && { ...reach, waiting: [] }));
 	}
 	return parts.join(' ');
 }
 
 /** For a plan or a date-change request: what the studio still has to do by hand, if anything. */
-export function planNotified(s: Sending | null, reach?: Reach | null): string {
+export function planNotified(switches: Sending | null, reach?: Reach | null): string {
+	const s = used(switches, reach);
 	if (onlyWaiting(reach)) return waitingOnly(reach!);
 	if (nobody(reach)) return 'Nothing notifies them yet: let them know on WhatsApp.';
 	let t = 'Nothing notifies them yet: let them know on WhatsApp.';
 	if (s?.email && s.whatsapp) t = 'They are notified by email and WhatsApp.';
 	else if (s?.email) t = 'They are notified by email.';
 	else if (s?.whatsapp) t = 'They are notified on WhatsApp.';
-	return t + waitingToo(s, reach);
+	return t + whenTold(s, reach) + waitingToo(s, reach);
 }

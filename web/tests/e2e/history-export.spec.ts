@@ -91,7 +91,9 @@ test('lead_downloads_csv_with_recorded_row @ci', async ({ browser }) => {
 		lead.waitForEvent('download'),
 		lead.getByRole('button', { name: 'Download CSV' }).click()
 	]);
-	expect(download.suggestedFilename()).toMatch(/^KES-1-decision-history-\d{8}\.csv$/);
+	expect(download.suggestedFilename()).toMatch(/^[A-Za-z][A-Za-z-]+-decision-history-\d{8}\.csv$/);
+	// The project's name, never its hidden code.
+	expect(download.suggestedFilename()).not.toContain('KES-1');
 	const bytes = await readFile((await download.path())!);
 	const text = bytes.toString('utf8');
 	expect(text.startsWith('﻿')).toBe(true);
@@ -118,7 +120,7 @@ test('pdf_becomes_ready_and_downloads @pipeline', async ({ browser }) => {
 	await expect(link).toBeVisible({ timeout: 100_000 });
 	const res = await lead.request.get((await link.getAttribute('href'))!);
 	expect(res.ok()).toBeTruthy();
-	expect(res.headers()['content-disposition']).toMatch(/attachment; filename="KES-1-decision-history-\d{8}\.pdf"/);
+	expect(res.headers()['content-disposition']).toMatch(/attachment; filename="[A-Za-z][A-Za-z-]+-decision-history-\d{8}\.pdf"/);
 	expect((await res.body()).subarray(0, 5).toString()).toBe('%PDF-');
 });
 

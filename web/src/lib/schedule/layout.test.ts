@@ -3,6 +3,7 @@ import {
 	agreedSentence,
 	buildLayout,
 	freePeople,
+	takers,
 	pendingSentence,
 	stackLanes,
 	DOUBLE_STRIP,
@@ -230,6 +231,23 @@ describe('who is free', () => {
 
 	it('leaves out a freelancer whose access ends before the span ends', () => {
 		expect(freePeople(view(), { start: '2026-12-21', end: '2026-12-22' })).toEqual([ASHA]);
+	});
+});
+
+describe('who a double-booked job can go to', () => {
+	it('offers artists before people who run projects, also those free on some of its days', () => {
+		const LENA = '00000000-0000-7000-8000-00000000ab02';
+		const v = view();
+		v.people = [{ ...v.people[0], id: LENA, name: 'Lena', is_freelancer: false, manages: true }, ...v.people.map((p) => ({ ...p, manages: false }))];
+		const ids = (span: { start: string; end: string }) => takers(v, span).map((t) => [t.id, t.busy, t.days]);
+		// 8 to 10 Dec: Asha is booked on the first two days, Ravi on none, Lena runs projects.
+		expect(ids({ start: '2026-12-08', end: '2026-12-10' })).toEqual([
+			[RAVI, 0, 3],
+			[ASHA, 2, 3],
+			[LENA, 0, 3]
+		]);
+		// Booked on every day of it: not offered.
+		expect(ids({ start: '2026-12-08', end: '2026-12-09' }).map((x) => x[0])).toEqual([RAVI, LENA]);
 	});
 });
 

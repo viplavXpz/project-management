@@ -97,8 +97,14 @@ export function fixState(f: { done: boolean; status: string }): FixState {
 	return f.status === 'in_progress' ? 'in_progress' : 'not_started';
 }
 
-/** "1 comment from the client to fix" / "10 comments from clients to fix". */
+/** "In Draft 2, with Lena": the files for this fix are in a draft the client does not have yet. */
+export function inDraftLabel(d: { number: number; with?: string | null }): string {
+	return `In Draft ${d.number}, with ${d.with?.trim().split(/\s+/)[0] || 'the lead'}`;
+}
+
+/** "1 comment from the client to fix" / "10 comments from clients to fix"; none left: what is on its way. */
 export function fixesHeading(n: number): string {
+	if (n === 0) return 'Comments from clients, nothing left to fix';
 	return n === 1 ? '1 comment from the client to fix' : `${n} comments from clients to fix`;
 }
 

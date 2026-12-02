@@ -266,12 +266,20 @@ export function approvalLine(how: ApprovalHow, approvedOn: string | null | undef
 	return how.by_you ? `Approved by you${day}` : `Approved by ${how.name || 'your team'}${day}`;
 }
 
-/** "1 of 3 rounds used", with the extra ones apart. */
-export function roundsLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
-	const used = Math.max(0, p.rounds_used - p.extra_rounds);
+/** "1 of 3 rounds used", with the extra ones apart; one that waits (`asked`: who answers) is named. */
+export function roundsLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }, asked = ''): string {
+	// A round that waits for a yes is counted by the server: it is none of the agreed ones (S5).
+	const used = Math.min(p.round_limit, Math.max(0, p.rounds_used - p.extra_rounds));
 	const extra = p.extra_rounds > 0 ? `, and ${p.extra_rounds} extra` : '';
-	return `${used} of ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} used${extra}`;
+	return `${used} of ${p.round_limit} feedback ${p.round_limit === 1 ? 'round' : 'rounds'} used${extra}${asked ? `. ${extraAsked(asked)}` : ''}`;
 }
+
+/** An extra round waits for the studio's yes (also before a plan gives the steps their rows). */
+export const extraWaits = (progress: ClientProgress, review: { milestones: { state: string }[] } | null): boolean =>
+	progress.timeline.some((r) => r.version?.state === 'extra_pending') || !!review?.milestones.some((m) => m.state === 'extra_pending');
+
+/** "Extra round asked, Lena will answer". */
+export const extraAsked = (who: string): string => `Extra round asked, ${who} will answer`;
 
 /** What a client person may do, in plain words. Custom roles keep their own name. */
 export function roleWords(p: { role_name: string; can_confirm: boolean }): string {

@@ -120,7 +120,10 @@ export function thingFacts(t: Thing, today: string): string[] {
 		default:
 			out.push(due || (t.overdue_days ? '' : ago(t.since_on, today)));
 	}
-	if (t.client_can_answer === false) out.push('nobody there can answer in the portal');
+	if (t.client_can_answer === false) {
+		const invited = t.waiting_for ?? [];
+		out.push(invited.length > 0 ? `waiting for ${names(invited)} to sign in` : 'nobody there can answer in the portal');
+	}
 	return out.filter(Boolean);
 }
 

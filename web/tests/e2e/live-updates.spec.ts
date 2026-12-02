@@ -175,3 +175,41 @@ test('project_home_refreshes_from_live_hints', async ({ page, browser }) => {
 	await expect(page.getByText(renamed).first()).toBeVisible({ timeout: 5_000 });
 	await notReloaded(page);
 });
+
+// S2 of the final review: the artist's open My work and bell hear of an assignment by themselves.
+test('my_work_and_bell_update_when_a_comment_is_assigned', async ({ page, browser, request }) => {
+	const f = await reviewFixture(request, { state: 'sent', kind: 'image' });
+	const artist = f.artists[0];
+	const lead = await other(browser, f.lead.email);
+	const comments = (await (await lead.request.get(`/api/projects/${f.project_id}/versions/${f.version_id}/comments`)).json()) as {
+		comments?: { id: string; status: string }[];
+		items?: { id: string; status: string }[];
+	};
+	const open = (comments.comments ?? comments.items ?? []).find((c) => c.status === 'open')!;
+	expect(open, 'an open comment').toBeTruthy();
+	const path = `/api/projects/${f.project_id}/comments/${open.id}/assignee`;
+	// Start from nobody having it.
+	expect((await lead.request.put(path, { data: { user_id: null } })).ok()).toBeTruthy();
+
+	await signInAs(page, artist.email);
+	const opened = liveOpen(page);
+	await page.goto('/my-work');
+	await page.locator('html[data-hydrated]').waitFor();
+	await opened;
+	await mark(page);
+	const card = page.locator(`[data-work-fix="${open.id}"]`);
+	await expect(card).toHaveCount(0);
+
+	// The page follows at once, though the message waits 30 seconds.
+	const given = await lead.request.put(path, { data: { user_id: artist.user_id } });
+	expect(given.ok(), await given.text()).toBeTruthy();
+	await expect(card).toBeVisible({ timeout: 5_000 });
+
+	// When the 30 seconds are over the bell counts the message, without a reload.
+	const drained = await request.post(`${API}/api/test/notify/drain`, {
+		data: { now: new Date(Date.now() + 60_000).toISOString() }
+	});
+	expect(drained.ok(), await drained.text()).toBeTruthy();
+	await expect(page.getByRole('button', { name: /^Notifications, \d+ unread$/ })).toBeVisible({ timeout: 5_000 });
+	await notReloaded(page);
+});

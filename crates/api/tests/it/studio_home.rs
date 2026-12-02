@@ -10,7 +10,7 @@ use db::testing::{
 use db::testing_client_home::{SmallWorld, small};
 use domain::clock::Clock;
 use domain::ids::{MilestoneId, ProjectId, UserId};
-use domain::planning::MilestoneKind;
+use domain::planning::{MilestoneKind, today_ist};
 use domain::principal::Side;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -531,11 +531,35 @@ async fn an_invited_client_who_alone_can_answer_is_named(pool: PgPool) {
         json!(["copy_message", "resend_invitation"])
     );
     assert!(!row[0].to_string().contains("@kestrel"), "no addresses");
+    // Final review S7: the invitation went out again today (with the plan): that is the day, and
+    // the plan waits for her, not for nobody.
+    sqlx::query("update app.invitations set created_at = $1 where id = $2")
+        .bind(w.h.clock.now() - Duration::days(2))
+        .bind(inv)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let today = json!(today_ist(w.h.clock.now()));
+    let row = w.needs("client_not_signed_in").await;
+    assert_eq!(row[0]["since_on"], today);
+    assert_eq!(row[0]["invited"][0]["invited_on"], today);
+    let waiting = async || -> Value {
+        let home = w.home().await;
+        of_kind(&home["waiting"], "confirm_plan")
+            .into_iter()
+            .find(|i| i["project_name"] == "Gamma")
+            .unwrap()
+            .clone()
+    };
+    let plan = waiting().await;
+    assert_eq!(plan["client_can_answer"], false);
+    assert_eq!(plan["waiting_for"], json!(["Maya"]), "not Noor, who cannot");
     // She signed in.
     s.set_member_status(w.w.gamma, maya, MemberStatus::Active)
         .await
         .unwrap();
     s.set_user_status(maya, UserStatus::Active).await.unwrap();
+    assert!(waiting().await["waiting_for"].is_null());
     assert!(w.needs("client_not_signed_in").await.is_empty());
 }
 

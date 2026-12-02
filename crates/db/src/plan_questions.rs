@@ -1,6 +1,6 @@
 //! A client's question about the plan they were sent ("Something doesn't work", UX redesign S3).
 //! It changes nothing about the plan. It is open until a studio person marks it answered, the
-//! plan is confirmed, or a newer plan is sent (`app.plan_question_open`, the one rule).
+//! project is archived, or a newer plan is sent (`app.plan_question_open`, the one rule).
 
 use chrono::{DateTime, Utc};
 use domain::ids::{ProjectId, UserId};

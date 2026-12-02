@@ -47,7 +47,7 @@
 	function detail(r: Role): string {
 		const people = `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
 		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
-		return `${scope}${r.caps.length} permissions, ${people}`;
+		return `${scope}${r.caps.length} ${r.caps.length === 1 ? 'permission' : 'permissions'}, ${people}`;
 	}
 
 	async function askDelete(r: Role) {

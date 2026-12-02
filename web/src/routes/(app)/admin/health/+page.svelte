@@ -2,7 +2,7 @@
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { setHealthDot } from '$lib/admin/health-dot.svelte';
-	import { healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
+	import { faults, healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
 	import { splitJobError, jobKindLabel } from '$lib/project/files';
 	import {
 		bounceSentence,
@@ -41,9 +41,9 @@
 	const s = $derived(data.system);
 	const n = $derived(data.notify);
 	const problems = $derived(healthProblems({ system: s, jobs: data.jobs, notify: n }));
-	// The page and the dot on the initials say the same number: the page is the fresh read.
+	// The page and the dot on the initials say the same number of faults: the page is the fresh read.
 	$effect(() => {
-		if (s) setHealthDot(problems.length);
+		if (s) setHealthDot(faults(problems));
 	});
 
 	async function replay(job: (typeof data.jobs)[number]) {
@@ -102,7 +102,7 @@
 </svelte:head>
 
 <header class="head">
-	<h1 tabindex="-1" data-testid="health-verdict">{verdict(problems.length)}</h1>
+	<h1 tabindex="-1" data-testid="health-verdict">{verdict(problems.length, problems.length - faults(problems))}</h1>
 	{#if problems.length === 0 && s}
 		<p class="meta">Checked {s.checks.length > 0 ? formatInstant(s.checks[0].checked_at) : 'just now'}.</p>
 	{/if}

@@ -234,7 +234,7 @@ async fn csv_has_bom_crlf_and_header(pool: PgPool) {
     assert_eq!(headers[header::CACHE_CONTROL], "no-store");
     let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
     assert!(
-        disposition.starts_with("attachment; filename=\"KES-1-decision-history-20261202.csv\""),
+        disposition.starts_with("attachment; filename=\"Alpha-decision-history-20261202.csv\""),
         "{disposition}"
     );
     assert!(body.starts_with("\u{feff}".as_bytes()), "UTF-8 BOM");

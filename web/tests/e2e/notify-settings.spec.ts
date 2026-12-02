@@ -251,6 +251,8 @@ for (const [name, size] of [
 			await expect(page.getByTestId('notice-count')).toBeVisible();
 			await page.getByRole('button', { name: 'Notifications, 2 unread' }).click();
 			await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
+			// The panel fades in: measure its final colours.
+			await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
 			await clean(page, 'bell panel', '[role="dialog"]');
 		});
 

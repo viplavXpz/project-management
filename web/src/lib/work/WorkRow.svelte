@@ -7,7 +7,7 @@
 	 */
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { projectColour } from '$lib/schedule/colour';
-	import { formatRange } from '$lib/schedule/dates';
+	import { formatDayWithWeekday, formatRange } from '$lib/schedule/dates';
 	import { clientDateLabel, doneHint, dueLabel, placeholderLabel, startLabel, STATUS_OPTIONS, type WorkStatusValue } from './labels';
 	import StatusStrip from './StatusStrip.svelte';
 	import type { WorkItemData } from './types';
@@ -52,8 +52,8 @@
 			<p data-testid="dates-not-set">{placeholder}</p>
 		{:else}
 			<p class="num">{formatRange(item.start, item.end)} <span class="muted">{startLabel(item.start, today)}</span></p>
-			<p class="due" class:overdue={item.end < today && !done}>
-				{#if done}Done{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
+			<p class="due" class:overdue={item.end < today && !done && !item.with_client_since}>
+				{#if done}Done{:else if item.with_client_since}<span data-testid="with-client">With the client since {formatDayWithWeekday(item.with_client_since)}</span>{:else}{dueLabel(item.end, today, item.working_days_left)}{/if}
 				{#if item.agreed_date}<span class="muted">{clientDateLabel(item.agreed_date)}</span>{/if}
 			</p>
 			{#if moved}<p class="moved" data-testid="moved-dates">{moved}</p>{/if}

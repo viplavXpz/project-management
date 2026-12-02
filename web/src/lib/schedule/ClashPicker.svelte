@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * A double-booking, one person and one period: "Meera has 2 jobs, 7–9 Dec", each job with the
-	 * people who are free for all of its days. Pressing a name gives that job to them: two clicks
+	 * people who can take it: free artists first, then artists booked on some of its days (it says
+	 * how many), then free people who run projects. Pressing a name gives that job to them: two clicks
 	 * from the red stretch (three when the person's access would end: the same consent dialog as
 	 * after a drag). Only jobs the caller may give away are offered.
 	 */
@@ -20,8 +21,8 @@
 		open?: boolean;
 		clash: Clash;
 		flow: ChangeFlow;
-		/** The people free for every working day of a job: id and name. */
-		free: (bar: BarModel) => { id: string; name: string }[];
+		/** Who can take a job: id, name, and on how many of its working days they are booked already. */
+		free: (bar: BarModel) => { id: string; name: string; busy: number; days: number }[];
 	} = $props();
 
 	let message = $state('');
@@ -51,7 +52,7 @@
 					<div class="give" role="group" aria-label={`Give ${bar.name} to`}>
 						{#each people as p (p.id)}
 							<button type="button" class="btn quiet" aria-disabled={flow.saving !== null} onclick={() => give(bar, p.id)} data-testid="give-job">
-								{p.name}<span class="sr-only">: give {bar.name}</span>
+								{p.name}{#if p.busy > 0}, busy {p.busy} of {p.days} days{/if}<span class="sr-only">: give {bar.name}</span>
 							</button>
 						{/each}
 					</div>
