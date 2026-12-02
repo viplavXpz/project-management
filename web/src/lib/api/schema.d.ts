@@ -526,7 +526,8 @@ export interface paths {
         /**
          * Delete the session (if any) and clear the cookie. Always `204`.
          * @description During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and
-         *     both cookies are cleared: signing out signs the person out, not just the preview.
+         *     both cookies are cleared: signing out signs the person out, not just the preview. The browser
+         *     also stops being a known device (XSEC-5: the next person on it is a stranger).
          */
         post: operations["sign_out"];
         delete?: never;

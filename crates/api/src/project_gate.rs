@@ -10,6 +10,8 @@
 //!   `delivery_required` on an archived project). The database refuses the same writes with
 //!   a trigger (migration 0037), which also catches any path this list does not name.
 //!
+//! - **Access can always be taken away**, archived or not: removing a person passes the gate.
+//!
 //! Reads are not gated (their handlers answer `404` through `load_in_project`). Un-archiving,
 //! the history export and downloads are not planning writes and pass.
 
@@ -55,6 +57,11 @@ fn split(path: &str) -> Option<(Uuid, &str)> {
 fn is_planning_write(tail: &str, method: &Method) -> bool {
     if tail.is_empty() {
         return method == Method::PATCH;
+    }
+    // Taking a person off the project is always allowed (XSEC-2); the trigger lets exactly that
+    // through too.
+    if method == Method::DELETE && tail.starts_with("/people/") {
+        return false;
     }
     PLANNING
         .iter()
@@ -130,5 +137,9 @@ mod tests {
         assert!(!is_planning_write("/history/export", &Method::POST));
         assert!(!is_planning_write("/unarchive", &Method::POST));
         assert!(!is_planning_write("/notes", &Method::POST));
+        // Access can always be taken away, and never given or changed.
+        assert!(!is_planning_write("/people/x", &Method::DELETE));
+        assert!(is_planning_write("/people/x", &Method::PATCH));
+        assert!(is_planning_write("/invitations", &Method::POST));
     }
 }

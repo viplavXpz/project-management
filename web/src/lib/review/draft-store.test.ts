@@ -1,29 +1,50 @@
 import { describe, expect, it } from 'vitest';
-import { keepDraft, readDraft } from './draft-store';
+import { clearDrafts, keepDraft, readDraft } from './draft-store';
 
 function memory() {
 	const m = new Map<string, string>();
 	return {
 		getItem: (k: string) => m.get(k) ?? null,
 		setItem: (k: string, v: string) => void m.set(k, v),
-		removeItem: (k: string) => void m.delete(k)
+		removeItem: (k: string) => void m.delete(k),
+		key: (i: number) => [...m.keys()][i] ?? null,
+		get length() {
+			return m.size;
+		}
 	};
 }
 
 describe('composer draft kept across sign-in', () => {
 	it('keeps the text per version and reads it back', () => {
 		const s = memory();
-		keepDraft('v1', 'Make the logo bigger', s);
-		keepDraft('v2', 'Other', s);
-		expect(readDraft('v1', s)).toBe('Make the logo bigger');
-		expect(readDraft('v2', s)).toBe('Other');
-		expect(readDraft('v3', s)).toBe('');
+		keepDraft('riya', 'v1', 'Make the logo bigger', s);
+		keepDraft('riya', 'v2', 'Other', s);
+		expect(readDraft('riya', 'v1', s)).toBe('Make the logo bigger');
+		expect(readDraft('riya', 'v2', s)).toBe('Other');
+		expect(readDraft('riya', 'v3', s)).toBe('');
+	});
+	// XSEC-11: the next person signing in on the same tab.
+	it('is never shown to another person', () => {
+		const s = memory();
+		keepDraft('riya', 'v1', 'Private', s);
+		expect(readDraft('omar', 'v1', s)).toBe('');
+		expect(readDraft('riya', 'v1', s)).toBe('Private');
+	});
+	it('signing out clears every draft and nothing else', () => {
+		const s = memory();
+		keepDraft('riya', 'v1', 'One', s);
+		keepDraft('riya', 'v2', 'Two', s);
+		s.setItem('xp:other', 'kept');
+		clearDrafts(s);
+		expect(readDraft('riya', 'v1', s)).toBe('');
+		expect(readDraft('riya', 'v2', s)).toBe('');
+		expect(s.getItem('xp:other')).toBe('kept');
 	});
 	it('forgets a cleared or blank text', () => {
 		const s = memory();
-		keepDraft('v1', 'text', s);
-		keepDraft('v1', '   ', s);
-		expect(readDraft('v1', s)).toBe('');
+		keepDraft('riya', 'v1', 'text', s);
+		keepDraft('riya', 'v1', '   ', s);
+		expect(readDraft('riya', 'v1', s)).toBe('');
 	});
 	it('never throws when storage is missing or broken', () => {
 		const broken = {
@@ -35,10 +56,15 @@ describe('composer draft kept across sign-in', () => {
 			},
 			removeItem: () => {
 				throw new Error('no');
-			}
+			},
+			key: () => {
+				throw new Error('no');
+			},
+			length: 1
 		};
-		expect(() => keepDraft('v1', 'x', broken)).not.toThrow();
-		expect(readDraft('v1', broken)).toBe('');
-		expect(readDraft('v1', null)).toBe('');
+		expect(() => keepDraft('riya', 'v1', 'x', broken)).not.toThrow();
+		expect(() => clearDrafts(broken)).not.toThrow();
+		expect(readDraft('riya', 'v1', broken)).toBe('');
+		expect(readDraft('riya', 'v1', null)).toBe('');
 	});
 });

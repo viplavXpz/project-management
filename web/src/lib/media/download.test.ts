@@ -23,9 +23,15 @@ describe('saveFromUrl (CLIENT-10)', () => {
 		}
 	});
 
-	it('still tries when the store cannot be probed from the page', async () => {
+	// XSEC-3: opening it could replace the app with the browser's or the store's error page.
+	it('does not open a link it could not probe', async () => {
 		const open = vi.fn();
-		expect(await saveFromUrl('https://s/x', { fetch: fakeFetch('throw'), open })).toBe('started');
-		expect(open).toHaveBeenCalled();
+		expect(await saveFromUrl('https://s/x', { fetch: fakeFetch('throw'), open })).toBe('unavailable');
+		expect(open).not.toHaveBeenCalled();
+	});
+
+	it('an empty file (416 to the probe) is saved', async () => {
+		const open = vi.fn();
+		expect(await saveFromUrl('https://s/x', { fetch: fakeFetch(416), open })).toBe('started');
 	});
 });

@@ -538,7 +538,8 @@ Object.assign(MESSAGES, {
 	too_many_assignees: 'A milestone can have up to 20 people.',
 	item_has_comments: 'That file already has comments on it, so it cannot be removed or swapped.',
 	idempotency_key_reused: 'That request was already used for something else. Reload the page and try again.',
-	request_in_progress: 'That is still being saved. Wait a moment.'
+	request_in_progress: 'That is still being saved. Wait a moment.',
+	already_saved: 'That was already saved. Reload the page to see it.'
 });
 
 // E2E fix round FX3: review, planning and concurrency rules

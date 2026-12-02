@@ -703,7 +703,7 @@ async fn a_client_cannot_close_an_extra_round_directly(pool: PgPool) {
             s.approval(item, w.client, None, None).await.unwrap();
         }
         let closed = db::tx::with_user(&w.h.db.app, w.client, async |c| {
-            sqlx::query("select * from app.close_extra_on_approval($1, 'x', now())")
+            sqlx::query("select * from app.close_extra_on_approval($1, now())")
                 .bind(w.review_ms.as_uuid())
                 .fetch_all(c)
                 .await
@@ -793,4 +793,174 @@ async fn notifier_reads_the_projects_home_facts(pool: PgPool) {
         assert_eq!(theirs[&p1].client_reviews, ours[&p1].client_reviews);
         assert_eq!(theirs[&p1].waiting_due, ours[&p1].waiting_due);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// XSEC-6: the two privileged functions check for themselves and never blank the user
+// ---------------------------------------------------------------------------------------------
+
+/// Run `sql` as `user` in the owner's rights (what a definer function of the owner is), and
+/// roll it back.
+async fn owner_as(w: &MediaWorld, user: domain::ids::UserId, sql: &str) -> Result<u64, String> {
+    let mut tx = w.h.db.admin.begin().await.unwrap();
+    sqlx::query("select set_config('app.user_id', $1, true), set_config('app.allow_review_write', 'on', true)")
+        .bind(user.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::raw_sql(sql)
+        .execute(&mut *tx)
+        .await
+        .map(|r| r.rows_affected())
+        .map_err(|e| e.to_string())
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn discarding_drafts_needs_version_share_and_opens_nothing_else(pool: PgPool) {
+    let w = world(pool).await;
+    let s = &w.h.studio;
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(w.shared_version)
+        .fetch_one(&s.admin)
+        .await
+        .unwrap();
+    let draft = s.comment(NewComment::draft(item, w.client)).await.unwrap();
+
+    // The guard's branch: a draft may be soft-deleted in the Lead's own name, nothing more.
+    let up = |set: &str| format!("update app.comments set {set} where id = '{draft}'");
+    let (lead, artist) = (w.lead, w.artist);
+    for (user, set) in [
+        (lead, "body = 'x'".to_string()),
+        (lead, "status = 'open'".to_string()),
+        (
+            lead,
+            format!("deleted_at = now(), deleted_by = '{lead}', body = 'x'"),
+        ),
+        (lead, format!("deleted_at = now(), deleted_by = '{artist}'")),
+        (lead, "pending_verdict = 'looks_good'".to_string()),
+        // No version.share.
+        (
+            artist,
+            format!("deleted_at = now(), deleted_by = '{artist}'"),
+        ),
+    ] {
+        let e = owner_as(&w, user, &up(&set)).await.expect_err(&set);
+        assert!(e.contains("comment_"), "{set}: {e}");
+    }
+    assert_eq!(
+        owner_as(
+            &w,
+            lead,
+            &up(&format!("deleted_at = now(), deleted_by = '{lead}'"))
+        )
+        .await,
+        Ok(1)
+    );
+
+    // The function: an artist who sees the project discards nothing, the Lead does, and the
+    // user is still there afterwards.
+    for (user, gone) in [(w.artist, 0), (w.client, 0), (w.lead, 1)] {
+        let (n, who): (i32, Option<Uuid>) = db::tx::with_user(&w.h.db.app, user, async |c| {
+            let n = sqlx::query_scalar("select app.discard_client_drafts($1, now())")
+                .bind(w.shared_version)
+                .fetch_one(&mut *c)
+                .await?;
+            let who = sqlx::query_scalar("select app.current_user_id()")
+                .fetch_one(&mut *c)
+                .await?;
+            Ok::<_, sqlx::Error>((n, who))
+        })
+        .await
+        .unwrap();
+        assert_eq!((n, who), (gone, Some(user.as_uuid())));
+    }
+    let by: Option<Uuid> = sqlx::query_scalar("select deleted_by from app.comments where id = $1")
+        .bind(draft)
+        .fetch_one(&s.admin)
+        .await
+        .unwrap();
+    assert_eq!(by, Some(w.lead.as_uuid()));
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn closing_an_extra_round_needs_the_capability_and_opens_nothing_else(pool: PgPool) {
+    let w = world(pool).await;
+    let s = &w.h.studio;
+    let round = s
+        .round(w.shared_version, 1, w.client, true, None)
+        .await
+        .unwrap();
+    let request = s.extra_request(round, w.client).await.unwrap();
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(w.shared_version)
+        .fetch_one(&s.admin)
+        .await
+        .unwrap();
+    let (client, lead) = (w.client, w.lead);
+    let decide = |status: &str, by: domain::ids::UserId, note: &str| {
+        format!(
+            "update app.approval_requests set status = '{status}', decided_by = '{by}', \
+             decided_at = now(), decision_note = '{note}' where id = '{request}'"
+        )
+    };
+    let fixed = db::rounds::APPROVED_NOTE;
+    // Before the review is complete: nothing.
+    let e = owner_as(&w, client, &decide("declined", client, fixed)).await;
+    assert!(e.clone().is_err_and(|e| e.contains("forged")), "{e:?}");
+    s.approval(item, w.client, None, None).await.unwrap();
+    for sql in [
+        decide("approved", client, fixed),
+        decide("declined", lead, fixed),
+        decide("declined", client, "my own words"),
+    ] {
+        let e = owner_as(&w, client, &sql).await.expect_err(&sql);
+        assert!(e.contains("client_decision_forged"), "{sql}: {e}");
+    }
+    assert_eq!(
+        owner_as(&w, client, &decide("declined", client, fixed)).await,
+        Ok(1)
+    );
+    // The same write by the request path's own login is still refused or invisible.
+    let direct = db::tx::with_user(&w.h.db.app, client, async |c| {
+        sqlx::query("select set_config('app.allow_review_write', 'on', true)")
+            .execute(&mut *c)
+            .await?;
+        sqlx::raw_sql(&decide("declined", client, fixed))
+            .execute(&mut *c)
+            .await
+            .map(|r| r.rows_affected())
+    })
+    .await;
+    assert!(!matches!(direct, Ok(n) if n > 0), "{direct:?}");
+
+    // The function: someone of the project without the capability closes nothing.
+    for (user, n) in [(w.artist, 0), (w.client, 1)] {
+        let (closed, who): (usize, Option<Uuid>) =
+            db::tx::with_user(&w.h.db.app, user, async |c| {
+                sqlx::query("select set_config('app.allow_review_write', 'on', true)")
+                    .execute(&mut *c)
+                    .await?;
+                let rows = sqlx::query("select * from app.close_extra_on_approval($1, now())")
+                    .bind(w.review_ms.as_uuid())
+                    .fetch_all(&mut *c)
+                    .await?;
+                let who = sqlx::query_scalar("select app.current_user_id()")
+                    .fetch_one(&mut *c)
+                    .await?;
+                Ok::<_, sqlx::Error>((rows.len(), who))
+            })
+            .await
+            .unwrap();
+        assert_eq!((closed, who), (n, Some(user.as_uuid())));
+    }
+    let (status, note): (String, Option<String>) =
+        sqlx::query_as("select status, decision_note from app.approval_requests where id = $1")
+            .bind(request)
+            .fetch_one(&s.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), note.as_deref()),
+        ("declined", Some(fixed))
+    );
 }

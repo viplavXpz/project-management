@@ -178,3 +178,41 @@ async fn only_the_studio_changes_the_role_of_a_pending_client_invitation(pool: P
             .unwrap();
     assert_eq!(status, "active");
 }
+
+/// XSEC-8: someone who only records client decisions ends the access that went with the work.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recorder_releases_people_without_work(pool: PgPool) {
+    use domain::capability::Cap;
+    use domain::principal::{ProjectScope, Side};
+    let db = TestDb::new(pool).await.unwrap();
+    let s = db.studio("Xperienz").await.unwrap();
+    let role = async |name: &str, scope, caps: &[Cap]| {
+        s.role(Side::Studio, name, Some(scope), caps).await.unwrap()
+    };
+    let artist = role("Artist", ProjectScope::Assigned, &[Cap::ProjectView]).await;
+    let viewer = role("Viewer", ProjectScope::All, &[Cap::ProjectView]).await;
+    let recorder = role(
+        "Recorder",
+        ProjectScope::All,
+        &[Cap::ProjectView, Cap::ClientDecisionRecord],
+    )
+    .await;
+    let company = s.client_company("Kestrel").await.unwrap();
+    let project = s.project(company, "KES-1", "Alpha").await.unwrap();
+    let arun = s.staff("Arun", "arun@xperie.nz", artist).await.unwrap();
+    s.assign(project, arun).await.unwrap();
+    let vic = s.staff("Vic", "vic@xperie.nz", viewer).await.unwrap();
+    let rae = s.staff("Rae", "rae@xperie.nz", recorder).await.unwrap();
+    for (user, n) in [(vic, 0), (rae, 1)] {
+        let released: Vec<Uuid> = with_user(&db.app, user, async |c| {
+            sqlx::query_scalar("select app.release_unassigned($1, $2)")
+                .bind(project.as_uuid())
+                .bind(vec![arun.as_uuid()])
+                .fetch_all(c)
+                .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(released.len(), n, "{user}");
+    }
+}

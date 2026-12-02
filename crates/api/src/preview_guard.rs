@@ -69,6 +69,7 @@ pub async fn session_context(
     }
 
     let admin = session.user_id;
+    let role = session.preview_role.map(|r| r.as_uuid());
     let template = req
         .extensions()
         .get::<MatchedPath>()
@@ -86,8 +87,9 @@ pub async fn session_context(
                     actor: Some(admin),
                     preview_of: Some(admin),
                     action: "preview.viewed",
-                    target_type: "user",
-                    target_id: Some(target.as_uuid()),
+                    // A role preview is about the role, as its start is (XSEC-7).
+                    target_type: if role.is_some() { "role" } else { "user" },
+                    target_id: Some(role.unwrap_or(target.as_uuid())),
                     data: json!({ "path": template, "status": status }),
                     at: now,
                 },

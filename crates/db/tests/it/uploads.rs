@@ -707,3 +707,63 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     assert!(summary.reprocessing);
     assert_eq!(summary.queue_ahead, None);
 }
+
+/// XSEC-10: the two slot functions trust nothing: only an empty slot the person made on that
+/// project is remembered, and only an ended upload releases it, for someone who may upload there.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn upload_slot_functions_check_their_arguments(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let row = begun(&w, lead, &upload(FilePurpose::Final, "m.mov", 1024)).await;
+    let remembered = async || -> Option<uuid::Uuid> {
+        sqlx::query_scalar("select created_slot_id from app.upload_sessions where id = $1")
+            .bind(row.id.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap()
+    };
+    // A slot of someone else, a slot that holds an item, a slot that does not exist.
+    let theirs = w.s.slot(w.m_delivery, 7, "Theirs", w.artist).await.unwrap();
+    let used = w.s.slot(w.m_delivery, 6, "Used", lead).await.unwrap();
+    let file =
+        w.s.file(db::testing::NewFile::ready(w.p1, "final", "x.mov", lead))
+            .await
+            .unwrap();
+    w.s.version(db::testing::NewVersion {
+        kind: "final",
+        items: &[(used, file)],
+        ..db::testing::NewVersion::internal(w.m_delivery, 1, lead)
+    })
+    .await
+    .unwrap();
+    for slot in [theirs, used, uuid::Uuid::now_v7()] {
+        run(&w, lead, async |c| {
+            uploads::set_created_slot(c, row.id, domain::ids::SlotId(slot)).await
+        })
+        .await;
+        assert_eq!(remembered().await, None);
+    }
+    let mine = w.s.slot(w.m_delivery, 8, "Mine", lead).await.unwrap();
+    run(&w, lead, async |c| {
+        uploads::set_created_slot(c, row.id, domain::ids::SlotId(mine)).await
+    })
+    .await;
+    assert_eq!(remembered().await, Some(mine));
+    let release = async |user: UserId| -> bool {
+        run(&w, user, async |c| {
+            sqlx::query_scalar("select app.upload_release_slot($1, now())")
+                .bind(row.id.as_uuid())
+                .fetch_one(c)
+                .await
+        })
+        .await
+    };
+    assert!(!release(lead).await, "still uploading");
+    sqlx::query("update app.upload_sessions set status = 'aborted' where id = $1")
+        .bind(row.id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    assert!(!release(w.riya).await, "a client");
+    assert!(release(lead).await);
+}

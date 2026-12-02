@@ -37,7 +37,7 @@ use axum::{
     routing::post,
 };
 use chrono::{DateTime, Utc};
-use db::otp::{Channel, SendLimits};
+use db::otp::{Channel, KnownDevice, SendLimits};
 use db::users::{AccountStatus, PendingInvitation, UserLookup};
 use domain::clock::end_of_day_ist;
 use domain::identifier::{Identifier, normalise_identifier};
@@ -76,26 +76,38 @@ fn send_limits() -> SendLimits {
     }
 }
 
-/// The user this browser's known-device cookie names, when it checks out at `now`.
-fn known_device(state: &AppState, headers: &HeaderMap, now: DateTime<Utc>) -> Option<UserId> {
+/// What this browser's known-device cookie names, when it checks out at `now`.
+fn known_device(state: &AppState, headers: &HeaderMap, now: DateTime<Utc>) -> Option<KnownDevice> {
     let value = cookies::get(headers, known_device::COOKIE)?;
-    let user = known_device::verify(state.config.otp_hmac_secret.as_bytes(), &value, now)?;
-    user.parse::<Uuid>().ok().map(UserId)
+    let d = known_device::verify(state.config.otp_hmac_secret.as_bytes(), &value, now)?;
+    Some(KnownDevice {
+        user: UserId(d.user.parse().ok()?),
+        device: d.device.parse().ok()?,
+        generation: d.generation,
+    })
 }
 
-/// Raise the Admin alert for a person who stays limited at sign-in. Never blocks the request;
-/// when the alert cannot be raised, its key and count reach the log.
-async fn raise_sign_in_alert(state: &AppState, alert: crate::abuse::AdminAlertDraft) {
+/// Raise the Admin alert for a person who stays limited at sign-in, off the request path
+/// (XSEC-12): waiting for it made the answer for a real person measurably slower than for an
+/// unknown identifier. When the alert cannot be raised, its key and count reach the log.
+fn raise_sign_in_alert(state: &AppState, alert: crate::abuse::AdminAlertDraft) {
     use crate::abuse::RaiseAlert as _;
     let now = state.clock.now();
-    if let Ok(mut conn) = state.db.acquire().await
-        && let Err(e) = crate::abuse::Plan7Alerts
-            .raise(&mut conn, &alert, now)
-            .await
-    {
-        tracing::warn!(error = %e, "sign-in alert not raised");
-        let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
-    }
+    let db = state.db.clone();
+    tokio::spawn(async move {
+        match db.acquire().await {
+            Ok(mut conn) => {
+                if let Err(e) = crate::abuse::Plan7Alerts
+                    .raise(&mut conn, &alert, now)
+                    .await
+                {
+                    tracing::warn!(error = %e, "sign-in alert not raised");
+                    let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "sign-in alert not raised: no connection"),
+        }
+    });
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
@@ -187,7 +199,7 @@ async fn plan_send(
     ip: Option<&str>,
     now: DateTime<Utc>,
     bind: &BindToken,
-    known_user: Option<UserId>,
+    known: Option<KnownDevice>,
 ) -> Result<(Uuid, Option<Delivery>), ApiError> {
     let studio = db::users::single_studio_id(&state.db).await?;
     let binding = bind.binding_hash();
@@ -221,7 +233,7 @@ async fn plan_send(
         &identifier,
         ip,
         &binding,
-        known_user,
+        known,
         now,
         send_limits(),
     )
@@ -234,7 +246,7 @@ async fn plan_send(
             &state.config.app_origin,
             now,
         );
-        raise_sign_in_alert(state, alert).await;
+        raise_sign_in_alert(state, alert);
     }
     if !reservation.allowed {
         // Over the limits nothing is stored or sent, so a flood cannot grow the tables; the id
@@ -356,9 +368,9 @@ async fn request_code(
 
     // Every request gets a database-generated challenge id; only eligible ones are delivered.
     let Json(req) = body.map_err(ApiError::bad_json)?;
-    let known_user = known_device(&state, &headers, now);
+    let known = known_device(&state, &headers, now);
     let (challenge_id, delivery) =
-        plan_send(&state, &req, ip.as_deref(), now, &bind, known_user).await?;
+        plan_send(&state, &req, ip.as_deref(), now, &bind, known).await?;
     if let Some(delivery) = delivery {
         deliver(&state, delivery);
     }
@@ -432,13 +444,13 @@ async fn verify_code(
         code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &code).map_err(bad_key)?;
 
     // Autocommit on the pool: the attempt count must persist even when verification fails.
-    let known_user = known_device(&state, &headers, now);
+    let known = known_device(&state, &headers, now);
     let verified = match db::otp::verify(
         &state.db,
         req.challenge_id,
         &hash,
         &binding,
-        known_user,
+        known,
         now,
         MAX_VERIFY_ATTEMPTS,
         db::auth_hygiene::failure_cap(),
@@ -452,7 +464,7 @@ async fn verify_code(
         // wrong code.
         db::otp::VerifyOutcome::FailedAlert { user, failures } => {
             let alert = crate::abuse::sign_in_alert(user, failures, &state.config.app_origin, now);
-            raise_sign_in_alert(&state, alert).await;
+            raise_sign_in_alert(&state, alert);
             return Err(ApiError::InvalidCode);
         }
         // The ceilings (H6, SEC-1): the same answer for any identifier, known or not.
@@ -506,7 +518,11 @@ async fn verify_code(
     // This browser is now a known device for the person (SEC-1/SEC-2 ruling).
     let device = known_device::issue(
         state.config.otp_hmac_secret.as_bytes(),
-        &user.user_id.as_uuid().to_string(),
+        &known_device::KnownDevice {
+            user: user.user_id.as_uuid().to_string(),
+            device: Uuid::now_v7().to_string(),
+            generation: db::otp::known_device_generation(&state.db, user.user_id).await?,
+        },
         now,
     )
     .map_err(bad_key)?;
@@ -538,7 +554,8 @@ fn slow_down(retry_after_secs: i64) -> Response {
 /// Delete the session (if any) and clear the cookie. Always `204`.
 ///
 /// During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and
-/// both cookies are cleared: signing out signs the person out, not just the preview.
+/// both cookies are cleared: signing out signs the person out, not just the preview. The browser
+/// also stops being a known device (XSEC-5: the next person on it is a stranger).
 #[utoipa::path(
     post, path = "/api/auth/sign-out", tag = "auth",
     responses((status = 204, description = "Always"))
@@ -561,6 +578,10 @@ async fn sign_out(State(state): State<AppState>, headers: HeaderMap) -> Result<R
             cookies::set(&state.config.admin_cookie_name(), "", "/", 0, secure)?,
         );
     }
+    res.headers_mut().append(
+        header::SET_COOKIE,
+        cookies::set(known_device::COOKIE, "", BIND_COOKIE_PATH, 0, secure)?,
+    );
     Ok(res)
 }
 

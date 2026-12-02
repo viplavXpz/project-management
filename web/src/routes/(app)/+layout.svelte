@@ -2,6 +2,7 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
+	import { clearDrafts } from '$lib/review/draft-store';
 	import PreviewBanner from '$lib/components/PreviewBanner.svelte';
 	// Plan 7 (S6): live updates and the offline line.
 	import LiveInvalidator from '$lib/live/LiveInvalidator.svelte';
@@ -54,6 +55,8 @@
 	async function signOut() {
 		await api(fetch, '/api/auth/sign-out', { method: 'POST' });
 		await goto('/sign-in');
+		// The next person on this tab must not find what this one was typing (XSEC-11).
+		clearDrafts();
 		await invalidateAll();
 	}
 

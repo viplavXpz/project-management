@@ -17,15 +17,24 @@
 -- * A browser that signed in successfully before carries a signed known-device cookie (90 days,
 --   checked by the API). The API passes the user it names; when the challenge's identifier is
 --   that user's email or phone, the cross-browser throttle does not apply to it. The
---   per-browser ceiling of 0030 (20 a day) still does.
+--   ceiling of 0030 (20 a day) still does, counted per device (XSEC-5): the cookie carries a
+--   random device id inside its MAC, and the browser binding, which a browser may simply drop,
+--   does not reset it.
+-- * The cookie also carries the person's `known_device_gen`; a cookie of an older generation is
+--   an unknown browser. It goes up when their sign-in lock is cleared, their sessions are ended or
+--   their email or phone changes, so a copied cookie can be taken back.
 -- * Code requests are limited per (identifier, browser) (3 per 15 minutes) under a looser
---   ceiling per identifier across browsers (10 per hour); a known device skips both (the per-IP
---   limit still applies to everyone). Refused by the ceiling, the person's Admins are alerted
+--   ceiling per identifier across browsers (10 per hour); a known device skips both and has its
+--   own ceiling, the same 10 per hour, per (identifier, device) (the per-IP limit still applies to
+--   everyone). Refused by the ceiling, the person's Admins are alerted
 --   (once per IST day, shared with the wrong-code alert).
 -- * An Admin's "Clear sign-in lock" now also forgets the code requests and the slowdown.
 
 alter table app.otp_challenges add column last_failed_at timestamptz;
+alter table app.otp_challenges add column known_device uuid;
 alter table app.otp_send_log add column browser_binding bytea;
+alter table app.otp_send_log add column known_device uuid;
+alter table app.users add column known_device_gen integer not null default 0;
 create index otp_send_log_browser_idx
     on app.otp_send_log (studio_id, identifier, browser_binding, sent_at);
 
@@ -35,8 +44,10 @@ alter table app.ops_sign_in_alerts
         check (kind in ('wrong_codes', 'code_requests'));
 
 -- Whether p_identifier is the email or phone of p_user, a person of p_studio who is not
--- deactivated (the user a verified known-device cookie names).
-create function app.otp_identifier_is_user(p_studio uuid, p_identifier text, p_user uuid)
+-- deactivated, and p_gen is their current device generation (both as a verified known-device
+-- cookie names them).
+create function app.otp_identifier_is_user(p_studio uuid, p_identifier text, p_user uuid,
+                                           p_gen integer)
 returns boolean
 language sql stable security definer
 set search_path = app, pg_temp
@@ -44,8 +55,30 @@ as $$
     select p_user is not null and exists (
         select 1 from app.users u
         where u.id = p_user and u.studio_id = p_studio and u.status <> 'deactivated'
+          and u.known_device_gen = p_gen
           and (lower(u.email::text) = lower(p_identifier) or u.phone = p_identifier))
 $$;
+
+-- The generation a new known-device cookie of p_user carries.
+create function app.auth_known_device_gen(p_user uuid) returns integer
+language sql stable security definer
+set search_path = app, pg_temp
+as $$ select u.known_device_gen from app.users u where u.id = p_user $$;
+
+-- A changed email or phone starts a new generation.
+create function app.bump_known_device_gen() returns trigger
+language plpgsql
+set search_path = app, pg_temp
+as $$
+begin
+    if (new.email, new.phone) is distinct from (old.email, old.phone) then
+        new.known_device_gen := old.known_device_gen + 1;
+    end if;
+    return new;
+end
+$$;
+create trigger users_known_device_gen before update of email, phone on app.users
+    for each row execute function app.bump_known_device_gen();
 
 -- Record the Admin alert for the person whose email or phone is p_identifier, once per IST day.
 -- Returns the person when this call recorded it.
@@ -73,13 +106,13 @@ end
 $$;
 
 -- Atomically check the send limits at p_now and, when within them, record a send from the
--- browser binding p_binding. p_known_user: the user the API's verified known-device cookie
--- names (or null). Returns (allowed, alert_user); alert_user is set when the per-identifier
+-- browser binding p_binding. p_known_user, p_known_device, p_known_gen: what the API's verified
+-- known-device cookie names (or null). Returns (allowed, alert_user); alert_user is set when the per-identifier
 -- ceiling refused and this is the first alert today for the person. p_ip null skips the
 -- per-IP limit.
 create function app.auth_otp_reserve_send(
     p_studio uuid, p_identifier text, p_ip inet, p_now timestamptz,
-    p_binding bytea, p_known_user uuid,
+    p_binding bytea, p_known_user uuid, p_known_device uuid, p_known_gen integer,
     p_browser_window interval, p_browser_max integer,
     p_global_window interval, p_global_max integer,
     p_ip_window interval, p_ip_max integer
@@ -90,6 +123,7 @@ as $$
 #variable_conflict use_column
 declare
     v_global bigint;
+    v_device uuid;
 begin
     -- Lock order as in 0002: identifier, then IP.
     perform pg_advisory_xact_lock(
@@ -107,7 +141,17 @@ begin
         return;
     end if;
 
-    if not app.otp_identifier_is_user(p_studio, p_identifier, p_known_user) then
+    if app.otp_identifier_is_user(p_studio, p_identifier, p_known_user, p_known_gen)
+       and p_known_device is not null then
+        v_device := p_known_device;
+        if (select count(*) from app.otp_send_log l
+            where l.studio_id = p_studio and l.identifier = p_identifier
+              and l.known_device = v_device
+              and l.sent_at > p_now - p_global_window) >= p_global_max then
+            return query select false, null::uuid;
+            return;
+        end if;
+    else
         if (select count(*) from app.otp_send_log l
             where l.studio_id = p_studio and l.identifier = p_identifier
               and l.browser_binding = p_binding
@@ -125,8 +169,8 @@ begin
         end if;
     end if;
 
-    insert into app.otp_send_log (studio_id, identifier, ip, sent_at, browser_binding)
-    values (p_studio, p_identifier, p_ip, p_now, p_binding);
+    insert into app.otp_send_log (studio_id, identifier, ip, sent_at, browser_binding, known_device)
+    values (p_studio, p_identifier, p_ip, p_now, p_binding, v_device);
     return query select true, null::uuid;
 end
 $$;
@@ -142,7 +186,7 @@ $$;
 
 -- One verification attempt at p_now with every sign-in throttle. Returns
 --   ('ok', studio, identifier, channel, null, null): code and browser binding match; consumed;
---   ('capped', nulls): this browser has p_browser_max wrong codes for the identifier within
+--   ('capped', nulls): this browser (a known device: this device) has p_browser_max wrong codes for the identifier within
 --      p_failure_window, or (an unknown browser) the identifier has p_stop_after across browsers;
 --      nothing is counted or consumed;
 --   ('wait', nulls, retry_after): an unknown browser past p_slow_after failures across browsers
@@ -155,7 +199,8 @@ $$;
 create function app.auth_verify_otp(
     p_challenge_id uuid, p_code_hash bytea, p_browser_binding bytea, p_now timestamptz,
     p_max_attempts integer, p_browser_max integer, p_failure_window interval,
-    p_known_user uuid, p_slow_after integer, p_stop_after integer
+    p_known_user uuid, p_slow_after integer, p_stop_after integer,
+    p_known_device uuid, p_known_gen integer
 ) returns table (outcome text, studio_id uuid, identifier text, channel text, alert_user uuid,
                  retry_after integer)
 language plpgsql volatile security definer
@@ -169,6 +214,7 @@ declare
     v_last timestamptz;
     v_until timestamptz;
     v_alert uuid;
+    v_device uuid;
 begin
     select * into v
     from app.otp_challenges c
@@ -189,7 +235,19 @@ begin
         return;
     end if;
 
-    if not app.otp_identifier_is_user(v.studio_id, v.identifier, p_known_user) then
+    if app.otp_identifier_is_user(v.studio_id, v.identifier, p_known_user, p_known_gen)
+       and p_known_device is not null then
+        v_device := p_known_device;
+        if (select coalesce(sum(c.failed_attempts), 0)
+            from app.otp_challenges c
+            where c.studio_id = v.studio_id and c.identifier = v.identifier
+              and c.known_device = v_device
+              and c.expires_at > p_now - p_failure_window) >= p_browser_max then
+            return query select 'capped'::text, null::uuid, null::text, null::text, null::uuid,
+                                null::integer;
+            return;
+        end if;
+    else
         v_total := app.otp_failures_today(v.studio_id, v.identifier, p_now, p_failure_window,
                                           null);
         if v_total >= p_stop_after then
@@ -226,6 +284,7 @@ begin
     set attempts = v_attempts,
         failed_attempts = c.failed_attempts + 1,
         last_failed_at = p_now,
+        known_device = coalesce(v_device, c.known_device),
         consumed_at = case when v_attempts >= p_max_attempts then p_now end
     where c.id = v.id;
 
@@ -263,17 +322,22 @@ begin
     get diagnostics v_n = row_count;
     delete from app.otp_send_log l
     where l.studio_id = v_studio and lower(l.identifier) = any(v_contacts);
+    update app.users u set known_device_gen = u.known_device_gen + 1 where u.id = p_user;
     return v_n;
 end
 $$;
 
-revoke all on function app.otp_identifier_is_user(uuid, text, uuid) from public;
+revoke all on function app.otp_identifier_is_user(uuid, text, uuid, integer) from public;
 revoke all on function app.otp_record_alert(uuid, text, timestamptz, bigint, text) from public;
 revoke all on function app.otp_slowdown_seconds(bigint) from public;
-revoke all on function app.auth_otp_reserve_send(uuid, text, inet, timestamptz, bytea, uuid, interval, integer, interval, integer, interval, integer) from public;
-revoke all on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval, uuid, integer, integer) from public;
-grant execute on function app.auth_otp_reserve_send(uuid, text, inet, timestamptz, bytea, uuid, interval, integer, interval, integer, interval, integer) to xp_app;
-grant execute on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval, uuid, integer, integer) to xp_app;
+revoke all on function app.auth_known_device_gen(uuid) from public;
+grant execute on function app.auth_known_device_gen(uuid) to xp_app;
+revoke all on function app.bump_known_device_gen() from public;
+grant execute on function app.bump_known_device_gen() to xp_app;
+revoke all on function app.auth_otp_reserve_send(uuid, text, inet, timestamptz, bytea, uuid, uuid, integer, interval, integer, interval, integer, interval, integer) from public;
+revoke all on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval, uuid, integer, integer, uuid, integer) from public;
+grant execute on function app.auth_otp_reserve_send(uuid, text, inet, timestamptz, bytea, uuid, uuid, integer, interval, integer, interval, integer, interval, integer) to xp_app;
+grant execute on function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval, uuid, integer, integer, uuid, integer) to xp_app;
 
 ------------------------------------------------------------------------------------------
 -- DATA-2: the database refuses the people and role writes the API refuses
@@ -552,6 +616,9 @@ begin
     where (s.user_id = p_user_id or s.preview_target_id = p_user_id)
       and s.studio_id = v_studio;
     get diagnostics v_count = row_count;
+    -- Their browsers have to prove themselves again (XSEC-5).
+    update app.users u set known_device_gen = u.known_device_gen + 1
+    where u.id = p_user_id and u.studio_id = v_studio;
     return v_count;
 end
 $$;
@@ -591,7 +658,11 @@ as $$
     where pm.project_id = p_project and pm.user_id = any(p_users)
       and pm.role_id is null and pm.status = 'active'
       and p_project in (select app.visible_project_ids())
-      and ((app.current_side() = 'studio' and app.may_write_project_member(p_project, null))
+      -- XSEC-8: recording the client's decision can remove the work too; whoever records it ends
+      -- the access that went with it (only of people with no assignment left).
+      and ((app.current_side() = 'studio'
+            and (app.may_write_project_member(p_project, null)
+                 or app.current_user_has_project_cap(p_project, 'client_decision.record')))
            or (app.current_side() = 'client' and app.change_window_open()))
       and not exists (select 1 from app.milestone_assignees a
                       where a.project_id = p_project and a.user_id = pm.user_id)

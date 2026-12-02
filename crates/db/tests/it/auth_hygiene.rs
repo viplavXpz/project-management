@@ -6,7 +6,7 @@ use db::auth_hygiene::{
     CROSS_BROWSER_SLOWDOWN_AFTER, CROSS_BROWSER_STOP_AFTER, FAILED_GUESSES_PER_DAY, PurgeCounts,
     failure_cap, failure_window, failures_today, purge,
 };
-use db::otp::{FailureCap, SendLimits, VerifyOutcome, reserve_send, verify};
+use db::otp::{FailureCap, KnownDevice, SendLimits, VerifyOutcome, reserve_send, verify};
 use db::roles::seed_builtin_roles;
 use db::testing::{StudioFixture, TestDb};
 use domain::ids::UserId;
@@ -305,7 +305,7 @@ async fn ceiling_is_per_browser(pool: PgPool) {
             fresh,
             &[1u8; 32],
             &[7u8; 32],
-            Some(riya),
+            Some(device(riya, 1, 0)),
             now,
             5,
             cap
@@ -316,7 +316,7 @@ async fn ceiling_is_per_browser(pool: PgPool) {
     );
     // A browser that never signed in is stopped too; another person's known device is no key.
     let own = challenge_from(&db, &s, "riya@kestrel.com", 8, now + Duration::minutes(10)).await;
-    for known in [None, Some(ana)] {
+    for known in [None, Some(device(ana, 1, 0)), Some(device(riya, 1, 7))] {
         assert_eq!(
             verify(&db.app, own, &[1u8; 32], &[8u8; 32], known, now, 5, cap)
                 .await
@@ -332,7 +332,7 @@ async fn ceiling_is_per_browser(pool: PgPool) {
             own,
             &[1u8; 32],
             &[8u8; 32],
-            Some(riya),
+            Some(device(riya, 1, 0)),
             now,
             5,
             cap
@@ -415,7 +415,7 @@ async fn fresh_browsers_are_slowed_then_stopped(pool: PgPool) {
             mine,
             &[1u8; 32],
             &[1u8; 32],
-            Some(riya),
+            Some(device(riya, 1, 0)),
             now,
             5,
             cap
@@ -467,7 +467,7 @@ async fn fresh_browsers_are_slowed_then_stopped(pool: PgPool) {
             late,
             &[1u8; 32],
             &[99u8; 32],
-            Some(riya),
+            Some(device(riya, 1, 0)),
             now,
             5,
             cap
@@ -492,6 +492,14 @@ async fn fresh_browsers_are_slowed_then_stopped(pool: PgPool) {
     );
 }
 
+fn device(user: UserId, n: u128, generation: i32) -> KnownDevice {
+    KnownDevice {
+        user,
+        device: uuid::Uuid::from_u128(n),
+        generation,
+    }
+}
+
 fn limits() -> SendLimits {
     SendLimits {
         browser_window: Duration::minutes(15),
@@ -512,7 +520,7 @@ async fn send_limits_count_per_browser_under_a_ceiling(pool: PgPool) {
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
     let ana = s.client(company, "Ana", "ana@kestrel.com").await.unwrap();
     let now = t0();
-    let send = async |b: u8, known: Option<UserId>| {
+    let send = async |b: u8, known: Option<KnownDevice>| {
         reserve_send(
             &db.app,
             s.id,
@@ -546,8 +554,22 @@ async fn send_limits_count_per_browser_under_a_ceiling(pool: PgPool) {
     let again = send(6, None).await;
     assert_eq!((again.allowed, again.alert), (false, None));
     // Riya's known device is not limited; Ana's cookie is no key to Riya's codes.
-    assert!(send(7, Some(riya)).await.allowed);
-    assert!(!send(7, Some(ana)).await.allowed);
+    assert!(send(7, Some(device(riya, 1, 0))).await.allowed);
+    assert!(!send(7, Some(device(ana, 1, 0))).await.allowed);
+    // XSEC-5: the device has the hourly ceiling to itself, whatever browser binding it sends with;
+    // another device of hers is not touched; an older generation is an unknown browser.
+    for b in 20..29 {
+        assert!(send(b, Some(device(riya, 1, 0))).await.allowed, "{b}");
+    }
+    assert!(!send(30, Some(device(riya, 1, 0))).await.allowed);
+    assert!(send(31, Some(device(riya, 2, 0))).await.allowed);
+    sqlx::query("update app.users set phone = '+919812345678' where id = $1")
+        .bind(riya.as_uuid())
+        .execute(&db.admin)
+        .await
+        .unwrap();
+    assert!(!send(32, Some(device(riya, 2, 0))).await.allowed);
+    assert!(send(33, Some(device(riya, 2, 1))).await.allowed);
     let kind: String = sqlx::query_scalar("select kind from app.ops_sign_in_alerts")
         .fetch_one(&db.admin)
         .await
@@ -567,4 +589,46 @@ async fn send_limits_count_per_browser_under_a_ceiling(pool: PgPool) {
     .await
     .unwrap();
     assert!(later.allowed);
+}
+
+/// XSEC-5: wrong codes count per (identifier, device), so a known device cannot rotate its
+/// browser binding to keep guessing; the person's other device still signs in.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn known_device_failures_count_per_device(pool: PgPool) {
+    let (db, s) = setup(pool).await;
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let now = t0();
+    let cap = db::auth_hygiene::failure_cap();
+    let mut tried = 0;
+    for b in 1..=10u8 {
+        let id = challenge_from(&db, &s, "riya@kestrel.com", b, now + Duration::minutes(10)).await;
+        for _ in 0..4 {
+            let known = Some(device(riya, 1, 0));
+            let out = verify(&db.app, id, &[9u8; 32], &[b; 32], known, now, 5, cap)
+                .await
+                .unwrap();
+            if out == VerifyOutcome::TooManyAttempts {
+                break;
+            }
+            tried += 1;
+        }
+    }
+    assert_eq!(tried, FAILED_GUESSES_PER_DAY);
+    let id = challenge_from(&db, &s, "riya@kestrel.com", 50, now + Duration::minutes(10)).await;
+    for (known, ok) in [(device(riya, 1, 0), false), (device(riya, 2, 0), true)] {
+        let out = verify(
+            &db.app,
+            id,
+            &[1u8; 32],
+            &[50u8; 32],
+            Some(known),
+            now,
+            5,
+            cap,
+        )
+        .await
+        .unwrap();
+        assert_eq!(matches!(out, VerifyOutcome::Verified(_)), ok, "{out:?}");
+    }
 }

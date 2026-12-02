@@ -354,6 +354,7 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
     if let (Some(current), Some(preview)) = (current, preview)
         && let Some(target) = preview.preview_target
     {
+        let role = preview.preview_role.map(|r| r.as_uuid());
         with_user(&state.db, admin.user_id, async |c| {
             db::sessions::delete(&mut *c, &current.hash()).await?;
             audit::record(
@@ -362,8 +363,8 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
                     actor: Some(admin.user_id),
                     preview_of: Some(admin.user_id),
                     action: "preview.ended",
-                    target_type: "user",
-                    target_id: Some(target.as_uuid()),
+                    target_type: if role.is_some() { "role" } else { "user" },
+                    target_id: Some(role.unwrap_or(target.as_uuid())),
                     data: json!({}),
                     at: now,
                 },

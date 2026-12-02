@@ -239,7 +239,9 @@ The final review judged these safe to merge but not safe to expose:
   - a browser that signed in successfully before carries a signed known-device cookie
     (`xp_known_device`, 90 days) and skips the cross-browser slowdown, the stop and the
     per-identifier send ceiling, so someone guessing elsewhere cannot lock the person out of
-    their own browser.
+    their own browser. The device has its own limits (20 wrong codes a day, 10 code requests an
+    hour), counted by the random id inside the cookie. The cookie ends at sign-out, when an Admin
+    clears the sign-in lock or ends the person's sessions, and when their email or phone changes.
   Unknown identifiers are throttled exactly alike, so the answers reveal nothing about who has
   an account. At most about 30 guesses a day reach one person's codes from new browsers. An
   Admin's "Clear sign-in lock" on the person's page forgets the wrong codes and code requests.

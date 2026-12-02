@@ -57,6 +57,16 @@ pub(crate) async fn allow_archived_writes(conn: &mut PgConnection) -> Result<(),
     Ok(())
 }
 
+/// Let the rest of this transaction end people's assignments on archived projects too (XSEC-1,
+/// XSEC-2), because their access is being taken away: deleting a milestone assignment and
+/// clearing a task's assignee, nothing else (migration 0037). Transaction-local.
+pub(crate) async fn allow_access_removal(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('app.archived_ok', 'remove_access', true)")
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Mark the rest of the transaction as the recorded client decision `record` (fix round A,
 /// S-4), or clear it: `app.recorded_decision` (transaction-local) names an on-behalf record the
 /// caller just inserted, which is what lets a studio context move addressed comments to verified

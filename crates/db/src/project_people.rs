@@ -571,6 +571,8 @@ pub async fn remove_studio_member(
     if changed == 0 {
         return Ok(false);
     }
+    // Also on an archived project (XSEC-2): access can always be taken away.
+    crate::review_core::allow_access_removal(conn).await?;
     let milestones =
         sqlx::query("delete from app.milestone_assignees where project_id = $1 and user_id = $2")
             .bind(project.as_uuid())

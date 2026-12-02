@@ -82,12 +82,9 @@ pub(crate) async fn principal_for_session(
     if session.preview_target.is_some() {
         // The Admin must still be active and still hold the capability, on every request.
         let admin = principal_of(state, session.user_id).await?;
-        if !admin
-            .as_ref()
-            .is_some_and(|a| can(a, Cap::PreviewAsUse, None))
-        {
+        let Some(previewer) = admin.filter(|a| can(a, Cap::PreviewAsUse, None)) else {
             return Ok(SessionPrincipal::Gone);
-        }
+        };
         principal.preview_of = Some(session.user_id);
         // Preview as a role: the Admin's own identity, reading the app with that studio role's
         // capabilities across every project (read-only like any preview). A role that was
@@ -98,7 +95,11 @@ pub(crate) async fn principal_for_session(
                 db::roles::get_role(&mut *c, role_id).await
             })
             .await?;
-            let Some(role) = role.filter(|r| r.side == Side::Studio) else {
+            // The start's check again (XSEC-7): the role may have gained capabilities, or the
+            // Admin lost some, since.
+            let Some(role) = role.filter(|r| {
+                r.side == Side::Studio && crate::scope::role_within_actor(&previewer, r)
+            }) else {
                 return Ok(SessionPrincipal::Gone);
             };
             let caps: domain::capability::CapSet =
