@@ -123,9 +123,13 @@
 			.sort((a, b) => a.due.localeCompare(b.due) || a.projectName.localeCompare(b.projectName));
 	});
 	const fixTotal = $derived(fixGroups.reduce((n, g) => n + g.fixes.length, 0));
+	// A fix in a draft is out of the person's hands: it is listed, but it is not work to fix.
 	const openFixes = $derived(
-		fixGroups.reduce((n, g) => n + g.fixes.filter((f) => stateOfFix(f) !== 'done' || !hideFinished).length, 0)
+		fixGroups.reduce((n, g) => n + g.fixes.filter((f) => !f.in_draft && (stateOfFix(f) !== 'done' || !hideFinished)).length, 0)
 	);
+	const finishedFix = (f: WorkFixData) => !!f.in_draft || stateOfFix(f) === 'done';
+	const toDo = (g: FixGroup) => g.fixes.some((f) => !f.in_draft);
+	const mainGroup = $derived(fixGroups.findIndex(toDo));
 	const total = $derived(groups.reduce((n, g) => n + g.items.length, 0) + fixTotal);
 
 	async function change(key: GroupKey, item: WorkItemData, status: WorkStatusValue): Promise<boolean> {
@@ -196,7 +200,7 @@
 	}
 
 	function fixOptions(g: FixGroup) {
-		return g.fixes.map((f) => ({
+		return g.fixes.filter((f) => !f.in_draft).map((f) => ({
 			id: f.comment_id,
 			number: f.number,
 			body: f.no_text ? '' : f.body,
@@ -223,20 +227,20 @@
 	<section class="block" aria-labelledby="from-client" data-work-fixes>
 		<h2 id="from-client">{fixesHeading(openFixes)}</h2>
 		{#each fixGroups as g, gi (g.key)}
-			{@const shown = g.fixes.filter((f) => !(hideFinished && stateOfFix(f) === 'done'))}
+			{@const shown = g.fixes.filter((f) => !(hideFinished && finishedFix(f)))}
 			{#if shown.length > 0}
 				<div class="fix-group" data-fix-group={g.key}>
 					<div class="group-head">
 						<div class="gtext">
 							<h3>{g.projectName}, {g.milestone}</h3>
-							<p class="muted">{nextVersionLabel(g.due, g.placeholder)}</p>
+							<p class="muted">{toDo(g) ? nextVersionLabel(g.due, g.placeholder) : 'All in the draft'}</p>
 						</div>
 						<AddFiles
 							project={g.projectId}
 							fromVersionId={g.fromVersionId}
 							milestoneName={g.milestone}
 							fixes={fixOptions(g)}
-							main={gi === 0}
+							main={gi === mainGroup}
 						/>
 					</div>
 					{#each shown as f (f.comment_id)}
@@ -315,6 +319,13 @@
 	.gtext {
 		min-width: 0;
 		flex: 1 1 14rem;
+	}
+	/* With the progress list under it the button must not jump to the left. */
+	@media (min-width: 700px) {
+		.group-head :global(.add-files) {
+			margin-left: auto;
+			justify-items: end;
+		}
 	}
 	.gtext h3 {
 		margin: 0;

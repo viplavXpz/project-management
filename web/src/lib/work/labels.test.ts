@@ -81,7 +81,7 @@ describe('fixPlaceLabel', () => {
 	});
 });
 
-import { fixState, fixesHeading, nextVersionLabel, versionOfLink } from './labels';
+import { fixState, fixesHeading, inDraftLabel, nextVersionLabel, versionOfLink } from './labels';
 describe('fixes in My work', () => {
 	it('Done wins, then started', () => {
 		expect(fixState({ done: true, status: 'in_progress' })).toBe('done');
@@ -91,6 +91,9 @@ describe('fixes in My work', () => {
 	it('words and links', () => {
 		expect(fixesHeading(1)).toBe('1 comment from the client to fix');
 		expect(fixesHeading(10)).toBe('10 comments from clients to fix');
+		expect(fixesHeading(0)).toBe('Comments from clients, nothing left to fix');
+		expect(inDraftLabel({ number: 2, with: 'Lena Fischer' })).toBe('In Draft 2, with Lena');
+		expect(inDraftLabel({ number: 3 })).toBe('In Draft 3, with the lead');
 		expect(versionOfLink('/projects/p1/versions/v9?item=i&comment=c')).toBe('v9');
 		expect(nextVersionLabel(null, true)).toBe('Dates not set yet');
 	});
