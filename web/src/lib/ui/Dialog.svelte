@@ -87,7 +87,7 @@
 
 <Dialog.Root bind:open {onOpenChange}>
 	<Dialog.Portal>
-		<Dialog.Overlay class="ui-overlay" />
+		<Dialog.Overlay class="ui-overlay {className}" />
 		<Dialog.Content
 			class="ui-dialog {size} {className}"
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}

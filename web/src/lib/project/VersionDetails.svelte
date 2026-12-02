@@ -213,7 +213,7 @@
 									</label>
 								{/if}
 								<button type="button" class="btn text" aria-disabled={waiting} onclick={() => reprocess(item)} data-testid="reprocess">
-									{item.file.status === 'failed' ? 'Try again' : 'Prepare again'}<span class="sr-only"> preparing {item.slot_name}</span>
+									{item.file.status === 'failed' ? 'Try again' : 'Prepare again'}<span class="sr-only">{item.file.status === 'failed' ? ' preparing' : ''} {item.slot_name}</span>
 								</button>
 							{/if}
 						</div>

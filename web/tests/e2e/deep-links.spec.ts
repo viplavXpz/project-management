@@ -23,7 +23,7 @@ async function keepsThroughSignIn(page: Page, path: string) {
 	await page.context().clearCookies();
 	await page.goto('about:blank');
 	await page.goto(path);
-	await expect(page, path).toHaveURL(/\/sign-in\?return_to=/);
+	await expect(page, path).toHaveURL(/\/sign-in[?]return_to=/);
 	const u = new URL(page.url());
 	const [clean, hash] = path.split('#');
 	expect(u.searchParams.get('return_to'), path).toBe(clean);
@@ -78,12 +78,12 @@ test('links_of_messages_and_old_addresses_land_for_the_studio', async ({ page, r
 		[`/n/${n}`, new RegExp(`${p}/versions/${f.version_id}$`)],
 		['/n/home', new RegExp(`^${WEB}/$`)],
 		['/projects', new RegExp(`^${WEB}/$`)],
-		['/?filter=waiting', /\?filter=waiting$/],
+		['/?filter=waiting', /[?]filter=waiting$/],
 		[`${p}#plan`, new RegExp(`${p}#plan$`)],
-		[`${p}#milestone-${f.milestone_id}`, new RegExp(`${p}\?open=${f.milestone_id}`)],
+		[`${p}#milestone-${f.milestone_id}`, new RegExp(`${p}[?]open=${f.milestone_id}`)],
 		[`${p}#change-${f.milestone_id}`, new RegExp(`${p}#change-`)],
 		[`${p}#studio-note-editor`, new RegExp(`${p}#studio-note-editor$`)],
-		[`${p}/feedback`, new RegExp(`/versions/${f.version_id}\?all=1$`)],
+		[`${p}/feedback`, new RegExp(`/versions/${f.version_id}[?]all=1$`)],
 		[`${p}/versions`, new RegExp(`${p}/versions$`)],
 		[`${p}/versions/latest`, new RegExp(`/versions/${f.version_id}$`)],
 		[`${p}/brief`, new RegExp(`${p}/files#brief$`)],
