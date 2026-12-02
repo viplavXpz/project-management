@@ -27,8 +27,7 @@ async function comment(page: Page, f: ReviewFixture, body: string, at = { x: 0.5
 }
 
 async function axe(page: Page, ...without: string[]) {
-	// The initials button of the head is not the room's (its initials are hidden from assistive technology).
-	const builder = new AxeBuilder({ page }).exclude('[data-testid="watermark"]').exclude('[data-testid="account"]');
+	const builder = new AxeBuilder({ page }).exclude('[data-testid="watermark"]');
 	for (const w of without) builder.exclude(w);
 	const r = await builder.withTags(TAGS).analyze();
 	expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);

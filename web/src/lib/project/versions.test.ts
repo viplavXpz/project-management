@@ -10,10 +10,7 @@ import {
 	hasOpenFinal,
 	latestShared,
 	shareBlockReason,
-	shareQuestion,
-	studioFullTitle,
-	versionActions,
-	visibilityText
+	versionActions
 } from './versions';
 
 function item(slot: string, status = 'ready', extra: Partial<ItemStudio['file']> = {}): ItemStudio {
@@ -55,21 +52,6 @@ function version(over: Partial<VersionStudio> = {}): VersionStudio {
 const lead = new Set(['version.view_internal', 'version.upload', 'version.share', 'watermark.manage', 'project.edit']);
 const artist = new Set(['version.view_internal', 'version.upload']);
 const ctx = { caps: lead, milestoneKind: 'review' as const, archived: false };
-
-describe('titles', () => {
-	it('studio_title_shows_client_number_once_shared', () => {
-		expect(studioFullTitle({ number: 3, client_number: null })).toBe('V3');
-		expect(studioFullTitle({ number: 3, client_number: 1 })).toBe('V3 (client: Version 1)');
-	});
-	it('visibility_text', () => {
-		expect(visibilityText(version())).toBe('Internal');
-		expect(visibilityText(version({ visibility: 'shared', ever_shared: true, shared_at: '2026-12-02T06:00:00Z' }))).toBe(
-			'Shared 2 Dec'
-		);
-		expect(visibilityText(version({ ever_shared: true }))).toMatch(/was shared/);
-		expect(visibilityText(version({ kind: 'final' }))).toBe('Not released yet');
-	});
-});
 
 describe('fileStatus', () => {
 	it('every_status_has_text_and_failures_a_reason', () => {
@@ -169,16 +151,6 @@ describe('shareBlockReason', () => {
 		expect(shareBlockReason(version({ items: [item('a', 'failed'), item('b', 'corrupt')] }), ctx)).toMatch(
 			/^2 files could not be prepared \(Slot a, Slot b\)/
 		);
-	});
-});
-
-describe('shareQuestion', () => {
-	it('lists_item_names_never_file_names', () => {
-		const q = shareQuestion(version({ number: 2, items: [item('a'), item('b'), item('c')] }));
-		expect(q.title).toBe('Share Draft 2 with the client?');
-		expect(q.body).toMatch(/3 items/);
-		expect(q.items).toEqual(['Slot a', 'Slot b', 'Slot c']);
-		expect(JSON.stringify(q)).not.toMatch(/_by_arun/);
 	});
 });
 

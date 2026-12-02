@@ -1164,6 +1164,19 @@ async fn next_client_number(
     .await
 }
 
+/// Whether a file is still on its way to the version (critique M2), from any browser. Asked under
+/// the project lock, which the end of an upload takes too: either the file is in the version by
+/// now, or the share is refused.
+async fn upload_unfinished(
+    conn: &mut PgConnection,
+    id: VersionId,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    Ok(!crate::uploads::unfinished_for(conn, &[id.as_uuid()], now)
+        .await?
+        .is_empty())
+}
+
 /// Share a review version with the client; answers its client number (assigned at the first
 /// share and kept for good).
 pub async fn share(
@@ -1195,6 +1208,9 @@ pub async fn share_with(
     let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_share(&v.facts) {
         return Ok(Outcome::Refused(code));
+    }
+    if upload_unfinished(conn, id, now).await? {
+        return Ok(Outcome::Refused("upload_unfinished"));
     }
     // D19: no new share on a review milestone whose review is Done until a Lead reopens it.
     let (m_status, m_due): (String, chrono::NaiveDate) = sqlx::query_as(
@@ -1374,6 +1390,9 @@ pub async fn release(
     let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_release(&v.facts) {
         return Ok(Outcome::Refused(code));
+    }
+    if upload_unfinished(conn, id, now).await? {
+        return Ok(Outcome::Refused("upload_unfinished"));
     }
     // D23: only after approval of the final review (given or recorded); no override.
     let (facts, _) = crate::review_state::release_facts(conn, project, v.milestone).await?;

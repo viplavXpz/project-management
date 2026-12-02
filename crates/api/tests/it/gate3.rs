@@ -194,7 +194,7 @@ async fn upload_without_a_slot_gets_a_neutral_name_never_the_file_name(pool: PgP
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(slot_names(&w, w.delivery).await, ["Master 1"]);
+    assert_eq!(slot_names(&w, w.delivery).await, ["Final file 1"]);
 }
 
 /// Two uploads begun at the same moment (two people, or two tabs) each get their own new item:

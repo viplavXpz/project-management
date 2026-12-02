@@ -8919,6 +8919,56 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/stop-uploads": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "stop_uploads",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadsStopped"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/unshare": {
       "post": {
         "tags": [
@@ -16146,6 +16196,23 @@
           }
         }
       },
+      "MovedFrom": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "NamedUser": {
         "type": "object",
         "required": [
@@ -21263,6 +21330,13 @@
             "format": "int32",
             "description": "The number the client reads (\"Version 2\"); absent until it is first shared."
           },
+          "client_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`late_work`: that note, as the client reads it."
+          },
           "client_told": {
             "type": [
               "boolean",
@@ -22375,6 +22449,20 @@
           }
         }
       },
+      "UploadsStopped": {
+        "type": "object",
+        "description": "How many unfinished uploads were ended.",
+        "required": [
+          "stopped"
+        ],
+        "properties": {
+          "stopped": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "UserId": {
         "type": "string",
         "format": "uuid"
@@ -22619,6 +22707,13 @@
               "string",
               "null"
             ]
+          },
+          "uploading": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who still has a file on its way to this version (a name once; `\"Studio\"` without\n`people.view_artist_names`). Sharing is refused (`upload_unfinished`) until it is empty."
           },
           "visibility": {
             "type": "string",
@@ -23047,6 +23142,17 @@
           },
           "milestone": {
             "$ref": "#/components/schemas/WorkMilestone"
+          },
+          "moved_from": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MovedFrom",
+                "description": "The dates moved in the last 3 days: where they were."
+              }
+            ]
           },
           "name": {
             "type": "string"

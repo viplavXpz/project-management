@@ -20,7 +20,7 @@
 		visibleCategories,
 		whatsappStatus
 	} from './prefs';
-	import { detectTimeZone, zoneNames } from './timezone';
+	import { canonicalZone, detectTimeZone, zoneOptions } from './timezone';
 	import type { CategoryRow, ChannelKey, NotifySettings } from './types';
 
 	let { settings, readOnly = false }: { settings: NotifySettings; readOnly?: boolean } = $props();
@@ -31,7 +31,8 @@
 	let topics = $state(false);
 
 	const detected = detectTimeZone();
-	const zones = $derived(zoneNames(settings.time_zone.tz, detected));
+	const zone = $derived(canonicalZone(settings.time_zone.tz));
+	const zones = $derived(zoneOptions(zone, detected));
 	const channels: ChannelKey[] = ['email', 'whatsapp'];
 
 	// One at a time, in order: a second switch clicked while the first is still saving waits its
@@ -70,7 +71,7 @@
 
 	function setZone(el: HTMLSelectElement) {
 		const tz = el.value;
-		const before = settings.time_zone.tz;
+		const before = zone;
 		void run(
 			() => sendJson(fetch, 'PUT', '/api/me/time-zone', { tz, source: 'manual' }),
 			'Time zone saved',
@@ -192,13 +193,13 @@
 			{#snippet children(a)}
 				<select
 					class="input"
-					value={settings.time_zone.tz}
+					value={zone}
 					disabled={readOnly}
 					onchange={(e) => setZone(e.currentTarget)}
 					{...a.input}
 				>
-					{#each zones as z (z)}
-						<option value={z}>{z.replaceAll('_', ' ')}{z === detected ? ' (detected)' : ''}</option>
+					{#each zones as z (z.value)}
+						<option value={z.value}>{z.label}</option>
 					{/each}
 				</select>
 			{/snippet}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import api from '$lib/api/openapi.json';
-import { CATEGORIES, CATEGORY_KEYS, ago, bellCount, bellLabel, categoriesFor, categoryLabel, switchLabel } from './labels';
+import { CATEGORIES, CATEGORY_KEYS, ago, bellLabel, categoriesFor, categoryLabel, switchLabel } from './labels';
 
 const apiKeys: string[] = (api as unknown as { components: { schemas: { Category: { enum: string[] } } } }).components
 	.schemas.Category.enum;
@@ -33,12 +33,9 @@ describe('switch and bell wording', () => {
 		expect(switchLabel('email', 'reviews')).toBe('Email for Reviews');
 		expect(switchLabel('whatsapp', 'recorded_for_you')).toBe('WhatsApp for Decisions recorded for you');
 	});
-	it('says how many are unread and caps the badge at 99+', () => {
+	it('says how many are unread', () => {
 		expect(bellLabel(0)).toBe('Notifications');
 		expect(bellLabel(3)).toBe('Notifications, 3 unread');
-		expect(bellCount(7)).toBe('7');
-		expect(bellCount(99)).toBe('99');
-		expect(bellCount(100)).toBe('99+');
 	});
 });
 

@@ -17,6 +17,7 @@ fn upload(purpose: FilePurpose, name: &str, size: u64) -> NewUpload<'_> {
         filename: name,
         size,
         note: None,
+        target: None,
     }
 }
 
@@ -284,6 +285,7 @@ async fn client_can_upload_brief_but_not_review(pool: PgPool) {
         filename: "Brand guide.pdf",
         size: 2048,
         note: Some("Use the 2026 logo"),
+        target: None,
     };
     let row = begun(&w, riya, &note).await;
     let id = row.id;

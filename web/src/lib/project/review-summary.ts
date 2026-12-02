@@ -1,9 +1,6 @@
 /**
- * The review of each milestone as one sentence per audience (Plan 4 Slice D). The client's
- * "Your action" items come from the server's one rule (Plan 6 `GET …/progress`). The studio
- * reads how late the client is; the client reads only when feedback was due, never a lateness
- * penalty (D21). A recorded approval says who recorded
- * it to the studio and "on your behalf" to the client, never a studio name (D41).
+ * The review of each milestone as one sentence for the studio's "Review rounds", and the due line of
+ * the review room. A recorded approval says how, when and who added it. (Clients: `client/words.ts`.)
  */
 import type { components } from '$lib/api/schema';
 import { IST_DEADLINE, istToday } from '$lib/format';
@@ -12,10 +9,7 @@ import { dueLine } from '$lib/review/vocabulary';
 
 type S = components['schemas'];
 export type ReviewStudio = S['MilestoneReviewStudio'];
-export type ReviewClient = S['MilestoneReviewClient'];
 export type ReviewStateStudio = S['ReviewStateStudio'];
-export type ReviewStateClient = S['ReviewStateClient'];
-export type ClientPowers = S['ClientPowers'];
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -44,87 +38,34 @@ function quoted(text: string | null | undefined): string | undefined {
 	return t ? `“${t}”` : undefined;
 }
 
-export function reviewLine(m: ReviewStudio, audience: 'studio', today: string): ReviewLine;
-export function reviewLine(m: ReviewClient, audience: 'client', today: string): ReviewLine;
-export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 'client', today: string): ReviewLine;
-export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 'client', today: string): ReviewLine {
-	const version = m.client_number ? `Version ${m.client_number}` : 'The version';
+/** The review of a milestone for the studio, in one sentence. */
+export function reviewLine(m: ReviewStudio, today: string): ReviewLine {
 	switch (m.state) {
 		case 'with_client': {
 			// Gate P-8 / C-6: a reopened review is the client's again until it is approved again.
 			if (m.reopened) {
 				const on = m.reopened_at ? ` ${dayText(istToday(new Date(m.reopened_at)), today)}` : '';
-				return audience === 'studio'
-					? line(`Reopened${on} · with the client again`, 'neutral', quoted(m.reopen_reason))
-					: line(`Reopened by the studio${on} · you can comment again`, 'neutral', quoted(m.reopen_reason));
+				return line(`Reopened${on}, with the client again`, 'neutral', quoted(m.reopen_reason));
 			}
-			if (audience === 'studio') {
-				const s = m as ReviewStudio;
-				const since = s.with_client_since ? `With client since ${shortDay(s.with_client_since)}` : 'With client';
-				const days = s.client_overdue_days ?? 0;
-				if (days > 0) return line(`${since} · Client · ${days} ${days === 1 ? 'day' : 'days'} overdue`, 'warn');
-				return line(s.feedback_due_on ? `${since} · feedback due ${shortDay(s.feedback_due_on)} (${IST_DEADLINE})` : since, 'neutral');
-			}
-			const due = m.feedback_due_on;
-			if (!due) return line(`${version} is waiting on you`, 'neutral');
-			const when = due < today ? `feedback was due ${shortDay(due)}` : `feedback due ${shortDay(due)} (${IST_DEADLINE})`;
-			return line(`${version} is waiting on you · ${when}`, 'neutral');
+			const since = m.with_client_since ? `With client since ${shortDay(m.with_client_since)}` : 'With client';
+			const days = m.client_overdue_days ?? 0;
+			if (days > 0) return line(`${since}, ${days} ${days === 1 ? 'day' : 'days'} late`, 'warn');
+			return line(m.feedback_due_on ? `${since}, feedback due ${shortDay(m.feedback_due_on)} (${IST_DEADLINE})` : since, 'neutral');
 		}
-		case 'with_studio': {
-			const round = m.last_round ? ` (round ${m.last_round})` : '';
-			return line(
-				audience === 'studio' ? `Changes requested${round}` : `Your feedback is with the studio${round}`,
-				'neutral'
-			);
-		}
+		case 'with_studio':
+			return line(`Changes requested${m.last_round ? ` (round ${m.last_round})` : ''}`, 'neutral');
 		case 'extra_pending':
-			return audience === 'studio'
-				? line('Extra round waiting for a Lead', 'warn')
-				: line('Waiting for the studio to accept your extra round', 'neutral');
+			return line('The client asks for an extra round', 'warn');
 		case 'approved': {
 			const on = m.approved_on ? dayText(m.approved_on, today) : '';
 			const ob = m.approved_on_behalf;
 			if (!ob) return line(on ? `Approved ${on}` : 'Approved', 'good');
-			const agreed = `agreed ${viaPhrase(ob.via)}, ${dayText(ob.agreed_on, today)}`;
-			if (audience === 'studio') {
-				const by = (ob as S['OnBehalfStudio']).recorded_by?.name ?? 'Studio';
-				return line(`Approved for the client by ${by} · ${agreed}`, 'good', quoted(ob.note));
-			}
-			return line(`Approved by the studio on your behalf · ${agreed}`, 'good', quoted(ob.note));
+			const by = ob.recorded_by?.name ?? 'the studio';
+			return line(`Approved ${viaPhrase(ob.via)}, ${dayText(ob.agreed_on, today)}. Added by ${by}`, 'good', quoted(ob.note));
 		}
 		default:
 			return line('Nothing shared for review yet', 'neutral');
 	}
-}
-
-function daysBetween(from: string, to: string): number {
-	const [a, b] = [from, to].map((d) => {
-		const [y, m, dd] = d.split('-').map(Number);
-		return Date.UTC(y, m - 1, dd);
-	});
-	return Math.round((b - a) / 86_400_000);
-}
-
-/** The Projects home "whose turn" cell: "Client · due in 2 days", "Client · 2 days overdue" (studio), "Studio". */
-export function turnText(
-	p: { turn: string; turn_due_on?: string | null; client_overdue_days?: number | null },
-	today: string
-): string {
-	if (p.turn !== 'client') return 'Studio';
-	const late = p.client_overdue_days ?? 0;
-	if (late > 0) return `Client · ${late} ${late === 1 ? 'day' : 'days'} overdue`;
-	if (!p.turn_due_on) return 'Client';
-	const left = daysBetween(today, p.turn_due_on);
-	if (left <= 0) return 'Client · due today';
-	return left === 1 ? 'Client · due tomorrow' : `Client · due in ${left} days`;
-}
-
-/**
- * The Projects home "Rounds" cell: "1/3", "3/3 (+1 extra)". `rounds_used` counts the approved
- * extra rounds too, so the included rounds used are `rounds_used - extra_rounds` (P-7).
- */
-export function roundsText(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
-	return `${Math.max(0, p.rounds_used - p.extra_rounds)}/${p.round_limit}${p.extra_rounds > 0 ? ` (+${p.extra_rounds} extra)` : ''}`;
 }
 
 /**

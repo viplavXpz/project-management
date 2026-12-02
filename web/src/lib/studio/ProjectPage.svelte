@@ -16,6 +16,7 @@
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import type { Subject } from '$lib/said/said';
 	import type { StudioProjectData } from '$lib/server/studio-project';
+	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import Field from '$lib/ui/Field.svelte';
@@ -478,11 +479,11 @@
 						</div>
 						<div class="links">
 							{#if m.kind === 'delivery'}
-								<a href="/projects/{id}/delivery">Final files</a>
+								<a href="/projects/{id}/files#finals">Final files</a>
 							{:else}
 								{#if r.latest_version}<a href="/projects/{id}/versions/{r.latest_version.id}" aria-label="Open {m.name}">Open</a>{/if}
-								{#if (r.comments?.open ?? 0) + (r.comments?.done ?? 0) > 0 && has('version.view_internal')}<a href="/projects/{id}/feedback" data-testid="feedback-board-link">Comments</a>{/if}
-								{#if has('version.upload') && !project.archived}<a href="/projects/{id}/versions#ms-{m.id}" aria-label="Add files to {m.name}">Add files</a>{/if}
+								
+								{#if has('version.upload') && !project.archived && !data.previewing}<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} label="Add files" />{/if}
 							{/if}
 						</div>
 					</li>
@@ -532,7 +533,7 @@
 	</p>
 	<nav aria-label="Project pages">
 		{#if has('version.view_internal') || has('version.view_shared')}<a href="/projects/{id}/versions" data-testid="versions-link">Versions</a>{/if}
-		<a href="/projects/{id}/brief">Files</a>
+		<a href="/projects/{id}/files">Files</a>
 		<a href="/projects/{id}/history">History</a>
 	</nav>
 </footer>
@@ -729,7 +730,9 @@
 	}
 	.links {
 		display: flex;
-		gap: var(--space-4);
+		flex-wrap: wrap;
+		align-items: start;
+		gap: 0 var(--space-4);
 	}
 	.links a,
 	footer nav a {

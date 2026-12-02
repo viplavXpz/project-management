@@ -1,37 +1,31 @@
 <!--
-	Final delivery (D8). Studio: every final version on the Delivery milestone with its masters and
-	their check status ("Checked (SHA-256)"), uploading masters into an unreleased version,
-	Release to client behind a confirm, and the download log. Client: the released masters with
-	Download buttons (a logged POST, then the 5-minute attachment URL) and their size and type;
-	before any release, "Your final files will appear here". Only actions the API allows are shown.
-	Plan 3B D11: a released final can be taken back with a reason the client reads ("Taken back on
-	4 Dec: …", then Release again); a taken-back final stays frozen, and the client sees "Final 1
-	was taken back by the studio on 4 Dec: …" under their released finals.
+	The studio's final files (D8), on the project's Files page: every final of the Delivery milestone
+	with its files and their check ("Arrived intact"), adding files until it is delivered, Deliver
+	behind a confirm, and the download log. Plan 3B D11: delivered files can be taken back with a
+	reason the client reads, then delivered again; a taken-back final stays frozen. The client's own
+	page is `ClientFiles.svelte`.
 -->
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
+	import { invalidateAll } from '$app/navigation';
 	import { api, postJson, sendJson } from '$lib/api/client';
-	import { DOWNLOAD_UNAVAILABLE, clickDownload, saveFromUrl } from '$lib/media/download';
 	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import { codeText } from '$lib/admin/errors';
 	import type {
-		DownloadLink,
 		DownloadLogEntry,
-		FinalVersionClient,
-		FinalVersionStudio,
-		WithdrawnFinalClient
+		FinalVersionStudio
 	} from '$lib/media/types';
 	import Uploader from '$lib/upload/Uploader.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { downloadFile } from './download';
 	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import {
 		MAX_WITHDRAW_REASON,
-		downloadPath,
 		finalStatusText,
 		kindLabel,
 		releaseBlocker,
@@ -41,8 +35,7 @@
 	import { hasOpenFinal } from './versions';
 	import SlotNameEditor from './SlotNameEditor.svelte';
 
-	type StudioProps = {
-		side: 'studio';
+	let s: {
 		project: string;
 		finals: FinalVersionStudio[];
 		downloads: DownloadLogEntry[];
@@ -58,40 +51,21 @@
 			/** `client_decision.record`: may record the client's approval of the final review. */
 			record?: boolean;
 		};
-		/** The delivery milestone's item names (numbering and clashes of new master names). */
+		/** The delivery milestone's item names (numbering and clashes of new names). */
 		slotNames: string[];
-	};
-	type ClientProps = {
-		side: 'client';
-		project: string;
-		finals: FinalVersionClient[];
-		/** Finals the studio took back and has not released again (with the reason). */
-		withdrawn: WithdrawnFinalClient[];
-		readOnly: boolean;
-		canDownload: boolean;
-	};
+	} = $props();
 
-	let props: StudioProps | ClientProps = $props();
-
+	/** A taken-back final stays frozen, so it does not keep another one from being started. */
+	const open = $derived(hasOpenFinal(s.finals));
 	const mutator = useMutator();
 	const busy = $derived(mutator.busy ? 'true' : undefined);
 	let messages = $state<Record<string, string>>({});
 
-	/** Ask for a logged download link, then let the browser save the attachment. */
-	async function download(fileId: string, key: string) {
-		messages[key] = '';
-		let unavailable: string | null = null;
-		const result = await mutator.run<DownloadLink>(() => api(fetch, downloadPath(props.project, fileId), { method: 'POST' }), {
-			// The studio's download log changes with every link issued; the client's page does not.
-			invalidate: props.side === 'studio',
-			onOk: async (link) => {
-				// CLIENT-10: probed first, then saved as an attachment; the page never navigates away.
-				if (link?.url && (await saveFromUrl(link.url, { fetch, open: clickDownload })) === 'unavailable')
-					unavailable = key;
-			}
-		});
-		messages[key] = unavailable === key ? DOWNLOAD_UNAVAILABLE : messageOf(result);
-		unavailable = null;
+	async function download(fileId: string) {
+		messages[fileId] = '';
+		messages[fileId] = await downloadFile(mutator, s.project, fileId);
+		// The download log has one more line.
+		if (!messages[fileId]) await invalidateAll().catch(() => {});
 	}
 
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
@@ -99,7 +73,7 @@
 	let reach = $state<Reach | null>(null);
 	async function loadTold() {
 		sending = await loadSending();
-		if (props.side === 'studio') reach = await loadReach(props.project);
+		reach = await loadReach(s.project);
 	}
 	onMount(loadTold);
 	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
@@ -110,12 +84,12 @@
 		// The question says how the client is told: never before that is known.
 		await loadTold();
 		const ok = await confirmAction({
-			title: again ? 'Release these masters to the client again?' : 'Release these masters to the client?',
-			body: `The client can then download the unwatermarked originals of ${v.items.length === 1 ? 'this file' : `these ${v.items.length} files`}, under these names (never the files’ own names):`,
+			title: again ? 'Deliver these files to the client again?' : 'Deliver these files to the client?',
+			body: `They can then download the originals, without a watermark: ${v.items.length === 1 ? '1 file' : `${v.items.length} files`}, under these names (never the files’ own names).`,
 			items: v.items.map((i) => i.slot_name),
 			itemsLabel: 'What the client will see:',
-			after: `You can take a release back later; anything the client already downloaded stays with them. Released masters cannot be changed. Each download is logged. ${NOT_NOTIFIED}`,
-			confirmLabel: again ? 'Release again' : 'Release to client'
+			after: `You can take them back later; anything the client already downloaded stays with them. ${NOT_NOTIFIED}`,
+			confirmLabel: again ? 'Deliver again' : 'Deliver to client'
 		});
 		if (!ok) return;
 		await releaseNow(v, key, again);
@@ -124,8 +98,8 @@
 	async function releaseNow(v: FinalVersionStudio, key: string, again: boolean) {
 		gate[key] = null;
 		const result = await mutator.run(
-			() => api(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}/release`, { method: 'POST' }),
-			{ done: `${again ? 'Released to the client again' : 'Released to the client'}. ${NOT_NOTIFIED}` }
+			() => api(fetch, `/api/projects/${encodeURIComponent(s.project)}/versions/${encodeURIComponent(v.id)}/release`, { method: 'POST' }),
+			{ done: `${again ? 'Delivered again' : 'Delivered to the client'}. ${NOT_NOTIFIED}` }
 		);
 		if (result.status === 'error' && result.code === 'not_approved' && result.res) {
 			// Plan 4 D23: no override. Name the review whose approval releases the finals.
@@ -142,7 +116,7 @@
 		}
 		messages[key] =
 			result.status === 'error' && result.code === 'plan_not_confirmed'
-				? 'The client has not confirmed a plan yet. Confirm it with them (or record their confirmation) before releasing.'
+				? 'The client has not confirmed a plan yet. Confirm it with them (or record their confirmation) before delivering.'
 				: messageOf(result, { confirmed: true });
 	}
 
@@ -204,16 +178,16 @@
 		closeWithdraw();
 		const result = await mutator.run(
 			() =>
-				postJson(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}/withdraw`, {
+				postJson(fetch, `/api/projects/${encodeURIComponent(s.project)}/versions/${encodeURIComponent(v.id)}/withdraw`, {
 					reason: text
 				}),
-			{ done: `Final version ${v.number} taken back from the client.` }
+			{ done: `Final ${v.number} taken back from the client.` }
 		);
 		messages[key] = messageOf(result, { confirmed: true });
 	}
 
 	const deliveryLink = $derived(
-		typeof window === 'undefined' ? `/projects/${props.project}/delivery` : `${window.location.origin}/projects/${props.project}/delivery`
+		typeof window === 'undefined' ? `/projects/${s.project}/files#finals` : `${window.location.origin}/projects/${s.project}/files#finals`
 	);
 	let copyStatus = $state('');
 	async function copyLink(field: HTMLInputElement | null) {
@@ -236,16 +210,16 @@
 	async function removeMaster(v: FinalVersionStudio, item: FinalVersionStudio['items'][number]) {
 		messages[item.file_id] = '';
 		const ok = await confirmAction({
-			title: `Remove ${item.slot_name} from final version ${v.number}?`,
-			body: 'The master is taken out of this final version. You can upload another one in its place.',
-			confirmLabel: 'Remove master',
+			title: `Remove ${item.slot_name} from Final ${v.number}?`,
+			body: 'The file is taken out of this final. You can add another one in its place.',
+			confirmLabel: 'Remove file',
 			cancelLabel: 'Keep it',
 			danger: true
 		});
 		if (!ok) return;
-		const base = `/api/projects/${encodeURIComponent(props.project)}`;
-		const deliveryId = props.side === 'studio' ? props.deliveryMilestone?.id : null;
-		const othersHold = props.side === 'studio' && props.finals.some((o) => o.id !== v.id && o.items.some((i) => i.slot_id === item.slot_id));
+		const base = `/api/projects/${encodeURIComponent(s.project)}`;
+		const deliveryId = s.deliveryMilestone?.id;
+		const othersHold = s.finals.some((o) => o.id !== v.id && o.items.some((i) => i.slot_id === item.slot_id));
 		const result = await mutator.run(
 			async () => {
 				const res = await sendJson(fetch, 'DELETE', `${base}/versions/${encodeURIComponent(v.id)}/items/${encodeURIComponent(item.slot_id)}`);
@@ -255,7 +229,7 @@
 				}
 				return res;
 			},
-			{ done: `${item.slot_name} removed from final version ${v.number}.` }
+			{ done: `${item.slot_name} removed from Final ${v.number}.` }
 		);
 		messages[item.file_id] = messageOf(result, { confirmed: true });
 	}
@@ -264,16 +238,16 @@
 	async function deleteFinal(v: FinalVersionStudio, key: string) {
 		messages[key] = '';
 		const ok = await confirmAction({
-			title: `Delete final version ${v.number}?`,
-			body: `It has ${v.items.length === 1 ? '1 master' : `${v.items.length} masters`} and was never released, so the client has not seen it. Its record stays in the history.`,
-			confirmLabel: 'Delete final version',
+			title: `Delete Final ${v.number}?`,
+			body: `It has ${v.items.length === 1 ? '1 file' : `${v.items.length} files`} and was never delivered, so the client has not seen it. Its record stays in the history.`,
+			confirmLabel: 'Delete it',
 			cancelLabel: 'Keep it',
 			danger: true
 		});
 		if (!ok) return;
 		const result = await mutator.run(
-			() => sendJson(fetch, 'DELETE', `/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(v.id)}`),
-			{ done: `Final version ${v.number} deleted.` }
+			() => sendJson(fetch, 'DELETE', `/api/projects/${encodeURIComponent(s.project)}/versions/${encodeURIComponent(v.id)}`),
+			{ done: `Final ${v.number} deleted.` }
 		);
 		messages[key] = messageOf(result, { confirmed: true });
 	}
@@ -281,8 +255,8 @@
 	async function startFinal(milestone: string) {
 		messages.start = '';
 		const result = await mutator.run(
-			() => postJson(fetch, `/api/projects/${encodeURIComponent(props.project)}/versions`, { milestone_id: milestone, kind: 'final' }),
-			{ done: 'Final version started. Add the master files.' }
+			() => postJson(fetch, `/api/projects/${encodeURIComponent(s.project)}/versions`, { milestone_id: milestone, kind: 'final' }),
+			{ done: 'Started. Add the files.' }
 		);
 		messages.start = messageOf(result);
 		if (result.status !== 'ok') return;
@@ -298,19 +272,14 @@
 	}
 
 	function slotOf(fileId: string): string {
-		if (props.side !== 'studio') return '';
-		for (const v of props.finals) {
+		for (const v of s.finals) {
 			const item = v.items.find((i) => i.file_id === fileId);
-			if (item) return `${item.slot_name} (final version ${v.number})`;
+			if (item) return `${item.slot_name} (Final ${v.number})`;
 		}
 		return 'A removed file';
 	}
 </script>
 
-{#if props.side === 'studio'}
-	{@const s = props}
-	<!-- A taken-back final stays frozen, so it does not keep another one from being started. -->
-	{@const open = hasOpenFinal(s.finals)}
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
@@ -325,7 +294,7 @@
 	{/if}
 
 	{#if s.finals.length === 0}
-		<p class="muted" data-testid="no-finals">No final version yet.</p>
+		<p class="muted" data-testid="no-finals">No final files yet.</p>
 	{/if}
 
 	{#each s.finals as v (v.id)}
@@ -333,37 +302,37 @@
 		{@const mayDownload = s.can.downloadAny || (!!v.released_at && s.can.downloadReleased)}
 		<!-- Released once (even if taken back since): frozen, never changed or deleted. -->
 		{@const editable = !v.ever_released && s.can.upload && !s.archived && !s.readOnly}
-		<article class="card version" data-testid="final-version" aria-labelledby="v-{v.id}">
+		<article class="version" data-testid="final-version" aria-labelledby="v-{v.id}">
 			<header class="head">
-				<h2 id="v-{v.id}" data-focus-title>
-					Final version {v.number}{#if v.label}: {v.label}{/if}
-				</h2>
+				<h3 id="v-{v.id}" data-focus-title>
+					Final {v.number}{#if v.label}: {v.label}{/if}
+				</h3>
 				<p class="state">
 					{#if v.released_at}
-						<span aria-hidden="true">✓</span> Released to the client {formatInstant(v.released_at)}
-						{#if v.client_number}(the client sees "Final {v.client_number}"){/if}
+						Delivered {formatInstant(v.released_at)}
+						{#if v.client_number && v.client_number !== v.number}(the client sees "Final {v.client_number}"){/if}
 					{:else if v.withdrawn_at}
 						<span data-testid="withdrawn-line">
-							<span aria-hidden="true">↩</span> Taken back on {takenBackDay(v.withdrawn_at)}{#if v.withdraw_reason}: {v.withdraw_reason}{/if}
+							Taken back on {takenBackDay(v.withdrawn_at)}{#if v.withdraw_reason}: {v.withdraw_reason}{/if}
 						</span>
 						<span class="block muted"
 							>The client no longer sees these files{#if v.client_number}{' '}(they were "Final {v.client_number}"){/if}.</span
 						>
 					{:else}
-						<span aria-hidden="true">○</span> Not released yet: the client cannot see these files.
+						Not delivered yet: the client cannot see these files.
 					{/if}
 				</p>
 			</header>
 
 			{#if v.items.length === 0}
-				<p class="muted">No master files yet.</p>
+				<p class="muted">No files yet.</p>
 			{:else}
-				<ul class="items" aria-label="Master files">
+				<ul class="items" aria-label="Final files">
 					{#each v.items as item (item.file_id)}
 						{@const rkey = `${v.id}:${item.slot_id}`}
 						<li class="item" data-testid="final-item">
 							<div class="main">
-								<h3 class="slot">{item.slot_name}</h3>
+								<h4 class="slot" data-testid="slot-name">{item.slot_name}</h4>
 								<p class="muted facts">{item.original_name} · {kindLabel(item.media_kind)} · {formatBytes(item.size_bytes)}</p>
 								<p class="status" class:bad={statusIcon(item.status) === '!'}>
 									<span aria-hidden="true">{statusIcon(item.status)}</span>
@@ -372,7 +341,7 @@
 							</div>
 							{#if mayDownload && !s.readOnly && item.status === 'ready'}
 								<div class="side">
-									<button class="btn secondary small" type="button" aria-disabled={busy} onclick={() => download(item.file_id, item.file_id)}>
+									<button class="btn quiet" type="button" aria-disabled={busy} onclick={() => download(item.file_id)}>
 										Download <span class="sr-only">{item.slot_name}</span>
 									</button>
 								</div>
@@ -390,7 +359,7 @@
 									{/if}
 									<button
 										type="button"
-										class="link-button"
+										class="btn text"
 										aria-expanded={replacing[rkey] ? 'true' : 'false'}
 										aria-disabled={replacing[rkey] && replaceBusy[rkey] ? 'true' : undefined}
 										onclick={() => {
@@ -403,7 +372,7 @@
 									>
 										{replacing[rkey] ? 'Close' : 'Replace'}<span class="sr-only">{' '}{item.slot_name}</span>
 									</button>
-									<button type="button" class="link-button danger-link" aria-disabled={busy} onclick={() => removeMaster(v, item)} data-testid="remove-master">
+									<button type="button" class="btn text danger-link" aria-disabled={busy} onclick={() => removeMaster(v, item)} data-testid="remove-master">
 										Remove<span class="sr-only">{' '}{item.slot_name}</span>
 									</button>
 								</div>
@@ -414,12 +383,12 @@
 											purpose="final"
 											versionId={v.id}
 											slot={{ id: item.slot_id }}
-											title={`Replace the master of ${item.slot_name}`}
+											title={`Replace ${item.slot_name}`}
 											level={4}
 											bind:busy={replaceBusy[rkey]}
 										/>
 										{#if replaceBusy[rkey]}
-											<p class="hint">The new master is still being sent, so this stays open. Cancel the upload to stop it.</p>
+											<p class="hint">The new file is still being sent, so this stays open. Cancel the upload to stop it.</p>
 										{/if}
 									</div>
 								{/if}
@@ -436,14 +405,14 @@
 						project={s.project}
 						purpose="final"
 						versionId={v.id}
-						title="Add master files"
-						level={3}
+						title="Add files"
+						level={4}
 						names={{
 							base: null,
 							taken: s.slotNames,
 							inVersion: v.items.map((i) => i.slot_name),
 							emptyHint:
-								'They are also the names of the files the client downloads. Leave a name empty and it is called “Master” with the next number (Master 1, Master 2, …).'
+								'They are also the names of the files the client downloads. Leave a name empty and it is called “Final file” with the next number.'
 						}}
 					/>
 				</div>
@@ -455,23 +424,23 @@
 						<p class="hint" data-testid="release-blocked">{blocker}</p>
 					{:else}
 						<button class="btn" type="button" aria-disabled={busy} onclick={() => release(v, `release-${v.id}`)}>
-							{v.withdrawn_at ? 'Release again' : 'Release to client'}
+							{v.withdrawn_at ? 'Deliver again' : 'Deliver to client'}
 						</button>
 					{/if}
 					{#if !v.ever_released}
 						<!-- P-2: a mistaken final version (empty, or with the wrong masters) can go. -->
-						<button type="button" class="link-button danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
-							Delete final version {v.number}
+						<button type="button" class="btn text danger-link" aria-disabled={busy} onclick={() => deleteFinal(v, `release-${v.id}`)} data-testid="delete-final">
+							Delete Final {v.number}
 						</button>
 					{/if}
 					<FormMessage message={messages[`release-${v.id}`] ?? ''} />
 					{#if gate[`release-${v.id}`]}
 						<div class="gate" data-testid="release-gate">
 							{#if s.can.record}
-								<button type="button" class="btn secondary" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
+								<button type="button" class="btn quiet" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
 									Client said…
 								</button>
-								<p class="hint">If they approved outside the portal, record it with how and when; then the files are released.</p>
+								<p class="hint">If they approved outside the portal, record it with how and when; then the files are delivered.</p>
 							{:else}
 								<p class="hint">A Lead can record the client's approval if they gave it outside the portal.</p>
 							{/if}
@@ -485,7 +454,7 @@
 				<div class="release">
 					<button
 						type="button"
-						class="btn secondary"
+						class="btn quiet"
 						aria-disabled={busy}
 						onclick={(e) => {
 							// Safari does not focus a clicked button: focus it, so the dialog returns focus here.
@@ -493,7 +462,7 @@
 							if (!mutator.busy) openWithdraw(v);
 						}}
 					>
-						Take back from the client<span class="sr-only">{' '}final version {v.number}</span>
+						Take back from the client<span class="sr-only">{' '}Final {v.number}</span>
 					</button>
 					<FormMessage message={messages[`release-${v.id}`] ?? ''} />
 				</div>
@@ -503,10 +472,10 @@
 				<div class="send-link" data-testid="send-link">
 					<p class="hint">{NOT_NOTIFIED}</p>
 					<div class="link-row">
-						<label class="sr-only" for={fieldId}>Link to the client’s Final delivery page</label>
+						<label class="sr-only" for={fieldId}>Link to the client’s files</label>
 						<input id={fieldId} class="input" type="text" readonly value={deliveryLink} onfocus={(e) => e.currentTarget.select()} />
-						<button type="button" class="btn secondary small" onclick={() => copyLink(document.getElementById(fieldId) as HTMLInputElement | null)}>
-							Copy link<span class="sr-only">{' '}to the client’s Final delivery page</span>
+						<button type="button" class="btn quiet" onclick={() => copyLink(document.getElementById(fieldId) as HTMLInputElement | null)}>
+							Copy link<span class="sr-only">{' '}to the client’s files</span>
 						</button>
 					</div>
 					<p class="sr-only" role="status" aria-live="polite">{copyStatus}</p>
@@ -530,66 +499,17 @@
 			</ul>
 		</details>
 	{/if}
-{:else}
-	{@const c = props}
-	{#if c.finals.length === 0}
-		<div class="card empty" data-testid="finals-empty">
-			<h2>Your final files will appear here</h2>
-			<p class="muted">Once the studio releases the final masters, you can download them here, without a watermark.</p>
-		</div>
-	{:else}
-		{#each c.finals as v (v.id)}
-			<article class="card version" data-testid="final-version" aria-labelledby="v-{v.id}">
-				<header class="head">
-					<h2 id="v-{v.id}" data-focus-title>Final {v.client_number}{#if v.label}: {v.label}{/if}</h2>
-					<p class="state">Released {formatInstant(v.released_at)}</p>
-				</header>
-				<ul class="items" aria-label="Final files">
-					{#each v.items as item (item.file_id)}
-						<li class="item" data-testid="final-item">
-							<div class="main">
-								<h3 class="slot">{item.slot_name}</h3>
-								<p class="muted facts">{kindLabel(item.media_kind)} · {formatBytes(item.size_bytes)}</p>
-							</div>
-							{#if c.canDownload && !c.readOnly}
-								<div class="side">
-									<button class="btn small" type="button" aria-disabled={busy} onclick={() => download(item.file_id, item.file_id)}>
-										Download <span class="sr-only">{item.slot_name}</span>
-									</button>
-								</div>
-							{/if}
-							<FormMessage message={messages[item.file_id] ?? ''} />
-						</li>
-					{/each}
-				</ul>
-				{#if !c.canDownload}
-					<p class="hint">Your role on this project can't download final files. Ask your project lead.</p>
-				{/if}
-			</article>
-		{/each}
-	{/if}
-	{#if c.withdrawn.length > 0}
-		<ul class="withdrawn" aria-label="Finals taken back">
-			{#each c.withdrawn as w (`${w.client_number}-${w.withdrawn_at}`)}
-				<li data-testid="withdrawn-final">
-					Final {w.client_number}{#if w.label}{' '}({w.label}){/if} was taken back by the studio on {takenBackDay(w.withdrawn_at)}: {w.reason}
-				</li>
-			{/each}
-		</ul>
-	{/if}
-{/if}
 
-{#if props.side === 'studio'}
 	<ClientSaid
 		bind:open={said}
-		projectId={props.project}
+		projectId={s.project}
 		subject={saidFor ? { kind: 'version', id: saidFor.versionId, answer: 'approve' } : null}
 		invalidate={false}
 		onrecorded={(a) => saidSo(!!a.approval)}
 	/>
 	<Dialog
 		open={withdrawing !== null}
-		title={withdrawing ? `Take final version ${withdrawing.number} back from the client?` : ''}
+		title={withdrawing ? `Take Final ${withdrawing.number} back from the client?` : ''}
 		class="withdraw-dialog"
 		onOpenChange={(open) => {
 			if (!open) closeWithdraw();
@@ -601,8 +521,8 @@
 				{@const n = withdrawing.items.length}
 				<p id="withdraw-summary">
 					The client no longer sees {n === 1 ? 'this file' : `these ${n} files`} and cannot download {n === 1 ? 'it' : 'them'}. Anything they
-					already downloaded stays with them, and a download link issued in the last 5 minutes works until it expires. The masters stay as they
-					are: you can release this version again, or start another final version.
+					already downloaded stays with them, and a download link issued in the last 5 minutes works until it expires. The files stay as they
+					are: you can deliver them again, or start another final.
 				</p>
 			{/if}
 		{/snippet}
@@ -623,13 +543,12 @@
 					<p id="withdraw-reason-error" class="error">{codeText(reasonProblem)}</p>
 				{/if}
 				<div class="ui-dialog__actions">
-					<button type="button" class="btn secondary" onclick={closeWithdraw}>Cancel</button>
+					<button type="button" class="btn quiet" onclick={closeWithdraw}>Cancel</button>
 					<button type="submit" class="btn">Take back from the client</button>
 				</div>
 			</form>
 		{/if}
 	</Dialog>
-{/if}
 
 <style>
 	/* Once the files can be released, Release is the main button and adding more is the second. */
@@ -650,11 +569,11 @@
 		margin-bottom: var(--space-5);
 	}
 	.version {
-		margin-bottom: var(--space-5);
+		margin: var(--space-4) 0 var(--space-6);
 	}
-	.head h2 {
+	.head h3 {
 		margin: 0;
-		font-size: 17px;
+		font: var(--t-head);
 	}
 	.state {
 		margin: var(--space-1) 0 var(--space-4);
@@ -664,8 +583,7 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: grid;
-		gap: var(--space-3);
+		border-top: 1px solid var(--border);
 	}
 	.item {
 		display: flex;
@@ -673,9 +591,8 @@
 		gap: var(--space-3);
 		align-items: center;
 		justify-content: space-between;
-		padding: var(--space-3);
-		background: var(--surface-2);
-		border-radius: var(--radius-input);
+		padding: var(--space-3) 0;
+		border-bottom: 1px solid var(--border);
 	}
 	.item .main {
 		flex: 1 1 16rem;
@@ -685,7 +602,7 @@
 	}
 	.slot {
 		margin: 0;
-		font-size: 15px;
+		font: var(--t-strong);
 	}
 	.facts,
 	.status {
@@ -765,23 +682,11 @@
 	.client-tag {
 		color: var(--client);
 	}
-	.empty h2 {
-		font-size: 17px;
-	}
 	.state {
 		overflow-wrap: anywhere;
 	}
 	.block {
 		display: block;
-	}
-	.withdrawn {
-		list-style: none;
-		margin: var(--space-4) 0 0;
-		padding: 0;
-		display: grid;
-		gap: var(--space-2);
-		color: var(--text-2);
-		overflow-wrap: anywhere;
 	}
 	#withdraw-reason {
 		width: 100%;
@@ -796,9 +701,6 @@
 		color: var(--danger);
 	}
 	@media (max-width: 480px) {
-		.version {
-			padding: var(--space-4);
-		}
 		.item .side,
 		.item .side .btn {
 			width: 100%;

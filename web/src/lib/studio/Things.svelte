@@ -63,14 +63,15 @@
 	function hrefOf(t: Thing): string {
 		if (t.kind === 'double_booking') return scheduleHref(t);
 		const base = `/projects/${t.project_id}`;
-		if (t.actions.includes('release_final')) return `${base}/delivery`;
+		if (t.actions.includes('release_final')) return `${base}/files#finals`;
 		if (['unassigned_feedback', 'extra_round', 'version_ready_to_share', 'review'].includes(t.kind) && t.version_id) return `${base}/versions/${t.version_id}`;
 		if (['plan_not_sent', 'plan_question', 'confirm_plan'].includes(t.kind)) return `${base}#plan`;
 		if (t.kind === 'decide_date_change') return `${base}#change-${t.request_id}`;
 		return t.milestone_id ? `${base}?open=${t.milestone_id}` : base;
 	}
 	function scheduleHref(t: Thing): string {
-		return `/schedule?view=person&from=${t.from && t.from > today ? t.from : today}`;
+		const clash = t.person_id && t.from ? `&clash=${t.person_id}~${t.from}` : '';
+		return `/schedule?view=person&from=${t.from && t.from > today ? t.from : today}${clash}`;
 	}
 	/** Actions that are links: the work itself is on that page. */
 	function linkOf(a: HomeAction, t: Thing): string | undefined {
@@ -237,6 +238,11 @@
 		min-height: var(--row);
 		padding: var(--space-2) 0;
 		border-bottom: 1px solid var(--border);
+	}
+	.text {
+		min-width: 0;
+		hyphens: auto;
+		overflow-wrap: break-word;
 	}
 	.what {
 		font: var(--t-strong);

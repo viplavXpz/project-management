@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatRange } from '$lib/schedule/dates';
 	/**
 	 * My work. First "From the client": the comments the person has to fix, grouped by milestone
 	 * with one Upload per group (not per card), each with the same status strip as a task. Then
@@ -10,7 +11,6 @@
 	import { sendJson } from '$lib/api/client';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
-	import { rowDay } from '$lib/format';
 	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import {
 		fixState,
@@ -23,7 +23,6 @@
 		type GroupKey,
 		type WorkStatusValue
 	} from './labels';
-	import { loadSeen, movedLabel, reconcile, saveSeen, type Seen } from './moved';
 	import type { WorkFixData, WorkItemData, WorkView } from './types';
 	import FixRow from './FixRow.svelte';
 	import WorkRow from './WorkRow.svelte';
@@ -43,36 +42,11 @@
 
 	const HIDE_KEY = 'xp.work.hideFinished';
 	let hideFinished = $state(false);
-	// Dates that moved since this browser last looked (`moved.ts`).
-	let seen = $state<Record<string, Seen>>({});
-	let now = $state(0);
 	onMount(() => {
 		try {
 			hideFinished = localStorage.getItem(HIDE_KEY) === '1';
 		} catch {
 			// Storage blocked: the default stands.
-		}
-		now = Date.now();
-		seen = loadSeen();
-	});
-	$effect(() => {
-		if (!now) return;
-		const next: Record<string, Seen> = { ...seen };
-		let changed = false;
-		for (const g of view.groups) {
-			for (const i of g.items) {
-				if (i.is_placeholder) continue;
-				const was = next[i.id];
-				const upd = reconcile(was, { start: i.start, end: i.end }, now);
-				if (upd !== was) {
-					next[i.id] = upd;
-					changed = true;
-				}
-			}
-		}
-		if (changed) {
-			seen = next;
-			saveSeen(next);
 		}
 	});
 	function setHide(v: boolean) {
@@ -292,7 +266,7 @@
 					{item}
 					today={view.today}
 					status={statusOf(item)}
-					moved={movedLabel(seen[item.id], now)}
+					moved={item.moved_from ? `Moved from ${formatRange(item.moved_from.start, item.moved_from.end)}` : null}
 					error={errors[item.id] ?? ''}
 					busy={busyId === item.id || mutator.busy}
 					onstatus={(s) => change(g.key, item, s)}

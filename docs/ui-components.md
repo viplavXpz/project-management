@@ -213,14 +213,10 @@ The one sheet for an answer given on a call, in a meeting, by email or on WhatsA
 
 - Put it anywhere in the page; it draws nothing while closed and reads what it needs itself (`overview`, `plan`, the version's round panel, items and comments, `approval-check`). It offers only what can be recorded now and only with `client_decision.record`, so show the button with that right and nothing else.
 - `subject` puts that thing's answers first (`{ kind: 'plan' }`, `{ kind: 'date', id: requestId }`, `{ kind: 'version', id: versionId, answer?: 'approve' | 'changes' }`); the others stay behind "Something else too?". With one possible answer, or an `answer`, it starts ticked. How they told you never does.
-- `invalidate={false}` in the review room: the page refreshes itself in `onrecorded`, so the player never reloads. Comments noted in the room and not recorded (`logged`) are listed and go with the recording; so are the client's checks of fixes and approved items. It replaces `RecordFeedbackDialog`, "Record the client's approval" and `RecordDecisionDialog` there.
-- `AgreedFields.svelte` (how, when, note) is the part to reuse where a decision is written down outside this sheet: `const agreed = await fields.agreed()` gives the body or null.
+- `invalidate={false}` in the review room: the page refreshes itself in `onrecorded`, so the player never reloads. Comments noted in the room and not recorded (`logged`) are listed and go with the recording; so are the client's checks of fixes and approved items. `answer: 'changes'` opens with the comments to record.
+- `AgreedFields.svelte` (how, when, note) and `Permanent.svelte` are the parts to reuse where a decision is written down outside this sheet (the schedule's "Past the client date"): `const agreed = await fields.agreed()` gives the body or null.
 
-## Saving
-
-One `provideMutator()` per page for forms and buttons (it ignores a second press while one save runs); InlineEdit brings its own. See `mutate.svelte.ts`.
-
-## 15. AddFiles (`lib/upload`)
+## 16. AddFiles (`lib/upload`)
 
 The one way to put files into a milestone's next draft, from My work, the versions page and the project page.
 
@@ -231,8 +227,13 @@ The one way to put files into a milestone's next draft, from My work, the versio
 ```
 
 - The button opens the file chooser first (a drop on it works too). One sheet follows: each file becomes a new item with a neutral name ("Item 1", never the file's name, which can carry artists' names) or replaces an item the milestone has (the sheet guesses; the person can change it).
-- `fixes` (`FixOption[]`: `id`, `number`, `body`, `done`, `waiting`) adds "Which comments does this fix?". **Only comments marked Done start ticked**; "Tick all" ticks the rest. Without `fixes` there is no such question. The button names its result: "Add Draft 2, 1 of 8 fixed".
+- `fixes` (`FixOption[]`: `id`, `number`, `body`, `done`, `waiting`) adds "Which comments does this fix?". **Only comments marked Done start ticked**; "Tick all" ticks the rest. Without `fixes` the sheet reads the milestone's open client comments itself; with none there is no such question. The button names its result: "Add Draft 2, 1 of 8 fixed".
 - Confirming closes the sheet and uploads in the background. The draft is the milestone's never-shared one or a new one that starts with the items of the version before it. Progress, Pause/Resume, Cancel and a failed file show under the button ("Draft 2 is uploading, 34%"), so put it where the card has room.
-- `uploadActivity.get(versionId)` (`activity.svelte.ts`) says whether files of a draft are still arriving. ShareBar uses it: **a draft is not offered for sharing before every file has arrived.**
+- `uploadActivity.get(versionId)` (`activity.svelte.ts`) says whether files of a draft are still arriving. The server knows it too: an upload session carries its version (`VersionStudio.uploading`, names), the share is refused with `upload_unfinished`, and the studio home does not offer the draft. **A draft is not offered for sharing before every file has arrived.** Whoever may share can stop waiting for an upload nobody finishes (`lib/project/stop-uploads.ts`).
+- `bare`: without its own button; the page calls `choose()` (the review room's bar).
 - `main` makes it the orange button: only one per view. Give `milestoneId` or `fromVersionId` (any version of that milestone). The page needs `provideMutator()`.
-- Logic (names, ticks, labels) is in `add-files.ts` and tested in `add-files.test.ts`. The older `Uploader.svelte` stays for the brief and final delivery.
+- Logic (names, ticks, labels) is in `add-files.ts` and tested in `add-files.test.ts`. The older `Uploader.svelte` stays for the final files; the brief is `lib/files/BriefFiles.svelte`, for both sides.
+
+## Saving
+
+One `provideMutator()` per page for forms and buttons (it ignores a second press while one save runs); InlineEdit brings its own. See `mutate.svelte.ts`.

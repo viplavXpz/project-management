@@ -1087,6 +1087,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "milestone_people",
         "my_company_ids",
         "next_version_number",
+        // UX redesign (0046): the trigger that remembers where dates were.
+        "note_moved_dates",
         "notify_apply_provider_event",
         "notify_client_ready",
         "notify_context_is_studio",
@@ -1160,8 +1162,11 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_version",
         "studio_working_days",
         // FX5 (MEDIA-7): a cancelled upload takes the slot its begin created away again.
+        // UX redesign (0046): who still sends a file to a version, and the Lead's way to stop waiting.
+        "unfinished_uploads",
         "upload_release_slot",
         "upload_set_created_slot",
+        "version_stop_uploads",
         "visible_project_ids",
         // Plan 8 H3: the render worker's checked entry points (xp_worker only).
         "worker_export_done",
@@ -1242,6 +1247,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "privacy_projects_of",
             "privacy_rules",
             "privacy_word_chars",
+            // UX redesign (0046): a trigger.
+            "note_moved_dates",
         ];
         assert_eq!(
             app_exec,

@@ -677,6 +677,202 @@ async fn begin_validates_version_and_slot(pool: PgPool) {
     let _ = w.lena;
 }
 
+/// A draft of the review milestone, made by Lena; its id.
+async fn draft(w: &World) -> String {
+    let (status, version) = call(
+        w,
+        Method::POST,
+        &format!("/api/projects/{}/versions", w.p1),
+        &w.lena_s,
+        Some(json!({ "milestone_id": w.review, "kind": "review" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{version}");
+    version["id"].as_str().unwrap().to_string()
+}
+
+/// Begin an upload of `size` bytes into `slot` of the draft; `(upload, file, slot)`.
+async fn begin_into(w: &World, s: &str, vid: &str, slot: &str, size: u64) -> (String, String) {
+    let (status, body) = begin(
+        w,
+        s,
+        json!({ "purpose": "review", "filename": "cut.mp4", "size": size, "version_id": vid, "slot_name": slot }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    (
+        body["upload_id"].as_str().unwrap().to_string(),
+        body["file_id"].as_str().unwrap().to_string(),
+    )
+}
+
+async fn complete_one(w: &World, s: &str, upload: &str, size: u64) -> (StatusCode, Value) {
+    put_parts(w, upload, &[(1, size)]).await;
+    call(
+        w,
+        Method::POST,
+        &format!("/api/uploads/{upload}/complete"),
+        s,
+        Some(json!({})),
+    )
+    .await
+}
+
+async fn share(w: &World, vid: &str) -> (StatusCode, Value) {
+    call(
+        w,
+        Method::POST,
+        &format!("/api/projects/{}/versions/{vid}/share", w.p1),
+        &w.lena_s,
+        Some(json!({})),
+    )
+    .await
+}
+
+async fn all_files_ready(w: &World) {
+    sqlx::query(
+        "update app.files set status = 'ready', ready_at = now() where status = 'uploaded'",
+    )
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+}
+
+async fn version(w: &World, vid: &str) -> Value {
+    let (status, v) = call(
+        w,
+        Method::GET,
+        &format!("/api/projects/{}/versions/{vid}", w.p1),
+        &w.omar_s,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    v
+}
+
+/// Critique M2: a draft is not shared while a file is still on its way to it, whoever sends it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_half_arrived_draft_is_not_shared(pool: PgPool) {
+    let w = world(pool).await;
+    let vid = draft(&w).await;
+    let (first, file) = begin_into(&w, &w.lena_s, &vid, "Hero", 1000).await;
+    let (status, done) = complete_one(&w, &w.lena_s, &first, 1000).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    // The end of the upload put the file in the version: no second call was needed.
+    let v = version(&w, &vid).await;
+    assert_eq!(v["items"][0]["file"]["id"], json!(file));
+    assert!(v.get("uploading").is_none());
+    all_files_ready(&w).await;
+    // Omar, in another browser, still sends the second item.
+    let (second, _) = begin_into(&w, &w.omar_s, &vid, "Still", 1000).await;
+    assert_eq!(version(&w, &vid).await["uploading"], json!(["Omar"]));
+    assert_eq!(share(&w, &vid).await, refused("upload_unfinished"));
+    // Lena still sees no session of Omar's; the client is told nothing.
+    let (_, mine) = call(&w, Method::GET, "/api/me/uploads", &w.lena_s, None).await;
+    assert_eq!(mine, json!([]));
+    let (status, _) = complete_one(&w, &w.omar_s, &second, 1000).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(share(&w, &vid).await, refused("files_not_ready"));
+    all_files_ready(&w).await;
+    let (status, body) = share(&w, &vid).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        version(&w, &vid).await["items"].as_array().unwrap().len(),
+        2
+    );
+    // A shared version takes no more files, and says so before anything is sent.
+    let (status, body) = begin(
+        &w,
+        &w.lena_s,
+        json!({ "purpose": "review", "filename": "cut.mp4", "size": 10, "version_id": vid, "slot_name": "Hero" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+}
+
+/// A cancelled or expired upload holds nothing up, and a Lead may stop waiting for one.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_lead_may_stop_waiting_for_an_upload(pool: PgPool) {
+    let w = world(pool).await;
+    let vid = draft(&w).await;
+    let (first, _) = begin_into(&w, &w.lena_s, &vid, "Hero", 1000).await;
+    complete_one(&w, &w.lena_s, &first, 1000).await;
+    all_files_ready(&w).await;
+    // Cancelled by its own person.
+    let (cancelled, _) = begin_into(&w, &w.omar_s, &vid, "Still", 1000).await;
+    assert_eq!(share(&w, &vid).await, refused("upload_unfinished"));
+    let uri = format!("/api/uploads/{cancelled}");
+    call(&w, Method::DELETE, &uri, &w.omar_s, None).await;
+    assert!(version(&w, &vid).await.get("uploading").is_none());
+    // Left unfinished: the Lead stops waiting.
+    let (left, _) = begin_into(&w, &w.omar_s, &vid, "Still", 1000).await;
+    let stop = format!("/api/projects/{}/versions/{vid}/stop-uploads", w.p1);
+    assert_eq!(
+        call(&w, Method::POST, &stop, &w.riya_s, None).await,
+        not_found(),
+        "never a client"
+    );
+    assert_eq!(
+        call(&w, Method::POST, &stop, &w.lena_s, None).await,
+        (StatusCode::OK, json!({ "stopped": 1 }))
+    );
+    assert_eq!(
+        call(&w, Method::POST, &stop, &w.lena_s, None).await,
+        (StatusCode::OK, json!({ "stopped": 0 }))
+    );
+    assert_eq!(
+        count(
+            &w,
+            "select count(*) from app.audit_events where action = 'version.uploads_stopped'"
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        complete_one(&w, &w.omar_s, &left, 1000).await,
+        refused("upload_expired")
+    );
+    let (status, body) = share(&w, &vid).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The race: a share and the end of an upload at the same moment. Whichever goes first, the
+/// client never gets the version without a file that was on its way to it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_share_never_slips_in_at_the_end_of_an_upload(pool: PgPool) {
+    let w = world(pool).await;
+    for round in 0..12 {
+        let vid = draft(&w).await;
+        let (first, _) = begin_into(&w, &w.lena_s, &vid, "Hero", 1000).await;
+        complete_one(&w, &w.lena_s, &first, 1000).await;
+        all_files_ready(&w).await;
+        let (second, file) = begin_into(&w, &w.omar_s, &vid, "Still", 1000).await;
+        put_parts(&w, &second, &[(1, 1000)]).await;
+        let uri = format!("/api/uploads/{second}/complete");
+        let ((done, _), (shared, body)) = tokio::join!(
+            call(&w, Method::POST, &uri, &w.omar_s, Some(json!({}))),
+            async {
+                tokio::time::sleep(Duration::from_millis(round * 2)).await;
+                share(&w, &vid).await
+            }
+        );
+        assert_eq!(done, StatusCode::OK);
+        // The second file is never ready here, so no share may succeed at all.
+        assert_eq!(shared, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            ["upload_unfinished", "files_not_ready"].contains(&body["error"].as_str().unwrap()),
+            "{body}"
+        );
+        let v = version(&w, &vid).await;
+        let items = v["items"].as_array().unwrap();
+        assert!(items.iter().any(|i| i["file"]["id"] == json!(file)), "{v}");
+        // The next round's draft needs this one out of the way.
+        let uri = format!("/api/projects/{}/versions/{vid}", w.p1);
+        call(&w, Method::DELETE, &uri, &w.lena_s, None).await;
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn archived_project_refuses_uploads(pool: PgPool) {
     let w = world(pool).await;

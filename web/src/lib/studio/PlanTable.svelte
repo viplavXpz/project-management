@@ -8,10 +8,9 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { codeText } from '$lib/admin/errors';
 	import { sendJson } from '$lib/api/client';
-	import type { components } from '$lib/api/schema';
 	import { rowDay } from '$lib/format';
 	import { askAccessEnds } from '$lib/project/access-ends';
-	import type { MilestoneKind, Person, StudioMilestone } from '$lib/project/types';
+	import type { Person, StudioMilestone } from '$lib/project/types';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';

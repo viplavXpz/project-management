@@ -385,8 +385,8 @@
 	.scroller {
 		position: relative;
 		width: 100%;
-		height: calc(100vh - 300px);
-		min-height: 360px;
+		/* As tall as its rows, at most the window (polish 9). */
+		max-height: max(360px, calc(100vh - 300px));
 		overflow: auto;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-input);

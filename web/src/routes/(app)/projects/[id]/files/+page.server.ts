@@ -1,21 +1,62 @@
-import { redirect } from '@sveltejs/kit';
-import type { BriefClient, DeliveryClient } from '$lib/media/types';
-import type { ClientProject } from '$lib/project/types';
+import type { BriefClient, BriefStudio, DeliveryClient, DeliveryStudio, SlotView } from '$lib/media/types';
+import type { ClientProject, StudioMilestone, StudioProject } from '$lib/project/types';
 import { projectCaps } from '$lib/project/versions';
 import { projectGetter } from '$lib/project/versions-load';
 import type { PageServerLoad } from './$types';
 
-/** Every file of one project for the client: the final files and the brief. The old addresses
- *  (/brief, /delivery) land here. The studio keeps its own pages. */
+/** Every file of one project: the final files and the brief, for either side. The old addresses
+ *  (/brief, /delivery) land here. */
 export const load: PageServerLoad = async ({ fetch, request, params, locals, depends }) => {
 	const me = locals.me!;
-	if (me.side === 'studio') redirect(307, `/projects/${params.id}/brief`);
-	depends('app:client-progress');
 	const get = projectGetter(fetch, request, params.id, `/projects/${params.id}/files`);
 	const caps = projectCaps(me, params.id);
+	if (me.side === 'studio') {
+		depends('app:versions');
+		// The project first: one that is not theirs is the plain not-found page.
+		const project = (await get<StudioProject>(''))!;
+		const [milestones, delivery, brief] = await Promise.all([
+			get<StudioMilestone[]>('/milestones'),
+			get<DeliveryStudio>('/delivery'),
+			get<BriefStudio>('/brief')
+		]);
+		const milestone = milestones!.find((m) => m.kind === 'delivery') ?? null;
+		// The delivery milestone's items, for numbering and checking new names (P-1).
+		const slots =
+			milestone && caps.has('version.view_internal')
+				? ((await get<SlotView[]>(`/milestones/${encodeURIComponent(milestone.id)}/slots`, true)) ?? [])
+				: [];
+		return {
+			side: 'studio' as const,
+			id: params.id,
+			name: project.name,
+			archived: project.archived,
+			previewing: !!me.preview_of,
+			deliveryMilestone: milestone ? { id: milestone.id, name: milestone.name } : null,
+			slotNames: slots.map((s) => s.name),
+			finals: delivery!.finals,
+			downloads: delivery!.downloads,
+			brief: brief!.files,
+			can: {
+				upload: caps.has('final.upload'),
+				release: caps.has('version.share'),
+				// Plan 4 D23: the release dialog records the client's approval of the final review.
+				record: caps.has('client_decision.record'),
+				// Renaming and removing items is `version.upload` in the API (slots routes).
+				manageSlots: caps.has('version.upload'),
+				// Studio downloads: before release with final.upload or files.view_internal; after
+				// release final.download is enough (the API's rule).
+				downloadAny: caps.has('final.upload') || caps.has('files.view_internal'),
+				downloadReleased: caps.has('final.download'),
+				uploadBrief: caps.has('brief.upload') && !project.archived && !me.preview_of,
+				editAnyNote: caps.has('project.edit')
+			}
+		};
+	}
+	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
 	const [delivery, brief] = await Promise.all([get<DeliveryClient>('/delivery'), get<BriefClient>('/brief')]);
 	return {
+		side: 'client' as const,
 		id: params.id,
 		name: project.name,
 		userId: me.user_id as string,

@@ -72,11 +72,6 @@ export function bellLabel(unread: number): string {
 	return unread > 0 ? `Notifications, ${unread} unread` : 'Notifications';
 }
 
-/** The number on the bell: "99+" above 99. */
-export function bellCount(unread: number): string {
-	return unread > 99 ? '99+' : String(unread);
-}
-
 /** How long ago, in plain words ("just now", "5 min ago", "3 h ago", "2 Dec"). */
 export function ago(iso: string, now: Date, zone?: string): string {
 	const then = new Date(iso);

@@ -424,13 +424,20 @@ fn correcting_doc_exists_and_is_linked() {
     for linked in [
         "web/src/lib/project/History.svelte",
         "web/src/lib/ui/FormMessage.svelte",
-        "web/src/lib/ui/RecordDecisionDialog.svelte",
     ] {
         let text = std::fs::read_to_string(root.join(linked)).unwrap();
         assert!(
             text.contains("CORRECTION_HELP"),
             "{linked} links the document"
         );
+    }
+    // Where decisions are recorded, the refusal (and its link) is FormMessage's.
+    for recorder in [
+        "web/src/lib/said/ClientSaid.svelte",
+        "web/src/lib/schedule/CrossingDialog.svelte",
+    ] {
+        let text = std::fs::read_to_string(root.join(recorder)).unwrap();
+        assert!(text.contains("<FormMessage"), "{recorder} shows refusals");
     }
     let image = std::fs::read_to_string(root.join("deploy/web.Dockerfile")).unwrap();
     assert!(

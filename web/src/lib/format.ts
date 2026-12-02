@@ -27,13 +27,7 @@ export function rowDay(day: string | null | undefined, today: string = istToday(
 export const STUDIO_ZONE = 'Asia/Kolkata';
 
 /** The zone the viewer reads times in: their stored zone, else the browser's. Set once on the client. */
-let viewerZone: string | null = null;
-let zoneSource: () => string | null = () => viewerZone;
-
-/** Set the viewer's zone (an unknown zone name is ignored). */
-export function setViewerZone(zone: string | null | undefined): void {
-	if (zone && validZone(zone)) viewerZone = zone;
-}
+let zoneSource: () => string | null = () => null;
 
 /** Let a reactive store supply the zone, so screens redraw when it becomes known after hydration. */
 export function useZoneSource(source: () => string | null): void {
@@ -121,16 +115,6 @@ export function addYears(day: string, years: number): string {
 	return `${p(target, 4)}-${p(m)}-${p(Math.min(d, last))}`;
 }
 
-/** Monday and Sunday (`YYYY-MM-DD`) of the studio week containing `today`. */
-export function istWeek(today: string): { monday: string; sunday: string } {
-	const [y, m, d] = today.split('-').map(Number);
-	const base = new Date(Date.UTC(y, m - 1, d));
-	const sinceMonday = (base.getUTCDay() + 6) % 7;
-	const monday = new Date(base.getTime() - sinceMonday * 86_400_000);
-	const sunday = new Date(monday.getTime() + 6 * 86_400_000);
-	return { monday: monday.toISOString().slice(0, 10), sunday: sunday.toISOString().slice(0, 10) };
-}
-
 export const STAGES = ['setting_up', 'in_production', 'with_client', 'delivered'] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -141,8 +125,6 @@ export const STAGE_LABEL: Record<Stage, string> = {
 	delivered: 'Delivered'
 };
 
-/** The same stages as the client reads them: "With client" is about them, so it says so. */
-export const CLIENT_STAGE_LABEL: Record<Stage, string> = { ...STAGE_LABEL, with_client: 'Waiting on you' };
 
 export const HEALTH_LABEL = { on_track: 'On track', at_risk: 'At risk', late: 'Late' } as const;
 export type Health = keyof typeof HEALTH_LABEL;

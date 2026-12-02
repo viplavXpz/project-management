@@ -346,6 +346,50 @@ async fn artist_sets_own_task_status(pool: PgPool) {
     assert_eq!(body, json!({ "error": "has_tasks" }));
 }
 
+/// "Moved from 8-11 Dec" on every device: the dates of given-out work, from before the first of
+/// the moves of the last three days.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn moved_dates_say_where_they_were(pool: PgPool) {
+    let w = world(pool).await;
+    let m = w
+        .milestone(0, "Modelling", MilestoneKind::Internal, 1, 3)
+        .await;
+    let move_to = async |a: i64, b: i64| {
+        sqlx::query("update app.milestones set planned_start = $2, planned_end = $3 where id = $1")
+            .bind(m.as_uuid())
+            .bind(w.day(a))
+            .bind(w.day(b))
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    };
+    let moved = async || {
+        let (_, body) = w.get(w.meera).await;
+        let groups = body["groups"].as_array().unwrap();
+        let mut all = groups.iter().flat_map(|g| g["items"].as_array().unwrap());
+        all.next().expect("the one item")["moved_from"].clone()
+    };
+    // Nobody had the work yet: nothing moved for anybody.
+    move_to(2, 4).await;
+    w.whole(m, w.meera).await;
+    assert_eq!(moved().await, Value::Null);
+    move_to(3, 5).await;
+    move_to(6, 8).await;
+    assert_eq!(
+        moved().await,
+        json!({ "start": w.day(2), "end": w.day(4) }),
+        "from the first dates"
+    );
+    move_to(2, 4).await;
+    assert_eq!(moved().await, Value::Null, "back where it was");
+    move_to(3, 5).await;
+    sqlx::query("update app.milestones set moved_at = moved_at - interval '8 days'")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(moved().await, Value::Null, "old news");
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn cannot_set_someone_elses_status_404(pool: PgPool) {
     let w = world(pool).await;

@@ -47,7 +47,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	// focus now; Plan 7's live updates later).
 	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, plan, dateChanges, review, questions, progress] = await Promise.all([
+	const [milestones, plan, dateChanges, review, questions, progress, others] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<ClientPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
@@ -56,12 +56,19 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		project.plan_status === 'sent' ? get<PlanQuestion[]>('/plan/questions', true).then((x) => x ?? []) : [],
 		// What waits on the client (the server's one rule, Plan 6 D7) and where things stand: the
 		// newest five history entries come with it (D14); the full history has its own page.
-		get<ClientProgress>('/progress').then((x) => x!)
+		get<ClientProgress>('/progress').then((x) => x!),
+		// Only someone with another project can have a list to go back to.
+		Object.keys(me?.project_caps ?? {}).length > 1
+			? api(fetch, '/api/projects', { cookie }).then(async (r) =>
+					r.ok ? ((await r.json()) as ClientProject[]).filter((p) => p.id !== params.id).map((p) => ({ id: p.id, name: p.name })) : []
+				)
+			: []
 	]);
 	return {
 		side: 'client' as const,
 		id: params.id,
 		project,
+		others,
 		milestones,
 		plan,
 		dateChanges,

@@ -229,7 +229,7 @@ pub async fn load(
     let facts = crate::projects::facts_many(conn, &ids, &reviews).await?;
     let needs =
         crate::client_progress::needs_facts_loaded(conn, &typed, Some(reviews.clone())).await?;
-    let loaded = rows(conn, &ids, needs).await?;
+    let loaded = rows(conn, &ids, needs, now).await?;
 
     let mut out = StudioHome::default();
     for x in projects.iter().filter(|x| !x.archived) {
@@ -340,7 +340,8 @@ fn one_project(
         let Some((milestone, name)) = f.milestone_names.get(&position).cloned() else {
             continue;
         };
-        let told = crate::notes::late_reason(loaded.notes.get(&x.id), agreed).is_some();
+        let reason = crate::notes::late_reason(loaded.notes.get(&x.id), agreed);
+        let told = reason.is_some();
         let new_date = new_date(Some(milestone), (day.today - agreed).num_days());
         let mut actions = Vec::new();
         if !told && may(Cap::StudioNotePost) {
@@ -360,6 +361,7 @@ fn one_project(
             milestone_name: Some(name),
             client_number: shown.and_then(|r| r.client_number),
             client_told: Some(told),
+            client_reason: reason,
             new_date,
             actions,
             ..item(StudioItemKind::LateWork, format!("late_work:{milestone}"))
@@ -621,6 +623,7 @@ async fn rows(
     conn: &mut PgConnection,
     ids: &[Uuid],
     needs: Vec<NeedsFacts>,
+    now: DateTime<Utc>,
 ) -> Result<Loaded, sqlx::Error> {
     // Comments of a round that waits for a yes are not work yet (D6).
     let unassigned: Vec<Unassigned> = sqlx::query_as(&format!(
@@ -642,10 +645,11 @@ async fn rows(
     .fetch_all(&mut *conn)
     .await?;
 
-    // The newest version of a milestone, by kind, when the client does not have it, its files are
-    // all ready and at least one is new (a fresh "new version from V2" is not a version yet). A
-    // withdrawn final was taken back on purpose: it is not offered again.
-    let ready: Vec<Ready> = sqlx::query_as(
+    // The newest version of a milestone, by kind, when the client does not have it, no file is
+    // still on its way to it, its files are all ready and at least one is new (a fresh "new version
+    // from V2" is not a version yet). A withdrawn final was taken back on purpose: it is not offered
+    // again.
+    let mut ready: Vec<Ready> = sqlx::query_as(
         "select v.project_id, m.id as milestone, m.name as milestone_name, v.id as version, \
                 v.number, v.client_number, v.kind = 'final' as is_final, \
                 v.ever_shared as taken_back, greatest(v.created_at, i.ready_at) as ready_at \
@@ -669,6 +673,10 @@ async fn rows(
     .bind(ids)
     .fetch_all(&mut *conn)
     .await?;
+
+    let candidates: Vec<Uuid> = ready.iter().map(|r| r.version).collect();
+    let unfinished = crate::uploads::unfinished_for(conn, &candidates, now).await?;
+    ready.retain(|r| !unfinished.iter().any(|u| u.version_id == r.version));
 
     let extra: Vec<Extra> = sqlx::query_as(
         "select q.project_id, q.id as request, r.number as round, (select count(*) from app.comments c where c.round_id = r.id and c.deleted_at is null)::int as comments, \

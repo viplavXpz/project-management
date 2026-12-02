@@ -59,7 +59,7 @@ describe('labels', () => {
 		expect(kindLabel('document')).toBe('Document');
 	});
 	it('words job kinds and falls back to the raw kind', () => {
-		expect(jobKindLabel('process_final')).toBe('Check final master');
+		expect(jobKindLabel('process_final')).toBe('Check final file');
 		expect(jobKindLabel('something_new')).toBe('something_new');
 	});
 });

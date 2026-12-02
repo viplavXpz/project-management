@@ -2,7 +2,8 @@
 //!
 //! - `POST /api/projects/{id}/versions/{vid}/share` (`version.share`): `200 {client_number}`;
 //!   `422 project_archived | final_not_shareable | internal_milestone | already_shared |
-//!   empty_version | files_not_ready | review_approved` (Plan 4 D19), or `422 client_drafting`
+//!   empty_version | files_not_ready | upload_unfinished (a file is still on its way to it) |
+//!   review_approved` (Plan 4 D19), or `422 client_drafting`
 //!   while the client has unsent comments or checks on another shared version of the milestone
 //!   (RACE-3), unless `?discard_drafts=true` (the Lead confirmed it). The first share of a
 //!   review version opens the review: feedback due date (D20), milestone In progress (D18).
@@ -10,6 +11,8 @@
 //!   share ([`ShareCheck`]): the items whose file the client already has, and the comments this
 //!   version may address, done ones apart. Reads only: a comment is addressed by the ticks
 //!   (`PUT …/addresses/{cid}`), which the share applies.
+//! - `POST …/versions/{vid}/stop-uploads` (`version.share`): `200 {stopped}`: stop waiting for
+//!   files nobody finishes sending; their upload sessions end now (not one being completed).
 //! - `POST …/versions/{vid}/unshare` (`version.share`): `204`; `422 not_shared |
 //!   client_reviewing | logged_feedback_pending` (Plan 4 D24). Allowed on archived projects.
 //! - `POST …/versions/{vid}/release` (`version.share`, finals only): `204`;
@@ -64,6 +67,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/projects/{id}/versions/{vid}/share-check",
             get(share_check),
+        )
+        .route(
+            "/api/projects/{id}/versions/{vid}/stop-uploads",
+            post(stop_uploads),
         )
         .route("/api/projects/{id}/versions/{vid}/unshare", post(unshare))
         .route("/api/projects/{id}/versions/{vid}/release", post(release))
@@ -192,6 +199,36 @@ async fn share(
     })
     .await?;
     Ok(Json(Shared { client_number }))
+}
+
+/// How many unfinished uploads were ended.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UploadsStopped {
+    pub stopped: u32,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/versions/{vid}/stop-uploads", tag = "media",
+    security(("session" = [])),
+    params(
+        ("id" = uuid::Uuid, Path, description = "Project id"),
+        ("vid" = uuid::Uuid, Path, description = "Version id"),
+    ),
+    responses((status = 200, body = UploadsStopped), (status = 404))
+)]
+async fn stop_uploads(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version)): Path<(String, String)>,
+) -> Result<Json<UploadsStopped>, ApiError> {
+    let (project, version) = ids(&raw_project, &raw_version)?;
+    require_in(&p, Cap::VersionShare, project)?;
+    let now = state.clock.now();
+    let stopped = with_user(&state.db, p.user_id, async |c| {
+        outcome(db::uploads::stop_for_version(c, project, version, p.user_id, now).await?)
+    })
+    .await?;
+    Ok(Json(UploadsStopped { stopped }))
 }
 
 #[utoipa::path(
@@ -398,6 +435,7 @@ async fn version_watermark(
     paths(
         share,
         share_check,
+        stop_uploads,
         unshare,
         release,
         withdraw,

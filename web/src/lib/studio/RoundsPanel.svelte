@@ -41,7 +41,7 @@
 {#if shown.length > 0}
 	<ul data-testid="review-summary">
 		{#each shown as m (m.milestone_id)}
-			{@const l = reviewLine(m, 'studio', istToday())}
+			{@const l = reviewLine(m, istToday())}
 			<li data-testid="review-summary-row" data-state={m.state}>
 				{#if m.current_version}<a href="/projects/{projectId}/versions/{m.current_version}">{m.milestone_name}</a>{:else}<strong>{m.milestone_name}</strong>{/if}
 				<span>{l.text}</span>

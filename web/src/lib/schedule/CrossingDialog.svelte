@@ -4,8 +4,8 @@
 	 * date agreed with the client never moves it. Instead:
 	 * - **Ask the client** raises a move request with a reason the client reads; the bar stays,
 	 *   shows "Change waiting for the client", and lands where it was dropped once they agree.
-	 * - **They already agreed: record it** opens the record dialog (`recordDecision()`, Plan
-	 *   3B); confirming records their agreement and moves the bar in the same save.
+	 * - **They already agreed: record it** asks how and when (`AgreedFields`, as in "Client
+	 *   said…"); confirming records their agreement and moves the bar in the same save.
 	 * - **Cancel** leaves everything where it was.
 	 * Each choice shows only to someone the server says may make it; while the plan or another
 	 * change waits for the client, neither shows and the dialog says why. Two small helps
@@ -15,7 +15,8 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Select from '$lib/ui/Select.svelte';
-	import { recordDecision } from '$lib/ui/record.svelte';
+	import AgreedFields from '$lib/said/AgreedFields.svelte';
+	import Permanent from '$lib/said/Permanent.svelte';
 	import { formatRange } from './dates';
 	import type { ChangeFlow, Pending } from './change.svelte';
 	import {
@@ -52,6 +53,9 @@
 	let message = $state('');
 	let attempt = $state(0);
 	let giveTo = $state('');
+	/** "They already agreed" was pressed: the dialog asks how and when. */
+	let recording = $state(false);
+	let agreement = $state<ReturnType<typeof AgreedFields>>();
 
 	$effect(() => {
 		const p = flow.pending;
@@ -61,6 +65,7 @@
 			reason = '';
 			message = '';
 			giveTo = '';
+			recording = false;
 			open = true;
 		}
 	});
@@ -113,25 +118,25 @@
 		current = null;
 	}
 
-	async function record() {
+	async function record(event: SubmitEvent) {
+		event.preventDefault();
 		if (sending || !current?.crossing) return;
+		const agreed = await agreement?.agreed();
+		if (!agreed) return;
 		const p = current;
-		const crossing = p.crossing as NonNullable<Pending['crossing']>;
-		const stretch = extendsSentence(crossing, p.needs);
-		// One dialog at a time: this one closes, the record dialog opens (focus goes back to
-		// the bar when it closes).
+		message = '';
 		sending = true;
-		open = false;
-		await recordDecision({
-			title: "Record the client's agreement",
-			summary: recordSummary(crossing),
-			items: stretch ? [stretch] : undefined,
-			confirmLabel: 'Record and move',
-			submit: (agreed) => flow.record(agreed)
-		});
+		const outcome = await flow.record(agreed);
 		sending = false;
+		if (!outcome.done && outcome.keepOpen) {
+			// Still the same question: what was typed stays.
+			current = p;
+			say(outcome.message);
+			return;
+		}
+		open = false;
 		current = null;
-		// Cancelled (or closed as out of date): nothing moved.
+		// Closed as out of date: nothing moved, the schedule says why.
 		if (flow.pending === p) flow.cancel();
 	}
 
@@ -155,7 +160,7 @@
 {#if current && c}
 	<Dialog
 		bind:open
-		title="Past the client date"
+		title={recording ? "Record the client's agreement" : 'Past the client date'}
 		dismissible={!sending}
 		class="crossing-dialog"
 		returnFocus={() =>
@@ -164,6 +169,18 @@
 			if (!o) close();
 		}}
 	>
+		{#if recording}
+			<form class="record" onsubmit={record} novalidate>
+				<p>{recordSummary(c)}{extendsSentence(c, current.needs) ? ` ${extendsSentence(c, current.needs)}` : ''}</p>
+				<AgreedFields bind:this={agreement} />
+				<FormMessage {message} {attempt} />
+				<Permanent />
+				<div class="ui-dialog__actions">
+					<button type="button" class="btn quiet" aria-disabled={sending} onclick={() => !sending && ((recording = false), (message = ''))}>Go back</button>
+					<button type="submit" class="btn" aria-disabled={sending}>{sending ? 'Recording' : 'Record and move'}</button>
+				</div>
+			</form>
+		{:else}
 		<p>{crossingIntro(c)} Nothing has moved yet.</p>
 
 		{#if choices.blocked}
@@ -199,7 +216,7 @@
 				{#if current.needs.includes('extends_milestone')}
 					<p class="hint">{extendsSentence(c, current.needs)}</p>
 				{/if}
-				<button type="button" class="btn secondary" aria-disabled={sending} onclick={record}
+				<button type="button" class="btn quiet" aria-disabled={sending} onclick={() => ((recording = true), (message = ''))}
 					>They already agreed: record it</button
 				>
 			</div>
@@ -213,7 +230,7 @@
 					<p class="muted">Or keep the client date: give it to someone free on {formatRange(span.start, span.end)}:</p>
 					<div class="give">
 						<Select label="Give it to" bind:value={giveTo} options={free} placeholder="Someone free…" />
-						<button type="button" class="btn secondary small" aria-disabled={sending || !giveTo} onclick={give}
+						<button type="button" class="btn quiet" aria-disabled={sending || !giveTo} onclick={give}
 							>Give it to them</button
 						>
 					</div>
@@ -225,8 +242,9 @@
 		{/if}
 
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn secondary" aria-disabled={sending} onclick={close}>Cancel</button>
+			<button type="button" class="btn quiet" aria-disabled={sending} onclick={close}>Cancel</button>
 		</div>
+		{/if}
 	</Dialog>
 {/if}
 
@@ -240,7 +258,7 @@
 	}
 	.choice h3 {
 		margin: 0;
-		font-size: 15px;
+		font: var(--t-strong);
 	}
 	.choice .btn {
 		justify-self: start;
@@ -248,7 +266,15 @@
 	.hint {
 		margin: 0;
 		color: var(--text-2);
-		font-size: 13px;
+		font: var(--t-label);
+		font-weight: 400;
+	}
+	.record {
+		display: grid;
+		gap: var(--space-4);
+	}
+	.record p {
+		margin: 0;
 	}
 	.help {
 		margin-top: var(--space-3);
@@ -261,8 +287,5 @@
 	}
 	.muted {
 		color: var(--text-2);
-	}
-	.small {
-		font-size: 13px;
 	}
 </style>

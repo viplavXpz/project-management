@@ -1,7 +1,6 @@
 <!--
-	The actions on one studio version: Share with the client (confirmed, listing the items it
-	will show), Unshare (confirmed), the version's watermark, and Delete for versions never shown
-	to the client. Only actions the API would allow are offered (`versionActions`); Share stays
+	The actions on one studio version: Share with the client (the review room's dialog), Take back
+	(confirmed), the version's watermark, and Delete for versions never shown to the client. Only actions the API would allow are offered (`versionActions`); Share stays
 	visible but inactive while it is blocked, with the reason as text next to it.
 -->
 <script lang="ts">
@@ -14,16 +13,23 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import { uploadActivity } from '$lib/upload/activity.svelte';
-import { listTitle, shareQuestion, type VersionActions } from './versions';
+	import ShareDialog from '$lib/review/ShareDialog.svelte';
+	import { stopUploads } from './stop-uploads';
+	import { listTitle, uploaderNames, type VersionActions } from './versions';
 
 	let {
 		projectId,
 		version,
 		actions,
-		projectWatermark
+		projectWatermark,
+		milestoneName,
+		company
 	}: {
 		projectId: string;
 		version: VersionStudio;
+		milestoneName: string;
+		/** The client company: "Share Hero film with Kestrel?" */
+		company: string;
 		actions: VersionActions;
 		/** The project's watermark switch (what `inherit` follows), when known. */
 		projectWatermark: boolean | null;
@@ -41,10 +47,7 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 
 	/** Refusals that mean the page is out of date: show them, then load what is true now. */
 	const STALE = new Set([
-		'already_shared',
 		'not_shared',
-		'files_not_ready',
-		'empty_version',
 		'version_shared',
 		'version_frozen',
 		'review_approved',
@@ -68,49 +71,14 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 		}
 	}
 
-	async function share() {
+	let shareOpen = $state(false);
+	function share() {
 		message = '';
-		if (blocked) {
-			shareTried = true;
-			return;
-		}
-		// The question says how the client is told: never before that is known.
-		await loadTold();
-		const q = shareQuestion(version);
-		const ok = await confirmAction({
-			title: q.title,
-			body: q.body,
-			items: q.items,
-			itemsLabel: 'What the client will see:',
-			after: NOT_NOTIFIED,
-			confirmLabel: 'Share with client',
-			cancelLabel: 'Not yet'
-		});
-		if (!ok) return;
-		await shareNow(false);
+		if (blocked) shareTried = true;
+		else shareOpen = true;
 	}
-
-	async function shareNow(discardDrafts: boolean) {
-		const url = discardDrafts ? `${base}/share?discard_drafts=true` : `${base}/share`;
-		const result = await mutator.run<{ client_number: number }>(() => sendJson(fetch, 'POST', url), {
-			done: (d) =>
-				`${d ? `${listTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.'} ${NOT_NOTIFIED}`
-		});
-		// RACE-3: the client is writing feedback on the version they have now; sharing this one
-		// discards what they have not sent, so the Lead decides.
-		if (result.status === 'error' && result.code === 'client_drafting' && !discardDrafts) {
-			const go = await confirmAction({
-				title: 'The client is writing feedback',
-				body: 'The client has comments they have not sent yet on the version they have now. If you share this version, those unsent comments are discarded: they can no longer send them.',
-				confirmLabel: 'Share and discard their drafts',
-				cancelLabel: 'Wait for their feedback',
-				danger: true
-			});
-			if (go) return shareNow(true);
-			message = 'Not shared: the client is still writing feedback on the version they have now.';
-			return;
-		}
-		await settle(result, true);
+	async function shared() {
+		await invalidate('app:versions').catch(() => {});
 	}
 
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
@@ -136,6 +104,9 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 			linkField?.select();
 		}
 	}
+	async function stop() {
+		message = await stopUploads(mutator, projectId, version.id, version.uploading ?? []);
+	}
 	let linkField: HTMLInputElement | undefined = $state();
 
 	async function unshare() {
@@ -143,7 +114,7 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 		const ok = await confirmAction({
 			title: `Take ${listTitle(version)} back from the client?`,
 			body: 'The client stops seeing it straight away. It keeps its client number, and its files stay as they are: a version that was shown to the client can’t be changed or deleted, only shared again.',
-			confirmLabel: 'Unshare',
+			confirmLabel: 'Take back',
 			cancelLabel: 'Keep it shared',
 			danger: true
 		});
@@ -202,8 +173,8 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 			</button>
 		{/if}
 		{#if actions.unshare}
-			<button type="button" class="btn secondary" aria-disabled={waiting} onclick={unshare} data-testid="unshare-button">
-				Unshare<span class="sr-only"> {listTitle(version)}</span>
+			<button type="button" class="btn quiet" aria-disabled={waiting} onclick={unshare} data-testid="unshare-button">
+				Take back<span class="sr-only"> {listTitle(version)}</span>
 			</button>
 		{/if}
 		{#if actions.watermark && version.kind === 'review'}
@@ -216,7 +187,7 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 			</label>
 		{/if}
 		{#if actions.remove}
-			<button type="button" class="link-button danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
+			<button type="button" class="btn text danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
 				Delete<span class="sr-only"> {listTitle(version)}</span>
 			</button>
 		{/if}
@@ -227,7 +198,7 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 			<div class="link-row">
 				<label class="sr-only" for="{uid}-link">Link for the client to {listTitle(version)}</label>
 				<input id="{uid}-link" class="input" type="text" readonly value={clientLink} bind:this={linkField} onfocus={(e) => e.currentTarget.select()} />
-				<button type="button" class="btn secondary" onclick={copyLink} data-testid="copy-link">
+				<button type="button" class="btn quiet" onclick={copyLink} data-testid="copy-link">
 					Copy link<span class="sr-only">{' '}for the client to {listTitle(version)}</span>
 				</button>
 			</div>
@@ -239,9 +210,24 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
 			{blocked}
 		</p>
+		{#if !arriving && version.uploading?.length}
+			<button type="button" class="btn text stop" aria-disabled={waiting} onclick={stop} data-testid="stop-uploads">
+				Stop waiting for {uploaderNames(version.uploading)}
+			</button>
+		{/if}
 	{/if}
 	<FormMessage {message} />
 </div>
+
+<ShareDialog
+	bind:open={shareOpen}
+	{projectId}
+	versionId={version.id}
+	{milestoneName}
+	{company}
+	items={version.items.map((i) => i.slot_name)}
+	onshared={shared}
+/>
 
 <style>
 	.share-bar {
@@ -263,6 +249,10 @@ import { listTitle, shareQuestion, type VersionActions } from './versions';
 	.watermark .input {
 		width: auto;
 		min-height: 44px;
+	}
+	.stop {
+		justify-self: start;
+		padding: 0;
 	}
 	.danger-link {
 		color: var(--danger);

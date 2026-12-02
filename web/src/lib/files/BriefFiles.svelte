@@ -1,18 +1,20 @@
 <script lang="ts">
 	/**
-	 * The client's brief files: one line each, with Download, a picture to open for images, and
-	 * Remove for one's own. Adding: choose or drop, say what each is when it helps, add. A note is
-	 * fixed once the file is there (the studio reads it), so it is asked before.
+	 * The brief, on the Files page of both sides: one line each, with Download, a picture to open for
+	 * images, and Remove where the API allows it. Adding: choose or drop, say what each is when it
+	 * helps, add. A client's note is fixed once the file is there, so it is asked before; the studio
+	 * can change a note later, and reads why a file could not be prepared.
 	 */
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
-	import { api } from '$lib/api/client';
+	import { api, sendJson } from '$lib/api/client';
 	import { istToday, rowDay } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import { fetchManifest, loadManifest, type ManifestHandle } from '$lib/media/manifest';
 	import MediaStage from '$lib/media/MediaStage.svelte';
-	import type { BriefFileClient, MediaManifest } from '$lib/media/types';
-	import { kindLabel, thumbnailSource } from '$lib/project/files';
+	import type { BriefFileClient, BriefFileStudio, MediaManifest } from '$lib/media/types';
+	import { flagSentences } from '$lib/admin/errors';
+	import { finalStatusText, kindLabel, thumbnailSource } from '$lib/project/files';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { DOWNLOAD, UPLOAD } from '$lib/ui/icons';
@@ -23,16 +25,24 @@
 	import { acceptFor } from '$lib/upload/plan';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import UploadList from '$lib/upload/UploadList.svelte';
-	import { downloadFile } from './download';
+	import { downloadFile } from '$lib/project/download';
 
-	let { id, files, canUpload, archived, readOnly }: {
+	let { id, files, canUpload, archived, readOnly, studio = false, editAnyNote = false }: {
 		id: string;
-		files: BriefFileClient[];
+		files: (BriefFileClient | BriefFileStudio)[];
 		canUpload: boolean;
 		archived: boolean;
 		/** A preview: looking only. */
 		readOnly: boolean;
+		studio?: boolean;
+		/** Studio with `project.edit`: may change anyone's note. */
+		editAnyNote?: boolean;
 	} = $props();
+
+	const asStudio = (f: BriefFileClient | BriefFileStudio) => ('status' in f ? f : null);
+	const isReady = (f: BriefFileClient | BriefFileStudio) => ('status' in f ? f.status === 'ready' : f.ready);
+	const picture = (f: BriefFileClient | BriefFileStudio) =>
+		f.media_kind === 'image' && isReady(f) && !asStudio(f)?.flags.includes('thumbnail_failed');
 
 	const m = useMutator();
 	const uid = $props.id();
@@ -44,7 +54,7 @@
 	const asked = new Set<string>();
 	$effect(() => {
 		for (const f of files) {
-			if (!f.ready || f.media_kind !== 'image' || asked.has(f.id)) continue;
+			if (!picture(f) || asked.has(f.id)) continue;
 			asked.add(f.id);
 			void fetchManifest(fetch, id, f.id)
 				.then((man) => {
@@ -79,12 +89,26 @@
 		};
 	});
 
-	async function download(f: BriefFileClient) {
+	// ---- A note changed later (studio) ----
+	let editing = $state<string | null>(null);
+	let draft = $state('');
+	const mayNote = (f: BriefFileClient | BriefFileStudio) => studio && !archived && !readOnly && (f.mine || editAnyNote);
+	async function saveNote(e: SubmitEvent, f: BriefFileClient | BriefFileStudio) {
+		e.preventDefault();
+		messages[f.id] = '';
+		const r = await m.run(
+			() => sendJson(fetch, 'PATCH', `/api/projects/${encodeURIComponent(id)}/brief/${encodeURIComponent(f.id)}`, { note: draft.trim() || null }),
+			{ done: 'Note saved', onSettled: (x) => void (x.status === 'ok' && (editing = null)) }
+		);
+		messages[f.id] = messageOf(r);
+	}
+
+	async function download(f: BriefFileClient | BriefFileStudio) {
 		messages[f.id] = '';
 		messages[f.id] = await downloadFile(m, id, f.id);
 	}
 
-	async function remove(f: BriefFileClient) {
+	async function remove(f: BriefFileClient | BriefFileStudio) {
 		messages[f.id] = '';
 		const ok = await confirmAction({
 			title: `Remove ${f.name}?`,
@@ -159,7 +183,7 @@
 >
 	<h2 id="brief-h" tabindex="-1">Brief</h2>
 	{#if files.length === 0}
-		<p class="empty" data-testid="brief-empty">{canUpload ? 'No files yet. Add your brief, logos and references.' : 'No files yet.'}</p>
+		<p class="empty" data-testid="brief-empty">{canUpload ? (studio ? 'No files yet. Add the brief, logos and references.' : 'No files yet. Add your brief, logos and references.') : 'No files yet.'}</p>
 	{:else}
 		<!-- svelte-ignore a11y_no_redundant_roles -->
 		<ul role="list">
@@ -176,14 +200,34 @@
 					{/if}
 					<div class="what">
 						<strong data-focus-title>{f.name}</strong>
-						<span>{kindLabel(f.media_kind)}, {formatBytes(f.size_bytes)}, {f.uploaded_by_name}, {rowDay(istToday(new Date(f.uploaded_at)))}</span>
-						{#if f.note}<span class="note"><span class="sr-only">Note: </span>{f.note}</span>{/if}
-						{#if !f.ready}<span>Still being checked</span>{/if}
+						<span>{kindLabel(f.media_kind)}, {formatBytes(f.size_bytes)}, {f.uploaded_by_name}{asStudio(f)?.from_client ? ' (client)' : ''}, {rowDay(istToday(new Date(f.uploaded_at)))}</span>
+						{#if editing === f.id}
+							<form class="one" onsubmit={(e) => saveNote(e, f)}>
+								<label for="{uid}-edit">Note for {f.name}</label>
+								<textarea id="{uid}-edit" class="input" rows="2" maxlength="300" bind:value={draft}></textarea>
+								<div class="row">
+									<button type="submit" class="btn quiet" aria-disabled={busy}>Save note</button>
+									<button type="button" class="btn text" onclick={() => (editing = null)}>Cancel</button>
+								</div>
+							</form>
+						{:else if f.note}<span class="note"><span class="sr-only">Note: </span>{f.note}</span>{/if}
+						{#if !isReady(f)}<span>{asStudio(f) ? finalStatusText(asStudio(f)!.status, asStudio(f)!.failure_code) : 'Still being checked'}</span>{/if}
+						{#each flagSentences(asStudio(f)?.flags ?? []) as sentence (sentence)}<span>{sentence}</span>{/each}
 					</div>
 					<div class="acts">
 						{#if !readOnly}
 							<button type="button" class="btn icon" aria-disabled={busy} aria-label="Download {f.name}" onclick={() => download(f)}
 								><Icon path={DOWNLOAD} /></button
+							>
+						{/if}
+						{#if mayNote(f) && editing !== f.id}
+							<button
+								type="button"
+								class="btn text"
+								onclick={() => {
+									editing = f.id;
+									draft = f.note ?? '';
+								}}>{f.note ? 'Edit note' : 'Add note'}<span class="sr-only"> for {f.name}</span></button
 							>
 						{/if}
 						{#if f.can_delete && !readOnly && !archived}
@@ -236,7 +280,15 @@
 	{:else if archived}
 		<p>This project is archived, so no new files can be added.</p>
 	{/if}
-	<p class="who">Everyone on this project can see and download these.</p>
+	{#if studio}
+		<!-- S-2: a brief file keeps its own name, for the client too. -->
+		<p class="who" data-testid="brief-names-hint">
+			Everyone on this project, the client included, sees these files under their own file names. Rename a file first if its name
+			shouldn't be seen.
+		</p>
+	{:else}
+		<p class="who">Everyone on this project can see and download these.</p>
+	{/if}
 </section>
 
 <style>

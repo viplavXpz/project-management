@@ -2533,6 +2533,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/versions/{vid}/stop-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stop_uploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/versions/{vid}/unshare": {
         parameters: {
             query?: never;
@@ -4815,6 +4831,12 @@ export interface components {
             /** @description `studio` | `softbox` | `daylight`. */
             lighting: components["schemas"]["Lighting"];
         };
+        MovedFrom: {
+            /** Format: date */
+            end: string;
+            /** Format: date */
+            start: string;
+        };
         NamedUser: {
             /** Format: uuid */
             id: string;
@@ -6499,6 +6521,8 @@ export interface components {
              * @description The number the client reads ("Version 2"); absent until it is first shared.
              */
             client_number?: number | null;
+            /** @description `late_work`: that note, as the client reads it. */
+            client_reason?: string | null;
             /**
              * @description `late_work`: the client has been given a reason (a studio note posted on or after the agreed
              *     day).
@@ -6878,6 +6902,11 @@ export interface components {
             /** Format: uuid */
             upload_id: string;
         };
+        /** @description How many unfinished uploads were ended. */
+        UploadsStopped: {
+            /** Format: int32 */
+            stopped: number;
+        };
         /** Format: uuid */
         UserId: string;
         UserUpdateBody: {
@@ -6949,6 +6978,11 @@ export interface components {
             number: number;
             released_at?: string | null;
             shared_at?: string | null;
+            /**
+             * @description Who still has a file on its way to this version (a name once; `"Studio"` without
+             *     `people.view_artist_names`). Sharing is refused (`upload_unfinished`) until it is empty.
+             */
+            uploading?: string[];
             /** @description `internal | shared`. */
             visibility: string;
             watermark_mode: components["schemas"]["WatermarkMode"];
@@ -7114,6 +7148,7 @@ export interface components {
             kind: components["schemas"]["WorkItemKind"];
             links: components["schemas"]["WorkLinks"];
             milestone: components["schemas"]["WorkMilestone"];
+            moved_from?: null | components["schemas"]["MovedFrom"];
             name: string;
             project: components["schemas"]["WorkProject"];
             /** Format: date */
@@ -13907,6 +13942,36 @@ export interface operations {
             };
             /** @description final_not_shareable */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    stop_uploads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Version id */
+                vid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadsStopped"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

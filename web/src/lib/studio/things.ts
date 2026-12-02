@@ -85,7 +85,7 @@ export function thingFacts(t: Thing, today: string): string[] {
 	const due = dueText(t.due_on, today);
 	switch (t.kind) {
 		case 'late_work':
-			out.push(`agreed for ${rowDay(t.due_on, today)}`, t.client_told ? 'the client was told why' : 'the client was not told why');
+			out.push(`agreed for ${rowDay(t.due_on, today)}`, t.client_reason ? `the client reads: “${t.client_reason}”` : t.client_told ? 'the client was told why' : 'the client was not told why');
 			break;
 		case 'plan_question':
 			out.push(`“${t.question ?? ''}”`);

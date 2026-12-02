@@ -8,7 +8,7 @@
 	provideMutator();
 
 	// A freelancer is told when their access runs out (the API sends it with the person).
-	const ends = $derived((data.me as { access_ends_on?: string | null }).access_ends_on ?? null);
+	const ends = $derived(data.me.access_ends_on ?? null);
 </script>
 
 <svelte:head><title>Settings · Xperienz</title></svelte:head>

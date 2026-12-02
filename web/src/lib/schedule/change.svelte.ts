@@ -16,7 +16,6 @@ import { postJson } from '$lib/api/client';
 import { createMutator } from '$lib/ui/mutate.svelte';
 import { toast } from '$lib/ui/toast.svelte';
 import type { AgreementBody } from '$lib/project/types';
-import type { RecordOutcome } from '$lib/ui/record.svelte';
 import {
 	buildBody,
 	interpret,
@@ -47,6 +46,9 @@ export interface FlowHost {
 }
 
 export type FlowBar = Pending['bar'];
+
+/** How a recording ended: saved, or refused (`keepOpen`: the person fixes it in the dialog). */
+export type RecordOutcome = { done: true } | { done: false; message: string; keepOpen: boolean };
 
 export class ChangeFlow {
 	/** The key of the bar being saved. */

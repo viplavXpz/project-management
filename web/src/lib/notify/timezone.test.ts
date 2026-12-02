@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shouldSendTimeZone, zoneNames } from './timezone';
+import { shouldSendTimeZone, zoneLabel, zoneNames, zoneOptions } from './timezone';
 
 describe('shouldSendTimeZone', () => {
 	it('sends a detected zone that differs from the stored one', () => {
@@ -26,5 +26,20 @@ describe('zoneNames', () => {
 		expect(names).toContain('Asia/Kolkata');
 		expect(new Set(names).size).toBe(names.length);
 		expect(names).toEqual([...names].sort());
+	});
+});
+
+describe('zone labels', () => {
+	const winter = new Date('2026-12-02T06:00:00Z');
+	it('names the place and the short zone, India as India', () => {
+		expect(zoneLabel('Asia/Calcutta')).toBe('India, IST');
+		expect(zoneLabel('Asia/Kolkata')).toBe('India, IST');
+		expect(zoneLabel('Europe/London', winter)).toBe('London, GMT');
+		expect(zoneLabel('America/New_York', winter)).toBe('New York, GMT-5');
+		expect(zoneLabel('UTC')).toBe('UTC');
+	});
+	it('lists India once, marked as detected', () => {
+		const india = zoneOptions('Asia/Calcutta', 'Asia/Kolkata').filter((o) => o.label.startsWith('India,'));
+		expect(india).toEqual([{ value: 'Asia/Kolkata', label: 'India, IST (detected)' }]);
 	});
 });

@@ -9,8 +9,8 @@
 	import { DOWNLOAD } from '$lib/ui/icons';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
-	import BriefFiles from './BriefFiles.svelte';
-	import { downloadFile } from './download';
+	import BriefFiles from '$lib/files/BriefFiles.svelte';
+	import { downloadFile } from '$lib/project/download';
 	import { finalStarted } from './finals-seen';
 
 	let { data }: {

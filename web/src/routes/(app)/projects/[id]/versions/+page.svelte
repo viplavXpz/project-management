@@ -1,33 +1,28 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
-	import { sendJson } from '$lib/api/client';
-	import { KIND_LABEL } from '$lib/format';
 	import type { VersionClient, VersionStudio } from '$lib/media/types';
 	import VersionList from '$lib/project/VersionList.svelte';
 	import UnfinishedUploads from '$lib/upload/UnfinishedUploads.svelte';
 	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import {
-		clientFullTitle,
 		clientReviewVersions,
 		clientTitle,
 		groupByMilestone,
 		isSettled,
 		mineFirst,
-		latestShared,
-		plural,
 		shortDay,
 		listTitle,
 		type MilestoneKind
 	} from '$lib/project/versions';
-	import FormMessage from '$lib/ui/FormMessage.svelte';
-import PageHeader from '$lib/ui/PageHeader.svelte';
-	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import { provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
 
 	// One save at a time for the whole page: every part saves through this.
-	const mutator = provideMutator();
-	const waiting = $derived(mutator.busy ? 'true' : undefined);
+	provideMutator();
 	const caps = $derived(new Set(data.can));
 
 	// Studio: while any file is still uploading or processing, look again every 10 seconds.
@@ -70,7 +65,6 @@ import PageHeader from '$lib/ui/PageHeader.svelte';
 					a.name.localeCompare(b.name)
 			);
 	});
-	const latest = $derived(data.side === 'client' ? latestShared(clientVersions) : null);
 
 	/** "V3, item Hero 16:9" for an unfinished upload this browser remembers. */
 	function describeUpload(u: UnfinishedUpload): string | null {
@@ -85,32 +79,7 @@ import PageHeader from '$lib/ui/PageHeader.svelte';
 		return slotName ? `${title}, item “${slotName}”` : title;
 	}
 
-	let settingsMessage = $state('');
 	const archived = $derived(data.side === 'studio' ? data.project.archived : false);
-
-	async function setProjectWatermark(e: Event) {
-		settingsMessage = '';
-		const box = e.currentTarget as HTMLInputElement;
-		const enabled = box.checked;
-		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${data.id}/watermark`, { enabled }), {
-			done: enabled ? 'Watermark on for this project.' : 'Watermark off for this project.',
-			trigger: box
-		});
-		if (result.status !== 'ok') box.checked = !enabled;
-		settingsMessage = messageOf(result);
-	}
-
-	async function setProxy4k(e: Event) {
-		settingsMessage = '';
-		const box = e.currentTarget as HTMLInputElement;
-		const proxy_4k = box.checked;
-		const result = await mutator.run(() => sendJson(fetch, 'PUT', `/api/projects/${data.id}/media-settings`, { proxy_4k }), {
-			done: proxy_4k ? '4K previews on for files processed from now on.' : '4K previews off for files processed from now on.',
-			trigger: box
-		});
-		if (result.status !== 'ok') box.checked = !proxy_4k;
-		settingsMessage = messageOf(result);
-	}
 </script>
 
 <svelte:head>
@@ -138,153 +107,49 @@ import PageHeader from '$lib/ui/PageHeader.svelte';
 			{caps}
 			{archived}
 			projectWatermark={data.settings?.watermark_enabled ?? null}
+			company={data.project.client_company_name ?? 'the client'}
 			readOnly={data.previewing}
 		/>
-
-		{#if !data.previewing && data.settings && (caps.has('watermark.manage') || caps.has('project.edit'))}
-			<details class="settings">
-				<summary>Review media settings</summary>
-				{#if caps.has('watermark.manage')}
-					<label class="switch">
-						<input type="checkbox" checked={data.settings.watermark_enabled} onchange={setProjectWatermark} aria-disabled={waiting} data-testid="project-watermark" />
-						<span>
-							Watermark on review media
-							<span class="hint" data-testid="watermark-help">Artists and clients see the same watermark, each with their own name. It shows the viewer’s name, email and the time over every review file, internal ones included. Versions can switch it off one by one.</span>
-						</span>
-					</label>
-				{/if}
-				{#if caps.has('project.edit')}
-					<label class="switch">
-						<input
-							type="checkbox"
-							checked={data.settings.proxy_4k}
-							disabled={archived}
-							onchange={setProxy4k}
-							aria-disabled={waiting}
-							data-testid="project-4k"
-						/>
-						<span>
-							4K previews
-							<span class="hint">Also make a 2160p preview of 4K videos, for files processed from now on.</span>
-						</span>
-					</label>
-				{/if}
-				<FormMessage message={settingsMessage} />
-			</details>
-		{/if}
-
 	{:else}
-		<p><a class="back" href="/projects/{data.id}">← {data.project.name}</a></p>
-		<div class="head">
-			<h1>Versions to review</h1>
-			<p class="muted">{data.project.name}</p>
-		</div>
-		{#snippet clientList(versions: VersionClient[])}
-			<ul class="client-versions">
-				{#each versions as v (v.id)}
-					<li data-testid="client-version">
-						<a href="/projects/{data.id}/versions/{v.id}">
-							<strong>{clientTitle(v)}{v.label ? ` · ${v.label}` : ''}</strong>
-						</a>
-						<span class="muted">
-							{v.shared_at ? `Shared ${shortDay(v.shared_at)} · ` : ''}{plural(v.items.length, 'item')}: {v.items
-								.map((i) => i.slot_name)
-								.join(', ')}
-						</span>
-					</li>
-				{/each}
-			</ul>
-		{/snippet}
-		{#if clientGroups.length === 0}
-			<p class="card" data-testid="no-versions">The studio hasn’t shared a version with you yet. It will appear here when they do.</p>
-		{:else}
-			{#if latest}
-				<p>
-					<a class="btn" href="/projects/{data.id}/versions/{latest.id}" data-testid="latest-version">
-						Open the latest version ({clientFullTitle(latest, latest.milestone_name)})
-					</a>
-				</p>
+		<div class="client">
+			<PageHeader title="Versions" parent={{ label: data.project.name, href: `/projects/${data.id}` }} />
+			{#if clientGroups.length === 0}
+				<p data-testid="no-versions">The studio hasn’t shared a version with you yet. It appears here when they do.</p>
 			{/if}
 			{#each clientGroups as g (g.id)}
-				<section class="card milestone" aria-labelledby="ms-{g.id}">
+				<section aria-labelledby="ms-{g.id}">
 					<h2 id="ms-{g.id}">{g.name}</h2>
-					<p class="muted">{KIND_LABEL[g.kind]}</p>
-					{@render clientList(g.versions)}
+					<List label="Versions of {g.name}" hideLabel count={g.versions.length}>
+						{#each g.versions as v (v.id)}
+							<ListRow
+								testid="client-version"
+								name={`${clientTitle(v)}${v.label ? `, ${v.label}` : ''}`}
+								href="/projects/{data.id}/versions/{v.id}"
+								detail={v.items.map((i) => i.slot_name).join(', ')}
+								date={v.shared_at ? shortDay(v.shared_at) : ''}
+							/>
+						{/each}
+					</List>
 				</section>
 			{/each}
-		{/if}
+		</div>
 	{/if}
 {/key}
 
 <style>
-	.back {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		color: var(--text-strong);
-	}
-	.head {
-		margin-bottom: var(--space-4);
-	}
-	.head h1 {
-		margin-bottom: var(--space-1);
-	}
-	.head p {
-		margin: 0;
-	}
 	.banner {
 		padding: var(--space-3) var(--space-4);
 		border: 1px solid var(--warning);
 		border-radius: var(--radius-input);
 	}
-	.settings {
-		display: grid;
-		gap: var(--space-3);
+	.client {
+		max-width: 720px;
+		margin: 0 auto;
 	}
-	.settings summary {
-		cursor: pointer;
-		min-height: var(--hit);
-		display: flex;
-		align-items: center;
-		font: var(--t-label);
-		color: var(--text-2);
+	section {
+		margin-bottom: var(--space-6);
 	}
-	.switch {
-		display: flex;
-		gap: var(--space-3);
-		align-items: flex-start;
-		min-height: 44px;
-	}
-	.switch input {
-		margin-top: 3px;
-		width: 22px;
-		height: 22px;
-		flex: none;
-	}
-	.switch .hint {
-		display: block;
-	}
-	.milestone {
-		margin-bottom: var(--space-4);
-	}
-	.milestone h2 {
-		margin-bottom: 0;
-	}
-	.client-versions {
-		list-style: none;
-		margin: var(--space-3) 0 0;
-		padding: 0;
-		display: grid;
-		gap: var(--space-2);
-	}
-	.client-versions li {
-		display: grid;
-		gap: 2px;
-	}
-	.client-versions a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		color: var(--text-strong);
+	h2 {
+		margin: 0 0 var(--space-2);
 	}
 </style>

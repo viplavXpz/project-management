@@ -25,7 +25,6 @@
 	import type { StatusKind } from '$lib/ui/icons';
 	import VersionDetails from './VersionDetails.svelte';
 	import {
-		isSettled,
 		listTitle,
 		shortDay,
 		versionActions,
@@ -41,6 +40,7 @@
 		caps,
 		archived,
 		projectWatermark,
+		company,
 		readOnly = false
 	}: {
 		projectId: string;
@@ -51,6 +51,7 @@
 		caps: ReadonlySet<string>;
 		archived: boolean;
 		projectWatermark: boolean | null;
+		company: string;
 		/** A preview-as session: viewing only (P-15). */
 		readOnly?: boolean;
 	} = $props();
@@ -138,8 +139,8 @@
 		{#if mKind === 'delivery'}
 			<!-- P-15: always point to where finals are made, not only once one exists. -->
 			<p class="meta">
-				Final masters are uploaded, checked and released to the client from
-				<a href="/projects/{projectId}/delivery" data-testid="delivery-link">Final delivery</a>.
+				The final files are added, checked and delivered under
+				<a href="/projects/{projectId}/files#finals" data-testid="delivery-link">Files</a>.
 			</p>
 		{/if}
 
@@ -205,6 +206,7 @@
 				{actions}
 				{canManageSlots}
 				{projectWatermark}
+				{company}
 				onreplace={(item) => replaceItem(openGroup, item)}
 			/>
 		</article>

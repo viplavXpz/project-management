@@ -23,6 +23,7 @@
 		<ClientProject
 			id={data.id}
 			project={data.project}
+			others={data.others}
 			progress={data.progress}
 			milestones={data.milestones}
 			plan={data.plan}

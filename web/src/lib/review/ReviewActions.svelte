@@ -9,19 +9,23 @@
 -->
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import { istToday, rowDay } from '$lib/format';
+	import { istToday } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
 	import { contactMailto, firstName } from '$lib/project/contact';
 	import type { ClientContact } from '$lib/project/types';
 	import { api, sendJson } from '$lib/api/client';
+	import ClientSaid from '$lib/said/ClientSaid.svelte';
+	import type { Subject } from '$lib/said/said';
+	import { stopUploads } from '$lib/project/stop-uploads';
 	import ActionBar from '$lib/ui/ActionBar.svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import AddFiles from '$lib/upload/AddFiles.svelte';
+	import type { FixOption } from '$lib/upload/add-files';
 	import type { Action, MenuEntry } from '$lib/ui/types';
 	import ApproveDialog from './ApproveDialog.svelte';
 	import AssigneePicker from './AssigneePicker.svelte';
-	import SaidHost from './SaidHost.svelte';
 	import SendDialog from './SendDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
@@ -50,9 +54,9 @@
 		person = null,
 		people = null,
 		me = '',
-		recordMin,
 		panel = $bindable(null),
 		contact = $bindable(null),
+		waitingRounds,
 		onadd,
 		onwrite,
 		onchoose,
@@ -87,13 +91,13 @@
 		person?: { user_id: string; name: string } | null;
 		people?: { user_id: string; name: string }[] | null;
 		me?: string;
-		/** The earliest day a recorded agreement may carry. */
-		recordMin?: string;
 		panel?: RoundPanel | null;
 		contact?: ClientContact | null;
+		/** Rounds whose comments wait for an answer to an extra round. */
+		waitingRounds?: ReadonlySet<string>;
 		/** "Add something?": the comment box for the whole item. */
 		onadd: () => void;
-		/** "Client said…": write their words down. */
+		/** Note the client's words on the picture or the item ("The client said this"). */
 		onwrite: () => void;
 		/** Tick boxes in the list. */
 		onchoose: () => void;
@@ -111,7 +115,13 @@
 	let giveOpen = $state(false);
 	let message = $state('');
 	let due = $state('');
-	let said: SaidHost | undefined = $state();
+	let adder: AddFiles | undefined = $state();
+	let said = $state(false);
+	let saidAbout = $state<Subject | null>(null);
+	function clientSaid(answer?: 'changes') {
+		saidAbout = { kind: 'version', id: versionId, answer };
+		said = true;
+	}
 
 	const url = $derived(`/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}`);
 
@@ -161,7 +171,7 @@
 		return next;
 	}
 
-	const busyDialog = $derived(sendOpen || approveOpen);
+	const busyDialog = $derived(sendOpen || approveOpen || said);
 	const changedBy = $derived(
 		`${versionId}|${currentVersion?.id}|${signature}|${comments.map((c) => `${c.id}:${c.label}`).join('|')}|${changes.map((c) => c.answer).join()}`
 	);
@@ -225,6 +235,16 @@
 			due
 		});
 	});
+
+	/** "Which comments does this fix?" of an upload from here. */
+	const fixes = $derived<FixOption[]>(
+		studio
+			? rawComments
+					.filter(isStudioComment)
+					.filter((c) => c.side === 'client' && (c.status === 'open' || c.status === 'in_progress' || c.status === 'reopened'))
+					.map((c) => ({ id: c.id, number: c.number, body: c.body, done: !!c.done, waiting: !!c.round_id && !!waitingRounds?.has(c.round_id) }))
+			: []
+	);
 
 	async function openSend() {
 		const now = (await refresh()) as RoundPanelClient | null;
@@ -295,9 +315,15 @@
 			case 'choose':
 				return onchoose();
 			case 'said':
-				return said?.open();
+				return clientSaid();
 			case 'record':
-				return said?.open('changes');
+				return clientSaid('changes');
+			case 'upload':
+				return adder?.choose();
+			case 'write':
+				return onwrite();
+			case 'stop':
+				return void stopUploads(mutator, projectId, versionId, studioFacts?.uploading ?? []).then((m) => (message = m));
 		}
 	}
 	const TESTID: Partial<Record<BarButton['key'], string>> = {
@@ -313,8 +339,7 @@
 	function href(key: BarButton['key']): string | undefined {
 		if (key === 'email' && contact) return contactMailto(contact, projectName) ?? undefined;
 		if (key === 'current' && currentVersion) return `/projects/${projectId}/versions/${currentVersion.id}`;
-		if (key === 'upload') return `/projects/${projectId}/versions`;
-		if (key === 'delivery') return `/projects/${projectId}/delivery`;
+		if (key === 'delivery') return `/projects/${projectId}/files#finals`;
 		return undefined;
 	}
 	const action = (b: BarButton | undefined): Action | undefined =>
@@ -323,6 +348,11 @@
 	const note = $derived((bar?.note ?? []).join('\n'));
 </script>
 
+{#if studio && studioFacts?.mayUpload}
+	<div class="message">
+		<AddFiles bind:this={adder} bare project={projectId} fromVersionId={versionId} {milestoneName} {fixes} onadded={() => void changed()} />
+	</div>
+{/if}
 {#if message}<div class="message"><FormMessage {message} /></div>{/if}
 {#if bar}
 	<ActionBar label="Review" {note} main={action(bar.main)} second={action(bar.second)} {menu} testid="review-actions" />
@@ -366,10 +396,7 @@
 		onapproved={changed}
 	/>
 {:else if studio && studioFacts}
-	<SaidHost
-		bind:this={said}
-		context={{ projectId, versionId, versionLabel, milestoneName, panel: studio, comments, items: listed, min: recordMin, onwrite, onrecorded: () => void changed() }}
-	/>
+	<ClientSaid bind:open={said} {projectId} subject={saidAbout} invalidate={false} onrecorded={() => void changed()} />
 	<ShareDialog
 		bind:open={shareOpen}
 		{projectId}

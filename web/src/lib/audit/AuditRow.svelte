@@ -19,9 +19,18 @@
 		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/admin/health' : null
 	);
 	const detailText = $derived(JSON.stringify(row.data ?? {}, null, 2));
+
+	// The whole row opens the entry's details; the label is the button for the keyboard.
+	let open = $state(false);
+	function press(event: MouseEvent) {
+		if ((event.target as HTMLElement).closest('a, button, pre') || getSelection()?.toString()) return;
+		open = !open;
+	}
 </script>
 
-<tr data-testid="audit-row" data-action={row.action} class:recorded={!!recorded}>
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<tr data-testid="audit-row" data-action={row.action} class:recorded={!!recorded} class:open onclick={press}>
 	<td class="when" data-label="When">
 		<time datetime={row.at}>{formatInstant(row.at)}</time>
 	</td>
@@ -32,12 +41,11 @@
 		{/if}
 	</td>
 	<td class="what" data-label="What">
-		<span class="label" data-testid="audit-label">{label}</span>
+		<button type="button" class="label" aria-expanded={open} aria-controls="audit-{row.id}" data-testid="audit-label" onclick={() => (open = !open)}>{label}</button>
 		{#if recorded}
 			<p class="recorded" data-testid="audit-recorded">
-				<strong>Recorded for the client</strong>
-				· {viaPhrase(recorded.via as Channel)} · agreed {dayText(recorded.agreed_on)}{#if row.actor}
-					· by {row.actor.name}{/if}
+				<strong>Recorded for the client</strong>,
+				{viaPhrase(recorded.via as Channel)}, agreed {dayText(recorded.agreed_on)}{#if row.actor}, by {row.actor.name}{/if}
 			</p>
 			<blockquote class="note" data-testid="audit-recorded-note">{recorded.note}</blockquote>
 			<p class="correct">
@@ -49,11 +57,10 @@
 		{#if note}
 			<blockquote class="note">{note}</blockquote>
 		{/if}
-		<details>
-			<summary>Details</summary>
+		<div id="audit-{row.id}" hidden={!open} data-testid="audit-details">
 			<p class="key"><code>{row.action}</code></p>
 			<pre>{detailText}</pre>
-		</details>
+		</div>
 	</td>
 	<td data-label="Project">
 		{#if row.project}
@@ -82,9 +89,20 @@
 		color: var(--text-2);
 		margin-left: var(--space-2);
 	}
+	tr {
+		cursor: pointer;
+	}
+	tr:hover {
+		background: var(--surface-1);
+	}
 	.label {
+		padding: 0;
+		border: 0;
+		background: none;
 		font: var(--t-strong);
 		color: var(--text-strong);
+		text-align: left;
+		cursor: pointer;
 	}
 	.recorded {
 		margin: var(--space-1) 0 0;
@@ -102,15 +120,8 @@
 	}
 	.correct {
 		margin: var(--space-1) 0 0;
-		font-size: 13px;
-	}
-	details {
-		margin-top: var(--space-2);
-	}
-	summary {
-		cursor: pointer;
-		color: var(--text-2);
-		padding: var(--space-1) 0;
+		font: var(--t-label);
+		font-weight: 400;
 	}
 	pre {
 		white-space: pre-wrap;
@@ -122,7 +133,7 @@
 		overflow: auto;
 	}
 	.key {
-		margin: 0 0 var(--space-2);
+		margin: var(--space-2) 0;
 	}
 	.muted {
 		color: var(--text-2);
@@ -142,7 +153,8 @@
 		td::before {
 			content: attr(data-label);
 			display: block;
-			font-size: 13px;
+			font: var(--t-label);
+		font-weight: 400;
 			color: var(--text-2);
 		}
 	}

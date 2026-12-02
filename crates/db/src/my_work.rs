@@ -23,7 +23,12 @@ pub struct WorkRow {
     /// The milestone's dates are a template's placeholder (its tasks' too): they promise
     /// nothing, so the work is never overdue (gate C-6).
     pub dates_placeholder: bool,
+    /// Where the dates were, when they moved in the last [`MOVED_DAYS`] days.
+    pub moved_from: Option<(NaiveDate, NaiveDate)>,
 }
+
+/// How long My work says that dates moved.
+pub const MOVED_DAYS: i64 = 3;
 
 type Tuple = (
     bool,              // is_task
@@ -40,6 +45,8 @@ type Tuple = (
     NaiveDate,         // planned_end
     Option<NaiveDate>, // milestone agreed date
     bool,              // milestone dates_placeholder
+    Option<NaiveDate>, // moved from: start
+    Option<NaiveDate>, // moved from: end
 );
 
 fn decode<T>(what: &str, text: &str, parsed: Option<T>) -> Result<T, sqlx::Error> {
@@ -57,12 +64,14 @@ pub async fn mine(
     conn: &mut PgConnection,
     me: UserId,
     limit: i64,
+    now: DateTime<Utc>,
 ) -> Result<(Vec<WorkRow>, bool), sqlx::Error> {
     let rows: Vec<Tuple> = sqlx::query_as(
-        "select * from (             select true, t.id, p.id, p.code, p.name, m.id, m.name, m.kind, t.name, t.status,                    t.planned_start, t.planned_end, m.agreed_date, m.dates_placeholder             from app.tasks t             join app.milestones m on m.id = t.milestone_id             join app.projects p on p.id = t.project_id and p.archived_at is null             where t.assignee_user_id = $1 and t.status <> 'done'             union all             select false, m.id, p.id, p.code, p.name, m.id, m.name, m.kind, m.name, m.status,                    m.planned_start, m.planned_end, m.agreed_date, m.dates_placeholder             from app.milestones m             join app.milestone_assignees ma on ma.milestone_id = m.id and ma.user_id = $1             join app.projects p on p.id = m.project_id and p.archived_at is null             where m.status <> 'done'               and not exists (select 1 from app.tasks x where x.milestone_id = m.id)          ) w(is_task, id, project_id, code, project_name, milestone_id, milestone_name, kind,              name, status, planned_start, planned_end, agreed_date, dates_placeholder)          order by planned_end, planned_start, code, name, id limit $2",
+        "select * from (             select true, t.id, p.id, p.code, p.name, m.id, m.name, m.kind, t.name, t.status,                    t.planned_start, t.planned_end, m.agreed_date, m.dates_placeholder, case when t.moved_at > $3 then t.moved_from_start end, case when t.moved_at > $3 then t.moved_from_end end             from app.tasks t             join app.milestones m on m.id = t.milestone_id             join app.projects p on p.id = t.project_id and p.archived_at is null             where t.assignee_user_id = $1 and t.status <> 'done'             union all             select false, m.id, p.id, p.code, p.name, m.id, m.name, m.kind, m.name, m.status,                    m.planned_start, m.planned_end, m.agreed_date, m.dates_placeholder, case when m.moved_at > $3 then m.moved_from_start end, case when m.moved_at > $3 then m.moved_from_end end             from app.milestones m             join app.milestone_assignees ma on ma.milestone_id = m.id and ma.user_id = $1             join app.projects p on p.id = m.project_id and p.archived_at is null             where m.status <> 'done'               and not exists (select 1 from app.tasks x where x.milestone_id = m.id)          ) w(is_task, id, project_id, code, project_name, milestone_id, milestone_name, kind,              name, status, planned_start, planned_end, agreed_date, dates_placeholder, moved_from_start, moved_from_end)          order by planned_end, planned_start, code, name, id limit $2",
     )
     .bind(me.as_uuid())
     .bind(limit.saturating_add(1))
+    .bind(now - chrono::Duration::days(MOVED_DAYS))
     .fetch_all(&mut *conn)
     .await?;
     let truncated = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
@@ -83,6 +92,8 @@ pub async fn mine(
         end,
         agreed,
         placeholder,
+        moved_start,
+        moved_end,
     ) in rows.into_iter().take(keep)
     {
         let span = Span::new(start, end).ok_or_else(|| sqlx::Error::ColumnDecode {
@@ -106,6 +117,7 @@ pub async fn mine(
             span,
             agreed_date: agreed,
             dates_placeholder: placeholder,
+            moved_from: moved_start.zip(moved_end),
         });
     }
     Ok((out, truncated))

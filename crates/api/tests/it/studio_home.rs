@@ -320,6 +320,22 @@ async fn a_version_is_ready_to_share_once_its_own_files_are(pool: PgPool) {
     )
     .await;
 
+    // A file is still on its way to it, from another browser: not offered (critique M2).
+    let upload = format!("/api/projects/{}/uploads", w.w.gamma);
+    let (status, begun) = w
+        .call(
+            Method::POST,
+            &upload,
+            &w.lena,
+            Some(json!({ "purpose": "review", "filename": "b.mp4", "size": 10, "version_id": v, "slot_name": "Second" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{begun}");
+    assert!(w.needs("version_ready_to_share").await.is_empty());
+    let cancel = format!("/api/uploads/{}", begun["upload_id"].as_str().unwrap());
+    w.call(Method::DELETE, &cancel, &w.lena, None).await;
+    assert_eq!(w.needs("version_ready_to_share").await.len(), 1);
+
     // Shared: it waits on the client now.
     let share = format!("/api/projects/{}/versions/{v}/share", w.w.gamma);
     let (status, body) = w.call(Method::POST, &share, &w.lena, Some(json!({}))).await;
@@ -603,6 +619,10 @@ async fn late_work_asks_for_the_sentence_the_client_reads(pool: PgPool) {
     post("The label artwork reached us late.").await;
     let row = w.needs("late_work").await;
     assert_eq!(row[0]["client_told"], true);
+    assert_eq!(
+        row[0]["client_reason"],
+        "The label artwork reached us late."
+    );
     assert_eq!(row[0]["actions"], json!(["ask_new_date"]));
     assert_eq!(
         client().await["reason"],

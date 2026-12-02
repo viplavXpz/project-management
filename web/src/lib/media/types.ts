@@ -71,7 +71,3 @@ export function isStudioManifest(m: MediaManifest): m is MediaManifestStudio {
 	return 'status' in m;
 }
 
-/** A studio version (it carries the studio `number`, which clients never see). */
-export function isStudioVersion(v: Version): v is VersionStudio {
-	return 'number' in v;
-}

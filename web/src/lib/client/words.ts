@@ -3,6 +3,7 @@
  * confirming the dates"), and never a lateness count for something the client still has to do.
  * What waits, who can act and the dates come from the server; nothing here decides them.
  */
+import { firstName } from '$lib/project/contact';
 import { IST_DEADLINE, istToday, rowDay } from '$lib/format';
 import type { ClientHome, ClientProgress, NeedItem } from '$lib/home/types';
 import { dayText, viaPhrase } from '$lib/project/history';
@@ -14,11 +15,6 @@ type S = components['schemas'];
 export type Timeline = ClientProgress['timeline'][number];
 export type ApprovalHow = S['ApprovalHow'];
 type Contact = ClientProgress['contact'];
-
-/** "Maya Rao" gives "Maya". */
-export function firstName(name: string): string {
-	return name.trim().split(/\s+/)[0] ?? name;
-}
 
 /** "Riya", "Riya or Kim", "Riya, Kim or Asha", by first name. */
 export function orNames(names: readonly string[]): string {

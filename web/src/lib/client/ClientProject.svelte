@@ -4,6 +4,7 @@
 	 * studio does next, who to ask, and one timeline. Files, People and History are pages of their
 	 * own. "At risk", studio notes and artists' names never reach this page's data.
 	 */
+	import { firstName } from '$lib/project/contact';
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -17,10 +18,12 @@
 	import Still from './Still.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { deliveryLine, firstName, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
+	import { deliveryLine, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
 
-	let { id, project, milestones, plan, dateChanges, progress, review, questions, can }: {
+	let { id, project, others, milestones, plan, dateChanges, progress, review, questions, can }: {
 		id: string;
+		/** Their other running projects. */
+		others: { id: string; name: string }[];
 		project: ClientProject;
 		milestones: ClientMilestone[];
 		plan: ClientPlan;
@@ -43,7 +46,14 @@
 	const me = $derived(page.data.me);
 	const userId = $derived<string>(me?.user_id ?? '');
 	const previewing = $derived(!!me?.preview_of);
-	const several = $derived(Object.keys(me?.project_caps ?? {}).length > 1);
+	/** The list only exists with two or more running projects (with one, it opens that project). */
+	const parent = $derived(
+		others.length + (project.archived ? 0 : 1) > 1
+			? { label: 'Projects', href: '/' }
+			: others.length === 1
+				? { label: others[0].name, href: `/projects/${others[0].id}` }
+				: undefined
+	);
 	const today = $derived(progress.today);
 	const contact = $derived(progress.contact);
 	const email = $derived(mailTo(contact, `About ${project.name}`));
@@ -65,7 +75,7 @@
 <div class="page">
 	<PageHeader
 		title={project.name}
-		parent={several ? { label: 'Projects', href: '/' } : undefined}
+		{parent}
 		meta={deliveryLine(project, finals?.released_on, today)}
 	/>
 

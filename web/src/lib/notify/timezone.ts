@@ -6,10 +6,13 @@ export interface StoredZone {
 	source: string;
 }
 
+/** Some browsers still say Asia/Calcutta for India: one zone, one name. */
+export const canonicalZone = (tz: string): string => (tz === 'Asia/Calcutta' ? 'Asia/Kolkata' : tz);
+
 /** The browser's zone, or `null` when it cannot say. */
 export function detectTimeZone(): string | null {
 	try {
-		return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+		return canonicalZone(Intl.DateTimeFormat().resolvedOptions().timeZone) || null;
 	} catch {
 		return null;
 	}
@@ -33,7 +36,28 @@ export function zoneNames(current: string, detected: string | null): string[] {
 	} catch {
 		names = [];
 	}
-	const all = new Set([...names, 'Asia/Kolkata', current]);
-	if (detected) all.add(detected);
+	const all = new Set([...names, 'Asia/Kolkata', current, ...(detected ? [detected] : [])].map(canonicalZone));
 	return [...all].sort();
+}
+
+/** "India, IST", "London, GMT", "New York, GMT-5": the place, and its short name today. */
+export function zoneLabel(tz: string, at: Date = new Date()): string {
+	const zone = canonicalZone(tz);
+	if (zone === 'Asia/Kolkata') return 'India, IST';
+	const place = (zone.split('/').pop() ?? zone).replaceAll('_', ' ');
+	try {
+		const short = new Intl.DateTimeFormat('en-GB', { timeZone: zone, timeZoneName: 'short' })
+			.formatToParts(at)
+			.find((p) => p.type === 'timeZoneName')?.value;
+		return short && short !== place ? `${place}, ${short}` : place;
+	} catch {
+		return place;
+	}
+}
+
+/** The choices of the select, by name. */
+export function zoneOptions(current: string, detected: string | null): { value: string; label: string }[] {
+	return zoneNames(current, detected)
+		.map((value) => ({ value, label: `${zoneLabel(value)}${value === detected ? ' (detected)' : ''}` }))
+		.sort((a, b) => a.label.localeCompare(b.label));
 }

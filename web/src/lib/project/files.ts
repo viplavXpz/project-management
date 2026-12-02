@@ -43,9 +43,9 @@ export function finalStatusText(status: string, failureCode: string | null | und
 /** Why a final version cannot be released yet, or null when it can. Mirrors the API's
  *  `empty_version` and `files_not_ready` refusals. */
 export function releaseBlocker(items: { status: string }[]): string | null {
-	if (items.length === 0) return 'Add at least one master file before releasing.';
+	if (items.length === 0) return 'Add at least one file before delivering.';
 	if (items.some((i) => i.status !== 'ready'))
-		return 'Some masters are still being checked or failed the check. Release is possible once every master says "Arrived intact".';
+		return 'Some files are still being checked or failed the check. You can deliver once every file says "Arrived intact".';
 	return null;
 }
 
@@ -71,7 +71,7 @@ const JOB_KIND: Record<string, string> = {
 	process_video: 'Process video',
 	process_image: 'Process image',
 	process_model: 'Process 3D model',
-	process_final: 'Check final master',
+	process_final: 'Check final file',
 	process_brief: 'Process brief file',
 	render_model_poster: 'Render 3D poster',
 	expire_uploads: 'Expire old uploads',

@@ -189,6 +189,9 @@ pub struct StudioItem {
     /// day).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_told: Option<bool>,
+    /// `late_work`: that note, as the client reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_reason: Option<String>,
     /// `client_not_signed_in`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invited: Option<Vec<InvitedPerson>>,
@@ -259,6 +262,7 @@ impl StudioItem {
             from: None,
             to: None,
             client_told: None,
+            client_reason: None,
             invited: None,
             person_id: None,
             person_name: None,

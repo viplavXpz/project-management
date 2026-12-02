@@ -81,15 +81,16 @@ const MESSAGES: Record<string, string> = {
 	invalid_job_type: 'Keep the kind of job to 60 characters, on one line.',
 
 	// Media: sharing, release, watermarks, downloads, briefs, admin jobs (Plan 3, Task 13).
-	final_not_shareable: 'Final masters are released to the client, not shared for review.',
+	final_not_shareable: 'Final files are delivered to the client, not shared for review.',
 	internal_milestone: "Versions on an internal milestone can't be shared with the client.",
 	already_shared: 'This version is already shared with the client.',
 	empty_version: 'Add at least one file to this version first.',
+	upload_unfinished: 'A file is still on its way to this draft. Share it once every file has arrived.',
 	files_not_ready:
 		'Some files in this version are still processing or failed. Wait until they are all ready, or replace them.',
 	not_shared: "This version isn't shared with the client.",
 	not_final: 'Only final versions on the delivery milestone can be released.',
-	already_released: 'These masters have already been released to the client.',
+	already_released: 'These files were delivered already.',
 	final_not_released: "This final hasn't been released to the client yet, so it can't be downloaded.",
 	not_own_brief: 'You can only change or remove brief files you uploaded yourself.',
 	brief_note_locked: "A brief file's note can't be changed after it is uploaded. Upload it again with the new note.",
@@ -131,7 +132,7 @@ const MESSAGES: Record<string, string> = {
 	empty_file: 'That file is empty.',
 	file_too_large: 'Files can be at most 10 GiB (about 10.7 GB).',
 	unsupported_type:
-		'That kind of file isn’t supported here. Review files and masters can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
+		'That kind of file isn’t supported here. Review and final files can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
 	purpose_not_allowed: 'You can only upload brief files here.',
 	note_only_for_briefs: 'Only brief files can have a note.',
 	note_too_long: 'Keep the note short (300 characters for a brief, 500 for a version).',
@@ -146,7 +147,7 @@ const MESSAGES: Record<string, string> = {
 	size_mismatch:
 		'The file that arrived is not the size that was announced, so the upload was cancelled. Please upload the file again.',
 	file_purpose_mismatch:
-		'That file was uploaded for a different use (review, final master or brief), so it can’t go here.',
+		'That file was uploaded for a different use (review, final files or brief), so it can’t go here.',
 	version_frozen:
 		'This version has been shown to the client, so its files can’t change any more. Make a new version instead.',
 	slot_not_found: 'That item doesn’t belong to this milestone. Reload the page and try again.',
@@ -156,7 +157,7 @@ const MESSAGES: Record<string, string> = {
 	file_not_found: 'That file doesn’t exist on this project any more.',
 	file_not_uploaded: 'That file never finished uploading. Upload it again.',
 	carry_source_missing: 'The earlier version has no file for that item to carry over.',
-	not_delivery_milestone: 'Final masters can only go on the final delivery milestone.',
+	not_delivery_milestone: 'Final files can only go on the final delivery milestone.',
 	label_too_long: 'Keep the version label to 80 characters.',
 	invalid_label: 'Keep the version label on one line.',
 	version_shared: 'This version has been shown to the client, so it is kept for the record. You can unshare it instead.',
@@ -554,7 +555,7 @@ Object.assign(MESSAGES, {
 // E2E fix round FX3: review, planning and concurrency rules
 Object.assign(MESSAGES, {
 	delivery_by_release:
-		'The final delivery is done when the masters are released to the client, and reopens only when they are withdrawn.',
+		'The final delivery is done when the files are delivered, and reopens only when they are taken back.',
 	milestone_changed: 'Someone else just changed this milestone. The page is refreshed; check it and try again.',
 	client_drafting:
 		'The client is writing feedback on the version they have now. Sharing a newer one discards their unsent comments.',

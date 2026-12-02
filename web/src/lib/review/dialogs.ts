@@ -4,19 +4,12 @@
  * again ("Your team changed the drafts; check the list again") and the next press sends those.
  * Pure functions, so they are tested without a browser.
  */
-import type { AgreementBody } from '$lib/project/types';
 
 /** What a dialog showed: the drafts (client) or logged comments (studio), and the checks. */
 export interface BatchShown {
 	comments: string[];
 	/** Client: the "looks good" checks. Studio: the checkable addressed comments listed. */
 	verdicts: string[];
-}
-
-function ticked(items: Record<string, boolean>): string[] {
-	return Object.entries(items)
-		.filter(([, on]) => on)
-		.map(([id]) => id);
 }
 
 /** `POST …/send-feedback`: everything that was shown, what is ticked of it, and the round it was said to join. */
@@ -28,37 +21,6 @@ export function sendPayload(shown: BatchShown, chosen: string[], approve: string
 		approve_items: [...approve],
 		...(joins != null && chosen.length > 0 ? { joins_round: joins } : {})
 	};
-}
-
-/** `POST …/record-feedback`: checks given for the client are "looks good" only (D16). */
-export function recordPayload(
-	shown: BatchShown,
-	checks: Record<string, boolean>,
-	approve: Record<string, boolean>,
-	agreed: AgreementBody
-) {
-	return {
-		logged: [...shown.comments],
-		checkable: [...shown.verdicts],
-		verdicts: shown.verdicts.filter((id) => checks[id]).map((id) => ({ comment_id: id, verified: true })),
-		approve_items: ticked(approve),
-		agreed
-	};
-}
-
-/**
- * What a record-feedback press records (gate P-2): a `round` when logged comments are listed;
- * otherwise the client's `answer` of checks or item approvals only (no round, as the client's
- * own send of that shape); `nothing` when nothing is ticked.
- */
-export function recordKind(
-	shown: BatchShown,
-	checks: Record<string, boolean>,
-	approve: Record<string, boolean>
-): 'round' | 'answer' | 'nothing' {
-	if (shown.comments.length > 0) return 'round';
-	const checked = shown.verdicts.some((id) => checks[id]);
-	return checked || ticked(approve).length > 0 ? 'answer' : 'nothing';
 }
 
 /**

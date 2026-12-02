@@ -16,10 +16,10 @@
 //! project, then the session, then the file.
 
 use chrono::{DateTime, Duration, Utc};
-use domain::ids::{FileId, ProjectId, UploadId, UserId};
+use domain::ids::{FileId, ProjectId, SlotId, UploadId, UserId, VersionId};
 use domain::media::{
-    FilePurpose, MediaKind, PartPlan, SourceFormat, classify, object_key_original, part_plan,
-    pipeline_job,
+    FilePurpose, MediaKind, PartPlan, SourceFormat, can_edit_items, classify, object_key_original,
+    part_plan, pipeline_job,
 };
 use serde_json::json;
 use sqlx::PgConnection;
@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::audit::record;
 use crate::files::enqueue_pipeline;
-use crate::versions::{Outcome, audit_entry, lock_media_project};
+use crate::versions::{FileRef, ItemInput, Outcome, audit_entry, lock_media_project, put_item};
 
 /// Active (or completing) sessions one user may hold at once (D5).
 pub const MAX_ACTIVE_UPLOADS: i64 = 50;
@@ -47,6 +47,8 @@ pub struct NewUpload<'a> {
     pub size: u64,
     /// Briefs only.
     pub note: Option<&'a str>,
+    /// The version and item the file is for (review and final files): [`finish`] puts it there.
+    pub target: Option<(VersionId, SlotId)>,
 }
 
 /// A session with its file. `object_key` and `s3_upload_id` are for storage calls only; they
@@ -165,6 +167,16 @@ pub async fn begin(
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }
+    // Under the project lock, so a share that went first is seen: nobody sends a file to a version
+    // that froze a moment ago.
+    if let Some((version, _)) = u.target {
+        let Some(facts) = crate::versions::facts(conn, version).await? else {
+            return Ok(Outcome::NotFound);
+        };
+        if let Err(code) = can_edit_items(&facts) {
+            return Ok(Outcome::Refused(code));
+        }
+    }
     let (format, kind) = match classify(u.purpose, u.filename, u.size) {
         Ok(found) => found,
         Err(code) => return Ok(Outcome::Refused(code)),
@@ -248,8 +260,8 @@ pub async fn begin(
     let expires_at = now + Duration::days(SESSION_DAYS);
     sqlx::query(
         "insert into app.upload_sessions (id, studio_id, project_id, file_id, s3_upload_id, \
-         part_bytes, parts, created_by, created_at, expires_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         part_bytes, parts, created_by, created_at, expires_at, version_id, slot_id) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(upload.as_uuid())
     .bind(locked.studio.as_uuid())
@@ -261,6 +273,8 @@ pub async fn begin(
     .bind(by.as_uuid())
     .bind(now)
     .bind(expires_at)
+    .bind(u.target.map(|(version, _)| version.as_uuid()))
+    .bind(u.target.map(|(_, slot)| slot.as_uuid()))
     .execute(&mut *conn)
     .await?;
     Ok(Outcome::Done(UploadRow {
@@ -399,6 +413,10 @@ pub async fn mark_completing(
 /// Transaction B of a complete, after storage confirmed the object. Idempotent: a second call
 /// answers the same file and enqueues and audits nothing. `sha256` is the browser's hash;
 /// without it the file is flagged `client_hash_missing` and verified by the worker only (D6).
+/// A file with a target goes into its version in the same transaction, so there is no moment in
+/// which the upload is over and the version is still without it (a share could slip in). When the
+/// version refuses it by now (deleted, the item has comments) the file stays an uploaded file that
+/// can be added by hand.
 pub async fn finish(
     conn: &mut PgConnection,
     id: UploadId,
@@ -476,7 +494,91 @@ pub async fn finish(
         ),
     )
     .await?;
+    let target: (Option<Uuid>, Option<Uuid>) =
+        sqlx::query_as("select version_id, slot_id from app.upload_sessions where id = $1")
+            .bind(id.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    if let (Some(version), Some(slot)) = target {
+        let item = ItemInput {
+            slot: SlotId(slot),
+            file: FileRef::Uploaded(row.file_id),
+        };
+        put_item(conn, row.project_id, VersionId(version), item, actor, now).await?;
+    }
     Ok(Outcome::Done(row.file_id))
+}
+
+/// An upload that is still running for a version.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Unfinished {
+    pub version_id: Uuid,
+    pub user_id: Uuid,
+    pub started_at: DateTime<Utc>,
+}
+
+/// The uploads still running for `versions`, whoever sends them and from whichever browser,
+/// oldest first. Empty for a client.
+pub async fn unfinished_for(
+    conn: &mut PgConnection,
+    versions: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<Vec<Unfinished>, sqlx::Error> {
+    if versions.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as("select version_id, user_id, started_at from app.unfinished_uploads($1, $2)")
+        .bind(versions)
+        .bind(now)
+        .fetch_all(conn)
+        .await
+}
+
+/// Stop waiting for the unfinished uploads of a version (`version.share`, the caller's check and
+/// the database's): their time ends now, the worker cleans up. Answers how many. An upload that
+/// is being completed is not touched: it is seconds from done.
+pub async fn stop_for_version(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    version: VersionId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<u32>, sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let here: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.versions where id = $1 and project_id = $2)",
+    )
+    .bind(version.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !here {
+        return Ok(Outcome::NotFound);
+    }
+    let stopped: Vec<Uuid> = sqlx::query_scalar("select app.version_stop_uploads($1, $2)")
+        .bind(version.as_uuid())
+        .bind(now)
+        .fetch_all(&mut *conn)
+        .await?;
+    if !stopped.is_empty() {
+        record(
+            conn,
+            audit_entry(
+                by,
+                "version.uploads_stopped",
+                "version",
+                version.as_uuid(),
+                json!({ "project": project, "uploads": stopped }),
+                now,
+            ),
+        )
+        .await?;
+    }
+    Ok(Outcome::Done(
+        u32::try_from(stopped.len()).unwrap_or(u32::MAX),
+    ))
 }
 
 /// The context user (sessions are only ever touched by their creator).

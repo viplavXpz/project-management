@@ -194,6 +194,7 @@ describe('studio bar by state', () => {
 			madeOn: 'today',
 			mayShare: true,
 			shareBlocked: '',
+			uploading: [],
 			fixed: null,
 			mayAssign: true,
 			mayUpload: true,

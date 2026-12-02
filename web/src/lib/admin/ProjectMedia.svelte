@@ -3,7 +3,6 @@
 	import { page } from '$app/state';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
-	import { formatInstant } from '$lib/format';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';

@@ -31,6 +31,7 @@ async fn upload_brief(w: &MediaWorld, user: UserId, name: &str, note: Option<&st
                 filename: name,
                 size: 2048,
                 note,
+                target: None,
             },
             "memory-upload-1",
             (upload, file),

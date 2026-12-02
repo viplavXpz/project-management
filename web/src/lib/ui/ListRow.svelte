@@ -113,6 +113,8 @@
 	}
 	.name {
 		min-width: 0;
+		hyphens: auto;
+		overflow-wrap: break-word;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}

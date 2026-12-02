@@ -31,7 +31,6 @@ export type OnBehalfStudio = S['OnBehalfStudio'];
 export type HistoryKind = S['HistoryKind'];
 export type HistoryEntryClient = S['HistoryEntryClient'];
 export type HistoryEntryStudio = S['HistoryEntryStudio'];
-export type HistoryEntry = HistoryEntryClient | HistoryEntryStudio;
 export type PlanConfirmedFacts = S['PlanConfirmedFacts'];
 export type DateChangeFacts = S['DateChangeFacts'];
 export type FinalsFacts = S['FinalsFacts'];

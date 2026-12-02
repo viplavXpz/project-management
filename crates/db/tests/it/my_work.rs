@@ -101,9 +101,11 @@ async fn assign_whole(s: &StudioFixture, project: ProjectId, m: MilestoneId, use
 }
 
 async fn run_mine(w: &World, user: UserId, limit: i64) -> (Vec<db::my_work::WorkRow>, bool) {
-    with_user_read_only(&w.db.app, user, async |c| mine(c, user, limit).await)
-        .await
-        .unwrap()
+    with_user_read_only(&w.db.app, user, async |c| {
+        mine(c, user, limit, chrono::Utc::now()).await
+    })
+    .await
+    .unwrap()
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]

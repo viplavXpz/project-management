@@ -30,12 +30,6 @@ export function loadSending(f: typeof fetch = fetch): Promise<Sending | null> {
 	return cached;
 }
 
-/** Forget what was read (tests). */
-export function resetSending() {
-	cached = null;
-	reachCache.clear();
-}
-
 /** Who among the client's people the portal can reach. Invited (or expired) people who have not
  *  signed in get no message (the notifier skips them), so the words must say so. */
 export interface Reach {

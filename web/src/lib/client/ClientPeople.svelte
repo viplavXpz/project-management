@@ -5,6 +5,7 @@
 	 * server lists an invited colleague only once they signed in (a hidden invitation must look
 	 * like a real one), and without the line people invite twice.
 	 */
+	import { firstName } from '$lib/project/contact';
 	import { onMount, tick } from 'svelte';
 	import { sendJson } from '$lib/api/client';
 	import type { ClientProgress } from '$lib/home/types';
@@ -16,7 +17,7 @@
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { keepDraft, readDraft } from '$lib/review/draft-store';
-	import { firstName, mailTo, roleFor, roleWords } from './words';
+	import { mailTo, roleFor, roleWords } from './words';
 
 	let { data }: {
 		data: {

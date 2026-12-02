@@ -70,9 +70,9 @@
 	{/if}
 	<div class="end">
 		{@render bell?.()}
-		<Menu label="Account, {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
+		<Menu label="{initials}, account of {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
 			{#snippet trigger({ props })}
-				<button {...props} type="button" class="btn icon" data-testid="account"><span class="initials" aria-hidden="true">{initials}{#if mark}<span class="dot" data-testid="account-mark"></span>{/if}</span></button>
+				<button {...props} type="button" class="btn icon" data-testid="account"><span class="initials">{initials}{#if mark}<span class="dot" data-testid="account-mark"></span>{/if}</span></button>
 			{/snippet}
 		</Menu>
 	</div>

@@ -28,6 +28,7 @@
 	import { confirmAction, confirmState } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf, NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import AgreedFields from './AgreedFields.svelte';
+	import Permanent from './Permanent.svelte';
 	import {
 		choicesOf,
 		recordLabel,
@@ -525,9 +526,7 @@
 			/>
 			<FormMessage {message} />
 			<div class="foot">
-				<p class="permanent" data-testid="record-permanent">
-					{client} sees this. It can't be undone. To correct it, record a new answer: both stay in the history.
-				</p>
+				<Permanent reader={client} />
 				<div class="ui-dialog__actions">
 					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Go back</button>
 					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record">
@@ -667,11 +666,6 @@
 			margin-bottom: calc(-1 * var(--space-4));
 			padding-inline: var(--space-4);
 		}
-	}
-	.permanent {
-		margin: 0;
-		font: var(--t-label);
-		font-weight: 400;
 	}
 	form .ui-dialog__actions {
 		margin-top: 0;

@@ -112,6 +112,7 @@ impl ActionGroup {
                     "version.released",
                     "version.shared",
                     "version.unshared",
+                    "version.uploads_stopped",
                     "version.withdrawn",
                 ],
                 &["file", "brief", "slot", "model_view", "watermark"],

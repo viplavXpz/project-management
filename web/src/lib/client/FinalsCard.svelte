@@ -12,7 +12,7 @@
 	import Icon from '$lib/ui/Icon.svelte';
 	import { DOWNLOAD } from '$lib/ui/icons';
 	import { useMutator } from '$lib/ui/mutate.svelte';
-	import { downloadFile } from './download';
+	import { downloadFile } from '$lib/project/download';
 	import { finalStarted, startedFinals } from './finals-seen';
 
 	let { id, userId, ready, main, readOnly = false }: {

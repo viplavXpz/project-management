@@ -1,4 +1,4 @@
-/** Downloading one file of a project for a client: a logged link, then the browser saves it. */
+/** Downloading one file of a project (either side): a logged link, then the browser saves it. */
 import { api } from '$lib/api/client';
 import { DOWNLOAD_UNAVAILABLE, clickDownload, saveFromUrl } from '$lib/media/download';
 import type { DownloadLink } from '$lib/media/types';

@@ -7,6 +7,7 @@
 import { dayText, viaPhrase } from '$lib/project/history';
 import { firstName } from '$lib/project/contact';
 import type { components } from '$lib/api/schema';
+import { uploaderNames } from '$lib/project/versions';
 import type { RoundPanelClient, RoundPanelStudio } from './dialogs';
 import { isStudioComment, isUnsent, type Comment } from './types';
 
@@ -127,6 +128,8 @@ export type BarKey =
 	| 'choose'
 	| 'said'
 	| 'record'
+	| 'write'
+	| 'stop'
 	| 'upload'
 	| 'delivery';
 
@@ -327,6 +330,8 @@ export interface StudioBarInput {
 	mayShare: boolean;
 	/** Why it cannot be shared now ("2 files are still being prepared"). */
 	shareBlocked: string;
+	/** Who still sends a file to this draft. */
+	uploading: string[];
 	fixed: { made: number; total: number } | null;
 	mayAssign: boolean;
 	mayUpload: boolean;
@@ -347,7 +352,9 @@ export interface StudioBarInput {
 export function studioBar(i: StudioBarInput): Bar {
 	const p = i.panel;
 	const said: BarButton | undefined = p.may_record ? { key: 'said', label: 'Client said…' } : undefined;
-	const menu = said ? [said] : [];
+	// The picture takes a comment too, with "The client said this" chosen already.
+	const write: BarButton | undefined = p.may_record ? { key: 'write', label: 'Note their words on the picture' } : undefined;
+	const menu = write ? [write] : [];
 	if (i.final) return { note: ['Final files'], second: { key: 'delivery', label: 'Open final delivery' }, menu: [] };
 	if (p.approved) {
 		const b = p.approved.on_behalf;
@@ -361,7 +368,12 @@ export function studioBar(i: StudioBarInput): Bar {
 		const note = [`From ${i.madeBy}, ${i.madeOn}`];
 		if (i.shareBlocked) note.push(i.shareBlocked);
 		else if (i.fixed && i.fixed.total > 0) note.push(`${i.fixed.made} of ${count(i.fixed.total, 'comment')} fixed`);
-		return { note, main: i.mayShare ? { key: 'share', label: 'Share with client' } : undefined, menu: [] };
+		return {
+			note,
+			main: i.mayShare && !i.shareBlocked ? { key: 'share', label: 'Share with client' } : undefined,
+			second: i.mayUpload ? { key: 'upload', label: 'Add files' } : undefined,
+			menu: i.mayShare && i.uploading.length > 0 ? [{ key: 'stop', label: `Stop waiting for ${uploaderNames(i.uploading)}` }] : []
+		};
 	}
 	if (!p.is_current) {
 		return {
@@ -374,10 +386,11 @@ export function studioBar(i: StudioBarInput): Bar {
 		return {
 			note: [`${count(p.logged.length, 'comment')} from the client, not recorded yet`],
 			main: { key: 'record', label: `Record ${count(p.logged.length, 'comment')}` },
+			second: said,
 			menu
 		};
 	}
-	if (p.extra_pending) return { note: ['The client asked for an extra round.', 'Work waits for an answer.'], second: said, menu: [] };
+	if (p.extra_pending) return { note: ['The client asked for an extra round.', 'Work waits for an answer.'], second: said, menu };
 	if (i.unassigned > 0 && i.mayAssign) {
 		const give = i.unassigned - i.disputed;
 		const note = [`${count(i.unassigned, 'comment')} to give out`];
@@ -389,10 +402,10 @@ export function studioBar(i: StudioBarInput): Bar {
 				: i.unassigned < 10
 					? { key: 'give_all', label: i.person ? `Give ${what} to ${firstName(i.person)}` : `Give ${what} to…` }
 					: { key: 'choose', label: 'Choose who gets them' };
-		return { note, main, second: said, menu: [] };
+		return { note, main, second: said, menu };
 	}
 	if (i.mine > 0 && i.mayUpload) {
-		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, menu };
+		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, second: said, menu };
 	}
 	if (i.open > 0) {
 		const all = i.done === i.open;
@@ -400,14 +413,14 @@ export function studioBar(i: StudioBarInput): Bar {
 			note: [all ? 'Every comment is done' : `${i.done} of ${count(i.open, 'comment')} done`],
 			main: all && i.mayUpload ? { key: 'upload', label: 'New version' } : undefined,
 			second: said,
-			menu: []
+			menu
 		};
 	}
 	const note = [`With ${i.company}${i.givenOn ? ` since ${i.givenOn}` : ''}`];
 	if (p.nobody_can_send || p.nobody_can_approve) {
 		note.push(`No one at ${i.company} can ${p.nobody_can_send ? 'send feedback' : 'approve'} here`);
 	} else if (i.due) note.push(i.due);
-	return { note, second: said, menu: [] };
+	return { note, second: said, menu };
 }
 
 // ---- Small ones -----------------------------------------------------------------------------

@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
 	checkedLine,
-	recordKind,
-	recordPayload,
 	sendPayload,
 	submitBatch,
 	submitSend,
@@ -29,19 +27,6 @@ describe('send_payload_is_what_was_shown', () => {
 		const a = await submitSend(fetchFn, '/send', {});
 		expect(a.changed).toBeNull();
 		expect(a.round).toEqual({ joins_round: null, round_next: { number: 2, limit: 3, extra: false } });
-	});
-});
-
-describe('record_payload_is_what_was_shown', () => {
-	it('sends the logged comments and checkable comments shown, the checks given and the agreement', () => {
-		const shown: BatchShown = { comments: ['l1'], verdicts: ['a1', 'a2'] };
-		expect(recordPayload(shown, { a1: true, a2: false }, { i2: true }, agreed)).toEqual({
-			logged: ['l1'],
-			checkable: ['a1', 'a2'],
-			verdicts: [{ comment_id: 'a1', verified: true }],
-			approve_items: ['i2'],
-			agreed
-		});
 	});
 });
 
@@ -78,17 +63,6 @@ describe('batch_changed_rerenders', () => {
 			})) as unknown as typeof fetch;
 		const r = await submitBatch(fetchFn, '/record', {}, 'logged');
 		expect(r.changed).toEqual({ comments: ['l2'], verdicts: ['a1'] });
-	});
-});
-
-describe('recorded answer without comments (gate P-2)', () => {
-	it('records a round with logged comments, an answer with checks or approvals only, else nothing', () => {
-		expect(recordKind({ comments: ['l1'], verdicts: [] }, {}, {})).toBe('round');
-		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: true }, {})).toBe('answer');
-		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: false }, { i1: true })).toBe('answer');
-		expect(recordKind({ comments: [], verdicts: ['a1'] }, { a1: false }, { i1: false })).toBe('nothing');
-		// A tick on a comment the dialog no longer lists does not count.
-		expect(recordKind({ comments: [], verdicts: [] }, { gone: true }, {})).toBe('nothing');
 	});
 });
 

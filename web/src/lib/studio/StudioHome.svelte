@@ -143,6 +143,8 @@
 	.name {
 		display: grid;
 		min-width: 0;
+		hyphens: auto;
+		overflow-wrap: break-word;
 		color: var(--text-2);
 	}
 	.name a {

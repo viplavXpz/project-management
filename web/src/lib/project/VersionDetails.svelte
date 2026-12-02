@@ -40,6 +40,7 @@
 		actions,
 		canManageSlots,
 		projectWatermark,
+		company,
 		onreplace
 	}: {
 		projectId: string;
@@ -52,6 +53,7 @@
 		actions: VersionActions;
 		canManageSlots: boolean;
 		projectWatermark: boolean | null;
+		company: string;
 		onreplace: (item: ItemStudio) => void;
 	} = $props();
 
@@ -148,7 +150,7 @@
 
 <div class="details" data-testid="version-editor">
 	{#if version.kind === 'review'}
-		<ShareBar {projectId} {version} {actions} {projectWatermark} />
+		<ShareBar {projectId} {version} {actions} {projectWatermark} {company} milestoneName={milestone.name} />
 	{/if}
 	{#if arriving}<p class="hint" role="status">{arriving.label}</p>{/if}
 

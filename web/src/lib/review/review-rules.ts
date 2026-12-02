@@ -1,4 +1,3 @@
-import { dayMonth } from './round-lines';
 
 /**
  * Small pure rules of the review page (Plan 4 fix round B): what the page decides in
@@ -30,9 +29,4 @@ export function noteDetail(note: string | null | undefined): string {
 /** P-14: refresh when the page comes back unless it just refreshed (focus and visibility both fire). */
 export function shouldRefresh(lastMs: number, nowMs: number, minGapMs = 3000): boolean {
 	return nowMs - lastMs >= minGapMs;
-}
-
-/** STUDIO-9: "Record their answer" leads somewhere only with something to record. */
-export function recordAnswerOpen(n: { logged: number; checkable: number; approvable: number }): boolean {
-	return n.logged > 0 || n.checkable > 0 || n.approvable > 0;
 }

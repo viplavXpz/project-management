@@ -19,7 +19,7 @@
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
-	import { addYears, istToday, rowDay } from '$lib/format';
+	import { istToday, rowDay } from '$lib/format';
 	import MediaStage from '$lib/media/MediaStage.svelte';
 	import { formatBytes, formatDuration } from '$lib/media/format';
 	import type { Marking } from '$lib/media/gestures';
@@ -48,7 +48,7 @@
 	import RequestCard from '$lib/review/RequestCard.svelte';
 	import ReviewActions from '$lib/review/ReviewActions.svelte';
 	import RoundsDialog from '$lib/review/RoundsDialog.svelte';
-	import { fromNorm, type ContentBox } from '$lib/review/anchors';
+	import { type ContentBox } from '$lib/review/anchors';
 	import { isStudioPanel, type ListedComment, type RoundPanel } from '$lib/review/dialogs';
 	import { keepDraft, keepRoom, readDraft, readRoom, type RoomMemory } from '$lib/review/draft-store';
 	import type { LookSetting, PinData, PinMarker } from '$lib/review/pins';
@@ -58,10 +58,8 @@
 	import { authorName, isStudioComment, isUnsent, type AnchorBody, type Comment } from '$lib/review/types';
 	import { shouldRefresh } from '$lib/review/review-rules';
 	import Dialog from '$lib/ui/Dialog.svelte';
-	import Icon from '$lib/ui/Icon.svelte';
 	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
 	import Popover from '$lib/ui/Popover.svelte';
-	import { CLOSE } from '$lib/ui/icons';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
@@ -848,13 +846,11 @@
 					shareBlocked: acts?.share ? (shareBlockReason(sv, { archived: data.project.archived, milestoneKind: (data.milestone?.kind ?? 'review') as MilestoneKind }) ?? '') : '',
 					fixed: fixedCount,
 					mayAssign: writable && can.has('comment.assign'),
+					uploading: sv.uploading ?? [],
 					mayUpload: writable && can.has('version.upload'),
 					givenOn: sv.shared_at ? rowDay(sv.shared_at.slice(0, 10)) : ''
 				}
 			: null
-	);
-	const recordMin = $derived(
-		data.side === 'studio' && 'created_on' in data.project && data.project.created_on ? addYears(data.project.created_on as string, -1) : undefined
 	);
 	let choosing = $state(false);
 
@@ -1142,7 +1138,7 @@
 					{person}
 					people={data.side === 'studio' ? data.people : null}
 					{me}
-					{recordMin}
+					{waitingRounds}
 					onadd={() => commentWhole()}
 					onwrite={writeForClient}
 					onchoose={() => (choosing = true)}

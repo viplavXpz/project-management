@@ -63,6 +63,7 @@ async fn openapi_lists_all_routes(pool: PgPool) {
         ("/api/projects/{id}/files/{fid}/media", &["get"]),
         ("/api/projects/{id}/media-settings", &["put"]),
         ("/api/projects/{id}/versions/{vid}/share", &["post"]),
+        ("/api/projects/{id}/versions/{vid}/stop-uploads", &["post"]),
         ("/api/projects/{id}/versions/{vid}/unshare", &["post"]),
         ("/api/projects/{id}/versions/{vid}/release", &["post"]),
         ("/api/projects/{id}/watermark", &["put"]),

@@ -6,9 +6,10 @@
 //!   transaction refuses or fails, the multipart upload is aborted again (`expire_uploads` and the
 //!   bucket lifecycle are the backstops). An optional `version_id` with `slot_id` or `slot_name`
 //!   checks the target up front (the version is editable and of the file's kind; a new slot name
-//!   creates the slot; with neither, a new slot named `Item N`, or `Master N` for a final, is
+//!   creates the slot; with neither, a new slot named `Item N`, or `Final file N` for a final, is
 //!   made: never a name from the file), so nobody uploads 10 GB into a frozen version; the
-//!   browser attaches the file with `PUT .../versions/{vid}/items/{sid}` after completing.
+//!   complete puts the file into the version in its own transaction (the browser's
+//!   `PUT .../versions/{vid}/items/{sid}` after it changes nothing then).
 //!   Briefs: at most 2 GiB each (`422 brief_too_large`) and 20 GiB per project (`422 brief_quota`).
 //! - `POST /api/uploads/{uid}/parts`: presigned part URLs (1 h), at most 50 per call.
 //! - `GET /api/uploads/{uid}`: the session with the parts storage already holds (`ListParts`).
@@ -155,7 +156,7 @@ async fn resolve_target(
         // No slot named: a new one with a neutral name, never one taken from the file name
         // (which can carry artist names or studio numbering to the client, P-1/S-1).
         let prefix = if purpose == FilePurpose::Final {
-            "Master"
+            "Final file"
         } else {
             "Item"
         };
@@ -266,6 +267,10 @@ async fn begin(
                     filename: &body.filename,
                     size: body.size,
                     note: body.note.as_deref(),
+                    target: body
+                        .version_id
+                        .zip(slot.as_ref())
+                        .map(|(v, (slot, _))| (VersionId(v), *slot)),
                 },
                 &s3_upload,
                 (upload, file),

@@ -24,6 +24,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { beforeNavigate, invalidateAll } from '$app/navigation';
 	import { api, postJson, sendJson } from '$lib/api/client';
+	import type { components } from '$lib/api/schema';
 	import { errorText } from '$lib/admin/errors';
 	import { formatBytes } from '$lib/media/format';
 	import type { SlotView, VersionStudio } from '$lib/media/types';
@@ -58,8 +59,9 @@
 		milestoneName,
 		label = 'Upload',
 		main = false,
+		bare = false,
 		replace = null,
-		fixes = [],
+		fixes: given,
 		disabled = false,
 		onadded
 	}: {
@@ -69,7 +71,10 @@
 		milestoneName: string;
 		label?: string;
 		main?: boolean;
+		/** Without its own button: the page opens the chooser with `choose()` (the review room's bar). */
+		bare?: boolean;
 		replace?: { id: string; name: string } | null;
+		/** Left out, the sheet asks the server for the milestone's open client comments. */
 		fixes?: FixOption[];
 		disabled?: boolean;
 		onadded?: (info: { versionId: string; files: number }) => void;
@@ -95,6 +100,8 @@
 	let targets = $state<FileTarget[]>([]);
 	let problems = $state<(string | null)[]>([]);
 	let ticks = $state<string[]>([]);
+	let found = $state<FixOption[]>([]);
+	const fixes = $derived(given ?? found);
 	let slots = $state<SlotView[]>([]);
 	let mid = $state<string | null>(null);
 	let draft = $state<VersionStudio | null>(null);
@@ -200,6 +207,16 @@
 			nextNumber = (mine[0]?.number ?? 0) + 1;
 			const s = await api(fetch, `/api/projects/${encodeURIComponent(project)}/milestones/${encodeURIComponent(mid)}/slots`);
 			slots = s.ok ? ((await s.json()) as SlotView[]) : [];
+			found = [];
+			const latest = mine.find((v) => v.visibility === 'shared');
+			if (!given && latest && !target) {
+				const c = await api(fetch, `/api/projects/${encodeURIComponent(project)}/versions/${latest.id}/comments`);
+				if (c.ok) {
+					found = ((await c.json()) as components['schemas']['CommentsStudio']).comments
+						.filter((x) => x.side === 'client' && ['open', 'in_progress', 'reopened'].includes(x.status))
+						.map((x) => ({ id: x.id, number: x.number, body: x.body, done: !!x.done }));
+				}
+			}
 		} catch {
 			error = NETWORK_ERROR;
 		}
@@ -340,7 +357,7 @@
 	ondragleave={() => (dragging = false)}
 	ondrop={onDrop}
 >
-	<button
+	{#if !bare}<button
 		type="button"
 		class={main ? 'btn' : 'btn quiet'}
 		bind:this={button}
@@ -349,7 +366,7 @@
 		data-testid="add-files"
 	>
 		<Icon path={UPLOAD} />{label}<span class="sr-only"> to {milestoneName}</span>
-	</button>
+	</button>{/if}
 	<input bind:this={input} type="file" multiple {accept} hidden data-testid="add-files-input" onchange={(e) => picked(e.currentTarget.files)} />
 	{#if live}
 		<p class="progress" role="status" data-testid="add-files-progress">{live}</p>

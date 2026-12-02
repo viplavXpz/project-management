@@ -20,7 +20,7 @@
 	{#if data.inApp && !dismissed}
 		<div class="hint" role="note" data-testid="inapp-hint">
 			<span>For the best experience, open in Chrome/Safari.</span>
-			<button type="button" class="btn secondary" onclick={dismiss}>Dismiss</button>
+			<button type="button" class="btn quiet" onclick={dismiss}>Dismiss</button>
 		</div>
 	{/if}
 	<main class="center">
@@ -31,6 +31,8 @@
 
 <style>
 	.shell {
+		display: flex;
+		flex-direction: column;
 		min-height: 100dvh;
 	}
 	.hint {
@@ -48,6 +50,7 @@
 		padding: 0 var(--space-4);
 	}
 	.center {
+		width: 100%;
 		max-width: 26rem;
 		margin: 0 auto;
 		padding: var(--space-6) var(--space-4);
@@ -56,5 +59,12 @@
 		color: var(--text-strong);
 		font: var(--t-strong);
 		margin: 0 0 var(--space-6);
+	}
+	/* A large screen: in the middle, a little above it. A phone keeps it at the top (the keyboard). */
+	@media (min-width: 768px) and (min-height: 640px) {
+		.center {
+			margin-block: auto;
+			padding-bottom: 14vh;
+		}
 	}
 </style>

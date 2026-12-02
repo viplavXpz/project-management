@@ -129,6 +129,9 @@ h4 {
 	color: var(--text-strong);
 	font: var(--t-head);
 	margin: 0 0 var(--space-3);
+	/* Long (German) names break with a hyphen where the browser can, anywhere before they overflow. */
+	hyphens: auto;
+	overflow-wrap: break-word;
 }
 
 h1 {

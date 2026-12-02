@@ -264,6 +264,10 @@ pub struct VersionStudio {
     /// Whether the caller created it (the creator may delete it with the upload capability).
     pub created_by_me: bool,
     pub created_at: String,
+    /// Who still has a file on its way to this version (a name once; `"Studio"` without
+    /// `people.view_artist_names`). Sharing is refused (`upload_unfinished`) until it is empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub uploading: Vec<String>,
     pub items: Vec<ItemStudio>,
 }
 
@@ -307,8 +311,33 @@ fn opt_instant(t: Option<DateTime<Utc>>) -> Option<String> {
     t.map(instant)
 }
 
-fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>, me: UserId) -> VersionStudio {
+/// What a studio version shows beside its row.
+struct Around {
+    /// Names of the creators and uploaders, when the caller may see them.
+    names: HashMap<Uuid, String>,
+    /// The people with an unfinished upload, per version.
+    uploading: HashMap<Uuid, Vec<Uuid>>,
+}
+
+impl Around {
+    fn name(&self, user: Uuid) -> String {
+        self.names
+            .get(&user)
+            .cloned()
+            .unwrap_or_else(|| "Studio".to_string())
+    }
+}
+
+fn studio_view(v: VersionRow, around: &Around, me: UserId) -> VersionStudio {
+    let mut uploading: Vec<String> = Vec::new();
+    for user in around.uploading.get(&v.id.as_uuid()).into_iter().flatten() {
+        let name = around.name(*user);
+        if !uploading.contains(&name) {
+            uploading.push(name);
+        }
+    }
     VersionStudio {
+        uploading,
         created_by_me: v.created_by == me,
         id: v.id.as_uuid(),
         milestone_id: v.milestone_id.as_uuid(),
@@ -322,10 +351,7 @@ fn studio_view(v: VersionRow, names: &HashMap<Uuid, String>, me: UserId) -> Vers
         watermark_mode: v.watermark_mode,
         shared_at: opt_instant(v.shared_at),
         released_at: opt_instant(v.released_at),
-        created_by: names
-            .get(&v.created_by.as_uuid())
-            .cloned()
-            .unwrap_or_else(|| "Studio".to_string()),
+        created_by: around.name(v.created_by.as_uuid()),
         created_at: instant(v.created_at),
         items: v
             .items
@@ -403,21 +429,38 @@ fn client_view(
     })
 }
 
-/// Creator names for `rows` when the caller may see them; empty otherwise (every creator is
-/// then `"Studio"`).
-async fn creator_names(
+/// The unfinished uploads of `rows`, and the names of creators and uploaders when the caller may
+/// see them (without, each is `"Studio"`).
+async fn around(
     c: &mut PgConnection,
     p: &Principal,
     project: ProjectId,
     rows: &[VersionRow],
-) -> Result<HashMap<Uuid, String>, sqlx::Error> {
-    if !can(p, Cap::PeopleViewArtistNames, Some(project)) {
-        return Ok(HashMap::new());
+    now: DateTime<Utc>,
+) -> Result<Around, sqlx::Error> {
+    // A version the client has, or had, takes no more files: nothing to ask for it.
+    let open: Vec<Uuid> = rows
+        .iter()
+        .filter(|v| !v.ever_shared && !v.ever_released)
+        .map(|v| v.id.as_uuid())
+        .collect();
+    let mut uploading: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for u in db::uploads::unfinished_for(c, &open, now).await? {
+        uploading.entry(u.version_id).or_default().push(u.user_id);
     }
-    let mut ids: Vec<Uuid> = rows.iter().map(|v| v.created_by.as_uuid()).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    db::tasks::display_names(c, &ids).await
+    let names = if can(p, Cap::PeopleViewArtistNames, Some(project)) {
+        let mut ids: Vec<Uuid> = rows
+            .iter()
+            .map(|v| v.created_by.as_uuid())
+            .chain(uploading.values().flatten().copied())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        db::tasks::display_names(c, &ids).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(Around { names, uploading })
 }
 
 /// Whether a studio caller may see this version: everything with `version.view_internal`,
@@ -434,12 +477,13 @@ async fn studio_version(
     p: &Principal,
     project: ProjectId,
     id: VersionId,
+    now: DateTime<Utc>,
 ) -> Result<VersionStudio, ApiError> {
     let v = db::versions::get_studio(c, project, id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let names = creator_names(c, p, project, std::slice::from_ref(&v)).await?;
-    Ok(studio_view(v, &names, p.user_id))
+    let around = around(c, p, project, std::slice::from_ref(&v), now).await?;
+    Ok(studio_view(v, &around, p.user_id))
 }
 
 /// The version a write targets, with the write capability for its kind; otherwise `404`.
@@ -518,18 +562,19 @@ async fn list(
             Ok(Json(out).into_response())
         }
         Side::Studio => {
-            let (rows, names) = with_user(&state.db, p.user_id, async |c| {
+            let now = state.clock.now();
+            let (rows, around) = with_user(&state.db, p.user_id, async |c| {
                 if !crate::scope::project_visible(c, project).await? {
                     return Err(ApiError::NotFound);
                 }
                 let rows = db::versions::list_studio(c, project, milestone, internal).await?;
-                let names = creator_names(c, &p, project, &rows).await?;
-                Ok::<_, ApiError>((rows, names))
+                let around = around(c, &p, project, &rows, now).await?;
+                Ok::<_, ApiError>((rows, around))
             })
             .await?;
             let out: Vec<VersionStudio> = rows
                 .into_iter()
-                .map(|v| studio_view(v, &names, p.user_id))
+                .map(|v| studio_view(v, &around, p.user_id))
                 .collect();
             Ok(Json(out).into_response())
         }
@@ -567,13 +612,14 @@ async fn get_one(
             Ok(Json(client_view(v, &names)?).into_response())
         }
         Side::Studio => {
+            let now = state.clock.now();
             let v = with_user(&state.db, p.user_id, async |c| {
                 let v = db::versions::get_studio(c, project, id)
                     .await?
                     .filter(|v| studio_may_view(&p, project, v))
                     .ok_or(ApiError::NotFound)?;
-                let names = creator_names(c, &p, project, std::slice::from_ref(&v)).await?;
-                Ok::<_, ApiError>(studio_view(v, &names, p.user_id))
+                let around = around(c, &p, project, std::slice::from_ref(&v), now).await?;
+                Ok::<_, ApiError>(studio_view(v, &around, p.user_id))
             })
             .await?;
             Ok(Json(v).into_response())
@@ -638,7 +684,7 @@ async fn create(
             )
             .await?,
         )?;
-        studio_version(c, &p, project, id).await
+        studio_version(c, &p, project, id, now).await
     })
     .await?;
     Ok((StatusCode::CREATED, Json(view)).into_response())
@@ -698,7 +744,7 @@ async fn update(
             )
             .await?,
         )?;
-        studio_version(c, &p, project, id).await
+        studio_version(c, &p, project, id, now).await
     })
     .await?;
     Ok(Json(view))
@@ -790,7 +836,7 @@ async fn set_items(
     let view = with_user(&state.db, p.user_id, async |c| {
         writable(c, &p, project, id).await?;
         outcome_of(db::versions::set_items(c, project, id, &items, p.user_id, now).await?)?;
-        studio_version(c, &p, project, id).await
+        studio_version(c, &p, project, id, now).await
     })
     .await?;
     Ok(Json(view))
@@ -836,7 +882,7 @@ async fn put_item(
             db::versions::put_item(c, project, id, ItemInput { slot, file }, p.user_id, now)
                 .await?,
         )?;
-        studio_version(c, &p, project, id).await
+        studio_version(c, &p, project, id, now).await
     })
     .await?;
     Ok(Json(view))
@@ -863,7 +909,7 @@ async fn remove_item(
     let view = with_user(&state.db, p.user_id, async |c| {
         writable(c, &p, project, id).await?;
         outcome_of(db::versions::remove_item(c, project, id, slot, p.user_id, now).await?)?;
-        studio_version(c, &p, project, id).await
+        studio_version(c, &p, project, id, now).await
     })
     .await?;
     Ok(Json(view))

@@ -21,6 +21,7 @@ async fn a_retried_complete_refreshes_completing_since(pool: PgPool) {
         filename: "a.mp4",
         size: 10,
         note: None,
+        target: None,
     };
     let Outcome::Done(row) = run(&w, lead, async |c| {
         uploads::begin(c, p1, lead, &u, "s3", ids, now()).await

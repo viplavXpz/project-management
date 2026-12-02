@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { codeText } from '$lib/admin/errors';
@@ -111,6 +112,14 @@
 		clashShown = c;
 		clashOpen = true;
 	}
+	// The studio home's "Fix": the double-booking it named opens at once (the address is then tidied).
+	onMount(() => {
+		const [person, from] = (page.url.searchParams.get('clash') ?? '').split('~');
+		if (!person) return;
+		const mine = clashes.filter((c) => c.personId === person);
+		const c = mine.find((x) => x.start <= from && from <= x.end) ?? mine.find((x) => x.start >= from) ?? mine[0];
+		if (c) openClash(c);
+	});
 	let showAllClashes = $state(false);
 	let legendOpen = $state(false);
 	/** Days one press of back or forward moves: about half of what the zoom shows. */

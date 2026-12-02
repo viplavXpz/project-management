@@ -63,26 +63,12 @@ export function clientReviewVersions<V extends { kind: string }>(versions: V[]):
 	return versions.filter((v) => v.kind !== 'final');
 }
 
-/** "V3 (client: Version 1)" once it has a client number, otherwise "V3". */
-export function studioFullTitle(v: Pick<VersionStudio, 'number' | 'client_number'>): string {
-	return v.client_number ? `${studioTitle(v)} (client: Version ${v.client_number})` : studioTitle(v);
-}
-
 const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
 
 /** "2 Dec" (in the studio's time zone, like every other date in the portal). */
 export function shortDay(instant: string): string {
 	const d = new Date(instant);
 	return Number.isNaN(d.getTime()) ? '' : DAY.format(d);
-}
-
-/** Where a version stands for the studio: "Shared 2 Dec", "Released 2 Dec", "Internal", … */
-export function visibilityText(
-	v: Pick<VersionStudio, 'kind' | 'visibility' | 'ever_shared' | 'shared_at' | 'released_at'>
-): string {
-	if (v.kind === 'final') return v.released_at ? `Released ${shortDay(v.released_at)}` : 'Not released yet';
-	if (v.visibility === 'shared') return v.shared_at ? `Shared ${shortDay(v.shared_at)}` : 'Shared';
-	return v.ever_shared ? 'Internal (was shared, now taken back)' : 'Internal';
 }
 
 export type StatusTone = 'busy' | 'ok' | 'bad';
@@ -206,13 +192,21 @@ export function versionActions(v: VersionStudio, ctx: VersionContext): VersionAc
 	};
 }
 
+/** Who a draft waits for: "Omar", "Omar and Meera". */
+export function uploaderNames(names: readonly string[]): string {
+	const said = names.map((n) => (n === 'Studio' ? 'someone at the studio' : n));
+	return said.length <= 1 ? (said[0] ?? 'someone') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`;
+}
+
 /** Why a review version cannot be shared yet (the API's refusals, as sentences), or null. */
 export function shareBlockReason(
-	v: Pick<VersionStudio, 'items'>,
+	v: Pick<VersionStudio, 'items' | 'uploading'>,
 	ctx: Pick<VersionContext, 'archived' | 'milestoneKind'>
 ): string | null {
 	if (ctx.archived) return 'This project is archived, so nothing can be shared.';
 	if (ctx.milestoneKind === 'internal') return "Versions on an internal milestone can't be shared with the client.";
+	// Whoever sends it, from whichever browser (critique M2; the server refuses it too).
+	if (v.uploading?.length) return `${uploaderNames(v.uploading)} ${v.uploading.length === 1 ? 'is' : 'are'} still sending files to this draft.`.replace(/^./, (c) => c.toUpperCase());
 	if (v.items.length === 0) return 'Add at least one file before sharing.';
 	const waiting = v.items.filter((i) => i.file.status !== 'ready');
 	if (waiting.length === 0) return null;
@@ -258,16 +252,6 @@ export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCa
 	return out;
 }
 
-/** The share confirmation's wording: "Share V2 with the client? They will see 3 items". */
-export function shareQuestion(v: VersionStudio): { title: string; body: string; items: string[] } {
-	const asClient = v.client_number ? `Version ${v.client_number}` : 'the next client version number';
-	return {
-		title: `Share ${listTitle(v)} with the client?`,
-		body: `They will see ${plural(v.items.length, 'item')}, as ${asClient}, with item names only (never file names):`,
-		items: v.items.map((i) => i.slot_name)
-	};
-}
-
 /** Group versions under their milestones, in milestone order, newest version first. */
 export function groupByMilestone<M extends { id: string; position: number }, V extends { milestone_id: string }>(
 	milestones: M[],
@@ -311,9 +295,10 @@ export function listTitle(v: Pick<VersionStudio, 'number' | 'client_number' | 'k
 
 /** Where a version stands for the studio, for a Status: draft, preparing, failed, with the client, released. */
 export function versionStanding(
-	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items'>
+	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items' | 'uploading'>
 ): { kind: 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk'; text: string } {
-	if (v.released_at) return { kind: 'done', text: 'Released' };
+	if (v.released_at) return { kind: 'done', text: 'Delivered' };
+	if (v.uploading?.length) return { kind: 'in_progress', text: 'Files arriving' };
 	const failed = v.items.filter((i) => i.file.status !== 'ready' && isSettled(i.file.status)).length;
 	if (failed > 0) return { kind: 'at_risk', text: failed === 1 ? 'A file failed' : `${failed} files failed` };
 	const preparing = v.items.filter((i) => !isSettled(i.file.status)).length;

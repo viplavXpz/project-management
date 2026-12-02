@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	recordAnswerOpen,
 	hasSnapshot,
 	noteDetail,
 	scrollToRevealPoint,
@@ -32,12 +31,5 @@ describe('review_page_rules', () => {
 		expect(shouldRefresh(1000, 1500)).toBe(false);
 		expect(shouldRefresh(1000, 4000)).toBe(true);
 		expect(shouldRefresh(0, 10)).toBe(false);
-	});
-
-	it('offers "Record their answer" only when there is something to record (STUDIO-9)', () => {
-		expect(recordAnswerOpen({ logged: 0, checkable: 0, approvable: 0 })).toBe(false);
-		expect(recordAnswerOpen({ logged: 1, checkable: 0, approvable: 0 })).toBe(true);
-		expect(recordAnswerOpen({ logged: 0, checkable: 2, approvable: 0 })).toBe(true);
-		expect(recordAnswerOpen({ logged: 0, checkable: 0, approvable: 1 })).toBe(true);
 	});
 });

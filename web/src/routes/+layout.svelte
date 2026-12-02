@@ -5,7 +5,6 @@
 	import { detectTimeZone } from '$lib/notify/timezone';
 	import { setReactiveZone } from '$lib/zone.svelte';
 	import ConfirmHost from '$lib/ui/ConfirmHost.svelte';
-	import RecordDecisionHost from '$lib/ui/RecordDecisionHost.svelte';
 	import Toaster from '$lib/ui/Toaster.svelte';
 
 	let { children } = $props();
@@ -25,4 +24,4 @@
 {@render children()}
 <Toaster />
 <ConfirmHost />
-<RecordDecisionHost />
+

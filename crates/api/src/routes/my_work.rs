@@ -118,7 +118,16 @@ pub struct WorkItem {
     /// The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
     /// listed under Later.
     pub is_placeholder: bool,
+    /// The dates moved in the last 3 days: where they were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<MovedFrom>,
     pub links: WorkLinks,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct MovedFrom {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -256,6 +265,7 @@ fn item(
             can_set_status: settable,
             can_set_done: finishable,
             is_placeholder: r.dates_placeholder,
+            moved_from: r.moved_from.map(|(start, end)| MovedFrom { start, end }),
             links,
         },
     )
@@ -320,10 +330,11 @@ async fn read(
     if p.side != Side::Studio {
         return Err(ApiError::NotFound);
     }
-    let today = today_ist(state.clock.now());
+    let now = state.clock.now();
+    let today = today_ist(now);
     let (rows, truncated, calendar, fix_rows) =
         with_user_read_only(&state.db, p.user_id, async |c| {
-            let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS).await?;
+            let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
             let calendar = db::calendar::get(c).await?;
             let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
             fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));

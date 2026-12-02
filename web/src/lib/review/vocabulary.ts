@@ -4,7 +4,7 @@
  * feedback due line, and a short summary of a mark. Pure, so it is unit-tested.
  */
 import { IST_DEADLINE } from '$lib/format';
-import { timecode, type Fps } from '$lib/media/frames';
+import { type Fps } from '$lib/media/frames';
 import { dayText } from '$lib/project/history';
 import type { ClientStatus, CommentStatus } from './types';
 import type { AnchorLike } from './anchors';
