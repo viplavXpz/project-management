@@ -426,7 +426,7 @@ pub struct UpdateMilestone {
     #[schema(value_type = Option<NaiveDate>)]
     pub agreed_date: Option<Option<NaiveDate>>,
     /// The planned dates the editor saw (RACE-2): when the milestone's dates are no longer
-    /// these, nothing is saved (`409 milestone_changed`). The web always sends it.
+    /// these, nothing is saved (`409 milestone_changed`). The web sends it with new dates.
     pub expected: Option<ExpectedDates>,
 }
 

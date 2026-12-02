@@ -18578,7 +18578,7 @@
               },
               {
                 "$ref": "#/components/schemas/ExpectedDates",
-                "description": "The planned dates the editor saw (RACE-2): when the milestone's dates are no longer\nthese, nothing is saved (`409 milestone_changed`). The web always sends it."
+                "description": "The planned dates the editor saw (RACE-2): when the milestone's dates are no longer\nthese, nothing is saved (`409 milestone_changed`). The web sends it with new dates."
               }
             ]
           },

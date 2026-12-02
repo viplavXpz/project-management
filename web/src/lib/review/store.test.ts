@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_POLL_MS, POLL_MS, createPoller, mergePage, type Row } from './store-core';
+import { LIVE_POLL_MS, POLL_MS, createPoller, createReadOrder, mergePage, type Row } from './store-core';
 
 const row = (id: string, body: string, number?: number): Row => ({ id, body, number }) as unknown as Row;
 
@@ -27,6 +27,23 @@ describe('store_merges_pages_and_tombstones', () => {
 		const page = { comments: [row('b', 'B2')], removed: ['a'], full: false };
 		const once = mergePage([row('a', 'A'), row('b', 'B')], page);
 		expect(mergePage(once, page)).toEqual(once);
+	});
+});
+
+describe('store_ignores_answers_overtaken_by_a_newer_read (STUDIO-11)', () => {
+	it('drops an older read that arrives after a newer one, so it cannot take a new comment away', () => {
+		const order = createReadOrder();
+		const older = order.start();
+		const newer = order.start();
+		expect(order.accept(newer)).toBe(true);
+		expect(order.accept(older)).toBe(false);
+		expect(order.accept(order.start())).toBe(true);
+	});
+
+	it('keeps answers that arrive in order', () => {
+		const order = createReadOrder();
+		const [a, b] = [order.start(), order.start()];
+		expect([order.accept(a), order.accept(b)]).toEqual([true, true]);
 	});
 });
 

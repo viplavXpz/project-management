@@ -129,12 +129,13 @@
 		if ('start' in changed || placeholderTouched) body.planned_start = f.start;
 		if ('end' in changed || placeholderTouched) body.planned_end = f.end;
 		if (Object.keys(body).length === 0) return;
-		// RACE-2: the dates this card shows; if someone moved the milestone since, the server
-		// refuses (409 milestone_changed) instead of overwriting their change.
-		const payload = {
-			...body,
-			expected: { planned_start: milestone.planned_start, planned_end: milestone.planned_end }
-		};
+		// RACE-2: new dates go with the dates this card shows; if someone moved the milestone
+		// since, the server refuses (409 milestone_changed) instead of overwriting their change.
+		// A rename touches no dates, so it needs no such check.
+		const payload =
+			body.planned_start || body.planned_end
+				? { ...body, expected: { planned_start: milestone.planned_start, planned_end: milestone.planned_end } }
+				: body;
 		const result = await act(() => sendJson(fetch, 'PATCH', base, payload), { done: 'Milestone saved.' }, confirmed);
 		if (result.status === 'ok') {
 			datesTouched = false;
