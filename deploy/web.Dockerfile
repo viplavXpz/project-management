@@ -15,13 +15,21 @@ COPY web ./
 COPY docs/operations/correcting-recorded-decisions.md /docs/operations/correcting-recorded-decisions.md
 RUN npm run build
 
+FROM node:24.22-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS deps
+WORKDIR /app
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 FROM node:24.22-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-# adapter-node bundles what it needs; only the build output and `type: module` are required.
+# adapter-node bundles devDependencies only: the packages of "dependencies" stay imports.
 COPY --from=build /app/build ./build
 COPY --from=build /app/package.json ./package.json
+COPY --from=deps /app/node_modules ./node_modules
 COPY deploy/web-healthcheck.mjs ./healthcheck.mjs
+COPY deploy/web-check-packages.mjs /tmp/check/web-check-packages.mjs
+RUN cp /tmp/check/web-check-packages.mjs ./web-check-packages.mjs && node web-check-packages.mjs && rm ./web-check-packages.mjs
 # STORAGE_ORIGINS (the media origins added to the Content-Security-Policy, D22) is read at
 # runtime from the container environment (deploy/docker-compose.yml), not baked in here, so one
 # build serves every environment. There is deliberately no default.

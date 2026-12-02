@@ -251,7 +251,7 @@
 		if (!video || !hasFrameCallback(video)) return;
 		if (frameHandle !== null) video.cancelVideoFrameCallback(frameHandle);
 		const onFrame = (_now: number, meta: VideoFrameCallbackMetadata) => {
-			if (seekingTo === null) frame = clampFrame(frameFromMediaTime(meta.mediaTime, fps), frameCount);
+			if (seekingTo === null && !video!.seeking) frame = clampFrame(frameFromMediaTime(meta.mediaTime, fps), frameCount);
 			frameHandle = video!.requestVideoFrameCallback(onFrame);
 		};
 		frameHandle = video.requestVideoFrameCallback(onFrame);
@@ -449,6 +449,8 @@
 			}}
 			onended={() => (playing = false)}
 			onseeked={() => {
+				// Late news of an earlier seek: a newer one is under way (fast arrow keys).
+				if (video?.seeking) return;
 				seekingTo = null;
 				if (!playing) void paintExact(frame);
 			}}

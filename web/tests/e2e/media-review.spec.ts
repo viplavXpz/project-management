@@ -363,7 +363,16 @@ test('model_viewer_loads_ktx2_meshopt_and_resets_view', async ({ page }) => {
 	expect(errors).toEqual([]);
 
 	const canvas = viewer.locator('canvas');
-	const initial = await canvas.screenshot();
+	// The picture to come back to: steady (the page around the canvas may still be laying out).
+	let initial = await canvas.screenshot();
+	await expect
+		.poll(async () => {
+			const before = initial;
+			await page.waitForTimeout(300);
+			initial = await canvas.screenshot();
+			return initial.equals(before);
+		})
+		.toBe(true);
 	await page.getByRole('application', { name: /Arrow keys orbit/ }).focus();
 	for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
 	await page.keyboard.press('+');

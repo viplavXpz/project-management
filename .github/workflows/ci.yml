@@ -19,6 +19,8 @@ env:
   DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
   APP_DATABASE_URL: postgres://xp_app:xp_app_dev@127.0.0.1:5544/xperienz
   MIGRATOR_DATABASE_URL: postgres://xp_migrator:xp_migrator_dev@127.0.0.1:5544/xperienz
+  # The data-invariant tests read as the service container's superuser (its throwaway password).
+  INVARIANTS_SUPERUSER_PASSWORD: postgres_dev
 
 jobs:
   # Workflow syntax, shell scripts, and a credential-shaped-string scan of every tracked file.
