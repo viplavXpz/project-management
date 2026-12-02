@@ -61,3 +61,4 @@ select { background: var(--s2); border: 1px solid var(--control); border-radius:
 	.links { justify-content: flex-start; }
 	#list { max-height: 45vh; }
 }
+.lead a { color: inherit; }
