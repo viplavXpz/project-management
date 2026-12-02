@@ -122,6 +122,15 @@ struct Invited {
     expires_at: DateTime<Utc>,
 }
 
+impl Invited {
+    /// When the invitation last went out: sending it again (with a plan, say) only renews how
+    /// long it is valid.
+    fn sent_at(&self) -> DateTime<Utc> {
+        self.invited_at
+            .max(self.expires_at - crate::invitations::ttl())
+    }
+}
+
 /// Everything loaded about the projects.
 struct Loaded {
     needs: HashMap<Uuid, NeedsFacts>,
@@ -505,7 +514,7 @@ fn one_project(
                 user_id: i.user_id,
                 name: i.name.clone(),
                 invitation_id: i.invitation,
-                invited_on: today_ist(i.invited_at),
+                invited_on: today_ist(i.sent_at()),
                 expired: i.expires_at <= day.now,
             })
             .collect();
@@ -545,7 +554,22 @@ fn one_project(
     }
 
     for w in waits {
+        // Invited people with a live link who could answer this once they signed in.
+        let waiting_for: Vec<String> = match facts {
+            Some(n) if !w.client_lead_present => {
+                let caps = required_caps(w.kind, n.send_mode);
+                loaded
+                    .invited
+                    .iter()
+                    .filter(|i| i.project_id == x.id && i.expires_at > day.now)
+                    .filter(|i| caps.iter().any(|c| i.caps.iter().any(|k| k == c.key())))
+                    .map(|i| i.name.clone())
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         let mut row = StudioItem {
+            waiting_for: (!waiting_for.is_empty()).then_some(waiting_for),
             since_on: Some(w.since_on),
             client_can_answer: Some(w.client_lead_present),
             blocked_by_plan: w.blocked_by_plan.then_some(true),
