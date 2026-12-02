@@ -131,6 +131,7 @@
 					</div>
 				</div>
 				<p class="muted" aria-live="polite">Now {valid ? formatRange(start, end) : 'the end is before the start'}</p>
+				<p class="steps-label" aria-hidden="true">Move the whole bar</p>
 				<div class="steps" role="group" aria-label="Move the whole bar">
 					{#each steps as s (s.days)}
 						<button type="button" class="btn secondary small" onclick={() => whole(s.days)}>
@@ -138,6 +139,7 @@
 						</button>
 					{/each}
 				</div>
+				<p class="steps-label" aria-hidden="true">Move the end</p>
 				<div class="steps" role="group" aria-label="Move the end">
 					{#each steps as s (s.days)}
 						<button type="button" class="btn secondary small" onclick={() => endBy(s.days)}>
@@ -180,6 +182,11 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-4);
+	}
+	.steps-label {
+		margin: var(--space-2) 0 0;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.steps {
 		display: flex;

@@ -27,6 +27,7 @@
 		focusKey,
 		header,
 		onopen,
+		onclash,
 		onfocusbar,
 		drag,
 		saving = null
@@ -47,6 +48,8 @@
 		focusKey: string | null;
 		header: Snippet;
 		onopen: (bar: BarModel, el: HTMLElement) => void;
+		/** The red stretch under a person's bars was pressed (person id, first day). */
+		onclash?: (person: string, start: string) => void;
 		onfocusbar: (bar: BarModel, row: number) => void;
 		/** The page's drag controller (bars are dragged only when it is given). */
 		drag?: DragController;
@@ -100,7 +103,11 @@
 			style="left:{x(o.s)}px;width:{(o.e - o.s + 1) * dayWidth}px"
 			data-double-booked={o.start}
 		>
-			{#if (o.e - o.s + 1) * dayWidth >= 84}
+			{#if onclash && row.kind === 'person'}
+				<button type="button" class="double-text hit" onclick={() => onclash(row.id, o.start)} aria-label={`Double-booked ${formatRange(o.start, o.end)}: give a job to someone free`}>
+					{(o.e - o.s + 1) * dayWidth >= 84 ? 'Double-booked' : ''}{(o.e - o.s + 1) * dayWidth >= 170 ? ` ${formatRange(o.start, o.end)}` : ''}
+				</button>
+			{:else if (o.e - o.s + 1) * dayWidth >= 84}
 				<span class="double-text">Double-booked{(o.e - o.s + 1) * dayWidth >= 170 ? ` ${formatRange(o.start, o.end)}` : ''}</span>
 			{/if}
 		</div>
@@ -165,6 +172,16 @@
 		pointer-events: none;
 	}
 	/* In the strip under the bars (the row is taller by DOUBLE_STRIP), so it never overprints one. */
+	.double-text.hit {
+		pointer-events: auto;
+		cursor: pointer;
+		right: 0;
+		max-width: none;
+		border: 0;
+		min-width: 16px;
+		height: 16px;
+		text-align: left;
+	}
 	.double-text {
 		position: absolute;
 		left: 2px;

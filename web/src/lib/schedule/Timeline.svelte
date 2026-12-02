@@ -32,6 +32,7 @@
 		onvisible,
 		onfirstday,
 		onopen,
+		onclash,
 		drag,
 		saving = null
 	}: {
@@ -50,6 +51,8 @@
 		onfirstday?: (day: string) => void;
 		/** A bar was activated (click, Enter, Space): the page opens its Change dialog. */
 		onopen: (bar: BarModel, el: HTMLElement) => void;
+		/** A red double-booked stretch was pressed: the person's id and the stretch's first day. */
+		onclash?: (person: string, start: string) => void;
 		/** Drags bars with the pointer (fine pointers only; others use the dialog). */
 		drag?: DragController;
 		/** The key of the bar being saved. */
@@ -341,6 +344,7 @@
 					nameWidth={NAME_W}
 					focusKey={entry?.row === i ? entry.key : null}
 					onopen={open}
+					{onclash}
 					{drag}
 					{saving}
 					onfocusbar={(bar, r) => {

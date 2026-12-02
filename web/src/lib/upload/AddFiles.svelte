@@ -79,6 +79,12 @@
 	const uid = `add-${Math.random().toString(36).slice(2, 8)}`;
 	const accept = acceptFor('review');
 
+	// The item a file replaces: the prop, or one given to `choose()` (a Replace button elsewhere).
+	// svelte-ignore state_referenced_locally
+	let target = $state<{ id: string; name: string } | null>(replace);
+	$effect(() => {
+		target = replace;
+	});
 	let input: HTMLInputElement | undefined = $state();
 	let button: HTMLButtonElement | undefined = $state();
 	let open = $state(false);
@@ -147,6 +153,14 @@
 
 	function press() {
 		if (disabled) return;
+		target = replace;
+		input?.click();
+	}
+
+	/** Open the chooser from outside (a Replace button in a side panel): the page keeps this component alive, so the upload survives the panel closing. */
+	export function choose(item: { id: string; name: string } | null = replace) {
+		if (disabled) return;
+		target = item;
 		input?.click();
 	}
 
@@ -154,13 +168,13 @@
 		const list = files ? [...files] : [];
 		if (input) input.value = '';
 		if (list.length === 0) return;
-		chosen = replace ? [list[0]] : list;
+		chosen = target ? [list[0]] : list;
 		error = '';
 		open = true;
 		loading = true;
 		await prepare();
 		loading = false;
-		targets = defaultTargets(chosen, slots, replace ? { id: replace.id, name: replace.name } : null);
+		targets = defaultTargets(chosen, slots, target ? { id: target.id, name: target.name } : null);
 		problems = targets.map(() => null);
 		ticks = defaultTicks(fixes);
 		await tick();
@@ -222,7 +236,7 @@
 
 	async function start() {
 		if (starting || loading) return;
-		problems = targetProblems(targets, replace ? [] : heldNames);
+		problems = targetProblems(targets, target ? [] : heldNames);
 		const first = problems.findIndex((p) => p !== null);
 		if (first >= 0) {
 			await tick();
@@ -336,7 +350,7 @@
 	>
 		<Icon path={UPLOAD} />{label}<span class="sr-only"> to {milestoneName}</span>
 	</button>
-	<input bind:this={input} type="file" multiple={!replace} {accept} hidden data-testid="add-files-input" onchange={(e) => picked(e.currentTarget.files)} />
+	<input bind:this={input} type="file" multiple {accept} hidden data-testid="add-files-input" onchange={(e) => picked(e.currentTarget.files)} />
 	{#if live}
 		<p class="progress" role="status" data-testid="add-files-progress">{live}</p>
 	{/if}
@@ -350,7 +364,7 @@
 	<p class="sr-only" role="status" aria-live="polite">{batches.map((b) => b.uploader.announcement).find((a) => a) ?? ''}</p>
 </div>
 
-<Dialog bind:open title={replace ? `Replace ${replace.name}` : `Add to ${milestoneName}`} size="lg" dismissible={!starting}>
+<Dialog bind:open title={target ? `Replace ${target.name}` : `Add to ${milestoneName}`} size="lg" dismissible={!starting}>
 	<form
 		class="sheet"
 		onsubmit={(e) => {
@@ -369,8 +383,8 @@
 					{#if t}
 						<li>
 							<p class="file"><span class="fname">{file.name}</span> <span class="muted num">{formatBytes(file.size)}</span></p>
-							{#if replace}
-								<p class="to">Replaces {replace.name}</p>
+							{#if target}
+								<p class="to">Replaces {target.name}</p>
 							{:else}
 								<div class="to">
 									<select

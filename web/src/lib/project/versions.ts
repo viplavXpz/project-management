@@ -301,3 +301,23 @@ export function isExr(f: Pick<FileStudio, 'original_name'>): boolean {
 export function projectCaps(me: { studio_caps?: string[]; project_caps?: Record<string, string[]> } | null, project: string): Set<string> {
 	return new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[project] ?? [])]);
 }
+
+/** "Draft 2" until the version is shared; then the number the client reads, "Version 1". */
+export function listTitle(v: Pick<VersionStudio, 'number' | 'client_number' | 'kind' | 'ever_shared' | 'released_at'>): string {
+	if (v.kind === 'final') return `Final ${v.number}`;
+	if (v.client_number) return `Version ${v.client_number}`;
+	return `Draft ${v.number}`;
+}
+
+/** Where a version stands for the studio, for a Status: draft, preparing, failed, with the client, released. */
+export function versionStanding(
+	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items'>
+): { kind: 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk'; text: string } {
+	if (v.released_at) return { kind: 'done', text: 'Released' };
+	const failed = v.items.filter((i) => i.file.status !== 'ready' && isSettled(i.file.status)).length;
+	if (failed > 0) return { kind: 'at_risk', text: failed === 1 ? 'A file failed' : `${failed} files failed` };
+	const preparing = v.items.filter((i) => !isSettled(i.file.status)).length;
+	if (preparing > 0) return { kind: 'in_progress', text: preparing === 1 ? 'Preparing a file' : `Preparing ${preparing} files` };
+	if (v.visibility === 'shared') return { kind: 'with_client', text: 'With the client' };
+	return { kind: 'not_started', text: 'Draft' };
+}

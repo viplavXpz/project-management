@@ -36,8 +36,9 @@ test('fix_card_reads_from_the_clients_call_and_names_no_client', async ({ page }
 	await expect(card).toContainText('Make the cap darker');
 	await expect(card.getByTestId('fix-source')).toHaveText(/^From the client's call, \d{1,2} [A-Z][a-z]{2}$/);
 	await expect(card).not.toContainText('Riya');
-	// It sits in a due group with the rest of her work.
-	await expect(card.locator('xpath=ancestor::section[@data-work-group]')).toBeVisible();
+	// It is in the block "From the client", first on the page.
+	await expect(card.locator('xpath=ancestor::section[@data-work-fixes]')).toBeVisible();
+	await expect(page.getByRole('heading', { level: 2 }).first()).toHaveText('1 comment from the client to fix');
 	const axe = await new AxeBuilder({ page }).analyze();
 	expect(axe.violations).toEqual([]);
 });

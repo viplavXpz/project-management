@@ -74,7 +74,7 @@ test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	await open(page);
 	// An internal task: a delivery task is never finished here (gate S-1).
 	const card = page.locator(`[data-work-item="${fx.tasks.clean_plates}"]`);
-	await expect(card).toContainText('Task of Retouch');
+	await expect(card).toContainText('task of Retouch');
 	const group = card.getByRole('group', { name: /^Status of/ });
 	await expect(seg(group, 'Not started')).toHaveAttribute('aria-pressed', 'true');
 	await seg(group, 'In progress').click();
@@ -89,7 +89,8 @@ test('marks_task_in_progress_and_done @ci', async ({ page }) => {
 	await seg(card, 'Done').click();
 	await expect(seg(card, 'Done')).toHaveAttribute('aria-pressed', 'true');
 	await expect(card).toContainText('Done');
-	await expect(card).toHaveCSS('opacity', '0.7');
+	// Finished work is folded to its title and struck through, and stays in place.
+	await expect(card.getByRole('heading')).toHaveCSS('text-decoration-line', 'line-through');
 	await page.getByLabel('Hide finished').check();
 	await expect(card).toHaveCount(0);
 	await page.getByLabel('Hide finished').uncheck();

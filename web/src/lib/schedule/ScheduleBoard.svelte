@@ -12,12 +12,16 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { ChangeFlow } from '$lib/schedule/change.svelte';
 	import { DragController, finePointer } from '$lib/schedule/drag.svelte';
+	import ClashPicker from '$lib/schedule/ClashPicker.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CHEVRON_LEFT, CHEVRON_RIGHT, INFO } from '$lib/ui/icons';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Legend from '$lib/schedule/Legend.svelte';
 	import ScheduleList from '$lib/schedule/ScheduleList.svelte';
 	import Timeline from '$lib/schedule/Timeline.svelte';
 	import UnassignedTray from '$lib/schedule/UnassignedTray.svelte';
-	import { addDays, dayNumber } from '$lib/schedule/dates';
-	import { buildLayout, freePeople, type BarModel } from '$lib/schedule/layout';
+	import { addDays, dayNumber, formatRange } from '$lib/schedule/dates';
+	import { buildLayout, clashesOf, freePeople, type BarModel, type Clash } from '$lib/schedule/layout';
 	import { DAY_WIDTH, ZOOMS, ZOOM_LABEL, type ProjectInfo, type ScheduleView, type ViewMode, type Zoom } from '$lib/schedule/types';
 	import { ScheduleWindow } from '$lib/schedule/window.svelte';
 
@@ -92,24 +96,36 @@
 	// svelte-ignore state_referenced_locally
 	const projectInfo = new Map<string, ProjectInfo>(Object.entries(data.projectInfo));
 
-	// The summary above the rows (D11), for the projects in this window.
-	const summary = $derived.by(() => {
-		let waiting = 0;
-		let atRisk = 0;
-		let late = 0;
-		for (const p of schedule.projects) {
-			const info = projectInfo.get(p.id);
-			if (!info) continue;
-			if (info.turn === 'client') waiting++;
-			if (info.health === 'at_risk') atRisk++;
-			if (info.health === 'late') late++;
-		}
-		const parts = [];
-		if (waiting) parts.push(`${waiting} waiting on client`);
-		if (atRisk) parts.push(`${atRisk} at risk`);
-		if (late) parts.push(`${late} late`);
-		return parts.join(' · ');
+	// One clash per person and period (merged); the title's line says who, the list below has them.
+	const clashes = $derived(clashesOf(layout.rows));
+	const clashLine = $derived.by(() => {
+		if (clashes.length === 0) return '';
+		const people = [...new Set(clashes.map((c) => c.person))];
+		return people.length === 1
+			? `${people[0]} is double-booked ${formatRange(clashes[0].start, clashes[0].end)}`
+			: `${people.length} people are double-booked`;
 	});
+	let clashOpen = $state(false);
+	let clashShown = $state<Clash | null>(null);
+	function openClash(c: Clash) {
+		clashShown = c;
+		clashOpen = true;
+	}
+	let showAllClashes = $state(false);
+	let legendOpen = $state(false);
+	/** Days one press of back or forward moves: about half of what the zoom shows. */
+	const STEP: Record<Zoom, number> = { week: 7, '2w': 7, month: 14, quarter: 45, year: 180 };
+	function go(dir: -1 | 1) {
+		if (listForced || narrow) {
+			pageList(dir);
+			return;
+		}
+		timeline?.scrollToDay(dayNumber(firstDay) + dir * STEP[zoom] + 1);
+	}
+	const freeFor = (bar: BarModel) =>
+		freePeople(schedule, { start: bar.start, end: bar.end })
+			.map((id) => ({ id, name: names.get(id) ?? '' }))
+			.filter((p) => p.name && p.id !== clashShown?.personId);
 
 	// Keep the address in step (view, zoom, first day, list), without reloading.
 	let urlTimer: ReturnType<typeof setTimeout> | null = null;
@@ -210,39 +226,57 @@
 
 <svelte:head><title>Schedule · Xperienz</title></svelte:head>
 
-<div class="top">
-	<h1>Schedule</h1>
-	{#if summary}<p class="summary">{summary}</p>{/if}
-</div>
+<PageHeader title="Schedule" meta={clashLine} />
 
 <div class="controls">
+	<div class="nav timeline-only" class:hidden={listForced} role="group" aria-label="Move the schedule">
+		<button type="button" class="btn quiet icon" aria-label="Earlier" onclick={() => go(-1)}><Icon path={CHEVRON_LEFT} /></button>
+		<button type="button" class="btn quiet" onclick={() => timeline?.scrollToDay(dayNumber(schedule.today))}>Today</button>
+		<button type="button" class="btn quiet icon" aria-label="Later" onclick={() => go(1)}><Icon path={CHEVRON_RIGHT} /></button>
+	</div>
 	<label class="zoom timeline-only" class:hidden={listForced}>
 		<span>Zoom</span>
 		<select class="input" bind:value={zoom}>
 			{#each ZOOMS as z (z)}<option value={z}>{ZOOM_LABEL[z]}</option>{/each}
 		</select>
 	</label>
-	<button
-		type="button"
-		class="btn secondary small timeline-only"
-		class:hidden={listForced}
-		onclick={() => timeline?.scrollToDay(dayNumber(schedule.today))}>Today</button
-	>
 	<label class="check">
 		<input type="checkbox" checked={hideFinished} onchange={(e) => setHideFinished(e.currentTarget.checked)} />
 		Hide finished
 	</label>
 	<button
 		type="button"
-		class="btn secondary small list-toggle"
+		class="btn quiet list-toggle"
 		aria-pressed={listForced}
 		onclick={() => (listForced = !listForced)}>List</button
 	>
+	<button type="button" class="btn quiet icon" aria-label="Legend" aria-expanded={legendOpen} aria-controls="schedule-legend" onclick={() => (legendOpen = !legendOpen)} data-testid="legend-toggle"><Icon path={INFO} /></button>
 	{#if store.loading}<span class="muted small" role="status">Loading…</span>{/if}
 </div>
 {#if store.error}<p class="error" role="alert">{store.error}</p>{/if}
 {#if !schedule.can_edit}
 	<p class="muted small">You can look at the schedule but not change it here.</p>
+{/if}
+
+{#if legendOpen}
+	<div id="schedule-legend"><Legend holidays={schedule.holidays} /></div>
+{/if}
+
+{#if clashes.length > 0}
+	<ul class="clashes" aria-label="Double-bookings" data-testid="clash-list">
+		{#each showAllClashes ? clashes : clashes.slice(0, 3) as c (c.key)}
+			<li>
+				<button type="button" class="clash" onclick={() => openClash(c)} data-testid="clash-row">
+					<span class="who">{c.person}</span>
+					<span class="what">{c.jobs.length} jobs, {formatRange(c.start, c.end)}</span>
+					<span class="fix">Fix</span>
+				</button>
+			</li>
+		{/each}
+		{#if clashes.length > 3 && !showAllClashes}
+			<li><button type="button" class="btn text" onclick={() => (showAllClashes = true)}>{clashes.length - 3} more</button></li>
+		{/if}
+	</ul>
 {/if}
 
 <Tabs
@@ -253,6 +287,12 @@
 	{#snippet panel(_tab: string)}
 		{#if !listForced}
 			<div class="timeline-only">
+				<UnassignedTray
+					groups={layout.tray}
+					onopen={openBar}
+					drag={canDrag && fine ? drag : undefined}
+					personView={effectiveMode === 'person'}
+				/>
 				<Timeline
 					bind:this={timeline}
 					data={schedule}
@@ -266,17 +306,14 @@
 					onvisible={(first, last) => store.ensure(first, last)}
 					onfirstday={(d) => (firstDay = d)}
 					onopen={openBar}
+					onclash={(person, start) => {
+						const c = clashes.find((x) => x.personId === person && x.start === start);
+						if (c) openClash(c);
+					}}
 					drag={canDrag && fine ? drag : undefined}
 					saving={flow.saving}
 				/>
-				<Legend holidays={schedule.holidays} />
-				<UnassignedTray
-					groups={layout.tray}
-					onopen={openBar}
-					drag={canDrag && fine ? drag : undefined}
-					personView={effectiveMode === 'person'}
-				/>
-			</div>
+							</div>
 		{/if}
 		{#if listForced || narrow}
 			<div class="list-only" class:forced={listForced}>
@@ -314,6 +351,11 @@
 		/>
 	{/key}
 {/if}
+{#if clashShown}
+	{#key clashShown.key}
+		<ClashPicker bind:open={clashOpen} clash={clashShown} {flow} free={freeFor} />
+	{/key}
+{/if}
 <ConsentDialog {flow} {names} {schedule} />
 <CrossingDialog
 	{flow}
@@ -329,16 +371,6 @@
 {/if}
 
 <style>
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: var(--space-2) var(--space-4);
-	}
-	.summary {
-		margin: 0;
-		color: var(--text-2);
-	}
 	.controls {
 		display: flex;
 		flex-wrap: wrap;
@@ -349,6 +381,48 @@
 	.controls .btn,
 	.check {
 		min-height: 44px;
+	}
+	.nav {
+		display: inline-flex;
+		gap: var(--space-2);
+	}
+	.clashes {
+		list-style: none;
+		margin: 0 0 var(--space-4);
+		padding: 0;
+		display: grid;
+		gap: 0;
+	}
+	.clash {
+		display: grid;
+		grid-template-columns: minmax(6rem, 10rem) minmax(0, 1fr) auto;
+		gap: var(--space-3);
+		align-items: center;
+		width: 100%;
+		min-height: var(--hit);
+		padding: 0 var(--space-2);
+		border: 0;
+		border-bottom: 1px solid var(--border);
+		background: transparent;
+		color: var(--text);
+		font: var(--t-body);
+		text-align: left;
+		cursor: pointer;
+	}
+	.clash:hover {
+		background: var(--surface-1);
+	}
+	.clash:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: -2px;
+	}
+	.clash .who {
+		color: var(--text-strong);
+		font-weight: 600;
+	}
+	.clash .fix {
+		color: var(--danger);
+		font: var(--t-label);
 	}
 	.zoom {
 		display: inline-flex;

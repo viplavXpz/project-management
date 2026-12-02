@@ -263,3 +263,21 @@ describe('layout cost (QA-10)', () => {
 		expect(ms_).toBeLessThan(150);
 	});
 });
+
+import { mergePeriods } from './layout';
+describe('mergePeriods', () => {
+	it('one period for overlapping and touching intervals, so no clash per pair', () => {
+		const many = Array.from({ length: 40 }, (_, i) => ({ start: `2026-12-${String(1 + (i % 5)).padStart(2, '0')}`, end: '2026-12-09' }));
+		expect(mergePeriods(many)).toEqual([{ start: '2026-12-01', end: '2026-12-09' }]);
+		expect(
+			mergePeriods([
+				{ start: '2026-12-01', end: '2026-12-03' },
+				{ start: '2026-12-04', end: '2026-12-05' },
+				{ start: '2026-12-10', end: '2026-12-11' }
+			])
+		).toEqual([
+			{ start: '2026-12-01', end: '2026-12-05' },
+			{ start: '2026-12-10', end: '2026-12-11' }
+		]);
+	});
+});

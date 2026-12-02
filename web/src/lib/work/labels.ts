@@ -81,3 +81,34 @@ export function fixPlaceLabel(f: { number?: number | null; frame?: number | null
 	if (f.frame != null) return `${head}, frame ${f.frame + 1}`;
 	return head;
 }
+
+/** The strip on a client fix. Done is the S1 mark: "Done, waiting for the next version". */
+export const FIX_OPTIONS = [
+	{ value: 'not_started', label: 'Not started' },
+	{ value: 'in_progress', label: 'In progress' },
+	{ value: 'done', label: 'Done' }
+] as const;
+export type FixState = (typeof FIX_OPTIONS)[number]['value'];
+
+/** Where a fix stands for its artist: the Done mark wins, then "started", else not started. */
+export function fixState(f: { done: boolean; status: string }): FixState {
+	if (f.done) return 'done';
+	return f.status === 'in_progress' ? 'in_progress' : 'not_started';
+}
+
+/** "1 comment from the client to fix" / "10 comments from clients to fix". */
+export function fixesHeading(n: number): string {
+	return n === 1 ? '1 comment from the client to fix' : `${n} comments from clients to fix`;
+}
+
+/** The version id inside a fix's review link (`/projects/{p}/versions/{v}?...`), or null. */
+export function versionOfLink(link: string): string | null {
+	const m = /\/versions\/([^/?#]+)/.exec(link);
+	return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** "Next version due Mon 7 Dec", or "Dates not set yet" for template dates. */
+export function nextVersionLabel(due: string | null, placeholder: boolean): string {
+	if (placeholder || !due) return 'Dates not set yet';
+	return `Next version due ${formatDayWithWeekday(due)}`;
+}

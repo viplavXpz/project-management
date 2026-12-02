@@ -13,7 +13,8 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
-	import { shareQuestion, studioTitle, type VersionActions } from './versions';
+	import { uploadActivity } from '$lib/upload/activity.svelte';
+import { shareQuestion, studioTitle, type VersionActions } from './versions';
 
 	let {
 		projectId,
@@ -34,6 +35,9 @@
 	const base = $derived(`/api/projects/${projectId}/versions/${version.id}`);
 	let message = $state('');
 	let shareTried = $state(false);
+	// A draft is not offered for sharing before every file of it has arrived (critique M2).
+	const arriving = $derived(uploadActivity.get(version.id));
+	const blocked = $derived(arriving ? `${arriving.label}. Share once every file has arrived.` : actions.shareBlocked);
 
 	/** Refusals that mean the page is out of date: show them, then load what is true now. */
 	const STALE = new Set([
@@ -66,7 +70,7 @@
 
 	async function share() {
 		message = '';
-		if (actions.shareBlocked) {
+		if (blocked) {
 			shareTried = true;
 			return;
 		}
@@ -189,8 +193,8 @@
 			<button
 				type="button"
 				class="btn"
-				aria-disabled={actions.shareBlocked ? 'true' : waiting}
-				aria-describedby={actions.shareBlocked ? `${uid}-why` : undefined}
+				aria-disabled={blocked ? 'true' : waiting}
+				aria-describedby={blocked ? `${uid}-why` : undefined}
 				onclick={share}
 				data-testid="share-button"
 			>
@@ -231,9 +235,9 @@
 			{#if copyStatus}<p class="hint" aria-hidden="true">{copyStatus}</p>{/if}
 		</div>
 	{/if}
-	{#if actions.share && actions.shareBlocked}
+	{#if actions.share && blocked}
 		<p class="hint" id="{uid}-why" class:emphasis={shareTried} data-testid="share-blocked">
-			{actions.shareBlocked}
+			{blocked}
 		</p>
 	{/if}
 	<FormMessage {message} />
