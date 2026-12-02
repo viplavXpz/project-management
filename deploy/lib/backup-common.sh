@@ -15,7 +15,11 @@ setting() {
 # record never fails the backup itself (the database may be exactly what is broken).
 #   record_backup <dump|base|drill> <true|false> [bytes] [detail (no secrets)]
 record_backup() {
-	local kind="$1" ok="$2" bytes="${3:-}" detail="${4:-}"
+	local kind="$1" ok="$2" bytes="${3:-}" detail="${4:-}" has
+	# Before the first migration the function does not exist (first deploy): nothing to record,
+	# and no error noise either.
+	has="$("${compose[@]}" exec -T postgres psql -U postgres -d xperienz -qtA 		-c "select to_regprocedure('app.ops_record_backup(text,boolean,bigint,text)') is not null" </dev/null 2>/dev/null | tr -d '[:space:]')" || has=""
+	[[ "$has" == f ]] && return 0
 	"${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -qtA \
 		-v "k=$kind" -v "ok=$ok" -v "b=$bytes" -v "d=$detail" \
 		<<<"select app.ops_record_backup(:'k', :'ok'::boolean, nullif(:'b', '')::bigint, :'d')" >/dev/null ||
@@ -105,6 +109,13 @@ old="${PGDATA}.pre-pitr-$(date -u +%Y%m%dT%H%M%SZ)"
 if [ -d "$PGDATA" ]; then mv "$PGDATA" "$old"; fi
 install -d -o postgres -g postgres -m 0700 "$PGDATA"
 gosu postgres /usr/local/bin/xp-walg backup-fetch "$PGDATA" "$base"
+# OPS-2: a base backup taken after an earlier point-in-time restore may carry that restore's
+# recovery settings in its postgresql.auto.conf (restore_command, recovery_target_*): they would
+# make this recovery stop at the OLD target. Strip every recovery_* / restore_command line first.
+if [ -f "$PGDATA/postgresql.auto.conf" ]; then
+  sed -i -E '/^[[:space:]]*(recovery_[a-z_]+|restore_command|archive_cleanup_command)[[:space:]]*=/d' "$PGDATA/postgresql.auto.conf"
+fi
+rm -f "$PGDATA/standby.signal"
 touch "$PGDATA/recovery.signal"
 {
   echo "restore_command = '/usr/local/bin/xp-walg wal-fetch %f %p'"

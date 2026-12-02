@@ -14,6 +14,12 @@ set -eu
 : "${WALG_LIBSODIUM_KEY:?WALG_LIBSODIUM_KEY is not set}"
 export WALG_LIBSODIUM_KEY_TRANSFORM="${WALG_LIBSODIUM_KEY_TRANSFORM:-hex}"
 export WALG_COMPRESSION_METHOD="${WALG_COMPRESSION_METHOD:-zstd}"
+# OPS-3: never overwrite an archived WAL object with different content. A brand-new cluster
+# (disaster recovery on an empty volume, `xp up postgres` before the restore) starts at timeline 1
+# segment 1 again, which the old archive already holds: without this its archive_command would
+# replace the old history. With it wal-push fails for the clashing segment (the archiver alert
+# fires, the old archive stays intact); re-pushing identical content (a retry) still succeeds.
+export WALG_PREVENT_WAL_OVERWRITE="${WALG_PREVENT_WAL_OVERWRITE:-true}"
 export AWS_S3_FORCE_PATH_STYLE="${AWS_S3_FORCE_PATH_STYLE:-true}"
 export PGHOST="${PGHOST:-/var/run/postgresql}"
 export PGUSER="${PGUSER:-postgres}"

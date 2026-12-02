@@ -35,9 +35,15 @@ check_env() {
 	fi
 	rm -f "${TMPDIR:-/tmp}/xp-config-err.$$"
 	local bad=() k v
-	for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET; do
+	for k in POSTGRES_PASSWORD APP_DB_PASSWORD MIGRATOR_DB_PASSWORD WORKER_DB_PASSWORD NOTIFIER_DB_PASSWORD WATCHDOG_DB_PASSWORD OTP_HMAC_SECRET RENDER_SECRET NOTIFY_UNSUBSCRIBE_SECRET; do
 		v="$(setting "$k")"
 		[[ "$v" =~ ^[0-9a-fA-F]{32,}$ ]] || bad+=("$k")
+	done
+	# Object-storage and backup-bucket keys come from the provider (not hex): they must be set and
+	# not a placeholder.
+	for k in STORAGE_ACCESS_KEY_ID STORAGE_SECRET_ACCESS_KEY BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY; do
+		v="$(setting "$k")"
+		if [[ -z "$v" || "${#v}" -lt 8 || "$v" =~ ^(change-?me|changeme|example|placeholder|xxx+|your[_-]) ]]; then bad+=("$k"); fi
 	done
 	# The WAL-G key is exactly 32 bytes, as 64 hex characters.
 	v="$(setting WALG_LIBSODIUM_KEY)"
@@ -49,7 +55,7 @@ check_env() {
 		[[ -n "$v" && "$v" != latest ]] || bad+=("XP_POSTGRES_TAG(main or a sha, with XP_REGISTRY)")
 	fi
 	if ((${#bad[@]} > 0)); then
-		echo "release: these settings in deploy/.env are empty, placeholders or shorter than 32 hex characters: ${bad[*]}" >&2
+		echo "release: these settings in deploy/.env are empty, placeholders or too short (secrets: 32+ hex characters): ${bad[*]}" >&2
 		echo "         generate each with: openssl rand -hex 32" >&2
 		return 1
 	fi
@@ -80,12 +86,34 @@ wait_healthy() {
 # Services of this stack that exist in the compose file (an older stack may lack the notifier or the watchdog).
 has_service() { "${compose[@]}" config --services 2>/dev/null | grep -qx "$1"; }
 
+# Check the public address through Caddy (the path real users take): /api/health/ready must answer.
+# $1 names the step in the log. Fails (non-zero) after the retries.
+probe_site() {
+	local host
+	host="$(setting APP_HOST)"
+	[[ -n "$host" ]] || { echo "release: APP_HOST is not set in deploy/.env" >&2; return 1; }
+	say "checking https://$host/api/health/ready through Caddy ($1)"
+	"${XP_CURL:-curl}" -fsS --retry 6 --retry-delay 5 --retry-connrefused --max-time 15 -o /dev/null "https://$host/api/health/ready"
+}
+
 # Replace the app services one at a time, each after the previous is healthy, then check the
 # public address through Caddy. Expects XP_IMAGE_TAG exported.
+#
+# OPS-7: the api is probed through Caddy RIGHT AFTER it was rolled, before anything else is
+# touched. An image that is "healthy" for Docker but broken for users (502 through Caddy) then
+# stops the release after one service, not after all of them.
 roll_services() {
 	local svc
 	"${compose[@]}" up -d --no-deps api
 	wait_healthy api
+	# On the very first deploy Caddy is not running yet: it starts at the end, and the final check
+	# below covers it.
+	if [[ -n "$("${compose[@]}" ps -q caddy 2>/dev/null)" ]]; then
+		probe_site "right after the api was replaced" || {
+			echo "release: the api answers inside Docker but not through Caddy after the roll; web and the workers were NOT touched. Roll back with deploy/rollback.sh." >&2
+			return 1
+		}
+	fi
 	"${compose[@]}" up -d --no-deps web
 	wait_healthy web
 	# notifier and watchdog run the api image: they roll with it (after the media services).
@@ -97,11 +125,7 @@ roll_services() {
 	# Caddy is only recreated when its own configuration changed; a new Caddyfile is reloaded.
 	"${compose[@]}" up -d --no-deps caddy
 	"${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1 || true
-	local host
-	host="$(setting APP_HOST)"
-	[[ -n "$host" ]] || { echo "release: APP_HOST is not set in deploy/.env" >&2; return 1; }
-	say "checking https://$host/api/health/ready through Caddy"
-	"${XP_CURL:-curl}" -fsS --retry 6 --retry-delay 5 --retry-connrefused --max-time 15 -o /dev/null "https://$host/api/health/ready"
+	probe_site "all services replaced"
 }
 
 # releases.log has one line per event (Plan 8 H8; fix round C-2):

@@ -168,6 +168,8 @@ pub struct Watchdog {
     site: SiteState,
     db_strikes: u32,
     db_down_since: Option<DateTime<Utc>>,
+    /// Disks that were low last round (for the "back to normal" notice, OPS-14).
+    disks_low: std::collections::BTreeSet<String>,
     fallback: Fallback,
 }
 
@@ -186,6 +188,7 @@ impl Watchdog {
             site: SiteState::default(),
             db_strikes: 0,
             db_down_since: None,
+            disks_low: std::collections::BTreeSet::new(),
             fallback: Fallback::new(fallback_to, email),
         }
     }
@@ -220,7 +223,8 @@ impl Watchdog {
                     drafts.push(AdminAlertDraft {
                         kind: "SiteDown",
                         dedupe_key: format!(
-                            "db_down:{}",
+                            "db_down:{}:{}",
+                            since.timestamp(),
                             now.timestamp() / (checks::SITE_REPEAT_MINUTES * 60)
                         ),
                         count: i64::from(self.db_strikes),
@@ -271,7 +275,14 @@ impl Watchdog {
             );
         }
         if let Some(samples) = db_try!(db::ops::disk_latest(&mut conn).await, "disk") {
-            verdicts.push(("disk", checks::disk(&samples, now, &self.origin)));
+            let mut v = checks::disk(&samples, now, &self.origin);
+            v.alerts.extend(checks::disk_recovered(
+                &mut self.disks_low,
+                &samples,
+                now,
+                &self.origin,
+            ));
+            verdicts.push(("disk", v));
         }
         if self.expect_backups {
             let first = db_try!(

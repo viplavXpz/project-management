@@ -89,6 +89,9 @@ dump does not carry them (they come from `deploy/initdb-prod/01-roles.sh` or
    # recommended: a dead-man's-switch check (e.g. a free healthchecks.io check, period 1 day,
    # grace 2 hours) that emails you when no successful backup arrived:
    BACKUP_ALERT_URL=https://hc-ping.com/<uuid>
+   # and a SECOND check, of its own, for the base backup (period 1 day, grace 2 hours). One shared
+   # URL for two jobs lets a good run of one hide the other one failing:
+   BASEBACKUP_ALERT_URL=https://hc-ping.com/<another uuid>
    ```
    WAL archiving starts with the first start of the database container (the image is
    `deploy/postgres.Dockerfile`; WAL-G is already configured there). Everything lands under
@@ -102,7 +105,7 @@ dump does not carry them (they come from `deploy/initdb-prod/01-roles.sh` or
 7. Schedule them (host crontab, `crontab -e` as the deploy user, who must be in the `docker`
    group). Times are the server's (UTC): 02:15 IST is 20:45 UTC, 02:45 IST is 21:15 UTC. All
    output goes to log files (the server sends no mail, so a `MAILTO` line would do nothing);
-   failures reach you through the watchdog and `BACKUP_ALERT_URL`.
+   failures reach you through the watchdog, `BACKUP_ALERT_URL` (the dump) and `BASEBACKUP_ALERT_URL` (the base backup).
    ```cron
    45 20 * * * /opt/xperienz/deploy/backup/basebackup.sh >> /opt/xperienz/deploy/backup/local/basebackup.log 2>&1
    15 21 * * * /opt/xperienz/deploy/backup/backup.sh >> /opt/xperienz/deploy/backup/local/backup.log 2>&1
@@ -128,8 +131,8 @@ passed by environment, never on its command line). Neither deletes anything in t
 **Outcomes are recorded.** Every run (and every drill) writes one row to `app.ops_backup_runs`
 (`kind` dump, base or drill; ok or failed; size; a short note, never a secret). The watchdog
 (Plan 8 H7) alerts the Admins when the newest run failed, when there has been no good dump or base
-backup for 26 hours, or when WAL archiving is failing. `BACKUP_ALERT_URL` (optional) is pinged as
-well.
+backup for 26 hours, or when WAL archiving is failing. `BACKUP_ALERT_URL` (dump) and `BASEBACKUP_ALERT_URL` (base backup), both optional, are pinged as
+well, each by its own job (they used to share one URL; set the second one).
 
 **Watching the archive.** `xp exec postgres psql -U postgres -c "select archived_count,
 failed_count, last_archived_time, last_failed_time from pg_stat_archiver"`: `failed_count`
@@ -156,8 +159,10 @@ database has left recovery, (2) runs the current migrations on it (with the rele
 `deploy/.env`, `XP_IMAGE_TAG`), (3) runs `deploy/backup/drill-checks.sql` (migration version, row counts of the
 key tables, the newest audit event, `app.privacy_reapply()`), (4) restores the newest `pg_dump`
 into a second database and compares the counts, (5) runs the **un-hide drill** on the media bucket
-and (6) prints the timings and tears the drill stack down. **The total printed is your recovery
-time (RTO)**; write it in the launch checklist. A restore that ends before the requested time
+and (6) prints the timings and tears the drill stack down. **The total printed is the recovery
+time of the database alone**; write it in the launch checklist, but do not quote it as the whole
+outage: a from-scratch run (new server, provisioning, image pulls, DNS, restore, checks) took about six
+times the drill's figure, so plan the RTO from a rehearsal of the whole procedure, not from the drill line. A restore that ends before the requested time
 (for example the WAL after it was never archived) fails the drill with the reason.
 
 The un-hide drill: it uploads `drill/sentinel-<utc>` to the media bucket, deletes it with an
@@ -198,13 +203,19 @@ The last select must show the anonymous name, no email or phone, and `erased_at`
 
 ## 2. Restore
 
-Both ways ask you to type `RESTORE`, stop `api`, `web` and both media workers first (a stop
-releases the workers' leases; nothing can write any more), then take a safety dump of the current
+Both ways ask you to type `RESTORE`, stop `api`, `web`, both media workers and the `notifier` first
+(a stop releases the workers' leases; nothing can write any more; a rewound database would otherwise
+make the notifier resend notices that were already delivered), then take a safety dump of the current
 database (`backup.sh --safety`: it deletes no other local dump) and copy the privacy log, replace
 the database, put the privacy log back and re-apply every erasure, and start the writers again on
 the release in `deploy/.env` (`XP_IMAGE_TAG`; the scripts refuse to run without it, rather than
 start `:latest`). The `migrate` step re-runs and applies any migrations newer than the restored
 state.
+
+While a restore runs the site is down on purpose: the watchdog (not stopped, it needs only
+Postgres) sees it and, if `ALERT_FALLBACK_EMAIL` is set, **emails "site down" and "database does not
+answer" directly** during the restore, and a "back" notice after it. Expect those emails; they are not
+a second incident.
 
 ### To a moment in time (WAL-G; the normal way)
 
@@ -219,7 +230,7 @@ alone would mean midnight and a time without a zone would be read in the server'
 are refused. Before anything is replaced, the live database's newest WAL is archived
 (`pg_switch_wal()`, then the script waits until the archiver has shipped that segment, at most
 5 minutes; if archiving is broken it stops and says so, because restoring then would lose the
-newest changes). A time **after** that moment is refused at once (`--pitr latest` restores
+newest changes). A time in the **future** is refused before anything is stopped, and a time **after** that moment is refused at once (`--pitr latest` restores
 everything archived). If the database stops during recovery because the archive ends before the
 time, the script says so instead of waiting. The newest base backup that finished before it is fetched into a fresh
 data directory, the archived WAL is replayed up to the moment and the database is promoted. The
@@ -236,9 +247,26 @@ does not dump the live database first (use it only when the database can no long
 privacy log is then not carried over, see below). Afterwards take a new base backup
 (`basebackup.sh`): the restored database continues on a new timeline.
 
+**Recovery settings never stay behind.** The one-off settings of a recovery (`restore_command`,
+`recovery_target_time`, `recovery_target_action`) are removed from the running database after it is
+promoted, each in its own statement (`ALTER SYSTEM` cannot share a transaction block), and the script
+checks that none is left in `postgresql.auto.conf`; if one cannot be removed it stops and says so
+instead of carrying on. A base backup fetched for a later restore also has any such lines stripped
+first. (Before this fix a left-over target made the NEXT restore stop at the OLD time and lose the rows
+written after it.)
+
 If the live database is destroyed (disk lost): provision the server, restore `deploy/.env` from
 the password manager, `xp up -d --no-deps postgres` (an empty cluster comes up), then
 `restore.sh --pitr latest --skip-safety`, then `xp up -d`.
+
+**The empty cluster must not overwrite the old archive.** A brand-new cluster starts again at
+timeline 1, segment 1, names the old archive already holds. `xp-walg` therefore runs WAL-G with
+`WALG_PREVENT_WAL_OVERWRITE=true` (the default in `deploy/postgres/walg-env.sh`): `wal-push` refuses
+to replace an archived segment with different content, so the old history stays intact. Until the
+restore replaces the empty cluster, the archiver reports failures for those segments (the System page
+and the watchdog's "archiver failing" alert say so): expected, and it clears once the restore is done and
+the restored cluster, on its new timeline, archives normally. Re-sending a segment with identical
+content (a retry) still succeeds. Do not set the variable to `false`.
 
 ### From a dump (the independent copy)
 
@@ -281,13 +309,18 @@ deploy/rollback.sh <tag>             # back to a given tag
 ```
 
 `release.sh` refuses to start if `deploy/.env` does not pass `docker compose config` or holds
-placeholder or short secrets (every password and key must be at least 32 hex characters; the
-WAL-G key exactly 64; with `XP_REGISTRY` set, `XP_POSTGRES_TAG` must be `main` or a sha), starts
-postgres if it is not running (first deploy), takes a local pre-release dump, pulls the images,
+placeholder or short secrets (every database password, `OTP_HMAC_SECRET`, `RENDER_SECRET` and
+`NOTIFY_UNSUBSCRIBE_SECRET` must be at least 32 hex characters; the WAL-G key exactly 64; the storage
+and backup-bucket keys must be set and not placeholders; with `XP_REGISTRY` set, `XP_POSTGRES_TAG`
+must be `main` or a sha), starts postgres if it is not running (first deploy), takes a local
+pre-release dump (skipped on the very first release: an empty, never-migrated database is not worth
+a dump and would only be counted as a backup), pulls the images,
 writes `action=release-started` to `deploy/releases.log`, runs the migrations (**if they fail,
 nothing running is touched**), then replaces `api` and waits until it is healthy (at most 90 s),
-then `web`, the workers, `render` (and the watchdog), checks `https://<APP_HOST>/api/health/ready`
-through Caddy, writes `action=release` and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
+checks `https://<APP_HOST>/api/health/ready` **through Caddy right after the api was replaced** (a
+bad image then stops the release after one service, with web and the workers untouched, instead of
+minutes later), then `web`, the workers, `render` (and the notifier and watchdog), checks the same
+address again, writes `action=release` and sets `XP_IMAGE_TAG=<tag>` in `deploy/.env`.
 
 `deploy/releases.log`, one line per event:
 `<utc> tag=<t> previous=<p> migrations=expand|contract action=release-started|release|rollback [from=<f>]`.
@@ -303,7 +336,10 @@ a *contract* migration (drops or renames something the previous code still reads
 `release.sh <tag> --contract`, which marks it in `releases.log` (already on the
 `release-started` line, before migrating); `rollback.sh` then refuses to go to any tag released
 before it (also when that release failed after migrating) and tells you to restore the database
-to just before that release (`restore.sh --pitr`, section 2) and start the previous tag. It also
+to just before that release (`restore.sh --pitr`, section 2) and start the previous tag. **Set
+`XP_IMAGE_TAG=<the previous tag>` in `deploy/.env` first**: `restore.sh` starts the writers on the tag
+in that file, and on the failed release the `migrate` step would apply the contract migration to the
+restored database all over again. It also
 refuses a tag that was never released on this server. Release notes say when a release is a
 contract release.
 
@@ -332,6 +368,14 @@ Generate every value with `openssl rand -hex 32`.
 The `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` and `MIGRATOR_DB_PASSWORD` values in `deploy/.env` are
 read by Postgres only on the very first start (when the data directory is created); afterwards
 only the `alter role` above changes a password.
+
+**A changed `deploy/.env` restarts the database on the next `xp up -d`.** The postgres container's
+environment holds `POSTGRES_PASSWORD`, `WORKER_DB_PASSWORD`, `NOTIFIER_DB_PASSWORD`,
+`WATCHDOG_DB_PASSWORD` and the `BACKUP_S3_*` and `WALG_*` values: compose sees the changed value and
+recreates the container (a few seconds of errors, then the app reconnects) the next time you run
+`xp up -d` without a service name, even if you only meant to restart `api`. After rotating any of
+them, either run `xp up -d postgres` yourself in a quiet hour, or use `xp up -d --no-deps <service>`
+until you do.
 
 ## 5. Schema changes: expand, then contract
 

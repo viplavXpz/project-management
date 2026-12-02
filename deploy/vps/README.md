@@ -41,5 +41,8 @@ account for deployments only.
 
 CI runs `shellcheck` on this script. `--check` can be tried anywhere with Docker:
 `docker run --rm -v "$PWD/deploy/vps:/vps:ro" -v "$HOME/xp_deploy.pub:/k.pub:ro" ubuntu:24.04 bash /vps/provision.sh --authorized-key-file /k.pub --check`
-(it lists everything as "would", exit 1). The real run needs a VM with systemd and has not been run
-yet; the first real run is the test.
+(it lists everything as "would", exit 1; `--check` never changes anything, not even `apt-get update`).
+`deploy/tests/provision-selftest.sh` runs the Docker step's package logic (refresh the lists, find
+the pinned version, fail with a message when apt fails) in an `ubuntu:24.04` container. The real run
+needs a VM with systemd; the first real run on a new server is the test, and it now stops with a
+message, never silently, when a step fails.

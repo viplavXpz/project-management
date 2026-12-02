@@ -7,6 +7,10 @@ use crate::{AppState, error::ApiError};
 
 /// How long the readiness check waits for the database and for the object store.
 const READY_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long it waits for the object store (OPS-17): a remote bucket (Backblaze B2) regularly takes
+/// longer than 2 s for one `HEAD`, which made readiness flap. It stays under the watchdog's own 5 s
+/// probe limit, so a slow store is "ready" and a hung one is still reported.
+const READY_STORAGE_TIMEOUT: Duration = Duration::from_secs(4);
 /// The object the readiness check `HEAD`s. It need not exist: a "not there" answer proves
 /// the store is reachable and the credentials work.
 const READY_SENTINEL_KEY: &str = "health/ready-sentinel";
@@ -59,8 +63,11 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
         }
     };
     let storage = async {
-        match tokio::time::timeout(READY_PROBE_TIMEOUT, state.storage.head(READY_SENTINEL_KEY))
-            .await
+        match tokio::time::timeout(
+            READY_STORAGE_TIMEOUT,
+            state.storage.head(READY_SENTINEL_KEY),
+        )
+        .await
         {
             Ok(Ok(_)) => true,
             Ok(Err(e)) => {

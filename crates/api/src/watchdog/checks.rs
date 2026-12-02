@@ -161,7 +161,7 @@ pub fn site(
         format!("down since {}: {why}", since.format("%H:%M UTC")),
         vec![draft(
             "SiteDown",
-            format!("site_down:{bucket}"),
+            format!("site_down:{}:{bucket}", since.timestamp()),
             "The site is down",
             format!(
                 "Two checks a minute apart failed: {why}. Down since {} UTC. {}",
@@ -228,6 +228,45 @@ pub fn disk(samples: &[DiskSample], now: DateTime<Utc>, app_origin: &str) -> Ver
     } else {
         Verdict::problem(detail, alerts)
     }
+}
+
+/// Is this sample worse than the "low" line (the same test as [`disk`])?
+fn disk_is_low(s: &DiskSample) -> bool {
+    percent_free(s) < DISK_LOW_PERCENT
+        || (s.total_bytes >= DISK_FLOOR_APPLIES_FROM && s.free_bytes < DISK_LOW_BYTES)
+}
+
+/// OPS-14: tell the Admins when a disk that was alerting is fine again. `alerting` holds the
+/// names of the disks that were low last round; one `SiteRecovered`-kind alert per disk is
+/// raised the round it leaves that set.
+pub fn disk_recovered(
+    alerting: &mut std::collections::BTreeSet<String>,
+    samples: &[DiskSample],
+    now: DateTime<Utc>,
+    app_origin: &str,
+) -> Vec<AdminAlertDraft> {
+    let mut out = Vec::new();
+    for s in samples {
+        if disk_is_low(s) {
+            alerting.insert(s.name.clone());
+        } else if alerting.remove(&s.name) {
+            out.push(draft(
+                "SiteRecovered",
+                format!("disk_recovered:{}:{}", s.name, now.timestamp()),
+                format!("Disk space is back to normal: {}", s.name),
+                format!(
+                    "{}: {} free of {} ({:.0}%). {}",
+                    s.name,
+                    gib(s.free_bytes),
+                    gib(s.total_bytes),
+                    percent_free(s),
+                    link(app_origin)
+                ),
+                s.free_bytes,
+            ));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------

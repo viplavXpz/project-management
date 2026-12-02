@@ -165,8 +165,8 @@ async fn ready_gives_up_on_a_hanging_store(pool: PgPool) {
     assert!(body.contains(r#""storage":"unavailable""#), "{body}");
     let took = started.elapsed();
     assert!(
-        took >= Duration::from_millis(1900) && took < Duration::from_secs(10),
-        "storage probe must time out after about 2 s, took {took:?}"
+        took >= Duration::from_millis(3900) && took < Duration::from_secs(5),
+        "OPS-17: the storage probe waits about 4 s (a 2 s limit flapped on a slow object store) and ends before the watchdog gives up at 5 s, took {took:?}"
     );
 }
 

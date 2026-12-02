@@ -134,11 +134,16 @@ write_file() { # path content [mode]
 }
 pkg_installed() { dpkg -s "$1" >/dev/null 2>&1; }
 apt_updated=false
-apt_install() {
-	if ! $apt_updated; then
-		DEBIAN_FRONTEND=noninteractive apt-get update -qq
-		apt_updated=true
+# Refresh the package lists; says so and stops when that fails (never a silent exit).
+apt_update() {
+	if ! DEBIAN_FRONTEND=noninteractive apt-get update -qq; then
+		echo "provision: apt-get update failed: the package lists could not be refreshed (network? a bad repository file?)" >&2
+		exit 1
 	fi
+	apt_updated=true
+}
+apt_install() {
+	$apt_updated || apt_update
 	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$@"
 }
 
@@ -327,8 +332,12 @@ docker_ok() {
 	[[ "$v" == "5:${docker_major}."* ]]
 }
 docker_apply() {
-	local ver
-	ver="$(apt-cache madison docker-ce | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -E "^5:${docker_major}\." | head -n 1)"
+	local ver madison
+	# OPS-1: the lists must be fresh (the repository was only just added), and a failure here
+	# must say what failed: with pipefail a bare failing pipeline exited without a word.
+	apt_update
+	madison="$(apt-cache madison docker-ce)" || { echo "provision: apt-cache madison docker-ce failed" >&2; exit 1; }
+	ver="$(printf '%s\n' "$madison" | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -E "^5:${docker_major}\." | head -n 1 || true)"
 	[[ -n "$ver" ]] || { echo "no docker-ce $docker_major.x in Docker's repository" >&2; exit 1; }
 	apt-mark unhold "${docker_pkgs[@]}" >/dev/null 2>&1 || true
 	apt_install "docker-ce=$ver" "docker-ce-cli=$ver" containerd.io docker-buildx-plugin docker-compose-plugin

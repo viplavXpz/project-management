@@ -7,7 +7,7 @@
 #   deploy/backup/basebackup.sh --list     # the backups WAL-G holds
 #
 # Reports its outcome to app.ops_backup_runs (kind `base`); the watchdog alerts when there is no
-# good base backup for 26 hours or WAL archiving fails. BACKUP_ALERT_URL (optional) is pinged too.
+# good base backup for 26 hours or WAL archiving fails. BASEBACKUP_ALERT_URL (optional, its own check; not the dump's BACKUP_ALERT_URL) is pinged too.
 # Nothing here deletes from the bucket (fix round S-2): the server's key has no delete
 # permission, so a stolen server cannot destroy the backups. Old base backups and WAL are pruned
 # by the bucket's lifecycle rule (hidden 35 days after upload, removed 30 days after hiding;
@@ -37,10 +37,12 @@ case "${1:-}" in
 	;;
 esac
 
-alert_url="$(setting BACKUP_ALERT_URL)"
+# OPS-15: its own check URL. One shared URL for the dump and the base backup would let a good job
+# hide the other one failing (each ping resets the same dead-man timer).
+alert_url="$(setting BASEBACKUP_ALERT_URL)"
 alert() {
 	[[ -n "$alert_url" ]] || return 0
-	curl -fsS -m 10 --retry 3 -o /dev/null "$alert_url$1" || echo "could not reach BACKUP_ALERT_URL" >&2
+	curl -fsS -m 10 --retry 3 -o /dev/null "$alert_url$1" || echo "could not reach BASEBACKUP_ALERT_URL" >&2
 }
 on_exit() {
 	local status=$?
