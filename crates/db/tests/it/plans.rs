@@ -671,8 +671,9 @@ async fn approval_is_refused_when_planned_end_moved_past_the_new_date(pool: PgPo
     let RequestOutcome::Created(id) = request(&w, w.delivery, d(12, 13)).await else {
         panic!("not created")
     };
-    // Before the decision the lead stretches the plan again, up to the still-agreed 15th.
-    with_user(&w.db.app, w.lead, async |c| {
+    // Before the decision the lead stretches the plan again, up to the still-agreed 15th:
+    // refused (CLIENT-13), it would leave the client a request nobody can approve.
+    let out = with_user(&w.db.app, w.lead, async |c| {
         db::milestones::update(
             c,
             w.delivery,
@@ -686,11 +687,24 @@ async fn approval_is_refused_when_planned_end_moved_past_the_new_date(pool: PgPo
     })
     .await
     .unwrap();
+    assert_eq!(out, db::milestones::EditOutcome::Refused("request_pending"));
+    // Dates that got past it some other way (before this rule) are still refused at the decision.
+    let stretch = async |day: u32| {
+        sqlx::query("update app.milestones set planned_end = $2 where id = $1")
+            .bind(w.delivery.as_uuid())
+            .bind(d(12, day))
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    };
+    stretch(15).await;
     assert_eq!(
         decide(&w, w.riya, id, true).await,
         DecideOutcome::Refused("planned_end_after_new_date")
     );
     assert_eq!(agreed(&w, w.delivery).await, Some(d(12, 15)));
+    stretch(13).await;
+    assert_eq!(decide(&w, w.riya, id, true).await, DecideOutcome::Approved);
 }
 
 async fn edit(

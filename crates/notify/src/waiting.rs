@@ -291,8 +291,13 @@ fn raw_of(f: &NeedsFacts, n: &Need) -> Raw {
         project: n.project,
         subject: n.subject,
         since: n.since_on,
-        // Reviews only (a reopen drops an older feedback day, Plan 6 C-1).
-        feedback_due: n.due_on,
+        // Reviews only (a reopen drops an older feedback day, Plan 6 C-1). Needs-you also
+        // carries the plan's and date change's due day (SPEC-3), by the same rule as `due_for`.
+        feedback_due: if kind == WaitingKind::Review {
+            n.due_on
+        } else {
+            None
+        },
         milestone,
         milestone_position: position,
         reopen_epoch,

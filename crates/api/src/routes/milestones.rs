@@ -425,6 +425,16 @@ pub struct UpdateMilestone {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<NaiveDate>)]
     pub agreed_date: Option<Option<NaiveDate>>,
+    /// The planned dates the editor saw (RACE-2): when the milestone's dates are no longer
+    /// these, nothing is saved (`409 milestone_changed`). The web always sends it.
+    pub expected: Option<ExpectedDates>,
+}
+
+/// The planned dates as the page showed them.
+#[derive(Debug, Clone, Copy, Deserialize, utoipa::ToSchema)]
+pub struct ExpectedDates {
+    pub planned_start: NaiveDate,
+    pub planned_end: NaiveDate,
 }
 
 #[utoipa::path(
@@ -432,7 +442,7 @@ pub struct UpdateMilestone {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
     request_body = UpdateMilestone,
-    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+    responses((status = 200, body = EditResult), (status = 404), (status = 409, description = "milestone_changed"), (status = 422))
 )]
 async fn update(
     State(state): State<AppState>,
@@ -450,6 +460,8 @@ async fn update(
         body.planned_start,
         body.planned_end,
         body.agreed_date.flatten(),
+        body.expected.map(|e| e.planned_start),
+        body.expected.map(|e| e.planned_end),
     ])?;
     let name = body.name.as_deref().map(clean_name).transpose()?;
     let now = state.clock.now();
@@ -462,7 +474,11 @@ async fn update(
             planned_end: body.planned_end,
             agreed_date: body.agreed_date,
         };
-        let (out, change) = db::milestones::update_returning(c, id, &patch, now).await?;
+        let expected = body.expected.map(|e| (e.planned_start, e.planned_end));
+        let (out, change) = db::milestones::update_expecting(c, id, &patch, expected, now).await?;
+        if out == EditOutcome::Refused("milestone_changed") {
+            return Err(ApiError::Conflict("milestone_changed"));
+        }
         let plan_status = edit_result(out)?;
         let data = change.map_or(
             json!({}),
@@ -574,6 +590,19 @@ async fn reorder(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AssigneesBody {
     pub user_ids: Vec<Uuid>,
+    /// STUDIO-2: the Lead agreed that this change ends the named people's access to the
+    /// project (asked through `409 access_ends`, like the schedule's `removes_access`).
+    #[serde(default)]
+    pub accept_access_ends: bool,
+}
+
+/// `409 access_ends`: the change takes away these people's last assignment on the project, so
+/// their access ends. Nothing was saved; send it again with `accept_access_ends: true`.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AccessEnds {
+    /// Always `access_ends`.
+    pub error: String,
+    pub people: Vec<PersonRef>,
 }
 
 #[utoipa::path(
@@ -581,7 +610,7 @@ pub struct AssigneesBody {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
     request_body = AssigneesBody,
-    responses((status = 204), (status = 404), (status = 422))
+    responses((status = 204), (status = 404), (status = 409, body = AccessEnds), (status = 422))
 )]
 async fn assign(
     State(state): State<AppState>,
@@ -600,7 +629,8 @@ async fn assign(
     }
     let users: Vec<UserId> = body.user_ids.into_iter().map(UserId).collect();
     let now = state.clock.now();
-    with_user(&state.db, p.user_id, async |c| {
+    let accept = body.accept_access_ends;
+    let asked = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
         let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
         let before: Vec<uuid::Uuid> = sqlx::query_scalar(
@@ -609,8 +639,27 @@ async fn assign(
         .bind(id.as_uuid())
         .fetch_all(&mut *c)
         .await?;
-        match db::milestones::set_assignees(c, id, &users, today, p.user_id, now).await? {
+        match db::milestones::set_assignees_consented(c, id, &users, accept, today, p.user_id, now)
+            .await?
+        {
             AssignOutcome::Applied => {}
+            AssignOutcome::AccessEnds(people) => {
+                let ids: Vec<Uuid> = people.iter().map(|u| u.as_uuid()).collect();
+                let rows: Vec<(Uuid, String)> = sqlx::query_as(
+                    "select id, display_name from app.users where id = any($1) \
+                     order by display_name, id",
+                )
+                .bind(&ids)
+                .fetch_all(&mut *c)
+                .await?;
+                return Ok(Some(AccessEnds {
+                    error: "access_ends".into(),
+                    people: rows
+                        .into_iter()
+                        .map(|(user_id, name)| PersonRef { user_id, name })
+                        .collect(),
+                }));
+            }
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
         }
@@ -651,10 +700,13 @@ async fn assign(
             )
             .await?;
         }
-        Ok::<_, ApiError>(())
+        Ok::<_, ApiError>(None)
     })
     .await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok(match asked {
+        Some(ask) => (StatusCode::CONFLICT, Json(ask)).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    })
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -720,9 +772,11 @@ async fn set_status(
         CreatedMilestone,
         CreateMilestone,
         UpdateMilestone,
+        ExpectedDates,
         ReorderBody,
         AssigneesBody,
-        StatusBody
+        StatusBody,
+        AccessEnds
     ))
 )]
 pub struct Doc;

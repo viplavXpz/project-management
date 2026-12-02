@@ -129,7 +129,13 @@
 		if ('start' in changed || placeholderTouched) body.planned_start = f.start;
 		if ('end' in changed || placeholderTouched) body.planned_end = f.end;
 		if (Object.keys(body).length === 0) return;
-		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Milestone saved.' }, confirmed);
+		// RACE-2: the dates this card shows; if someone moved the milestone since, the server
+		// refuses (409 milestone_changed) instead of overwriting their change.
+		const payload = {
+			...body,
+			expected: { planned_start: milestone.planned_start, planned_end: milestone.planned_end }
+		};
+		const result = await act(() => sendJson(fetch, 'PATCH', base, payload), { done: 'Milestone saved.' }, confirmed);
 		if (result.status === 'ok') {
 			datesTouched = false;
 			// What was saved is now the server's value (a trimmed name shows trimmed).
@@ -175,12 +181,35 @@
 		});
 	}
 
-	async function savePeople() {
+	async function savePeople(acceptAccessEnds = false) {
+		const ids = [...assignees.draft.ids];
 		const result = await act(
-			() => sendJson(fetch, 'PUT', `${base}/assignees`, { user_ids: [...assignees.draft.ids] }),
-			{ done: 'People saved.' }
+			() =>
+				sendJson(fetch, 'PUT', `${base}/assignees`, {
+					user_ids: ids,
+					...(acceptAccessEnds ? { accept_access_ends: true } : {})
+				}),
+			{ done: 'People saved.' },
+			acceptAccessEnds
 		);
-		if (result.status === 'ok') assignees.reset();
+		if (result.status === 'ok') {
+			assignees.reset();
+			return;
+		}
+		// STUDIO-2: the same consent the schedule asks (QA-2) before someone's access ends.
+		if (result.status === 'error' && result.code === 'access_ends' && result.res && !acceptAccessEnds) {
+			const body = (await result.res.json().catch(() => null)) as { people?: { name: string }[] } | null;
+			const names = (body?.people ?? []).map((p) => p.name);
+			const who = names.length > 0 ? names.join(', ') : 'Someone';
+			message = '';
+			const ok = await confirmAction({
+				title: 'Before this changes: access ends',
+				body: `This was the last work ${who} had on this project, so their access to it ends when you save.`,
+				confirmLabel: 'Confirm and end access',
+				danger: true
+			});
+			if (ok) await savePeople(true);
+		}
 	}
 
 	async function addTask(event: SubmitEvent) {
@@ -402,11 +431,14 @@
 					class="field"
 					bind:this={statusSelect}
 					value={statusDraft ?? milestone.status}
-					disabled={!ready || tasks.length > 0}
+					disabled={!ready || tasks.length > 0 || (isDelivery && milestone.status === 'done')}
 					onchange={(e) => (statusDraft = e.currentTarget.value as WorkStatus)}
 				>
 					{#each Object.entries(STATUS_LABEL) as [value, label] (value)}
-						<option {value}>{label}</option>
+						<!-- SPEC-1: only releasing the masters finishes the final delivery. -->
+						{#if !(isDelivery && value === 'done' && milestone.status !== 'done')}
+							<option {value}>{label}</option>
+						{/if}
 					{/each}
 				</select>
 			</label>
@@ -415,7 +447,9 @@
 				<button type="button" class="btn secondary small" onclick={() => (statusDraft = null)}>Cancel</button>
 			{/if}
 		</div>
-		{#if tasks.length > 0}<p class="muted note">Done when all its tasks are.</p>{/if}
+		{#if isDelivery}
+			<p class="muted note" data-testid="delivery-by-release">Done when the masters are released to the client.</p>
+		{:else if tasks.length > 0}<p class="muted note">Done when all its tasks are.</p>{/if}
 	{:else}
 		<p class="muted">{STATUS_LABEL[milestone.status]}</p>
 	{/if}
@@ -438,7 +472,7 @@
 						{person.name} (access ended)
 					</label>
 				{/each}
-				<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} onclick={savePeople}>Save people</button>
+				<button type="button" class="btn secondary small" disabled={!ready} aria-disabled={waiting} onclick={() => savePeople()}>Save people</button>
 			{/if}
 		</fieldset>
 	{:else if milestone.assignees && milestone.assignees.length > 0}

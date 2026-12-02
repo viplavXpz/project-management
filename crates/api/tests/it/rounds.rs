@@ -610,6 +610,24 @@ mod slice_b {
             w.send(&w.sender_s, &[]).await,
             unprocessable("extra_round_needs_lead")
         );
+        // CLIENT-8: not while the first extra round waits; once the studio answered, she can.
+        assert_eq!(
+            w.send(&w.riya_s, &[]).await,
+            unprocessable("extra_round_waiting")
+        );
+        let request = w.panel(&w.lena_s).await["request_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let (status, _) = w
+            .call(
+                Method::POST,
+                &format!("/api/projects/{}/requests/{request}/decide", w.p1),
+                &w.lena_s,
+                Some(json!({"decision": "approve"})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
         assert_eq!(w.send(&w.riya_s, &[]).await.0, StatusCode::OK);
     }
 

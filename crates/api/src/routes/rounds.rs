@@ -112,6 +112,12 @@ pub struct RoundNext {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ApprovedClient {
     pub on: NaiveDate,
+    /// CLIENT-2: the reader approved it themselves (not another client person, not the
+    /// studio on their behalf).
+    pub by_you: bool,
+    /// The client person who approved it, when it was not the reader and not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_name: Option<String>,
     /// Set when the studio recorded the approval on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfClient>,
@@ -142,11 +148,30 @@ pub struct RoundPanelClient {
     /// Earlier comments of this milestone the studio has not addressed yet (still `open` or
     /// `in_progress`): "8 of 9 changes made" is `addressed_total` of `addressed_total + carried_open`.
     pub carried_open: u32,
+    /// CLIENT-3: those comments, so the reader sees which change is not made yet (and on which
+    /// version it was written).
+    pub carried_open_comments: Vec<CarriedOpen>,
+    /// CLIENT-9: sent comments of this milestone the studio has not addressed (open or in
+    /// progress, this version's included). Approving leaves them unmade: the dialog warns.
+    pub unaddressed_sent: u32,
     /// Items of this version whose file is already approved (carried over): no approve box.
     pub approved_items: Vec<Uuid>,
     pub extra_pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved: Option<ApprovedClient>,
+}
+
+/// A sent comment of an earlier version the studio has not addressed yet (CLIENT-3).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CarriedOpen {
+    pub comment_id: Uuid,
+    /// The comment's number on its milestone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<i32>,
+    /// The version it was written on (the client's number) and its id, for a link.
+    pub version_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_client_number: Option<i32>,
 }
 
 /// The review action bar as the studio reads it.
@@ -222,17 +247,20 @@ pub(crate) async fn client_holder(
     .await
 }
 
-/// The day the review was approved and the approval's record, when complete: the latest
-/// approval of the version's items.
+/// The approval that completed a review: its day, who gave it and its record.
+type Approval = (NaiveDate, UserId, Option<db::on_behalf::OnBehalfRow>);
+
+/// The day the review was approved, by whom and the approval's record, when complete: the
+/// latest approval of the version's items.
 async fn approval_of(
     c: &mut PgConnection,
     version: VersionId,
-) -> Result<Option<(NaiveDate, Option<db::on_behalf::OnBehalfRow>)>, sqlx::Error> {
+) -> Result<Option<Approval>, sqlx::Error> {
     let rows = db::approvals::for_version(c, version).await?;
     Ok(rows
         .into_iter()
         .max_by_key(|a| a.approved_at)
-        .map(|a| (today_ist(a.approved_at), a.on_behalf)))
+        .map(|a| (today_ist(a.approved_at), a.approved_by, a.on_behalf)))
 }
 
 #[utoipa::path(
@@ -293,12 +321,41 @@ async fn panel(
                 } else {
                     db::rounds::client_batch(c, version).await?
                 };
-                let carried_open: i64 = sqlx::query_scalar(
-                    "select count(*) from app.comments c                      join app.versions cv on cv.id = c.version_id                      join app.versions tv on tv.id = $1                      where c.milestone_id = tv.milestone_id and cv.number < tv.number                        and c.side = 'client' and c.status in ('open', 'in_progress')                        and c.deleted_at is null",
+                let carried: Vec<(Uuid, Option<i32>, Uuid, Option<i32>)> = sqlx::query_as(
+                    "select c.id, c.number, cv.id, cv.client_number from app.comments c \
+                     join app.versions cv on cv.id = c.version_id \
+                     join app.versions tv on tv.id = $1 \
+                     where c.milestone_id = tv.milestone_id and cv.number < tv.number \
+                       and c.side = 'client' and c.status in ('open', 'in_progress') \
+                       and c.deleted_at is null \
+                     order by c.number nulls last, c.id",
+                )
+                .bind(version.as_uuid())
+                .fetch_all(&mut *c)
+                .await?;
+                let unaddressed_sent: i64 = sqlx::query_scalar(
+                    "select count(*) from app.comments c \
+                     join app.versions tv on tv.id = $1 \
+                     where c.milestone_id = tv.milestone_id and c.side = 'client' \
+                       and c.status in ('open', 'in_progress') \
+                       and c.deleted_at is null",
                 )
                 .bind(version.as_uuid())
                 .fetch_one(&mut *c)
                 .await?;
+                // In a preview `user_id` is the previewed person (`preview_of` the Admin).
+                let reader = p.user_id;
+                let approver = match &approved {
+                    Some((_, by, None)) if *by != reader => {
+                        sqlx::query_scalar::<_, String>(
+                            "select display_name from app.users where id = $1",
+                        )
+                        .bind(by.as_uuid())
+                        .fetch_optional(&mut *c)
+                        .await?
+                    }
+                    _ => None,
+                };
                 Ok(Json(RoundPanelClient {
                     state: review_state(&facts),
                     is_current: facts.is_current,
@@ -308,11 +365,25 @@ async fn panel(
                     drafts: drafts.into_iter().map(|(id, _)| id.as_uuid()).collect(),
                     verdicts: uuids(&verdicts),
                     addressed_total: u32::try_from(addressed.len()).unwrap_or(u32::MAX),
-                    carried_open: u32::try_from(carried_open).unwrap_or(u32::MAX),
+                    carried_open: u32::try_from(carried.len()).unwrap_or(u32::MAX),
+                    carried_open_comments: carried
+                        .into_iter()
+                        .map(|(comment_id, number, version_id, version_client_number)| {
+                            CarriedOpen {
+                                comment_id,
+                                number,
+                                version_id,
+                                version_client_number,
+                            }
+                        })
+                        .collect(),
+                    unaddressed_sent: u32::try_from(unaddressed_sent).unwrap_or(u32::MAX),
                     approved_items,
                     extra_pending: facts.extra_pending,
-                    approved: approved.map(|(on, r)| ApprovedClient {
+                    approved: approved.map(|(on, by, r)| ApprovedClient {
                         on,
+                        by_you: r.is_none() && by == reader,
+                        by_name: approver,
                         on_behalf: r.map(|r| OnBehalfClient {
                             via: r.via,
                             agreed_on: r.agreed_on,
@@ -342,7 +413,7 @@ async fn panel(
                 .await?;
                 let recorders = approved
                     .as_ref()
-                    .and_then(|(_, r)| r.as_ref().map(|r| r.recorded_by));
+                    .and_then(|(_, _, r)| r.as_ref().map(|r| r.recorded_by));
                 let names = StudioNames::load(c, &p, project, recorders).await?;
                 Ok(Json(RoundPanelStudio {
                     state: review_state(&facts),
@@ -358,7 +429,7 @@ async fn panel(
                     nobody_can_approve,
                     extra_pending: facts.extra_pending,
                     request_id,
-                    approved: approved.map(|(on, r)| ApprovedStudio {
+                    approved: approved.map(|(on, _, r)| ApprovedStudio {
                         on,
                         on_behalf: r.map(|r| {
                             names.on_behalf(r.via, r.agreed_on, r.note, r.recorded_by, r.recorded_at)
@@ -905,6 +976,7 @@ async fn not_counted(
     components(schemas(
         RoundNext,
         ApprovedClient,
+        CarriedOpen,
         ApprovedStudio,
         RoundPanelClient,
         RoundPanelStudio,

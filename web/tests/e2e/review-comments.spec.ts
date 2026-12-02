@@ -96,7 +96,7 @@ test('older_version_and_archived_are_read_only', async ({ page, request }) => {
 			data: { kind: 'review', milestone_id: f.milestone_id, copy_items_from: f.version_id }
 		})
 	).json();
-	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share`)).ok()).toBeTruthy();
+	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share?discard_drafts=true`)).ok()).toBeTruthy();
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await expect(page.getByTestId('composer-closed')).toContainText('This is an earlier version.');

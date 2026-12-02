@@ -591,7 +591,18 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
             }
         }
         None => {
-            if approved_n > 0 {
+            // CLIENT-1: a send that approves some items without completing the version is
+            // "N items approved", never "Version approved".
+            if approved_n > 0 && !complete {
+                append(
+                    c,
+                    HistoryKind::ItemsApproved,
+                    p.version.as_uuid(),
+                    with(json!({ "items_approved": approved_n })),
+                )
+                .await?;
+            }
+            if approved_n > 0 && complete {
                 append(
                     c,
                     HistoryKind::VersionApproved,
@@ -683,6 +694,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     }
     if complete {
         apply_review_status(c, p.t.milestone, ReviewEvent::Completed, p.by, now).await?;
+        close_extra_on_approval(c, p.project, p.t.milestone, p.by, now).await?;
     }
     if record_id.is_some() {
         set_recording(c, None).await?;
@@ -694,6 +706,48 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         extra,
         milestone_done,
     })
+}
+
+/// The decision note of an extra round closed by the version's approval (CLIENT-9).
+pub const APPROVED_NOTE: &str = "the version was approved";
+
+/// CLIENT-9 (coordinator ruling): once the review is complete, a pending extra-round request of
+/// the milestone is closed: declined with [`APPROVED_NOTE`], its round no longer counted
+/// (`app.close_extra_on_approval`), each audited `extra_round.declined` with `by: approval`.
+async fn close_extra_on_approval(
+    c: &mut PgConnection,
+    project: ProjectId,
+    milestone: MilestoneId,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    let closed: Vec<(Uuid, Uuid, i32, Vec<Uuid>)> =
+        sqlx::query_as("select * from app.close_extra_on_approval($1, $2, $3)")
+            .bind(milestone.as_uuid())
+            .bind(APPROVED_NOTE)
+            .bind(now)
+            .fetch_all(&mut *c)
+            .await?;
+    for (request, round, number, comments) in closed {
+        record(
+            c,
+            audit_entry(
+                by,
+                "extra_round.declined",
+                "approval_request",
+                request,
+                json!({
+                    "project": project, "round": round, "number": number,
+                    "note": APPROVED_NOTE, "by": "approval", "comments_closed": comments,
+                    "before": { "status": "pending" },
+                    "after": { "status": "declined", "counted": false },
+                }),
+                now,
+            ),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// The comment a "still needs work" reopens becomes `reopened` at send (D16).
@@ -916,6 +970,11 @@ pub async fn send(
         let (used, limit) = used_and_limit(conn, project).await?;
         let kind = next_send(used, limit);
         if let Err(code) = may_send(&powers, kind) {
+            return Ok(SendOutcome::Refused(code));
+        }
+        // CLIENT-8 (coordinator ruling): while an extra round waits for the studio, no
+        // further round can be sent on the version.
+        if let Err(code) = domain::review::may_send_round(&facts) {
             return Ok(SendOutcome::Refused(code));
         }
         Some(kind == SendKind::Extra)
@@ -1196,6 +1255,7 @@ async fn approve_inner(
         .await?;
         let done = if all_items_approved(c, t.milestone).await? {
             apply_review_status(c, t.milestone, ReviewEvent::Completed, by, now).await?;
+            close_extra_on_approval(c, project, t.milestone, by, now).await?;
             true
         } else {
             false

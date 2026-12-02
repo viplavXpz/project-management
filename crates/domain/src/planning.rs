@@ -122,10 +122,22 @@ pub fn client_overdue_days(f: &ProjectFacts, today: NaiveDate) -> Option<i64> {
 /// The day the client's move is due: the earliest feedback due date when it is the client's
 /// turn and they hold a review.
 pub fn turn_due(f: &ProjectFacts) -> Option<NaiveDate> {
+    turn_due_with(f, &[])
+}
+
+/// [`turn_due`] counting everything that waits on the client (SPEC-3): the reviews' feedback
+/// days and `waiting`, the due days of a sent plan and of pending date-change requests
+/// (`domain::needs_you::client_due_on`, the one rule Needs-you and the reminders use). The
+/// earliest, when it is the client's turn.
+pub fn turn_due_with(f: &ProjectFacts, waiting: &[NaiveDate]) -> Option<NaiveDate> {
     if turn(f) != Turn::Client {
         return None;
     }
-    f.client_reviews.iter().map(|r| r.feedback_due).min()
+    f.client_reviews
+        .iter()
+        .map(|r| r.feedback_due)
+        .chain(waiting.iter().copied())
+        .min()
 }
 
 /// Health as the studio sees it. Late is about client-facing dates only, and only once a plan
@@ -840,6 +852,15 @@ mod tests {
         let mut g = facts(PlanStatus::Sent, &m);
         g.client_reviews = &[];
         assert_eq!(turn_due(&g), None);
+        // SPEC-3: with the plan's own due day (the one rule), the turn has a due day.
+        assert_eq!(turn_due_with(&g, &[d(2026, 12, 3)]), Some(d(2026, 12, 3)));
+        assert_eq!(
+            turn_due_with(&f, &[d(2026, 12, 4), d(2026, 12, 8)]),
+            Some(d(2026, 12, 4))
+        );
+        // The studio's turn has no due day, whatever waits.
+        let h = facts(PlanStatus::Confirmed, &m);
+        assert_eq!(turn_due_with(&h, &[d(2026, 12, 3)]), None);
     }
 
     fn base(kind: MilestoneKind, agreed: Option<NaiveDate>) -> MilestoneFacts {

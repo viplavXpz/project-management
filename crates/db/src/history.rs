@@ -118,6 +118,9 @@ pub async fn append(
     e: &NewHistory,
     now: DateTime<Utc>,
 ) -> Result<HistoryEntryId, sqlx::Error> {
+    // RACE-1: every history writer holds the project lock here, so the time never goes back
+    // behind the event committed before it.
+    let now = after_lock(conn, project, now).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into app.project_history \
          (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
@@ -141,6 +144,23 @@ pub async fn append(
     .fetch_one(conn)
     .await?;
     Ok(HistoryEntryId(id))
+}
+
+/// The time a write uses once it holds the project lock (RACE-1): `now`, but never earlier than
+/// the project's latest history event. A request reads the clock before it waits for the lock,
+/// so a write queued behind another would otherwise carry an earlier time than the one it
+/// follows; history, audit and the client's delivery then read out of commit order.
+pub async fn after_lock(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<DateTime<Utc>, sqlx::Error> {
+    let latest: Option<DateTime<Utc>> =
+        sqlx::query_scalar("select max(at) from app.project_history where project_id = $1")
+            .bind(project.as_uuid())
+            .fetch_one(conn)
+            .await?;
+    Ok(latest.map_or(now, |l| l.max(now)))
 }
 
 /// One history row with its on-behalf record, if any.

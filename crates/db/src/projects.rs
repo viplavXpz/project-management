@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{ClientCompanyId, ProjectId};
 use domain::planning::{ClientReview, MilestoneFacts, MilestoneKind, PlanStatus, WorkStatus};
 use sqlx::PgConnection;
@@ -222,6 +222,9 @@ pub struct PlanFacts {
     /// Rounds used (counted rounds, D4) and approved extra rounds.
     pub rounds_used: u32,
     pub extra_rounds: u32,
+    /// SPEC-3: the due days of what else waits on the client (a sent plan, pending date-change
+    /// requests), by the one rule `domain::needs_you::client_due_on`.
+    pub waiting_due: Vec<NaiveDate>,
 }
 
 type MilestoneFactsRow = (
@@ -266,6 +269,7 @@ async fn load_facts(
                     client_reviews: Vec::new(),
                     rounds_used: 0,
                     extra_rounds: 0,
+                    waiting_due: Vec::new(),
                 },
             )
         })
@@ -332,7 +336,56 @@ async fn load_facts(
             facts.extra_rounds = extra;
         }
     }
+    waiting_due(conn, only, &mut out).await?;
     Ok(out)
+}
+
+/// SPEC-3: the due day of a waiting plan (the newest snapshot of a Sent plan is the sent one)
+/// and of each pending date-change request, on each project's studio calendar.
+async fn waiting_due(
+    conn: &mut PgConnection,
+    only: Option<Uuid>,
+    out: &mut HashMap<Uuid, PlanFacts>,
+) -> Result<(), sqlx::Error> {
+    use domain::needs_you::{NeedKind, client_due_on};
+    use domain::planning::today_ist;
+    let rows: Vec<(Uuid, Uuid, String, DateTime<Utc>)> = sqlx::query_as(
+        "select * from ( \
+         select distinct on (s.project_id) s.project_id, p.studio_id, 'plan'::text, s.sent_at \
+         from app.plan_snapshots s join app.projects p on p.id = s.project_id \
+         where p.plan_status = 'sent' and s.status in ('sent', 'confirmed') \
+         and ($1::uuid is null or s.project_id = $1) \
+         and s.status = 'sent' \
+         order by s.project_id, s.version desc) plans \
+         union all \
+         select r.project_id, p.studio_id, 'change', r.requested_at \
+         from app.date_change_requests r join app.projects p on p.id = r.project_id \
+         where r.status = 'pending' and ($1::uuid is null or r.project_id = $1)",
+    )
+    .bind(only)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut calendars: HashMap<Uuid, (Vec<chrono::Weekday>, Vec<NaiveDate>)> = HashMap::new();
+    for (project, studio, kind, at) in rows {
+        if let std::collections::hash_map::Entry::Vacant(slot) = calendars.entry(studio) {
+            slot.insert(crate::calendar::working_days(&mut *conn, studio).await?);
+        }
+        let (Some(facts), Some((weekdays, holidays))) =
+            (out.get_mut(&project), calendars.get(&studio))
+        else {
+            continue;
+        };
+        let cal = domain::schedule::Calendar { weekdays, holidays };
+        let kind = if kind == "plan" {
+            NeedKind::ConfirmPlan
+        } else {
+            NeedKind::DecideDateChange
+        };
+        facts
+            .waiting_due
+            .push(client_due_on(kind, today_ist(at), None, &cal));
+    }
+    Ok(())
 }
 
 /// The planning facts of one project (`None` when not visible).

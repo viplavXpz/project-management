@@ -25,9 +25,11 @@ use uuid::Uuid;
 use crate::can::can;
 use crate::capability::Cap;
 use crate::ids::{DateChangeId, MilestoneId, ProjectId, VersionId};
+use crate::notify::remind::default_due;
 use crate::planning::{ChangeKind, PlanStatus, today_ist};
 use crate::principal::{Principal, Side};
-use crate::review::{ReviewState, SendMode};
+use crate::review::{ReviewState, SendMode, client_powers};
+use crate::schedule::Calendar;
 
 /// What an item asks of the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
@@ -65,6 +67,8 @@ pub struct PlanWaiting {
     pub version: i32,
     /// The IST day it was sent.
     pub sent_on: NaiveDate,
+    /// When the client's confirmation is due ([`client_due_on`]).
+    pub due_on: NaiveDate,
     /// A plan was confirmed before: this is an update to it.
     pub update: bool,
 }
@@ -81,6 +85,8 @@ pub struct ChangeWaiting {
     pub requested_at: DateTime<Utc>,
     /// The IST day of `requested_at`.
     pub requested_on: NaiveDate,
+    /// When the client's decision is due ([`client_due_on`]).
+    pub due_on: NaiveDate,
 }
 
 /// A review version waiting on the client's feedback or approval.
@@ -165,13 +171,14 @@ pub fn powers_of(p: &Principal, project: ProjectId, mode: SendMode) -> NeedPower
     let mut person = p.clone();
     person.preview_of = None;
     let has = |cap| can(&person, cap, Some(project));
-    let comment = has(Cap::CommentCreate);
+    // SPEC-14: who may comment, send and approve is the review's one rule.
+    let review = client_powers(&person, project, mode);
     NeedPowers {
         confirm_plan: has(Cap::PlanConfirm),
         decide_change: has(Cap::DateChangeDecide),
-        comment,
-        send: has(Cap::FeedbackSend) || (mode == SendMode::AnyMember && comment),
-        approve: has(Cap::VersionApprove),
+        comment: review.comment,
+        send: review.send,
+        approve: review.approve,
         open_review: has(Cap::VersionViewShared),
     }
 }
@@ -208,7 +215,8 @@ pub struct Need {
     pub subject: Uuid,
     /// The IST day it started waiting.
     pub since_on: NaiveDate,
-    /// Reviews only (the feedback due day). Plan and date-change items have no due date.
+    /// When it is due ([`client_due_on`], SPEC-3): a review's feedback day; a sent plan or a
+    /// date-change request two working days after it was sent.
     pub due_on: Option<NaiveDate>,
     /// The caller can do something about it here.
     pub can_act: bool,
@@ -255,7 +263,7 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             project_name: f.project_name.clone(),
             subject: f.project.as_uuid(),
             since_on: plan.sent_on,
-            due_on: None,
+            due_on: Some(plan.due_on),
             can_act: powers.confirm_plan,
             can_finish: powers.confirm_plan,
             blocked_by_plan: false,
@@ -278,7 +286,7 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
             project_name: f.project_name.clone(),
             subject: c.request.as_uuid(),
             since_on: c.requested_on,
-            due_on: None,
+            due_on: Some(c.due_on),
             can_act: powers.decide_change,
             can_finish: powers.decide_change,
             blocked_by_plan: f.plan.is_some(),
@@ -331,6 +339,24 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
         });
     }
     out
+}
+
+/// SPEC-3 (coordinator ruling): the one due-day rule of what waits on the client, used by
+/// Needs-you, the project page and Projects home (`turn_due_on`), the digest and the reminders.
+/// A review is due on its feedback day (`versions.feedback_due_on`, D20); a sent plan and a
+/// date-change request (and a review without a feedback day) are due
+/// [`crate::notify::remind::DEFAULT_DUE_WORKING_DAYS`] working days after the IST day they
+/// started waiting, on the studio's live calendar.
+pub fn client_due_on(
+    kind: NeedKind,
+    since_on: NaiveDate,
+    feedback_due: Option<NaiveDate>,
+    cal: &Calendar,
+) -> NaiveDate {
+    match (kind, feedback_due) {
+        (NeedKind::Review, Some(due)) => due,
+        _ => default_due(since_on, cal),
+    }
 }
 
 /// The order across projects (D4, the home): by [`Need::urgency_on`], then project name (and
@@ -386,6 +412,7 @@ mod tests {
             to: Some(d(12, 22)),
             requested_at: at(month, day, hour),
             requested_on: d(month, day),
+            due_on: d(month, day) + chrono::Duration::days(2),
         }
     }
 
@@ -431,6 +458,7 @@ mod tests {
         PlanWaiting {
             version: 2,
             sent_on: d(12, 1),
+            due_on: d(12, 3),
             update: true,
         }
     }
@@ -452,7 +480,8 @@ mod tests {
         assert_eq!(items[0].kind, NeedKind::ConfirmPlan);
         assert_eq!(items[0].subject, f.project.as_uuid());
         assert_eq!(items[0].since_on, d(12, 1));
-        assert_eq!(items[0].due_on, None, "Plan 6 invents no due dates");
+        // SPEC-3: the plan's due day (two working days after it was sent).
+        assert_eq!(items[0].due_on, Some(d(12, 3)));
         assert_eq!(
             items[0].detail,
             NeedDetail::Plan {
@@ -476,7 +505,7 @@ mod tests {
         assert_eq!(items[0].kind, NeedKind::DecideDateChange);
         assert_eq!(items[0].subject, c.request.as_uuid());
         assert_eq!(items[0].since_on, d(12, 1));
-        assert_eq!(items[0].due_on, None);
+        assert_eq!(items[0].due_on, Some(c.due_on));
     }
 
     #[test]
@@ -686,12 +715,13 @@ mod tests {
         let mut a = facts("Alpha");
         let mut b = facts("Beta");
         let mut c = facts("Charlie");
-        // Alpha: plan sent 1 Dec, review due 9 Dec.
+        // By due day (SPEC-3). Alpha: plan sent 1 Dec (due 3 Dec), review due 9 Dec.
         a.plan = Some(plan());
         a.reviews.push(review(1, Some(d(12, 9))));
-        // Beta: a change asked 28 Nov.
+        // Beta: a change asked 28 Nov (due 30 Nov).
         b.changes.push(change(11, 28, 9));
-        // Charlie: plan sent 1 Dec too (ties with Alpha's plan: name decides), review due 2 Dec.
+        // Charlie: plan sent 1 Dec too (ties with Alpha's plan: name decides), review due 2 Dec
+        // (before both plans).
         c.plan = Some(plan());
         c.reviews.push(review(1, Some(d(12, 2))));
         let mut items: Vec<Need> = [&c, &b, &a].iter().flat_map(|f| needs(f, all())).collect();
@@ -704,9 +734,9 @@ mod tests {
             got,
             vec![
                 ("Beta", NeedKind::DecideDateChange),
+                ("Charlie", NeedKind::Review),
                 ("Alpha", NeedKind::ConfirmPlan),
                 ("Charlie", NeedKind::ConfirmPlan),
-                ("Charlie", NeedKind::Review),
                 ("Alpha", NeedKind::Review),
             ]
         );
@@ -879,5 +909,90 @@ mod tests {
             ..plan()
         });
         assert_ne!(needs(&f, all())[0].key, first[0]);
+    }
+
+    /// SPEC-3: one due-day rule. A plan or date change is due two working days after it was
+    /// sent (the reminders' rule), a review on its feedback day; Needs-you carries that day.
+    #[test]
+    fn needs_you_due_matches_reminders() {
+        use chrono::Weekday;
+        let mon_fri = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+        ];
+        let holidays = [d(12, 2)];
+        let cal = Calendar {
+            weekdays: &mon_fri,
+            holidays: &holidays,
+        };
+        // Sent Tue 1 Dec, Wed 2 a holiday: due Fri 4 (as the reminders count it).
+        for kind in [NeedKind::ConfirmPlan, NeedKind::DecideDateChange] {
+            assert_eq!(client_due_on(kind, d(12, 1), None, &cal), d(12, 4));
+            assert_eq!(
+                client_due_on(kind, d(12, 1), None, &cal),
+                crate::notify::remind::default_due(d(12, 1), &cal)
+            );
+            // A feedback day belongs to reviews only.
+            assert_eq!(
+                client_due_on(kind, d(12, 1), Some(d(12, 9)), &cal),
+                d(12, 4)
+            );
+        }
+        // Sent Thu 3: Fri 4, then Mon 7.
+        assert_eq!(
+            client_due_on(NeedKind::ConfirmPlan, d(12, 3), None, &cal),
+            d(12, 7)
+        );
+        assert_eq!(
+            client_due_on(NeedKind::Review, d(12, 1), Some(d(12, 9)), &cal),
+            d(12, 9)
+        );
+        assert_eq!(
+            client_due_on(NeedKind::Review, d(12, 1), None, &cal),
+            d(12, 4)
+        );
+
+        let mut f = facts("Kestrel");
+        f.plan = Some(plan());
+        f.changes = vec![change(12, 1, 6)];
+        let items = needs(&f, all());
+        assert_eq!(items[0].kind, NeedKind::ConfirmPlan);
+        assert_eq!(items[0].due_on, Some(d(12, 3)));
+        assert_eq!(items[1].kind, NeedKind::DecideDateChange);
+        assert_eq!(items[1].due_on, Some(d(12, 3)));
+    }
+
+    /// SPEC-14: Needs-you's comment, send and approve powers are the review's own rule
+    /// (`review::client_powers`), for every capability mix and send mode.
+    #[test]
+    fn needs_powers_follow_the_review_rule() {
+        let caps = [
+            Cap::ProjectView,
+            Cap::CommentCreate,
+            Cap::FeedbackSend,
+            Cap::VersionApprove,
+            Cap::ExtraRoundRequest,
+        ];
+        let project = ProjectId::new();
+        for mask in 0u32..(1 << caps.len()) {
+            let held: Vec<Cap> = caps
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, c)| *c)
+                .collect();
+            let p = client(project, &held);
+            for mode in [SendMode::AnyMember, SendMode::ClientLeadOnly] {
+                let n = powers_of(&p, project, mode);
+                let r = client_powers(&p, project, mode);
+                assert_eq!(
+                    (n.comment, n.send, n.approve),
+                    (r.comment, r.send, r.approve)
+                );
+            }
+        }
     }
 }

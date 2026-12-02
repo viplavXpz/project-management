@@ -50,6 +50,14 @@ describe('needs_item_lines', () => {
 		);
 	});
 
+	it('the plan and a date change say when they are due, as the reminders do (SPEC-3)', () => {
+		expect(needLine({ ...plan, due_on: '2026-12-03' }, TODAY)).toBe('Please confirm the plan · due Thu 3 Dec');
+		expect(needLine({ ...plan, due_on: '2026-11-30' }, TODAY)).toBe('Please confirm the plan · was due Mon 30 Nov');
+		expect(needLine({ ...move, due_on: '2026-12-03' }, TODAY)).toBe(
+			'The studio asks to move Final delivery from Tue 15 Dec to Tue 22 Dec · due Thu 3 Dec'
+		);
+	});
+
 	it('the plan and each kind of date change', () => {
 		expect(needLine(plan, TODAY)).toBe('Please confirm the plan');
 		expect(needLine({ ...plan, plan_update: true }, TODAY)).toBe('Please confirm the updated plan');

@@ -361,10 +361,11 @@ async fn share_opens_review_and_stamps_due(pool: PgPool) {
     assert_eq!(w.status(w.m1).await.0, "in_progress");
     assert_eq!(w.due_and_opened(v1).await, (Some(d(12, 8)), Some(t(5))));
 
-    // Unshared and shared again later: the first values stay.
+    // SPEC-7: unshared and shared again later: the review opens afresh, with a new due day.
     assert_eq!(w.unshare(v1).await, Outcome::Done(()));
+    assert_eq!(w.due_and_opened(v1).await, (None, None));
     assert_eq!(w.share(v1, t(10)).await, Outcome::Done(1));
-    assert_eq!(w.due_and_opened(v1).await, (Some(d(12, 8)), Some(t(5))));
+    assert_eq!(w.due_and_opened(v1).await, (Some(d(12, 11)), Some(t(10))));
 
     // A milestone due later than the next working day keeps its own due date.
     let (v2, _) = w

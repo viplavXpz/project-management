@@ -632,6 +632,59 @@ fn review_status_table() {
     assert_eq!(manual_status_allowed(Delivery), Ok(()));
 }
 
+/// SPEC-1 / DATA-1: the Delivery milestone is Done only by a release: no manual Done, no
+/// manual move out of Done, and the task roll-up never finishes (or un-finishes) it.
+#[test]
+fn delivery_done_only_by_release() {
+    use MilestoneKind::*;
+    use WorkStatus::*;
+    for (from, to, ok) in [
+        (NotStarted, InProgress, true),
+        (InProgress, NotStarted, true),
+        (InProgress, Done, false),
+        (NotStarted, Done, false),
+        (Done, InProgress, false),
+        (Done, NotStarted, false),
+    ] {
+        let want = if ok {
+            Ok(())
+        } else {
+            Err("delivery_by_release")
+        };
+        assert_eq!(
+            manual_status_change(Delivery, from, to),
+            want,
+            "{from:?} -> {to:?}"
+        );
+        assert_eq!(
+            manual_status_change(Internal, from, to),
+            Ok(()),
+            "{from:?} -> {to:?}"
+        );
+    }
+    assert_eq!(
+        manual_status_change(Review, InProgress, Done),
+        Err("review_status_automatic")
+    );
+    // Roll-up: (current, done, started, total) -> new status (None: left as it is).
+    assert_eq!(rolled_up_status(Internal, InProgress, 2, 2, 2), Some(Done));
+    assert_eq!(
+        rolled_up_status(Delivery, InProgress, 2, 2, 2),
+        Some(InProgress)
+    );
+    assert_eq!(
+        rolled_up_status(Delivery, NotStarted, 2, 2, 2),
+        Some(InProgress)
+    );
+    assert_eq!(rolled_up_status(Delivery, Done, 1, 2, 2), None);
+    assert_eq!(
+        rolled_up_status(Delivery, NotStarted, 0, 2, 0),
+        Some(NotStarted)
+    );
+    assert_eq!(rolled_up_status(Review, NotStarted, 2, 2, 2), None);
+    assert_eq!(rolled_up_status(Internal, Done, 0, 0, 0), None);
+}
+
 #[test]
 fn feedback_due_table() {
     let mon_sat = [
@@ -766,4 +819,20 @@ fn text_enums_round_trip() {
         .kind(),
         AnchorKind::Rect
     );
+}
+
+/// CLIENT-8 (ruling): while an extra round waits for the studio, no further round is sent.
+#[test]
+fn no_round_while_extra_round_waits() {
+    let mut f = ReviewFacts {
+        version_shared: true,
+        is_current: true,
+        complete: false,
+        sends_on_version: 1,
+        extra_pending: true,
+        archived: false,
+    };
+    assert_eq!(may_send_round(&f), Err("extra_round_waiting"));
+    f.extra_pending = false;
+    assert_eq!(may_send_round(&f), Ok(()));
 }

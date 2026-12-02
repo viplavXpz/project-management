@@ -111,7 +111,8 @@ pub struct WithdrawnClientRow {
 
 type WithdrawnRaw = (Option<i32>, Option<String>, DateTime<Utc>, Option<String>);
 
-/// The project's withdrawn finals, oldest withdrawal first, read from the client-safe history
+/// The project's withdrawn finals, oldest withdrawal first (in commit order, RACE-1: `seq`,
+/// never the timestamp), read from the client-safe history
 /// (the version rows are hidden from clients once withdrawn). Only each version's latest
 /// withdrawal, and only while it is not released again (a re-released version is back in
 /// [`list_client`]; the history keeps both events).
@@ -122,13 +123,13 @@ pub async fn list_client_withdrawn(
     let rows: Vec<WithdrawnRaw> = sqlx::query_as(
         "select (facts ->> 'client_number')::int, facts ->> 'label', at, facts ->> 'reason' \
          from ( \
-             select distinct on (h.subject_id) h.subject_id, h.kind, h.at, h.facts \
+             select distinct on (h.subject_id) h.subject_id, h.kind, h.at, h.seq, h.facts \
              from app.project_history h \
              where h.project_id = $1 and h.kind in ('finals_released', 'finals_withdrawn') \
-             order by h.subject_id, h.at desc, h.id desc \
+             order by h.subject_id, h.seq desc \
          ) latest \
          where latest.kind = 'finals_withdrawn' \
-         order by at",
+         order by seq",
     )
     .bind(project.as_uuid())
     .fetch_all(conn)

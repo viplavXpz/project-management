@@ -79,10 +79,29 @@
 			cancelLabel: 'Not yet'
 		});
 		if (!ok) return;
-		const result = await mutator.run<{ client_number: number }>(() => sendJson(fetch, 'POST', `${base}/share`), {
+		await shareNow(false);
+	}
+
+	async function shareNow(discardDrafts: boolean) {
+		const url = discardDrafts ? `${base}/share?discard_drafts=true` : `${base}/share`;
+		const result = await mutator.run<{ client_number: number }>(() => sendJson(fetch, 'POST', url), {
 			done: (d) =>
 				`${d ? `${studioTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.'} ${NOT_NOTIFIED}`
 		});
+		// RACE-3: the client is writing feedback on the version they have now; sharing this one
+		// discards what they have not sent, so the Lead decides.
+		if (result.status === 'error' && result.code === 'client_drafting' && !discardDrafts) {
+			const go = await confirmAction({
+				title: 'The client is writing feedback',
+				body: 'The client has comments they have not sent yet on the version they have now. If you share this version, those unsent comments are discarded: they can no longer send them.',
+				confirmLabel: 'Share and discard their drafts',
+				cancelLabel: 'Wait for their feedback',
+				danger: true
+			});
+			if (go) return shareNow(true);
+			message = 'Not shared: the client is still writing feedback on the version they have now.';
+			return;
+		}
 		await settle(result, true);
 	}
 

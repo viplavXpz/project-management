@@ -481,6 +481,24 @@ pub async fn update_returning(
     patch: &MilestonePatch<'_>,
     now: DateTime<Utc>,
 ) -> Result<(EditOutcome, Option<Change>), sqlx::Error> {
+    update_expecting(conn, id, patch, None, now).await
+}
+
+/// [`update_returning`] that first checks the planned dates the editor saw (RACE-2):
+/// `expected` = `(planned_start, planned_end)` as they were on the page. When the milestone's
+/// dates are no longer those (a schedule drag or another Lead saved meanwhile), nothing is
+/// written and it is refused with `milestone_changed` (the API answers `409`).
+///
+/// CLIENT-13: an edit that would leave a pending date-change request un-approvable (its
+/// planned end past the new date the client is asked to agree) is refused with
+/// `request_pending`: withdraw the request first, or ask for a later date.
+pub async fn update_expecting(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    patch: &MilestonePatch<'_>,
+    expected: Option<(NaiveDate, NaiveDate)>,
+    now: DateTime<Utc>,
+) -> Result<(EditOutcome, Option<Change>), sqlx::Error> {
     let Some(before) = get(conn, id).await? else {
         return Ok((EditOutcome::NotFound, None));
     };
@@ -491,6 +509,11 @@ pub async fn update_returning(
     let Some(before) = get(conn, id).await? else {
         return Ok((EditOutcome::NotFound, None));
     };
+    if let Some(seen) = expected
+        && seen != (before.planned_start, before.planned_end)
+    {
+        return Ok((EditOutcome::Refused("milestone_changed"), None));
+    }
     // Agreed dates never change through an edit, whatever else the edit does (a kind change
     // returns before the date rules run, so refuse it here, before anything is written).
     if let Some(agreed) = patch.agreed_date
@@ -536,6 +559,13 @@ pub async fn update_returning(
             return Ok((EditOutcome::Refused("tasks_outside_milestone"), None));
         }
     }
+    // CLIENT-13: a pending move must stay approvable (`decide` refuses a planned end past the
+    // new date with `planned_end_after_new_date`, which the client cannot fix).
+    if after.planned_end != before.planned_end
+        && strands_request(conn, id, after.planned_end).await?
+    {
+        return Ok((EditOutcome::Refused("request_pending"), None));
+    }
     // A client-facing milestone's name is part of what a sent plan shows.
     if effect == EditEffect::Free
         && plan == PlanStatus::Sent
@@ -567,6 +597,23 @@ pub async fn update_returning(
         EditOutcome::Applied { plan_status },
         Some(Change { before, after }),
     ))
+}
+
+/// Whether a planned end on `end` would leave the milestone's pending move un-approvable
+/// (CLIENT-13): the client is asked to agree an earlier date than the work would end.
+pub(crate) async fn strands_request(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    end: NaiveDate,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "select exists (select 1 from app.date_change_requests \
+             where milestone_id = $1 and status = 'pending' and kind = 'move' and to_date < $2)",
+    )
+    .bind(id.as_uuid())
+    .bind(end)
+    .fetch_one(conn)
+    .await
 }
 
 pub async fn delete(
@@ -782,7 +829,8 @@ pub enum StatusOutcome {
     Applied,
     NotFound,
     /// A milestone split into tasks is done when its tasks are (`has_tasks`); the delivery is
-    /// not done before the client confirmed a plan (`plan_not_confirmed`).
+    /// not done before the client confirmed a plan (`plan_not_confirmed`), and only a release
+    /// finishes it (`delivery_by_release`, SPEC-1).
     Refused(&'static str),
 }
 
@@ -854,6 +902,13 @@ pub async fn set_status(
     }
     if lock_project(conn, found.project_id).await?.is_none() {
         return Ok(StatusOutcome::NotFound);
+    }
+    // SPEC-1: re-read under the lock; the Delivery milestone is finished only by a release.
+    let Some(found) = get(conn, id).await? else {
+        return Ok(StatusOutcome::NotFound);
+    };
+    if let Err(code) = domain::review::manual_status_change(found.kind, found.status, status) {
+        return Ok(StatusOutcome::Refused(code));
     }
     if status == WorkStatus::Done && delivers_unconfirmed(conn, &found).await? {
         return Ok(StatusOutcome::Refused("plan_not_confirmed"));
@@ -967,6 +1022,9 @@ pub async fn reopen_review(
 pub enum AssignOutcome {
     Applied,
     NotFound,
+    /// STUDIO-2: the change ends these people's access to the project (their last assignment
+    /// on it goes); nothing was written. Ask, then save again with consent.
+    AccessEnds(Vec<UserId>),
     /// Someone named is not an active studio user (`invalid_assignee`).
     Refused(&'static str),
 }
@@ -1047,6 +1105,22 @@ pub async fn set_assignees(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<AssignOutcome, sqlx::Error> {
+    set_assignees_consented(conn, id, users, true, today, by, now).await
+}
+
+/// [`set_assignees`] that asks first when the change ends someone's access (STUDIO-2, the
+/// schedule's QA-2 consent): without `ends_access_ok`, a list that takes away a person's last
+/// assignment on the project (an assignment-only member) is refused with
+/// [`AssignOutcome::AccessEnds`] naming them, and nothing is written.
+pub async fn set_assignees_consented(
+    conn: &mut PgConnection,
+    id: MilestoneId,
+    users: &[UserId],
+    ends_access_ok: bool,
+    today: NaiveDate,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<AssignOutcome, sqlx::Error> {
     let Some(found) = get(conn, id).await? else {
         return Ok(AssignOutcome::NotFound);
     };
@@ -1067,6 +1141,34 @@ pub async fn set_assignees(
         .collect();
     if !crate::project_people::all_assignable(conn, &added, today).await? {
         return Ok(AssignOutcome::Refused("invalid_assignee"));
+    }
+    if !ends_access_ok {
+        let leaving: Vec<Uuid> = current
+            .iter()
+            .copied()
+            .filter(|u| !ids.contains(u))
+            .collect();
+        let ending: Vec<Uuid> = sqlx::query_scalar(
+            "select pm.user_id from app.project_members pm \
+             where pm.project_id = $1 and pm.user_id = any($2) \
+             and pm.role_id is null and pm.status = 'active' \
+             and not exists (select 1 from app.milestone_assignees a \
+             where a.project_id = $1 and a.user_id = pm.user_id \
+             and a.milestone_id <> $3) \
+             and not exists (select 1 from app.tasks t \
+             where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
+             order by pm.user_id",
+        )
+        .bind(found.project_id.as_uuid())
+        .bind(&leaving)
+        .bind(id.as_uuid())
+        .fetch_all(&mut *conn)
+        .await?;
+        if !ending.is_empty() {
+            return Ok(AssignOutcome::AccessEnds(
+                ending.into_iter().map(UserId).collect(),
+            ));
+        }
     }
     let removed = remove_milestone_assignees(conn, id, &ids).await?;
     for gone in removed {

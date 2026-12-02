@@ -475,3 +475,14 @@ Object.assign(MESSAGES, {
 	nothing_to_send: 'Write a note first: an empty note cannot be sent.',
 	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.'
 });
+// E2E fix round FX3: review, planning and concurrency rules
+Object.assign(MESSAGES, {
+	delivery_by_release:
+		'The final delivery is done when the masters are released to the client, and reopens only when they are withdrawn.',
+	milestone_changed: 'Someone else just changed this milestone. The page is refreshed; check it and try again.',
+	client_drafting:
+		'The client is writing feedback on the version they have now. Sharing a newer one discards their unsent comments.',
+	access_ends: 'Saving this ends someone’s access to the project. Confirm to go ahead.',
+	extra_round_waiting:
+		'Your extra round is waiting for the studio. You can send more feedback once they answer.'
+});

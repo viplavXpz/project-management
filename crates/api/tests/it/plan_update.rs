@@ -497,12 +497,12 @@ async fn delivery_needs_a_plan_confirmed_at_least_once(pool: PgPool) {
     let done = || Some(json!({ "status": "done" }));
     assert_eq!(
         call(&w, Method::PUT, &status_uri, &w.lena_s, done()).await,
-        refused("plan_not_confirmed")
+        refused("delivery_by_release")
     );
     assert_eq!(send_plan(&w).await.0, StatusCode::OK);
     assert_eq!(
         call(&w, Method::PUT, &status_uri, &w.lena_s, done()).await,
-        refused("plan_not_confirmed")
+        refused("delivery_by_release")
     );
     // Nor through its tasks.
     let tasks = format!("{}/tasks", ms_uri(&w, w.delivery));
@@ -538,5 +538,14 @@ async fn delivery_needs_a_plan_confirmed_at_least_once(pool: PgPool) {
     assert_eq!(confirm_plan(&w, 1).await.0, StatusCode::OK);
     let (status, body) = call(&w, Method::PUT, &task_status, &w.lena_s, done()).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    assert_eq!(project(&w, w.p1, &w.riya_s).await["stage"], "delivered");
+    // SPEC-1: all its tasks done leaves the delivery waiting for the release.
+    assert_ne!(project(&w, w.p1, &w.riya_s).await["stage"], "delivered");
+    assert_eq!(
+        scalar_i64(
+            &w,
+            "select count(*) from app.milestones where status = 'done'"
+        )
+        .await,
+        0
+    );
 }

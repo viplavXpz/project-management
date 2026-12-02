@@ -36,7 +36,7 @@
 	const drafts = $derived(panel.drafts.length);
 	const checks = $derived(panel.addressed_total);
 	/** P-11: what approving also does (confirms unchecked changes; the final review is the delivery sign-off). */
-	const notes = $derived(approveNotes(panel.addressed_total, panel.verdicts.length));
+	const notes = $derived(approveNotes(panel.addressed_total, panel.verdicts.length, panel.unaddressed_sent ?? 0));
 
 	async function approve() {
 		message = '';

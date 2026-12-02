@@ -801,6 +801,7 @@
 			versionLabel={dialogLabel}
 			{milestoneName}
 			comments={actionComments}
+			currentVersionId={store.currentVersion?.id ?? null}
 			items={actionItems}
 			canDecideExtra={data.can.includes('extra_round.decide')}
 			{recordMin}

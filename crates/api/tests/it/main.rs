@@ -21,6 +21,7 @@ mod deliveries;
 mod escalation;
 mod feedback;
 mod finals;
+mod fx3;
 mod gate3;
 mod gate_3b;
 mod gate_fixes;

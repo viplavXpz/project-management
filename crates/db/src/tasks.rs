@@ -190,41 +190,42 @@ async fn completes_unconfirmed_delivery(
     Ok(open_others == 0)
 }
 
-/// Re-derive the milestone's status from its tasks: all done is Done, any progress is
-/// InProgress, otherwise NotStarted. A milestone without tasks is left as it is, and so is a
-/// review milestone: its status follows the review (Plan 4 D18; the database refuses any
-/// other writer, `app.guard_review_milestone_status`).
+/// Re-derive the milestone's status from its tasks (`domain::review::rolled_up_status`): all
+/// done is Done, any progress is InProgress, otherwise NotStarted. A milestone without tasks is
+/// left as it is, and so is a review milestone: its status follows the review (Plan 4 D18; the
+/// database refuses any other writer, `app.guard_review_milestone_status`). The Delivery
+/// milestone is never finished here: only a release does that (SPEC-1).
 async fn recompute_milestone(
     conn: &mut PgConnection,
     milestone: MilestoneId,
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
-    let kind: Option<String> = sqlx::query_scalar("select kind from app.milestones where id = $1")
-        .bind(milestone.as_uuid())
-        .fetch_optional(&mut *conn)
-        .await?;
-    if kind.as_deref() == Some(MilestoneKind::Review.as_str()) {
+    let row: Option<(String, String)> =
+        sqlx::query_as("select kind, status from app.milestones where id = $1")
+            .bind(milestone.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some((kind, current)) = row else {
         return Ok(());
-    }
+    };
+    let (Some(kind), Some(current)) = (MilestoneKind::parse(&kind), WorkStatus::parse(&current))
+    else {
+        return Ok(());
+    };
     let (total, done, started): (i64, i64, i64) = sqlx::query_as(
         "select count(*), count(*) filter (where status = 'done'), \
-                count(*) filter (where status <> 'not_started') \
+         count(*) filter (where status <> 'not_started') \
          from app.tasks where milestone_id = $1",
     )
     .bind(milestone.as_uuid())
     .fetch_one(&mut *conn)
     .await?;
-    if total == 0 {
-        return Ok(());
+    let n = |v: i64| u32::try_from(v).unwrap_or(u32::MAX);
+    if let Some(status) =
+        domain::review::rolled_up_status(kind, current, n(done), n(total), n(started))
+    {
+        write_status(conn, milestone, status, now).await?;
     }
-    let status = if done == total {
-        WorkStatus::Done
-    } else if started > 0 {
-        WorkStatus::InProgress
-    } else {
-        WorkStatus::NotStarted
-    };
-    write_status(conn, milestone, status, now).await?;
     Ok(())
 }
 

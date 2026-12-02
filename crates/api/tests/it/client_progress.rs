@@ -320,8 +320,8 @@ async fn no_overdue_wording_in_api(pool: PgPool) {
             "version_id",
         ]
     );
-    // The plan item has no due date at all (Plan 6 invents none).
-    assert!(body["needs_you"][0].get("due_on").is_none());
+    // SPEC-3: the plan item has its due day too, and still no lateness.
+    assert!(body["needs_you"][0]["due_on"].is_string());
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
