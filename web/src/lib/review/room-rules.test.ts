@@ -272,6 +272,12 @@ describe('small rules', () => {
 		const rows = [row({ id: 'new' }), row({ id: 'old', updated_at: '2026-11-20T10:00:00Z' }), row({ id: 'open', status: 'with_studio' })];
 		expect(declinedOf(rows, '2026-12-01T10:00:00Z')).toEqual([{ comment_id: 'new', number: 8, body: 'x', item: 'Hero', declined: true, reason: 'No' }]);
 	});
+	it('lists a declined change of the version before, whatever the clocks say', () => {
+		// Two clocks (API and database) can put the refusal a moment before the sharing it followed.
+		const row = c({ id: 'prev', number: 8, status: 'not_changing', body: 'x', slot_name: 'Hero', version_id: 'v1', updated_at: '2026-12-01T09:59:59.900Z', not_changing_reason: 'No' });
+		expect(declinedOf([row], '2026-12-01T10:00:00Z', 'v1').map((d) => d.comment_id)).toEqual(['prev']);
+		expect(declinedOf([{ ...row, version_id: 'v0' } as Comment], '2026-12-01T10:00:00Z', 'v1')).toEqual([]);
+	});
 	it('keeps a change that was sent back in the count', () => {
 		const list = changesOf([c({ id: '1', number: 1, status: 'reopened', addressed_in_client_number: 2, body: 'one', slot_name: 'Hero' })], [], new Set(), new Set());
 		expect(list).toMatchObject([{ id: '1', made: true, answer: 'not_yet', looked: true, back: true }]);

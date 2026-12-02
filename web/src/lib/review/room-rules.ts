@@ -76,10 +76,11 @@ export interface NotMade {
 }
 
 /** Of the comments of earlier versions, those declined since the client got the version before this one
- *  (`since`): an older refusal was in that version's review. */
-export function declinedOf(earlier: Comment[], since: string | null | undefined): NotMade[] {
+ *  (`since`): an older refusal was in that version's review. A change asked on that version itself
+ *  (`previous`) was always declined after it was shared, whatever the two clocks say. */
+export function declinedOf(earlier: Comment[], since: string | null | undefined, previous?: string | null): NotMade[] {
 	return earlier
-		.filter((c) => !isStudioComment(c) && c.status === 'not_changing' && (!since || Date.parse(c.updated_at) > Date.parse(since)))
+		.filter((c) => !isStudioComment(c) && c.status === 'not_changing' && (!since || c.version_id === previous || Date.parse(c.updated_at) > Date.parse(since)))
 		.map((c) => ({ comment_id: c.id, number: c.number, body: c.body, item: c.slot_name, declined: true, reason: c.not_changing_reason }));
 }
 

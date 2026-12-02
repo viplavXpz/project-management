@@ -377,7 +377,7 @@
 			const row = earlierRows.find((r) => r.id === c.comment_id);
 			return { comment_id: c.comment_id, number: c.number, body: row?.body ?? `Comment ${c.number ?? ''}`, item: row?.slot_name ?? `Version ${c.version_client_number ?? ''}` };
 		}),
-		...declinedOf(earlierRows, earlier[0]?.shared_at)
+		...declinedOf(earlierRows, earlier[0]?.shared_at, earlier[0]?.id)
 	]);
 	const changes = $derived<Change[]>(
 		// Only on the version that is with the client now: on an earlier one they are its own sent comments.
