@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { RECORD_LIMIT_TEXT, TOO_MANY_CODES_TEXT, errorText, rateLimitKey } from './errors';
+import {
+	RECORD_LIMIT_TEXT,
+	TOO_MANY_CODES_TEXT,
+	errorText,
+	rateLimitKey,
+	signInWaitText
+} from './errors';
 
 const res429 = (body: unknown) =>
 	new Response(JSON.stringify(body), { status: 429, headers: { 'content-type': 'application/json' } });
@@ -44,5 +50,19 @@ describe('wrong sign-in codes (gate P-2, P-6)', () => {
 		expect(TOO_MANY_CODES_TEXT).toMatch(/try again tomorrow/i);
 		expect(TOO_MANY_CODES_TEXT).toMatch(/other email or WhatsApp number/);
 		expect(TOO_MANY_CODES_TEXT).toMatch(/ask the studio to clear it/);
+	});
+});
+
+describe('sign-in slowdown across browsers (FX1, SEC-1)', () => {
+	it('says how long to wait, in seconds or minutes', async () => {
+		expect(signInWaitText(15)).toMatch(/Wait 15 seconds, then enter your code again/);
+		expect(signInWaitText(1)).toMatch(/Wait 1 second,/);
+		expect(signInWaitText(61)).toMatch(/Wait 2 minutes,/);
+		expect(signInWaitText(900)).toMatch(/Wait 15 minutes,/);
+		expect(await errorText(res429({ error: 'rate_limited', limit: 'signin' }))).toMatch(/Wait a little/);
+	});
+
+	it('the daily stop mentions a device used before', () => {
+		expect(TOO_MANY_CODES_TEXT).toMatch(/device you have used before/);
 	});
 });

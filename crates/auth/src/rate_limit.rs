@@ -8,15 +8,24 @@ use std::net::{IpAddr, Ipv6Addr};
 
 use chrono::Duration;
 
-/// Code requests per identifier per [`identifier_window`].
-pub const PER_IDENTIFIER_MAX: i32 = 3;
+/// Code requests per identifier from one browser per [`browser_window`] (SEC-2 ruling: counted
+/// per identifier and browser, so someone else's requests cannot use up the person's own).
+pub const PER_BROWSER_MAX: i32 = 3;
+/// Code requests per identifier across every browser per [`global_window`]: the looser ceiling
+/// that still bounds how many codes one person can be sent. Reaching it alerts the Admins; a
+/// known device (a browser the person signed in with before) is not limited by either.
+pub const PER_IDENTIFIER_MAX: i32 = 10;
 /// Code requests per client IP per [`ip_window`]. Deliberately generous: a client office or a
 /// mobile carrier puts many reviewers behind one address, and a review-day morning must not lock
-/// them out. The per-identifier limit is the real guard against abuse of one account.
+/// them out. The per-identifier limits are the real guard against abuse of one account.
 pub const PER_IP_MAX: i32 = 60;
 
-pub fn identifier_window() -> Duration {
+pub fn browser_window() -> Duration {
     Duration::minutes(15)
+}
+
+pub fn global_window() -> Duration {
+    Duration::hours(1)
 }
 
 pub fn ip_window() -> Duration {

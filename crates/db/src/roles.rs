@@ -435,17 +435,19 @@ pub async fn replace_caps(
     id: RoleId,
     caps: &[&str],
 ) -> Result<(), sqlx::Error> {
+    // Insert before deleting: someone editing their own role may be removing `roles.manage`, and
+    // the database refuses the insert once they no longer hold it (FX1, DATA-2).
     sqlx::query(
-        "delete from app.role_capabilities where role_id = $1 and cap_key <> all($2::text[])",
+        "insert into app.role_capabilities (role_id, studio_id, cap_key) \
+         select $1, app.current_studio_id(), k from unnest($2::text[]) as k \
+         on conflict (role_id, cap_key) do nothing",
     )
     .bind(id.as_uuid())
     .bind(caps)
     .execute(&mut *conn)
     .await?;
     sqlx::query(
-        "insert into app.role_capabilities (role_id, studio_id, cap_key) \
-         select $1, app.current_studio_id(), k from unnest($2::text[]) as k \
-         on conflict (role_id, cap_key) do nothing",
+        "delete from app.role_capabilities where role_id = $1 and cap_key <> all($2::text[])",
     )
     .bind(id.as_uuid())
     .bind(caps)

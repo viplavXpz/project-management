@@ -1,4 +1,6 @@
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Weak};
+use std::time::{Duration, Instant};
 
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde_json::{Value, json};
@@ -14,6 +16,18 @@ const READY_STORAGE_TIMEOUT: Duration = Duration::from_secs(4);
 /// The object the readiness check `HEAD`s. It need not exist: a "not there" answer proves
 /// the store is reachable and the credentials work.
 const READY_SENTINEL_KEY: &str = "health/ready-sentinel";
+/// How long a readiness answer is reused (SEC-7): the endpoint is public, and every probe is a
+/// billable object-store `HEAD` plus a database round trip, so a flood of requests costs at most
+/// one probe per this interval.
+pub const READY_CACHE_TTL: Duration = Duration::from_secs(5);
+
+/// The last readiness answer per object store (one per running API; tests build many), with the
+/// store it was probed for so a dropped store's answer is never reused by a new one.
+type ReadyCache = HashMap<usize, (Weak<dyn storage::ObjectStore>, Instant, bool, bool)>;
+
+/// Held across a probe, so concurrent requests wait for one probe instead of each running one.
+static READY_CACHE: LazyLock<tokio::sync::Mutex<ReadyCache>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -35,7 +49,8 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
 }
 
 /// Readiness: the database and the object store, each probed with a 2 s limit. A failure
-/// says only which dependency is down; the cause goes to the log.
+/// says only which dependency is down; the cause goes to the log. The answer is reused for
+/// [`READY_CACHE_TTL`] (SEC-7).
 #[utoipa::path(
     get, path = "/api/health/ready", tag = "ops",
     responses(
@@ -44,6 +59,46 @@ async fn health(State(state): State<AppState>) -> Result<Json<Value>, ApiError> 
     )
 )]
 async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let key = Arc::as_ptr(&state.storage).cast::<()>() as usize;
+    let mut cache = READY_CACHE.lock().await;
+    let fresh = cache.get(&key).and_then(|(store, at, db_ok, storage_ok)| {
+        let same = store
+            .upgrade()
+            .is_some_and(|s| Arc::ptr_eq(&s, &state.storage));
+        (same && at.elapsed() < READY_CACHE_TTL).then_some((*db_ok, *storage_ok))
+    });
+    let (db_ok, storage_ok) = match fresh {
+        Some(answer) => answer,
+        None => {
+            let answer = probe(&state).await;
+            cache.retain(|_, (store, _, _, _)| store.strong_count() > 0);
+            cache.insert(
+                key,
+                (
+                    Arc::downgrade(&state.storage),
+                    Instant::now(),
+                    answer.0,
+                    answer.1,
+                ),
+            );
+            answer
+        }
+    };
+    drop(cache);
+    let word = |ok: bool| if ok { "ok" } else { "unavailable" };
+    let all = db_ok && storage_ok;
+    (
+        if all {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        },
+        Json(json!({ "status": word(all), "db": word(db_ok), "storage": word(storage_ok) })),
+    )
+}
+
+/// One readiness probe: (database ok, object store ok).
+async fn probe(state: &AppState) -> (bool, bool) {
     let db = async {
         match tokio::time::timeout(
             READY_PROBE_TIMEOUT,
@@ -80,17 +135,7 @@ async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
             }
         }
     };
-    let (db_ok, storage_ok) = tokio::join!(db, storage);
-    let word = |ok: bool| if ok { "ok" } else { "unavailable" };
-    let all = db_ok && storage_ok;
-    (
-        if all {
-            StatusCode::OK
-        } else {
-            StatusCode::SERVICE_UNAVAILABLE
-        },
-        Json(json!({ "status": word(all), "db": word(db_ok), "storage": word(storage_ok) })),
-    )
+    tokio::join!(db, storage)
 }
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).

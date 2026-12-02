@@ -402,7 +402,8 @@ async fn cannot_invite_client_with_studio_role(pool: PgPool) {
     )
     .await;
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(body_json(res).await, json!({"error": "role_side_mismatch"}));
+    // FX1 (DATA-5): a client cannot even see studio roles, so it is an unknown role to them.
+    assert_eq!(body_json(res).await, json!({"error": "unknown_role"}));
     // And the reverse on the studio route: a client role for staff.
     let res = post(
         h,

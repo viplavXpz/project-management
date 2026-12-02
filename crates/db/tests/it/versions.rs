@@ -734,8 +734,14 @@ async fn file_in_version_cannot_be_deleted(pool: PgPool) {
     .await;
     assert_eq!(out, Outcome::Refused("file_in_version"));
     let loose = ready_file(&w, p1, "review", "loose.mov").await;
+    // FX1 (SEC-11): without an upload capability the database itself refuses (as the API does).
     let out = run(&w, artist, async |c| {
         files::soft_delete(c, p1, loose, artist, now()).await
+    })
+    .await;
+    assert_eq!(out, Outcome::NotFound);
+    let out = run(&w, lead, async |c| {
+        files::soft_delete(c, p1, loose, lead, now()).await
     })
     .await;
     assert_eq!(out, Outcome::Done(()));

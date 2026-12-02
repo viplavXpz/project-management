@@ -1,6 +1,9 @@
 //! Plan 8 H6, the README launch blockers: every code request counts toward the send limits
 //! (malformed ones included) and stores nothing over them; IPv6 clients are limited per /64;
 //! a daily ceiling of wrong codes per identifier, with the same answer for unknown identifiers.
+//! E2E fix round FX1 (SEC-1/SEC-2 ruling): the cross-browser slowdown and stop, the send limits
+//! per browser under a per-identifier ceiling, and the known-device cookie that lets the person's
+//! own browser through.
 
 use std::time::Duration;
 
@@ -19,6 +22,8 @@ struct Requested {
     status: StatusCode,
     challenge: Value,
     bind: Option<String>,
+    /// The known-device cookie the browser holds (FX1), sent with the verification too.
+    device: Option<String>,
 }
 
 async fn request(h: &Harness, identifier: &str, ip: &str) -> Requested {
@@ -26,11 +31,27 @@ async fn request(h: &Harness, identifier: &str, ip: &str) -> Requested {
 }
 
 async fn request_bound(h: &Harness, identifier: &str, ip: &str, bind: Option<&str>) -> Requested {
+    request_from(h, identifier, ip, bind, None).await
+}
+
+/// A code request from a browser holding `bind` and the known-device cookie `device`.
+async fn request_from(
+    h: &Harness,
+    identifier: &str,
+    ip: &str,
+    bind: Option<&str>,
+    device: Option<&str>,
+) -> Requested {
     let mut req = Request::post("/api/auth/code/request")
         .header(header::CONTENT_TYPE, "application/json")
         .header("x-forwarded-for", ip);
-    if let Some(b) = bind {
-        req = req.header(header::COOKIE, format!("xp_otp_bind={b}"));
+    let cookies: Vec<String> = bind
+        .map(|b| format!("xp_otp_bind={b}"))
+        .into_iter()
+        .chain(device.map(|d| format!("xp_known_device={d}")))
+        .collect();
+    if !cookies.is_empty() {
+        req = req.header(header::COOKIE, cookies.join("; "));
     }
     let res = h
         .send(
@@ -47,14 +68,27 @@ async fn request_bound(h: &Harness, identifier: &str, ip: &str, bind: Option<&st
         status,
         challenge: body["challenge_id"].clone(),
         bind,
+        device: device.map(str::to_string),
     }
 }
 
 async fn verify(h: &Harness, r: &Requested, code: &str) -> (StatusCode, Value) {
+    let (status, body, _) = verify_full(h, r, code).await;
+    (status, body)
+}
+
+/// The verification's status, body and `Set-Cookie` lines.
+async fn verify_full(h: &Harness, r: &Requested, code: &str) -> (StatusCode, Value, Vec<String>) {
     let mut req =
         Request::post("/api/auth/code/verify").header(header::CONTENT_TYPE, "application/json");
-    if let Some(b) = &r.bind {
-        req = req.header(header::COOKIE, format!("xp_otp_bind={b}"));
+    let cookies: Vec<String> = r
+        .bind
+        .iter()
+        .map(|b| format!("xp_otp_bind={b}"))
+        .chain(r.device.iter().map(|d| format!("xp_known_device={d}")))
+        .collect();
+    if !cookies.is_empty() {
+        req = req.header(header::COOKIE, cookies.join("; "));
     }
     let res = h
         .send(
@@ -64,7 +98,29 @@ async fn verify(h: &Harness, r: &Requested, code: &str) -> (StatusCode, Value) {
             .unwrap(),
         )
         .await;
-    (res.status(), body_json(res).await)
+    let status = res.status();
+    let cookies = set_cookies(&res);
+    let body = if status == StatusCode::NO_CONTENT {
+        Value::Null
+    } else {
+        body_json(res).await
+    };
+    (status, body, cookies)
+}
+
+/// Sign `identifier` in with a code from a fresh browser; returns the known-device cookie the
+/// sign-in set.
+async fn sign_in_once(h: &Harness, identifier: &str, ip: &str) -> String {
+    let before = h.email.sent().len();
+    let r = request(h, identifier, ip).await;
+    let code = code_in(&emails(h, before + 1).await.last().unwrap().text);
+    let (status, _, cookies) = verify_full(h, &r, &code).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let line = cookie_line(&cookies, "xp_known_device");
+    assert!(line.contains("Path=/api/auth"), "{line}");
+    assert!(line.contains("Max-Age=7776000"), "{line}");
+    assert!(line.contains("HttpOnly"), "{line}");
+    cookie_value(&cookies, "xp_known_device").unwrap()
 }
 
 /// Emails captured so far, waiting until `expect` arrived (sends run off the request path).
@@ -129,14 +185,16 @@ async fn malformed_identifier_is_limited(pool: PgPool) {
         assert_eq!(r.status, StatusCode::ACCEPTED);
         assert!(r.challenge.is_string());
     }
-    assert_eq!(rows(&h, "otp_challenges").await, 3);
-    assert_eq!(rows(&h, "otp_send_log").await, 3);
+    // FX1 (SEC-2): every request is a new browser, so the per-identifier ceiling (10 an hour)
+    // is what stops them.
+    assert_eq!(rows(&h, "otp_challenges").await, 10);
+    assert_eq!(rows(&h, "otp_send_log").await, 10);
     // Unknown identifiers from one address: the per-IP limit stops the writes at 60.
     for i in 0..70 {
         request(&h, &format!("nobody{i}@example.com"), "198.51.100.7").await;
     }
-    assert_eq!(rows(&h, "otp_challenges").await, 3 + 60);
-    assert_eq!(rows(&h, "otp_send_log").await, 3 + 60);
+    assert_eq!(rows(&h, "otp_challenges").await, 10 + 60);
+    assert_eq!(rows(&h, "otp_send_log").await, 10 + 60);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -192,31 +250,29 @@ async fn ipv6_limited_per_64(pool: PgPool) {
     assert_eq!(ips, vec!["2001:db8:1:2::", "2001:db8:1:3::"]);
 }
 
-/// Twenty wrong codes for `identifier` across four codes (each burns after five), all from the
-/// browser holding the bind cookie `bind` (one browser, as a person or an attacker would).
-/// Returns that cookie.
-async fn twenty_wrong_codes(h: &Harness, identifier: &str, known: bool) -> String {
-    twenty_wrong_codes_from(h, identifier, known, None).await
-}
-
+/// Twenty wrong codes for `identifier` across four codes (each burns after five), all from one
+/// browser (bind cookie `bind`, known-device cookie `device`). Returns the bind cookie. Without
+/// a known device for the identifier, the cross-browser slowdown (FX1) starts at the 11th.
 async fn twenty_wrong_codes_from(
     h: &Harness,
     identifier: &str,
     known: bool,
     bind: Option<&str>,
+    device: Option<&str>,
 ) -> String {
     let mut bind: Option<String> = bind.map(str::to_string);
     for round in 0..4 {
         if round > 0 && round % 3 == 0 {
-            // Three requests per 15 minutes per identifier.
+            // Three requests per 15 minutes per identifier and browser.
             advance(h, Span::minutes(16));
         }
         let before = h.email.sent().len();
-        let r = request_bound(
+        let r = request_from(
             h,
             identifier,
             &format!("203.0.113.{}", 30 + round),
             bind.as_deref(),
+            device,
         )
         .await;
         bind = r.bind.clone();
@@ -237,50 +293,118 @@ async fn twenty_wrong_codes_from(
     bind.expect("a bind cookie")
 }
 
+/// Wrong codes for `identifier` from fresh browsers, as a guesser would, until it has `n`
+/// (starting from `already`): the first ten five to a browser at once, each later one after the
+/// slowdown it must wait (FX1, SEC-1).
+async fn wrong_codes_across_browsers(
+    h: &Harness,
+    identifier: &str,
+    already: u32,
+    n: u32,
+    ip: &str,
+) {
+    let mut failures = already;
+    while failures < n {
+        if failures >= 10 {
+            let wait = (15i64 << (failures - 10).min(10)).min(900);
+            advance(h, Span::seconds(wait));
+        }
+        let r = request(h, identifier, ip).await;
+        let tries = if failures < 10 {
+            5.min(n - failures)
+        } else {
+            1
+        };
+        for _ in 0..tries {
+            assert_eq!(
+                verify(h, &r, "000000").await,
+                (StatusCode::BAD_REQUEST, json!({"error": "invalid_code"})),
+                "failure {failures}"
+            );
+            failures += 1;
+        }
+    }
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn daily_failure_cap(pool: PgPool) {
     let h = trusted(pool).await;
     riya(&h).await;
-    let bind = twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
+    // Riya's own known device: only the per-browser ceiling applies to it.
+    let device = sign_in_once(&h, "riya@kestrel.com", "203.0.113.29").await;
+    let bind = twenty_wrong_codes_from(&h, "riya@kestrel.com", true, None, Some(&device)).await;
 
     // The 21st guess from that browser is refused even with a fresh, right code.
     advance(&h, Span::minutes(16));
-    let r = request_bound(&h, "riya@kestrel.com", "203.0.113.50", Some(&bind)).await;
-    let mails = emails(&h, 5).await;
-    assert_eq!(mails.len(), 5);
-    let code = code_in(&mails[4].text);
+    let r = request_from(
+        &h,
+        "riya@kestrel.com",
+        "203.0.113.50",
+        Some(&bind),
+        Some(&device),
+    )
+    .await;
+    let mails = emails(&h, 6).await;
+    assert_eq!(mails.len(), 6);
+    let code = code_in(&mails[5].text);
     let (status, body) = verify(&h, &r, &code).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body, json!({"error": "too_many_attempts"}));
-    assert_eq!(rows(&h, "sessions").await, 0);
+    assert_eq!(rows(&h, "sessions").await, 1);
 
     // A day later it works again.
     advance(&h, Span::hours(24));
-    let r = request_bound(&h, "riya@kestrel.com", "203.0.113.51", Some(&bind)).await;
-    let mails = emails(&h, 6).await;
-    let code = code_in(&mails[5].text);
+    let r = request_from(
+        &h,
+        "riya@kestrel.com",
+        "203.0.113.51",
+        Some(&bind),
+        Some(&device),
+    )
+    .await;
+    let mails = emails(&h, 7).await;
+    let code = code_in(&mails[6].text);
     let (status, _) = verify(&h, &r, &code).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 
+/// The throttles answer the same for an identifier with an account and one without: the
+/// slowdown after ten wrong codes across browsers, then the stop at thirty.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn cap_message_is_generic(pool: PgPool) {
     let h = trusted(pool).await;
     riya(&h).await;
-    let known_bind = twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
-    let unknown_bind = twenty_wrong_codes(&h, "nobody@example.com", false).await;
-    advance(&h, Span::minutes(16));
-    let known = request_bound(&h, "riya@kestrel.com", "203.0.113.60", Some(&known_bind)).await;
-    let unknown = request_bound(
-        &h,
-        "nobody@example.com",
-        "203.0.113.61",
-        Some(&unknown_bind),
-    )
-    .await;
+    for who in ["riya@kestrel.com", "nobody@example.com"] {
+        wrong_codes_across_browsers(&h, who, 0, 10, "203.0.113.60").await;
+    }
+    let known = request(&h, "riya@kestrel.com", "203.0.113.61").await;
+    let unknown = request(&h, "nobody@example.com", "203.0.113.61").await;
     let a = verify(&h, &known, "123456").await;
     let b = verify(&h, &unknown, "123456").await;
     assert_eq!(a, b);
+    assert_eq!(
+        a,
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"error": "rate_limited", "limit": "signin", "retry_after": 15})
+        )
+    );
+    // Wrong guesses under the thresholds still say only invalid_code, for anyone.
+    let other = request(&h, "other@example.com", "203.0.113.62").await;
+    assert_eq!(
+        verify(&h, &other, "123456").await,
+        (StatusCode::BAD_REQUEST, json!({"error": "invalid_code"}))
+    );
+    // The stop at thirty is the same answer for both too.
+    advance(&h, Span::minutes(15));
+    for who in ["riya@kestrel.com", "nobody@example.com"] {
+        wrong_codes_across_browsers(&h, who, 10, 30, "203.0.113.63").await;
+    }
+    advance(&h, Span::minutes(15));
+    let known = request(&h, "riya@kestrel.com", "203.0.113.64").await;
+    let unknown = request(&h, "nobody@example.com", "203.0.113.64").await;
+    let a = verify(&h, &known, "123456").await;
+    assert_eq!(a, verify(&h, &unknown, "123456").await);
     assert_eq!(
         a,
         (
@@ -288,27 +412,47 @@ async fn cap_message_is_generic(pool: PgPool) {
             json!({"error": "too_many_attempts"})
         )
     );
-    // Wrong guesses under the ceiling still say only invalid_code, for anyone.
-    let other = request(&h, "other@example.com", "203.0.113.62").await;
-    assert_eq!(
-        verify(&h, &other, "123456").await,
-        (StatusCode::BAD_REQUEST, json!({"error": "invalid_code"}))
-    );
 }
 
-/// Gate S-1/C-5 (ruling: per identifier AND browser): someone who knows Riya's email and guesses
-/// twenty wrong codes from their own browser is capped there, while Riya's own browser, with no
-/// failures of its own, still signs in with the right code.
+/// The slowdown carries `Retry-After`.
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn attacker_browser_capped_while_real_browser_signs_in(pool: PgPool) {
+async fn slowdown_sends_retry_after(pool: PgPool) {
+    let h = trusted(pool).await;
+    wrong_codes_across_browsers(&h, "nobody@example.com", 0, 11, "203.0.113.65").await;
+    let r = request(&h, "nobody@example.com", "203.0.113.66").await;
+    let res = h
+        .send(
+            Request::post("/api/auth/code/verify")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(
+                    header::COOKIE,
+                    format!("xp_otp_bind={}", r.bind.as_deref().unwrap()),
+                )
+                .body(Body::from(
+                    json!({"challenge_id": r.challenge, "code": "000000"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(res.headers()[header::RETRY_AFTER], "30");
+}
+
+/// The SEC-1/SEC-2 ruling end to end: a stranger guessing Riya's codes from fresh browsers
+/// slows and then stops every browser she never signed in with, but her known device (the
+/// cookie her earlier sign-in set) still gets a code and signs in.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn known_device_signs_in_while_strangers_are_stopped(pool: PgPool) {
     let h = trusted(pool).await;
     riya(&h).await;
-    let attacker = twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
-    advance(&h, Span::minutes(16));
+    let device = sign_in_once(&h, "riya@kestrel.com", "203.0.113.69").await;
+    // (Her sign-in's code request leaves the hourly send window first.)
+    advance(&h, Span::minutes(61));
+    wrong_codes_across_browsers(&h, "riya@kestrel.com", 0, 30, "198.51.100.40").await;
 
-    // The attacker's browser is capped, even with a right code.
+    // A new browser is stopped, even with a right code.
     let before = h.email.sent().len();
-    let r = request_bound(&h, "riya@kestrel.com", "198.51.100.40", Some(&attacker)).await;
+    let r = request(&h, "riya@kestrel.com", "203.0.113.70").await;
     let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
     assert_eq!(
         verify(&h, &r, &code).await,
@@ -317,46 +461,59 @@ async fn attacker_browser_capped_while_real_browser_signs_in(pool: PgPool) {
             json!({"error": "too_many_attempts"})
         )
     );
+    // A forged known-device cookie is no key.
+    let forged = Requested {
+        device: Some(device.replace("v1.", "v1.0")),
+        ..request(&h, "riya@kestrel.com", "203.0.113.71").await
+    };
+    assert_eq!(
+        verify(&h, &forged, &code).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 
-    // Riya's own browser (a new bind cookie, no failures) signs in.
+    // Her known device gets a code and signs in, and its cookie is renewed.
     let before = h.email.sent().len();
-    let r = request(&h, "riya@kestrel.com", "203.0.113.70").await;
-    assert_ne!(r.bind.as_deref(), Some(attacker.as_str()));
+    let r = request_from(&h, "riya@kestrel.com", "203.0.113.72", None, Some(&device)).await;
     let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
-    let (status, _) = verify(&h, &r, &code).await;
+    let (status, _, cookies) = verify_full(&h, &r, &code).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(rows(&h, "sessions").await, 1);
+    assert!(cookie_value(&cookies, "xp_known_device").is_some());
+    assert_eq!(rows(&h, "sessions").await, 2);
 }
 
-/// Gate S-1/P-2: twenty wrong codes for one person's identifier, across browsers, record one
-/// alert row for the Admins (once per person and day); an unknown identifier records none.
+/// SEC-2: code requests from fresh browsers stop at the hourly ceiling for one person (and the
+/// Admins hear of it once), while her known device still gets a code.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn send_ceiling_spares_the_known_device(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    let device = sign_in_once(&h, "riya@kestrel.com", "203.0.113.73").await;
+    let sent = h.email.sent().len();
+    for _ in 0..12 {
+        let r = request(&h, "riya@kestrel.com", "198.51.100.41").await;
+        assert_eq!(r.status, StatusCode::ACCEPTED);
+    }
+    // One sign-in code earlier plus nine now: ten within the hour.
+    assert_eq!(emails(&h, sent + 9).await.len(), sent + 9);
+    let kinds: Vec<String> = sqlx::query_scalar("select kind from app.ops_sign_in_alerts")
+        .fetch_all(&h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(kinds, vec!["code_requests".to_string()]);
+    let r = request_from(&h, "riya@kestrel.com", "203.0.113.74", None, Some(&device)).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    assert_eq!(emails(&h, sent + 10).await.len(), sent + 10);
+}
+
+/// Thirty wrong codes for one person's identifier, across browsers, record one alert row for the
+/// Admins (once per person and day); an unknown identifier records none.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn identifier_threshold_alerts_admins(pool: PgPool) {
     let h = trusted(pool).await;
     riya(&h).await;
-    // Ten wrong codes from each of two browsers: neither browser is capped, the person is
-    // alerted about.
-    for _ in 0..2 {
-        let mut bind: Option<String> = None;
-        for round in 0..2 {
-            let before = h.email.sent().len();
-            let r = request_bound(
-                &h,
-                "riya@kestrel.com",
-                &format!("203.0.113.{}", 80 + round),
-                bind.as_deref(),
-            )
-            .await;
-            bind = r.bind.clone();
-            let guess = wrong(&code_in(&emails(&h, before + 1).await.last().unwrap().text));
-            for _ in 0..5 {
-                assert_eq!(verify(&h, &r, &guess).await.0, StatusCode::BAD_REQUEST);
-            }
-        }
-        advance(&h, Span::minutes(16));
-    }
-    let alerts: Vec<(uuid::Uuid, i32)> =
-        sqlx::query_as("select user_id, failures from app.ops_sign_in_alerts")
+    wrong_codes_across_browsers(&h, "riya@kestrel.com", 0, 30, "203.0.113.80").await;
+    let alerts: Vec<(uuid::Uuid, i32, String)> =
+        sqlx::query_as("select user_id, failures, kind from app.ops_sign_in_alerts")
             .fetch_all(&h.db.admin)
             .await
             .unwrap();
@@ -365,7 +522,7 @@ async fn identifier_threshold_alerts_admins(pool: PgPool) {
             .fetch_one(&h.db.admin)
             .await
             .unwrap();
-    assert_eq!(alerts, vec![(riya_id, 20)]);
+    assert_eq!(alerts, vec![(riya_id, 30, "wrong_codes".to_string())]);
     // Plan 7 x 8: the alert reaches Admins through Plan 7's one interface (an `alert` outbox
     // row of kind many_sign_in_failures), not only the log.
     let raised = |h: &Harness| {
@@ -381,9 +538,8 @@ async fn identifier_threshold_alerts_admins(pool: PgPool) {
     };
     assert_eq!(raised(&h).await, vec!["many_sign_in_failures".to_string()]);
 
-    // More failures the same day do not alert again; an unknown identifier never alerts.
-    twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
-    twenty_wrong_codes(&h, "nobody@example.com", false).await;
+    // An unknown identifier never alerts.
+    wrong_codes_across_browsers(&h, "nobody@example.com", 0, 30, "203.0.113.81").await;
     assert_eq!(rows(&h, "ops_sign_in_alerts").await, 1);
     assert_eq!(raised(&h).await.len(), 1);
 }
@@ -408,8 +564,28 @@ async fn admin_clears_sign_in_lock(pool: PgPool) {
         .await
         .unwrap();
     let lead_s = h.session_for(lead).await;
-    let bind = twenty_wrong_codes(&h, "riya@kestrel.com", true).await;
+    // Twenty wrong codes from her own (known) browser cap that browser ...
+    let device = sign_in_once(&h, "riya@kestrel.com", "203.0.113.88").await;
+    let bind = twenty_wrong_codes_from(&h, "riya@kestrel.com", true, None, Some(&device)).await;
+    // ... slow every browser she never signed in with (FX1) ...
+    let fresh = request(&h, "riya@kestrel.com", "203.0.113.89").await;
+    assert_eq!(
+        verify(&h, &fresh, "000000").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
     advance(&h, Span::minutes(16));
+    let r = request_from(
+        &h,
+        "riya@kestrel.com",
+        "203.0.113.89",
+        Some(&bind),
+        Some(&device),
+    )
+    .await;
+    assert_eq!(
+        verify(&h, &r, "000000").await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 
     let uri = format!("/api/admin/people/{riya_id}/clear-sign-in-lock");
     let res = h
@@ -431,8 +607,20 @@ async fn admin_clears_sign_in_lock(pool: PgPool) {
     assert_eq!(audited, (admin.as_uuid(), Some(riya_id.as_uuid())));
 
     let before = h.email.sent().len();
-    let r = request_bound(&h, "riya@kestrel.com", "203.0.113.90", Some(&bind)).await;
+    let r = request_from(
+        &h,
+        "riya@kestrel.com",
+        "203.0.113.90",
+        Some(&bind),
+        Some(&device),
+    )
+    .await;
     let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
     let (status, _) = verify(&h, &r, &code).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+    // A new browser is no longer slowed either.
+    let before = h.email.sent().len();
+    let r = request(&h, "riya@kestrel.com", "203.0.113.91").await;
+    let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
+    assert_eq!(verify(&h, &r, &code).await.0, StatusCode::NO_CONTENT);
 }

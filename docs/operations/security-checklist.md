@@ -42,9 +42,27 @@ These close the "launch blockers" the README listed.
 - [ ] api `ipv6_limited_per_64`: IPv6 clients are limited by /64.
 - [ ] api `daily_failure_cap`: the 21st wrong guess in a day gives `too_many_attempts`, even with a fresh code.
 - [ ] api `cap_message_is_generic`: unknown identifiers answer the same, so nothing leaks who has an account.
-- [ ] db `ceiling_is_per_browser` and api `attacker_browser_capped_while_real_browser_signs_in`: the
-  wrong-code cap counts per person and per browser, so a stranger cannot lock the real person out.
-- [ ] api `identifier_threshold_alerts_admins`: 20 wrong codes on one person raise one Admin alert a day.
+- [ ] db `ceiling_is_per_browser` and api `known_device_signs_in_while_strangers_are_stopped`: the
+  wrong-code cap counts per person and per browser, and the person's known device passes the
+  cross-browser stop, so a stranger cannot lock the real person out of their own browser.
+- [ ] api `identifier_threshold_alerts_admins`: 30 wrong codes across browsers on one person raise one Admin alert a day.
+- [ ] db `fresh_browsers_are_slowed_then_stopped` (FX1, SEC-1): from 10 wrong codes across browsers a
+  browser that never signed in waits (15 s doubling, `429 rate_limited`), from 30 it is stopped;
+  the person's known device is neither; unknown identifiers are throttled alike.
+- [ ] db `send_limits_count_per_browser_under_a_ceiling` (FX1, SEC-2): code requests count per
+  browser under a per-identifier ceiling that alerts; a known device is not limited.
+- [ ] api `known_device_signs_in_while_strangers_are_stopped` (FX1): the known-device cookie is set at
+  sign-in and lets the person through the cross-browser throttles.
+- [ ] db `write_policies_fx1::*` (FX1, DATA-2/5/6, SEC-11): people and role writes need the
+  capability in the database too; clients read only their company's links and client roles;
+  assigned staff read only their projects' audit entries and invitations; privileged definer
+  functions check capabilities.
+- [ ] db `pool_release::*` (FX1, STUDIO-1): a connection left inside a transaction (a cancelled
+  request) is closed, never reused; the idle-in-transaction guard ends a stuck transaction.
+- [ ] api `ready_probes_at_most_once_per_interval` (FX1, SEC-7): the public readiness check probes
+  storage and the database at most once per 5 s.
+- [ ] api `caddy_access_log_drops_secret_query_parameters` (FX1, SEC-9): unsubscribe tokens never
+  reach the access log.
 - [ ] api `admin_clears_sign_in_lock`: an Admin's "Clear sign-in lock" resets it, and is audited
   (`user.sign_in_lock_cleared`).
 - [ ] api `control_characters_in_path_or_query_are_422`: control characters in the path or query are

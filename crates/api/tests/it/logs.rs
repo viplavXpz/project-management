@@ -224,3 +224,24 @@ async fn postgres_logs_no_row_values() {
         "row value in the Postgres log: {text}"
     );
 }
+
+/// SEC-9: Caddy's access log drops the unsubscribe links' signed token and person (`t`, `u`) from
+/// every logged query string, with the OAuth `code` and `state`.
+#[test]
+fn caddy_access_log_drops_secret_query_parameters() {
+    let caddy = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../deploy/Caddyfile"
+    ))
+    .unwrap();
+    let start = caddy
+        .find("request>uri query {")
+        .expect("the access log filters the query string");
+    let block = &caddy[start..start + caddy[start..].find('}').unwrap()];
+    for param in ["code", "state", "t", "u"] {
+        assert!(
+            block.lines().any(|l| l.trim() == format!("delete {param}")),
+            "the access log keeps the query parameter {param}"
+        );
+    }
+}

@@ -488,18 +488,30 @@ async fn send_rate_limit_per_identifier(pool: PgPool) {
     let h = harness(pool).await;
     h.client_riya().await;
 
+    // Three codes per 15 minutes from one browser (FX1, SEC-2: counted per browser).
+    let mut bind: Option<String> = None;
     for _ in 0..4 {
-        let r = h.request_code("riya@kestrel.com", "email").await;
+        let r = h
+            .request_code_bound("riya@kestrel.com", bind.as_deref())
+            .await;
         assert_eq!(r.status, StatusCode::ACCEPTED);
+        bind = r.bind.clone();
         h.advance(chrono::Duration::minutes(1));
     }
     assert_eq!(h.emails(3).await.len(), 3);
 
+    // Someone else's browser cannot use up hers: another browser still gets a code.
+    let other = h.request_code("riya@kestrel.com", "email").await;
+    assert_ne!(other.bind, bind);
+    assert_eq!(h.emails(4).await.len(), 4);
+
     // The window slides: 15 minutes after the first send, one more is allowed.
     h.advance(chrono::Duration::minutes(12));
-    let r = h.request_code("riya@kestrel.com", "email").await;
+    let r = h
+        .request_code_bound("riya@kestrel.com", bind.as_deref())
+        .await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
-    assert_eq!(h.emails(4).await.len(), 4);
+    assert_eq!(h.emails(5).await.len(), 5);
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -1101,11 +1113,18 @@ async fn every_ineligible_request_stores_exactly_one_decoy_row_and_sends_nothing
 
     // Rate limited: three real sends; over the limits nothing is stored or sent (Plan 8 H6:
     // a flood cannot grow the table).
+    // (One browser, FX1: the send limits count per browser.)
+    let mut bind: Option<String> = None;
     for _ in 0..3 {
-        h.request_code("riya@kestrel.com", "email").await;
+        bind = h
+            .request_code_bound("riya@kestrel.com", bind.as_deref())
+            .await
+            .bind;
     }
     assert_eq!(h.emails(3).await.len(), 3);
-    let limited = h.request_code("riya@kestrel.com", "email").await;
+    let limited = h
+        .request_code_bound("riya@kestrel.com", bind.as_deref())
+        .await;
     assert_eq!(limited.status, StatusCode::ACCEPTED);
     assert!(limited.body["challenge_id"].is_string());
     assert_eq!(challenge_rows(&h, "riya@kestrel.com").await, 3);

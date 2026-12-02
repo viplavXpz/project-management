@@ -62,7 +62,7 @@ the one email path that works. Set it before launch.
 | **Background jobs failed for good** (`jobs_dead`) | jobs went to the dead letter in the last 24 hours | daily |
 | **The site's certificate is about to expire** (`tls_expiring`) | less than 14 days left | daily |
 | **Many client decisions recorded quickly** (`many_decisions_recorded`) | 10 or more recordings by one person within 15 minutes | once per person per hour |
-| **Many wrong sign-in codes for one person** (`many_sign_in_failures`) | one person's email or phone reached 20 wrong codes today | once per person per day |
+| **Many wrong sign-in codes for one person** (`many_sign_in_failures`) | one person's email or phone reached 30 wrong codes today across browsers (new browsers stopped), or 10 code requests within an hour (new browsers get no code) | once per person per day |
 | **Alerts are not being sent** (`notifier_stalled`) | an Admin alert waits more than 3 minutes for the notifier | fallback email only |
 
 The last two rows of checks (backups and WAL archive) are on when `WATCHDOG_EXPECT_BACKUPS=on`,

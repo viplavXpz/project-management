@@ -61,8 +61,11 @@ async fn health_reports_db_ok(pool: PgPool) {
 const DETAIL: &str = "head: https://s3.example.com/bucket?X-Amz-Signature=deadbeef";
 
 /// A store that is down: every call fails (or, with `hang`, never answers).
+#[derive(Default)]
 struct DownStore {
     hang: bool,
+    /// How many `HEAD`s it was asked for.
+    heads: std::sync::atomic::AtomicUsize,
 }
 
 impl DownStore {
@@ -105,6 +108,7 @@ impl ObjectStore for DownStore {
         self.fail().await
     }
     async fn head(&self, _: &str) -> Result<Option<ObjectMeta>, StorageError> {
+        self.heads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.fail().await
     }
     async fn presign_get(
@@ -143,7 +147,7 @@ async fn ready_reports_db_and_storage_ok(pool: PgPool) {
 #[sqlx::test]
 async fn ready_reports_storage_down(pool: PgPool) {
     // The liveness check stays storage-independent.
-    let app = app_with_store(pool.clone(), Arc::new(DownStore { hang: false }));
+    let app = app_with_store(pool.clone(), Arc::new(DownStore::default()));
     let (status, _) = get_json(app.clone(), "/api/health").await;
     assert_eq!(status, StatusCode::OK);
 
@@ -159,7 +163,13 @@ async fn ready_reports_storage_down(pool: PgPool) {
 
 #[sqlx::test]
 async fn ready_gives_up_on_a_hanging_store(pool: PgPool) {
-    let app = app_with_store(pool, Arc::new(DownStore { hang: true }));
+    let app = app_with_store(
+        pool,
+        Arc::new(DownStore {
+            hang: true,
+            ..Default::default()
+        }),
+    );
     let started = std::time::Instant::now();
     let (status, body) = get_json(app, "/api/health/ready").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -169,6 +179,20 @@ async fn ready_gives_up_on_a_hanging_store(pool: PgPool) {
         took >= Duration::from_millis(3900) && took < Duration::from_secs(5),
         "OPS-17: the storage probe waits about 4 s (a 2 s limit flapped on a slow object store) and ends before the watchdog gives up at 5 s, took {took:?}"
     );
+}
+
+/// SEC-7: the public readiness check probes the object store (a billable `HEAD`) and the
+/// database at most once per 5 s, however often it is asked.
+#[sqlx::test]
+async fn ready_probes_at_most_once_per_interval(pool: PgPool) {
+    let store = Arc::new(DownStore::default());
+    let app = app_with_store(pool, store.clone());
+    for _ in 0..5 {
+        let (status, body) = get_json(app.clone(), "/api/health/ready").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains(r#""storage":"unavailable""#), "{body}");
+    }
+    assert_eq!(store.heads.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

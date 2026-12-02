@@ -1,4 +1,4 @@
-//! Authentication primitives: Google Workspace sign-in ([`google`]), one-time codes ([`otp`]), session tokens ([`session`]) and send
+//! Authentication primitives: Google Workspace sign-in ([`google`]), one-time codes ([`otp`]), the known-device cookie ([`known_device`]), session tokens ([`session`]) and send
 //! limits / client IP resolution ([`rate_limit`]).
 //!
 //! Nothing in this crate logs. Secret-bearing types ([`otp::OtpCode`], [`otp::BindToken`],
@@ -6,6 +6,7 @@
 //! into a tracing field by accident.
 
 pub mod google;
+pub mod known_device;
 pub mod otp;
 pub mod rate_limit;
 pub mod session;

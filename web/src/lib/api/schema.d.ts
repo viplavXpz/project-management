@@ -644,7 +644,8 @@ export interface paths {
         };
         /**
          * Readiness: the database and the object store, each probed with a 2 s limit. A failure
-         *     says only which dependency is down; the cause goes to the log.
+         *     says only which dependency is down; the cause goes to the log. The answer is reused for
+         *     [`READY_CACHE_TTL`] (SEC-7).
          */
         get: operations["ready"];
         put?: never;
@@ -7096,8 +7097,15 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours */
+            /** @description too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours, or (a browser that never signed in) 30 from every browser */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description rate_limited (limit signin): past 10 wrong codes for this identifier from every browser, a browser that never signed in waits retry_after seconds */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
