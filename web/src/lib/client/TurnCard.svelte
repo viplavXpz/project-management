@@ -15,7 +15,7 @@
 	import DateAnswer from './DateAnswer.svelte';
 	import PlanAnswer from './PlanAnswer.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { askWhom, cannotFinish, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
+	import { askWhom, cannotFinish, extraAsked, extraWaits, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
 
 	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false }: {
 		id: string;
@@ -72,6 +72,7 @@
 	/** A review the studio opened again: the client is told why they are asked a second time. */
 	const reopened = (n: NeedItem) => review?.milestones.find((x) => x.reopened && x.current_version === n.version_id);
 	const contactName = $derived(askWhom(progress.contact));
+	const asked = $derived(extraWaits(progress, review));
 
 	const DECIDE: Record<string, string> = {
 		already_confirmed: 'These dates were confirmed a moment ago. The page now shows it.',
@@ -244,6 +245,7 @@
 		</div>
 	{:else}
 		<h2 class="nothing" tabindex="-1" bind:this={heading}>Nothing for you right now</h2>
+		{#if asked}<p data-testid="extra-asked">{extraAsked(contactName)}.</p>{/if}
 	{/each}
 	{#if !placed}<FormMessage {message} {attempt} />{/if}
 </section>
