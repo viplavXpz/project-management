@@ -12,6 +12,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { API, WEB } from "./stack";
+import { openSaid, recordSaid } from "./studio-helpers";
 import { wakingHours } from "./review-helpers";
 
 test.use({ baseURL: WEB });
@@ -69,7 +70,6 @@ function freshPhone() {
   return `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
 }
 
-const recordDialog = (page: Page) => page.locator('[role="dialog"].record');
 
 test("lead_records_plan_client_gets_on_your_behalf", async ({
   page,
@@ -90,18 +90,12 @@ test("lead_records_plan_client_gets_on_your_behalf", async ({
   expect(fx.ok()).toBeTruthy();
   await page.goto(`/projects/${seed.project_visible}`);
   await page.locator("html[data-hydrated]").waitFor();
-  await page
-    .getByRole("region", { name: "Plan" })
-    .getByRole("button", { name: "Record the client's confirmation" })
-    .click();
-  const dialog = recordDialog(page);
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("radio", { name: "Call" }).check();
-  await dialog
-    .getByLabel("Note for the record")
-    .fill("Riya agreed the dates on the Monday call.");
-  await dialog.getByRole("button", { name: "Record confirmation" }).click();
-  await expect(dialog).toBeHidden();
+  await recordSaid(
+    await openSaid(page),
+    [/^Yes to the plan/],
+    "Call",
+    "Riya agreed the dates on the Monday call.",
+  );
 
   await drain(request);
 

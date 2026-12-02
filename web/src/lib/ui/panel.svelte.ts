@@ -26,7 +26,7 @@ export function usePanel({
 }: {
 	param?: string;
 	dirty?: () => boolean;
-	/** Load the page's data again after Back or closing: going back in the history stops a reload
+	/** Load the page's data again after each step of the panel: a step in the history stops a reload
 	 *  that is still running (a save's, or a live hint's), and the rows would stay old. */
 	refresh?: boolean;
 } = {}): Panel {
@@ -58,6 +58,7 @@ export function usePanel({
 		if (next === null) url.searchParams.delete(param);
 		else url.searchParams.set(param, next);
 		await goto(url, { shallow: true, replace });
+		if (refresh) void invalidateAll().catch(() => {});
 	}
 
 	async function open(next: string) {

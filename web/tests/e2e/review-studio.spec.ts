@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { chooseFrom, panelOf } from './studio-helpers';
 
 // Plan 4 Slice E (E3): the studio's feedback board: assignment, status actions, rounds and
 // extra-round decisions, the My work feed. Every test starts from the review fixture
@@ -122,7 +123,8 @@ test('mark_round_not_counted_updates_counts_everywhere', async ({ page }) => {
 	// The project page shows the same history line.
 	await page.goto(`/projects/${f.project_id}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByTestId('project-review')).toContainText('not counted');
+	await chooseFrom(page.locator('header'), 'Review fixture', 'Review rounds');
+	await expect(panelOf(page)).toContainText('not counted');
 });
 
 test('snapshot_fallback_icon_without_worker', async ({ page }) => {
