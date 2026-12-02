@@ -5,15 +5,8 @@
 }
 
 :8088 {
-	encode {
-		match {
-			not path /api/live /demo-media/*
-			header Content-Type text/*
-			header Content-Type application/json*
-			header Content-Type application/javascript*
-			header Content-Type image/svg+xml*
-		}
-	}
+	@compressible not path /api/live /demo-media/* /demo-golden/*
+	encode @compressible zstd gzip
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
@@ -21,9 +14,8 @@
 	}
 
 	# ---- The demo door (static; not part of the product)
-	redir /demo /demo/
-	handle /demo/data/* {
-		uri strip_prefix /demo/data
+	redir /demo /demo/ 302
+	handle_path /demo/data/* {
 		root * /capture
 		header Cache-Control "no-store"
 		file_server

@@ -5,7 +5,7 @@
 --
 -- Days move by working days (Monday to Friday), so a date three working days away stays three
 -- working days away and never lands on a weekend. It rewrites every date, timestamp, JSON value and
--- text with a day in it ("Tue 2 Dec", "2026-12-02"); triggers are off meanwhile, nothing else changes.
+-- text with a day in it ("Tue 2 Dec", "2026-12-02"). Sessions stay: the story's people are signed in meanwhile. Triggers are off.
 create schema if not exists demo;
 
 -- d seen from `g` (the old today), put at the same working-day distance from `t` (the new today)
@@ -79,7 +79,7 @@ begin
         when a.atttypid = 'jsonb'::regtype then format('%I = case when %1$I::text ~ $6 then demo.txt(%1$I::text, $1, $2, $3, $4, $5)::jsonb else %1$I end', a.attname)
         else format('%I = case when %1$I ~ $6 then demo.txt(%1$I, $1, $2, $3, $4, $5) else %1$I end', a.attname) end, ', ') as sets
     from pg_class c join pg_namespace ns on ns.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid
-    where ns.nspname in ('app', 'demo') and c.relkind in ('r', 'p') and not c.relispartition and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
+    where ns.nspname in ('app', 'demo') and c.relkind in ('r', 'p') and not c.relispartition and c.relname <> 'sessions' and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
       and a.atttypid in ('date'::regtype, 'timestamptz'::regtype, 'jsonb'::regtype, 'text'::regtype)
     group by c.oid order by c.oid
   loop
