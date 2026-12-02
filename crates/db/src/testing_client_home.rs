@@ -408,6 +408,7 @@ pub async fn small(
     )
     .await
     .map_err(err)?;
+    s.finish_review_if_complete(beta_hero).await.map_err(err)?;
     let fin = s
         .released_final(beta_delivery, 1, 1, lena)
         .await
@@ -733,21 +734,18 @@ pub async fn big(s: &StudioFixture, app: &PgPool, now: DateTime<Utc>) -> Fixture
                 return Err(format!("big request: {o:?}"));
             }
         }
-        // With the plan's own confirmation.
+        // Older plan confirmations to scroll through: each is a superseded plan snapshot the
+        // client confirmed with its history row, so the row has the subject a real one has (H3).
         let entries: i64 = if long { 299 } else { 59 };
         sqlx::query(
-            "insert into app.project_history \
-             (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, subject_id, facts) \
-             select $1, $2, 'plan_confirmed', $4 - make_interval(hours => g), \
-                    (($4 - make_interval(hours => g)) at time zone 'Asia/Kolkata')::date, \
-                    'client', $3, gen_random_uuid(), jsonb_build_object('version', g) \
-             from generate_series(1, $5::int) g",
+            "with snaps as (                  insert into app.plan_snapshots (studio_id, project_id, version, status, content,                                                  sent_by, sent_at, confirmed_by, confirmed_at)                  select $1, $2, 1000 + g, 'superseded', '[]'::jsonb, $6, $4 - make_interval(hours => g),                         $3, $4 - make_interval(hours => g)                  from generate_series(1, $5::int) g                  returning id, version, confirmed_at)              insert into app.project_history              (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, subject_id, facts)              select $1, $2, 'plan_confirmed', confirmed_at,                     (confirmed_at at time zone 'Asia/Kolkata')::date,                     'client', $3, id, jsonb_build_object('version', version - 1000)              from snaps",
         )
         .bind(s.id.as_uuid())
         .bind(p.as_uuid())
         .bind(maya.as_uuid())
         .bind(now)
         .bind(i32::try_from(entries).unwrap_or(59))
+        .bind(lena.as_uuid())
         .execute(&s.admin)
         .await
         .map_err(err)?;

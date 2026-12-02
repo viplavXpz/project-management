@@ -23,6 +23,8 @@ mod escalation;
 mod feedback;
 mod fin_a;
 mod fin_b;
+#[cfg(feature = "test-endpoints")]
+mod fixture_worlds;
 mod finals;
 mod fx2;
 mod fx3;

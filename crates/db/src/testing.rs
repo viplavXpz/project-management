@@ -135,6 +135,12 @@ impl TestDb {
         if std::env::var("XP_INVARIANTS").ok().as_deref() != Some("1") {
             return;
         }
+        self.assert_invariants_always().await;
+    }
+
+    /// [`Self::assert_invariants`] without the opt-in: always runs the checker. For the tests
+    /// whose point is the invariants (the fixture worlds, DATA-9).
+    pub async fn assert_invariants_always(&self) {
         let v = self
             .invariant_violations()
             .await
@@ -1111,6 +1117,15 @@ impl StudioFixture {
         .bind(c.addressed_in)
         .execute(&self.admin)
         .await?;
+        if let Some(round) = c.round {
+            // The send counts the comments it carries; so does the fixture (invariant R4).
+            sqlx::query(
+                "update app.rounds set comment_count =                  (select count(*) from app.comments where round_id = $1)::int where id = $1",
+            )
+            .bind(round)
+            .execute(&self.admin)
+            .await?;
+        }
         Ok(id)
     }
 
@@ -1231,7 +1246,31 @@ impl StudioFixture {
         .bind(record)
         .execute(&self.admin)
         .await?;
+        if let Some(round) = round {
+            // A round counts the approvals made in it (invariant R4).
+            sqlx::query(
+                "update app.rounds set approved_count =                  (select count(*) from app.approvals where round_id = $1)::int where id = $1",
+            )
+            .bind(round)
+            .execute(&self.admin)
+            .await?;
+        }
         Ok(id)
+    }
+
+    /// Finish `milestone` the way the last approval of its review does (D18): when it is a review
+    /// milestone whose current shared version is fully approved and it was not reopened, its
+    /// status becomes `done`. Call it after approving fixture items through [`Self::approval`],
+    /// which only writes the approval (invariant R2 otherwise). A no-op when the review is not
+    /// complete.
+    pub async fn finish_review_if_complete(&self, milestone: MilestoneId) -> sqlx::Result<()> {
+        sqlx::query(
+            "update app.milestones m set status = 'done', completed_at = coalesce(m.completed_at, now())              where m.id = $1 and m.kind = 'review' and m.status <> 'done'                and m.review_reopened_at is null and app.review_complete_unscoped(m.id)",
+        )
+        .bind(milestone.as_uuid())
+        .execute(&self.admin)
+        .await?;
+        Ok(())
     }
 
     /// A pending extra-round request for `round` (which should be `extra`), carrying the
