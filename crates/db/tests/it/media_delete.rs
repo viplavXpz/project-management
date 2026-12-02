@@ -459,5 +459,8 @@ async fn delete_reports_exactly_what_the_status_showed(pool: PgPool) {
     .unwrap()
     .unwrap();
     let batch = after.deleted.unwrap();
-    assert_eq!((i64::from(batch.files), batch.bytes), (shown.live_files, shown.live_bytes));
+    assert_eq!(
+        (i64::from(batch.files), batch.bytes),
+        (shown.live_files, shown.live_bytes)
+    );
 }

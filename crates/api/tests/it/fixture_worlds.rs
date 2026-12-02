@@ -101,7 +101,11 @@ async fn the_review_fixture_states_hold_the_invariants(pool: PgPool) {
         "final_released",
         "assigned",
     ] {
-        let kind = if state == "model_pinned" { "model" } else { "video" };
+        let kind = if state == "model_pinned" {
+            "model"
+        } else {
+            "video"
+        };
         post(&h, "/api/test/seed", None).await;
         let res = h
             .call(
