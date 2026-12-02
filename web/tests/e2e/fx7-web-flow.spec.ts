@@ -75,7 +75,8 @@ test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({
 	const after = await options();
 	expect(after).not.toContain('Admin');
 	expect(after).not.toContain('Lead');
-	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
+	// The role the person had stays when it is still allowed.
+	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
 });
 
 test('a_role_with_no_permissions_asks_first', async ({ page }) => {

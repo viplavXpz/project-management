@@ -121,7 +121,7 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	// The people list says so, and offers no reactivation.
 	await open(page, '/admin/people');
 	const after = page.getByTestId('person-row').filter({ hasText: 'Former client member' });
-	await expect(after).toContainText('data erased');
+	await expect(after).toContainText(/data erased/i);
 	await after.getByRole('button', { name: /More for/ }).click();
 	await expect(page.getByRole('menuitem', { name: 'Reactivate' })).toHaveCount(0);
 	await expect(page.getByRole('menuitem', { name: 'Personal data' })).toBeVisible();

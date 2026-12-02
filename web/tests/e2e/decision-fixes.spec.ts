@@ -381,10 +381,12 @@ test('admin_people_says_which_projects_were_left_without_a_decider', async ({ pa
 			body: JSON.stringify({ notices: [{ code: 'no_client_confirmer', projects: ['Alpha', 'Beta'] }] })
 		});
 	});
-	// Nothing was waiting on Riya before, so deactivating acts at once (with Undo); the notice
-	// from the API still names the projects the change left without a decider.
+	// Nothing was waiting on Riya before, but she never signed in, so she could not be
+	// reactivated: the question comes first. The notice from the API still names the projects the
+	// change left without a decider.
 	await page.getByRole('button', { name: 'More for Riya' }).click();
 	await page.getByRole('menuitem', { name: 'Deactivate' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Deactivate' }).click();
 	await expect(page.getByTestId('people-notice')).toHaveText(
 		'Nobody at the client can confirm or decide in the portal now on Alpha and Beta. Record their decisions in each project.'
 	);
