@@ -179,7 +179,7 @@ const PRAISE = /^(?:(?:hi|hey|hello)\b[^,]{0,30},\s*)?(?:i |we )?(?:really )?(?:
 export function isSmallTalk(text: string): boolean {
 	const t = text.trim();
 	// "Can you make it darker?" asks for work; "When do we see it?" only asks.
-	const asks = /^[^.!?]+\?+$/.test(t) && !/(?:can|could|would|will) (?:you|we|it|this|the)|please/i.test(t);
+	const asks = /^[^.!?]+\?+$/.test(t) && !/\b(?:can|could|would|will) (?:you|we|it|this|the)\b|\bplease\b/i.test(t);
 	return GREETING.test(t) || THANKS.test(t) || PRAISE.test(t) || asks;
 }
 
