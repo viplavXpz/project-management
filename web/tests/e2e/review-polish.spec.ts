@@ -161,6 +161,34 @@ test('escape_leaves_mark_mode_and_marks_stay_tappable', async ({ page, request }
 	await expect(page.getByTestId('mark-mode')).toHaveAttribute('aria-pressed', 'false');
 });
 
+// STUDIO-11: a live update reloads the page's data; the comment someone is on stays selected.
+test('a_colleagues_comment_never_drops_the_selected_one', async ({ page, request, browser }) => {
+	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
+	await signInAs(page, f.client_lead!.email);
+	await openReview(page, f);
+	await page.getByTestId('comment-whole').click();
+	await page.getByTestId('composer').getByRole('textbox').fill('Mine');
+	await page.getByTestId('composer-save').click();
+	await expect(page.getByTestId('composer')).toHaveCount(0);
+	const selected = page.locator('[data-testid="comment-card"][aria-current="true"]');
+	await page.getByTestId('comment-card').filter({ hasText: 'Mine' }).getByRole('button', { name: /Show on the picture/ }).click();
+	await expect(selected).toHaveCount(1);
+	const colleague = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(colleague, f.reviewer!.email);
+	for (const body of ['Theirs one', 'Theirs two']) {
+		const res = await colleague.request.post(`/api/projects/${f.project_id}/versions/${f.version_id}/comments`, {
+			data: { item_id: f.items[0].item_id, body, anchor: { kind: 'whole' } }
+		});
+		expect(res.status()).toBe(201);
+		await expect(page.getByTestId('comment-card').filter({ hasText: body })).toBeVisible({ timeout: 25_000 });
+		// The reload the live update asked for has had time to arrive too.
+		await page.waitForTimeout(1500);
+		await expect(selected).toHaveCount(1);
+		await expect(selected).toContainText('Mine');
+	}
+	await colleague.context().close();
+});
+
 test('approve_dialog_explains_what_approving_does_and_the_due_line_shows', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.client_lead!.email);

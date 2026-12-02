@@ -219,15 +219,21 @@
 	// Comments
 	// -------------------------------------------------------------------------------------------
 
-	const store = $derived.by(() =>
-		createCommentStore({
-			project: data.id,
-			version: data.version.id,
-			side: data.side,
-			fetch,
-			initial: untrack(() => data.comments)
-		})
-	);
+	// One store per version. `data` is new after every reload (a live update asks for one), so the
+	// store hangs on the version's name only: a new one would drop the selected comment (STUDIO-11).
+	const storeFor = $derived(`${data.id} ${data.version.id} ${data.side}`);
+	const store = $derived.by(() => {
+		void storeFor;
+		return untrack(() =>
+			createCommentStore({
+				project: data.id,
+				version: data.version.id,
+				side: data.side,
+				fetch,
+				initial: data.comments
+			})
+		);
+	});
 	$effect(() => store.start());
 
 	// Slice E: the studio's controls inside each comment card read the page through a context.
