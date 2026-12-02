@@ -84,7 +84,7 @@ async fn feedback_arrived_once_per_round(pool: PgPool) {
     for user in [w.admin, w.lead, w.artist] {
         let mine = notices_of(&all, user);
         assert_eq!(mine.len(), 1, "{user:?}");
-        assert_eq!(mine[0].3, "KES: round 1 arrived on Lighting V3");
+        assert_eq!(mine[0].3, "Kestrel film: round 1 arrived on Lighting V3");
         assert_eq!(mine[0].4, "9 changes from Riya Rao.");
     }
     assert_eq!(all.len(), 3);
@@ -299,7 +299,7 @@ async fn batch_merges_within_window(pool: PgPool) {
     for (i, c) in cs.iter().take(3).enumerate() {
         let at = mins(2 * i as i64);
         assign(&w, *c, w.artist, at).await;
-        fanout(&w, at).await;
+        fanout(&w, settled(at)).await;
     }
     let s = sends(&w).await;
     let email = of(&s, w.artist, "email");
@@ -312,20 +312,20 @@ async fn batch_merges_within_window(pool: PgPool) {
     let n = notices_of(&notices(&w).await, w.artist);
     assert_eq!(n.len(), 3);
     assert!(n.iter().all(|x| x.6.is_some() && x.6 == n[0].6));
-    assert_eq!(n[0].3, "KES: change #1 on Lighting is yours");
+    assert_eq!(n[0].3, "Kestrel film: change #1 on Lighting is yours");
 
     // The batch goes with the counted wording.
     deliver(&w, mins(10)).await;
     let sent = w.email.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].subject, "KES: 3 changes are yours");
+    assert_eq!(sent[0].subject, "Kestrel film: 3 changes are yours");
     let wa_sent = w.wa.messages();
     assert_eq!(wa_sent[0].template, "xp_assigned");
     assert_eq!(wa_sent[0].body[1], "3 items");
 
     // A fourth after the window starts a new batch.
     assign(&w, cs[3], w.artist, mins(11)).await;
-    fanout(&w, mins(11)).await;
+    fanout(&w, settled(mins(11))).await;
     let s = sends(&w).await;
     let email = of(&s, w.artist, "email");
     assert_eq!(email.len(), 2);

@@ -418,6 +418,7 @@ async fn studio_project_detail_includes_code_and_company_but_client_detail_does_
             "id": w.p1.to_string(),
             "code": "KES-1",
             "name": "Alpha",
+            "client_company_id": w.company.to_string(),
             "client_company_name": "Kestrel Films",
             "round_limit": 3,
             "rounds_used": 0,
@@ -457,6 +458,7 @@ async fn admin_sees_all_projects_of_studio_but_not_other_studios(pool: PgPool) {
         keys_of(&v[0]),
         vec![
             "archived",
+            "client_company_id",
             "client_company_name",
             "code",
             "created_on",

@@ -34,6 +34,9 @@ pub struct MeResponse {
     /// Dotted capability keys held on each project the caller is an active member of.
     pub project_caps: BTreeMap<ProjectId, Vec<String>>,
     pub preview_of: Option<PreviewInfo>,
+    /// Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access_ends_on: Option<chrono::NaiveDate>,
 }
 
 fn keys(caps: &CapSet) -> Vec<String> {
@@ -64,6 +67,7 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
             admin_user_id,
             role_name: None,
         }),
+        access_ends_on: None,
     }
 }
 
@@ -77,12 +81,17 @@ async fn me(
     Authed(p): Authed,
     session: Option<axum::Extension<SessionCtx>>,
 ) -> Result<Json<MeResponse>, ApiError> {
-    let name = with_user(&state.db, p.user_id, async |c| {
-        db::users::display_name(c, p.user_id).await
+    let (name, access_ends_on) = with_user(&state.db, p.user_id, async |c| {
+        let name = db::users::display_name(c, p.user_id).await?;
+        let ends = match p.side {
+            Side::Studio => db::users::access_ends_on(c, p.user_id).await?,
+            Side::Client => None,
+        };
+        Ok::<_, sqlx::Error>((name, ends))
     })
-    .await?
-    .ok_or(ApiError::SignedOut)?;
-    let mut me = build_me(&p, name);
+    .await?;
+    let mut me = build_me(&p, name.ok_or(ApiError::SignedOut)?);
+    me.access_ends_on = access_ends_on;
     // A role preview names the role (the person shown is the Admin themself).
     if let (Some(info), Some(role)) = (
         me.preview_of.as_mut(),

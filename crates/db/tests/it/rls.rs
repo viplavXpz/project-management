@@ -53,6 +53,7 @@ const ALL_TABLES: &[&str] = &[
     "on_behalf_records",
     "otp_challenges",
     "otp_send_log",
+    "plan_questions",
     "plan_snapshots",
     "project_history",
     "project_members",
@@ -242,7 +243,7 @@ async fn seed_planning(w: &World) {
         .await
         .unwrap();
     let studio = w.s.id.as_uuid();
-    let statements: [(&str, Vec<Uuid>); 6] = [
+    let statements: [(&str, Vec<Uuid>); 7] = [
         (
             "insert into app.milestone_assignees (milestone_id, user_id, studio_id, project_id) \
              values ($1, $2, $3, $4)",
@@ -251,6 +252,11 @@ async fn seed_planning(w: &World) {
         (
             "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
              values ($1, $2, 1, 'sent', '{}'::jsonb, $3, now())",
+            vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
+        ),
+        (
+            "insert into app.plan_questions (studio_id, project_id, snapshot_id, body, asked_by, asked_at) \
+             select $1, $2, s.id, 'Can Friday move?', $3, now() from app.plan_snapshots s where s.project_id = $2",
             vec![studio, w.p1.as_uuid(), w.admin.as_uuid()],
         ),
         (
@@ -1005,6 +1011,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
     .unwrap();
     let expected_definers = [
         "admin_delete_invitee",
+        "ask_plan_question",
         // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
         "audit_backfill_projects",
         "audit_commit_order",
@@ -1058,6 +1065,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "guard_version_item",
         "guard_version_update",
         "history_matches_decision",
+        "hold_project_company",
         "invite_find_user",
         "invite_insert_user",
         "invite_reserve_delivery",
@@ -1130,9 +1138,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "privacy_redact_note",
         "privacy_session_summary",
         "project_clock",
+        "project_company_fixed",
+        "project_company_fixed_raw",
         "project_contact",
         // FX2 (FUZZ-1): whether a project is archived, whatever the caller's view.
         "project_is_archived",
+        "projects_company_guard",
         "projects_contact_guard",
         "projects_default_contact",
         "recording_decision",
@@ -1214,6 +1225,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.
             "contact_eligible_raw",
             "contact_reaches_raw",
+            // UX S3 (0045): asked by `project_company_fixed` and the guard only.
+            "project_company_fixed_raw",
             // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
             "live_prune",
             // Plan 6 x 7: the notifier's read of the project contact (xp_notifier only).

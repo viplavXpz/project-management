@@ -1,10 +1,11 @@
-//! Milestone templates: saved milestone lists a project can start from (names and kinds only).
+//! Milestone templates: saved milestone lists a project can start from (names, kinds and, when
+//! known, how many working days each milestone takes).
 //!
 //! - `GET|POST /api/templates` and `DELETE /api/templates/{id}` need `project.create`.
 //! - `POST /api/projects/{id}/templates/{tid}/apply` needs `milestone.edit` on the project and
 //!   an empty project (`422 project_not_empty`).
 //!
-//! Errors: `422 empty_plan | delivery_required | invalid_name | too_many_items`, `409 name_taken`.
+//! Errors: `422 empty_plan | delivery_required | invalid_name | invalid_length | too_many_items`, `409 name_taken`.
 
 use axum::{
     Json, Router,
@@ -19,6 +20,7 @@ use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::{ProjectId, TemplateId};
 use domain::planning::{MilestoneKind, today_ist};
+use domain::spread::LENGTH_MAX;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -44,6 +46,10 @@ const MAX_ITEMS: usize = 50;
 pub struct TemplateItemView {
     pub name: String,
     pub kind: MilestoneKind,
+    /// How many working days it usually takes (1 to 250). A new project's dates are shared out in
+    /// proportion when every milestone of the template has one, else equally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_days: Option<i32>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -51,6 +57,9 @@ pub struct TemplateView {
     pub id: Uuid,
     pub name: String,
     pub items: Vec<TemplateItemView>,
+    /// When a project was last started from it (the newest is the "last used template").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -81,8 +90,10 @@ async fn list(
                     .map(|i| TemplateItemView {
                         name: i.name,
                         kind: i.kind,
+                        length_days: i.length_days,
                     })
                     .collect(),
+                last_used_at: t.last_used_at.map(crate::scope::instant),
             })
             .collect(),
     ))
@@ -120,12 +131,19 @@ async fn create(
     }) {
         return Err(ApiError::Unprocessable("invalid_name"));
     }
+    if body.items.iter().any(|i| {
+        i.length_days
+            .is_some_and(|l| !(1..=LENGTH_MAX).contains(&l))
+    }) {
+        return Err(ApiError::Unprocessable("invalid_length"));
+    }
     let items: Vec<TemplateItem> = body
         .items
         .into_iter()
         .map(|i| TemplateItem {
             name: i.name.trim().to_string(),
             kind: i.kind,
+            length_days: i.length_days,
         })
         .collect();
     let now = state.clock.now();
@@ -226,6 +244,7 @@ async fn apply(
         }
         match db::templates::apply_to_project(c, template, project, start).await? {
             ApplyOutcome::Applied(count) => {
+                db::templates::mark_used(c, template, now).await?;
                 record(
                     c,
                     AuditEntry {

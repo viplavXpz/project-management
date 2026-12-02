@@ -67,6 +67,7 @@ const EVENTS: Record<string, string> = {
 	plan_sent: 'The plan was sent',
 	date_change_requested: 'A date change was requested',
 	assigned_to_you: 'Work was assigned',
+	access_ending: 'Access to the portal ends soon',
 	admin_alert: 'System alert',
 	whatsapp_reply: 'A WhatsApp reply',
 	test: 'Test message'

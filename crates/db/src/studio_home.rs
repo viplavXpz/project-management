@@ -35,12 +35,8 @@ use uuid::Uuid;
 use crate::projects::PlanFacts;
 use crate::review_state::MilestoneReview;
 
-/// SQL over `app.comments c`: the studio made this fix and it waits for the next version (slice
-/// S1). **The one line to change when S1 is merged**, to
-/// `"exists (select 1 from app.comment_done d where d.comment_id = c.id)"`; 0044 lets the notifier
-/// read that table when it is there.
-const FIX_DONE: &str =
-    "exists (select 1 from app.comment_done d where d.comment_id = c.id)";
+/// SQL over `app.comments c`: the studio made this fix and it waits for the next version.
+const FIX_DONE: &str = "exists (select 1 from app.comment_done d where d.comment_id = c.id)";
 /// SQL over `app.comments c`: sent, and not closed or answered by a version. With [`FIX_DONE`]
 /// taken out it is what is still to be done.
 const LIVE: &str = "c.status in ('open', 'in_progress', 'reopened')";
@@ -139,18 +135,43 @@ struct Loaded {
     notes: HashMap<Uuid, (String, DateTime<Utc>)>,
 }
 
-/// **The place for `plan_question` rows** (decisions.md 8, M9: the client pressed "Something doesn't
-/// work" on the plan). Slice S3 brings the function `open_plan_questions`; when it is merged, read
-/// it here for `projects` in **one** statement and return a [`StudioItem`] of kind
-/// `PlanQuestion`, action `AnswerPlanQuestion`, per open question, for people who may send the
-/// plan (`plan.send`) on that project. Home, project page and daily summary then have it; the
-/// summary's words are `notify::digest::need_text`.
+/// The client pressed "Something doesn't work" on the sent plan (decisions.md 8, M9): one row per
+/// open question, for people who may send the plan on that project.
 async fn plan_questions(
-    _conn: &mut PgConnection,
-    _p: &Principal,
-    _projects: &[Project],
+    conn: &mut PgConnection,
+    p: &Principal,
+    projects: &[Project],
 ) -> Result<Vec<StudioItem>, sqlx::Error> {
-    Ok(Vec::new())
+    let mine: Vec<&Project> = projects
+        .iter()
+        .filter(|x| !x.archived && can(p, Cap::PlanSend, Some(ProjectId(x.id))))
+        .collect();
+    let ids: Vec<ProjectId> = mine.iter().map(|x| ProjectId(x.id)).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(crate::plan_questions::open_plan_questions(conn, &ids)
+        .await?
+        .into_iter()
+        .filter_map(|q| {
+            let x = mine.iter().find(|x| x.id == q.project_id)?;
+            Some(StudioItem {
+                project_id: Some(x.id),
+                project_name: Some(x.name.clone()),
+                client_company_name: Some(x.company.clone()),
+                plan_version: Some(q.version),
+                question_id: Some(q.id),
+                asked_by_name: Some(q.asked_by_name),
+                question: Some(q.body),
+                since_on: Some(today_ist(q.asked_at)),
+                actions: vec![HomeAction::AnswerPlanQuestion],
+                ..StudioItem::new(
+                    StudioItemKind::PlanQuestion,
+                    format!("plan_question:{}", q.id),
+                )
+            })
+        })
+        .collect())
 }
 
 /// The day the lists are for.

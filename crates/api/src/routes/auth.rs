@@ -119,8 +119,23 @@ enum ChannelIn {
 
 #[derive(Deserialize, utoipa::ToSchema)]
 struct CodeRequest {
+    /// An email address or a phone number, as typed.
     identifier: String,
-    channel: ChannelIn,
+    /// Optional: without it an email address gets an email and a phone number a WhatsApp message.
+    /// When given it must match what was typed (otherwise no code is sent, with the same answer).
+    channel: Option<ChannelIn>,
+}
+
+impl CodeRequest {
+    /// The channel of this request: the one asked for, else by what was typed. Worked out from
+    /// the text alone, before any lookup, so it says nothing about who exists.
+    fn channel(&self) -> ChannelIn {
+        self.channel.unwrap_or(if self.identifier.contains('@') {
+            ChannelIn::Email
+        } else {
+            ChannelIn::Whatsapp
+        })
+    }
 }
 
 /// A user who may sign in with a code now, with the pending invitations a successful sign-in
@@ -210,12 +225,12 @@ async fn plan_send(
     let normalised = (!req.identifier.contains('\0'))
         .then(|| normalise_identifier(&req.identifier, DEFAULT_PHONE_REGION))
         .and_then(Result::ok)
-        .and_then(|identifier| match (identifier, req.channel) {
+        .and_then(|identifier| match (identifier, req.channel()) {
             (Identifier::Email(e), ChannelIn::Email) => Some((e, Channel::Email)),
             (Identifier::Phone(p), ChannelIn::Whatsapp) => Some((p, Channel::WhatsApp)),
             _ => None,
         });
-    let channel = match req.channel {
+    let channel = match req.channel() {
         ChannelIn::Email => Channel::Email,
         ChannelIn::Whatsapp => Channel::WhatsApp,
     };

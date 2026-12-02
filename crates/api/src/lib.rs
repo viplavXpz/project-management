@@ -62,6 +62,8 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::calendar::router())
         .merge(routes::milestones::router())
         .merge(routes::tasks::router())
+        .merge(routes::plan_questions::router())
+        .merge(routes::plan_table::router())
         .merge(routes::plans::router())
         .merge(routes::date_changes::router())
         .merge(routes::history::router())

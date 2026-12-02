@@ -65,7 +65,7 @@ pub fn router() -> Router<AppState> {
 }
 
 const NAME_MAX_CHARS: usize = 120;
-const MAX_ASSIGNEES: usize = 20;
+pub(super) const MAX_ASSIGNEES: usize = 20;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct PersonRef {
@@ -154,7 +154,7 @@ fn edit_result(out: EditOutcome) -> Result<PlanStatus, ApiError> {
     }
 }
 
-fn audit(
+pub(super) fn audit(
     p: &Principal,
     action: &'static str,
     milestone: Option<Uuid>,
@@ -184,7 +184,7 @@ fn audit(
 }
 
 /// The values an audit entry records for a milestone (review B2-3 / P-11: entries used to be `{}`).
-fn values(m: &MilestoneRow) -> serde_json::Value {
+pub(super) fn values(m: &MilestoneRow) -> serde_json::Value {
     json!({
         "name": m.name,
         "kind": m.kind,
@@ -194,7 +194,7 @@ fn values(m: &MilestoneRow) -> serde_json::Value {
     })
 }
 
-fn clean_name(text: &str) -> Result<String, ApiError> {
+pub(super) fn clean_name(text: &str) -> Result<String, ApiError> {
     let t = text.trim();
     if t.is_empty() || crate::scope::has_control(t) || t.chars().count() > NAME_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_name"));

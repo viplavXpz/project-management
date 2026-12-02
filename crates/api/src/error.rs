@@ -31,6 +31,14 @@ pub enum ApiError {
     /// agreed to it. Nothing was saved (STUDIO-2).
     #[error("access ends")]
     AccessEnds(Vec<crate::routes::milestones::PersonRef>),
+    /// A row of the plan table that could not be saved (nothing was): `422` for a rule, `409`
+    /// when the milestone changed meanwhile, naming the row (`routes::plan_table`).
+    #[error("plan row {row:?}: {code}")]
+    PlanRow {
+        code: &'static str,
+        row: Option<usize>,
+        milestone: Option<uuid::Uuid>,
+    },
     /// Too many invitation requests: `429 {"error":"rate_limited"}`.
     #[error("rate limited")]
     RateLimited,
@@ -168,7 +176,26 @@ impl IntoResponse for ApiError {
             };
             return (StatusCode::CONFLICT, Json(body)).into_response();
         }
+        if let ApiError::PlanRow {
+            code,
+            row,
+            milestone,
+        } = self
+        {
+            let status = if code == "milestone_changed" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::UNPROCESSABLE_ENTITY
+            };
+            let body = crate::routes::plan_table::PlanRowError {
+                error: code.into(),
+                row,
+                milestone_id: milestone,
+            };
+            return (status, Json(body)).into_response();
+        }
         let (status, code) = match &self {
+            ApiError::PlanRow { code, .. } => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),

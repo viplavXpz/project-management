@@ -425,6 +425,43 @@ async fn a_plan_not_sent_says_how_many_dates_are_missing(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_question_about_the_plan_needs_the_lead_until_answered(pool: PgPool) {
+    let w = world(pool).await;
+    let base = format!("/api/projects/{}/plan", w.w.alpha);
+    assert!(w.needs("plan_question").await.is_empty());
+    let (status, body) = w
+        .call(
+            Method::POST,
+            &format!("{base}/question"),
+            &w.riya,
+            Some(json!({"text": "We are away on the 4th"})),
+        )
+        .await;
+    assert!(status.is_success(), "{status} {body}");
+    let row = w.needs("plan_question").await;
+    assert_eq!(row.len(), 1);
+    assert_eq!(row[0]["project_name"], "Alpha");
+    assert_eq!(row[0]["asked_by_name"], "Riya");
+    assert_eq!(row[0]["question"], "We are away on the 4th");
+    assert_eq!(row[0]["actions"], json!(["answer_plan_question"]));
+    let id = row[0]["question_id"].as_str().unwrap();
+    assert_eq!(
+        of_kind(&w.overview(w.w.alpha).await["needs_you"], "plan_question").len(),
+        1
+    );
+    let (status, _) = w
+        .call(
+            Method::POST,
+            &format!("{base}/questions/{id}/answered"),
+            &w.lena,
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(w.needs("plan_question").await.is_empty());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
 async fn an_invited_client_who_alone_can_answer_is_named(pool: PgPool) {
     let w = world(pool).await;
     let s = &w.h.studio;

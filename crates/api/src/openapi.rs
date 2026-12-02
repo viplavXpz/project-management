@@ -26,6 +26,8 @@ pub fn parts() -> Vec<(&'static str, utoipa::openapi::OpenApi)> {
         ("calendar", routes::calendar::Doc::openapi()),
         ("milestones", routes::milestones::Doc::openapi()),
         ("tasks", routes::tasks::Doc::openapi()),
+        ("plan_questions", routes::plan_questions::Doc::openapi()),
+        ("plan_table", routes::plan_table::Doc::openapi()),
         ("plans", routes::plans::Doc::openapi()),
         ("date_changes", routes::date_changes::Doc::openapi()),
         ("history", routes::history::Doc::openapi()),

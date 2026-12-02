@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NOT_NOTIFIED, clientNotified, planNotified, reachOf } from './sending';
+import { NOT_NOTIFIED, clientNotified, planNotified, planTold, reachOf } from './sending';
 
 describe('what the studio is told about notifying the client (STUDIO-3)', () => {
 	it('follows the sending configuration', () => {
@@ -41,6 +41,25 @@ describe('what the studio is told about notifying the client (STUDIO-3)', () => 
 			expect(planNotified(both, reachOf([p('Sam', 'active'), p('Maya', 'invited'), p('Ben', 'invited')]))).toBe(
 				'They are notified by email and WhatsApp. Maya and Ben have not signed in yet and get no message.'
 			);
+		});
+		it('says that the invitation carries the plan', () => {
+			const only = reachOf([p('Maya', 'invited')]);
+			expect(planTold(both, only, true)).toBe(
+				'Maya has not signed in yet: the invitation goes to them again, with the plan in it.'
+			);
+			expect(planTold(both, only, true, [{ name: 'Maya', sent: true }])).toBe(
+				'Maya has not signed in yet: the invitation went to them again, with the plan in it.'
+			);
+			expect(planTold(both, only, true, [{ name: 'Maya', sent: false }])).toBe(
+				'No more invitation messages can go to Maya today. Send them the link.'
+			);
+			const some = reachOf([p('Sam', 'active'), p('Maya', 'invited')]);
+			expect(planTold(both, some, true)).toBe(
+				'They are notified by email and WhatsApp. Maya has not signed in yet: the invitation goes to them again, with the plan in it.'
+			);
+			expect(planTold(both, reachOf([p('Sam', 'active')]), true, [])).toBe('They are notified by email and WhatsApp.');
+			// Someone who may not invite sends no invitation.
+			expect(planTold(both, only, false)).toBe(planNotified(both, only));
 		});
 		it('keeps today’s words when people are unknown', () => {
 			expect(clientNotified(both, null)).toBe('The client is notified by email and WhatsApp.');

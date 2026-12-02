@@ -4,12 +4,21 @@
 //!   and client users get different response structs from different queries. Stage, health and
 //!   whose turn it is are **computed** from the plan (`domain::planning`), never stored.
 //! - `GET /api/projects/counters` (studio): the numbers above the projects list.
-//! - `POST /api/projects` (`project.create`), `PATCH /api/projects/{id}` (`project.edit`),
+//! - `POST /api/projects` (`project.create`; `client.invite` too when it names a client person):
+//!   the whole start in one transaction. The code is optional (made from the client's name and the
+//!   year), the company is an id or a name, a delivery date spreads the milestones backwards over
+//!   the working days (`domain::spread`), and the client person is invited. Their invitation is
+//!   not sent yet unless `send_now`: sending the plan sends it with the plan in it.
+//! - `PATCH /api/projects/{id}` with `company_id`: another client company, only while nothing was
+//!   sent to or shared with a client and no client person was invited (`422 company_fixed`).
+//! - `PATCH /api/projects/{id}` (`project.edit`),
 //!   `POST /api/projects/{id}/archive|unarchive` (`project.archive`).
 //!
 //! Anything the caller cannot access, and anything that does not exist, is the same
 //! `404 not_found`. Errors: `409 code_taken`, `422 invalid_code | invalid_name | invalid_job_type |
-//! invalid_round_limit | invalid_send_mode | unknown_company | unknown_template`.
+//! invalid_round_limit | invalid_send_mode | unknown_company | unknown_template | company_needed |
+//! company_fixed | invalid_date`, and for the client person the invitation's own codes
+//! (`routes::invitations`).
 
 use std::collections::HashMap;
 
@@ -22,18 +31,26 @@ use axum::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
-use db::projects::{ClientProject, NewProject, PlanFacts, ProjectPatch, StudioProject};
+use db::milestones::{EditOutcome, MilestoneInput};
+use db::projects::{
+    ClientProject, CompanyOutcome, NewProject, PlanFacts, ProjectPatch, StudioProject,
+};
+use db::templates::TemplateItem;
 use db::tx::with_user;
 use domain::capability::Cap;
-use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
+use domain::identifier::{Identifier, normalise_identifier};
+use domain::ids::{ClientCompanyId, MilestoneId, ProjectId, RoleId, TemplateId};
 use domain::planning::{
-    Health, PlanStatus, PlanUpdate, Stage, Turn, client_late, client_overdue_days, delivery_date,
-    health, plan_update, stage, today_ist, turn, turn_due_with,
+    Health, MilestoneKind, PlanStatus, PlanUpdate, Stage, Turn, client_late, client_overdue_days,
+    delivery_date, health, plan_update, stage, today_ist, turn, turn_due_with,
 };
 use domain::principal::{Principal, Side};
+use domain::schedule::Calendar;
+use domain::spread::spread_back;
 use domain::studio_home::{HealthReasonCode, HealthReasonView};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -70,6 +87,7 @@ pub struct ProjectSummaryStudio {
     pub id: Uuid,
     pub code: String,
     pub name: String,
+    pub client_company_id: Uuid,
     pub client_company_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_type: Option<String>,
@@ -203,6 +221,7 @@ pub(crate) fn studio_view(
         id: row.id,
         code: row.code,
         name: row.name,
+        client_company_id: row.client_company_id,
         client_company_name: row.client_company_name,
         job_type: row.job_type,
         round_limit: row.round_limit,
@@ -492,8 +511,12 @@ async fn counters(
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateProject {
-    pub company_id: Uuid,
-    pub code: String,
+    /// The client company, by id. Exactly one of `company_id` and `company_name`.
+    pub company_id: Option<Uuid>,
+    /// The client company, by name (any letter case): the studio's own one, else a new one.
+    pub company_name: Option<String>,
+    /// Left out: made from the client's name and the year ("KEST-26-1").
+    pub code: Option<String>,
     pub name: String,
     pub job_type: Option<String>,
     /// Default 3.
@@ -502,11 +525,51 @@ pub struct CreateProject {
     pub feedback_send_mode: Option<String>,
     /// Start from a saved milestone list.
     pub template_id: Option<Uuid>,
+    /// The day the client gets the final files. The template's milestones are spread backwards
+    /// from it over the studio's working days; without a template the plan starts with the final
+    /// delivery alone. Without a date the template's milestones have placeholder dates.
+    pub delivery_date: Option<NaiveDate>,
+    /// The first person at the client, invited with the project.
+    pub client_person: Option<ClientPerson>,
+}
+
+/// The first person at the client.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClientPerson {
+    pub name: String,
+    /// Their email address or phone number.
+    pub contact: String,
+    /// A client role. Default: the built-in Client lead, so someone can confirm the plan.
+    pub role_id: Option<Uuid>,
+    /// Send the invitation at once. Default `false`: it goes with the plan when that is sent
+    /// (`POST /api/projects/{id}/plan/send`), or when someone resends it.
+    #[serde(default)]
+    pub send_now: bool,
+}
+
+/// The client person's invitation.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CreatedInvitation {
+    pub expires_at: String,
+    /// The message is on its way; `false`: it goes with the plan.
+    pub sent: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct CreatedProject {
     pub id: Uuid,
+    pub code: String,
+    pub company_id: Uuid,
+    /// Nothing is refused for these: `delivery_too_soon` (fewer working days than milestones, or
+    /// than the template's lengths add up to), `delivery_not_working_day`.
+    pub warnings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<CreatedInvitation>,
+    /// Whether anything goes to the client because of this request. `false`: nothing was sent to
+    /// the client yet; the plan is a draft and the invitation waits for it. `true` only when
+    /// `client_person.send_now` sent the invitation.
+    pub client_notified: bool,
 }
 
 fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
@@ -557,16 +620,27 @@ async fn create(
 ) -> Result<Response, ApiError> {
     require(&p, Cap::ProjectCreate)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
-    let code = clean(&body.code, CODE_MAX_CHARS, "invalid_code")?;
+    let code = body
+        .code
+        .as_deref()
+        .map(|c| clean(c, CODE_MAX_CHARS, "invalid_code"))
+        .transpose()?;
     // A code is an identifier people type and read out: plain ASCII letters, digits, dash,
     // underscore and dot. No spaces, emoji, right-to-left text or look-alike letters (FUZZ-10).
-    if !code
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    {
+    if code.as_deref().is_some_and(|code| {
+        !code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }) {
         return Err(ApiError::Unprocessable("invalid_code"));
     }
     let name = clean(&body.name, NAME_MAX_CHARS, "invalid_name")?;
+    let company = match (&body.company_id, &body.company_name) {
+        (Some(id), None) => Company::Known(*id),
+        (None, Some(name)) => Company::Named(super::companies::clean_name(name)?),
+        _ => return Err(ApiError::Unprocessable("company_needed")),
+    };
+    crate::scope::check_dates(&[body.delivery_date])?;
     let job = body
         .job_type
         .as_deref()
@@ -577,11 +651,26 @@ async fn create(
     let mode = send_mode(body.feedback_send_mode.as_deref().unwrap_or("any_member"))?;
     let now = state.clock.now();
     let id = ProjectId::new();
-    with_user(&state.db, p.user_id, async |c| {
-        let companies = db::companies::list(c).await?;
-        if !companies.iter().any(|co| co.id == body.company_id) {
-            return Err(ApiError::Unprocessable("unknown_company"));
+    let person = match &body.client_person {
+        None => None,
+        Some(person) => {
+            require_in(&p, Cap::ClientInvite, id)?;
+            let person = checked_person(&state, person)?;
+            // Counted whatever becomes of the project, as on the invitation route: in its own
+            // transaction, so a refusal below does not give the attempt back.
+            let allowed = with_user(&state.db, p.user_id, async |c| {
+                db::invitations::reserve_request(c, now).await
+            })
+            .await?;
+            if !allowed {
+                return Err(ApiError::RateLimited);
+            }
+            Some(person)
         }
+    };
+    let today = today_ist(now);
+    let (made, deliver) = with_user(&state.db, p.user_id, async |c| {
+        let company = company_for(c, &p, &company, now).await?;
         let template = match body.template_id {
             None => None,
             Some(t) => Some(
@@ -592,19 +681,41 @@ async fn create(
         };
         let new = NewProject {
             id,
-            company: ClientCompanyId(body.company_id),
-            code: &code,
+            company: ClientCompanyId(company.id),
+            code: code.as_deref().unwrap_or_default(),
             name: &name,
             job_type: job.as_deref(),
             round_limit: rounds,
             feedback_send_mode: mode,
             now,
         };
-        if !db::projects::insert(c, &new).await? {
-            return Err(ApiError::Conflict("code_taken"));
+        let code = match &code {
+            Some(code) => {
+                if !db::projects::insert(c, &new).await? {
+                    return Err(ApiError::Conflict("code_taken"));
+                }
+                code.clone()
+            }
+            None => {
+                let stem = db::projects::code_stem(&company.name, today);
+                db::projects::insert_with_code(c, &new, &stem)
+                    .await?
+                    .ok_or(ApiError::Conflict("code_taken"))?
+            }
+        };
+        let mut warnings = Vec::new();
+        match (body.delivery_date, &template) {
+            (Some(delivery), template) => {
+                let items = template.as_ref().map_or_else(Vec::new, |t| t.items.clone());
+                warnings = dated_plan(c, id, items, today, delivery, now).await?;
+            }
+            (None, Some(t)) => {
+                db::templates::apply_to_project(c, t.id, id, today).await?;
+            }
+            (None, None) => {}
         }
         if let Some(t) = &template {
-            db::templates::apply_to_project(c, t.id, id, today_ist(now)).await?;
+            db::templates::mark_used(c, t.id, now).await?;
         }
         record(
             c,
@@ -614,19 +725,243 @@ async fn create(
                 action: "project.created",
                 target_type: "project",
                 target_id: Some(id.as_uuid()),
-                data: json!({ "code": code, "template": body.template_id }),
+                data: json!({
+                    "code": code,
+                    "template": body.template_id,
+                    "delivery_date": body.delivery_date,
+                }),
                 at: now,
             },
         )
         .await?;
-        Ok::<_, ApiError>(())
+        let (invitation, deliver) = match &person {
+            None => (None, None),
+            Some(person) => {
+                let (made, send) =
+                    invite_person(c, &p, id, ClientCompanyId(company.id), person, now).await?;
+                (Some(made), send)
+            }
+        };
+        let made = CreatedProject {
+            id: id.as_uuid(),
+            code,
+            company_id: company.id,
+            warnings,
+            invitation,
+            client_notified: deliver.is_some(),
+        };
+        Ok::<_, ApiError>((made, deliver))
     })
     .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(CreatedProject { id: id.as_uuid() }),
+    if let Some((id, delivery, invite)) = deliver {
+        super::invitations::deliver(&state, id, delivery, Some(invite));
+    }
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+/// The client company as the request names it.
+enum Company<'a> {
+    Known(Uuid),
+    Named(&'a str),
+}
+
+async fn company_for(
+    c: &mut PgConnection,
+    p: &Principal,
+    wanted: &Company<'_>,
+    now: DateTime<Utc>,
+) -> Result<db::companies::Company, ApiError> {
+    let name = match wanted {
+        Company::Known(id) => {
+            return db::companies::list(c)
+                .await?
+                .into_iter()
+                .find(|co| co.id == *id)
+                .ok_or(ApiError::Unprocessable("unknown_company"));
+        }
+        Company::Named(name) => name,
+    };
+    if let Some(known) = db::companies::by_name(c, name).await? {
+        return Ok(known);
+    }
+    let Some(made) = db::companies::create(c, name, now).await? else {
+        // Made by someone else a moment ago: that one.
+        return db::companies::by_name(c, name)
+            .await?
+            .ok_or(ApiError::Conflict("name_taken"));
+    };
+    record(
+        c,
+        AuditEntry {
+            actor: Some(p.user_id),
+            preview_of: p.preview_of,
+            action: "company.created",
+            target_type: "client_company",
+            target_id: Some(made.id),
+            data: json!({ "name": made.name }),
+            at: now,
+        },
     )
-        .into_response())
+    .await?;
+    Ok(made)
+}
+
+/// The milestones of a new plan, dated backwards from the delivery; the warnings to show. The
+/// dates are real (not placeholders): the Lead gave the delivery date, and the plan can be sent.
+async fn dated_plan(
+    c: &mut PgConnection,
+    project: ProjectId,
+    mut items: Vec<TemplateItem>,
+    today: NaiveDate,
+    delivery: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<Vec<String>, ApiError> {
+    let calendar = db::calendar::get(c).await?;
+    let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+    let cal = Calendar {
+        weekdays: &calendar.weekdays,
+        holidays: &holidays,
+    };
+    let mut warnings = Vec::new();
+    let dates = if items.is_empty() {
+        items.push(TemplateItem {
+            name: "Final delivery".to_string(),
+            kind: MilestoneKind::Delivery,
+            length_days: None,
+        });
+        if delivery < today {
+            warnings.push("delivery_too_soon".to_string());
+        }
+        vec![(delivery, delivery)]
+    } else {
+        // Everything up to the delivery shares the time; a milestone a template lists after the
+        // delivery happens on that day.
+        let upto = items
+            .iter()
+            .position(|i| i.kind == MilestoneKind::Delivery)
+            .map_or(items.len(), |i| i + 1);
+        let lengths: Vec<Option<i32>> = items[..upto].iter().map(|i| i.length_days).collect();
+        let spread = spread_back(&lengths, today, delivery, &cal);
+        if spread.too_soon {
+            warnings.push("delivery_too_soon".to_string());
+        }
+        let mut dates = spread.dates;
+        dates.resize(items.len(), (delivery, delivery));
+        dates
+    };
+    if !cal.is_working(delivery) {
+        warnings.push("delivery_not_working_day".to_string());
+    }
+    for (item, (start, end)) in items.iter().zip(dates) {
+        let input = MilestoneInput {
+            name: &item.name,
+            kind: item.kind,
+            planned_start: start,
+            planned_end: end,
+        };
+        match db::milestones::create(c, project, MilestoneId::new(), &input, now).await? {
+            EditOutcome::Applied { .. } => {}
+            EditOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+            EditOutcome::NotFound => return Err(ApiError::NotFound),
+        }
+    }
+    Ok(warnings)
+}
+
+/// A client person whose name and contact are in order.
+struct Person {
+    name: String,
+    identifier: Identifier,
+    role: Option<RoleId>,
+    send_now: bool,
+}
+
+/// The same checks as the invitation route, before anything is written.
+fn checked_person(state: &AppState, person: &ClientPerson) -> Result<Person, ApiError> {
+    let name = super::invitations::display_name(&person.name)?;
+    let invalid = ApiError::Unprocessable("invalid_identifier");
+    if person.contact.contains('\0') {
+        return Err(invalid);
+    }
+    let identifier = normalise_identifier(&person.contact, super::auth::DEFAULT_PHONE_REGION)
+        .map_err(|_| invalid)?;
+    if let Identifier::Email(e) = &identifier
+        && super::invitations::in_workspace_domain(e, &state.config.google_workspace_domain)
+    {
+        return Err(ApiError::Unprocessable("workspace_address"));
+    }
+    Ok(Person {
+        name,
+        identifier,
+        role: person.role_id.map(RoleId),
+        send_now: person.send_now,
+    })
+}
+
+async fn invite_person(
+    c: &mut PgConnection,
+    p: &Principal,
+    project: ProjectId,
+    company: ClientCompanyId,
+    person: &Person,
+    now: DateTime<Utc>,
+) -> Result<(CreatedInvitation, Option<super::invitations::ToDeliver>), ApiError> {
+    use db::invitations::{self as inv, InviterSide, ProjectInvite, ProjectOutcome};
+    let role = match person.role {
+        Some(role) => role,
+        None => inv::client_lead_role(c)
+            .await?
+            .ok_or(ApiError::Unprocessable("unknown_role"))?,
+    };
+    match inv::role_info(c, role).await? {
+        None => return Err(ApiError::Unprocessable("unknown_role")),
+        Some(r) if r.side != Side::Client => {
+            return Err(ApiError::Unprocessable("role_side_mismatch"));
+        }
+        Some(_) => {}
+    }
+    let outcome = inv::create_project(
+        c,
+        super::invitations::actor_of(p),
+        InviterSide::Studio,
+        project,
+        company,
+        &ProjectInvite {
+            display_name: &person.name,
+            identifier: &person.identifier,
+            role_id: role,
+        },
+        now,
+    )
+    .await?;
+    let issued = match outcome {
+        ProjectOutcome::Created(issued) => issued,
+        // The whole project is refused: nothing is half made.
+        ProjectOutcome::Concealed(reason) => {
+            return Err(ApiError::Conflict(
+                super::invitations::studio_conflict(reason).unwrap_or("already_invited"),
+            ));
+        }
+    };
+    let expires_at = instant(issued.expires_at);
+    let send =
+        person.send_now && inv::reserve_delivery(c, &issued.delivery.identifier, now).await?;
+    let deliver = if send {
+        let caps = inv::role_caps(c, role).await?;
+        let invite = super::invitations::waiting_for(c, p, project, role, &caps)
+            .await?
+            .invite(&issued.delivery, Some(&person.name));
+        Some((issued.id, issued.delivery, invite))
+    } else {
+        None
+    };
+    Ok((
+        CreatedInvitation {
+            expires_at,
+            sent: send,
+        },
+        deliver,
+    ))
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -641,6 +976,9 @@ pub struct UpdateProject {
     pub round_limit: Option<i32>,
     #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub feedback_send_mode: Option<String>,
+    /// Another client company, while nothing has reached a client (`422 company_fixed`).
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
+    pub company_id: Option<Uuid>,
 }
 
 #[utoipa::path(
@@ -679,6 +1017,22 @@ async fn update(
             round_limit: rounds,
             feedback_send_mode: mode,
         };
+        // The company first: it takes the stronger row lock.
+        let mut company_change = serde_json::Value::Null;
+        if let Some(company) = body.company_id {
+            let known = db::companies::list(c).await?;
+            if !known.iter().any(|co| co.id == company) {
+                return Err(ApiError::Unprocessable("unknown_company"));
+            }
+            match db::projects::change_company(c, id, ClientCompanyId(company), now).await? {
+                CompanyOutcome::Changed { from } => {
+                    company_change = json!({ "before": from, "after": company });
+                }
+                CompanyOutcome::Same => {}
+                CompanyOutcome::Fixed => return Err(ApiError::Unprocessable("company_fixed")),
+                CompanyOutcome::NotFound => return Err(ApiError::NotFound),
+            }
+        }
         if !db::projects::update(c, id, &patch, now).await? {
             return Err(ApiError::NotFound);
         }
@@ -690,7 +1044,7 @@ async fn update(
                 action: "project.updated",
                 target_type: "project",
                 target_id: Some(id.as_uuid()),
-                data: json!({ "round_limit": rounds, "feedback_send_mode": mode, "renamed": name.is_some() }),
+                data: json!({ "round_limit": rounds, "feedback_send_mode": mode, "renamed": name.is_some(), "company": company_change }),
                 at: now,
             },
         )
@@ -797,7 +1151,9 @@ enum ProjectDetailDoc {
         NoteView,
         Counters,
         CreateProject,
+        ClientPerson,
         CreatedProject,
+        CreatedInvitation,
         UpdateProject,
         ProjectListDoc,
         ProjectDetailDoc

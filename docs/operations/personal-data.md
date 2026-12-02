@@ -14,6 +14,7 @@ an Admin deletes it).
 | Invitations addressed to them | address, project, dates | deleted |
 | Project memberships and studio role | which projects, which role | kept (no personal data; needed for who could decide what) |
 | Comments they wrote | the text, on which version | kept, shown under the anonymous name |
+| Questions they asked about a plan | the text, on which plan | the text is replaced by "[Removed at the person's request ...]", also in notices about it; messages not sent yet are cancelled |
 | Decisions they made in the portal | plan confirmations, approvals, feedback sent | kept; the history's copy of their name is rewritten |
 | Agreement notes the studio recorded ("Recorded for the client") | free text that may name them | kept, unless the Admin ticks the note: then replaced by "[Removed at the person's request on 2 Dec 2026]" everywhere it is copied (the record, the audit log, the history) |
 | Audit log | what they did, and entries about them | kept; their email or phone inside entries becomes "[erased]" |

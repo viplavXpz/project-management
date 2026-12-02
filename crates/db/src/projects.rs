@@ -24,6 +24,7 @@ pub struct StudioProject {
     pub id: Uuid,
     pub code: String,
     pub name: String,
+    pub client_company_id: Uuid,
     pub client_company_name: String,
     pub job_type: Option<String>,
     pub round_limit: i32,
@@ -46,7 +47,7 @@ pub struct ClientProject {
     pub archived: bool,
 }
 
-const STUDIO_SELECT: &str = "select p.id, p.code, p.name, c.name as client_company_name, \
+const STUDIO_SELECT: &str = "select p.id, p.code, p.name, p.client_company_id, c.name as client_company_name, \
      p.job_type, p.round_limit, p.feedback_send_mode, p.plan_status, p.archived_at, \
      (p.created_at at time zone 'Asia/Kolkata')::date as created_on \
      from app.projects p \
@@ -150,6 +151,50 @@ pub async fn insert(conn: &mut PgConnection, p: &NewProject<'_>) -> Result<bool,
     Ok(rows == 1)
 }
 
+/// The start of a generated project code: up to four letters of the client's name and the year,
+/// "KEST-26" ("PRJ-26" when the name has no plain letters).
+pub fn code_stem(company: &str, today: NaiveDate) -> String {
+    use chrono::Datelike;
+    let letters: String = company
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(4)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let letters = if letters.is_empty() { "PRJ" } else { &letters };
+    format!("{letters}-{:02}", today.year().rem_euclid(100))
+}
+
+/// The most numbers tried after a stem before giving up.
+const CODE_TRIES: u32 = 10_000;
+
+/// [`insert`] with a generated code: the stem and the first free number ("KEST-26-1"). Two
+/// projects created at once never share one: the unique index decides and the loser takes the
+/// next number. `None` when no number is free.
+pub async fn insert_with_code(
+    conn: &mut PgConnection,
+    p: &NewProject<'_>,
+    stem: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    // Codes the caller can see only save tries; the insert is the judge.
+    let taken: Vec<String> = sqlx::query_scalar(
+        "select lower(code) from app.projects where lower(code) like lower($1) || '-%'",
+    )
+    .bind(stem)
+    .fetch_all(&mut *conn)
+    .await?;
+    for n in 1..=CODE_TRIES {
+        let code = format!("{stem}-{n}");
+        if taken.contains(&code.to_ascii_lowercase()) {
+            continue;
+        }
+        if insert(conn, &NewProject { code: &code, ..*p }).await? {
+            return Ok(Some(code));
+        }
+    }
+    Ok(None)
+}
+
 /// Fields to change; `None` leaves a field alone. `job_type: Some(None)` clears it.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectPatch<'a> {
@@ -190,6 +235,57 @@ pub async fn update(
     .await?
     .rows_affected();
     Ok(rows == 1)
+}
+
+/// What became of a company change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompanyOutcome {
+    /// `from` is the company before.
+    Changed {
+        from: Uuid,
+    },
+    /// It already was that company.
+    Same,
+    /// Something reached a client, or a client person was invited.
+    Fixed,
+    NotFound,
+}
+
+/// Move the project to another client company of the studio, while nothing was ever sent to or
+/// shared with a client and no client person was invited (`app.project_company_fixed`; a trigger
+/// holds the same line). The row is locked against anything that refers to the project
+/// (`for update`), so an invitation made at the same moment is seen, or waits.
+pub async fn change_company(
+    conn: &mut PgConnection,
+    id: ProjectId,
+    company: ClientCompanyId,
+    now: DateTime<Utc>,
+) -> Result<CompanyOutcome, sqlx::Error> {
+    let before: Option<Uuid> =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1 for update")
+            .bind(id.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(from) = before else {
+        return Ok(CompanyOutcome::NotFound);
+    };
+    if from == company.as_uuid() {
+        return Ok(CompanyOutcome::Same);
+    }
+    let fixed: bool = sqlx::query_scalar("select app.project_company_fixed($1)")
+        .bind(id.as_uuid())
+        .fetch_one(&mut *conn)
+        .await?;
+    if fixed {
+        return Ok(CompanyOutcome::Fixed);
+    }
+    sqlx::query("update app.projects set client_company_id = $2, updated_at = $3 where id = $1")
+        .bind(id.as_uuid())
+        .bind(company.as_uuid())
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(CompanyOutcome::Changed { from })
 }
 
 pub async fn set_archived(

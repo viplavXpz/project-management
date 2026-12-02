@@ -19,7 +19,7 @@ use crate::config::NotifierConfig;
 use crate::deliver::drain;
 use crate::maintenance;
 use crate::senders::Senders;
-use crate::{clashes, digest, reminders};
+use crate::{access, clashes, digest, reminders};
 
 /// The channel the outbox triggers notify.
 pub const CHANNEL: &str = "xp_notify";
@@ -36,12 +36,14 @@ pub struct Scans {
     clashes: Option<NaiveDate>,
     digest: Option<NaiveDate>,
     reminders: Option<NaiveDate>,
+    access: Option<NaiveDate>,
 }
 
 impl Scans {
     /// Run every scan that is due and has not finished today. Called each maintenance tick
     /// (every 60 s); a scan acts only at or after its IST time (digest 09:00, clashes 09:15,
-    /// reminders 09:30) and only on studio working days.
+    /// reminders 09:30) and only on studio working days. The notice that a freelancer's access
+    /// ends goes on any day (from 09:00 IST): the end date does not wait for Monday.
     pub async fn run(&mut self, db: &PgPool, origin: &str, now: DateTime<Utc>) {
         let today = today_ist(now);
         if self.digest != Some(today) && digest::due_now(now) {
@@ -51,6 +53,15 @@ impl Scans {
                     tracing::info!(rows = n, "digest scan");
                 }
                 Err(e) => tracing::warn!("digest scan failed: {e}"),
+            }
+        }
+        if self.access != Some(today) && access::due_now(now) {
+            match access::scan(db, now).await {
+                Ok(n) => {
+                    self.access = Some(today);
+                    tracing::info!(rows = n, "access-ending scan");
+                }
+                Err(e) => tracing::warn!("access-ending scan failed: {e}"),
             }
         }
         if self.clashes != Some(today) && clashes::due_now(now) {

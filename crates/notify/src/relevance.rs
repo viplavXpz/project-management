@@ -17,7 +17,7 @@ use crate::deliver::SendRow;
 pub enum Relevance {
     True,
     /// `version_unshared | plan_answered | request_answered | no_longer_waiting |
-    /// note_replaced | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
+    /// note_replaced | access_changed | question_closed | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
     Cancelled(&'static str),
 }
 
@@ -280,6 +280,37 @@ pub async fn still_true(
                 Relevance::Cancelled("finals_withdrawn")
             } else {
                 Relevance::True
+            }
+        }
+        // Answered, confirmed, or a new plan was sent before the message went.
+        EventKey::PlanQuestion => {
+            let open: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.plan_questions q \
+                   where q.id = $1 and app.plan_question_open(q))",
+            )
+            .bind(subject_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if open {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("question_closed")
+            }
+        }
+        // The access was extended, shortened or made permanent since: that day is not the end.
+        EventKey::AccessEnding => {
+            let said = data.get("ends_on").and_then(Value::as_str);
+            let now_ends: Option<chrono::NaiveDate> = sqlx::query_scalar(
+                "select access_ends_on from app.studio_memberships where user_id = $1",
+            )
+            .bind(send.user.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+            if now_ends.map(|d| d.to_string()).as_deref() == said {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("access_changed")
             }
         }
         // Decisions, withdrawals, the digest, clashes, alerts and tests are always true.

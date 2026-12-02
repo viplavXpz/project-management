@@ -20,7 +20,10 @@ use providers::EmailMessage;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-const SIGN_IN_LINK: &str = "http://localhost:5173/sign-in";
+/// Where a client invitation leads when nothing waits yet: the project itself (owner answer 3).
+fn project_link(p: ProjectId) -> String {
+    format!("http://localhost:5173/projects/{p}")
+}
 
 struct World {
     h: Harness,
@@ -291,11 +294,14 @@ async fn invitation_link_never_authenticates(pool: PgPool) {
         .find(|t| t.starts_with("http"))
         .expect("a link in the invitation email")
         .trim_end_matches('.');
-    assert_eq!(link, SIGN_IN_LINK);
+    assert_eq!(link, project_link(w.p1));
 
     // Requesting the link (path as the browser would) with no cookie authenticates nothing.
     let path = link.strip_prefix("http://localhost:5173").unwrap();
     let res = h.get(path, None).await;
+    assert!(set_cookies(&res).is_empty());
+    let res = h.get(&format!("/api{path}"), None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     assert!(
         cookie_value(&set_cookies(&res), "xp_session").is_none(),
         "the link must not start a session"
@@ -872,8 +878,16 @@ async fn invitation_message_has_no_token_or_query_params(pool: PgPool) {
     assert_eq!(wa[0].0, "+919876543210");
     assert_eq!(wa[0].1, "xp_invitation");
     let mut texts = vec![mail[0].subject.clone(), mail[0].text.clone()];
-    texts.extend(mail[0].html.clone());
     texts.extend(wa[0].2.clone());
+    // The HTML part has the same link and no other (its styles have colours, hence no `#` check).
+    let html = mail[0].html.as_deref().unwrap();
+    let hrefs: Vec<&str> = html
+        .split("href=\"")
+        .skip(1)
+        .map(|r| r.split('"').next().unwrap())
+        .collect();
+    assert_eq!(hrefs, [project_link(w.p1)]);
+    assert!(!html.contains("token") && !html.contains('?'));
     for t in &texts {
         assert!(!t.contains('?'), "query string in {t:?}");
         assert!(!t.contains('#'), "fragment in {t:?}");
@@ -885,7 +899,7 @@ async fn invitation_message_has_no_token_or_query_params(pool: PgPool) {
             .filter(|w| w.starts_with("http"))
             .collect();
         assert_eq!(links.len(), 1, "{t:?}");
-        assert_eq!(links[0].trim_end_matches('.'), SIGN_IN_LINK);
+        assert_eq!(links[0].trim_end_matches('.'), project_link(w.p1));
         // No long random-looking token anywhere in the message.
         assert!(
             !t.split(|c: char| !c.is_ascii_alphanumeric())

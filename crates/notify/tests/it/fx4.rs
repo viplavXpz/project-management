@@ -562,7 +562,7 @@ async fn reassigning_a_task_with_new_dates_is_one_message_and_the_previous_perso
         t0(),
     )
     .await;
-    fanout(&w, t0()).await;
+    fanout(&w, settled(t0())).await;
     let all = notices(&w).await;
     let lead: Vec<String> = notices_of(&all, w.lead).into_iter().map(|n| n.2).collect();
     assert_eq!(
@@ -573,7 +573,10 @@ async fn reassigning_a_task_with_new_dates_is_one_message_and_the_previous_perso
     let artist = notices_of(&all, w.artist);
     assert_eq!(artist.len(), 1, "{all:?}");
     assert_eq!(artist[0].2, "no_longer_yours");
-    assert_eq!(artist[0].3, "KES: Lighting pass is no longer yours");
+    assert_eq!(
+        artist[0].3,
+        "Kestrel film: Lighting pass is no longer yours"
+    );
     // In the app only: no email and no WhatsApp.
     for _ in 0..3 {
         deliver(&w, mins(30)).await;
@@ -605,11 +608,11 @@ async fn taking_a_milestone_off_someone_tells_them_in_the_app(pool: PgPool) {
         t0(),
     )
     .await;
-    fanout(&w, t0()).await;
+    fanout(&w, settled(t0())).await;
     let all = notices(&w).await;
     let n = notices_of(&all, w.artist);
     assert_eq!(n.len(), 1, "{all:?}");
-    assert_eq!(n[0].3, "KES: Lighting is no longer yours");
+    assert_eq!(n[0].3, "Kestrel film: Lighting is no longer yours");
     assert_eq!(n[0].5, "/my-work");
 }
 
@@ -707,7 +710,7 @@ async fn links_land_on_the_item(pool: PgPool) {
     )
     .await
     .unwrap();
-    fanout(&w, t0()).await;
+    fanout(&w, settled(t0())).await;
     let all = notices(&w).await;
     let target = |user, event: &str| {
         notices_of(&all, user)
@@ -909,7 +912,7 @@ async fn the_email_fallback_of_a_merged_batch_keeps_its_count(pool: PgPool) {
             t0() + Duration::minutes(n),
         )
         .await;
-        fanout(&w, t0() + Duration::minutes(n)).await;
+        fanout(&w, settled(t0() + Duration::minutes(n))).await;
     }
     let wa = of(&sends(&w).await, w.artist, "whatsapp");
     assert_eq!(wa.len(), 1);

@@ -32,14 +32,14 @@ pub const ALL: &[Template] = &[
     },
     Template {
         name: "xp_plan_ready",
-        params: 2,
-        body: "Hi {{1}}, the studio has sent the plan for {{2}}. Please check the dates and confirm it in the portal.",
-        samples: &["Asha", "Lumen film"],
+        params: 3,
+        body: "Hi {{1}}, the studio has sent the plan for {{2}}. Please check the dates and confirm it {{3}}. Tap the button to open it.",
+        samples: &["Asha", "Lumen film", "by Fri 4 Dec"],
     },
     Template {
         name: "xp_date_change_request",
-        params: 6,
-        body: "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Tap the button to approve or decline the new date.",
+        params: 7,
+        body: "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Please answer {{7}}. Tap the button to approve or decline the new date.",
         samples: &[
             "Asha",
             "Lighting review",
@@ -47,6 +47,7 @@ pub const ALL: &[Template] = &[
             "Fri 12 Dec",
             "Mon 15 Dec",
             "The new pack shots arrived late.",
+            "by Fri 4 Dec",
         ],
     },
     Template {
@@ -108,43 +109,43 @@ pub const ALL: &[Template] = &[
         name: "xp_feedback_arrived",
         params: 4,
         body: "Feedback for {{1}}: round {{2}} on {{3}} arrived with {{4}}. Tap the button to open the review.",
-        samples: &["LUM Lumen film", "2", "Lighting V3", "9 changes"],
+        samples: &["Lumen film", "2", "Lighting V3", "9 changes"],
     },
     Template {
         name: "xp_client_approved",
         params: 3,
         body: "Hi {{1}}, good news: the client approved {{2}} in {{3}}. Tap the button to see it.",
-        samples: &["Lena", "Lighting V3", "LUM Lumen film"],
+        samples: &["Lena", "Lighting V3", "Lumen film"],
     },
     Template {
         name: "xp_extra_round_requested",
         params: 4,
         body: "Extra round asked in {{1}}: the client sent round {{2}} on {{3}}, over the limit of {{4}}. Please approve or decline it.",
-        samples: &["LUM Lumen film", "4", "Lighting", "3"],
+        samples: &["Lumen film", "4", "Lighting", "3"],
     },
     Template {
         name: "xp_plan_confirmed",
         params: 3,
         body: "Plan confirmed in {{1}}: {{2}} confirmed the plan on {{3}}. Tap the button to see it.",
-        samples: &["LUM Lumen film", "Asha", "Tue 2 Dec"],
+        samples: &["Lumen film", "Asha", "Tue 2 Dec"],
     },
     Template {
         name: "xp_date_change_approved",
         params: 3,
         body: "Date change approved in {{1}}: the client agreed to move {{2}} to {{3}}. Tap the button to see the new date.",
-        samples: &["LUM Lumen film", "Lighting review", "Mon 15 Dec"],
+        samples: &["Lumen film", "Lighting review", "Mon 15 Dec"],
     },
     Template {
         name: "xp_date_change_declined",
         params: 3,
         body: "Date change declined in {{1}}: the client did not agree to move {{2}} to {{3}}. The date stays as it was. Tap the button to see the project.",
-        samples: &["LUM Lumen film", "Lighting review", "Mon 15 Dec"],
+        samples: &["Lumen film", "Lighting review", "Mon 15 Dec"],
     },
     Template {
         name: "xp_assigned",
         params: 2,
         body: "New work in {{1}}: {{2}} assigned to you. Tap the button to see your list.",
-        samples: &["LUM Lumen film", "3 client changes on Lighting"],
+        samples: &["Lumen film", "3 client changes on Lighting"],
     },
     Template {
         name: "xp_admin_alert",
@@ -170,6 +171,27 @@ pub const ALL: &[Template] = &[
     },
 ];
 
+/// The invitation of a client person to a project (UX redesign S3). Not a notification: the API
+/// sends it, so it is not in [`ALL`] (which the notifier requires to be approved) and has its own
+/// button, [`INVITATION_BUTTON_URL`]. Its name goes into `WHATSAPP_PROJECT_INVITE_TEMPLATE` once
+/// Meta has approved it; until then invitations use `WHATSAPP_INVITE_TEMPLATE` (two parameters:
+/// the inviter and the link), which also stays the template for studio people.
+pub const PROJECT_INVITATION: Template = Template {
+    name: "xp_project_invitation",
+    params: 4,
+    body: "Hi {{1}}, {{2}} invited you to {{3}} in the Xperienz studio portal. First: {{4}}. Tap the button and sign in with this phone number.",
+    samples: &[
+        "Asha",
+        "Lena",
+        "Lumen film",
+        "check the plan and confirm it by Fri 4 Dec",
+    ],
+};
+
+/// The invitation's URL button; `{{1}}` is the project id and what follows it
+/// (`{id}/versions/{version}`, `{id}#plan`).
+pub const INVITATION_BUTTON_URL: &str = "https://<APP_HOST>/projects/{{1}}";
+
 /// The template called `name`.
 pub fn get(name: &str) -> Option<&'static Template> {
     ALL.iter().find(|t| t.name == name)
@@ -191,11 +213,11 @@ mod tests {
         ),
         (
             "xp_plan_ready",
-            "Hi {{1}}, the studio has sent the plan for {{2}}. Please check the dates and confirm it in the portal.",
+            "Hi {{1}}, the studio has sent the plan for {{2}}. Please check the dates and confirm it {{3}}. Tap the button to open it.",
         ),
         (
             "xp_date_change_request",
-            "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Tap the button to approve or decline the new date.",
+            "Hi {{1}}, the studio would like to move {{2}} in {{3}} from {{4}} to {{5}}. The reason given: {{6}}. Please answer {{7}}. Tap the button to approve or decline the new date.",
         ),
         (
             "xp_extra_round_decided",
@@ -282,7 +304,7 @@ mod tests {
         }
         let names: BTreeSet<&str> = ALL.iter().map(|t| t.name).collect();
         assert_eq!(names.len(), ALL.len(), "names are unique");
-        for t in ALL {
+        for t in ALL.iter().chain([&PROJECT_INVITATION]) {
             assert_eq!(
                 t.params,
                 highest_param(t.body),
@@ -312,6 +334,22 @@ mod tests {
             assert!(t.body.chars().count() <= 1024, "{}", t.name);
             assert!(!t.body.contains('\n'));
         }
+    }
+
+    /// The document the owner submits from says exactly what the code sends.
+    #[test]
+    fn the_submission_document_has_every_template() {
+        let doc = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/operations/whatsapp-templates.md"
+        ))
+        .expect("the document");
+        for t in ALL.iter().chain([&PROJECT_INVITATION]) {
+            assert!(doc.contains(&format!("### `{}`", t.name)), "{}", t.name);
+            assert!(doc.contains(t.body), "{}: the body differs", t.name);
+        }
+        assert!(doc.contains(BUTTON_URL) && doc.contains(INVITATION_BUTTON_URL));
+        assert!(doc.contains(FOOTER));
     }
 
     #[test]

@@ -515,3 +515,17 @@ pub async fn set_access_end(
     .await?;
     Ok(res.rows_affected() > 0)
 }
+
+/// The last day a freelancer can sign in (`None` for anyone else).
+pub async fn access_ends_on(
+    conn: &mut sqlx::PgConnection,
+    user: UserId,
+) -> Result<Option<chrono::NaiveDate>, sqlx::Error> {
+    Ok(sqlx::query_scalar(
+        "select access_ends_on from app.studio_memberships where user_id = $1 and is_freelancer",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(conn)
+    .await?
+    .flatten())
+}

@@ -48,6 +48,7 @@ pub mod notify;
 pub mod notify_side;
 pub mod on_behalf;
 pub mod otp;
+pub mod plan_questions;
 pub mod plans;
 pub mod pool;
 pub mod principal_loader;

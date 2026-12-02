@@ -197,11 +197,15 @@ pub enum EventKey {
     ClientApproved,
     ExtraRoundRequested,
     PlanConfirmed,
+    /// A client asks about the sent plan ("Something doesn't work").
+    PlanQuestion,
     DateChangeAnswered,
     AssignedToYou,
     DatesChanged,
     /// The previous assignee: in the app only.
     NoLongerYours,
+    /// A freelancer's access to the portal ends soon.
+    AccessEnding,
     ClientLate,
     RecordedByColleague,
     #[serde(rename = "whatsapp_reply")]
@@ -233,10 +237,12 @@ impl EventKey {
             EventKey::ClientApproved => "client_approved",
             EventKey::ExtraRoundRequested => "extra_round_requested",
             EventKey::PlanConfirmed => "plan_confirmed",
+            EventKey::PlanQuestion => "plan_question",
             EventKey::DateChangeAnswered => "date_change_answered",
             EventKey::AssignedToYou => "assigned_to_you",
             EventKey::DatesChanged => "dates_changed",
             EventKey::NoLongerYours => "no_longer_yours",
+            EventKey::AccessEnding => "access_ending",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
             EventKey::WhatsAppReply => "whatsapp_reply",
@@ -323,6 +329,7 @@ pub fn spec(k: EventKey) -> EventSpec {
             Some("xp_extra_round_requested"),
         ),
         E::PlanConfirmed => row(studio, C::ClientAnswers, true, Some("xp_plan_confirmed")),
+        E::PlanQuestion => row(studio, C::ClientAnswers, true, None),
         E::DateChangeAnswered => row(
             studio,
             C::ClientAnswers,
@@ -339,6 +346,11 @@ pub fn spec(k: EventKey) -> EventSpec {
         },
         // The previous assignee hears it in the app only (owner answer, 2 Dec 2026).
         E::NoLongerYours => row(studio, C::MyWork, false, None),
+        // About the person's own access: told once, in the app and by email, whatever they muted.
+        E::AccessEnding => EventSpec {
+            ignores_mutes: true,
+            ..row(studio, C::MyWork, true, None)
+        },
         E::ClientLate => row(studio, C::ClientDelays, true, None),
         E::RecordedByColleague => row(studio, C::TeamRecorded, true, None),
         // A client's reply is a conversation, not a notification: a Lead's mute of client

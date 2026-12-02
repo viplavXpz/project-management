@@ -91,6 +91,11 @@ pub struct Config {
     pub whatsapp_otp_template: String,
     /// Approved WhatsApp utility template for invitations (params: inviter name, sign-in link).
     pub whatsapp_invite_template: String,
+    /// The approved client invitation that names the project and what is wanted first
+    /// (`WHATSAPP_PROJECT_INVITE_TEMPLATE`, e.g. `xp_project_invitation`:
+    /// `domain::notify::templates::PROJECT_INVITATION`). Empty: client invitations use
+    /// `whatsapp_invite_template` with the same direct link.
+    pub whatsapp_project_invite_template: String,
     /// Language code of the approved OTP template (e.g. `en`, `en_US`).
     pub whatsapp_otp_template_language: String,
     /// Language code of the approved invitation template (`WHATSAPP_INVITE_LANGUAGE`; defaults
@@ -175,6 +180,10 @@ impl std::fmt::Debug for Config {
             .field("whatsapp_token", &R)
             .field("whatsapp_otp_template", &self.whatsapp_otp_template)
             .field("whatsapp_invite_template", &self.whatsapp_invite_template)
+            .field(
+                "whatsapp_project_invite_template",
+                &self.whatsapp_project_invite_template,
+            )
             .field(
                 "whatsapp_otp_template_language",
                 &self.whatsapp_otp_template_language,
@@ -421,6 +430,7 @@ impl Config {
             whatsapp_token: opt("WHATSAPP_TOKEN", ""),
             whatsapp_otp_template: opt("WHATSAPP_OTP_TEMPLATE", ""),
             whatsapp_invite_template: opt("WHATSAPP_INVITE_TEMPLATE", "xp_invitation"),
+            whatsapp_project_invite_template: opt("WHATSAPP_PROJECT_INVITE_TEMPLATE", ""),
             whatsapp_invite_template_language: opt(
                 "WHATSAPP_INVITE_LANGUAGE",
                 &whatsapp_otp_template_language,
@@ -847,6 +857,7 @@ mod tests {
         let c = Config::test_default();
         assert_eq!(c.session_cookie_name, "xp_session");
         assert_eq!(c.whatsapp_invite_template, "xp_invitation");
+        assert_eq!(c.whatsapp_project_invite_template, "");
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod principal;
 pub mod progress;
 pub mod review;
 pub mod schedule;
+pub mod spread;
 pub mod studio_home;
 pub mod text;
 

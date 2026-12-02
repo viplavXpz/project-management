@@ -114,6 +114,43 @@ export function clientNotified(s: Sending | null, reach?: Reach | null): string 
 /** Whether the client is told by the portal at all. */
 export const anyChannel = (s: Sending | null) => !!s && (s.email || s.whatsapp);
 
+/** Who was invited and has not signed in: the answer of `POST …/plan/send`. */
+export interface InvitedWithPlan {
+	name: string;
+	sent: boolean;
+}
+
+/**
+ * For sending the plan: invited people get their invitation again with the plan in it (it does not
+ * depend on the notification switches). Before sending (`invited` left out) it says what will
+ * happen, after sending what did. `canInvite` false: the sender may not invite, so nothing goes.
+ */
+export function planTold(
+	s: Sending | null,
+	reach: Reach | null | undefined,
+	canInvite: boolean,
+	invited?: InvitedWithPlan[]
+): string {
+	if (!canInvite) return planNotified(s, reach);
+	const going = invited ? invited.filter((i) => i.sent).map((i) => i.name) : (reach?.waiting ?? []);
+	const full = (invited ?? []).filter((i) => !i.sent).map((i) => i.name);
+	const parts: string[] = [];
+	if (going.length > 0) {
+		const verb = going.length === 1 ? 'has' : 'have';
+		parts.push(
+			`${nameList(going)} ${verb} not signed in yet: the invitation ${invited ? 'went' : 'goes'} to them again, with the plan in it.`
+		);
+	}
+	if (full.length > 0) {
+		parts.push(`No more invitation messages can go to ${nameList(full)} today. Send them the link.`);
+	}
+	// The people who signed in, unless the invited ones are all there is.
+	if (parts.length === 0 || !reach || reach.active > 0) {
+		parts.unshift(planNotified(s, reach && { active: reach.active, waiting: [] }));
+	}
+	return parts.join(' ');
+}
+
 /** For a plan or a date-change request: what the studio still has to do by hand, if anything. */
 export function planNotified(s: Sending | null, reach?: Reach | null): string {
 	if (onlyWaiting(reach)) return waitingOnly(reach!);

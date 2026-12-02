@@ -65,6 +65,7 @@ mod rounds;
 mod schedule_change;
 mod schedule_crossing;
 mod schedule_read;
+mod starting_work;
 mod studio_home;
 mod uploads;
 mod versions;

@@ -223,6 +223,13 @@ pub struct StudioItem {
     pub overdue_days: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_date: Option<NewDateSuggestion>,
+    /// `plan_question`: which one, who at the client asked, and their words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_by_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
     pub actions: Vec<HomeAction>,
 }
 
@@ -264,6 +271,9 @@ impl StudioItem {
             arrived_on: None,
             overdue_days: None,
             new_date: None,
+            question_id: None,
+            asked_by_name: None,
+            question: None,
             actions: Vec::new(),
         }
     }

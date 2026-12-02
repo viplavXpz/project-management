@@ -157,6 +157,7 @@ async fn client_and_studio_project_shapes_are_separate_schemas(pool: PgPool) {
         keys("ProjectSummaryStudio"),
         [
             "archived",
+            "client_company_id",
             "client_company_name",
             "client_overdue_days",
             "code",

@@ -16,6 +16,14 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<Company>, sqlx::Error> 
         .await
 }
 
+/// The company with that name (any letter case), if the studio has one.
+pub async fn by_name(conn: &mut PgConnection, name: &str) -> Result<Option<Company>, sqlx::Error> {
+    sqlx::query_as("select id, name from app.client_companies where lower(name) = lower($1)")
+        .bind(name)
+        .fetch_optional(conn)
+        .await
+}
+
 /// Create a company; `None` when the studio already has one with that name (any letter case).
 pub async fn create(
     conn: &mut PgConnection,

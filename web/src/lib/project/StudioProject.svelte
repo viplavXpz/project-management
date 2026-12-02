@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
-	import { loadReach, loadSending, planNotified, reachOf, type Reach, type Sending } from '$lib/notify/sending';
+	import { loadReach, loadSending, planNotified, planTold, reachOf, type Reach, type Sending } from '$lib/notify/sending';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
@@ -124,7 +124,7 @@
 			title: plan.plan_status === 'sent' ? 'Send the plan again?' : 'Send the plan to the client?',
 			body: 'The client will be asked to confirm these dates:',
 			items: dates,
-			after: `Once they confirm, moving a date later needs their approval. ${planNotified(sending, reach)}`,
+			after: `Once they confirm, moving a date later needs their approval. ${planTold(sending, reach, has('client.invite'))}`,
 			confirmLabel: 'Send plan'
 		});
 		if (!ok) return;
@@ -135,7 +135,7 @@
 			done: (data) =>
 				data?.notices?.includes('no_client_confirmer')
 					? `Sent. ${noticeText('no_client_confirmer')}`
-					: `Plan ready for the client to confirm. ${planNotified(sending, reach)}`,
+					: `Plan ready for the client to confirm. ${planTold(sending, reach, has('client.invite'), data?.invited ?? [])}`,
 			onOk: (data) => {
 				warnings = data?.warnings ?? [];
 				notices = (data?.notices ?? []).filter((n) => n in NOTICE_TEXT);
