@@ -152,7 +152,7 @@ describe('a pasted message', () => {
 		for (const t of ['Hi Lena,', 'Hi Lena, loved it overall!', 'Thanks', 'Thanks a lot!', 'Good morning', 'When can we see the next one?']) {
 			expect(isSmallTalk(t), t).toBe(true);
 		}
-		for (const t of ['Make the cap darker', 'Hi Lena, the cap must be darker. Also the logo.', 'Thanks for this. Please make the logo bigger and move it left', 'Can you make it darker?', 'Great, but the logo is too small on the bottle and on the box']) {
+		for (const t of ['Make the cap darker', 'Hi Lena, make the cap darker', 'Ok make it red', 'Hi Lena, the cap must be darker. Also the logo.', 'Thanks for this. Please make the logo bigger and move it left', 'Can you make it darker?', 'Great, but the logo is too small on the bottle and on the box']) {
 			expect(isSmallTalk(t), t).toBe(false);
 		}
 		expect(splitPaste('Thanks\nDarker')).toEqual([

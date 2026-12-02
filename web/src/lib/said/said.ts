@@ -171,15 +171,17 @@ const STAMP = /^\[[^\]]*\d[^\]]*\]\s*[^:]{1,60}:\s*/;
 const BULLET = /^(?:[-*•–·]+|\(?\d{1,2}[.)])\s+/;
 
 /** Words that only greet or thank, whatever follows them in a short line. */
-const GREETING = /^(?:hi|hey|hello|dear|good (?:morning|afternoon|evening)|namaste)\b[^.?!]*[.,!]*$/i;
-const THANKS = /^(?:thanks|thank you|thx|many thanks|cheers|regards|best regards|kind regards|best|ok|okay|sure|great|perfect)\b[\s\w,.!]{0,30}$/i;
+const GREETING = /^(?:hi|hey|hello|dear|good (?:morning|afternoon|evening)|namaste)\b[^,.?!]{0,30}[.,!]*$/i;
+const THANKS = /^(?:(?:many )?thanks|thank you|thx|cheers|(?:best |kind )?regards|best)\b(?:[\s,]+\w+){0,3}[.!]*$|^(?:ok|okay|sure|great|perfect)(?:[\s,]+\w+)?[.!]*$/i;
 const PRAISE = /^(?:(?:hi|hey|hello)\b[^,]{0,30},\s*)?(?:i |we )?(?:really )?(?:love|loved|like|liked|looks? (?:great|good|amazing|lovely))\b[^.?]{0,40}!*$/i;
 
 /** A greeting, thanks, plain praise or a pure question is offered, but not ticked. */
 export function isSmallTalk(text: string): boolean {
 	const t = text.trim();
 	// "Can you make it darker?" asks for work; "When do we see it?" only asks.
-	const asks = /^[^.!?]+\?+$/.test(t) && !/\b(?:can|could|would|will) (?:you|we|it|this|the)\b|\bplease\b/i.test(t);
+	const only = /^[^.!?]+\?+$/.test(t);
+	const work = /\b(?:can|could|would|will) (?:you|we|it|this|the)\b|\bplease\b/i.test(t);
+	const asks = only && (/^(?:when|who|what|how|why|where|which)\b/i.test(t) || !work);
 	return GREETING.test(t) || THANKS.test(t) || PRAISE.test(t) || asks;
 }
 
