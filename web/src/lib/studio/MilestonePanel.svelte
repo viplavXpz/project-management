@@ -214,7 +214,7 @@
 	};
 
 	const askedFor = (c: DateChange) =>
-		c.kind === 'remove' ? 'take it off the plan' : c.kind === 'make_internal' ? 'make it studio work' : `move it from ${rowDay(c.from_date, today)} to ${rowDay(c.to_date, today)}`;
+		c.kind === 'remove' ? 'take it off the plan' : c.kind === 'make_internal' ? 'make it internal' : `move it from ${rowDay(c.from_date, today)} to ${rowDay(c.to_date, today)}`;
 	function answered(c: DateChange): string {
 		if (c.status === 'withdrawn') return `Withdrawn ${c.decided_by ? `by ${c.decided_by.name} ` : ''}on ${formatInstant(c.decided_at)}`;
 		const word = c.status === 'approved' ? 'Yes' : 'No, the date stayed';
@@ -268,11 +268,11 @@
 				</div>
 			{/if}
 			{#if !isDelivery}
-				<Field label="Kind" hint={locked ? 'Agreed with the client: ask them to make it studio work' : f.kind === 'internal' ? 'Clients see this name and its status' : undefined} width="full">
+				<Field label="Kind" hint={locked ? 'Agreed with the client: ask them to make it internal' : f.kind === 'internal' ? 'Clients see this name and its status' : undefined} width="full">
 					{#snippet children(a)}
 						<select class="input" bind:value={f.kind} disabled={locked} {...a.input}>
-							<option value="review">Client review</option>
-							<option value="internal">Studio work</option>
+							<option value="review">Review</option>
+							<option value="internal">Internal</option>
 						</select>
 					{/snippet}
 				</Field>
@@ -405,7 +405,7 @@
 	{#if canEdit && !isDelivery && (!locked || (canRequest && !pending && !planSent))}
 		<div class="acts end">
 			{#if locked}
-				<button type="button" class="btn text" onclick={() => onrequest('make_internal')}>Ask to make it studio work</button>
+				<button type="button" class="btn text" onclick={() => onrequest('make_internal')}>Ask to make it internal</button>
 			{/if}
 			<button type="button" class="btn text" onclick={() => (locked ? onrequest('remove') : onremove())}>{locked ? 'Ask to remove' : 'Remove'}</button>
 		</div>

@@ -273,6 +273,7 @@
 	}
 	.card {
 		background: var(--surface-1);
+		border-radius: var(--radius-card);
 		padding: var(--space-5);
 	}
 	.item {

@@ -158,8 +158,8 @@
 			<li data-row={i} class:bad={badRow === i}>
 				<input class="input name" type="text" maxlength="120" aria-label="Name of {name}" aria-invalid={badRow === i ? 'true' : undefined} bind:value={r.name} />
 				<select class="input kind" aria-label="Kind of {name}" bind:value={r.kind} disabled={!!day || (r.kind === 'delivery' && !!r.id)}>
-					<option value="review">Client review</option>
-					<option value="internal">Studio work</option>
+					<option value="review">Review</option>
+					<option value="internal">Internal</option>
 					{#if r.kind === 'delivery' || !hasDelivery}<option value="delivery">Final delivery</option>{/if}
 				</select>
 				<input class="input from" type="date" aria-label="{name} starts" bind:value={r.start} oninput={() => (r.touched = true)} />
@@ -196,7 +196,7 @@
 		{/each}
 	</ul>
 	<div class="tools">
-		<button type="button" class="btn text" onclick={add}>Add milestone</button>
+		<button type="button" class="btn text start" onclick={add}>Add milestone</button>
 		{#if canAssign && people.length > 0}
 			<label>
 				<span class="small">Give all to</span>
@@ -223,6 +223,9 @@
 </form>
 
 <style>
+	.start {
+		padding: 0;
+	}
 	.head,
 	li {
 		display: grid;

@@ -75,7 +75,7 @@ export function decisionEffect(
 	}
 	if (kind === 'make_internal') {
 		return approve
-			? `${name} becomes studio work without an agreed date (it was ${rowDay(from)}). The plan reopens: you then send it to the client again to confirm.`
+			? `${name} becomes internal without an agreed date (it was ${rowDay(from)}). The plan reopens: you then send it to the client again to confirm.`
 			: `${name} stays on ${rowDay(from)}, as agreed.`;
 	}
 	return approve
@@ -110,7 +110,7 @@ export function choicesOf(o: Overview, can: { record: boolean; sendPlan: boolean
 				? [`Yes to ${rowDay(c.to)} for ${m.name}`, `No to ${rowDay(c.to)} for ${m.name}`]
 				: c.kind === 'remove'
 					? [`Yes, take ${m.name} off the plan`, `No, keep ${m.name} in the plan`]
-					: [`Yes, ${m.name} becomes studio work`, `No, ${m.name} stays as agreed`];
+					: [`Yes, ${m.name} becomes internal`, `No, ${m.name} stays as agreed`];
 		for (const approve of [true, false]) {
 			out.push({
 				kind: 'date',

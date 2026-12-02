@@ -247,7 +247,7 @@
 			body:
 				c.kind === 'move'
 					? `${c.milestone_name}: the request to move ${rowDay(c.from_date, today)} to ${rowDay(c.to_date, today)} is cancelled and the agreed date stays.`
-					: `${c.milestone_name}: the request to ${c.kind === 'remove' ? 'remove it' : 'make it studio work'} is cancelled and it stays as agreed.`,
+					: `${c.milestone_name}: the request to ${c.kind === 'remove' ? 'remove it' : 'make it internal'} is cancelled and it stays as agreed.`,
 			confirmLabel: 'Withdraw request',
 			danger: true
 		});
@@ -465,7 +465,7 @@
 						<DatesCell milestone={m} projectId={id} planStatus={plan.plan_status} canEdit={canEdit && !project.archived} onlater={(to) => request(m, 'move', to)} />
 						{#if m.dates_placeholder}<span class="warn">Template dates</span>{/if}
 						{#if m.agreed_date}<span>Agreed {rowDay(m.agreed_date, today)}</span>{/if}
-						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Asked: ${rowDay(pending.to_date, today)}` : pending.kind === 'remove' ? 'Asked: take it off' : 'Asked: studio work'}</span>{/if}
+						{#if pending}<span class="asked" id="change-{pending.id}">{pending.kind === 'move' ? `Asked: ${rowDay(pending.to_date, today)}` : pending.kind === 'remove' ? 'Asked: take it off' : 'Asked: internal'}</span>{/if}
 					{/snippet}
 					{#snippet status()}<StatusCell milestone={m} row={r} projectId={id} canEdit={has('task.edit') && !project.archived} />{/snippet}
 				</ListRow>
@@ -589,8 +589,8 @@
 			<Field label="Kind" width="full" hint={add.kind === 'internal' ? 'Clients see this name and its status' : undefined}>
 				{#snippet children(a)}
 					<select class="input" bind:value={add.kind} {...a.input}>
-						<option value="review">Client review</option>
-						<option value="internal">Studio work</option>
+						<option value="review">Review</option>
+						<option value="internal">Internal</option>
 						{#if !hasDelivery}<option value="delivery">Final delivery</option>{/if}
 					</select>
 				{/snippet}
@@ -821,6 +821,9 @@
 		}
 	}
 	@media (max-width: 767px) {
+		.plan-head .btn {
+			padding: 0;
+		}
 		.more {
 			padding-left: 0;
 		}

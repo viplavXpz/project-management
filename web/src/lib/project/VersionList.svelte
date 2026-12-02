@@ -100,6 +100,9 @@
 	function standing(v: VersionStudio): { kind: StatusKind; text: string } {
 		const arriving = uploadActivity.get(v.id);
 		if (arriving) return { kind: 'in_progress', text: `Uploading, ${arriving.percent}%` };
+		const newer = versions.some((o) => o.milestone_id === v.milestone_id && o.visibility === 'shared' && (o.client_number ?? 0) > (v.client_number ?? 0));
+		// The client has a newer one: this one is only looked back at.
+		if (v.kind === 'review' && v.visibility === 'shared' && newer) return { kind: 'done', text: 'Earlier version' };
 		return versionStanding(v);
 	}
 
@@ -217,6 +220,10 @@
 		display: grid;
 		gap: var(--space-3);
 		margin-bottom: var(--space-7);
+	}
+	/* The section owns the gaps. */
+	.milestone > :global(.group) {
+		margin: 0;
 	}
 	.ms-head {
 		display: flex;
