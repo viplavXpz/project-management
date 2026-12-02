@@ -267,11 +267,13 @@ export function groupByMilestone<M extends { id: string; position: number }, V e
 }
 
 /** The newest version shown to the client (by when it was shared), or null. */
-export function latestShared<V extends { kind: string; shared_at?: string | null }>(versions: V[]): V | null {
+export function latestShared<V extends { kind: string; shared_at?: string | null; client_number?: number | null }>(versions: V[]): V | null {
 	let best: V | null = null;
 	for (const v of versions) {
 		if (v.kind !== 'review' || !v.shared_at) continue;
-		if (!best || Date.parse(v.shared_at) > Date.parse(best.shared_at!)) best = v;
+		const later = best ? Date.parse(v.shared_at) - Date.parse(best.shared_at!) : 1;
+		// Shared within the same second: the higher number is the newer one.
+		if (later > 0 || (later === 0 && (v.client_number ?? 0) > (best!.client_number ?? 0))) best = v;
 	}
 	return best;
 }

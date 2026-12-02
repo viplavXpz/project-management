@@ -244,3 +244,11 @@ describe('mineFirst', () => {
 		expect(out.map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
 	});
 });
+
+describe('latestShared', () => {
+	it('takes the higher number of two shared in the same second, whatever their order', () => {
+		const v = (n: number) => ({ kind: 'review', shared_at: '2026-12-02T06:00:00Z', client_number: n });
+		expect(latestShared([v(1), v(2)])?.client_number).toBe(2);
+		expect(latestShared([v(2), v(1)])?.client_number).toBe(2);
+	});
+});
