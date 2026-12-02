@@ -102,7 +102,8 @@
 
 	async function commit(next: Value, { undoing = false } = {}): Promise<void> {
 		const before = $state.snapshot(value) as Value;
-		if (same(next, before)) return;
+		// Undo always goes out: the page may still show the old value it goes back to.
+		if (!undoing && same(next, before)) return;
 		message = '';
 		pending = { value: next };
 		waiting += 1;

@@ -21,17 +21,25 @@
 
 	const change = $derived({ what: 'edit' as const, shown: milestone.kind !== 'internal' });
 
+	// The dates this row stands on: the page's, or the ones just saved while it is still loading.
+	let stands = $state<DayRange>({ start: '', end: '' });
+	$effect.pre(() => {
+		stands = { start: milestone.planned_start, end: milestone.planned_end };
+	});
+
 	async function save(v: DayRange): Promise<Response | null> {
 		if (milestone.agreed_date && v.end > milestone.agreed_date) {
 			onlater(v.end);
 			return null;
 		}
 		if (!(await askPlanChange(planStatus, change))) return null;
-		return sendJson(fetch, 'PATCH', `/api/projects/${projectId}/milestones/${milestone.id}`, {
+		const res = await sendJson(fetch, 'PATCH', `/api/projects/${projectId}/milestones/${milestone.id}`, {
 			planned_start: v.start,
 			planned_end: v.end,
-			expected: { planned_start: milestone.planned_start, planned_end: milestone.planned_end }
+			expected: { planned_start: stands.start, planned_end: stands.end }
 		});
+		if (res.ok) stands = { ...v };
+		return res;
 	}
 </script>
 

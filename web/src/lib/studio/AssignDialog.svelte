@@ -87,15 +87,17 @@
 			return;
 		}
 		if (ids.length === 0) return;
+		// Undo may come after the dialog has closed: the address is kept here.
+		const at = base;
 		const result = await mutator.run<{ assigned: string[]; disputed: string[] }>(
-			() => sendJson(fetch, 'POST', `${base}/comments/assign`, { comment_ids: ids, user_id: person }),
+			() => sendJson(fetch, 'POST', `${at}/comments/assign`, { comment_ids: ids, user_id: person }),
 			{
 				done: (d) =>
 					`${count(d?.assigned.length ?? ids.length)} given to ${nameOf(person)}${d?.disputed.length ? `. ${count(d.disputed.length)} left out: the client team disagrees` : ''}`,
 				undo: async () => {
 					let last = new Response(null, { status: 204 });
 					for (const id of ids) {
-						last = await sendJson(fetch, 'PUT', `${base}/comments/${id}/assignee`, { user_id: null });
+						last = await sendJson(fetch, 'PUT', `${at}/comments/${id}/assignee`, { user_id: null });
 						if (!last.ok) return last;
 					}
 					return last;
@@ -115,7 +117,8 @@
 	async function giveOne(c: CommentStudio, person: string) {
 		message = '';
 		const before = idOf(c.assignee);
-		const put = (user_id: string) => sendJson(fetch, 'PUT', `${base}/comments/${c.id}/assignee`, { user_id: user_id || null });
+		const at = base;
+		const put = (user_id: string) => sendJson(fetch, 'PUT', `${at}/comments/${c.id}/assignee`, { user_id: user_id || null });
 		const result = await mutator.run(() => put(person), {
 			done: person ? `Given to ${nameOf(person)}` : 'Given to nobody',
 			undo: () => put(before),
