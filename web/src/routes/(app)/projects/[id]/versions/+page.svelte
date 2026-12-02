@@ -12,13 +12,15 @@
 		clientTitle,
 		groupByMilestone,
 		isSettled,
+		mineFirst,
 		latestShared,
 		plural,
 		shortDay,
-		studioTitle,
+		listTitle,
 		type MilestoneKind
 	} from '$lib/project/versions';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
@@ -38,11 +40,13 @@
 		return () => clearInterval(timer);
 	});
 
-	const studioGroups = $derived(
-		data.side === 'studio'
-			? groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number)
-			: []
-	);
+	// An artist sees the milestones they work on first (their own, whole or by task); a lead sees plan order.
+	const studioGroups = $derived.by(() => {
+		if (data.side !== 'studio') return [];
+		const groups = groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number);
+		if (caps.has('version.share')) return groups;
+		return mineFirst(groups, data.me.user_id);
+	});
 	// Clients: review versions only. Released finals are on Final delivery ("Final 1"), never
 	// listed here as a "Version" (QA3-1; the API leaves them out too).
 	const clientVersions = $derived(data.side === 'client' ? clientReviewVersions(data.versions as VersionClient[]) : []);
@@ -73,7 +77,7 @@
 		if (data.side !== 'studio' || !u.versionId) return null;
 		const v = (data.versions as VersionStudio[]).find((x) => x.id === u.versionId);
 		if (!v) return null;
-		const title = v.kind === 'final' ? `final version ${v.number}` : studioTitle(v);
+		const title = v.kind === 'final' ? `final version ${v.number}` : listTitle(v);
 		const slotName =
 			v.items.find((i) => i.slot_id === u.slotId)?.slot_name ??
 			(data.slots[v.milestone_id] ?? []).find((s) => s.id === u.slotId)?.name ??
@@ -113,14 +117,9 @@
 	<title>Versions · {data.project.name} · Xperienz</title>
 </svelte:head>
 
-<p><a class="back" href="/projects/{data.id}">← {data.project.name}</a></p>
-
 {#key data.id}
 	{#if data.side === 'studio'}
-		<div class="head">
-			<h1>Versions</h1>
-			<p class="muted">{data.project.name} · {data.project.code}</p>
-		</div>
+		<PageHeader title="Versions" parent={{ label: data.project.name, href: `/projects/${data.id}` }} meta={data.project.client_company_name ?? ""} />
 		{#if archived}
 			<p class="banner" role="status">This project is archived: versions can be viewed and unshared, but not changed or shared.</p>
 		{/if}
@@ -131,9 +130,20 @@
 			<UnfinishedUploads project={data.id} purposes={['review', 'final']} describe={describeUpload} />
 		{/if}
 
+		<VersionList
+			projectId={data.id}
+			groups={studioGroups}
+			versions={data.versions as VersionStudio[]}
+			slots={data.slots}
+			{caps}
+			{archived}
+			projectWatermark={data.settings?.watermark_enabled ?? null}
+			readOnly={data.previewing}
+		/>
+
 		{#if !data.previewing && data.settings && (caps.has('watermark.manage') || caps.has('project.edit'))}
-			<section class="card settings" aria-labelledby="media-settings-title">
-				<h2 id="media-settings-title">Review media settings</h2>
+			<details class="settings">
+				<summary>Review media settings</summary>
 				{#if caps.has('watermark.manage')}
 					<label class="switch">
 						<input type="checkbox" checked={data.settings.watermark_enabled} onchange={setProjectWatermark} aria-disabled={waiting} data-testid="project-watermark" />
@@ -160,20 +170,11 @@
 					</label>
 				{/if}
 				<FormMessage message={settingsMessage} />
-			</section>
+			</details>
 		{/if}
 
-		<VersionList
-			projectId={data.id}
-			groups={studioGroups}
-			versions={data.versions as VersionStudio[]}
-			slots={data.slots}
-			{caps}
-			{archived}
-			projectWatermark={data.settings?.watermark_enabled ?? null}
-			readOnly={data.previewing}
-		/>
 	{:else}
+		<p><a class="back" href="/projects/{data.id}">← {data.project.name}</a></p>
 		<div class="head">
 			<h1>Versions to review</h1>
 			<p class="muted">{data.project.name}</p>
@@ -239,10 +240,14 @@
 	.settings {
 		display: grid;
 		gap: var(--space-3);
-		margin-bottom: var(--space-5);
 	}
-	.settings h2 {
-		margin: 0;
+	.settings summary {
+		cursor: pointer;
+		min-height: var(--hit);
+		display: flex;
+		align-items: center;
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.switch {
 		display: flex;

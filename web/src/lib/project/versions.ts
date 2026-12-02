@@ -252,7 +252,7 @@ export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCa
 		for (const item of o.items) {
 			if (have.has(item.slot_id)) continue;
 			have.add(item.slot_id);
-			out.push({ slotId: item.slot_id, slotName: item.slot_name, fromVersionId: o.id, fromTitle: studioTitle(o) });
+			out.push({ slotId: item.slot_id, slotName: item.slot_name, fromVersionId: o.id, fromTitle: listTitle(o) });
 		}
 	}
 	return out;
@@ -262,7 +262,7 @@ export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCa
 export function shareQuestion(v: VersionStudio): { title: string; body: string; items: string[] } {
 	const asClient = v.client_number ? `Version ${v.client_number}` : 'the next client version number';
 	return {
-		title: `Share ${studioTitle(v)} with the client?`,
+		title: `Share ${listTitle(v)} with the client?`,
 		body: `They will see ${plural(v.items.length, 'item')}, as ${asClient}, with item names only (never file names):`,
 		items: v.items.map((i) => i.slot_name)
 	};
@@ -300,4 +300,33 @@ export function isExr(f: Pick<FileStudio, 'original_name'>): boolean {
 /** The capability set for one project, as the project page builds it. */
 export function projectCaps(me: { studio_caps?: string[]; project_caps?: Record<string, string[]> } | null, project: string): Set<string> {
 	return new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[project] ?? [])]);
+}
+
+/** "Draft 2" until the version is shared; then the number the client reads, "Version 1". */
+export function listTitle(v: Pick<VersionStudio, 'number' | 'client_number' | 'kind' | 'ever_shared' | 'released_at'>): string {
+	if (v.kind === 'final') return `Final ${v.number}`;
+	if (v.client_number) return `Version ${v.client_number}`;
+	return `Draft ${v.number}`;
+}
+
+/** Where a version stands for the studio, for a Status: draft, preparing, failed, with the client, released. */
+export function versionStanding(
+	v: Pick<VersionStudio, 'visibility' | 'released_at' | 'kind' | 'items'>
+): { kind: 'not_started' | 'in_progress' | 'with_client' | 'done' | 'at_risk'; text: string } {
+	if (v.released_at) return { kind: 'done', text: 'Released' };
+	const failed = v.items.filter((i) => i.file.status !== 'ready' && isSettled(i.file.status)).length;
+	if (failed > 0) return { kind: 'at_risk', text: failed === 1 ? 'A file failed' : `${failed} files failed` };
+	const preparing = v.items.filter((i) => !isSettled(i.file.status)).length;
+	if (preparing > 0) return { kind: 'in_progress', text: preparing === 1 ? 'Preparing a file' : `Preparing ${preparing} files` };
+	if (v.visibility === 'shared') return { kind: 'with_client', text: 'With the client' };
+	return { kind: 'not_started', text: 'Draft' };
+}
+
+/** An artist sees the milestones they work on first (their own, whole or by task), the rest after, each in plan order. */
+export function mineFirst<
+	G extends { milestone: { assignees?: { user_id: string }[] | null; tasks?: { assignee?: { user_id: string } | null }[] | null } }
+>(groups: G[], me: string): G[] {
+	const mine = (g: G) =>
+		(g.milestone.assignees ?? []).some((p) => p.user_id === me) || (g.milestone.tasks ?? []).some((t) => t.assignee?.user_id === me);
+	return [...groups.filter(mine), ...groups.filter((g) => !mine(g))];
 }

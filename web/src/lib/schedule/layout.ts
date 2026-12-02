@@ -282,7 +282,7 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 	const overbookedOf = groupBy(view.overbooked, (o) => o.person);
 	return view.people.map((p, i) => {
 		const row = bars.get(p.id) ?? [];
-		const mine = overbookedOf.get(p.id) ?? [];
+		const mine = mergePeriods(overbookedOf.get(p.id) ?? []);
 		const lanes = stackLanes(row);
 		return {
 			key: `person:${p.id}`,
@@ -297,6 +297,46 @@ function byPerson(ctx: Context, hideFinished: boolean): RowModel[] {
 			accessEndsOn: p.access_ends_on ?? undefined
 		};
 	});
+}
+
+/**
+ * One period per stretch: overlapping or touching intervals of one person join, so a person with
+ * forty overlapping jobs has one clash, never one per pair.
+ */
+export function mergePeriods<T extends { start: string; end: string }>(items: readonly T[]): { start: string; end: string }[] {
+	const sorted = items.map((o) => ({ start: o.start, end: o.end })).sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+	const out: { start: string; end: string }[] = [];
+	for (const o of sorted) {
+		const last = out[out.length - 1];
+		if (last && dayNumber(o.start) <= dayNumber(last.end) + 1) {
+			if (o.end > last.end) last.end = o.end;
+		} else out.push({ ...o });
+	}
+	return out;
+}
+
+/** The clashes of a window, one per person and period: who, when, and the jobs (bars) in it. */
+export interface Clash {
+	key: string;
+	personId: string;
+	person: string;
+	start: string;
+	end: string;
+	jobs: BarModel[];
+}
+
+export function clashesOf(rows: readonly RowModel[]): Clash[] {
+	const out: Clash[] = [];
+	for (const row of rows) {
+		if (row.kind !== 'person') continue;
+		for (const p of row.overbooked) {
+			const a = dayNumber(p.start);
+			const b = dayNumber(p.end);
+			const jobs = row.bars.filter((bar) => !bar.done && bar.startN <= b && bar.endN >= a);
+			out.push({ key: `${row.id}:${p.start}`, personId: row.id, person: row.label, start: p.start, end: p.end, jobs });
+		}
+	}
+	return out.sort((x, y) => x.start.localeCompare(y.start) || x.person.localeCompare(y.person));
 }
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {

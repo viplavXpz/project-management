@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { invalidate, invalidateAll } from '$app/navigation';
 	import { onLive } from '$lib/live/connection.svelte';
+	import { rowDay } from '$lib/format';
 	import WorkList from '$lib/work/WorkList.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
@@ -20,20 +22,14 @@
 		window.addEventListener('focus', refresh);
 		return () => window.removeEventListener('focus', refresh);
 	});
+
+	// A freelancer is told once, on the first screen, how long the access runs.
+	const meta = $derived(
+		data.me.access_ends_on ? `Your access runs until ${rowDay(data.me.access_ends_on)}. Dates are IST.` : 'Dates are IST.'
+	);
 </script>
 
 <svelte:head><title>My work · Xperienz</title></svelte:head>
 
-<div class="page">
-	<h1>My work</h1>
-	<WorkList view={data.work} />
-</div>
-
-<style>
-	.page {
-		max-width: 64rem;
-	}
-	h1 {
-		margin-top: 0;
-	}
-</style>
+<PageHeader title="My work" {meta} />
+<WorkList view={data.work} />

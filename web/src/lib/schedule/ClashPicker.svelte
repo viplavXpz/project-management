@@ -1,0 +1,97 @@
+<script lang="ts">
+	/**
+	 * A double-booking, one person and one period: "Meera has 2 jobs, 7–9 Dec", each job with the
+	 * people who are free for all of its days. Pressing a name gives that job to them: two clicks
+	 * from the red stretch (three when the person's access would end: the same consent dialog as
+	 * after a drag). Only jobs the caller may give away are offered.
+	 */
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { formatRange } from './dates';
+	import type { ChangeFlow } from './change.svelte';
+	import type { BarModel, Clash } from './layout';
+
+	let {
+		open = $bindable(false),
+		clash,
+		flow,
+		free
+	}: {
+		open?: boolean;
+		clash: Clash;
+		flow: ChangeFlow;
+		/** The people free for every working day of a job: id and name. */
+		free: (bar: BarModel) => { id: string; name: string }[];
+	} = $props();
+
+	let message = $state('');
+	let attempt = $state(0);
+	const jobs = $derived(clash.jobs.slice(0, 8));
+
+	async function give(bar: BarModel, to: string) {
+		message = '';
+		const answer = await flow.submit(bar, { assignee: { from: clash.personId, to } });
+		if (answer?.kind === 'refused') {
+			message = answer.message;
+			attempt++;
+			return;
+		}
+		open = false;
+	}
+</script>
+
+<Dialog bind:open title={`${clash.person}: ${clash.jobs.length} jobs, ${formatRange(clash.start, clash.end)}`} size="md">
+	<ul class="jobs" data-testid="clash-jobs">
+		{#each jobs as bar (bar.key)}
+			{@const people = bar.canAssign ? free(bar) : []}
+			<li>
+				<p class="name">{bar.name}</p>
+				<p class="meta">{bar.projectName}, {formatRange(bar.start, bar.end)}</p>
+				{#if people.length > 0}
+					<div class="give" role="group" aria-label={`Give ${bar.name} to`}>
+						{#each people as p (p.id)}
+							<button type="button" class="btn quiet" aria-disabled={flow.saving !== null} onclick={() => give(bar, p.id)} data-testid="give-job">
+								{p.name}<span class="sr-only">: give {bar.name}</span>
+							</button>
+						{/each}
+					</div>
+				{:else if bar.canAssign}
+					<p class="meta">Nobody is free for these days.</p>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	{#if clash.jobs.length > jobs.length}<p class="meta">And {clash.jobs.length - jobs.length} more. Give some of these away first.</p>{/if}
+	<FormMessage {message} {attempt} />
+	<div class="ui-dialog__actions">
+		<button type="button" class="btn quiet" onclick={() => (open = false)}>Close</button>
+	</div>
+</Dialog>
+
+<style>
+	.jobs {
+		list-style: none;
+		margin: 0 0 var(--space-4);
+		padding: 0;
+		display: grid;
+		gap: var(--space-4);
+	}
+	p {
+		margin: 0;
+	}
+	.name {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	.meta {
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.give {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+</style>

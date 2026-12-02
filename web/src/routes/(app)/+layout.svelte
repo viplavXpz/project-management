@@ -43,7 +43,7 @@
 		if (landing(data.me) !== 'home') return;
 		try {
 			const res = await api(fetch, '/api/me/work');
-			if (res.ok) hasWork = ((await res.json()) as WorkView).groups.some((g) => g.items.length > 0);
+			if (res.ok) hasWork = ((await res.json()) as WorkView).groups.some((g) => g.items.length > 0 || g.fixes.length > 0);
 		} catch {
 			// Offline: the menu stays as it is.
 		}

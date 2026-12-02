@@ -80,3 +80,18 @@ describe('fixPlaceLabel', () => {
 		expect(fixPlaceLabel({ is_pin: false })).toBe('Fix');
 	});
 });
+
+import { fixState, fixesHeading, nextVersionLabel, versionOfLink } from './labels';
+describe('fixes in My work', () => {
+	it('Done wins, then started', () => {
+		expect(fixState({ done: true, status: 'in_progress' })).toBe('done');
+		expect(fixState({ done: false, status: 'in_progress' })).toBe('in_progress');
+		expect(fixState({ done: false, status: 'reopened' })).toBe('not_started');
+	});
+	it('words and links', () => {
+		expect(fixesHeading(1)).toBe('1 comment from the client to fix');
+		expect(fixesHeading(10)).toBe('10 comments from clients to fix');
+		expect(versionOfLink('/projects/p1/versions/v9?item=i&comment=c')).toBe('v9');
+		expect(nextVersionLabel(null, true)).toBe('Dates not set yet');
+	});
+});
