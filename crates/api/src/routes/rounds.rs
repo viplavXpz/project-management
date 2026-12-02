@@ -482,10 +482,8 @@ async fn send_feedback(
         return Err(ApiError::NotFound);
     }
     require_in(&p, Cap::VersionViewShared, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = SendInput {
         version,
         expected_drafts: body.drafts.into_iter().map(CommentId).collect(),
@@ -578,10 +576,8 @@ async fn record_feedback(
 ) -> Result<Response, ApiError> {
     let (project, version) = ids(&raw, &raw_v)?;
     require_in(&p, Cap::ClientDecisionRecord, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = RecordInput {
         version,
         expected_logged: body.logged.into_iter().map(CommentId).collect(),
@@ -631,10 +627,8 @@ async fn record_approval(
 ) -> Result<Response, ApiError> {
     let (project, version) = ids(&raw, &raw_v)?;
     require_in(&p, Cap::ClientDecisionRecord, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         let agreed = agreement(c, project, &body.agreed, now).await?;
         match db::rounds::record_approval(c, project, p.user_id, &agreed, version, now).await? {
@@ -877,10 +871,8 @@ async fn not_counted(
     let project = parse_project_id(&raw)?;
     let round: RoundId = parse_id(&raw_r)?;
     require_in(&p, Cap::RoundMarkNotCounted, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         crate::routes::media::outcome(
             db::rounds::mark_not_counted(c, project, round, &body.reason, p.user_id, now).await?,

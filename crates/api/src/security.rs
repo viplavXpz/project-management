@@ -180,6 +180,35 @@ pub fn has_bad_strings(v: &Value) -> bool {
     }
 }
 
+/// Every error of the API is JSON (PERM-6, FUZZ-6): the extractors of axum (`Query`, `Path`,
+/// `Json` without the handler's own mapping) answer plain text, which the web client cannot read
+/// as an error code. A plain-text `4xx` becomes `400 {"error":"invalid_request"}` (naming the
+/// field when serde does), `413` becomes `too_large` and `415` `unsupported_media_type`.
+pub async fn json_errors(req: Request, next: Next) -> Response {
+    let res = next.run(req).await;
+    let status = res.status();
+    let plain = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/plain"));
+    if !plain || !(status.is_client_error()) {
+        return res;
+    }
+    let (_, body) = res.into_parts();
+    let text = to_bytes(body, 8 * 1024)
+        .await
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    match status {
+        StatusCode::PAYLOAD_TOO_LARGE => refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+            refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
+        }
+        _ => crate::error::ApiError::BadBody(crate::error::field_of(&text)).into_response(),
+    }
+}
+
 /// Refuse JSON bodies with control characters in any string. See the module documentation.
 pub async fn json_strings(req: Request, next: Next) -> Response {
     if decodes_to_control(req.uri().path()) || req.uri().query().is_some_and(decodes_to_control) {

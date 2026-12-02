@@ -153,6 +153,15 @@ pub async fn apply_to_project(
     {
         return Ok(ApplyOutcome::NotFound);
     }
+    // An unknown template is "not found" whatever the project holds (PERM-4).
+    let template_exists: bool =
+        sqlx::query_scalar("select exists (select 1 from app.milestone_templates where id = $1)")
+            .bind(template.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    if !template_exists {
+        return Ok(ApplyOutcome::NotFound);
+    }
     let existing: i64 =
         sqlx::query_scalar("select count(*) from app.milestones where project_id = $1")
             .bind(project.as_uuid())

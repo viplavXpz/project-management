@@ -28,7 +28,7 @@
 
 	async function markAll() {
 		message = '';
-		const result = await m.run(() => sendJson(fetch, 'POST', '/api/me/notices/read', {}), {
+		const result = await m.run(() => sendJson(fetch, 'POST', '/api/me/notices/read', { all: true }), {
 			done: 'All marked as read'
 		});
 		message = messageOf(result);

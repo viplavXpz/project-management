@@ -738,6 +738,7 @@ async fn read_media_settings(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MediaSettingsBody {
     /// Also make a 2160p proxy of 4K sources (applies to files processed from now on).
     pub proxy_4k: bool,
@@ -758,10 +759,8 @@ async fn media_settings(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::ProjectEdit, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         // The project lock first (Concurrency rule 2); project.edit is studio-only.
         let row: Option<(bool, bool)> = sqlx::query_as(

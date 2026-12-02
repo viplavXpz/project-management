@@ -232,9 +232,7 @@ async fn erase(
     if let Some(limited) = crate::abuse::privacy_limit(&state, p.user_id).await? {
         return Ok(limited);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.redact_notes.len() > 500 {
         return Err(ApiError::InvalidRequest);
     }
@@ -297,10 +295,8 @@ async fn redact_note(
     if let Some(limited) = crate::abuse::privacy_limit(&state, p.user_id).await? {
         return Ok(limited);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| match privacy::redact_note(
         c,
         p.user_id,

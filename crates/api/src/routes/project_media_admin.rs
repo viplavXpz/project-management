@@ -132,10 +132,8 @@ async fn delete(
 ) -> Result<Json<MediaDeleted>, ApiError> {
     require(&p, Cap::SettingsManage)?;
     let project: ProjectId = parse_id(&raw)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let out = with_user(&state.db, p.user_id, async |c| {
         let code: Option<String> =
             sqlx::query_scalar("select code from app.projects where id = $1")

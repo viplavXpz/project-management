@@ -311,9 +311,7 @@ async fn change_role(
     }
     require_in(&p, Cap::ClientInvite, project)?;
     let user: UserId = parse_id(&raw_user)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let role = RoleId(body.role_id);
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {

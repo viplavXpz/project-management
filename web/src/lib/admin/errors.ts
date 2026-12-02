@@ -8,7 +8,7 @@ const MESSAGES: Record<string, string> = {
 	role_in_use: 'This role is still in use. Move people to another role first.',
 	side_mismatch: 'That role belongs to the other side (studio or client).',
 	role_side_mismatch: 'That role belongs to the other side (studio or client).',
-	admin_role_fixed: "The Admin role's permissions can't be changed.",
+	admin_role_fixed: "The Admin role's name and permissions can't be changed.",
 	builtin_scope_fixed: "A built-in role's project access can't be changed.",
 	freelancer_requires_assigned_scope:
 		'Freelancers can only have a role that works on assigned projects.',
@@ -231,7 +231,8 @@ export async function errorText(
 	overrides: Record<string, string> = {}
 ): Promise<string> {
 	if (res.status === 401) return SESSION_ENDED;
-	if (res.status === 404) return "That doesn't exist, or you no longer have access to it.";
+	if (res.status === 404)
+		return overrides.not_found ?? "That doesn't exist, or you no longer have access to it.";
 	// A server-side failure is not a refusal: say so, so nobody reads it as a permission problem.
 	if (res.status >= 500)
 		return 'Something went wrong on our side and nothing was changed. Please try again in a moment.';
@@ -526,4 +527,16 @@ Object.assign(MESSAGES, {
 	note_sending_off: 'Sending notes to the client is not switched on yet.',
 	nothing_to_send: 'Write a note first: an empty note cannot be sent.',
 	no_client_login: 'Nobody at the client has a login on this project yet, so there is nobody to send it to.'
+});
+// E2E fix FX2
+Object.assign(MESSAGES, {
+	request_withdrawn: 'The studio withdrew this request, so there is nothing to decide.',
+	end_date_required: 'A freelancer needs an end date for their access.',
+	duplicate_holiday: 'Two holidays are on the same day. Keep one of them.',
+	holiday_in_past: 'That day has already passed, so it cannot be added as a holiday.',
+	too_many_items: 'A template can hold up to 50 milestones.',
+	too_many_assignees: 'A milestone can have up to 20 people.',
+	item_has_comments: 'That file already has comments on it, so it cannot be removed or swapped.',
+	idempotency_key_reused: 'That request was already used for something else. Reload the page and try again.',
+	request_in_progress: 'That is still being saved. Wait a moment.'
 });

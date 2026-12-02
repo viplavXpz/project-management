@@ -4765,7 +4765,12 @@ export interface components {
             queued: number;
         };
         ReadBody: {
-            /** @description Notices to mark read; leave out for all. */
+            /**
+             * @description `true` marks every notice read. Required for "all": an empty or unrecognised body used
+             *     to mark them all (FUZZ-5).
+             */
+            all?: boolean | null;
+            /** @description Notices to mark read. */
             ids?: components["schemas"]["NoticeId"][] | null;
         };
         /** @description An admin alert raised lately (P-9). */
@@ -5382,9 +5387,9 @@ export interface components {
         SetContact: {
             /**
              * Format: uuid
-             * @description The new contact, or null to clear it.
+             * @description The new contact, or null to clear it. The key is required: `{}` no longer clears.
              */
-            user_id?: string | null;
+            user_id: string | null;
         };
         SetItems: {
             /** @description The version's items, in order. */
@@ -5668,7 +5673,10 @@ export interface components {
         /** Format: uuid */
         UserId: string;
         UserUpdateBody: {
-            /** Format: date */
+            /**
+             * Format: date
+             * @description A date; `null` is refused (`end_date_required`): a freelancer's access always has an end.
+             */
             access_ends_on?: string | null;
             role_id?: null | components["schemas"]["RoleId"];
             status?: null | components["schemas"]["StatusIn"];
@@ -12204,9 +12212,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description First day, `YYYY-MM-DD`. */
+                /** @description First day, `YYYY-MM-DD`. Required (`422 bad_window` without it). */
                 from: string | null;
-                /** @description Last day, `YYYY-MM-DD`. */
+                /** @description Last day, `YYYY-MM-DD`. Required (`422 bad_window` without it). */
                 to: string | null;
             };
             cookie?: never;

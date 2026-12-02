@@ -886,14 +886,20 @@ pub async fn send(
     if let Err(code) = client_may_comment(&facts) {
         return Ok(SendOutcome::Refused(code));
     }
-    let (drafts, verdicts) = client_batch(conn, version).await?;
-    let draft_ids: Vec<CommentId> = drafts.iter().map(|(id, _)| *id).collect();
+    // The caller's power is checked before the batch (PERM-5): someone who may not send never
+    // learns, or is told to retry against, what the senders hold.
     if (!input.expected_drafts.is_empty() || !input.expected_verdicts.is_empty()) && !powers.send {
         return Ok(SendOutcome::Refused("cannot_send"));
     }
     if !input.approve_items.is_empty() && !powers.approve {
         return Ok(SendOutcome::Refused("cannot_approve"));
     }
+    let (drafts, verdicts) = if powers.send {
+        client_batch(conn, version).await?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let draft_ids: Vec<CommentId> = drafts.iter().map(|(id, _)| *id).collect();
     if set(&draft_ids) != set(&input.expected_drafts)
         || set(&verdicts) != set(&input.expected_verdicts)
     {

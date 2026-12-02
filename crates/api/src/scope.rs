@@ -78,6 +78,17 @@ pub fn instant(t: chrono::DateTime<chrono::Utc>) -> String {
 ///    (no visible row) is `NotFound`.
 ///
 /// Both failures yield the same error value, hence byte-identical responses.
+/// Whether the caller's own row-level view contains the project (it exists and is theirs).
+pub async fn project_visible(
+    c: &mut PgConnection,
+    project: ProjectId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select exists (select 1 from app.projects where id = $1)")
+        .bind(project.as_uuid())
+        .fetch_one(c)
+        .await
+}
+
 pub async fn load_in_project<T>(
     state: &AppState,
     principal: &Principal,
@@ -88,9 +99,16 @@ pub async fn load_in_project<T>(
     if !can(principal, cap, Some(project)) {
         return Err(ApiError::NotFound);
     }
-    with_user(&state.db, principal.user_id, load)
-        .await?
-        .ok_or(ApiError::NotFound)
+    with_user(&state.db, principal.user_id, async |c| {
+        // A project that does not exist (or the caller cannot see) is `NotFound` even for a
+        // role that holds the capability everywhere: a list used to answer `200 []` (PERM-2).
+        if !project_visible(c, project).await? {
+            return Ok(None);
+        }
+        load(c).await
+    })
+    .await?
+    .ok_or(ApiError::NotFound)
 }
 
 /// Whether user text contains control characters (newlines, tabs, NUL...), line or paragraph

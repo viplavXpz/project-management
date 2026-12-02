@@ -59,6 +59,7 @@ pub struct CreatedSlot {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SlotName {
     /// 1 to 80 characters, one line, unique on the milestone ignoring case.
     pub name: String,
@@ -155,9 +156,7 @@ async fn create(
     let project = parse_project_id(&raw_project)?;
     any_slot_write(&p, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = clean(&body.name)?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
@@ -186,9 +185,7 @@ async fn rename(
     any_slot_write(&p, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
     let slot: SlotId = parse_id(&raw_slot)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = clean(&body.name)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {

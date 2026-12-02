@@ -1,4 +1,5 @@
 import { browser } from '$app/env';
+import { takeIdempotencyKey } from './idempotency';
 
 /**
  * Where the API lives. In the browser everything is same-origin (`/api/...`, proxied by Vite in
@@ -22,6 +23,9 @@ export function api(fetchFn: typeof fetch, path: string, init: ApiInit = {}): Pr
 	const { cookie, headers: h, ...rest } = init;
 	const headers = new Headers(h);
 	if (!browser && cookie) headers.set('cookie', cookie);
+	// One key per click (RACE-6): see ./idempotency.ts.
+	const key = headers.has('idempotency-key') ? null : takeIdempotencyKey(rest.method);
+	if (key) headers.set('Idempotency-Key', key);
 	return fetchFn(API_BASE + path, { ...rest, headers, credentials: 'include' });
 }
 

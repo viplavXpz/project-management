@@ -230,10 +230,8 @@ async fn invite_studio(
     if !can(&principal, Cap::UsersManage, None) {
         return Err(ApiError::NotFound);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     crate::scope::check_dates(&[body.access_ends_on])?;
     let name = display_name(&body.display_name)?;
     let identifier = identifier(body.email.as_deref(), body.phone.as_deref())?;

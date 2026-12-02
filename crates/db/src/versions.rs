@@ -34,7 +34,7 @@ use crate::files::{
     FILE_CLIENT_COLS, FILE_COLS, FileClientSummary, FileSummary, client_summary_from, summary_from,
 };
 use crate::history::{self, HistoryKind, NewHistory};
-use crate::review_core::{all_items_approved, apply_review_status};
+use crate::review_core::{all_items_approved, allow_archived_writes, apply_review_status};
 
 /// The result of a media write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -838,7 +838,9 @@ pub async fn set_items(
             Err(code) => return Ok(Outcome::Refused(code)),
         }
     }
-    write_items(conn, project, id, &v, &resolved, by, now).await?;
+    if let Err(code) = write_items(conn, project, id, &v, &resolved, by, now).await? {
+        return Ok(Outcome::Refused(code));
+    }
     Ok(Outcome::Done(()))
 }
 
@@ -871,7 +873,9 @@ pub async fn put_item(
         Some(existing) => *existing = new,
         None => current.push(new),
     }
-    write_items(conn, project, id, &v, &current, by, now).await?;
+    if let Err(code) = write_items(conn, project, id, &v, &current, by, now).await? {
+        return Ok(Outcome::Refused(code));
+    }
     Ok(Outcome::Done(()))
 }
 
@@ -888,6 +892,17 @@ pub async fn remove_item(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    // A slot of another milestone (or none at all) is "not found", not a quiet 200 (PERM-4).
+    let slot_here: bool = sqlx::query_scalar(
+        "select exists (select 1 from app.slots where id = $1 and milestone_id = $2)",
+    )
+    .bind(slot.as_uuid())
+    .bind(v.milestone.as_uuid())
+    .fetch_one(&mut *conn)
+    .await?;
+    if !slot_here {
+        return Ok(Outcome::NotFound);
+    }
     if let Err(code) = can_edit_items(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -897,7 +912,9 @@ pub async fn remove_item(
     if current.len() == before {
         return Ok(Outcome::Done(()));
     }
-    write_items(conn, project, id, &v, &current, by, now).await?;
+    if let Err(code) = write_items(conn, project, id, &v, &current, by, now).await? {
+        return Ok(Outcome::Refused(code));
+    }
     Ok(Outcome::Done(()))
 }
 
@@ -998,17 +1015,52 @@ async fn write_items(
     resolved: &[Resolved],
     by: UserId,
     now: DateTime<Utc>,
-) -> Result<(), sqlx::Error> {
+) -> Result<Result<(), &'static str>, sqlx::Error> {
     let before = item_list(conn, id).await?;
-    sqlx::query("delete from app.version_items where version_id = $1")
-        .bind(id.as_uuid())
-        .execute(&mut *conn)
-        .await?;
+    // Keep the rows of unchanged items (comments hang on them, FK restrict); only the changed
+    // or removed ones are deleted, and an item that has comments is never removed or swapped
+    // (PERM-1: this used to be a 500).
+    let existing: Vec<(Uuid, Uuid, Uuid, Option<Uuid>, bool)> = sqlx::query_as(
+        "select vi.id, vi.slot_id, vi.file_id, vi.carried_from_version_id,                 exists (select 1 from app.comments c where c.version_item_id = vi.id)          from app.version_items vi where vi.version_id = $1",
+    )
+    .bind(id.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    for (_, slot, file, carried, has_comments) in &existing {
+        let kept = resolved
+            .iter()
+            .any(|r| r.0.as_uuid() == *slot && r.1 == *file && r.2 == *carried);
+        if *has_comments && !kept {
+            return Ok(Err("item_has_comments"));
+        }
+    }
+    for (item_id, slot, file, carried, _) in &existing {
+        let kept = resolved
+            .iter()
+            .any(|r| r.0.as_uuid() == *slot && r.1 == *file && r.2 == *carried);
+        if !kept {
+            sqlx::query("delete from app.version_items where id = $1")
+                .bind(item_id)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
     for (position, (slot, file, carried)) in (0_i32..).zip(resolved) {
+        let kept = existing
+            .iter()
+            .find(|e| e.1 == slot.as_uuid() && e.2 == *file && e.3 == *carried);
+        if let Some((item_id, ..)) = kept {
+            sqlx::query(
+                "update app.version_items set position = $2 where id = $1 and position <> $2",
+            )
+            .bind(item_id)
+            .bind(position)
+            .execute(&mut *conn)
+            .await?;
+            continue;
+        }
         sqlx::query(
-            "insert into app.version_items \
-             (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id) \
-             values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7)",
+            "insert into app.version_items              (id, studio_id, project_id, version_id, slot_id, file_id, position, carried_from_version_id)              values ($1, app.current_studio_id(), $2, $3, $4, $5, $6, $7)",
         )
         .bind(VersionItemId::new().as_uuid())
         .bind(project.as_uuid())
@@ -1043,7 +1095,7 @@ async fn write_items(
         ),
     )
     .await?;
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// Soft-delete a version that was never shared or released (`version_shared`).
@@ -1340,6 +1392,7 @@ pub async fn withdraw(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<Outcome<()>, sqlx::Error> {
+    allow_archived_writes(conn).await?;
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };

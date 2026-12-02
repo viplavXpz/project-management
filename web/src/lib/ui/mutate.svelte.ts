@@ -22,6 +22,7 @@
 import { getContext, setContext, tick, untrack } from 'svelte';
 import { invalidateAll } from '$app/navigation';
 import { errorText } from '$lib/admin/errors';
+import { newIdempotencyKey, withIdempotencyKey } from '$lib/api/idempotency';
 import { dismissDone, toast } from './toast.svelte';
 
 export const NETWORK_ERROR = 'We could not reach the server. Check your connection and try again.';
@@ -166,7 +167,8 @@ export function createMutator(): Mutator {
 	async function attempt<T>(call: () => Promise<Response>, options: MutateOptions<T>): Promise<MutateResult<T>> {
 		let res: Response;
 		try {
-			res = await call();
+			// One key per click: the API answers a repeat of it with the first answer (RACE-6).
+			res = await withIdempotencyKey(newIdempotencyKey(), call);
 		} catch {
 			return { status: 'error', message: NETWORK_ERROR, code: null, res: null };
 		}

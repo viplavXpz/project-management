@@ -577,7 +577,7 @@ async fn agreement_is_validated(pool: PgPool) {
             "agreement_note_too_long",
         ),
         (
-            body("call", "2026-11-30", "agreed\tthen"),
+            body("call", "2026-11-30", "agreed\u{202e}then"),
             "agreement_bad_characters",
         ),
         (body("call", "2025-10-31", "ok"), "agreed_too_long_ago"),

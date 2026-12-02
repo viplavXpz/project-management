@@ -9,6 +9,8 @@ chrono.workspace = true
 chrono-tz.workspace = true
 phonenumber.workspace = true
 thiserror.workspace = true
+# FUZZ-10: names that differ only in Unicode form are one name.
+unicode-normalization = "0.1"
 serde.workspace = true
 # Plan 8 H3: history facts (domain::history_text).
 serde_json.workspace = true

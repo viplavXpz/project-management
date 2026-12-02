@@ -351,10 +351,8 @@ async fn confirm(
 ) -> Result<Json<ConfirmResult>, ApiError> {
     let project: ProjectId = parse_project_id(&raw)?;
     require_in(&p, Cap::PlanConfirm, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let locked = with_user(&state.db, p.user_id, async |c| {
         match db::plans::confirm(c, project, body.version, p.user_id, now).await? {
             ConfirmOutcome::Confirmed { locked } => Ok(locked.len()),
@@ -414,11 +412,9 @@ async fn record_confirmation(
 ) -> Result<Json<RecordConfirmationResult>, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::ClientDecisionRecord, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     // Gate C-2: recording from Draft sends the plan as well, so it needs `plan.send` (D7's
     // rule for the one-step change, applied to plans).
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.version.is_none() {
         require_in(&p, Cap::PlanSend, project)?;
     }

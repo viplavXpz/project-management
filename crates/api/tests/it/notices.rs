@@ -228,13 +228,21 @@ async fn mark_read_one_and_all(pool: PgPool) {
     .await;
     assert_eq!(w.unread(w.other_client).await, 1);
 
-    // No ids: all of mine, and only mine.
+    // An empty or unrecognised body marks nothing (FUZZ-5)...
+    for body in [json!({}), json!({"idz": []}), json!({"all": false})] {
+        let (status, _) = w
+            .call(w.client, Method::POST, "/api/me/notices/read", Some(body))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(w.unread(w.client).await, 2);
+    // ...`all: true` marks all of mine, and only mine.
     let (status, _) = w
         .call(
             w.client,
             Method::POST,
             "/api/me/notices/read",
-            Some(json!({})),
+            Some(json!({"all": true})),
         )
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -290,7 +298,12 @@ async fn preview_cannot_mark_read(pool: PgPool) {
         }
     };
 
-    let res = send(Method::POST, "/api/me/notices/read".into(), Some(json!({}))).await;
+    let res = send(
+        Method::POST,
+        "/api/me/notices/read".into(),
+        Some(json!({"all": true})),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     assert_eq!(body_json(res).await, json!({"error": "preview_read_only"}));
 

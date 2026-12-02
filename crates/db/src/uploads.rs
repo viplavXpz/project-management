@@ -141,7 +141,7 @@ fn convert(raw: Raw) -> Option<UploadRow> {
 /// archived project (`project_archived`), for a client anything but a brief
 /// (`purpose_not_allowed`), a note on a non-brief (`note_only_for_briefs`) or a long one
 /// (`note_too_long`), a bad name (`bad_filename`), a brief over 2 GiB or past the project's
-/// 20 GiB of briefs (`brief_quota`), and a 51st active session (`too_many_uploads`). The capability (`version.upload`, `final.upload`, `brief.upload`) is
+/// 20 GiB of briefs (`brief_quota`; one file over 2 GiB is `brief_too_large`), and a 51st active session (`too_many_uploads`). The capability (`version.upload`, `final.upload`, `brief.upload`) is
 /// the caller's.
 #[allow(clippy::too_many_arguments)]
 pub async fn begin(
@@ -170,7 +170,7 @@ pub async fn begin(
         Err(code) => return Ok(Outcome::Refused(code)),
     };
     let name = u.filename.trim();
-    if name.is_empty() || name.chars().count() > 255 || name.chars().any(char::is_control) {
+    if !filename_ok(name) {
         return Ok(Outcome::Refused("bad_filename"));
     }
     let note = match u.note.map(str::trim).filter(|n| !n.is_empty()) {
@@ -606,5 +606,51 @@ pub async fn abort(
             release_created_slot(conn, id, now).await?;
             reload(conn, id).await
         }
+    }
+}
+
+/// Whether an original file name may be stored (FUZZ-16): 1 to 255 characters, no control
+/// characters, no path separators or angle brackets, no leading dot (hidden, or an empty stem
+/// like ".pdf") and no leading `=`, `+` or `@` (a spreadsheet would run it as a formula).
+fn filename_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= 255
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | '"'))
+        && !name.starts_with(['.', '=', '+', '@'])
+}
+
+#[cfg(test)]
+mod filename_tests {
+    use super::filename_ok;
+
+    #[test]
+    fn filenames() {
+        for ok in [
+            "a.mp4",
+            "My file (v2).mov",
+            "-final.mov",
+            "été 2.png",
+            "a.b.c",
+        ] {
+            assert!(filename_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            ".pdf",
+            "../../a.pdf",
+            "a/b.pdf",
+            "a\\b.pdf",
+            "<script>.html",
+            "=cmd.pdf",
+            "+1.pdf",
+            "@x.pdf",
+            "a\nb.pdf",
+            "a\"b.pdf",
+        ] {
+            assert!(!filename_ok(bad), "{bad:?}");
+        }
+        assert!(!filename_ok(&"x".repeat(256)));
     }
 }

@@ -38,12 +38,12 @@ fn clean_note(raw: Option<&str>) -> Result<Option<String>, &'static str> {
     let Some(raw) = raw else {
         return Ok(None);
     };
-    let text = raw.replace("\r\n", "\n");
+    let text = domain::text::normalise_newlines(raw);
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
-    if text.chars().any(|c| c.is_control() && c != '\n') {
+    if !text.chars().all(domain::text::multiline_char_ok) {
         return Err("bad_characters");
     }
     if text.chars().count() > MAX_FLAG_NOTE_CHARS {

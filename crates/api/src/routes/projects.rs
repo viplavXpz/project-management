@@ -435,6 +435,7 @@ async fn counters(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateProject {
     pub company_id: Uuid,
     pub code: String,
@@ -500,12 +501,14 @@ async fn create(
     body: Result<Json<CreateProject>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     require(&p, Cap::ProjectCreate)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let code = clean(&body.code, CODE_MAX_CHARS, "invalid_code")?;
-    // A code is an identifier people type and read out: no spaces or control characters.
-    if code.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    // A code is an identifier people type and read out: plain ASCII letters, digits, dash,
+    // underscore and dot. No spaces, emoji, right-to-left text or look-alike letters (FUZZ-10).
+    if !code
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
         return Err(ApiError::Unprocessable("invalid_code"));
     }
     let name = clean(&body.name, NAME_MAX_CHARS, "invalid_name")?;
@@ -572,11 +575,16 @@ async fn create(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateProject {
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub name: Option<String>,
     /// An empty string clears the job type.
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub job_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub round_limit: Option<i32>,
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub feedback_send_mode: Option<String>,
 }
 
@@ -595,9 +603,7 @@ async fn update(
 ) -> Result<Response, ApiError> {
     let id = parse_project_id(&raw)?;
     require_in(&p, Cap::ProjectEdit, id)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let name = body
         .name
         .as_deref()

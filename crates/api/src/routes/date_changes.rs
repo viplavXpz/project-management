@@ -11,9 +11,9 @@
 //!   the studio recorded on the client's behalf carries `on_behalf` (the client: how, when and
 //!   the note; the studio adds the recorder).
 //! - `POST /api/date-changes/{id}/decide {approve, note?}` (`date_change.decide`): `204`;
-//!   `409 already_decided`; `422 plan_sent | planned_end_after_new_date | dates_out_of_order |
+//!   `409 already_decided | request_withdrawn`; `422 plan_sent | planned_end_after_new_date | dates_out_of_order |
 //!   request_stale` (approvals only).
-//! - `POST /api/date-changes/{id}/withdraw` (`date_change.request`): `204`; `409 already_decided`.
+//! - `POST /api/date-changes/{id}/withdraw` (`date_change.request`): `204`; `409 already_decided | request_withdrawn`.
 //! - `POST /api/date-changes/{id}/record-decision {approve, agreed}` (`client_decision.record`
 //!   on the request's project): the client's decision, recorded on their behalf (Plan 3B D7),
 //!   under the client's rules. `204`; `409 already_decided`; `422` as `decide` plus the
@@ -161,9 +161,7 @@ async fn create(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::DateChangeRequest, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = request_input(body.milestone_id, body.kind, body.to_date, &body.reason)?;
     let now = state.clock.now();
     let (id, warning) = with_user(&state.db, p.user_id, async |c| {
@@ -385,9 +383,7 @@ async fn decide(
     body: Result<Json<DecideBody>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let id: DateChangeId = parse_id(&raw)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let note = body
         .note
         .as_deref()
@@ -413,6 +409,7 @@ async fn decide(
             }
             DecideOutcome::Declined => Ok(()),
             DecideOutcome::AlreadyDecided => Err(ApiError::Conflict("already_decided")),
+            DecideOutcome::Withdrawn => Err(ApiError::Conflict("request_withdrawn")),
             DecideOutcome::NotFound => Err(ApiError::NotFound),
             DecideOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
         }
@@ -494,6 +491,7 @@ async fn record_decision(
             }
             DecideOutcome::Declined => Ok(()),
             DecideOutcome::AlreadyDecided => Err(ApiError::Conflict("already_decided")),
+            DecideOutcome::Withdrawn => Err(ApiError::Conflict("request_withdrawn")),
             DecideOutcome::NotFound => Err(ApiError::NotFound),
             DecideOutcome::Refused(code) => Err(ApiError::Unprocessable(code)),
         }
@@ -532,9 +530,7 @@ async fn record_change(
     let project: ProjectId = parse_project_id(&raw)?;
     require_in(&p, Cap::DateChangeRequest, project)?;
     require_in(&p, Cap::ClientDecisionRecord, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let input = request_input(body.milestone_id, body.kind, body.to_date, &body.reason)?;
     let now = state.clock.now();
     let (id, warning) = with_user(&state.db, p.user_id, async |c| {

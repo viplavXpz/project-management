@@ -3,7 +3,7 @@
 //! - `GET  /api/me/notices?before=&limit=&category=`: the caller's own notices, newest first
 //!   (keyset paging; `next` is the id to pass as `before`).
 //! - `GET  /api/me/notices/unread`: `{count}`.
-//! - `POST /api/me/notices/read {ids?}`: mark these (none given: all) read. `204`. A preview
+//! - `POST /api/me/notices/read {ids?}`: mark these read, or all with `{all: true}`. `204`; any other body is `400`. A preview
 //!   session is refused `403 preview_read_only` by the guard.
 //! - `GET  /api/notify/link/{id}`: `{href}` when the caller may open the notice's target, else
 //!   the identical `404`. The notice is marked read when the caller is its recipient (not in
@@ -79,8 +79,11 @@ pub struct UnreadCount {
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ReadBody {
-    /// Notices to mark read; leave out for all.
+    /// Notices to mark read.
     pub ids: Option<Vec<NoticeId>>,
+    /// `true` marks every notice read. Required for "all": an empty or unrecognised body used
+    /// to mark them all (FUZZ-5).
+    pub all: Option<bool>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -164,9 +167,14 @@ async fn unread(
 async fn mark_read(
     State(state): State<AppState>,
     Authed(p): Authed,
-    body: Option<Json<ReadBody>>,
+    body: Result<Json<ReadBody>, axum::extract::rejection::JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let ids = body.and_then(|Json(b)| b.ids);
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    let ids = match (body.all, body.ids) {
+        (Some(true), None) => None,
+        (None | Some(false), Some(ids)) => Some(ids),
+        _ => return Err(ApiError::InvalidRequest),
+    };
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         db::notices::mark_read(c, ids.as_deref(), now).await

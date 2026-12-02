@@ -342,9 +342,6 @@ async fn request_code(
     headers: HeaderMap,
     body: Result<Json<CodeRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let Ok(Json(req)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
     // A browser keeps its binding cookie across requests, whatever the outcome of this one (sent,
     // rate-limited, unknown identifier): rotating it would strand codes the person already holds
@@ -358,6 +355,7 @@ async fn request_code(
         .map(|ip| rate_limit::limit_key(ip).to_string());
 
     // Every request gets a database-generated challenge id; only eligible ones are delivered.
+    let Json(req) = body.map_err(ApiError::bad_json)?;
     let known_user = known_device(&state, &headers, now);
     let (challenge_id, delivery) =
         plan_send(&state, &req, ip.as_deref(), now, &bind, known_user).await?;
@@ -384,6 +382,13 @@ async fn request_code(
 struct VerifyRequest {
     challenge_id: Uuid,
     code: String,
+}
+
+/// The code as typed or pasted, without spaces and dashes ("123 456" is the code 123456).
+pub fn tidy_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
 }
 
 pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
@@ -415,13 +420,16 @@ async fn verify_code(
     let bind = cookies::get(&headers, BIND_COOKIE)
         .and_then(|v| BindToken::decode(&v))
         .ok_or(ApiError::InvalidCode)?;
-    if !is_well_formed(&req.code) {
+    // A code pasted from a message often carries spaces or a dash ("123 456"): the same code
+    // (FUZZ-19).
+    let code = tidy_code(&req.code);
+    if !is_well_formed(&code) {
         return Err(ApiError::InvalidCode);
     }
     let now = state.clock.now();
     let binding = bind.binding_hash();
     let hash =
-        code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &req.code).map_err(bad_key)?;
+        code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &code).map_err(bad_key)?;
 
     // Autocommit on the pool: the attempt count must persist even when verification fails.
     let known_user = known_device(&state, &headers, now);

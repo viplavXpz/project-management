@@ -826,9 +826,7 @@ async fn create(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::CommentCreate, project)?;
     let version: VersionId = parse_id(&raw_version)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let anchor = body.anchor.input()?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
@@ -867,9 +865,7 @@ async fn edit(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::CommentCreate, project)?;
     let id: CommentId = parse_id(&raw_comment)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let anchor = body.anchor.map(AnchorBody::input).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
@@ -935,10 +931,8 @@ async fn held_back(
         return Err(ApiError::NotFound);
     }
     let id: CommentId = parse_id(&raw_comment)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         if !client_powers(&p, project, send_mode(c, project).await?).send {
             return Err(ApiError::NotFound);
@@ -995,9 +989,7 @@ async fn create_logged(
     let project = parse_project_id(&raw_project)?;
     require_record(&p, project)?;
     let version: VersionId = parse_id(&raw_version)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let anchor = body.anchor.input()?;
     let now = state.clock.now();
     let id = with_user(&state.db, p.user_id, async |c| {
@@ -1034,9 +1026,7 @@ async fn edit_logged(
     require_record(&p, project)?;
     let version: VersionId = parse_id(&raw_version)?;
     let id: CommentId = parse_id(&raw_comment)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let anchor = body.anchor.map(AnchorBody::input).transpose()?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {

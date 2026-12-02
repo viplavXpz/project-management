@@ -13,11 +13,13 @@ pub mod error;
 // Plan 8: H3 decision-history export (rows, CSV, HTML).
 pub mod export;
 pub mod extract;
+pub mod idempotency;
 // Plan 7: live updates (S6).
 pub mod live;
 pub mod openapi;
 pub mod ops;
 pub mod preview_guard;
+pub mod project_gate;
 #[cfg(feature = "test-endpoints")]
 pub mod review_fixture;
 pub mod routes;
@@ -121,11 +123,20 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(test_support_client_home::router())
         .merge(test_support_notify::router())
         .merge(test_support_hooks::router());
+    // PERM-3, FUZZ-1: a project the caller cannot see is `404`, an archived one is read-only for
+    // planning writes, before any handler reads the body. Inside the record limit below, which
+    // counts attempts however the request ends.
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        project_gate::layer,
+    ));
     // Plan 8 H4: inside the session context (the session is known), before every handler.
     let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         abuse::record_limit,
     ));
+    // RACE-6: `Idempotency-Key` on the create endpoints (needs the session, so inside it).
+    let app = app.layer(axum::middleware::from_fn(idempotency::layer));
     let app = app.layer(axum::middleware::from_fn_with_state(
         state.clone(),
         preview_guard::session_context,
@@ -147,6 +158,7 @@ pub fn build_app(state: AppState) -> axum::Router {
     ));
     app.merge(live)
         // Plan 8 H6: the cross-site guard and `no-store`, outermost after the request log.
+        .layer(axum::middleware::from_fn(security::json_errors))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::layer,

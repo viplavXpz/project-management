@@ -253,9 +253,7 @@ async fn set_note(
 ) -> Result<Response, ApiError> {
     let (project, file) = ids(&raw_project, &raw_file)?;
     require_in(&p, Cap::ProjectView, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.note.as_deref().is_some_and(crate::scope::has_control) {
         return Err(ApiError::Unprocessable("invalid_note"));
     }

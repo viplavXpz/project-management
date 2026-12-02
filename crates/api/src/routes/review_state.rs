@@ -332,10 +332,8 @@ async fn reopen(
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::VersionShare, project)?;
     let milestone: MilestoneId = parse_id(&raw_m)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         let belongs: bool = sqlx::query_scalar(
             "select exists (select 1 from app.milestones where id = $1 and project_id = $2)",

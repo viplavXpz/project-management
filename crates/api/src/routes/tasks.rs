@@ -176,6 +176,7 @@ fn audit(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTask {
     pub name: String,
     pub planned_start: NaiveDate,
@@ -204,9 +205,7 @@ async fn create(
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::TaskEdit, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
@@ -247,9 +246,13 @@ async fn create(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateTask {
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub planned_start: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "crate::routes::milestones::not_null")]
     pub planned_end: Option<NaiveDate>,
     /// A person, or `null` to unassign; absent leaves the assignee alone.
     #[serde(default, deserialize_with = "present")]
@@ -274,9 +277,7 @@ async fn update(
     require_in(&p, Cap::TaskEdit, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
     let task: TaskId = parse_id(&raw_task)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     if body.assignee_user_id.is_some() {
         require_in(&p, Cap::TaskAssign, project)?;
     }
@@ -362,6 +363,7 @@ async fn remove(
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskStatusBody {
     pub status: WorkStatus,
 }
@@ -383,10 +385,8 @@ async fn set_status(
     require_in(&p, Cap::TaskEdit, project)?;
     let milestone: MilestoneId = parse_id(&raw_milestone)?;
     let task: TaskId = parse_id(&raw_task)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         owned_task(c, project, milestone, task).await?;
         outcome(db::tasks::set_status(c, task, body.status, now).await?)?;

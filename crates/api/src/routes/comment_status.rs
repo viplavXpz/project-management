@@ -65,10 +65,8 @@ async fn act(
     if p.side != Side::Studio || !(may_any || can(&p, Cap::CommentResolveOwn, Some(project))) {
         return Err(ApiError::NotFound);
     }
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     let status = with_user(&state.db, p.user_id, async |c| {
         outcome(
             db::comment_status::studio_action(

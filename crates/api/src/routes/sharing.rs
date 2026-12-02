@@ -223,10 +223,8 @@ async fn withdraw(
 ) -> Result<Response, ApiError> {
     let (project, version) = ids(&raw_project, &raw_version)?;
     require_in(&p, Cap::VersionShare, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         outcome(db::versions::withdraw(c, project, version, &body.reason, p.user_id, now).await?)
     })
@@ -254,10 +252,8 @@ async fn project_watermark(
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::WatermarkManage, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         outcome(
             db::versions::set_project_watermark(c, project, body.enabled, p.user_id, now).await?,
@@ -291,10 +287,8 @@ async fn version_watermark(
 ) -> Result<Response, ApiError> {
     let (project, version) = ids(&raw_project, &raw_version)?;
     require_in(&p, Cap::WatermarkManage, project)?;
-    let Ok(Json(body)) = body else {
-        return Err(ApiError::InvalidRequest);
-    };
     let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
     with_user(&state.db, p.user_id, async |c| {
         outcome(db::versions::set_watermark(c, project, version, body.mode, p.user_id, now).await?)
     })
