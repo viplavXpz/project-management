@@ -28,15 +28,17 @@ export function nameList(names: string[]): string {
 /**
  * Every comment has a number from the start. A sent one has its own; an unsent one shows the
  * number it gets when all are sent: the next after the highest known, in the order written.
+ * Those likely to stay behind (disputed, left out) come last, so sending the rest changes none.
  */
-export function shownNumbers(comments: Comment[], known: number[] = []): Map<string, number> {
+export function shownNumbers(comments: Comment[], known: number[] = [], disputed: ReadonlySet<string> = new Set()): Map<string, number> {
 	const out = new Map<string, number>();
 	let top = 0;
 	for (const n of [...known, ...comments.map((c) => c.number ?? 0)]) top = Math.max(top, n);
 	for (const c of comments) if (c.number != null) out.set(c.id, c.number);
+	const behind = (c: Comment) => Number(disputed.has(c.id) || (!isStudioComment(c) && !!c.held_back_by_name));
 	const unsent = comments
 		.filter((c) => c.number == null && isUnsent(c))
-		.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+		.sort((a, b) => behind(a) - behind(b) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 	for (const c of unsent) out.set(c.id, ++top);
 	return out;
 }
@@ -53,6 +55,11 @@ export interface Change {
 	item: string;
 	/** The studio says it is made in this version. */
 	made: boolean;
+	/** The studio will not make it, and why. */
+	declined?: boolean;
+	reason?: string | null;
+	/** Sent back to the studio already: there is nothing more to answer. */
+	back?: boolean;
 	answer: Answer;
 	/** It was answered, or it was displayed. Never a scroll past (M5). */
 	looked: boolean;
@@ -64,9 +71,19 @@ export interface NotMade {
 	number?: number | null;
 	body: string;
 	item: string;
+	declined?: boolean;
+	reason?: string | null;
 }
 
-/** The changes of a version: what it says it fixed, and what is still open from before. */
+/** Of the comments of earlier versions, those declined since the client got the version before this one
+ *  (`since`): an older refusal was in that version's review. */
+export function declinedOf(earlier: Comment[], since: string | null | undefined): NotMade[] {
+	return earlier
+		.filter((c) => !isStudioComment(c) && c.status === 'not_changing' && (!since || Date.parse(c.updated_at) > Date.parse(since)))
+		.map((c) => ({ comment_id: c.id, number: c.number, body: c.body, item: c.slot_name, declined: true, reason: c.not_changing_reason }));
+}
+
+/** The changes of a version: what it says it fixed, what is still open from before, and what was declined. */
 export function changesOf(
 	comments: Comment[],
 	notMade: NotMade[],
@@ -76,14 +93,17 @@ export function changesOf(
 	const again = new Set(comments.filter((c) => isUnsent(c) && c.reopens).map((c) => c.reopens!));
 	const made: Change[] = [];
 	for (const c of comments) {
-		if (isStudioComment(c) || (c.status !== 'changed' && c.status !== 'confirmed')) continue;
-		const answer: Answer = again.has(c.id) ? 'not_yet' : c.pending_verdict || c.status === 'confirmed' ? 'good' : null;
+		// One that was sent back stays in the count: it was asked for, and the list must not shrink.
+		const back = c.status === 'reopened' && !isStudioComment(c) && c.addressed_in_client_number != null;
+		if (isStudioComment(c) || (c.status !== 'changed' && c.status !== 'confirmed' && !back)) continue;
+		const answer: Answer = back || again.has(c.id) ? 'not_yet' : c.pending_verdict || c.status === 'confirmed' ? 'good' : null;
 		made.push({
 			id: c.id,
 			number: c.number ?? null,
 			body: c.body,
 			item: c.slot_name,
 			made: true,
+			...(back ? { back } : {}),
 			answer,
 			looked: answer !== null || looked.has(c.id)
 		});
@@ -94,6 +114,7 @@ export function changesOf(
 		body: c.body,
 		item: c.item,
 		made: false,
+		...(c.declined ? { declined: true, reason: c.reason } : {}),
 		answer: again.has(c.comment_id) ? 'not_yet' : fine.has(c.comment_id) ? 'fine' : null,
 		looked: fine.has(c.comment_id) || looked.has(c.comment_id)
 	}));
@@ -109,9 +130,16 @@ export function approveLabel(changes: Change[]): string {
 	return changes.length === 1 ? 'It looks good, approve' : `All ${changes.length} look good, approve`;
 }
 
-/** "What you asked for: 7 of 8 made". */
+/** "What you asked for: 7 of 8 made, 1 not changing". */
 export function madeLine(changes: Change[]): string {
-	return `What you asked for: ${changes.filter((c) => c.made).length} of ${changes.length} made`;
+	const no = changes.filter((c) => c.declined).length;
+	return `What you asked for: ${changes.filter((c) => c.made).length} of ${changes.length} made${no ? `, ${no} not changing` : ''}`;
+}
+
+/** Under a change that is not in this version: "Not made yet", "Not changing: <reason>". */
+export function notMadeText(c: Pick<Change, 'declined' | 'reason'>): string {
+	if (!c.declined) return 'Not made yet';
+	return c.reason?.trim() ? `Not changing: ${c.reason.trim()}` : 'Not changing';
 }
 
 // ---- The bar --------------------------------------------------------------------------------
@@ -256,6 +284,8 @@ export function clientBar(i: ClientBarInput): Bar {
 			label: i.tickedBack === n ? `Send ${count(n, 'change')} back` : `Send ${count(n, 'comment')}`
 		};
 		const cost = roundCost(p, studio);
+		// They handed over to the lead: sending stays possible, never the loud thing (S9).
+		if (!p.powers.approve && p.ready.done && leads.length) return { note: [first, knows], second: send, menu: [] };
 		// A reviewer's own thing is "I'm done"; Send is beside it (owner: any member may send).
 		if (!p.powers.approve && tell) {
 			return { note: [first, `${nameList(leads)} or you can send. ${cost}`], main: tell, second: { ...send, label: `Send ${n}`, name: send.label }, menu: [] };
@@ -291,12 +321,15 @@ export function clientBar(i: ClientBarInput): Bar {
 
 	if (i.changes.length > 0) {
 		const seen = i.changes.filter((c) => c.looked).length;
-		const missing = i.changes.filter((c) => !c.made).length;
+		const no = i.changes.filter((c) => c.declined).length;
+		const yet = i.changes.filter((c) => !c.made).length - no;
+		const missing = [yet && `${count(yet, 'change')} not made yet`, no && `${yet ? no : count(no, 'change')} not being made`].filter(Boolean).join(', ');
 		const all = seen === i.changes.length;
 		const note = [
 			all ? 'You looked at every change' : `${seen} of ${i.changes.length} looked at`,
-			missing ? `${count(missing, 'change')} not made yet` : i.due
+			missing || i.due
 		].filter(Boolean);
+		if (!approve && p.ready.done && leads.length) note.push(knows);
 		if (!approve) return { note, main: tell, second: checks, menu: [] };
 		const menu = checks ? [checks] : [];
 		// 5a: the approval is the main button only once every change was looked at.

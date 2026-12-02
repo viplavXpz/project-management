@@ -79,6 +79,40 @@ export function keepRoom(userId: string, versionId: string, m: RoomMemory, store
 	}
 }
 
+// Which items were opened is kept on the device, per person: signing in again or a new tab must not
+// say "You have not opened" about them. It holds item ids only, so signing out leaves it.
+const openedKey = (userId: string, versionId: string) => `xp:opened:${userId}:${versionId}`;
+
+function deviceStore(): Store | null {
+	try {
+		return typeof localStorage === 'undefined' ? null : localStorage;
+	} catch {
+		return null;
+	}
+}
+
+export function readOpened(userId: string, versionId: string, store: Store | null = deviceStore()): string[] {
+	try {
+		const ids: unknown = JSON.parse(store?.getItem(openedKey(userId, versionId)) ?? '[]');
+		return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+	} catch {
+		return [];
+	}
+}
+
+export function keepOpened(userId: string, versionId: string, ids: string[], store: Store | null = deviceStore()): void {
+	try {
+		if (ids.length > 0) store?.setItem(openedKey(userId, versionId), JSON.stringify(ids));
+	} catch {
+		// Storage full or blocked: the tab still knows.
+	}
+}
+
+/** Opened: shown here before, or it has a comment of one's own (S4). */
+export function openedItems(shown: string[], comments: { item_id: string; mine: boolean }[]): Set<string> {
+	return new Set([...shown, ...comments.filter((c) => c.mine).map((c) => c.item_id)]);
+}
+
 /** Forget every kept text of this tab (signing out). */
 export function clearDrafts(store: Store | null = defaultStore()): void {
 	try {

@@ -21,6 +21,7 @@
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { dismissUndo } from '$lib/ui/toast.svelte';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
 	import type { FixOption } from '$lib/upload/add-files';
 	import type { Action, MenuEntry } from '$lib/ui/types';
@@ -29,7 +30,7 @@
 	import SendDialog from './SendDialog.svelte';
 	import ShareDialog from './ShareDialog.svelte';
 	import { isStudioPanel, type ListedComment, type ListedItem, type RoundPanel, type RoundPanelClient, type RoundPanelStudio } from './dialogs';
-	import { approveLabel, clientBar, count, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
+	import { approveLabel, clientBar, count, notMadeText, startTicked, studioBar, type Bar, type BarButton, type Change, type StudioBarInput } from './room-rules';
 	import { isStudioComment, type Comment } from './types';
 
 	type StudioFacts = Omit<StudioBarInput, 'panel' | 'open' | 'unassigned' | 'disputed' | 'done' | 'mine' | 'mineDone' | 'currentNumber' | 'due' | 'person'>;
@@ -189,9 +190,16 @@
 
 	const client = $derived(panel && !isStudioPanel(panel) ? (panel as RoundPanelClient) : null);
 	const studio = $derived(panel && isStudioPanel(panel) ? (panel as RoundPanelStudio) : null);
+	// Approved: what an Undo would bring back can no longer be added.
+	const approved = $derived(panel && !!panel.approved);
+	let wasOpen = false;
+	$effect(() => {
+		if (approved && wasOpen) untrack(dismissUndo);
+		wasOpen = approved === false;
+	});
 	const listed = $derived<ListedItem[]>(items.map((i) => ({ ...i, approved: !!panel?.approved_items?.includes(i.id) })));
 	const studioName = $derived(contact ? firstName(contact.name) : 'the studio');
-	const missing = $derived(changes.filter((c) => !c.made).map((c) => ({ id: c.id, body: c.body, item: c.item })));
+	const missing = $derived(changes.filter((c) => !c.made).map((c) => ({ id: c.id, body: c.body, item: c.declined ? `${c.item}. ${notMadeText(c)}` : c.item })));
 	const WITH_STUDIO = new Set(['with_studio', 'being_changed', 'reopened']);
 	/** Sent on this version and still with the studio: approving leaves them unmade (CLIENT-9). */
 	const waiting = $derived(rawComments.filter((c) => !isStudioComment(c) && c.version_id === versionId && WITH_STUDIO.has(c.status)));

@@ -18,7 +18,7 @@
 	import Still from './Still.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { deliveryLine, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
+	import { askWhom, deliveryLine, extraWaits, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
 
 	let { id, project, others, milestones, plan, dateChanges, progress, review, questions, can }: {
 		id: string;
@@ -58,6 +58,8 @@
 	const contact = $derived(progress.contact);
 	const email = $derived(mailTo(contact, `About ${project.name}`));
 	const finals = $derived(progress.files_ready);
+	/** An extra round waits for the studio's yes: who answers it. */
+	const asked = $derived(extraWaits(progress, review) ? askWhom(contact) : '');
 	const waiting = $derived(progress.needs_you.some((n) => n.can_act));
 	const planning = $derived(progress.needs_you.some((n) => n.can_act && n.kind !== 'review'));
 	const seen = $derived(can.includes('version.view_shared') ? progress.latest_seen : null);
@@ -141,7 +143,7 @@
 				{#if fresh && wrong && can.includes('plan.confirm')}<a href={wrong}>Confirmed by mistake? Email {firstName(contact!.name)}</a>{/if}
 			</p>
 		{/if}
-		<p class="agreed" data-testid="rounds-used">{roundsLine(project)}</p>
+		<p class="agreed" data-testid="rounds-used">{roundsLine(project, asked)}</p>
 	</section>
 
 	<nav aria-label="More about this project">
@@ -203,7 +205,7 @@
 	/* The columns of Steps. */
 	.head {
 		display: grid;
-		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.8fr);
+		grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 1fr);
 		gap: var(--space-4);
 		padding-bottom: var(--space-2);
 		border-bottom: 1px solid var(--border);

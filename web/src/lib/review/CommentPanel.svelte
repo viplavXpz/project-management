@@ -19,7 +19,7 @@
 	import CommentCard from './CommentCard.svelte';
 	import VerdictButtons from './VerdictButtons.svelte';
 	import { filterBoard, selectableIds, toggleAll, toggleOne, type BoardFilters } from './board';
-	import { madeLine, type Change } from './room-rules';
+	import { madeLine, notMadeText, type Change } from './room-rules';
 	import { studioStatusText } from './vocabulary';
 	import type { CommentStore } from './store.svelte';
 	import { isStudioComment, isUnsent, type Comment, type CommentStudio } from './types';
@@ -44,6 +44,7 @@
 		onopen,
 		onnotyet,
 		onfine,
+		onchangeanswer,
 		allGoodFor,
 		onallgood,
 		onanswered,
@@ -73,6 +74,8 @@
 		onopen: (c: Comment) => void;
 		onnotyet?: (id: string) => void;
 		onfine?: (id: string, on: boolean) => void;
+		/** Looks good after Not yet. Answers why not, or ''. */
+		onchangeanswer?: (c: Change) => Promise<string>;
 		allGoodFor?: (item: string) => string[];
 		onallgood?: (ids: string[]) => Promise<void>;
 		onanswered?: () => void;
@@ -142,7 +145,7 @@
 	const unsent = $derived(visible.filter(isUnsent));
 	const asked = $derived(visible.filter((c) => !isUnsent(c) && changeOf.has(c.id)));
 	const sent = $derived(visible.filter((c) => !isUnsent(c) && !changeOf.has(c.id)));
-	/** Changes not made yet: their words come from the version they were asked on. */
+	/** Changes not made yet or declined: their words come from the version they were asked on. */
 	const notMade = $derived(changes.filter((c) => !c.made));
 	const notSent = $derived(unsent.length > 0 && unsent.every((c) => !isStudioComment(c) && c.not_sent));
 	const flat = $derived([...groups(unsent), ...groups(asked), ...groups(sent)].flatMap((g) => g.rows));
@@ -268,10 +271,10 @@
 		onlog={studio && onlog && c.side === 'client' && c.status === 'addressed' && c.addressed_in === store.version ? onlog : undefined}
 		onnote={studio && !rows && onnote && c.side === 'client' && !isUnsent(c) ? onnote : undefined}
 		thumb={rows && studio ? thumb : undefined}
-		extra={ch && mayAnswer && onnotyet && onfine ? answer : undefined}
+		extra={ch && !ch.back && mayAnswer && onnotyet && onfine ? answer : undefined}
 	/>
 	{#snippet answer()}
-		<VerdictButtons projectId={store.project} change={ch!} onnotyet={onnotyet!} onfine={onfine!} {onanswered} />
+		<VerdictButtons projectId={store.project} change={ch!} onnotyet={onnotyet!} onfine={onfine!} {onchangeanswer} {onanswered} />
 	{/snippet}
 	{#snippet thumb()}
 		<BoardThumb projectId={store.project} commentId={c.id} hasSnapshot={(c as CommentStudio).has_snapshot} alt="{c.anchor.frame != null ? `Frame ${c.anchor.frame + 1} of ` : 'View of '}{c.slot_name}" />
@@ -400,9 +403,9 @@
 							<span class="num" aria-hidden="true">{ch.number ?? ''}</span>
 							<div>
 								<p class="strong">{ch.body}</p>
-								<p class="warn">{ch.item}. Not made yet</p>
+								<p class="warn">{ch.item}. {notMadeText(ch)}</p>
 								{#if mayAnswer && onnotyet && onfine}
-									<VerdictButtons projectId={store.project} change={ch} {onnotyet} {onfine} {onanswered} />
+									<VerdictButtons projectId={store.project} change={ch} {onnotyet} {onfine} {onchangeanswer} {onanswered} />
 								{/if}
 							</div>
 						</li>
