@@ -109,7 +109,7 @@ on(-41, '10:40', async () => {
 on(-41, '11:30', async () => { await give(pr.spring, pr.spring.c, meera); });
 on(-40, '16:00', async () => { const p = pr.spring; await made(meera, p, p.c); await version(meera, p, 'still', 'v2', { Jar: 'spring-jar-v2.png' }); await address(p, 'v2', p.c); await share(p, 'v2'); });
 on(-39, '12:10', async () => { const p = pr.spring; await verify(nils, p, p.c); await approve(nils, p, 'v2'); });
-on(-35, '14:00', async (c) => { const p = pr.spring; const r = await lena.post(`/api/projects/${p.id}/date-changes`, { milestone_id: p.m.final, kind: 'move', to_date: c.D(-25), reason: 'The film needs one more day of rendering for the 4K master.' }); p.dc = r.id; });
+on(-35, '14:00', async (c) => { const p = pr.spring; const r = await lena.post(`/api/projects/${p.id}/date-changes`, { milestone_id: p.m.final, kind: 'move', to_date: c.D(-25), reason: 'The film needs two more days of rendering for the 4K master.' }); p.dc = r.id; });
 on(-34, '09:50', async () => { await nils.post(`/api/date-changes/${pr.spring.dc}/decide`, { approve: true }); });
 on(-33, '17:10', async () => { const p = pr.spring; await version(arjun, p, 'film', 'f1', { Film: 'spring-film-v1.mp4' }); await share(p, 'f1'); });
 on(-31, '11:00', async () => { await approve(nils, pr.spring, 'f1'); });
@@ -224,7 +224,7 @@ on(-17, '12:00', async (c) => {
 	await sam.code(); await confirm(sam, p);
 });
 on(-11, '15:30', async () => { const p = pr.travel; await version(meera, p, 'layout', 'l1', { Layout: 'travel-layout-v1.png' }); await share(p, 'l1'); });
-on(-9, '17:00', async (c) => { await lena.post(`/api/projects/${pr.travel.id}/versions/${pr.travel.v.l1}/record-approval`, { agreed: { via: 'call', agreed_on: c.D(-9), note: 'Sam approved the layout on our Friday call and asked us to go on.' } }); });
+on(-9, '17:00', async (c) => { await lena.post(`/api/projects/${pr.travel.id}/versions/${pr.travel.v.l1}/record-approval`, { agreed: { via: 'call', agreed_on: c.D(-9), note: 'Sam approved the layout on our call and asked us to go on.' } }); });
 on(-6, '13:30', async () => { const p = pr.travel; await version(meera, p, 'stills', 's1', { Set: 'travel-set-v1.png', 'Close-up': 'travel-close-v1.png' }); await share(p, 's1'); });
 on(-4, '10:20', async () => {
 	const p = pr.travel;
