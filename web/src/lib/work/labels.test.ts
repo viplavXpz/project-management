@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_LABEL, STATUS_OPTIONS, clientDateLabel, doneHint, dueLabel, fixPlaceLabel, fixSourceLabel, placeholderLabel, startLabel } from './labels';
 
 describe('startLabel', () => {
-	it('says started for a start before today', () => {
-		expect(startLabel('2026-12-02', '2026-12-05')).toBe('started 2 Dec');
+	it('says nothing for a planned start before today', () => {
+		expect(startLabel('2026-12-02', '2026-12-05')).toBe('');
 	});
 	it('says starts today on the day', () => {
 		expect(startLabel('2026-12-05', '2026-12-05')).toBe('starts today');
@@ -49,7 +49,7 @@ describe('doneHint', () => {
 		expect(doneHint({ can_set_done: false, milestone: { kind: 'review' } })).toBe('Done when the client approves');
 	});
 	it('explains a delivery task', () => {
-		expect(doneHint({ can_set_done: false, milestone: { kind: 'delivery' } })).toBe('Done when the files are released');
+		expect(doneHint({ can_set_done: false, milestone: { kind: 'delivery' } })).toBe('Done when the files are delivered');
 	});
 });
 

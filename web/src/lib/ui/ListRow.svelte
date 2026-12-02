@@ -178,22 +178,22 @@
 	/* Two lines: name and status, then detail and date; the button gets its own line. */
 	@media (max-width: 767px) {
 		.row {
-			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-columns: minmax(0, 1fr) fit-content(55%);
 			grid-template-areas: 'name status' 'detail date' 'action action';
 			gap: 0 var(--space-3);
 			align-content: center;
 			padding: var(--space-2) 0;
 		}
 		.has-menu {
-			grid-template-columns: minmax(0, 1fr) auto var(--hit);
+			grid-template-columns: minmax(0, 1fr) fit-content(55%) var(--hit);
 			grid-template-areas: 'name status menu' 'detail date menu' 'action action action';
 		}
 		.has-lead {
-			grid-template-columns: var(--hit) minmax(0, 1fr) auto;
+			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(55%);
 			grid-template-areas: 'lead name status' 'lead detail date' 'action action action';
 		}
 		.has-lead.has-menu {
-			grid-template-columns: var(--hit) minmax(0, 1fr) auto var(--hit);
+			grid-template-columns: var(--hit) minmax(0, 1fr) fit-content(55%) var(--hit);
 			grid-template-areas: 'lead name status menu' 'lead detail date menu' 'action action action action';
 		}
 		.lead {
