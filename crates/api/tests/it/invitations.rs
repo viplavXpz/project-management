@@ -2033,3 +2033,63 @@ async fn revoke_and_resend_follow_the_invitation_scope(pool: PgPool) {
     let r = delete(h, "/api/admin/invitations/not-a-uuid", Some(&w.asha_s)).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
+
+/// NEW-3: a pending invitation to a project that was archived afterwards is answered like an
+/// expired one: no sign-in, no membership, the invitation stays unconsumed.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn invitation_to_an_archived_project_is_no_longer_valid(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let res = post(
+        h,
+        &format!("/api/projects/{}/invitations", w.p1),
+        Some(&w.riya_s),
+        project_invite("Dev", "dev@kestrel.com", h.roles.client_reviewer),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let before = emails(h, 1).await.len();
+    sqlx::query("update app.projects set archived_at = now() where id = $1")
+        .bind(w.p1.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+
+    let res = post(
+        h,
+        "/api/auth/code/request",
+        None,
+        json!({"identifier": "dev@kestrel.com", "channel": "email"}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+    let bind = cookie_value(&set_cookies(&res), "xp_otp_bind").expect("bind cookie");
+    let challenge = body_json(res).await["challenge_id"].clone();
+    let sent = emails(h, before + 1).await;
+    let code = first_code(&sent[before].text);
+    let res = h
+        .send(
+            Request::post("/api/auth/code/verify")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, format!("xp_otp_bind={bind}"))
+                .body(Body::from(
+                    json!({"challenge_id": challenge, "code": code}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["error"], "invalid_code");
+    let (ustatus, mstatus, accepted): (String, String, bool) = sqlx::query_as(
+        "select u.status, pm.status, i.accepted_at is not null from app.users u \
+         join app.project_members pm on pm.user_id = u.id \
+         join app.invitations i on i.user_id = u.id where u.email = 'dev@kestrel.com'",
+    )
+    .fetch_one(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        (ustatus.as_str(), mstatus.as_str(), accepted),
+        ("invited", "invited", false)
+    );
+}
