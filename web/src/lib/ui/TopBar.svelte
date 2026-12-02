@@ -14,7 +14,7 @@
 	import { BACK } from './icons';
 	import type { MenuEntry } from './types';
 
-	let { links = [], person, account, bell, focused }: {
+	let { links = [], person, account, bell, focused, mark = '' }: {
 		/** At most 4; the current one is light with a white line. */
 		links?: { label: string; href: string; current: boolean }[];
 		/** The signed-in person's name. */
@@ -24,6 +24,9 @@
 		bell?: Snippet;
 		/** The page's own head instead of the menu. */
 		focused?: { title: string; back: { label: string; href: string } };
+		/** Something needs this person in the account menu (Admin, 2 problems): a dot on the initials,
+		 *  and these words added to the menu's name. */
+		mark?: string;
 	} = $props();
 
 	const initials = $derived(
@@ -53,9 +56,9 @@
 	{/if}
 	<div class="end">
 		{@render bell?.()}
-		<Menu label="Account, {person}" items={account} align="end">
+		<Menu label="Account, {person}{mark ? `, ${mark}` : ''}" items={account} align="end">
 			{#snippet trigger({ props })}
-				<button {...props} type="button" class="btn icon" data-testid="account"><span class="initials" aria-hidden="true">{initials}</span></button>
+				<button {...props} type="button" class="btn icon" data-testid="account"><span class="initials" aria-hidden="true">{initials}{#if mark}<span class="dot" data-testid="account-mark"></span>{/if}</span></button>
 			{/snippet}
 		</Menu>
 	</div>
@@ -129,6 +132,7 @@
 		margin-left: auto;
 	}
 	.initials {
+		position: relative;
 		display: grid;
 		place-items: center;
 		width: 32px;
@@ -137,6 +141,17 @@
 		background: var(--surface-3);
 		color: var(--text-strong);
 		font: var(--t-tiny);
+	}
+	/* Something needs this person: a white dot, never colour alone (the menu says what). */
+	.dot {
+		position: absolute;
+		top: -2px;
+		right: -2px;
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--text-strong);
+		border: 2px solid var(--bg);
 	}
 	/* One row on a phone: the menu's first entry is already the way home, so the name goes. */
 	@media (max-width: 767px) {

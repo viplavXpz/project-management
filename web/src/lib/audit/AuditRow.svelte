@@ -16,7 +16,7 @@
 	const note = $derived(typeof data.note === 'string' ? data.note : null);
 	/** The target's page, where one exists. */
 	const href = $derived(
-		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/admin/jobs' : null
+		row.project ? `/projects/${row.project.id}` : row.target_type === 'job' ? '/admin/health' : null
 	);
 	const detailText = $derived(JSON.stringify(row.data ?? {}, null, 2));
 </script>
@@ -57,8 +57,7 @@
 	</td>
 	<td data-label="Project">
 		{#if row.project}
-			{#if href}<a {href}>{row.project.code}</a>{:else}{row.project.code}{/if}
-			<span class="muted">{row.project.name}</span>
+			{#if href}<a {href}>{row.project.name}</a>{:else}{row.project.name}{/if}
 		{:else if href}
 			<a {href}>Open</a>
 		{:else}
@@ -79,15 +78,13 @@
 		color: var(--text-2);
 	}
 	.tag {
-		font-size: 13px;
-		padding: 1px var(--space-2);
-		border: 1px solid var(--border);
-		border-radius: 999px;
+		font: var(--t-label);
 		color: var(--text-2);
 		margin-left: var(--space-2);
 	}
 	.label {
-		font-weight: 600;
+		font: var(--t-strong);
+		color: var(--text-strong);
 	}
 	.recorded {
 		margin: var(--space-1) 0 0;
@@ -134,15 +131,13 @@
 	@media (max-width: 899px) {
 		tr {
 			display: block;
-			border: 1px solid var(--border);
-			border-radius: var(--radius-card, 8px);
-			margin-bottom: var(--space-3);
-			padding: var(--space-2) 0;
+			border-bottom: 1px solid var(--border);
+			padding: var(--space-3) 0;
 		}
 		td {
 			display: block;
 			border-top: 0;
-			padding: var(--space-1) var(--space-3);
+			padding: var(--space-1) 0;
 		}
 		td::before {
 			content: attr(data-label);

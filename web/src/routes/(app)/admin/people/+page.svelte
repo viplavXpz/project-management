@@ -1,14 +1,25 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
 	import { api } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import { afterSentence, beforeSentence, type PeopleNotice } from '$lib/admin/people-notices';
+	import { raiseSentence, raisesAccess } from '$lib/admin/roles';
+	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data';
+	import InviteDialog from '$lib/admin/InviteDialog.svelte';
 	import type { components } from '$lib/api/schema';
-	import { formatDay, formatInstant, istToday } from '$lib/format';
+	import { istToday, rowDay } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import InlineEdit from '$lib/ui/InlineEdit.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import Select from '$lib/ui/Select.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf, type MutateOptions } from '$lib/ui/mutate.svelte';
-	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data'; // Plan 8
+	import { toast } from '$lib/ui/toast.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
 
 	type User = components['schemas']['AdminUserView'];
 	type Role = components['schemas']['RoleView'];
@@ -19,12 +30,19 @@
 	/** Said after a change that left projects without anyone to decide (the studio then records for them). */
 	let notice = $state('');
 	const mutator = createMutator();
-	const waiting = $derived(mutator.busy ? 'true' : undefined);
-	let ready = $state(false);
-	onMount(() => (ready = true));
 	const canPreview = $derived(data.me.studio_caps.includes('preview_as.use'));
-	// Freelancer access can end today at the earliest (studio time).
 	const today = istToday();
+
+	let inviting = $state(false);
+	onMount(() => {
+		if (page.url.searchParams.get('invite') && data.canInvite) {
+			inviting = true;
+			// The address goes back to the plain list: the dialog is not a page.
+			const url = new URL(location.href);
+			url.searchParams.delete('invite');
+			replaceState(url, {});
+		}
+	});
 
 	// Nobody manages someone whose role holds more than their own, nor gives a role beyond their
 	// own (the API refuses both: role_exceeds_actor, preview_target_stronger). The same rule as
@@ -45,7 +63,8 @@
 	/** Whether the viewer may manage this person at all (themself always: their own role is theirs). */
 	const manageable = (u: User) => u.id === data.me.user_id || u.side !== 'studio' || within(u.role_id);
 	/** The roles the viewer may give this person (their current role stays listed, to show it). */
-	const roleOptions = (u: User) => data.roles.filter((r) => r.id === u.role_id || within(r.id));
+	const roleOptions = (u: User) =>
+		data.roles.filter((r) => r.id === u.role_id || within(r.id)).map((r) => ({ value: r.id, label: r.name }));
 
 	function status(u: User): string {
 		if (isErased(u)) return 'Data erased';
@@ -54,7 +73,23 @@
 		return { active: 'Active', invited: 'Invited', deactivated: 'Deactivated' }[u.status] ?? u.status;
 	}
 
-	/** Run an API call: its failure in plain language next to the table, or a toast and a reload. */
+	/** "Last here today", "yesterday", "Tue 22 Dec"; "Invited" or "Never" for someone who has not been. */
+	function lastHere(u: User): string {
+		if (!u.last_active_at) return u.status === 'invited' ? 'Invited' : 'Never here';
+		const day = new Date(new Date(u.last_active_at).getTime() + 330 * 60_000).toISOString().slice(0, 10);
+		if (day === today) return 'Last here today';
+		const yesterday = new Date(new Date(today).getTime() - 86_400_000).toISOString().slice(0, 10);
+		return day === yesterday ? 'Last here yesterday' : `Last here ${rowDay(day, today)}`;
+	}
+
+	/** The line after the name: how to tell two people apart, and anything unusual. */
+	function contact(u: User): string {
+		const how = u.email ?? u.phone ?? '';
+		const state = status(u);
+		return state === 'Active' ? how : how ? `${how}, ${state.toLowerCase()}` : state;
+	}
+
+	/** Run an API call: its failure in plain language next to the list, or a toast and a reload. */
 	async function run(
 		call: () => Promise<Response>,
 		done = '',
@@ -65,8 +100,8 @@
 		const result = await mutator.run<{ notices?: PeopleNotice[] }>(call, {
 			done,
 			...options,
-			onOk: (data) => {
-				notice = afterSentence(data?.notices);
+			onOk: (d) => {
+				notice = afterSentence(d?.notices);
 			}
 		});
 		message = messageOf(result, { confirmed });
@@ -81,30 +116,62 @@
 		});
 	}
 
+	// ---- role: raising asks, lowering acts at once with Undo (critique S13) ----
+	/** Bumped to draw a person's role list afresh when the choice was not kept. */
+	let redraw = $state<Record<string, number>>({});
+	const again = (u: User) => (redraw[u.id] = (redraw[u.id] ?? 0) + 1);
+
+	async function changeRole(u: User, roleId: string) {
+		if (!roleId || roleId === u.role_id) return;
+		const to = data.roles.find((r) => r.id === roleId);
+		const from = data.roles.find((r) => r.id === u.role_id);
+		if (!to) return;
+		if (raisesAccess(from, to)) {
+			const ok = await confirmAction({
+				title: `Make ${u.display_name} ${/^[aeiou]/i.test(to.name) ? 'an' : 'a'} ${to.name}?`,
+				body: raiseSentence(u.display_name, to),
+				confirmLabel: `Make ${to.name}`
+			});
+			if (!ok) return again(u);
+		}
+		const result = await run(() => patch(u, { role_id: roleId }), `${u.display_name} is now ${to.name}`, {
+			confirmed: true,
+			// Lowering can be taken back with the same call; raising was already asked.
+			undo: raisesAccess(from, to) || !u.role_id ? undefined : () => patch(u, { role_id: u.role_id! }),
+			onSettled: (r) => {
+				if (r.status !== 'ok') again(u);
+			}
+		});
+		return result;
+	}
+
+	// ---- deactivate: at once with Undo, unless it leaves a project without a decider ----
 	async function deactivate(u: User) {
 		if (mutator.busy) return;
-		const ok = await confirmAction({
-			title: `Deactivate ${u.display_name}?`,
-			body: "They are signed out straight away and can't sign in again until you reactivate them. Their history stays.",
-			after: beforeSentence(u),
-			confirmLabel: 'Deactivate',
-			danger: true
+		const after = beforeSentence(u);
+		if (after) {
+			const ok = await confirmAction({
+				title: `Deactivate ${u.display_name}?`,
+				body: "They are signed out straight away and can't sign in until you reactivate them. Their history stays.",
+				after,
+				confirmLabel: 'Deactivate',
+				danger: true
+			});
+			if (ok) await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated`, { confirmed: true });
+			return;
+		}
+		await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated`, {
+			undo: () => patch(u, { status: 'active' })
 		});
-		if (ok)
-			await run(() => patch(u, { status: 'deactivated' }), `${u.display_name} was deactivated.`, { confirmed: true });
 	}
 
 	/** Gate P-2: forget the wrong sign-in codes on their email and phone (audited). */
 	async function clearLock(u: User) {
 		if (mutator.busy) return;
-		await run(
-			() => api(fetch, clearLockHref(u.id), { method: 'POST' }),
-			'',
-			{
-				done: (d) => lockClearedText(u.display_name, (d as { cleared?: number } | null)?.cleared ?? 0),
-				invalidate: false
-			}
-		);
+		await run(() => api(fetch, clearLockHref(u.id), { method: 'POST' }), '', {
+			done: (d) => lockClearedText(u.display_name, (d as { cleared?: number } | null)?.cleared ?? 0),
+			invalidate: false
+		});
 	}
 
 	async function previewAs(u: User) {
@@ -127,7 +194,7 @@
 		if (!u.pending_invitation_id) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}/resend`, { method: 'POST' }),
-			`The invitation to ${u.display_name} was sent again.`
+			`Invitation sent to ${u.display_name} again`
 		);
 	}
 
@@ -144,7 +211,7 @@
 		if (!ok) return;
 		await run(
 			() => api(fetch, `/api/admin/invitations/${u.pending_invitation_id}`, { method: 'DELETE' }),
-			`${u.display_name}'s invitation was cancelled.`,
+			`${u.display_name}'s invitation was cancelled`,
 			{ confirmed: true }
 		);
 	}
@@ -165,43 +232,44 @@
 			danger: true
 		});
 		if (ok)
-			await run(() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.display_name} was deleted.`, {
+			await run(() => api(fetch, `/api/admin/users/${u.id}`, { method: 'DELETE' }), `${u.display_name} was deleted`, {
 				confirmed: true
 			});
 	}
 
-	/** The freelancer access end date being edited, by user id. */
-	let endDrafts: Record<string, string> = $state({});
-
-	async function saveAccessEnd(u: User) {
-		const access_ends_on = endDrafts[u.id];
-		if (!access_ends_on || access_ends_on === u.access_ends_on) return;
-		// Saved: its Save button goes, so focus goes to the date field.
-		await run(() => patch(u, { access_ends_on }), `${u.display_name}'s access end date was changed.`, {
-			fallback: () => endInputs[u.id],
-			onSettled: (r) => {
-				if (r.status === 'ok') delete endDrafts[u.id];
-			}
-		});
+	/** The "..." of one person: rare things, and the ones that need a word first. */
+	function menu(u: User): MenuEntry[] {
+		const items: MenuEntry[] = [];
+		if (canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id) {
+			items.push({ label: 'Preview as', onselect: () => void previewAs(u) });
+		}
+		if (u.pending_invitation_id) {
+			items.push({ label: 'Resend invitation', onselect: () => void resend(u) });
+			items.push({ label: 'Cancel invitation', danger: true, onselect: () => void revoke(u) });
+		}
+		if (!isErased(u) && u.status !== 'deactivated') {
+			items.push({ label: 'Clear sign-in lock', onselect: () => void clearLock(u) });
+		}
+		items.push({ label: 'Personal data', href: `/admin/people/${u.id}/data` });
+		if (u.status === 'deactivated' && !isErased(u)) {
+			items.push({
+				label: 'Reactivate',
+				onselect: () =>
+					void run(() => patch(u, { status: 'active' }), `${u.display_name} was reactivated`, {
+						undo: () => patch(u, { status: 'deactivated' })
+					})
+			});
+		}
+		if (neverGotIn(u)) items.push({ label: 'Delete', danger: true, onselect: () => void deleteInvitee(u) });
+		if (u.status === 'active') items.push({ label: 'Deactivate', danger: true, onselect: () => void deactivate(u) });
+		return items;
 	}
-	/** Each person's access end field and role select, by user id (where focus goes back to). */
-	const endInputs: Record<string, HTMLInputElement> = $state({});
-	const roleSelects: Record<string, HTMLSelectElement> = $state({});
 
-	/** The role being chosen for a person, by user id: applied with its own button, never on
-	 *  every arrow key (arrowing through the list would grant each role in turn). */
-	let roleDrafts: Record<string, string> = $state({});
+	const studio = $derived(data.users.filter((u) => u.side === 'studio'));
+	const clients = $derived(data.users.filter((u) => u.side !== 'studio'));
 
-	async function changeRole(u: User) {
-		const role_id = roleDrafts[u.id];
-		if (!role_id || role_id === u.role_id) return;
-		const role = data.roles.find((r) => r.id === role_id)?.name ?? 'the new role';
-		// Applied or refused: show the role they really have (its Change role button goes, so focus
-		// goes to the role select). A skip keeps the choice to retry.
-		await run(() => patch(u, { role_id }), `${u.display_name} is now ${role}.`, {
-			fallback: () => roleSelects[u.id],
-			onSettled: () => delete roleDrafts[u.id]
-		});
+	function accessEnd(u: User): boolean {
+		return u.is_freelancer && !!u.access_ends_on && u.status !== 'deactivated' && manageable(u);
 	}
 </script>
 
@@ -209,287 +277,93 @@
 	<title>People · Xperienz</title>
 </svelte:head>
 
-<div class="head">
-	<h1>People</h1>
-	{#if data.canInvite}
-		<a class="btn" href="/admin/people/invite">Invite someone</a>
-	{/if}
-</div>
+<PageHeader title="People">
+	{#snippet side()}
+		{#if data.canInvite}<button type="button" class="btn" onclick={() => (inviting = true)}>Invite</button>{/if}
+	{/snippet}
+</PageHeader>
 
 <FormMessage {message} />
 {#if notice}
 	<p class="notice" role="status" data-testid="people-notice">{notice}</p>
 {/if}
 
-<div class="table">
-	<table>
-		<thead>
-			<tr>
-				<th scope="col">Name</th>
-				<th scope="col">Side</th>
-				<th scope="col">Role</th>
-				<th scope="col">Status</th>
-				<th scope="col">Last active</th>
-				<th scope="col">Access ends</th>
-				<th scope="col"><span class="sr-only">Actions</span></th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each data.users as u (u.id)}
-				<tr>
-					<th scope="row">
-						<span class="person">{u.display_name}</span>
-						<span class="muted contact">{u.email ?? u.phone ?? ''}</span>
-					</th>
-					<td data-label="Side">{u.side === 'studio' ? 'Studio' : 'Client'}</td>
-					<td data-label="Role">
-						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated' && manageable(u)}
-							<span class="end">
-								<select
-									class="input slim"
-									aria-label={`Role for ${u.display_name}`}
-									bind:this={roleSelects[u.id]}
-									value={roleDrafts[u.id] ?? u.role_id ?? ''}
-									disabled={!ready}
-									onchange={(e) => (roleDrafts[u.id] = e.currentTarget.value)}
-								>
-									{#each roleOptions(u) as r (r.id)}
-										<option value={r.id}>{r.name}</option>
-									{/each}
-								</select>
-								{#if roleDrafts[u.id] && roleDrafts[u.id] !== u.role_id}
-									<button
-										type="button"
-										class="btn secondary slim"
-										aria-disabled={waiting}
-										aria-label={`Change role for ${u.display_name}`}
-										onclick={() => changeRole(u)}>Change role</button
-									>
-								{/if}
-							</span>
-						{:else}
-							{u.role_name ?? 'Per project'}
-						{/if}
-					</td>
-					<td data-label="Status">
-						{status(u)}
-						{#if u.pending_invitation_id && u.invitation_delivery_failed}
-							<span class="delivery-failed">Delivery failed: use Resend</span>
-						{/if}
-					</td>
-					<td data-label="Last active">{u.last_active_at ? formatInstant(u.last_active_at) : 'Never'}</td>
-					<td data-label="Access ends">
-						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated' && manageable(u)}
-							<span class="end">
-								<input
-									class="input slim"
-									type="date"
-									aria-label={`Access end date for ${u.display_name}`}
-									bind:this={endInputs[u.id]}
-									min={today}
-									value={endDrafts[u.id] ?? u.access_ends_on}
-									oninput={(e) => (endDrafts[u.id] = e.currentTarget.value)}
-								/>
-								{#if endDrafts[u.id] && endDrafts[u.id] !== u.access_ends_on}
-									<button
-										type="button"
-										class="btn secondary slim"
-										aria-disabled={waiting}
-										aria-label={`Save access end date for ${u.display_name}`}
-										onclick={() => saveAccessEnd(u)}>Save</button
-									>
-								{/if}
-							</span>
-						{:else}
-							{u.access_ends_on ? formatDay(u.access_ends_on) : '—'}
-						{/if}
-					</td>
-					<td class="actions">
-						{#if !manageable(u)}
-							<span class="muted above" data-testid="above-you">Their role has more access than yours.</span>
-						{:else}
-						{#if canPreview && u.status === 'active' && !u.access_ended && u.id !== data.me.user_id}
-							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Preview as {u.display_name}" onclick={() => previewAs(u)}>Preview as</button>
-						{/if}
-						{#if u.pending_invitation_id}
-							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Resend invitation to {u.display_name}" onclick={() => resend(u)}>Resend</button>
-							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Cancel invitation for {u.display_name}" onclick={() => revoke(u)}>Cancel invitation</button>
-						{/if}
-						{#if neverGotIn(u)}
-							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Delete {u.display_name}" onclick={() => deleteInvitee(u)}>Delete</button>
-						{/if}
-						{#if u.status === 'active'}
-							<button type="button" class="btn secondary slim" aria-disabled={waiting} aria-label="Deactivate {u.display_name}" onclick={() => deactivate(u)}>Deactivate</button>
-						{:else if u.status === 'deactivated' && !isErased(u)}
-							<button
-								type="button"
-								class="btn secondary slim"
-								aria-disabled={waiting}
-								aria-label="Reactivate {u.display_name}"
-								onclick={() => run(() => patch(u, { status: 'active' }), `${u.display_name} was reactivated.`)}
-								>Reactivate</button
-							>
-						{/if}
-						{#if !isErased(u) && u.status !== 'deactivated'}
-							<button
-								type="button"
-								class="btn secondary slim"
-								aria-disabled={waiting}
-								aria-label="Clear sign-in lock for {u.display_name}"
-								data-testid="clear-sign-in-lock"
-								onclick={() => clearLock(u)}>Clear sign-in lock</button
-							>
-						{/if}
-						<!-- Plan 8: a person's data (export and erasure) -->
-						<a class="btn secondary slim" href="/admin/people/{u.id}/data" aria-label="Personal data of {u.display_name}">Personal data</a>
-						{/if}
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+{#snippet people(users: User[])}
+	{#each users as u (u.id)}
+		<ListRow name={u.display_name} menu={manageable(u) ? menu(u) : []} testid="person-row">
+			{#snippet detail()}
+				<span class="contact">{contact(u)}</span>
+				{#if !manageable(u)}
+					<span class="above" data-testid="above-you">Their role has more access than yours.</span>
+				{/if}
+			{/snippet}
+			{#snippet date()}
+				{#if accessEnd(u)}
+					<InlineEdit
+						as="date"
+						label={`Access end date for ${u.display_name}`}
+						value={u.access_ends_on ?? ''}
+						min={today}
+						save={(access_ends_on) => patch(u, { access_ends_on })}
+						done={(d) => `${u.display_name}'s access now ends ${rowDay(d)}`}
+					/>
+				{:else if u.access_ends_on}
+					<span>Until {rowDay(u.access_ends_on)}</span>
+				{:else}
+					<span>{lastHere(u)}</span>
+				{/if}
+			{/snippet}
+			{#snippet status()}
+				{#if manageable(u) && u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated'}
+					{#key redraw[u.id] ?? 0}
+						<Select
+							label={`Role for ${u.display_name}`}
+							value={u.role_id ?? ''}
+							options={roleOptions(u)}
+							onValueChange={(v) => void changeRole(u, v)}
+						/>
+					{/key}
+				{:else}
+					<span>{u.role_name ?? (u.side === 'studio' ? '' : 'Per project')}</span>
+				{/if}
+			{/snippet}
+		</ListRow>
+	{/each}
+{/snippet}
+
+<List label="Studio" count={studio.length} hideLabel={clients.length === 0}>
+	{@render people(studio)}
+</List>
+
+{#if clients.length > 0}
+	<List label="At clients" count={clients.length}>
+		{@render people(clients)}
+	</List>
+{/if}
+
+<p class="roles"><a href="/admin/roles">What each role can do</a></p>
+
+{#if data.canInvite}
+	<InviteDialog bind:open={inviting} roles={data.roles} />
+{/if}
 
 <style>
 	.notice {
-		border: 1px solid var(--warning);
+		margin: 0 0 var(--space-4);
 		color: var(--warning);
-		border-radius: var(--radius-input);
-		padding: var(--space-3) var(--space-4);
-	}
-	.above {
-		font-size: 0.875em;
-		white-space: normal;
-	}
-	.delivery-failed {
-		display: block;
-		color: var(--warning);
-		font-size: 0.875em;
-	}
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-4);
-		flex-wrap: wrap;
-		margin-bottom: var(--space-4);
-	}
-	.head h1 {
-		margin: 0;
-	}
-	.table {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-card);
-		overflow: hidden;
-	}
-	table {
-		width: 100%;
-		border-collapse: collapse;
-		table-layout: auto;
-	}
-	th,
-	td {
-		/* Short values never break inside a word ("Studi/o"); only names and emails wrap. */
-		overflow-wrap: normal;
-		padding: var(--space-3) var(--space-4);
-		text-align: left;
-		vertical-align: middle;
-		border-bottom: 1px solid var(--border);
-	}
-	thead th {
-		color: var(--text-2);
-		font-weight: 500;
-		font-size: 13px;
-		white-space: nowrap;
-	}
-	tbody tr:last-child th,
-	tbody tr:last-child td {
-		border-bottom: 0;
-	}
-	td {
-		white-space: nowrap;
-	}
-	tbody th {
-		color: var(--text-strong);
-		font-weight: 600;
-		/* Very long names wrap inside their cell instead of stretching the table. */
-		max-width: 20rem;
-		min-width: 12ch;
-		overflow-wrap: anywhere;
 	}
 	.contact {
 		display: block;
-		font-weight: 400;
-		font-size: 13px;
+		color: var(--text-2);
 		overflow-wrap: anywhere;
 	}
-	.actions {
-		text-align: right;
-		white-space: normal;
+	.above {
+		display: block;
+		color: var(--text-2);
+		font: var(--t-label);
+		font-weight: 400;
 	}
-	.actions .btn {
-		margin: 2px 0 2px var(--space-2);
-	}
-	.slim {
-		min-height: 40px;
-		padding: 0 var(--space-3);
-		font-size: 13px;
-	}
-	select.slim {
-		min-width: 8rem;
-	}
-	.end {
-		display: inline-flex;
-		gap: var(--space-2);
-		align-items: center;
-	}
-	/* Phones and narrow windows: each person becomes a card. */
-	@media (max-width: 900px) {
-		table,
-		thead,
-		tbody,
-		tr,
-		th,
-		td {
-			display: block;
-		}
-		thead {
-			position: absolute;
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip: rect(0 0 0 0);
-		}
-		tbody tr {
-			padding: var(--space-3) var(--space-4);
-			border-bottom: 1px solid var(--border);
-		}
-		th,
-		td {
-			border: 0;
-			padding: var(--space-1) 0;
-			max-width: none;
-		}
-		td[data-label]::before {
-			content: attr(data-label);
-			display: inline-block;
-			min-width: 7.5rem;
-			color: var(--text-2);
-			font-size: 13px;
-		}
-		.actions {
-			text-align: left;
-			white-space: normal;
-			display: flex;
-			flex-wrap: wrap;
-			gap: var(--space-2);
-			padding-top: var(--space-2);
-		}
-		.actions .btn {
-			margin: 0;
-		}
-		.slim {
-			min-height: 44px;
-		}
+	.roles {
+		margin: var(--space-6) 0 0;
 	}
 </style>

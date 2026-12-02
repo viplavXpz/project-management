@@ -95,7 +95,7 @@
 		</label>
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn secondary" onclick={() => (open = false)}>Keep their data</button>
+			<button type="button" class="btn quiet" onclick={() => (open = false)}>Keep their data</button>
 			<button type="submit" class="btn danger" disabled={!matches || !reasonOk} aria-disabled={mutator.busy ? 'true' : undefined}>
 				Erase their data
 			</button>

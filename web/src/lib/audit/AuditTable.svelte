@@ -32,8 +32,7 @@
 		text-align: left;
 		padding: var(--space-2) var(--space-3);
 		color: var(--text-2);
-		font-weight: 600;
-		font-size: 13px;
+		font: var(--t-label);
 	}
 	@media (max-width: 899px) {
 		.audit,

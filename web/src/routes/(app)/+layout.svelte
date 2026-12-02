@@ -20,11 +20,22 @@
 	import { landing, mainLinks } from '$lib/nav';
 	import type { WorkView } from '$lib/work/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
+	import { healthDot, refreshHealthDot } from '$lib/admin/health-dot.svelte';
+	import { adminMenuLabel } from '$lib/admin/health';
 	import { page } from '$app/state';
 
 	let { data, children } = $props();
 
-	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
+	const access = $derived(adminAccess(data.me.studio_caps));
+	const adminHref = $derived(firstAdminPage(access));
+	// Admins only: how many things are wrong, from the system report that Health reads too.
+	const problems = $derived(access.system && !data.me.preview_of ? (healthDot.count ?? 0) : 0);
+	onMount(() => {
+		if (!access.system || data.me.preview_of) return;
+		void refreshHealthDot();
+		const timer = setInterval(() => void refreshHealthDot(), 5 * 60_000);
+		return () => clearInterval(timer);
+	});
 
 	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
 	let hasWork = $state(false);
@@ -46,7 +57,7 @@
 	const account = $derived<MenuEntry[]>([
 		{ type: 'label', label: data.me.display_name },
 		{ label: 'Settings', href: '/settings/notifications' },
-		...(adminHref ? [{ label: 'Admin', href: adminHref }] : []),
+		...(adminHref ? [{ label: adminMenuLabel(problems), href: access.health && problems > 0 ? '/admin/health' : adminHref }] : []),
 		{ type: 'separator' },
 		{ label: 'Sign out', onselect: () => void signOut() }
 	]);
@@ -105,7 +116,7 @@
 
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
-	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar}>
+	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar} mark={problems > 0 ? adminMenuLabel(problems) : ''}>
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />

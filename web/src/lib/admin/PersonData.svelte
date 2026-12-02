@@ -3,6 +3,7 @@
 	import { formatDay, formatInstant } from '$lib/format';
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import EraseDialog from './EraseDialog.svelte';
 	import RedactNoteDialog from './RedactNoteDialog.svelte';
@@ -41,24 +42,20 @@
 	}
 </script>
 
-<section class="card" aria-labelledby="person-data-title">
-	<h1 id="person-data-title">{person.display_name}</h1>
-	<p class="muted">
-		{person.side === 'client' ? 'Client' : 'Studio'} ·
-		{#if person.erased_at}
-			Data erased on {formatInstant(person.erased_at)}
-		{:else}
-			{person.status === 'deactivated' ? 'Deactivated' : person.status === 'invited' ? 'Invited' : 'Active'}
-		{/if}
-	</p>
+<PageHeader
+	title={person.display_name}
+	parent={{ label: 'People', href: '/admin/people' }}
+	meta={`${person.side === 'client' ? 'Client' : 'Studio'}, ${person.erased_at ? `data erased on ${formatInstant(person.erased_at)}` : person.status === 'deactivated' ? 'deactivated' : person.status === 'invited' ? 'invited' : 'active'}`}
+/>
 
-	<h2>Access request</h2>
+<div class="data">
+	<h2 class="label">Access request</h2>
 	<p>Everything the portal holds about them, as one file: profile, projects, invitations, sign-ins, comments, decisions, agreement notes that mention them, and their activity.</p>
 	<p>
-		<a class="btn secondary" href={exportHref(person.id)} download data-testid="download-person-data">Download their data</a>
+		<a class="btn quiet" href={exportHref(person.id)} download data-testid="download-person-data">Download their data</a>
 	</p>
 
-	<h2>Agreement notes that mention them</h2>
+	<h2 class="label">Agreement notes that mention them</h2>
 	{#if mentioning.length === 0}
 		<p class="muted">None of the notes on their projects mention their name, email or phone.</p>
 	{:else}
@@ -74,14 +71,14 @@
 	{/if}
 
 	{#if !person.erased_at}
-		<h2>Sign-in lock</h2>
+		<h2 class="label">Sign-in lock</h2>
 		<p>
 			After 20 wrong codes in a day, sign-in from that browser pauses for a day. If they are locked
 			out, clear it: their wrong codes are forgotten and they can sign in at once.
 		</p>
 		<button
 			type="button"
-			class="btn secondary"
+			class="btn quiet"
 			disabled={previewing}
 			aria-disabled={mutator.busy ? 'true' : undefined}
 			onclick={clearLock}
@@ -90,7 +87,7 @@
 		<FormMessage message={lockMessage} />
 	{/if}
 
-	<h2>Remove one agreement note</h2>
+	<h2 class="label">Remove one agreement note</h2>
 	{#if person.notes.length === 0}
 		<p class="muted">There are no agreement notes on their projects.</p>
 	{:else}
@@ -105,7 +102,7 @@
 					{#if n.redacted}
 						<span class="muted">(removed)</span>
 					{:else if !previewing}
-						<button type="button" class="link-button" onclick={() => removeNote(n)} data-testid="remove-note"
+						<button type="button" class="btn text" onclick={() => removeNote(n)} data-testid="remove-note"
 							>Remove this note…</button
 						>
 					{/if}
@@ -116,7 +113,7 @@
 		<RedactNoteDialog bind:open={redactOpen} personId={person.id} note={redacting} />
 	{/if}
 
-	<h2>Erasure request</h2>
+	<h2 class="label">Erasure request</h2>
 	{#if person.erased_at}
 		<p class="muted">This person's data has already been erased.</p>
 	{:else if self}
@@ -128,19 +125,26 @@
 		</p>
 		<button
 			type="button"
-			class="btn danger"
+			class="btn quiet"
 			disabled={previewing}
 			onclick={() => (eraseOpen = true)}
 			data-testid="erase-person">Erase their data…</button
 		>
 		<EraseDialog bind:open={eraseOpen} {person} />
 	{/if}
-</section>
+</div>
 
 <style>
-	h2 {
-		margin-top: var(--space-5);
-		font-size: 17px;
+	.data {
+		max-width: var(--read);
+	}
+	.label {
+		margin: var(--space-6) 0 var(--space-2);
+		font: var(--t-head);
+		color: var(--text-strong);
+	}
+	.data p {
+		margin: 0 0 var(--space-3);
 	}
 	.notes {
 		display: grid;

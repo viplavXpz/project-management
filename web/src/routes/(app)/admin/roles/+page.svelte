@@ -3,6 +3,10 @@
 	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import List from '$lib/ui/List.svelte';
+	import ListRow from '$lib/ui/ListRow.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { NETWORK_ERROR, createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
@@ -12,7 +16,6 @@
 
 	let message = $state('');
 	const mutator = createMutator();
-	let heading: HTMLElement | undefined = $state();
 
 	const canPreview = $derived(data.me.studio_caps.includes('preview_as.use'));
 
@@ -34,6 +37,19 @@
 
 	const sideLabel = $derived(data.side === 'client' ? 'client' : 'studio');
 
+	function menu(r: Role): MenuEntry[] {
+		const items: MenuEntry[] = [{ label: 'Copy', href: `/admin/roles/new?side=${r.side}&copy_from=${r.id}` }];
+		if (canPreview && data.side === 'studio') items.push({ label: 'Preview as', onselect: () => void previewAs(r) });
+		if (!r.is_builtin && r.deletable) items.push({ label: 'Delete', danger: true, onselect: () => void askDelete(r) });
+		return items;
+	}
+
+	function detail(r: Role): string {
+		const people = `${r.member_count} ${r.member_count === 1 ? 'person' : 'people'}`;
+		const scope = data.side === 'studio' ? `${r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'}, ` : '';
+		return `${scope}${r.caps.length} permissions, ${people}`;
+	}
+
 	async function askDelete(r: Role) {
 		if (mutator.busy) return;
 		const ok = await confirmAction({
@@ -46,8 +62,8 @@
 		message = '';
 		const result = await mutator.run(() => api(fetch, `/api/admin/roles/${r.id}`, { method: 'DELETE' }), {
 			done: `${r.name} was deleted.`,
-			// The role's card is gone: focus goes to the page heading.
-			fallback: () => heading
+			// The role's row is gone: focus goes to the page heading.
+			fallback: () => document.querySelector<HTMLElement>('h1')
 		});
 		message = messageOf(result);
 	}
@@ -57,10 +73,11 @@
 	<title>Roles · Xperienz</title>
 </svelte:head>
 
-<div class="head">
-	<h1 tabindex="-1" bind:this={heading}>Roles</h1>
-	<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
-</div>
+<PageHeader title="Roles" parent={data.access.people ? { label: 'People', href: '/admin/people' } : undefined}>
+	{#snippet side()}
+		<a class="btn" href={`/admin/roles/new?side=${data.side}`}>New {sideLabel} role</a>
+	{/snippet}
+</PageHeader>
 
 <!-- Two links to two lists (not tabs): the current one is marked as the current page. -->
 <nav class="seg" aria-label="Role type">
@@ -70,100 +87,34 @@
 
 <FormMessage {message} />
 
-<ul class="list">
+<List label={`${data.side === 'client' ? 'Client' : 'Studio'} roles`} count={data.roles.length} hideLabel>
 	{#each data.roles as r (r.id)}
-		<li class="card">
-			<div class="top">
-				<h2>{r.name}</h2>
-				<span class="badge">{r.is_builtin ? 'Built-in' : 'Custom'}</span>
-			</div>
-			<p class="muted">
-				{#if data.side === 'studio'}
-					{r.project_scope === 'all' ? 'All projects' : 'Assigned projects only'} ·
-				{/if}
-				<span class="nowrap">{r.caps.length} permissions</span> ·
-				<span class="nowrap">{r.member_count}&nbsp;{r.member_count === 1 ? 'person' : 'people'}</span>
-			</p>
-			<div class="buttons">
-				<a class="btn secondary slim" href={`/admin/roles/${r.id}`} aria-label="Edit {r.name}">Edit</a>
-				<a class="btn secondary slim" href={`/admin/roles/new?side=${r.side}&copy_from=${r.id}`} aria-label="Copy {r.name}">Copy</a>
-				{#if canPreview && data.side === 'studio'}
-					<button type="button" class="btn secondary slim" aria-disabled={mutator.busy ? 'true' : undefined} aria-label="Preview as {r.name}" onclick={() => previewAs(r)}>Preview as</button>
-				{/if}
-				{#if !r.is_builtin && r.deletable}
-					<button type="button" class="btn secondary slim" aria-disabled={mutator.busy ? 'true' : undefined} aria-label="Delete {r.name}" onclick={() => askDelete(r)}>Delete</button>
-				{/if}
-			</div>
-		</li>
+		<ListRow name={r.name} href={`/admin/roles/${r.id}`} detail={detail(r)} menu={menu(r)} testid="role-row">
+			{#snippet status()}<span class="kind">{r.is_builtin ? 'Built-in' : 'Custom'}</span>{/snippet}
+		</ListRow>
 	{/each}
-</ul>
-
+</List>
 
 <style>
-	.head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-4);
-		flex-wrap: wrap;
-		margin-bottom: var(--space-4);
-	}
-	.head h1 {
-		margin: 0;
-	}
 	.seg {
-		display: inline-flex;
-		gap: var(--space-1);
-		padding: var(--space-1);
-		background: var(--surface-2);
-		border-radius: 999px;
-		margin-bottom: var(--space-4);
+		display: flex;
+		gap: var(--space-5);
+		margin: 0 0 var(--space-4);
 	}
 	.seg a {
-		padding: var(--space-2) var(--space-5);
-		border-radius: 999px;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit);
 		color: var(--text-2);
 		text-decoration: none;
+		box-shadow: inset 0 -2px transparent;
 	}
 	.seg a[aria-current='page'] {
-		background: var(--surface-3);
 		color: var(--text-strong);
+		box-shadow: inset 0 -2px var(--text-strong);
 	}
-	.list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		display: grid;
-		gap: var(--space-4);
-		grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
-	}
-	.top {
-		display: flex;
-		justify-content: space-between;
-		align-items: center;
-		gap: var(--space-3);
-	}
-	h2 {
-		font-size: 17px;
-		margin: 0;
-	}
-	.badge {
-		font-size: 12px;
-		padding: 2px var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: 999px;
+	.kind {
+		font: var(--t-label);
 		color: var(--text-2);
-	}
-	.buttons {
-		display: flex;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-	}
-	.slim {
-		min-height: 44px;
-		padding: 0 var(--space-4);
-	}
-	.nowrap {
-		white-space: nowrap;
 	}
 </style>

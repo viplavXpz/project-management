@@ -2,12 +2,13 @@
 	Notification settings (Plan 7 D5, D6, D9): which categories reach the person by email and
 	WhatsApp (switches; Email for Reviews, and so on), the WhatsApp master switch, the time zone,
 	what happens at night, and a test message. Every switch saves at once. Admin alerts are listed
-	without switches: they cannot be turned off. At phone width the table becomes one card per
-	category.
+	without switches: they cannot be turned off. "Choose topics" opens the table; at phone width
+	it becomes one block per topic.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Field from '$lib/ui/Field.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { CATEGORIES, CHANNEL_LABEL, switchLabel } from './labels';
 	import {
@@ -27,6 +28,7 @@
 	const m = useMutator();
 	let message = $state('');
 	let attempt = $state(0);
+	let topics = $state(false);
 
 	const detected = detectTimeZone();
 	const zones = $derived(zoneNames(settings.time_zone.tz, detected));
@@ -82,12 +84,23 @@
 </script>
 
 <div class="settings">
-	<section class="card" aria-labelledby="how">
-		<h2 id="how">How we reach you</h2>
-		<p>{emailStatus(settings)}</p>
-		<div class="master">
-			<label class="switch-row">
+	<section aria-labelledby="how">
+		<h2 id="how" class="label">Send me messages by</h2>
+		<ul class="ways">
+			<li>
+				<div class="what">
+					<span class="name">Email</span>
+					<span class="detail">{settings.email.address ?? 'No address on your account'}</span>
+				</div>
+				<span class="state" class:warn={!!settings.email.suppressed}>{settings.email.suppressed ? 'Stopped' : settings.email.address ? 'On' : ''}</span>
+			</li>
+			<li>
+				<div class="what">
+					<label for="wa-switch" class="name">WhatsApp</label>
+					<span class="detail">{settings.whatsapp.phone ? `ends in ${settings.whatsapp.phone.slice(-4)}` : 'No phone number on your account'}</span>
+				</div>
 				<input
+					id="wa-switch"
 					type="checkbox"
 					role="switch"
 					class="switch"
@@ -96,110 +109,106 @@
 					onchange={(e) => setWhatsapp(e.currentTarget)}
 					aria-describedby="wa-status"
 				/>
-				<span>WhatsApp</span>
-			</label>
-			<p id="wa-status" class="muted">{whatsappStatus(settings)}</p>
-		</div>
+			</li>
+		</ul>
+		<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
+		{#if settings.email.suppressed}<p class="note warn">{emailStatus(settings)}</p>{/if}
 		{#if outsideSentence(settings)}
-			<p class="muted" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>
+			<p class="note" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>
 		{:else if !settings.reachable}
-			<p class="error-text" role="status">
-				Right now nothing can reach you outside the portal. You will still see everything in your notifications
-				here.
+			<p class="note warn" role="status">
+				Right now nothing can reach you outside the portal. You will still see everything in your notifications here.
 			</p>
 		{/if}
 		<FormMessage {message} {attempt} />
+		<p class="topics">
+			<button type="button" class="btn text" aria-expanded={topics} aria-controls="topics" onclick={() => (topics = !topics)}>
+				{topics ? 'Hide topics' : 'Choose topics'}
+			</button>
+		</p>
 	</section>
 
-	<section class="card" aria-labelledby="what">
-		<h2 id="what">What you hear about</h2>
-		<p class="muted">
-			Everything is on until you turn it off. Notifications in the portal itself are always kept.
-		</p>
-		<table class="prefs">
-			<caption class="sr-only">Which notifications reach you by email and by WhatsApp</caption>
-			<thead>
-				<tr>
-					<th scope="col">Notification</th>
-					{#each channels as ch (ch)}
-						<th scope="col">{CHANNEL_LABEL[ch]}</th>
-					{/each}
-				</tr>
-			</thead>
-			<tbody>
-				{#each visibleCategories(settings.categories) as row (row.key)}
-					<tr data-category={row.key}>
-						<th scope="row">
-							<span class="name">{CATEGORIES[row.key].label}</span>
-							<span class="muted desc">{CATEGORIES[row.key].description}</span>
-						</th>
-						{#if row.always_on}
-							<td class="always" colspan="2">Always sent</td>
-						{:else}
-							{#each channels as ch (ch)}
-								{@const sw = switchState(row, ch, settings)}
-								<td data-channel={ch}>
-									<span class="cell-label" aria-hidden="true">{CHANNEL_LABEL[ch]}</span>
-									{#if sw}
-										<input
-											type="checkbox"
-											role="switch"
-											class="switch"
-											checked={sw.on}
-											disabled={sw.disabled || readOnly}
-											aria-label={switchLabel(ch, row.key)}
-											aria-describedby={sw.reason ? `why-${row.key}-${ch}` : undefined}
-											onchange={(e) => setPref(row, ch, e.currentTarget)}
-										/>
-										{#if sw.reason}
-											<span class="reason muted" id={`why-${row.key}-${ch}`}>{sw.reason}</span>
-										{/if}
-									{:else}
-										<span class="none muted">Not used</span>
-									{/if}
-								</td>
-							{/each}
-						{/if}
+	{#if topics}
+		<section id="topics" aria-labelledby="what">
+			<h2 id="what" class="label">What you hear about</h2>
+			<p class="note first">Everything is on until you turn it off. Notifications in the portal are always kept.</p>
+			<table class="prefs">
+				<caption class="sr-only">Which notifications reach you by email and by WhatsApp</caption>
+				<thead>
+					<tr>
+						<th scope="col">Notification</th>
+						{#each channels as ch (ch)}
+							<th scope="col">{CHANNEL_LABEL[ch]}</th>
+						{/each}
 					</tr>
-				{/each}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					{#each visibleCategories(settings.categories) as row (row.key)}
+						<tr data-category={row.key}>
+							<th scope="row">
+								<span class="name">{CATEGORIES[row.key].label}</span>
+								<span class="desc">{CATEGORIES[row.key].description}</span>
+							</th>
+							{#if row.always_on}
+								<td class="always" colspan="2">Always sent</td>
+							{:else}
+								{#each channels as ch (ch)}
+									{@const sw = switchState(row, ch, settings)}
+									<td data-channel={ch}>
+										<span class="cell-label" aria-hidden="true">{CHANNEL_LABEL[ch]}</span>
+										{#if sw}
+											<input
+												type="checkbox"
+												role="switch"
+												class="switch"
+												checked={sw.on}
+												disabled={sw.disabled || readOnly}
+												aria-label={switchLabel(ch, row.key)}
+												aria-describedby={sw.reason ? `why-${row.key}-${ch}` : undefined}
+												onchange={(e) => setPref(row, ch, e.currentTarget)}
+											/>
+											{#if sw.reason}
+												<span class="reason" id={`why-${row.key}-${ch}`}>{sw.reason}</span>
+											{/if}
+										{:else}
+											<span class="none">Not used</span>
+										{/if}
+									</td>
+								{/each}
+							{/if}
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</section>
+	{/if}
+
+	<section aria-labelledby="when">
+		<h2 id="when" class="label">When we send</h2>
+		<Field label="Your time zone" width="text" hint={settings.time_zone.source === 'default' ? 'We have not seen your time zone yet, so we use India time (IST).' : settings.time_zone.source === 'manual' ? 'You chose this time zone.' : 'Taken from your browser. Choose another one to keep it.'}>
+			{#snippet children(a)}
+				<select
+					class="input"
+					value={settings.time_zone.tz}
+					disabled={readOnly}
+					onchange={(e) => setZone(e.currentTarget)}
+					{...a.input}
+				>
+					{#each zones as z (z)}
+						<option value={z}>{z.replaceAll('_', ' ')}{z === detected ? ' (detected)' : ''}</option>
+					{/each}
+				</select>
+			{/snippet}
+		</Field>
+		<p class="note" data-testid="quiet-hours">
+			Quiet hours: 9 pm – 9 am (your time). Messages created then wait until 9 am. Sign-in codes and system alerts are never held.
+		</p>
 	</section>
 
-	<section class="card" aria-labelledby="when">
-		<h2 id="when">When we send</h2>
-		<label for="tz">Your time zone</label>
-		<select
-			id="tz"
-			class="input"
-			value={settings.time_zone.tz}
-			disabled={readOnly}
-			onchange={(e) => setZone(e.currentTarget)}
-			aria-describedby="tz-help"
-		>
-			{#each zones as z (z)}
-				<option value={z}>{z.replaceAll('_', ' ')}{z === detected ? ' (detected)' : ''}</option>
-			{/each}
-		</select>
-		<p id="tz-help" class="muted">
-			{#if settings.time_zone.source === 'default'}
-				We have not seen your time zone yet, so we use India time (IST).
-			{:else if settings.time_zone.source === 'manual'}
-				You chose this time zone.
-			{:else}
-				Taken from your browser. Choose another one to keep it.
-			{/if}
-		</p>
-		<p data-testid="quiet-hours">
-			Quiet hours: 9 pm – 9 am (your time). Emails and WhatsApp messages created then wait until 9 am. Sign-in codes
-			and system alerts are never held.
-		</p>
-	</section>
-
-	<section class="card" aria-labelledby="test">
-		<h2 id="test">Try it</h2>
-		<p class="muted" data-testid="test-intro">{testIntro(settings)}</p>
-		<button type="button" class="btn secondary" aria-disabled={m.busy || readOnly} onclick={() => !readOnly && sendTest()}>
+	<section aria-labelledby="test">
+		<h2 id="test" class="label">Try it</h2>
+		<p class="note first" data-testid="test-intro">{testIntro(settings)}</p>
+		<button type="button" class="btn quiet" aria-disabled={m.busy || readOnly} onclick={() => !readOnly && sendTest()}>
 			Send me a test message
 		</button>
 	</section>
@@ -207,23 +216,63 @@
 
 <style>
 	.settings {
+		display: grid;
+		gap: var(--space-6);
+	}
+	.label {
+		margin: 0 0 var(--space-2);
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.note {
+		margin: var(--space-3) 0 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.note.first {
+		margin-top: 0;
+		margin-bottom: var(--space-3);
+	}
+	.warn {
+		color: var(--danger);
+	}
+	.ways {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.ways li {
 		display: flex;
-		flex-direction: column;
-		gap: var(--space-5);
-	}
-	h2 {
-		font-size: 17px;
-	}
-	.master {
-		margin-top: var(--space-3);
-	}
-	.switch-row {
-		display: inline-flex;
 		align-items: center;
-		gap: var(--space-3);
-		min-height: 44px;
-		font-weight: 600;
+		justify-content: space-between;
+		gap: var(--space-4);
+		min-height: var(--row);
+		border-bottom: 1px solid var(--border);
+	}
+	.ways li:first-child {
+		border-top: 1px solid var(--border);
+	}
+	.what {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-2);
+		min-width: 0;
+	}
+	.name {
+		font: var(--t-strong);
 		color: var(--text-strong);
+	}
+	.detail {
+		color: var(--text-2);
+		overflow-wrap: anywhere;
+	}
+	.state {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.topics {
+		margin: var(--space-3) 0 0;
 	}
 	.prefs {
 		width: 100%;
@@ -238,8 +287,7 @@
 	}
 	.prefs thead th {
 		color: var(--text-2);
-		font-weight: 600;
-		font-size: 13px;
+		font: var(--t-label);
 	}
 	.prefs tbody th {
 		font-weight: 400;
@@ -247,12 +295,12 @@
 	}
 	.prefs tbody th .name {
 		display: block;
-		color: var(--text-strong);
-		font-weight: 600;
 	}
 	.desc {
 		display: block;
-		font-size: 13px;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.cell-label {
 		display: none;
@@ -260,7 +308,9 @@
 	.reason,
 	.none {
 		display: block;
-		font-size: 13px;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 		margin-top: var(--space-1);
 		max-width: 16rem;
 	}
@@ -279,9 +329,9 @@
 		margin: 8px 0;
 		border-radius: 14px;
 		background: var(--surface-3);
-		border: 2px solid var(--text-2);
+		border: 2px solid var(--control-line);
 		cursor: pointer;
-		transition: background-color 120ms ease-out;
+		transition: background-color var(--fast);
 	}
 	.switch::after {
 		content: '';
@@ -292,7 +342,7 @@
 		height: 20px;
 		border-radius: 50%;
 		background: var(--text-2);
-		transition: transform 120ms ease-out;
+		transition: transform var(--fast);
 	}
 	.switch:checked {
 		background: var(--text-strong);
@@ -306,21 +356,8 @@
 		opacity: 0.55;
 		cursor: not-allowed;
 	}
-	.switch:focus-visible {
-		outline: 2px solid var(--text-strong);
-		outline-offset: 3px;
-	}
-	label[for='tz'] {
-		display: block;
-		font-weight: 600;
-		margin-bottom: var(--space-2);
-		color: var(--text-strong);
-	}
-	#tz {
-		max-width: 24rem;
-	}
-	/* Phone width: one card per category, switches beside their channel names. */
-	@media (max-width: 640px) {
+	/* Phone width: one block per topic, switches beside their channel names. */
+	@media (max-width: 767px) {
 		.prefs,
 		.prefs tbody,
 		.prefs tr,

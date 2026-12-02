@@ -13,7 +13,7 @@
 	import Popover from '$lib/ui/Popover.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import NoticeList from './NoticeList.svelte';
-	import { bellCount, bellLabel } from './labels';
+	import { bellLabel } from './labels';
 	import type { NoticePage, NoticeItem } from './types';
 
 	let { readOnly = false, zone }: { readOnly?: boolean; zone?: string } = $props();
@@ -93,7 +93,7 @@
 		<button type="button" class="bell" {...props} aria-label={bellLabel(unread)} data-testid="notice-bell">
 			<Icon path={BELL} size={22} />
 			{#if unread > 0}
-				<span class="badge" aria-hidden="true" data-testid="notice-count">{bellCount(unread)}</span>
+				<span class="dot" aria-hidden="true" data-testid="notice-count"></span>
 			{/if}
 		</button>
 	{/snippet}
@@ -102,7 +102,7 @@
 		<div class="head">
 			<h2 tabindex="-1" bind:this={heading}>Notifications</h2>
 			{#if !readOnly && unread > 0}
-				<button type="button" class="link-button" onclick={markAll}>Mark all as read</button>
+				<button type="button" class="btn text" onclick={markAll}>Mark all as read</button>
 			{/if}
 		</div>
 		{#if failed}
@@ -130,28 +130,22 @@
 		padding: 0;
 		background: transparent;
 		color: var(--text-2);
-		border: 1px solid transparent;
+		border: 0;
 		border-radius: var(--radius-input);
 		cursor: pointer;
 	}
 	.bell:hover {
 		color: var(--text-strong);
-		background: var(--surface-2);
 	}
-	.badge {
+	/* Unread: a white dot, like the mark on the initials; the number is in the bell's name. */
+	.dot {
 		position: absolute;
-		top: 2px;
-		right: 0;
-		min-width: 20px;
-		height: 20px;
-		padding: 0 5px;
-		border-radius: 10px;
+		top: 9px;
+		right: 9px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
 		background: var(--text-strong);
-		color: var(--bg);
-		font-size: 12px;
-		font-weight: 700;
-		line-height: 20px;
-		text-align: center;
 	}
 	.panel {
 		width: min(24rem, calc(100vw - 2 * var(--space-4)));
@@ -167,7 +161,8 @@
 		margin-right: 44px;
 	}
 	h2 {
-		font-size: 15px;
+		font: var(--t-head);
+		color: var(--text-strong);
 		margin: 0;
 	}
 	.pad {

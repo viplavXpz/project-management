@@ -1,55 +1,52 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { adminTabs, tabIsCurrent } from '$lib/admin/access';
 
 	let { data, children } = $props();
+
+	const tabs = $derived(adminTabs(data.access));
 </script>
 
 <nav class="tabs" aria-label="Admin">
-	{#if data.canManageUsers}
-		<a href="/admin/people" aria-current={page.url.pathname.startsWith('/admin/people') ? 'page' : undefined}>People</a>
-	{/if}
-	{#if data.canManageRoles}
-		<a href="/admin/roles" aria-current={page.url.pathname.startsWith('/admin/roles') ? 'page' : undefined}>Roles</a>
-	{/if}
-	{#if data.canManageClients}
-		<a href="/admin/clients" aria-current={page.url.pathname.startsWith('/admin/clients') ? 'page' : undefined}>Clients</a>
-	{/if}
-	{#if data.canManageCalendar}
-		<a href="/admin/calendar" aria-current={page.url.pathname.startsWith('/admin/calendar') ? 'page' : undefined}>Calendar</a>
-	{/if}
-	{#if data.canManageJobs}
-		<a href="/admin/jobs" aria-current={page.url.pathname.startsWith('/admin/jobs') ? 'page' : undefined}>Jobs</a>
-	{/if}
-	{#if data.canSeeNotifications}
-		<a href="/admin/notifications" aria-current={page.url.pathname.startsWith('/admin/notifications') ? 'page' : undefined}>Notifications</a>
-	{/if}
-	{#if data.canViewAudit}
-		<a href="/admin/audit" aria-current={page.url.pathname.startsWith('/admin/audit') ? 'page' : undefined}>Audit</a>
-	{/if}
-	{#if data.canSeeSystem}
-		<a href="/admin/system" aria-current={page.url.pathname.startsWith('/admin/system') ? 'page' : undefined}>System</a>
-	{/if}
+	{#each tabs as t (t.href)}
+		<a href={t.href} aria-current={tabIsCurrent(t, page.url.pathname) ? 'page' : undefined}>{t.label}</a>
+	{/each}
 </nav>
 
-{@render children()}
+<div class="body">
+	{@render children()}
+</div>
 
 <style>
 	.tabs {
 		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-2);
-		margin-bottom: var(--space-5);
+		gap: var(--space-5);
+		margin-bottom: var(--space-6);
 		border-bottom: 1px solid var(--border);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.tabs::-webkit-scrollbar {
+		display: none;
 	}
 	.tabs a {
-		padding: var(--space-3) var(--space-4);
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit);
 		color: var(--text-2);
 		text-decoration: none;
-		border-bottom: 2px solid transparent;
+		white-space: nowrap;
 		margin-bottom: -1px;
+		box-shadow: inset 0 -2px transparent;
+	}
+	.tabs a:hover {
+		color: var(--text-strong);
 	}
 	.tabs a[aria-current='page'] {
 		color: var(--text-strong);
-		border-bottom-color: var(--text-strong);
+		box-shadow: inset 0 -2px var(--text-strong);
+	}
+	.tabs a:focus-visible {
+		outline-offset: -2px;
 	}
 </style>

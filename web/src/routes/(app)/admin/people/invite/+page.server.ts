@@ -1,10 +1,5 @@
-import { adminGet } from '$lib/admin/load';
-import type { components } from '$lib/api/schema';
+import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
-type Role = components['schemas']['RoleView'];
-
-export const load: PageServerLoad = async ({ fetch, request }) => {
-	const roles = (await adminGet<Role[]>(fetch, request, '/api/admin/roles')) ?? [];
-	return { roles: roles.filter((r) => r.side === 'studio') };
-};
+/** The old address: inviting is a dialog over the People list. */
+export const load: PageServerLoad = () => redirect(308, '/admin/people?invite=1');

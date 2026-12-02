@@ -50,7 +50,7 @@
 				{#if !n.read}<span class="sr-only">Unread: </span>{/if}{n.title}
 			</span>
 			{#if n.body && !compact}<span class="body">{n.body}</span>{/if}
-			<span class="meta muted">{categoryLabel(n.category)} · {ago(n.created_at, now, zone)}</span>
+			<span class="meta muted">{categoryLabel(n.category)}, {ago(n.created_at, now, zone)}</span>
 		</span>
 	</a>
 {/snippet}
@@ -91,14 +91,13 @@
 		display: flex;
 		gap: var(--space-3);
 		align-items: flex-start;
-		min-height: 44px;
+		min-height: var(--row);
 		padding: var(--space-3) var(--space-2);
 		color: var(--text);
 		text-decoration: none;
-		border-radius: var(--radius-input);
 	}
 	.notice:hover {
-		background: var(--surface-3);
+		background: var(--surface-1);
 	}
 	.dot {
 		flex: none;
@@ -111,8 +110,12 @@
 	.unread .dot {
 		background: var(--text-strong);
 	}
+	.title {
+		font: var(--t-body);
+		color: var(--text);
+	}
 	.unread .title {
-		font-weight: 700;
+		font: var(--t-strong);
 		color: var(--text-strong);
 	}
 	.text {
@@ -127,7 +130,8 @@
 	}
 	.meta,
 	.more {
-		font-size: 13px;
+		font: var(--t-label);
+		font-weight: 400;
 	}
 	.batch summary {
 		cursor: pointer;
