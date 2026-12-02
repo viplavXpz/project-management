@@ -144,7 +144,7 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	const version = page.getByTestId('final-version').first();
-	await expect(version.getByTestId('final-item')).toContainText('Checked (SHA-256)');
+	await expect(version.getByTestId('final-item')).toContainText('Arrived intact');
 	await version.getByRole('button', { name: 'Release to client' }).click();
 	const dialog = page.getByRole('dialog');
 	// P-1, P-6: the dialog is labelled with what the client will see, and says how the client is told (STUDIO-3: the e2e stack sends email and WhatsApp).

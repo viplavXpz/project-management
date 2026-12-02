@@ -2,137 +2,114 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { postJson } from '$lib/api/client';
-	import { COMPANY_MESSAGES } from '$lib/admin/errors';
+	import { istToday, rowDay } from '$lib/format';
+	import { acceptFor } from '$lib/upload/plan';
+	import { formatBytes } from '$lib/media/format';
+	import { keepBrief } from '$lib/studio/pending-brief';
+	import Field from '$lib/ui/Field.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import type { components } from '$lib/api/schema';
 
 	let { data } = $props();
 
-	// The form starts from what the page loaded; later changes are the person's own.
-	let companies = $state(untrack(() => [...data.companies]));
-	let companyId = $state('');
-	let newCompany = $state('');
-	let addingCompany = $state(untrack(() => data.companies.length === 0));
-	let companyMessage = $state('');
-	let code = $state('');
-	let name = $state('');
-	let jobType = $state('');
-	let templateId = $state('');
-	let roundLimit = $state<number | null>(3);
-	let sendMode = $state('any_member');
 	const mutator = createMutator();
-	const waiting = $derived(mutator.busy ? 'true' : undefined);
-	let message = $state('');
+	// Empty by default, always: the wrong client is the worst slip in a confidential product.
+	let client = $state('');
+	let name = $state('');
+	let delivery = $state('');
+	let person = $state('');
+	let contact = $state('');
+	// The last used template, changed behind "Change".
+	let templateId = $state(
+		untrack(() => [...data.templates].filter((t) => t.last_used_at).sort((a, b) => (b.last_used_at! > a.last_used_at! ? 1 : -1))[0]?.id ?? '')
+	);
+	let rounds = $state<number | null>(3);
+	let sendMode = $state('any_member');
+	let jobType = $state('');
+	let more = $state(false);
+	let files = $state<File[]>([]);
+	let picker = $state<HTMLInputElement>();
+	let over = $state(false);
 	let tried = $state(false);
-	// A problem only the server can know (the code is taken): shown on the code field.
-	let codeTaken = $state('');
-	let codeInput: HTMLInputElement | undefined = $state();
-	let companyInput: HTMLInputElement | undefined = $state();
+	let message = $state('');
 	// Disabled until interactive: a native submit would put what was typed into the URL.
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
-	// Field problems found before anything is sent (shown once the person tries to submit).
-	const codeProblem = $derived(
-		codeTaken ||
-		(!code.trim()
-			? 'Enter a project code.'
-			: /\s/.test(code.trim())
-				? 'A project code has no spaces (use - or _ instead).'
-				: '')
-	);
-	const nameProblem = $derived(!name.trim() ? 'Enter a project name.' : '');
-	const roundsProblem = $derived(
-		roundLimit === null || !Number.isInteger(roundLimit) || roundLimit < 0 || roundLimit > 20
-			? 'Enter a whole number from 0 to 20.'
-			: ''
-	);
-	// While "Add a client company" is open, the project would otherwise go to the company that
-	// was selected before (which is no longer on screen): the new company is saved first.
-	const companyProblem = $derived(
-		addingCompany
-			? companies.length > 0
-				? 'Save the new company first, or choose an existing one.'
-				: 'Save the client company first.'
-			: !companyId
-				? 'Choose or add a client company first.'
-				: ''
+	const known = $derived(data.companies.find((c) => c.name.trim().toLowerCase() === client.trim().toLowerCase()));
+	const template = $derived(data.templates.find((t) => t.id === templateId));
+	const roundsOk = $derived(rounds !== null && Number.isInteger(rounds) && rounds >= 0 && rounds <= 20);
+	const contactOk = $derived.by(() => {
+		const v = contact.trim();
+		return v.includes('@') ? /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(v) : v.replace(/\D/g, '').length >= 7;
+	});
+	const withPerson = $derived(person.trim() !== '' || contact.trim() !== '');
+	const errors = $derived({
+		client: client.trim() ? '' : 'Type the client’s name.',
+		name: name.trim() ? '' : 'Enter a project name.',
+		delivery: delivery ? '' : 'Choose the delivery date.',
+		person: withPerson && !person.trim() ? "Enter the person's name." : '',
+		contact: withPerson && !contactOk ? 'Enter an email address, or a real WhatsApp number with the country code.' : '',
+		rounds: roundsOk ? '' : 'Enter a whole number from 0 to 20.'
+	});
+	const defaults = $derived(
+		`${template ? `${template.name} plan` : 'No template'}, ${rounds ?? 0} ${rounds === 1 ? 'round' : 'rounds'}, ${sendMode === 'any_member' ? 'anyone at the client can send' : 'only client leads send'}.`
 	);
 
-	async function openAddCompany() {
-		addingCompany = true;
-		companyMessage = '';
-		await tick();
-		companyInput?.focus();
+	function take(list: FileList | null | undefined) {
+		if (list) files = [...files, ...list];
+		if (picker) picker.value = '';
 	}
 
-	async function addCompany() {
-		if (mutator.busy) return;
-		companyMessage = '';
-		if (!newCompany.trim()) {
-			companyMessage = 'Enter the company name.';
-			companyInput?.focus();
-			return;
-		}
-		const result = await mutator.run<{ id: string; name: string }>(
-			() => postJson(fetch, '/api/companies', { name: newCompany.trim() }),
-			{
-				messages: COMPANY_MESSAGES,
-				done: (created) => `${created?.name ?? 'The company'} added.`,
-				// The form keeps its own list: nothing on this page needs reloading.
-				invalidate: false,
-				onOk: (created) => {
-					if (!created) return;
-					companies = [...companies, created].sort((a, b) => a.name.localeCompare(b.name));
-					companyId = created.id;
-					newCompany = '';
-					addingCompany = false;
-				},
-				fallback: () => document.getElementById('company')
-			}
-		);
-		companyMessage = messageOf(result);
-		if (result.status === 'error') companyInput?.focus();
-	}
-
-	async function submit(event: SubmitEvent) {
+	async function create(event: SubmitEvent) {
 		event.preventDefault();
 		if (mutator.busy) return;
 		tried = true;
 		message = '';
-		if (companyProblem || codeProblem || nameProblem || roundsProblem) {
+		if (errors.rounds) more = true;
+		if (Object.values(errors).some(Boolean)) {
 			await tick();
-			(addingCompany ? companyInput : document.querySelector<HTMLElement>('[aria-invalid="true"]'))?.focus();
+			document.querySelector<HTMLElement>('main [aria-invalid="true"]')?.focus();
 			return;
 		}
-		const result = await mutator.run<{ id: string }>(
+		const result = await mutator.run<components['schemas']['CreatedProject']>(
 			() =>
 				postJson(fetch, '/api/projects', {
-					company_id: companyId,
-					code: code.trim(),
+					...(known ? { company_id: known.id } : { company_name: client.trim() }),
 					name: name.trim(),
+					delivery_date: delivery,
 					job_type: jobType.trim() || undefined,
-					round_limit: roundLimit,
+					round_limit: rounds,
 					feedback_send_mode: sendMode,
-					template_id: templateId || undefined
+					template_id: templateId || undefined,
+					client_person: withPerson ? { name: person.trim(), contact: contact.trim() } : undefined
 				}),
 			{
-				done: 'Project created.',
 				invalidate: false,
-				messages: COMPANY_MESSAGES,
-				onOk: async (created) => {
+				messages: {
+					not_found: 'You may not create this project or invite someone to it.',
+					invalid_identifier: 'Enter an email address, or a real WhatsApp number with the country code.',
+					invalid_display_name: "Enter the person's name."
+				},
+				done: (d) =>
+					[
+						'Project created. Nothing is sent yet.',
+						d?.warnings.includes('delivery_too_soon') ? 'There are few working days until the delivery: check the dates.' : '',
+						d?.warnings.includes('delivery_not_working_day') ? `${rowDay(delivery)} is not a working day.` : ''
+					]
+						.filter(Boolean)
+						.join(' '),
+				onOk: async (d) => {
+					if (!d) return;
+					keepBrief(d.id, files);
 					await invalidateAll();
-					if (created) await goto(`/projects/${created.id}`);
+					await goto(`/projects/${d.id}`);
 				}
 			}
 		);
-		if (result.status === 'error' && result.code === 'code_taken') {
-			codeTaken = result.message;
-			await tick();
-			codeInput?.focus();
-		} else {
-			message = messageOf(result);
-		}
+		message = messageOf(result);
 	}
 </script>
 
@@ -140,164 +117,160 @@
 	<title>New project · Xperienz</title>
 </svelte:head>
 
-<p><a class="back" href="/">← Projects</a></p>
-<h1>New project</h1>
-
-<form class="card" onsubmit={submit} novalidate>
-	<label for="company">Client company</label>
-	{#if companies.length > 0 && !addingCompany}
-		<select
-			id="company"
-			class="input"
-			bind:value={companyId}
-			aria-invalid={tried && companyProblem ? 'true' : undefined}
-		>
-			<option value="" disabled>Choose a client company</option>
-			{#each companies as c (c.id)}
-				<option value={c.id}>{c.name}</option>
-			{/each}
-		</select>
-		<button type="button" class="link-button" onclick={openAddCompany}>Add a client company</button>
-	{:else}
-		<div class="inline">
-			<input
-				id="new-company"
-				class="input"
-				type="text"
-				placeholder="Company name"
-				aria-label="New company name"
-				maxlength="120"
-				bind:this={companyInput}
-				bind:value={newCompany}
-				autocomplete="off"
-				aria-invalid={tried && companyProblem ? 'true' : undefined}
-				aria-describedby={tried && companyProblem ? 'company-error' : undefined}
-				onkeydown={(e) => {
-					if (e.key === 'Enter') {
-						e.preventDefault();
-						void addCompany();
-					}
-				}}
-			/>
-			<button type="button" class="btn secondary nowrap" disabled={!ready} aria-disabled={waiting} onclick={addCompany}>
-				Save company
-			</button>
-		</div>
-		<FormMessage message={companyMessage} />
-		{#if companies.length > 0}
-			<button type="button" class="link-button" onclick={() => ((addingCompany = false), (companyMessage = ''))}>
-				Choose an existing company
-			</button>
+<div class="narrow">
+	<PageHeader title="New project" parent={{ label: 'Home', href: '/' }} />
+	<form onsubmit={create} oninput={() => (message = '')} novalidate>
+		<Field label="Client" width="full" error={tried ? errors.client : ''} hint={client.trim() ? (known ? undefined : `${client.trim()} is a new client`) : undefined}>
+			{#snippet children(a)}
+				<input class="input" type="text" list="clients" maxlength="120" autocomplete="off" bind:value={client} {...a.input} />
+				<datalist id="clients">{#each data.companies as c (c.id)}<option value={c.name}></option>{/each}</datalist>
+			{/snippet}
+		</Field>
+		<Field label="Project name" width="full" error={tried ? errors.name : ''}>
+			{#snippet children(a)}<input class="input" type="text" maxlength="120" autocomplete="off" bind:value={name} {...a.input} />{/snippet}
+		</Field>
+		<Field label="Delivery date" width="date" error={tried ? errors.delivery : ''}>
+			{#snippet children(a)}<input class="input" type="date" min={istToday()} bind:value={delivery} {...a.input} />{/snippet}
+		</Field>
+		{#if data.canInvite}
+			<Field label="Client person's name" optional width="full" error={tried ? errors.person : ''}>
+				{#snippet children(a)}<input class="input" type="text" maxlength="200" autocomplete="off" bind:value={person} {...a.input} />{/snippet}
+			</Field>
+			<Field label="Their email or WhatsApp number" optional width="full" error={tried ? errors.contact : ''}>
+				{#snippet children(a)}<input class="input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" bind:value={contact} {...a.input} />{/snippet}
+			</Field>
 		{/if}
-	{/if}
-	{#if tried && companyProblem}<p id="company-error" class="error-text field-error">{companyProblem}</p>{/if}
 
-	<label for="code">Project code</label>
-	<input
-		id="code"
-		class="input"
-		type="text"
-		maxlength="40"
-		bind:this={codeInput}
-		bind:value={code}
-		oninput={() => (codeTaken = '')}
-		autocomplete="off"
-		placeholder="KES-2027-01"
-		aria-invalid={tried && codeProblem ? 'true' : undefined}
-		aria-describedby="code-help{tried && codeProblem ? ' code-error' : ''}"
-	/>
-	<p id="code-help" class="hint">Up to 40 characters, no spaces. Codes are unique, ignoring capitals.</p>
-	{#if tried && codeProblem}<p id="code-error" class="error-text field-error">{codeProblem}</p>{/if}
+		{#if more}
+			<Field label="Template" width="full">
+				{#snippet children(a)}
+					<select class="input" bind:value={templateId} {...a.input}>
+						<option value="">No template</option>
+						{#each data.templates as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
+					</select>
+				{/snippet}
+			</Field>
+			<Field
+				label="Review rounds included"
+				width="date"
+				error={errors.rounds}
+				hint={rounds === 0
+					? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
+					: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
+			>
+				{#snippet children(a)}<input class="input" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={rounds} {...a.input} />{/snippet}
+			</Field>
+			<Field label="Who can send feedback" width="full">
+				{#snippet children(a)}
+					<select class="input" bind:value={sendMode} {...a.input}>
+						<option value="any_member">Anyone at the client (default)</option>
+						<option value="client_lead_only">Only client leads</option>
+					</select>
+				{/snippet}
+			</Field>
+			<Field label="Kind of job" optional width="full">
+				{#snippet children(a)}<input class="input" type="text" maxlength="60" autocomplete="off" bind:value={jobType} {...a.input} />{/snippet}
+			</Field>
+		{:else}
+			<p class="defaults">
+				{defaults}
+				<button type="button" class="btn text" aria-label="Change template, rounds and who can send" onclick={() => (more = true)}>Change</button>
+			</p>
+		{/if}
 
-	<label for="name">Project name</label>
-	<input
-		id="name"
-		class="input"
-		type="text"
-		maxlength="120"
-		bind:value={name}
-		autocomplete="off"
-		aria-invalid={tried && nameProblem ? 'true' : undefined}
-		aria-describedby={tried && nameProblem ? 'name-error' : undefined}
-	/>
-	{#if tried && nameProblem}<p id="name-error" class="error-text field-error">{nameProblem}</p>{/if}
+		<div
+			class="drop"
+			class:over
+			role="group"
+			aria-label="Brief"
+			ondragover={(e) => {
+				e.preventDefault();
+				over = true;
+			}}
+			ondragleave={() => (over = false)}
+			ondrop={(e) => {
+				e.preventDefault();
+				over = false;
+				take(e.dataTransfer?.files);
+			}}
+		>
+			<span>Drop the brief here</span>
+			<button type="button" class="btn text" disabled={!ready} onclick={() => picker?.click()}>Choose files</button>
+			<input bind:this={picker} type="file" multiple hidden accept={acceptFor('brief')} data-testid="brief-files" onchange={(e) => take(e.currentTarget.files)} />
+		</div>
+		{#if files.length > 0}
+			<ul aria-label="Brief files">
+				{#each files as f, i (`${f.name}-${i}`)}
+					<li>
+						<span>{f.name}, {formatBytes(f.size)}</span>
+						<button type="button" class="btn text" aria-label="Remove {f.name}" onclick={() => (files = files.filter((_, j) => j !== i))}>Remove</button>
+					</li>
+				{/each}
+			</ul>
+			<p class="small">Everyone on the project, the client included, sees these under their own file names.</p>
+		{/if}
 
-	<label for="job">Kind of job <span class="muted">(optional, e.g. 3D video, ad, render)</span></label>
-	<input id="job" class="input" type="text" maxlength="60" bind:value={jobType} autocomplete="off" />
-
-	<label for="template">Start from a template</label>
-	<select id="template" class="input" bind:value={templateId}>
-		<option value="">No template</option>
-		{#each data.templates as t (t.id)}
-			<option value={t.id}>{t.name}</option>
-		{/each}
-	</select>
-
-	<label for="rounds">Review rounds included</label>
-	<input
-		id="rounds"
-		class="input"
-		type="number"
-		min="0"
-		max="20"
-		step="1"
-		inputmode="numeric"
-		bind:value={roundLimit}
-		aria-invalid={tried && roundsProblem ? 'true' : undefined}
-		aria-describedby={tried && roundsProblem ? 'rounds-error rounds-help' : 'rounds-help'}
-	/>
-	<p id="rounds-help" class="hint" data-testid="rounds-help">
-		{roundLimit === 0
-			? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
-			: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
-	</p>
-	{#if tried && roundsProblem}<p id="rounds-error" class="error-text field-error">{roundsProblem}</p>{/if}
-
-	<label for="mode">Who can send feedback</label>
-	<select id="mode" class="input" bind:value={sendMode}>
-		<option value="any_member">Anyone at the client (default)</option>
-		<option value="client_lead_only">Only client leads</option>
-	</select>
-
-	<FormMessage {message} />
-	<p>
-		<button class="btn" type="submit" disabled={!ready} aria-disabled={waiting}>{mutator.busy ? 'Creating…' : 'Create project'}</button>
-	</p>
-</form>
+		<FormMessage {message} />
+		<p class="end">
+			<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>{mutator.busy ? 'Creating' : 'Create'}</button>
+			<span>Nothing is sent yet</span>
+		</p>
+	</form>
+</div>
 
 <style>
+	.narrow {
+		max-width: 480px;
+		margin: 0 auto;
+	}
 	form {
-		max-width: 34rem;
 		display: grid;
-		gap: var(--space-2);
+		gap: var(--space-4);
 	}
-	label {
-		margin-top: var(--space-3);
-		color: var(--text-strong);
+	form :global(.fld + .fld) {
+		margin: 0;
 	}
-	.inline {
+	.defaults,
+	.end {
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 var(--space-2);
+		margin: 0;
+	}
+	.end {
 		gap: var(--space-3);
 	}
-	.inline .input {
-		flex: 1 1 12rem;
-	}
-	.nowrap {
-		white-space: nowrap;
-	}
-	.field-error {
-		margin: 0;
-	}
-	select.input {
-		text-overflow: ellipsis;
-	}
-	.back {
-		display: inline-flex;
+	.drop {
+		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		min-height: 44px;
+		justify-content: space-between;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		border: 1px dashed var(--control-line);
+		border-radius: var(--radius-input);
+		color: var(--text-strong);
 	}
-	p {
+	.over {
+		background: var(--surface-2);
+	}
+	ul {
+		list-style: none;
 		margin: 0;
+		padding: 0;
+	}
+	li {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		border-bottom: 1px solid var(--border);
+	}
+	.small {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 </style>

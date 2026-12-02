@@ -5,6 +5,8 @@
 	import Uploader from '$lib/upload/Uploader.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+
 	let { data } = $props();
 
 	// One save at a time for the whole page.
@@ -15,24 +17,28 @@
 </script>
 
 <svelte:head>
-	<title>Brief and references · {data.name} · Xperienz</title>
+	<title>{data.side === 'studio' ? 'Files' : 'Brief and references'} · {data.name} · Xperienz</title>
 </svelte:head>
 
-<nav class="crumbs" aria-label="Breadcrumb">
-	<a href="/projects/{data.id}">{data.name}</a>
-	<span aria-hidden="true">›</span>
-	<span aria-current="page">Brief and references</span>
-</nav>
+{#if data.side === 'studio'}
+	<PageHeader title="Files" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+{:else}
+	<nav class="crumbs" aria-label="Breadcrumb">
+		<a href="/projects/{data.id}">{data.name}</a>
+		<span aria-hidden="true">›</span>
+		<span aria-current="page">Brief and references</span>
+	</nav>
 
-<h1>Brief and references</h1>
-<p class="muted intro">
-	{#if data.side === 'client'}
-		Share your brief, references, logos and product files with the studio. Everyone on this project can see and
-		download them.
-	{:else}
-		Files from the client and the studio that describe the job: briefs, references, logos, CAD and product files.
-	{/if}
-</p>
+	<h1>Brief and references</h1>
+	<p class="muted intro">
+		{#if data.side === 'client'}
+			Share your brief, references, logos and product files with the studio. Everyone on this project can see and
+			download them.
+		{:else}
+			Files from the client and the studio that describe the job: briefs, references, logos, CAD and product files.
+		{/if}
+	</p>
+{/if}
 
 {#if data.previewing}
 	<p class="muted" data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, downloaded or removed.</p>
@@ -77,8 +83,12 @@
 	<p class="muted">This project is archived, so no new files can be added.</p>
 {/if}
 
+{#if data.side === 'studio'}
+	<p><a href="/projects/{data.id}/delivery">Final files</a></p>
+{/if}
+
 <section class="files" aria-labelledby="files-heading">
-	<h2 id="files-heading">Files ({data.files.length})</h2>
+	<h2 id="files-heading">{data.side === 'studio' ? 'Brief and references' : 'Files'} ({data.files.length})</h2>
 	{#key data.id}
 		<BriefList
 			project={data.id}

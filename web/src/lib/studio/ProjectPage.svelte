@@ -31,6 +31,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { usePanel } from '$lib/ui/panel.svelte';
 	import type { MenuEntry } from '$lib/ui/types';
+	import BriefUpload from './BriefUpload.svelte';
 	import DatesCell from './DatesCell.svelte';
 	import DelaysPanel from './DelaysPanel.svelte';
 	import DetailsPanel from './DetailsPanel.svelte';
@@ -415,6 +416,8 @@
 		<ProjectMedia {project} />
 	</div>
 {/if}
+
+<BriefUpload projectId={id} />
 
 {#if now.length > 0}
 	<section class="now" aria-labelledby="now-h" data-testid="now">

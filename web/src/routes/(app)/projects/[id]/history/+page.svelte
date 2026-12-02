@@ -6,7 +6,11 @@
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
 	import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
 
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+
 	let { data } = $props();
+	let exporting = $state(false);
 
 	type Entry = HistoryEntryClient | HistoryEntryStudio;
 	// svelte-ignore state_referenced_locally
@@ -111,20 +115,24 @@
 	<title>History · {data.name} · Xperienz</title>
 </svelte:head>
 
-<nav class="crumbs" aria-label="Breadcrumb">
-	<a href="/projects/{data.id}">{data.name}</a>
-	<span aria-hidden="true">›</span>
-	<span aria-current="page">History</span>
-</nav>
+{#if data.side === 'studio'}
+	<PageHeader title="History" parent={{ label: data.name, href: `/projects/${data.id}` }} menu={data.canExport && !data.previewing ? [{ label: 'Export the history', onselect: () => (exporting = true) }] : []} />
+{:else}
+	<nav class="crumbs" aria-label="Breadcrumb">
+		<a href="/projects/{data.id}">{data.name}</a>
+		<span aria-hidden="true">›</span>
+		<span aria-current="page">History</span>
+	</nav>
 
-<h1>History</h1>
-<p class="muted intro">
-	{#if data.side === 'client'}
-		Everything decided on this project, newest first, including what the studio recorded for you.
-	{:else}
-		What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
-	{/if}
-</p>
+	<h1>History</h1>
+	<p class="muted intro">
+		{#if data.side === 'client'}
+			Everything decided on this project, newest first, including what the studio recorded for you.
+		{:else}
+			What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
+		{/if}
+	</p>
+{/if}
 
 {#if missing}
 	<p class="studio-note" role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">
@@ -135,11 +143,10 @@
 {/if}
 
 {#if data.canExport && !data.previewing}
-	<section class="card" aria-label="Export">
-		<h2>Export</h2>
-		<p class="muted">Use the export when you need a copy for a dispute: it carries a fingerprint the audit log keeps.</p>
+	<Dialog bind:open={exporting} title="Export the history" description="Use it when you need a copy for a dispute: it carries a fingerprint the audit log keeps.">
 		<ExportButtons projectId={data.id} />
-	</section>
+		<div class="ui-dialog__actions"><button type="button" class="btn quiet" onclick={() => (exporting = false)}>Close</button></div>
+	</Dialog>
 {/if}
 
 <History {entries} audience={data.side} correctionLink={data.canCorrect} />
@@ -169,9 +176,6 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-	}
-	section.card {
-		margin-bottom: var(--space-5);
 	}
 	.intro {
 		margin: 0 0 var(--space-5);

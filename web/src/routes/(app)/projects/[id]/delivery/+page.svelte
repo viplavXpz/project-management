@@ -4,6 +4,8 @@
 	import type { UnfinishedUpload } from '$lib/upload/client.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+
 	let { data } = $props();
 
 	// One save at a time for the whole page.
@@ -23,20 +25,24 @@
 	<title>Final delivery · {data.name} · Xperienz</title>
 </svelte:head>
 
-<nav class="crumbs" aria-label="Breadcrumb">
-	<a href="/projects/{data.id}">{data.name}</a>
-	<span aria-hidden="true">›</span>
-	<span aria-current="page">Final delivery</span>
-</nav>
+{#if data.side === 'studio'}
+	<PageHeader title="Final delivery" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+{:else}
+	<nav class="crumbs" aria-label="Breadcrumb">
+		<a href="/projects/{data.id}">{data.name}</a>
+		<span aria-hidden="true">›</span>
+		<span aria-current="page">Final delivery</span>
+	</nav>
 
-<h1>Final delivery</h1>
-<p class="muted intro">
-	{#if data.side === 'client'}
-		The final master files, in full quality and without a watermark.
-	{:else}
-		Upload the final masters, check that each one arrived intact, and release them to the client.
-	{/if}
-</p>
+	<h1>Final delivery</h1>
+	<p class="muted intro">
+		{#if data.side === 'client'}
+			The final master files, in full quality and without a watermark.
+		{:else}
+			Upload the final masters, check that each one arrived intact, and release them to the client.
+		{/if}
+	</p>
+{/if}
 {#if data.previewing}
 	<p class="muted" data-testid="preview-note">You're previewing, so files can be viewed but not uploaded, released or downloaded.</p>
 {/if}

@@ -23,7 +23,7 @@ export function kindLabel(kind: string): string {
 export function finalStatusText(status: string, failureCode: string | null | undefined): string {
 	switch (status) {
 		case 'ready':
-			return 'Checked (SHA-256)';
+			return 'Arrived intact';
 		case 'uploading':
 			return 'Uploading';
 		case 'uploaded':
@@ -45,7 +45,7 @@ export function finalStatusText(status: string, failureCode: string | null | und
 export function releaseBlocker(items: { status: string }[]): string | null {
 	if (items.length === 0) return 'Add at least one master file before releasing.';
 	if (items.some((i) => i.status !== 'ready'))
-		return 'Some masters are still being checked or failed the check. Release is possible once every master shows "Checked (SHA-256)".';
+		return 'Some masters are still being checked or failed the check. Release is possible once every master says "Arrived intact".';
 	return null;
 }
 
