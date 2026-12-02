@@ -32,19 +32,22 @@ test("client_reminder_lands_on_review", async ({ page, request }) => {
   expect(informed.ok()).toBeTruthy();
 
   // Walk the next days at 09:31 IST (04:01 UTC); the review's day-before reminder appears on
-  // exactly one of them ("due tomorrow").
+  // exactly one of them (it says "due tomorrow", or the date when a weekend or holiday sits between).
   let wa: SentWhatsApp[] = [];
   for (let n = 0; n < 10 && wa.length === 0; n++) {
     const day = new Date(Date.now() + n * 86_400_000)
       .toISOString()
       .slice(0, 10);
     await drainAt(request, `${day}T04:01:00Z`);
+    // The day's reminders are held 5 minutes to gather into one message: deliver them the same
+    // day (a notifier that runs all day does), so each says the day it was sent on.
+    await drainAt(request, `${day}T04:11:00Z`);
     const res = await request.get(
       `${API}/api/test/notify/sent?to=${encodeURIComponent(phone)}`,
     );
     wa = (await res.json()).whatsapp.filter(
       (m: SentWhatsApp) =>
-        m.template === "xp_reminder" && m.body[3] === "due tomorrow",
+        m.template === "xp_reminder" && m.body[3].startsWith("due "),
     );
   }
   expect(wa).toHaveLength(1);
