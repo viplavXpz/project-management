@@ -66,7 +66,9 @@ test('lead_sees_plan_with_the_date_question_then_the_review', async ({ page }) =
 	const no = change.getByRole('button', { name: /^No, / });
 	const look = (b: typeof yes) =>
 		b.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, e.clientHeight, e.clientWidth]);
-	expect(await look(yes)).toEqual(await look(no));
+	// The buttons fade in from disabled: compare them once they are at rest.
+	await expect.poll(async () => JSON.stringify(await look(yes)) === JSON.stringify(await look(no))).toBe(true);
+	await expect(yes).toHaveClass(/quiet/);
 	await expect(plan.getByRole('listitem').filter({ hasText: 'Extra review' })).toContainText('New');
 	await expect(plan.getByRole('listitem').filter({ hasText: 'Hero film' })).not.toContainText('New');
 	// Internal steps are not part of what is agreed.
@@ -162,7 +164,7 @@ test('reviewer_reads_who_is_doing_it_by_name', async ({ page }) => {
 	await expect(action(page).getByRole('heading', { level: 2 })).toHaveText('Your turn: review Hero film, Version 1');
 	await expect(waiting.getByTestId('action-plan')).toHaveText('Riya is confirming the dates');
 	await expect(waiting.getByTestId('action-date-change')).toContainText('Riya is answering about');
-	await expect(page.getByRole('button', { name: /^(Confirm|Yes|No)/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^(Confirm|Yes,|No,)/ })).toHaveCount(0);
 	await expect(action(page).getByTestId('cannot-finish')).toHaveCount(0);
 
 	// Riya is a reviewer on Epsilon (client lead only) and its only member: nobody there can

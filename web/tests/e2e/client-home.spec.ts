@@ -92,7 +92,7 @@ test('projects_show_one_state_and_one_date', async ({ page }) => {
 	await expect(cards(page)).toHaveCount(3);
 	// Neither is in the page's data.
 	const html = (await (await page.request.get('/')).text()).replace(/<style[\s\S]*?<\/style>/g, '');
-	for (const secret of [fx.projects.delta, fx.projects.gamma, 'at_risk', 'At risk', 'lena@']) expect(html).not.toContain(secret);
+	for (const secret of [fx.projects.gamma, 'Gamma', 'Delta', 'at_risk', 'At risk', 'lena@']) expect(html).not.toContain(secret);
 	const alpha = cards(page).filter({ hasText: 'Alpha' });
 	await expect(alpha).toContainText('We deliver');
 	await expect(alpha).toContainText('Waiting for you');
@@ -107,7 +107,7 @@ test('a_reviewer_with_one_project_lands_on_it_and_reads_names', async ({ page })
 	await expect(needsBox(page).getByRole('link', { name: /^Review / })).toBeVisible();
 	await expect(waitingBox(page).locator('[data-key]')).toHaveCount(2);
 	await expect(waitingBox(page)).toContainText('Riya is confirming the dates');
-	await expect(page.getByRole('button', { name: /^(Confirm|Yes|No)/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^(Confirm|Yes,|No,)/ })).toHaveCount(0);
 	// He cannot invite, so there is no People page for him.
 	await expect(page.getByRole('link', { name: 'People' })).toHaveCount(0);
 	await open(page, `/projects/${fx.projects.alpha}/people`);

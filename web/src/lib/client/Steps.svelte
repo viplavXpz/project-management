@@ -44,11 +44,6 @@
 					<span class="how" data-testid="approved-how">{approvalLine(m.approved_how, m.approved_on, today)}</span>
 					{#if m.approved_how.how === 'recorded' && m.approved_how.note}<span class="how">“{m.approved_how.note}”</span>{/if}
 				{/if}
-				{#if m?.reopened}
-					<span class="how" data-testid="reopened"
-						>The studio opened this review again, so you can comment again{m.reopen_reason ? `: “${m.reopen_reason}”` : '.'}</span
-					>
-				{/if}
 			</div>
 			<span class="date num"
 				>{r.due_on ? `${late ? 'Was ' : ''}${rowDay(r.due_on, today)}` : ''}{#if r.due_on && !r.agreed && !['approved', 'done'].includes(r.state)}{' '}<small

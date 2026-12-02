@@ -210,7 +210,7 @@ test('final_files_stand_on_the_project_page_and_stay_after_the_download', async 
 	await expect(card.getByRole('button', { name: 'Download again, Hero still' })).toBeVisible();
 });
 
-test('admin_replays_a_dead_job\', async ({ page }) => {
+test('admin_replays_a_dead_job', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	const file = await clientBrief(page);
 	const dead = await page.request.post('/api/test/dead-job', { data: { file_id: file } });

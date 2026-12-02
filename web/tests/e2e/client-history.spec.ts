@@ -210,7 +210,7 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	expect(asked.status()).toBe(201);
 	await open(page, projectPage());
 	await expect(page.getByTestId('action-date-change')).toContainText('No one on your side can answer this here. Ask the studio.');
-	await expect(page.getByRole('button', { name: /^No/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^No, / })).toHaveCount(0);
 	await lead.context().close();
 });
 

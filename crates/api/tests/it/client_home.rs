@@ -601,11 +601,13 @@ async fn waits_for_names_active_colleagues_only(pool: PgPool) {
     let eps = w.progress(&w.riya, w.w.epsilon).await;
     assert_eq!(names(&eps, 0), None);
     // A deactivated lead is not named.
-    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
-        .bind(w.w.riya.as_uuid())
-        .execute(&w.h.db.admin)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update app.users set status = 'deactivated', deactivated_at = now() where id = $1",
+    )
+    .bind(w.w.riya.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
     assert_eq!(names(&w.progress(&w.dev, w.w.alpha).await, 0), None);
 }
 

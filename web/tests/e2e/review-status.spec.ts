@@ -133,6 +133,8 @@ test('reopen_review_then_share_again', async ({ page }) => {
 	// The client reads it in the history, with the reason.
 	await signInAs(page, f.client_lead!.email);
 	await open(page, `/projects/${f.project_id}`);
+	await expect(page.getByTestId('reopened')).toContainText('The studio opened this review again');
+	await open(page, `/projects/${f.project_id}/history`);
 	await expect(page.getByText('Review of Review fixture reopened by the studio')).toBeVisible();
 });
 

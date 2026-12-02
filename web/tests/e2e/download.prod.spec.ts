@@ -110,7 +110,7 @@ test('released_master_is_saved_under_the_production_csp', async ({ page }) => {
 	const item = page.getByTestId('final-item').filter({ hasText: 'Hero still' });
 	const saved = await savedBytes(page, () => item.getByRole('button', { name: /Download/ }).click());
 	expect(saved.bytes.equals(ORIGINAL), 'the unwatermarked original').toBeTruthy();
-	await expect(page).toHaveURL(/\/delivery$/);
+	await expect(page).toHaveURL(/\/files#finals$/);
 	expect(violations).toEqual([]);
 });
 

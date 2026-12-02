@@ -14,10 +14,10 @@
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import DateAnswer from './DateAnswer.svelte';
 	import PlanAnswer from './PlanAnswer.svelte';
-	import type { PlanQuestion } from './types';
+	import type { PlanQuestion, ReviewStateClient } from './types';
 	import { askWhom, cannotFinish, reviewDue, turnSentence, unsentLine, versionName, waitingLine } from './words';
 
-	let { id, userId, progress, plan, milestones, dateChanges, questions, main, readOnly = false }: {
+	let { id, userId, progress, plan, milestones, dateChanges, questions, review, main, readOnly = false }: {
 		id: string;
 		userId: string;
 		progress: ClientProgress;
@@ -25,6 +25,7 @@
 		milestones: ClientMilestone[];
 		dateChanges: DateChange[];
 		questions: PlanQuestion[];
+		review: ReviewStateClient | null;
 		/** The orange button may be in this card. */
 		main: boolean;
 		readOnly?: boolean;
@@ -68,6 +69,8 @@
 			? rows.filter((r) => !milestones.some((x) => x.name === r.name && x.agreed)).map((r) => r.name)
 			: []
 	);
+	/** A review the studio opened again: the client is told why they are asked a second time. */
+	const reopened = (n: NeedItem) => review?.milestones.find((x) => x.reopened && x.current_version === n.version_id);
 	const contactName = $derived(askWhom(progress.contact));
 
 	const DECIDE: Record<string, string> = {
@@ -176,6 +179,13 @@
 	}
 </script>
 
+{#snippet again(n: NeedItem)}
+	{@const r = n.kind === 'review' ? reopened(n) : undefined}
+	{#if r}
+		<p data-testid="reopened">The studio opened this review again, so your team can comment again{r.reopen_reason ? `: “${r.reopen_reason}”` : '.'}</p>
+	{/if}
+{/snippet}
+
 <p class="sr-only" role="status">{said}</p>
 <section id="needs-you" class:card={items.length > 0} aria-label="Your turn" data-testid="turn-card">
 	{#each items as n, i (n.key)}
@@ -220,6 +230,7 @@
 			{:else if n.kind === 'review'}
 				<div class="review">
 					<div>
+						{@render again(n)}
 						{#if reviewDue(n, today)}<p>{reviewDue(n, today)}</p>{/if}
 						{#if unsentLine(n)}<p class="unsent" data-testid="action-drafts">{unsentLine(n)}</p>{/if}
 						{#if !n.can_finish}<p data-testid="cannot-finish">{cannotFinish(n, progress.contact)}</p>{/if}
@@ -248,6 +259,7 @@
 				data-key={n.key}
 			>
 				<p data-testid="cannot-finish">{waitingLine(n, today, progress.contact)}</p>
+				{@render again(n)}
 				{#if n.kind === 'review' && n.can_open}<a href={n.href}>{versionName(n)}</a>{/if}
 			</div>
 		{/each}

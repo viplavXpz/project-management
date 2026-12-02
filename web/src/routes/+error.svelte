@@ -21,7 +21,7 @@
 			<p><a class="btn" href={page.url.pathname + page.url.search}>Try again</a></p>
 		{:else if offline}
 			<h1>You are offline</h1>
-			<p class="muted">This page could not be loaded. Nothing you did before is lost.</p>
+			<p class="muted">This page could not be loaded. Check your connection.</p>
 			<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 		{:else}
 			<h1>Something went wrong</h1>

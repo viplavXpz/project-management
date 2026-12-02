@@ -17,7 +17,7 @@
 	import Still from './Still.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { deliveryLine, firstName, lateLine, mailTo, nextLine, recordedLine, roundsLine, withdrawnFinalLine } from './words';
+	import { deliveryLine, firstName, lateLine, mailTo, nextLine, recordedLine, roundsLine, versionName, withdrawnFinalLine } from './words';
 
 	let { id, project, milestones, plan, dateChanges, progress, review, questions, can }: {
 		id: string;
@@ -82,7 +82,7 @@
 	{/if}
 
 	{#if waiting || !finals || progress.needs_you.length > 0}
-		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} main readOnly={previewing} />
+		<TurnCard {id} {userId} {progress} {plan} {milestones} {dateChanges} {questions} {review} main readOnly={previewing} />
 	{/if}
 
 	<div class="facts" data-testid="where-things-stand">
@@ -115,6 +115,8 @@
 		</div>
 		{#if progress.timeline.length === 0}
 			<p>The studio is still planning this project.</p>
+			<!-- Shared before the plan was sent: there is no step to carry the link. -->
+			{#if seen}<p><a class="early" href="/projects/{id}/versions/{seen.version_id}">{versionName(seen)}</a></p>{/if}
 		{:else}
 			<Steps {id} {progress} {project} {review} />
 		{/if}
@@ -169,6 +171,7 @@
 		margin: 0;
 	}
 	.facts a,
+	.early,
 	.agreed a,
 	nav a {
 		display: inline-flex;
