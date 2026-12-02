@@ -23,6 +23,7 @@ mod escalation;
 mod feedback;
 mod finals;
 mod fx2;
+mod fin_b;
 mod fx3;
 mod gate3;
 mod gate_3b;

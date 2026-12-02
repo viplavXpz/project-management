@@ -451,7 +451,7 @@ const REASON_MAX_CHARS: usize = 500;
 fn reason(raw: &str) -> Result<String, ApiError> {
     let reason = raw.trim();
     if reason.is_empty()
-        || crate::scope::has_control(reason)
+        || crate::scope::bad_multiline(reason)
         || reason.chars().count() > REASON_MAX_CHARS
     {
         return Err(ApiError::Unprocessable("invalid_reason"));

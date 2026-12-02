@@ -118,6 +118,15 @@ pub fn has_control(text: &str) -> bool {
     domain::text::has_hidden_or_control(text)
 }
 
+/// Whether multi-line text (a note, a reason) holds something it may not: any control character
+/// except newline and tab, or a bidirectional override. The same rule as a comment's
+/// (`domain::text::multiline_char_ok`; FUZZ-4), so a pasted paragraph is as good in a note.
+pub fn bad_multiline(text: &str) -> bool {
+    !domain::text::normalise_newlines(text)
+        .chars()
+        .all(domain::text::multiline_char_ok)
+}
+
 /// Whether `actor` may hand out this role (assign it, invite into it, or preview someone holding
 /// it): a studio role must not hold any capability, or reach, beyond the actor's own. Client roles
 /// carry only client capabilities and are governed by the project-invitation rules instead.

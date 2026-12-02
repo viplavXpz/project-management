@@ -41,6 +41,11 @@ pub enum ApiError {
     /// `400 {"error":"invalid_request","field":"<name>"}` (FUZZ-7).
     #[error("invalid request: {0:?}")]
     BadBody(Option<String>),
+    /// A well-formed whole number outside what the field takes (negative where only zero and up
+    /// make sense, or bigger than its type): `422 {"error":"out_of_range","field":"<name>"}`.
+    /// A wrong kind of value (text, a fraction) stays `400 invalid_request` (FUZZ-7).
+    #[error("number out of range: {0:?}")]
+    OutOfRange(Option<String>),
     /// An internal failure that is not a database error. The text must never contain a
     /// secret, code or token.
     #[error("internal error: {0}")]
@@ -83,8 +88,29 @@ impl From<storage::StorageError> for ApiError {
 impl ApiError {
     /// A rejected JSON body: `400 invalid_request`, naming the field when serde knows it.
     pub fn bad_json(e: axum::extract::rejection::JsonRejection) -> Self {
-        ApiError::BadBody(field_of(&e.body_text()))
+        Self::from_serde_message(&e.body_text())
     }
+
+    /// What a serde failure message means: a whole number the field cannot hold is
+    /// `OutOfRange` (422), anything else a `BadBody` (400); both name the field when known.
+    pub(crate) fn from_serde_message(message: &str) -> Self {
+        let field = field_of(message);
+        if is_out_of_range(message) {
+            ApiError::OutOfRange(field)
+        } else {
+            ApiError::BadBody(field)
+        }
+    }
+}
+
+/// serde's "invalid value: integer `-1`, expected u64" (and `i32`, `u8`...): the number is a
+/// valid integer, just not one this field takes. "invalid type: floating point" or "string" is
+/// a wrong kind of value instead.
+pub(crate) fn is_out_of_range(message: &str) -> bool {
+    message.contains("invalid value: integer `")
+        && ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize"]
+            .iter()
+            .any(|t| message.contains(&format!(", expected {t}")))
 }
 
 /// The field a serde failure message names: "…target type: planned_end: invalid…" or
@@ -122,6 +148,13 @@ impl IntoResponse for ApiError {
             };
             return (StatusCode::BAD_REQUEST, Json(body)).into_response();
         }
+        if let ApiError::OutOfRange(field) = &self {
+            let body = match field {
+                Some(f) => json!({ "error": "out_of_range", "field": f }),
+                None => json!({ "error": "out_of_range" }),
+            };
+            return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
+        }
         let (status, code) = match &self {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
@@ -138,7 +171,7 @@ impl IntoResponse for ApiError {
             ApiError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::InvalidCode => (StatusCode::BAD_REQUEST, "invalid_code"),
-            ApiError::InvalidRequest | ApiError::BadBody(_) => {
+            ApiError::InvalidRequest | ApiError::BadBody(_) | ApiError::OutOfRange(_) => {
                 (StatusCode::BAD_REQUEST, "invalid_request")
             }
         };

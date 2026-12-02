@@ -107,7 +107,7 @@ fn request_input(
     }
     let reason = reason.trim();
     if reason.is_empty()
-        || crate::scope::has_control(reason)
+        || crate::scope::bad_multiline(reason)
         || reason.chars().count() > REASON_MAX_CHARS
     {
         return Err(ApiError::Unprocessable("invalid_reason"));
@@ -389,7 +389,7 @@ async fn decide(
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty());
-    if note.is_some_and(|n| crate::scope::has_control(n) || n.chars().count() > NOTE_MAX_CHARS) {
+    if note.is_some_and(|n| crate::scope::bad_multiline(n) || n.chars().count() > NOTE_MAX_CHARS) {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let now = state.clock.now();
