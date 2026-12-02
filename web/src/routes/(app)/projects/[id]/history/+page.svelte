@@ -7,7 +7,11 @@
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
 	import type { HistoryEntryClient, HistoryEntryStudio } from '$lib/project/types';
 
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+
 	let { data } = $props();
+	let exporting = $state(false);
 
 	type Entry = HistoryEntryClient | HistoryEntryStudio;
 	// svelte-ignore state_referenced_locally
@@ -126,16 +130,7 @@
 		bind:notice
 	/>
 {:else}
-<nav class="crumbs" aria-label="Breadcrumb">
-	<a href="/projects/{data.id}">{data.name}</a>
-	<span aria-hidden="true">›</span>
-	<span aria-current="page">History</span>
-</nav>
-
-<h1>History</h1>
-<p class="muted intro">
-	What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
-</p>
+<PageHeader title="History" parent={{ label: data.name, href: `/projects/${data.id}` }} menu={data.canExport && !data.previewing ? [{ label: 'Export the history', onselect: () => (exporting = true) }] : []} />
 
 {#if missing}
 	<p class="studio-note" role="status" tabindex="-1" bind:this={notice} data-testid="entry-missing">
@@ -146,11 +141,10 @@
 {/if}
 
 {#if data.canExport && !data.previewing}
-	<section class="card" aria-label="Export">
-		<h2>Export</h2>
-		<p class="muted">Use the export when you need a copy for a dispute: it carries a fingerprint the audit log keeps.</p>
+	<Dialog bind:open={exporting} title="Export the history" description="Use it when you need a copy for a dispute: it carries a fingerprint the audit log keeps.">
 		<ExportButtons projectId={data.id} />
-	</section>
+		<div class="ui-dialog__actions"><button type="button" class="btn quiet" onclick={() => (exporting = false)}>Close</button></div>
+	</Dialog>
 {/if}
 
 <History {entries} audience={data.side} correctionLink={data.canCorrect} />
@@ -169,26 +163,6 @@
 <p class="visually-hidden" role="status" aria-live="polite">{announce}</p>
 
 <style>
-	.crumbs {
-		display: flex;
-		gap: var(--space-2);
-		flex-wrap: wrap;
-		align-items: center;
-		margin-bottom: var(--space-3);
-		color: var(--text-2);
-	}
-	.crumbs a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-	}
-	section.card {
-		margin-bottom: var(--space-5);
-	}
-	.intro {
-		margin: 0 0 var(--space-5);
-		max-width: 70ch;
-	}
 	.studio-note {
 		border-left: 3px solid var(--text-strong);
 		padding-left: var(--space-4);

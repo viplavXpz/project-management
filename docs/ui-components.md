@@ -89,7 +89,7 @@ The name is the link (`href`) or button (`onopen`) and covers the row; cells and
 </SidePanel>
 ```
 
-`usePanel` keeps the id in the address (`?open=id`): links work, Back closes, nothing is loaded again. `dirty` is asked before Close, Escape, Back, another row and a link away. Call it once, in the page's script. From 1024 px the page moves over and stays usable; below, it is a full-screen sheet.
+`usePanel` keeps the id in the address (`?open=id`): links work, Back closes, nothing is loaded again. `dirty` is asked before Close, Escape, Back, another row and a link away. Call it once, in the page's script. `refresh: true` where rows or the panel save in place: going back in the history stops a reload that is still running, so it loads once more. From 1024 px the page moves over and stays usable; below, it is a full-screen sheet.
 
 ## 6. OverflowMenu
 
@@ -112,7 +112,7 @@ At most 7, rare things only. Dangerous items go last by themselves. PageHeader, 
 <InlineEdit as="status" label="Status of Modelling" value={t.kind} states={['not_started', 'in_progress', 'done']} save={saveStatus} />
 ```
 
-`save` gets the value and returns the call's `Response`; the page's data is reloaded and the toast offers Undo (the old value, sent the same way). Each InlineEdit has its own mutator and queue: two fast edits both arrive. Pass one `queue={createQueue()}` to the edits of a row when their order matters. `readonly` for people without the permission. `undo={false}` where the rules refuse the opposite change. Text is required unless `required={false}`.
+`save` gets the value and returns the call's `Response` (or null when the person said no to a question it asked: the old value comes back); the page's data is reloaded and the toast offers Undo (the old value, sent the same way). Each InlineEdit has its own mutator and queue: two fast edits both arrive. Pass one `queue={createQueue()}` to the edits of a row when their order matters. `readonly` for people without the permission. `undo={false}` where the rules refuse the opposite change. Text is required unless `required={false}`.
 
 ## 8. Status
 
@@ -193,6 +193,26 @@ const ok = await confirmAction({
 ```
 
 Only when it cannot be undone, the client is told, or access ends. Two sentences at most; buttons named by their result. Put the main button last: on a phone the dialog is a bottom sheet and it comes on top.
+
+## 15. Client said… (`lib/said/ClientSaid.svelte`)
+
+The one sheet for an answer given on a call, in a meeting, by email or on WhatsApp: home rows, project page, review room.
+
+```svelte
+<script lang="ts">
+	import ClientSaid from '$lib/said/ClientSaid.svelte';
+	let said = $state(false);
+</script>
+
+<ActionBar label="Review" main={{ label: 'Client said…', onclick: () => (said = true) }} />
+<ClientSaid bind:open={said} projectId={id} subject={{ kind: 'version', id: versionId }} invalidate={false}
+	onrecorded={() => refresh()} />
+```
+
+- Put it anywhere in the page; it draws nothing while closed and reads what it needs itself (`overview`, `plan`, the version's round panel, items and comments, `approval-check`). It offers only what can be recorded now and only with `client_decision.record`, so show the button with that right and nothing else.
+- `subject` puts that thing's answers first (`{ kind: 'plan' }`, `{ kind: 'date', id: requestId }`, `{ kind: 'version', id: versionId, answer?: 'approve' | 'changes' }`); the others stay behind "Something else too?". With one possible answer, or an `answer`, it starts ticked. How they told you never does.
+- `invalidate={false}` in the review room: the page refreshes itself in `onrecorded`, so the player never reloads. Comments noted in the room and not recorded (`logged`) are listed and go with the recording; so are the client's checks of fixes and approved items. It replaces `RecordFeedbackDialog`, "Record the client's approval" and `RecordDecisionDialog` there.
+- `AgreedFields.svelte` (how, when, note) is the part to reuse where a decision is written down outside this sheet: `const agreed = await fields.agreed()` gives the body or null.
 
 ## Saving
 

@@ -1,0 +1,201 @@
+/**
+ * The words of the studio's lists (home and project page): one sentence per thing, one quiet line
+ * of facts, and the button that does it. The rows come from the server as data (`GET
+ * /api/home/studio`, `…/overview`); nothing here decides what is listed.
+ */
+import type { components } from '$lib/api/schema';
+import { rowDay } from '$lib/format';
+import type { Subject } from '$lib/said/said';
+
+type S = components['schemas'];
+export type Thing = S['StudioItem'];
+export type HomeAction = S['HomeAction'];
+export type Running = S['RunningProject'];
+
+const DAY = 86_400_000;
+const at = (day: string) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+export const daysBetween = (from: string, to: string): number => Math.round((at(to) - at(from)) / DAY);
+const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+/** "yesterday", "3 days ago": how long something has been waiting. */
+export function ago(day: string | null | undefined, today: string): string {
+	if (!day) return '';
+	const d = daysBetween(day, today);
+	if (d <= 0) return 'today';
+	return d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
+/** "due today", "due tomorrow", "due Fri 4 Dec". Late is its own word, see `lateText`. */
+export function dueText(day: string | null | undefined, today: string): string {
+	if (!day || day < today) return '';
+	const d = daysBetween(today, day);
+	return d === 0 ? 'due today' : d === 1 ? 'due tomorrow' : `due ${rowDay(day, today)}`;
+}
+
+/** "Version 2" as the client reads it, else the studio's "Draft 3". */
+export const versionName = (t: Pick<Thing, 'client_number' | 'version_number'>): string =>
+	t.client_number ? `Version ${t.client_number}` : t.version_number ? `Draft ${t.version_number}` : 'the version';
+
+const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/** What it is, in one sentence. */
+export function thingSentence(t: Thing, today: string): string {
+	const client = t.client_company_name ?? 'The client';
+	const what = t.milestone_name ?? 'the project';
+	switch (t.kind) {
+		case 'late_work':
+			return `${what} is ${n(t.overdue_days ?? 0, 'day')} late`;
+		case 'plan_question':
+			return `${t.asked_by_name ?? client} has a question about the plan`;
+		case 'extra_round':
+			return `${client} asks for an extra round`;
+		case 'unassigned_feedback':
+			return `${n(t.comment_ids?.length ?? 0, 'comment')} on ${what}, ${versionName(t)}`;
+		case 'version_ready_to_share':
+			if (t.actions.includes('release_final')) return 'The final files are ready to deliver';
+			return t.taken_back ? `${versionName(t)} of ${what} was taken back` : `Draft ${t.version_number ?? ''} of ${what} is ready`;
+		case 'client_late':
+			return `Feedback on ${what} came ${n(t.overdue_days ?? 0, 'day')} late`;
+		case 'plan_not_sent':
+			return t.plan_update ? 'The plan changed and was not sent' : 'The plan was not sent yet';
+		case 'client_not_signed_in': {
+			const people = t.invited ?? [];
+			const who = names(people.map((p) => p.name));
+			if (people.length > 0 && people.every((p) => p.expired)) return `The invitation to ${who} ran out`;
+			return `${who} ${people.length === 1 ? 'has' : 'have'} not signed in yet`;
+		}
+		case 'double_booking':
+			return `${t.person_name ?? 'Someone'} is double-booked`;
+		case 'delivered_archive':
+			return t.since_on ? `Delivered ${ago(t.since_on, today)}` : 'Delivered';
+		case 'confirm_plan':
+			return `${client}: confirm the ${t.plan_update ? 'new plan' : 'plan'}`;
+		case 'decide_date_change':
+			if (t.change_kind === 'remove') return `${client}: answer about taking ${what} off the plan`;
+			if (t.change_kind === 'make_internal') return `${client}: answer about ${what} becoming studio work`;
+			return `${client}: answer the new date for ${what}`;
+		case 'review':
+			return `${client}: review ${what}, ${versionName(t)}`;
+	}
+}
+
+/** The quiet line under it, without the project (the row draws that as a link). */
+export function thingFacts(t: Thing, today: string): string[] {
+	const out: string[] = [];
+	const due = dueText(t.due_on, today);
+	switch (t.kind) {
+		case 'late_work':
+			out.push(`agreed for ${rowDay(t.due_on, today)}`, t.client_told ? 'the client was told why' : 'the client was not told why');
+			break;
+		case 'plan_question':
+			out.push(`“${t.question ?? ''}”`);
+			break;
+		case 'extra_round':
+			out.push(`round ${t.round_number ?? ''} on ${t.milestone_name ?? ''}`, n(t.comment_count ?? 0, 'comment'), ago(t.since_on, today));
+			break;
+		case 'client_late':
+			out.push(`due ${rowDay(t.due_on, today)}`, `came ${rowDay(t.arrived_on, today)}`);
+			break;
+		case 'plan_not_sent':
+			if (t.dates_to_set) out.push(`${n(t.dates_to_set, 'milestone')} still ${t.dates_to_set === 1 ? 'has' : 'have'} template dates`);
+			else out.push(ago(t.since_on, today));
+			break;
+		case 'client_not_signed_in':
+			out.push(`invited ${ago(t.since_on, today)}`, due);
+			break;
+		case 'double_booking': {
+			const more = (t.booked_count ?? t.booked?.length ?? 0) - (t.booked?.length ?? 0);
+			const booked = (t.booked ?? []).map((b) => `${b.name} (${b.project_name})`);
+			out.push(t.from === t.to ? rowDay(t.from, today) : `${rowDay(t.from, today)} to ${rowDay(t.to, today)}`);
+			out.push(more > 0 ? `${booked.join(', ')} and ${more} more` : names(booked));
+			break;
+		}
+		case 'delivered_archive':
+			break;
+		case 'decide_date_change':
+			if (t.change_kind === 'move') out.push(`${rowDay(t.from, today)} to ${rowDay(t.to, today)}`);
+			if (t.blocked_by_plan) out.push('after the plan');
+			out.push(due);
+			break;
+		default:
+			out.push(due || (t.overdue_days ? '' : ago(t.since_on, today)));
+	}
+	if (t.client_can_answer === false) out.push('nobody there can answer in the portal');
+	return out.filter(Boolean);
+}
+
+/** "2 days late", for the things that were due; its own word so it can carry a shape and colour. */
+export function lateText(t: Thing): string {
+	if (!t.overdue_days || t.kind === 'late_work' || t.kind === 'client_late') return '';
+	return `${n(t.overdue_days, 'day')} late`;
+}
+
+/** The button of each action, named by what it does. */
+export function actionLabel(a: HomeAction, t: Thing): string {
+	const count = t.comment_ids?.length ?? 0;
+	switch (a) {
+		case 'write_reason':
+			return 'Write the reason';
+		case 'answer_plan_question':
+			return 'Mark as answered';
+		case 'assign_comments':
+			return `Assign ${n(count, 'comment')}`;
+		case 'share_version':
+			return 'Check and share';
+		case 'release_final':
+			return 'Deliver files';
+		case 'decide_extra_round':
+			return 'Answer';
+		case 'send_plan':
+			return t.dates_to_set ? 'Set the dates' : t.plan_update ? 'Send the new plan' : 'Send the plan';
+		case 'ask_new_date':
+			return 'Ask for a new date';
+		case 'settle_delay':
+			return 'Keep the dates';
+		case 'copy_message':
+			return 'Copy message';
+		case 'resend_invitation':
+			return 'Invite again';
+		case 'fix_double_booking':
+			return 'Fix';
+		case 'archive_project':
+			return 'Archive';
+		case 'record_answer':
+			return 'Client said…';
+	}
+}
+
+/** What "Client said…" is about when it is pressed on this row. */
+export function subjectOf(t: Thing): Subject | null {
+	if (t.kind === 'confirm_plan') return { kind: 'plan' };
+	if (t.kind === 'decide_date_change' && t.request_id) return { kind: 'date', id: t.request_id };
+	if (t.kind === 'review' && t.version_id) return { kind: 'version', id: t.version_id };
+	return null;
+}
+
+/** Why a project is late or at risk (studio only: a client never gets a reason code). */
+export function healthText(health: S['Health'], r: S['HealthReasonView'] | null | undefined, today?: string): string {
+	if (health === 'on_track') return 'On track';
+	const word = health === 'late' ? 'Late' : 'At risk';
+	const m = r?.milestone_name ?? 'a milestone';
+	switch (r?.code) {
+		case 'milestone_late':
+			return `${word}: ${m} was due ${rowDay(r.due_on, today)}`;
+		case 'date_change_waiting':
+			return r.asked_date
+				? `${word}: the move of ${m} to ${rowDay(r.asked_date, today)} is not answered yet`
+				: `${word}: the change to ${m} is not answered yet`;
+		case 'version_after_agreed':
+			return `${word}: the next version of ${m} is planned for ${rowDay(r.expected_on, today)}, agreed ${rowDay(r.due_on, today)}`;
+		case 'milestone_overrun':
+			return `${word}: ${m} is ${n(r.overdue_days ?? 0, 'day')} over`;
+		default:
+			return word;
+	}
+}
+
+/** The Find box: every typed word must be in the project's name or its client's. */
+export function matches(query: string, ...text: (string | null | undefined)[]): boolean {
+	const hay = text.filter(Boolean).join(' ').toLowerCase();
+	return query.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}

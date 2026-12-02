@@ -9,7 +9,7 @@
 	was taken back by the studio on 4 Dec: …" under their released finals.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import { DOWNLOAD_UNAVAILABLE, clickDownload, saveFromUrl } from '$lib/media/download';
 	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
@@ -28,7 +28,7 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
-	import { outcomeOf, recordDecision } from '$lib/ui/record.svelte';
+	import ClientSaid from '$lib/said/ClientSaid.svelte';
 	import {
 		MAX_WITHDRAW_REASON,
 		downloadPath,
@@ -150,32 +150,17 @@
 	type FinalReviewRef = { milestone_id: string; milestone_name: string; version_id: string; client_number: number };
 	let gate = $state<Record<string, FinalReviewRef | null>>({});
 
-	/** Record the client's approval of the review the gate names, then release. */
-	async function recordThenRelease(v: FinalVersionStudio, key: string) {
+	/** "Client said…" about the review the gate names; once the approval is recorded the files go. */
+	let said = $state(false);
+	let saidFor = $state<{ v: FinalVersionStudio; key: string; versionId: string } | null>(null);
+	function recordThenRelease(v: FinalVersionStudio, key: string) {
 		const r = gate[key];
 		if (!r) return;
-		let recorded = false;
-		await recordDecision({
-			title: "Record the client's approval",
-			summary: `Approve Version ${r.client_number} of ${r.milestone_name} for the client?`,
-			confirmLabel: 'Record approval',
-			submit: async (agreed) => {
-				const result = await mutator.run(
-					() =>
-						sendJson(
-							fetch,
-							'POST',
-							`/api/projects/${encodeURIComponent(props.project)}/versions/${encodeURIComponent(r.version_id)}/record-approval`,
-							{ agreed }
-						),
-					{ invalidate: false, done: "The client's approval is recorded." }
-				);
-				if (result.status === 'ok') recorded = true;
-				else if (result.status === 'error') messages[key] = messageOf(result);
-				return outcomeOf(result);
-			}
-		});
-		if (recorded) await releaseNow(v, key, !!v.withdrawn_at);
+		saidFor = { v, key, versionId: r.version_id };
+		said = true;
+	}
+	function saidSo(approved: boolean) {
+		if (approved && saidFor) void releaseNow(saidFor.v, saidFor.key, !!saidFor.v.withdrawn_at);
 	}
 
 	// ---- Taking a release back (Plan 3B D11): a modal dialog with a required reason. ----
@@ -300,6 +285,10 @@
 			{ done: 'Final version started. Add the master files.' }
 		);
 		messages.start = messageOf(result);
+		if (result.status !== 'ok') return;
+		// The file chooser opens by itself: one press from "Add final files" to choosing them.
+		await tick();
+		document.querySelector<HTMLInputElement>('[data-testid="final-version"] .upload input[type="file"]')?.click();
 	}
 
 	function statusIcon(status: string): string {
@@ -326,9 +315,8 @@
 		<div class="start">
 			{#if s.deliveryMilestone}
 				<button class="btn" type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
-					{s.finals.length === 0 ? 'Start the final version' : 'Start another final version'}
+					{s.finals.length === 0 ? 'Add final files' : 'Add other final files'}
 				</button>
-				<p class="hint">It goes on the "{s.deliveryMilestone.name}" milestone. Then add one master per item.</p>
 			{:else}
 				<p class="muted">Add a final delivery milestone to the plan first.</p>
 			{/if}
@@ -443,7 +431,7 @@
 			{/if}
 
 			{#if editable}
-				<div class="upload">
+				<div class="upload" class:second={!blocker}>
 					<Uploader
 						project={s.project}
 						purpose="final"
@@ -481,7 +469,7 @@
 						<div class="gate" data-testid="release-gate">
 							{#if s.can.record}
 								<button type="button" class="btn secondary" aria-disabled={busy} onclick={() => recordThenRelease(v, `release-${v.id}`)}>
-									Record their approval
+									Client said…
 								</button>
 								<p class="hint">If they approved outside the portal, record it with how and when; then the files are released.</p>
 							{:else}
@@ -527,12 +515,9 @@
 		</article>
 	{/each}
 
-	<section class="log" aria-labelledby="log-heading">
-		<h2 id="log-heading">Download log</h2>
-		<p class="muted">Each entry is a download link issued for a final master (links work for 5 minutes).</p>
-		{#if s.downloads.length === 0}
-			<p class="muted" data-testid="log-empty">No downloads yet.</p>
-		{:else}
+	{#if s.downloads.length > 0}
+		<details class="log">
+			<summary>Downloads <span class="num">{s.downloads.length}</span></summary>
 			<ul class="entries" data-testid="download-log">
 				{#each [...s.downloads].reverse() as d, i (`${d.file_id}-${d.at}-${i}`)}
 					<li>
@@ -543,8 +528,8 @@
 					</li>
 				{/each}
 			</ul>
-		{/if}
-	</section>
+		</details>
+	{/if}
 {:else}
 	{@const c = props}
 	{#if c.finals.length === 0}
@@ -595,6 +580,13 @@
 {/if}
 
 {#if props.side === 'studio'}
+	<ClientSaid
+		bind:open={said}
+		projectId={props.project}
+		subject={saidFor ? { kind: 'version', id: saidFor.versionId, answer: 'approve' } : null}
+		invalidate={false}
+		onrecorded={(a) => saidSo(!!a.approval)}
+	/>
 	<Dialog
 		open={withdrawing !== null}
 		title={withdrawing ? `Take final version ${withdrawing.number} back from the client?` : ''}
@@ -640,6 +632,20 @@
 {/if}
 
 <style>
+	/* Once the files can be released, Release is the main button and adding more is the second. */
+	.second :global(.btn:not(.text, .icon)) {
+		background: transparent;
+		color: var(--text-strong);
+		border-color: var(--control-line);
+	}
+	summary {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: var(--hit);
+		color: var(--text-strong);
+		cursor: pointer;
+	}
 	.start {
 		margin-bottom: var(--space-5);
 	}

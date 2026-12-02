@@ -40,8 +40,9 @@
 		/** What this is, with its thing: "Milestone name", "Dates of Modelling". */
 		label: string;
 		value: T;
-		save: (value: T) => Promise<Response>;
-		/** The toast, default "Saved". */
+		save: (value: T) => Promise<Response | null>;
+		/** The toast, default "Saved". A `save` that answers null was given up by the person (a
+		 *  question they said no to): the old value comes back and nothing is said. */
 		done?: string | ((value: T) => string);
 		/** Offer Undo (default). Off only when the opposite change is refused by the rules. */
 		undo?: boolean;
@@ -101,16 +102,22 @@
 
 	async function commit(next: Value, { undoing = false } = {}): Promise<void> {
 		const before = $state.snapshot(value) as Value;
-		if (same(next, before)) return;
+		// Undo always goes out: the page may still show the old value it goes back to.
+		if (!undoing && same(next, before)) return;
 		message = '';
 		pending = { value: next };
 		waiting += 1;
 		const timer = setTimeout(() => (slow = true), 400);
+		let givenUp = false;
 		const result = await (props.queue ?? ownQueue)(() =>
-			mutator.run(() => (props.save as (v: Value) => Promise<Response>)(next), {
-				messages: props.messages,
-				trigger: rest ?? null
-			})
+			mutator.run(
+				async () => {
+					const res = await (props.save as (v: Value) => Promise<Response | null>)(next);
+					givenUp = res === null;
+					return res ?? new Response('{}', { status: 422 });
+				},
+				{ messages: props.messages, trigger: rest ?? null }
+			)
 		);
 		clearTimeout(timer);
 		waiting -= 1;
@@ -118,6 +125,7 @@
 			slow = false;
 			pending = null;
 		}
+		if (givenUp) return;
 		if (result.status === 'ok') {
 			const done = props.done as string | ((v: Value) => string) | undefined;
 			const words = undoing ? 'Undone' : typeof done === 'function' ? done(next) : (done ?? 'Saved');

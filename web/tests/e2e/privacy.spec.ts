@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { openSaid, recordSaid } from './studio-helpers';
 
 // Plan 8 H5: an Admin exports and erases a person's data (anonymisation). Every test starts from
 // the test seed (Admin Asha, Lead Lena, client lead Riya on Alpha) and the decisions fixture.
@@ -47,15 +48,7 @@ async function recordedNoteNamingRiya(page: Page): Promise<void> {
 	expect(f.ok()).toBeTruthy();
 	const lead = await asNew(page.context().browser()!, seed.lead_email);
 	await open(lead, `/projects/${seed.project_visible}`);
-	await lead
-		.getByRole('region', { name: 'Plan' })
-		.getByRole('button', { name: "Record the client's confirmation" })
-		.click();
-	const dialog = lead.locator('[role="dialog"].record');
-	await dialog.getByRole('radio', { name: 'Call' }).check();
-	await dialog.getByLabel('Note for the record').fill('Riya agreed on the Monday call.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	await expect(dialog).toBeHidden();
+	await recordSaid(await openSaid(lead), [/^Yes to the plan/], 'Call', 'Riya agreed on the Monday call.');
 	await lead.context().close();
 }
 

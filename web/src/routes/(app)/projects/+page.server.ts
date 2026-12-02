@@ -7,5 +7,5 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ fetch, request, locals, url }) => {
 	const me = locals.me!;
 	if (landing(me) !== 'work') redirect(307, `/${url.search}`);
-	return loadStudioProjects({ fetch, request, url }, me.studio_caps);
+	return loadStudioProjects({ fetch, request, url });
 };

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
+import { addMilestone, chooseFrom, openMilestone, openPeople, panelOf, pickPeople, rowOf } from './studio-helpers';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
@@ -43,77 +44,89 @@ async function apiCall(page: Page, method: 'post' | 'put' | 'patch', path: strin
 	return res;
 }
 
-test('lead creates a project from a template @ci', async ({ page }) => {
+test('lead creates a project in five fields @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/');
 	await page.getByRole('link', { name: 'New project' }).click();
 	await expect(page).toHaveURL(/\/projects\/new$/);
 	await page.locator('html[data-hydrated]').waitFor();
 
-	await page.getByLabel('Client company').selectOption({ index: 1 });
-	await page.getByLabel('Project code').fill('KES-2030-9');
+	await page.getByLabel('Client', { exact: true }).fill('kestrel films');
 	await page.getByLabel('Project name').fill('Spring film');
-	await page.getByLabel('Kind of job').fill('3D video');
-	await page.getByLabel('Start from a template').selectOption({ label: '3D product video' });
-	await page.getByRole('button', { name: 'Create project' }).click();
+	await page.getByLabel('Delivery date').fill('2030-03-29');
+	await page.getByLabel(/Client person/).fill('Maya Shah');
+	await page.getByLabel(/Their email/).fill('maya@kestrel.com');
+	// Everything else is one line of defaults; the code is made by itself and never asked for.
+	await expect(page.getByText('3D product video plan, 3 rounds, anyone at the client can send.')).toBeVisible();
+	await expect(page.getByLabel(/code/i)).toHaveCount(0);
+	await expect(page.getByText('Nothing is sent yet')).toBeVisible();
+	await page.getByRole('button', { name: 'Create' }).click();
 
 	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}$/);
 	await expect(page.getByRole('heading', { name: 'Spring film' })).toBeVisible();
+	await expect(page.locator('header').getByText('Kestrel Films')).toBeVisible();
+	// The template's milestones with real dates up to the delivery: the plan can go at once.
+	await expect(page.getByTestId('milestone')).toHaveCount(3);
+	await expect(rowOf(page, 'Final delivery')).toContainText('29 Mar 2030');
+	await expect(page.getByText('Template dates')).toHaveCount(0);
+	await expect(page.getByText('Maya Shah has not signed in yet: the invitation goes to them with the plan in it.')).toBeVisible();
 });
 
-test('a new project starts with no client company chosen', async ({ page }) => {
+test('a new project starts with no client chosen', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	const company = page.getByLabel('Client company');
-	await expect(company).toHaveValue('');
-	await expect(company.locator('option:checked')).toHaveText('Choose a client company');
-	await expect(company.locator('option:checked')).toBeDisabled();
-	await page.getByLabel('Project code').fill('NO-CO-1');
+	const client = page.getByLabel('Client', { exact: true });
+	await expect(client).toHaveValue('');
 	await page.getByLabel('Project name').fill('No company');
-	await page.getByRole('button', { name: 'Create project' }).click();
-	await expect(page.getByText('Choose or add a client company first.')).toBeVisible();
+	await page.getByRole('button', { name: 'Create' }).click();
+	await expect(page.getByText('Type the client’s name.')).toBeVisible();
+	await expect(page.getByText('Choose the delivery date.')).toBeVisible();
+	await expect(client).toBeFocused();
 	await expect(page).toHaveURL(/\/projects\/new$/);
 });
 
-test('a new client company can be added while creating a project', async ({ page }) => {
+test('a typed name says whether it is a new client', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	await page.getByRole('button', { name: 'Add a client company' }).click();
-	await page.getByLabel('New company name').fill('Falcon Films');
-	await page.getByRole('button', { name: 'Save company' }).click();
-	await expect(page.getByLabel('Client company')).toContainText('Falcon Films');
+	const client = page.getByLabel('Client', { exact: true });
+	await client.fill('Kestrel Films');
+	await expect(page.getByText(/is a new client/)).toHaveCount(0);
+	await client.fill('Falcon Films');
+	await expect(page.getByText('Falcon Films is a new client')).toBeVisible();
 });
 
-test('counters filter the list', async ({ page }) => {
+test('the home lists what waits on the client, and the search narrows it', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	// Send Alpha's plan: it now waits on the client.
 	const sent = await apiCall(page, 'post', `/api/projects/${seed.project_visible}/plan/send`);
 	expect(sent.status()).toBe(200);
 	await open(page, '/');
-	await expect(page.getByRole('link', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Beta' })).toBeVisible();
-	await expect(page.getByRole('link', { name: /1\s+waiting on client/ })).toBeVisible();
+	const waiting = page.getByTestId('waiting').getByTestId('thing');
+	await expect(waiting).toHaveCount(1);
+	await expect(waiting).toContainText('Kestrel Films: confirm the plan');
+	const running = page.getByTestId('running').getByTestId('running-row');
+	await expect(running).toHaveCount(2);
 
-	await page.getByRole('link', { name: /waiting on client/ }).click();
-	await expect(page).toHaveURL(/filter=waiting/);
-	await expect(page.getByRole('link', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Beta' })).toHaveCount(0);
-
-	await page.getByRole('link', { name: /waiting on client/ }).click();
-	await expect(page.getByRole('link', { name: 'Beta' })).toBeVisible();
+	await page.getByRole('searchbox', { name: 'Find a project' }).fill('bet');
+	await expect(running).toHaveCount(1);
+	await expect(running).toContainText('Beta');
+	await expect(waiting).toHaveCount(0);
+	await page.getByRole('searchbox', { name: 'Find a project' }).fill('nothing like it');
+	await page.getByRole('button', { name: 'Clear' }).click();
+	await expect(running).toHaveCount(2);
+	// Links of older summaries still land here.
+	await open(page, '/?filter=waiting');
+	await expect(waiting).toHaveCount(1);
 });
 
-test('board switch groups projects by stage', async ({ page }) => {
+test('the board view and the project code are gone, the old address still opens the home', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/');
-	await page.getByRole('link', { name: 'Board' }).click();
-	await expect(page).toHaveURL(/view=board/);
-	const settingUp = page.getByRole('region', { name: 'Setting up' });
-	await expect(settingUp.getByRole('link', { name: 'Alpha' })).toBeVisible();
-	await expect(settingUp.getByRole('link', { name: 'Beta' })).toBeVisible();
-	await expect(page.getByRole('region', { name: 'In production' }).getByRole('link')).toHaveCount(0);
-	await page.getByRole('link', { name: 'List' }).click();
-	await expect(page).not.toHaveURL(/view=board/);
+	await open(page, '/?view=board');
+	await expect(page.getByTestId('running').getByRole('link', { name: 'Alpha' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Board' })).toHaveCount(0);
+	await expect(page.locator('main')).not.toContainText('KES-1');
+	await open(page, `/projects/${seed.project_visible}`);
+	await expect(page.locator('main')).not.toContainText('KES-1');
 });
 
 test.describe('on a 375px phone', () => {
@@ -147,7 +160,7 @@ async function clientConfirms(playwright: Playwright, projectId: string, email: 
 
 /** Send the plan through its confirmation, which lists the dates the client will be asked to confirm. */
 async function sendPlan(page: Page) {
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await page.getByRole('button', { name: 'Send plan', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Send the plan to the client?');
 	await dialog.getByRole('button', { name: 'Send plan' }).click();
@@ -158,36 +171,31 @@ test('lead builds a plan, assigns an artist and sends it @ci', async ({ page }) 
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByTestId('plan-status')).toContainText('Not sent to the client yet');
 
-	await page.getByLabel('New milestone name').fill('Rigging');
-	await page.getByLabel('New milestone kind').selectOption('internal');
-	await page.getByLabel('New milestone starts').fill('2030-03-02');
-	await page.getByLabel('New milestone ends').fill('2030-03-05');
-	await page.getByRole('button', { name: 'Add milestone' }).click();
-	await expect(page.getByRole('article', { name: 'Rigging' })).toBeVisible();
+	await addMilestone(page, { name: 'Rigging', kind: 'internal', start: '2030-03-02', end: '2030-03-05' });
+	await expect(rowOf(page, 'Rigging')).toBeVisible();
+	await page.getByRole('button', { name: 'Close New milestone' }).click();
 
-	const review = page.getByRole('article', { name: 'Layout review' });
-	await review.getByLabel('Arjun').check();
-	await review.getByRole('button', { name: 'Save people' }).click();
-	// The "Assigned to" legend is always there: check the assignment itself, after a fresh load.
+	// In the row itself, with Undo.
+	await pickPeople(page, rowOf(page, 'Layout review'), 'Layout review', [/Arjun/]);
 	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Arjun')).toBeChecked();
-	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Arjun')).not.toBeChecked();
+	await expect(rowOf(page, 'Layout review')).toContainText('Arjun');
+	await expect(rowOf(page, 'Modelling')).toContainText('Nobody: assign');
 
 	// The confirmation lists the client-facing dates only, never internal work.
-	await page.getByRole('button', { name: 'Send plan to client' }).click();
+	await page.getByRole('button', { name: 'Send plan', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Send the plan to the client?');
 	await expect(dialog).toContainText('Layout review:');
 	await expect(dialog).not.toContainText('Modelling');
 	await expect(dialog).not.toContainText('Rigging');
 	await dialog.getByRole('button', { name: 'Send plan' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Plan ready for the client to confirm' })).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Plan sent.' })).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect(page.getByTestId('plan-status')).toContainText('waiting for the client');
+	await expect(page.getByTestId('plan-status')).toContainText('waiting for Kestrel Films');
 });
 
 test('an agreed date is locked after the client confirms @ci', async ({ page, playwright }) => {
@@ -199,12 +207,20 @@ test('an agreed date is locked after the client confirms @ci', async ({ page, pl
 
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByTestId('plan-status')).toContainText('Confirmed');
-	const review = page.getByRole('article', { name: 'Layout review' });
-	await expect(review.getByLabel('Agreed date')).toBeDisabled();
-	await expect(review).toContainText('Locked');
-	await expect(review.getByRole('button', { name: 'Ask the client to move it' })).toBeVisible();
+	const review = await openMilestone(page, 'Layout review');
+	await expect(review.getByTestId('agreed-date')).toContainText('14 Mar 2030');
+	await expect(review.getByLabel('Kind')).toBeDisabled();
+	await expect(review.getByRole('button', { name: 'Ask for a new date' })).toBeVisible();
+	// A later end never saves by itself: it opens the question to the client.
+	await review.getByLabel('Ends').fill('2030-03-18');
+	await review.getByRole('button', { name: 'Save milestone' }).click();
+	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
+	await expect(ask.getByLabel('New date')).toHaveValue('2030-03-18');
+	await ask.getByRole('button', { name: 'Cancel' }).click();
+	await review.getByLabel('Ends').fill('2030-03-14');
 	// The internal milestone has nothing locked.
-	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Agreed date')).toHaveCount(0);
+	const modelling = await openMilestone(page, 'Modelling');
+	await expect(modelling.getByTestId('agreed-date')).toHaveCount(0);
 });
 
 test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
@@ -213,15 +229,14 @@ test('editing a sent plan shows the withdrawn banner', async ({ page }) => {
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
-	const review = page.getByRole('article', { name: 'Layout review' });
+	const review = await openMilestone(page, 'Layout review');
 	await review.getByLabel('Ends').fill('2030-03-13');
 	await review.getByRole('button', { name: 'Save milestone' }).click();
 	// Saving a change the client sees warns first that it takes the plan back to Draft.
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Change the plan sent to the client?');
 	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
-	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
-	await expect(page.getByTestId('plan-status')).toContainText('Draft');
+	await expect(page.getByTestId('plan-status')).toContainText('Changed after it was sent. Send it again');
 });
 
 test('lead raises a date-change request', async ({ page, playwright }) => {
@@ -232,46 +247,49 @@ test('lead raises a date-change request', async ({ page, playwright }) => {
 	await clientConfirms(playwright, seed.project_visible, seed.client_email);
 
 	await open(page, `/projects/${seed.project_visible}`);
-	await page
-		.getByRole('article', { name: 'Layout review' })
-		.getByRole('button', { name: 'Ask the client to move it' })
-		.click();
-	await expect(page.getByRole('combobox', { name: 'Milestone', exact: true })).not.toHaveValue('');
-	await page.getByLabel('New date').fill('2030-03-18');
-	await page.getByLabel('Reason for the client').fill('Assets arrived late');
-	await page.getByRole('button', { name: 'Send request' }).click();
+	await chooseFrom(page, 'Layout review', 'Ask for a new date');
+	const ask = page.getByRole('dialog', { name: 'New date for Layout review' });
+	await ask.getByLabel('New date').fill('2030-03-18');
+	await ask.getByLabel('Reason for the client').fill('Assets arrived late');
+	await ask.getByRole('button', { name: 'Send request' }).click();
 
-	const entry = page.getByTestId('date-change');
-	await expect(entry).toContainText('Layout review');
-	await expect(entry).toContainText('Waiting for the client');
-	await expect(page.getByText('At risk')).toBeVisible();
+	await expect(ask).toBeHidden();
+	await expect(rowOf(page, 'Layout review')).toContainText('Asked: Mon 18 Mar 2030');
+	// The header says why, not only that.
+	await expect(page.getByTestId('health')).toContainText('At risk: the move of Layout review to Mon 18 Mar 2030 is not answered yet');
 });
 
 test('the studio note saves and clears', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const field = page.getByLabel('One line the client sees on their project page');
+	await page.getByRole('button', { name: 'Write a note to the client' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Note to the client' });
+	const field = dialog.getByLabel('One line the client sees on Alpha');
 	await field.fill('Render queue is busy this week');
-	await page.getByRole('button', { name: 'Save note' }).click();
-	// Reload only once the save has answered (a reload before that would cancel it).
+	await dialog.getByRole('button', { name: 'Save note' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Note saved' })).toBeVisible();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByText('Note to the client: “Render queue is busy this week”')).toBeVisible();
+	await page.getByRole('button', { name: 'Change the note to the client' }).click();
 	await expect(field).toHaveValue('Render queue is busy this week');
-	await page.getByRole('button', { name: 'Clear' }).click();
+	// Typed text is not lost without a question.
+	await field.fill('Something else');
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Keep writing' }).click();
+	await expect(field).toHaveValue('Something else');
+	await dialog.getByRole('button', { name: 'Clear' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Note cleared' })).toBeVisible();
-	await expect(field).toHaveValue('');
-	await page.reload();
-	await page.locator('html[data-hydrated]').waitFor();
-	await expect(field).toHaveValue('');
+	await expect(page.getByText('No note to the client.')).toBeVisible();
 });
 
 test('a client delay can be recorded and is listed', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
+	await chooseFrom(page, 'Alpha', 'Client delays');
 	await page.getByLabel('Expected on').fill('2030-03-04');
 	await page.getByLabel('Arrived on').fill('2030-03-06');
-	await page.getByLabel('Note', { exact: true }).fill('Feedback two days late');
+	await page.getByLabel(/^Note/).fill('Feedback two days late');
 	await page.getByRole('button', { name: 'Record delay' }).click();
 	await expect(page.getByTestId('delay-flag')).toContainText('2 days late');
 });
@@ -280,10 +298,15 @@ test('an artist sees the project but cannot change the plan', async ({ page }) =
 	await signInAs(page, seed.artist_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('article', { name: 'Layout review' })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Send plan to client' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Save milestone' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Add milestone' })).toHaveCount(0);
+	await expect(rowOf(page, 'Layout review')).toBeVisible();
+	await expect(page.getByRole('button', { name: /Send plan|Edit the plan|Add milestone|Client said/ })).toHaveCount(0);
+	// Nothing in the row can be changed, and the panel is for reading.
+	await expect(rowOf(page, 'Layout review').getByRole('button', { name: /change/ })).toHaveCount(0);
+	const panel = await openMilestone(page, 'Layout review');
+	await expect(panel.getByRole('textbox')).toHaveCount(0);
+	await expect(panel.getByRole('button', { name: /Save|Remove|Ask/ })).toHaveCount(0);
+	// The delays panel is for the studio's leads, also by its address.
+	await open(page, `/projects/${seed.project_visible}?open=delays`);
 	await expect(page.getByLabel('Expected on')).toHaveCount(0);
 });
 
@@ -451,37 +474,32 @@ test('a client row opens its projects and people', async ({ page }) => {
 test('a lead takes a project with no template all the way to the client', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, '/projects/new');
-	await page.getByLabel('Client company').selectOption({ index: 1 });
-	await page.getByLabel('Project code').fill('QA-FLOW-1');
+	await page.getByLabel('Client', { exact: true }).fill('Kestrel Films');
 	await page.getByLabel('Project name').fill('Hand-built plan');
-	await page.getByRole('button', { name: 'Create project' }).click();
+	await page.getByLabel('Delivery date').fill('2030-04-10');
+	await page.getByRole('button', { name: /^Change template/ }).click();
+	await page.getByLabel('Template').selectOption('');
+	await page.getByRole('button', { name: 'Create' }).click();
 	await expect(page.getByRole('heading', { name: 'Hand-built plan' })).toBeVisible();
 	await page.locator('html[data-hydrated]').waitFor();
-
-	// The final delivery can be added by hand (it used to be missing from the list).
-	await expect(page.getByLabel('New milestone kind')).toContainText('Final delivery');
-	await page.getByLabel('New milestone name').fill('Final delivery');
-	await page.getByLabel('New milestone kind').selectOption('delivery');
-	await page.getByLabel('New milestone starts').fill('2030-04-01');
-	await page.getByLabel('New milestone ends').fill('2030-04-10');
+	// The plan is its final delivery on that day; a second one is not offered.
+	await expect(rowOf(page, 'Final delivery')).toContainText('10 Apr 2030');
 	await page.getByRole('button', { name: 'Add milestone' }).click();
-	await expect(page.getByRole('article', { name: 'Final delivery' })).toBeVisible();
-	await expect(page.getByLabel('New milestone kind')).not.toContainText('Final delivery');
+	await expect(panelOf(page).getByLabel('Kind')).not.toContainText('Final delivery');
+	await page.getByRole('button', { name: 'Close New milestone' }).click();
 
 	// No client login yet: the plan still goes (Plan 3B D8), and the page says the studio can
 	// record the client's confirmation when they agree.
-	const people = page.getByRole('region', { name: 'Client people on this project' });
+	const people = await openPeople(page);
 	await expect(people.getByTestId('no-confirmer')).toBeVisible();
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect(page.getByRole('region', { name: 'Plan' }).getByTestId('send-notice')).toContainText(
-		'Nobody at the client can confirm in the portal'
-	);
+	await expect(page.getByTestId('toast').filter({ hasText: 'Nobody at the client can confirm in the portal' })).toBeVisible();
 
 	// Invite one from the project page.
 	await people.getByLabel('Name').fill('Kim Client');
 	await people.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
-	await people.getByLabel('Role').selectOption({ label: 'Client lead' });
+	await people.getByLabel('Role', { exact: true }).selectOption({ label: 'Client lead' });
 	await people.getByRole('button', { name: 'Send invitation' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Invitation sent to Kim Client' })).toBeVisible();
 	await expect(people.getByTestId('project-person')).toContainText('Kim Client');
@@ -507,7 +525,7 @@ test('a lead can open the admin area for client companies', async ({ page }) => 
 test('an error appears next to the card that caused it and keeps what was typed', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const card = page.getByRole('article', { name: 'Final delivery' });
+	const card = await openMilestone(page, 'Final delivery');
 	await card.getByLabel('Name').fill('Final delivery (renamed)');
 	await card.getByLabel('Starts').fill('2030-03-25');
 	await card.getByLabel('Ends').fill('2030-03-21');
@@ -519,14 +537,14 @@ test('an error appears next to the card that caused it and keeps what was typed'
 test('removing a milestone asks first, and cancelling keeps it', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	await page.getByRole('article', { name: 'Modelling' }).getByRole('button', { name: 'Remove' }).click();
+	await chooseFrom(page, 'Modelling', 'Remove');
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Remove “Modelling”?');
 	await page.keyboard.press('Escape');
-	await expect(page.getByRole('article', { name: 'Modelling' })).toBeVisible();
-	await page.getByRole('article', { name: 'Modelling' }).getByRole('button', { name: 'Remove' }).click();
+	await expect(rowOf(page, 'Modelling')).toBeVisible();
+	await chooseFrom(page, 'Modelling', 'Remove');
 	await dialog.getByRole('button', { name: 'Remove milestone' }).click();
-	await expect(page.getByRole('article', { name: 'Modelling' })).toHaveCount(0);
+	await expect(rowOf(page, 'Modelling')).toHaveCount(0);
 	await expect(page.getByTestId('toast').filter({ hasText: 'Milestone removed' })).toBeVisible();
 });
 
@@ -543,7 +561,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 	const { id } = await res.json();
 	for (const width of [375, 768, 1280]) {
 		await page.setViewportSize({ width, height: 900 });
-		for (const url of ['/', '/?view=board', `/projects/${id}`, '/admin/clients']) {
+		for (const url of ['/', `/projects/${id}`, `/projects/${id}?open=people`, '/admin/clients']) {
 			await open(page, url);
 			const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 			expect(fits, `${url} at ${width}px`).toBe(true);
@@ -565,23 +583,24 @@ test('the sign-in form checks the address before claiming a code was sent', asyn
 test('a lead edits project details, archives the project and brings it back', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const details = page.getByRole('region', { name: 'Project details' });
-	await details.getByRole('button', { name: 'Edit details' }).click();
+	await chooseFrom(page, 'Alpha', 'Project details');
+	const details = panelOf(page);
 	await details.getByLabel('Project name').fill('Alpha renamed');
 	await details.getByLabel('Review rounds included').fill('5');
 	await details.getByRole('button', { name: 'Save details' }).click();
 	await expect(page.getByRole('heading', { name: 'Alpha renamed' })).toBeVisible();
 	await expect(page.getByText('Rounds used 0 of 5')).toBeVisible();
+	await expect(details).toHaveCount(0);
 
-	await details.getByRole('button', { name: 'Archive project' }).click();
+	await chooseFrom(page, 'Alpha renamed', 'Archive project');
 	await page.getByRole('dialog').getByRole('button', { name: 'Archive project' }).click();
 	await expect(page).toHaveURL(/\/$/);
-	await expect(page.getByRole('link', { name: 'Alpha renamed' })).toHaveCount(0);
-	await page.getByRole('link', { name: 'Show archived projects too' }).click();
-	await expect(page.getByRole('link', { name: 'Alpha renamed' })).toBeVisible();
-	await page.getByRole('link', { name: 'Alpha renamed' }).click();
+	await expect(page.getByTestId('running').getByRole('link', { name: 'Alpha renamed' })).toHaveCount(0);
+	await page.getByRole('link', { name: 'Show archived projects' }).click();
+	await page.getByTestId('archived').getByRole('link', { name: 'Alpha renamed' }).click();
+	await expect(page.getByText('This project is archived')).toBeVisible();
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: 'Bring back from the archive' }).click();
+	await chooseFrom(page, 'Alpha renamed', 'Bring back from the archive');
 	await expect(page.getByText('This project is archived')).toHaveCount(0);
 });
 
@@ -591,23 +610,18 @@ test('adding a client milestone to a sent plan warns first that it withdraws the
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
-	await page.getByLabel('New milestone name').fill('Colour review');
-	await page.getByLabel('New milestone kind').selectOption('review');
-	await page.getByLabel('New milestone starts').fill('2030-03-10');
-	await page.getByLabel('New milestone ends').fill('2030-03-12');
-	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await addMilestone(page, { name: 'Colour review', kind: 'review', start: '2030-03-10', end: '2030-03-12' });
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Change the plan sent to the client?');
 	// Cancelled: nothing is added and the plan stays with the client.
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
-	await expect(page.getByRole('article', { name: 'Colour review' })).toHaveCount(0);
+	await expect(rowOf(page, 'Colour review')).toHaveCount(0);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
-	await page.getByRole('button', { name: 'Add milestone' }).click();
+	await panelOf(page).getByRole('button', { name: 'Add milestone' }).click();
 	await dialog.getByRole('button', { name: 'Add and withdraw plan' }).click();
-	await expect(page.getByRole('article', { name: 'Colour review' })).toBeVisible();
-	await expect(page.getByTestId('plan-status')).toContainText('Draft');
-	await expect(page.getByText('The plan changed after it was sent')).toBeVisible();
+	await expect(rowOf(page, 'Colour review')).toBeVisible();
+	await expect(page.getByTestId('plan-status')).toContainText('Changed after it was sent');
 });
 
 test('moving a client milestone in a sent plan warns first that it withdraws the plan', async ({ page }) => {
@@ -616,13 +630,13 @@ test('moving a client milestone in a sent plan warns first that it withdraws the
 	await sendPlan(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
-	await page.getByRole('button', { name: 'Move Layout review up' }).click();
+	await chooseFrom(page, 'Layout review', 'Move up');
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Change the plan sent to the client?');
 	await dialog.getByRole('button', { name: 'Save and withdraw plan' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Order saved' })).toBeVisible();
-	await expect(page.getByTestId('plan-status')).toContainText('Draft');
-	await expect(page.getByTestId('milestone').first()).toHaveAttribute('aria-label', 'Layout review');
+	await expect(page.getByTestId('plan-status')).toContainText('Changed after it was sent');
+	await expect(page.getByTestId('milestone').first()).toContainText('Layout review');
 });
 
 /**
@@ -686,19 +700,18 @@ test('someone whose access ended stays visible on their work and can be taken of
 
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const card = page.getByRole('article', { name: 'Modelling' });
-	const endedBox = card.getByRole('checkbox', { name: /Farah.*\(access ended\)/ });
-	await expect(endedBox).toBeChecked();
-	// The task's artist select shows her too, instead of looking unassigned.
-	const task = page.getByRole('article', { name: 'Layout review' }).getByTestId('task');
-	await expect(task.getByLabel('Task artist')).toHaveValue(farahId);
+	await expect(rowOf(page, 'Modelling')).toContainText(/Farah.*\(access ended\)/);
+	// The task shows her too, instead of looking unassigned.
+	const layout = await openMilestone(page, 'Layout review');
+	await expect(layout.getByTestId('task')).toContainText(/Farah.*\(access ended\)/);
 	// She is never offered for new work.
-	const delivery = page.getByRole('article', { name: 'Final delivery' });
-	await delivery.getByRole('button', { name: 'Split into tasks' }).click();
-	await expect(delivery.getByLabel('Task artist').locator('option', { hasText: 'Farah' })).toHaveCount(0);
+	await rowOf(page, 'Final delivery').getByRole('button', { name: /change People on Final delivery/ }).click();
+	const offered = page.getByRole('dialog', { name: 'People on Final delivery' });
+	await expect(offered.getByRole('button', { name: /Arjun/ })).toBeVisible();
+	await expect(offered.getByRole('button', { name: /Farah/ })).toHaveCount(0);
+	await page.keyboard.press('Escape');
 
-	await endedBox.uncheck();
-	await card.getByRole('button', { name: 'Save people' }).click();
+	await pickPeople(page, rowOf(page, 'Modelling'), 'Modelling', [/Farah/]);
 	await expect(page.getByTestId('toast').filter({ hasText: 'People saved' })).toBeVisible();
-	await expect(card.getByRole('checkbox', { name: /Farah/ })).toHaveCount(0);
+	await expect(rowOf(page, 'Modelling')).not.toContainText('Farah');
 });

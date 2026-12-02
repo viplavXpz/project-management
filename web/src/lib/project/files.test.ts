@@ -11,8 +11,8 @@ import {
 } from './files';
 
 describe('finalStatusText', () => {
-	it('names a verified master as checked with SHA-256', () => {
-		expect(finalStatusText('ready', null)).toBe('Checked (SHA-256)');
+	it('names a verified master in plain words', () => {
+		expect(finalStatusText('ready', null)).toBe('Arrived intact');
 	});
 	it('says a corrupt master must be uploaded again', () => {
 		expect(finalStatusText('corrupt', null)).toMatch(/upload it again/i);

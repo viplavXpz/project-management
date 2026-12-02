@@ -10,7 +10,7 @@
  * panel.close();
  * ```
  */
-import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
+import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 import { confirmAction } from './confirm.svelte';
 
 export interface Panel {
@@ -19,7 +19,17 @@ export interface Panel {
 	close(): void;
 }
 
-export function usePanel({ param = 'open', dirty = () => false }: { param?: string; dirty?: () => boolean } = {}): Panel {
+export function usePanel({
+	param = 'open',
+	dirty = () => false,
+	refresh = false
+}: {
+	param?: string;
+	dirty?: () => boolean;
+	/** Load the page's data again after each step of the panel: a step in the history stops a reload
+	 *  that is still running (a save's, or a live hint's), and the rows would stay old. */
+	refresh?: boolean;
+} = {}): Panel {
 	let id = $state<string | null>(null);
 	// The entry `open` added: closing goes back to the one before it instead of adding another.
 	let pushed = false;
@@ -48,6 +58,7 @@ export function usePanel({ param = 'open', dirty = () => false }: { param?: stri
 		if (next === null) url.searchParams.delete(param);
 		else url.searchParams.set(param, next);
 		await goto(url, { shallow: true, replace });
+		if (refresh) void invalidateAll().catch(() => {});
 	}
 
 	async function open(next: string) {
@@ -74,6 +85,7 @@ export function usePanel({ param = 'open', dirty = () => false }: { param?: stri
 	$effect(() => {
 		const onpop = async () => {
 			const next = inAddress();
+			if (refresh) setTimeout(() => void invalidateAll().catch(() => {}), 0);
 			if (next === id) return;
 			if (!(await mayLose())) {
 				// Stay: put the entry back.

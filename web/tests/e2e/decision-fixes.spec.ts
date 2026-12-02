@@ -9,6 +9,7 @@
  */
 import { expect, test, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from '@playwright/test';
 import { API, WEB } from './stack';
+import { addMilestone, chooseFrom, openMilestone, openPeople, openSaid, panelOf, recordSaid, rowOf, said } from './studio-helpers';
 
 test.use({ baseURL: WEB });
 
@@ -79,11 +80,9 @@ async function leadApi(playwright: Playwright): Promise<APIRequestContext> {
 }
 
 const planRegion = (page: Page) => page.getByRole('region', { name: 'Plan' });
-const changesRegion = (page: Page) => page.getByRole('region', { name: 'Date changes' });
-const recordDialog = (page: Page) => page.locator('[role="dialog"].record');
-const RECORD_BUTTON = "Record the client's confirmation";
+const PLAN = /^Yes to the plan/;
 
-test('record_dialog_says_it_is_permanent_and_stays_open_until_the_answer', async ({ page }) => {
+test('client_said_says_it_is_permanent_and_stays_open_until_the_answer', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
@@ -91,9 +90,7 @@ test('record_dialog_says_it_is_permanent_and_stays_open_until_the_answer', async
 	// The first answer is a refusal the person can fix, held back so the waiting state shows.
 	let release!: () => void;
 	const held = new Promise<void>((resolve) => (release = resolve));
-	let refuse = true;
-	await page.route('**/plan/record-confirmation', async (route) => {
-		if (!refuse) return route.continue();
+	await page.route('**/api/projects/*/record', async (route) => {
 		await held;
 		await route.fulfill({
 			status: 422,
@@ -102,86 +99,76 @@ test('record_dialog_says_it_is_permanent_and_stays_open_until_the_answer', async
 		});
 	});
 
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	const dialog = recordDialog(page);
-	await expect(dialog.getByTestId('record-permanent')).toHaveText(
-		"This can't be undone. To correct it, record a new decision. Both stay in the history."
-	);
+	const dialog = await openSaid(page);
+	await expect(dialog.getByTestId('record-permanent')).toContainText("Kestrel Films sees this. It can't be undone.");
+	await expect(dialog.getByTestId('record-permanent')).toContainText('To correct it, record a new answer: both stay in the history.');
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
 	await dialog.getByRole('radio', { name: 'Email' }).check();
 	await dialog.getByLabel('Note for the record').fill('Riya agreed by email on Friday.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
+	const record = dialog.getByTestId('said-record');
+	await record.click();
 
-	// While it is on its way the dialog stays, says so, and Escape does not close it.
-	await expect(dialog.getByRole('button', { name: 'Recording…' })).toBeVisible();
+	// While it is on its way the sheet stays, says so, and Escape does not close it.
+	await expect(record).toHaveText('Recording');
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeVisible();
 	release();
 
-	// Refused: the sentence is inside the dialog and nothing typed is lost.
-	await expect(dialog.getByTestId('record-error')).toHaveText(
+	// Refused: the sentence is inside the sheet and nothing typed is lost.
+	await expect(dialog.getByRole('alert')).toContainText(
 		"The date they agreed can't be more than a year before the project was created."
 	);
-	await expect(dialog).toBeVisible();
 	await expect(dialog.getByRole('radio', { name: 'Email' })).toBeChecked();
 	await expect(dialog.getByLabel('Note for the record')).toHaveValue('Riya agreed by email on Friday.');
 
-	// The studio's own wording for "the client already confirmed" (P-9), also inside the dialog.
-	await page.unroute('**/plan/record-confirmation');
-	await page.route('**/plan/record-confirmation', (route) =>
-		route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'already_confirmed' }) })
-	);
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	await expect(dialog.getByTestId('record-error')).toHaveText('The client has already confirmed this plan. Reload to see it.');
+	// Closing with something written asks first.
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Keep writing' }).click();
+	await expect(dialog.getByLabel('Note for the record')).toHaveValue('Riya agreed by email on Friday.');
 
-	// Fixed (the server accepts it now): the same text records, and the dialog closes.
-	refuse = false;
-	await page.unroute('**/plan/record-confirmation');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
+	// The studio's own wording when the client confirmed meanwhile (P-9), also inside the sheet.
+	await page.unroute('**/api/projects/*/record');
+	await page.route('**/api/projects/*/record', (route) =>
+		route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'already_confirmed', part: 'plan' }) })
+	);
+	await record.click();
+	await expect(dialog.getByRole('alert')).toContainText('The plan is confirmed already.');
+
+	// Fixed (the server accepts it now): the same text records, and the sheet closes.
+	await page.unroute('**/api/projects/*/record');
+	await record.click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByTestId('plan-status')).toContainText('Confirmed for the client by Lena');
+	await expect(page.getByTestId('plan-status')).toContainText('Recorded by Lena');
 	await expect(planRegion(page)).toContainText('“Riya agreed by email on Friday.”');
 });
 
-test('a_changed_plan_closes_the_dialog_and_the_page_says_so', async ({ page }) => {
-	await signInAs(page, seed.lead_email);
-	await fixture(page, 'draft_no_client');
-	await open(page);
-	await page.route('**/plan/record-confirmation', (route) =>
-		route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'plan_changed' }) })
-	);
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	const dialog = recordDialog(page);
-	await dialog.getByRole('radio', { name: 'Call' }).check();
-	await dialog.getByLabel('Note for the record').fill('Agreed on the call.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	// The page reloaded under the dialog: its dates are stale, so it closes and the page explains.
-	await expect(dialog).toBeHidden();
-	await expect(planRegion(page)).toContainText('The plan changed while you were recording. Check the dates and record again.');
-});
 
 test('an_empty_plan_or_a_missing_delivery_is_said_before_any_dialog', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	await open(page, '/projects/new');
-	await page.getByLabel('Client company').selectOption({ index: 1 });
-	await page.getByLabel('Project code').fill('PRE-CHECK-1');
-	await page.getByLabel('Project name').fill('Pre-check plan');
-	await page.getByRole('button', { name: 'Create project' }).click();
-	await expect(page.getByRole('heading', { name: 'Pre-check plan' })).toBeVisible();
-	await page.locator('html[data-hydrated]').waitFor();
+	const company = (await (await page.request.get('/api/companies')).json())[0].id;
+	const made = await page.request.post('/api/projects', {
+		data: { company_id: company, code: 'PRE-CHECK-1', name: 'Pre-check plan' }
+	});
+	const { id } = await made.json();
+	await open(page, `/projects/${id}`);
+	// Nothing to send or to record yet.
+	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
+	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await expect(said(page)).toContainText('Nothing waits for an answer');
+	await page.keyboard.press('Escape');
 
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	await expect(recordDialog(page)).toBeHidden();
-	await expect(planRegion(page)).toContainText('Add at least one milestone first.');
-
-	await page.getByLabel('New milestone name').fill('Storyboard');
-	await page.getByLabel('New milestone kind').selectOption('review');
-	await page.getByLabel('New milestone starts').fill('2030-04-01');
-	await page.getByLabel('New milestone ends').fill('2030-04-05');
-	await page.getByRole('button', { name: 'Add milestone' }).click();
-	await expect(page.getByRole('article', { name: 'Storyboard' })).toBeVisible();
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	await expect(recordDialog(page)).toBeHidden();
-	await expect(planRegion(page)).toContainText('A plan needs exactly one final delivery milestone.');
+	await addMilestone(page, { name: 'Storyboard', kind: 'review', start: '2030-04-01', end: '2030-04-05' });
+	await expect(rowOf(page, 'Storyboard')).toBeVisible();
+	await page.getByRole('button', { name: 'Close New milestone' }).click();
+	await page.getByRole('button', { name: 'Send plan' }).click();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(planRegion(page)).toContainText('The plan needs its final delivery milestone first.');
+	// Recording says the same beside the answer and sends nothing.
+	const dialog = await openSaid(page);
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await expect(dialog).toContainText('The plan needs its final delivery milestone first.');
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog).toBeVisible();
 });
 
 test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwright }) => {
@@ -191,42 +178,39 @@ test('recording_from_draft_needs_the_right_to_send_too', async ({ page, playwrig
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
 	// A Draft: nothing to send (no right) and nothing to record (needs the right to send as well).
-	await expect(page.getByRole('button', { name: RECORD_BUTTON })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: /Send plan to client|Send again/ })).toHaveCount(0);
+	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await expect(said(page)).toContainText('Nothing waits for an answer');
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
 
 	// Once the plan is Sent, recording its confirmation needs only the right to record.
 	await fixture(page, 'sent');
 	await open(page);
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect(planRegion(page).getByRole('button', { name: RECORD_BUTTON })).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Send again' })).toHaveCount(0);
+	await expect((await openSaid(page)).getByRole('checkbox', { name: PLAN })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'More for Alpha', exact: true }).click();
+	await expect(page.getByRole('menuitem', { name: 'Review rounds' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Send the plan again' })).toHaveCount(0);
 });
 
 test('a_project_nobody_can_sign_in_to_nudges_to_record_and_defaults_to_record', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(planRegion(page).getByTestId('record-nudge')).toContainText(
-		'Nobody at the client can sign in to confirm yet.'
-	);
+	await expect(planRegion(page).getByTestId('record-nudge')).toContainText('Nobody at Kestrel Films can sign in to confirm.');
 
-	// Record the confirmation; then the date-change form starts on "record it".
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	const dialog = recordDialog(page);
-	await dialog.getByRole('radio', { name: 'Call' }).check();
-	await dialog.getByLabel('Note for the record').fill('Agreed on the call.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	await expect(dialog).toBeHidden();
+	// Record the confirmation; then the question about a date starts on "They already agreed".
+	await recordSaid(await openSaid(page), [PLAN], 'Call');
 	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
 
-	const section = changesRegion(page);
-	await expect(section.getByRole('radio', { name: 'They already agreed: record it' })).toBeChecked();
-	await expect(section.getByTestId('record-default-hint')).toBeVisible();
-	await expect(section.getByRole('button', { name: 'Record agreed change' })).toBeVisible();
+	await chooseFrom(page, 'Final delivery', 'Ask for a new date');
+	const dialog = page.getByRole('dialog', { name: 'New date for Final delivery' });
+	await expect(dialog.getByRole('radio', { name: 'They already agreed' })).toBeChecked();
+	await expect(dialog.getByRole('button', { name: 'Record agreed change' })).toBeVisible();
 	// The person can still choose to ask in the portal.
-	await section.getByRole('radio', { name: 'Ask the client in the portal' }).check();
-	await expect(section.getByRole('button', { name: 'Send request' })).toBeVisible();
-	await expect(section.getByTestId('record-default-hint')).toHaveCount(0);
+	await dialog.getByRole('radio', { name: 'Ask the client' }).check();
+	await expect(dialog.getByRole('button', { name: 'Send request' })).toBeVisible();
 });
 
 test('with_a_client_who_can_confirm_the_form_still_starts_on_ask', async ({ page }) => {
@@ -235,10 +219,11 @@ test('with_a_client_who_can_confirm_the_form_still_starts_on_ask', async ({ page
 	await open(page);
 	// Riya can confirm, so nothing nudges and the form asks in the portal.
 	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
-	await changesRegion(page).getByRole('button', { name: /Withdraw request/ }).click();
+	await chooseFrom(page, 'Final delivery', 'Withdraw request');
 	await page.getByRole('dialog').getByRole('button', { name: 'Withdraw request' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Request withdrawn' })).toBeVisible();
-	await expect(changesRegion(page).getByRole('radio', { name: 'Ask the client in the portal' })).toBeChecked();
+	await chooseFrom(page, 'Final delivery', 'Ask for a new date');
+	await expect(page.getByRole('dialog').getByRole('radio', { name: 'Ask the client' })).toBeChecked();
 });
 
 test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) => {
@@ -246,14 +231,18 @@ test('someone_who_cannot_record_is_not_sent_here', async ({ page, playwright }) 
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(page.getByRole('region', { name: 'Client people on this project' }).getByTestId('no-confirmer')).toHaveText(
+	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
+	const people = await openPeople(page);
+	await expect(people.getByTestId('no-confirmer')).toHaveText(
 		'Nobody at the client can confirm in the portal. A studio lead can record their decisions.'
 	);
-	await planRegion(page).getByRole('button', { name: 'Send plan to client' }).click();
+	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
-	await expect(planRegion(page).getByTestId('send-notice')).toHaveText(
-		'Sent. Nobody at the client can confirm in the portal. A studio lead can record their confirmation when they agree.'
-	);
+	await expect(
+		page.getByTestId('toast').filter({
+			hasText: 'Nobody at the client can confirm in the portal. A studio lead can record their confirmation when they agree.'
+		})
+	).toBeVisible();
 	await expect(planRegion(page).getByTestId('record-nudge')).toHaveCount(0);
 });
 
@@ -263,16 +252,16 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 	await fixture(page, 'sent');
 	await open(page);
 	const agreed = istDay(-3);
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	const dialog = recordDialog(page);
-	await dialog.getByRole('radio', { name: 'Meeting' }).check();
+	const dialog = await openSaid(page);
+	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
 	await dialog.getByLabel('When?').fill(agreed);
-	await dialog.getByLabel('Note for the record').fill('Agreed in the Monday meeting.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
+	await recordSaid(dialog, [PLAN], 'Meeting', 'Agreed in the Monday meeting.');
 	// A project made today: agreeing three days earlier is within the one-year rule (owner answer P-1).
 	await expect(dialog).toBeHidden();
 
-	const studioHistory = page.getByRole('region', { name: 'History' }).getByRole('listitem').first();
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed in a meeting');
+	await open(page, `/projects/${seed.project_visible}/history`);
+	const studioHistory = page.locator('ol.history > li').first();
 	await expect(studioHistory).toContainText(
 		`Plan confirmed for the client by Lena · agreed in a meeting · recorded ${dayShort(istDay())}`
 	);
@@ -301,8 +290,8 @@ test('a_client_decision_is_tagged_client_in_the_studio_history', async ({ page, 
 	const confirmed = await riya.post(`/api/projects/${seed.project_visible}/plan/confirm`, { data: { version: fx.plan_version } });
 	expect(confirmed.ok(), await confirmed.text()).toBeTruthy();
 	await riya.dispose();
-	await open(page);
-	await expect(page.getByRole('region', { name: 'History' }).getByRole('listitem').first()).toContainText(
+	await open(page, `/projects/${seed.project_visible}/history`);
+	await expect(page.locator('ol.history > li').first()).toContainText(
 		'Plan confirmed by Riya (client)'
 	);
 });
@@ -311,10 +300,10 @@ test('the_studio_ui_reads_instants_in_en_gb_in_the_viewers_zone_with_its_label',
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'sent');
 	await open(page);
-	// "Sent on 30 Nov 2026, 16:37 IST" (the viewer's own zone, labelled; SPEC-5): day first,
+	// "Sent 30 Nov 2026, 16:37 IST" (the viewer's own zone, labelled; SPEC-5): day first,
 	// 24-hour clock, never "Nov 30, 2026, 4:37 PM".
 	const status = (await page.getByTestId('plan-status').innerText()).replace(/\s+/g, ' ');
-	expect(status).toMatch(/Sent on \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z][A-Za-z+\d:]*:/);
+	expect(status).toMatch(/Sent \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z][A-Za-z+\d:]*, waiting/);
 	expect(status).not.toMatch(/\b[AP]M\b/);
 });
 
@@ -322,15 +311,14 @@ test('the_internal_kind_says_clients_see_its_name_and_status', async ({ page }) 
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	const add = page.locator('form.add');
-	await expect(add.getByTestId('internal-hint')).toHaveCount(0);
-	await page.getByLabel('New milestone kind').selectOption('internal');
-	await expect(add.getByTestId('internal-hint')).toHaveText('Clients see this name and its status.');
-	// The card of an internal milestone says it too; a client one does not.
-	await expect(page.getByRole('article', { name: 'Modelling' }).getByTestId('internal-hint')).toHaveText(
-		'Clients see this name and its status.'
-	);
-	await expect(page.getByRole('article', { name: 'Layout review' }).getByTestId('internal-hint')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Add milestone' }).click();
+	const add = panelOf(page);
+	await expect(add).not.toContainText('Clients see this name and its status');
+	await add.getByLabel('Kind').selectOption('internal');
+	await expect(add).toContainText('Clients see this name and its status');
+	// The panel of an internal milestone says it too; a client one does not.
+	await expect(await openMilestone(page, 'Modelling')).toContainText('Clients see this name and its status');
+	await expect(await openMilestone(page, 'Layout review')).not.toContainText('Clients see this name and its status');
 });
 
 test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ page, playwright }) => {
@@ -347,11 +335,17 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	await lead.dispose();
 
 	await open(page);
-	const row = changesRegion(page).getByTestId('date-change');
-	await expect(row).toContainText('Waiting for the client');
-	await expect(row.getByTestId('approve-wait')).toContainText('once it is confirmed');
-	await expect(row.getByRole('button', { name: "Record client's approval" })).toHaveCount(0);
-	await expect(row.getByRole('button', { name: "Record client's decline" })).toBeVisible();
+	const panel = await openMilestone(page, 'Final delivery');
+	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
+	await panel.getByRole('button', { name: 'Client said…' }).click();
+	const dialog = said(page);
+	// Yes alone waits for the plan; no can be recorded now.
+	await dialog.getByRole('radio', { name: 'Call' }).check();
+	await dialog.getByRole('checkbox', { name: /^Yes to Wed/ }).check();
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog.getByRole('alert')).toContainText('The plan waits for them too.');
+	await recordSaid(dialog, [/^No to Wed/], 'Call');
+	await expect(panel.getByTestId('pending-request')).toHaveCount(0);
 });
 
 test('the_client_reads_refusals_in_the_clients_words', async ({ page }) => {
@@ -392,12 +386,12 @@ test('admin_people_says_which_projects_were_left_without_a_decider', async ({ pa
 	);
 });
 
-test('the record dialog labels are plain text, not drawn as input boxes', async ({ page }) => {
+test('the labels of Client said are plain text, not drawn as input boxes', async ({ page }) => {
 	await fixture(page, 'sent');
 	await signInAs(page, seed.lead_email);
 	await open(page);
-	await planRegion(page).getByRole('button', { name: RECORD_BUTTON }).click();
-	const dialog = recordDialog(page);
+	const dialog = await openSaid(page);
+	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
 	for (const name of ['When?', 'Note for the record']) {
 		const label = dialog.locator('label', { hasText: name });
 		const box = await label.evaluate((el) => {
@@ -408,5 +402,5 @@ test('the record dialog labels are plain text, not drawn as input boxes', async 
 		expect(box.minHeight, `${name} is not a 48px box`).not.toBe('48px');
 		expect(box.background, `${name} has no fill`).toBe('rgba(0, 0, 0, 0)');
 	}
-	await page.screenshot({ path: 'test-results/record-dialog.png' });
+	await page.screenshot({ path: 'test-results/client-said.png' });
 });

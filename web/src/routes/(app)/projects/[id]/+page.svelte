@@ -1,8 +1,6 @@
 <script lang="ts">
 	import ClientProject from '$lib/client/ClientProject.svelte';
-	import StudioProject from '$lib/project/StudioProject.svelte';
-	import ProjectReview from '$lib/review/ProjectReview.svelte';
-	import StudioPeople from '$lib/project/StudioPeople.svelte';
+	import ProjectPage from '$lib/studio/ProjectPage.svelte';
 	import { provideMutator } from '$lib/ui/mutate.svelte';
 
 	let { data } = $props();
@@ -20,23 +18,7 @@
      studio and client views (P-15: no longer above the back link and the heading). -->
 {#key data.id}
 	{#if data.side === 'studio'}
-		<StudioProject
-			id={data.id}
-			project={data.project}
-			milestones={data.milestones}
-			plan={data.plan}
-			dateChanges={data.dateChanges}
-			flags={data.flags}
-			people={data.people}
-			projectPeople={data.projectPeople}
-			history={data.history}
-			contact={data.contact}
-			can={data.can}
-		/>
-		{#if data.studioPeople}
-			<StudioPeople projectId={data.id} people={data.studioPeople} />
-		{/if}
-		<ProjectReview projectId={data.id} audience={data.side} can={data.can} />
+		<ProjectPage {data} />
 	{:else}
 		<ClientProject
 			id={data.id}

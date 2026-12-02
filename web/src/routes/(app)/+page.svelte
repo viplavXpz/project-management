@@ -1,6 +1,6 @@
 <script lang="ts">
 	import ClientHome from '$lib/client/ClientHome.svelte';
-	import StudioProjects from '$lib/home/StudioProjects.svelte';
+	import StudioHome from '$lib/studio/StudioHome.svelte';
 
 	let { data } = $props();
 </script>
@@ -12,5 +12,5 @@
 {#if data.side === 'client'}
 	<ClientHome home={data.home} projects={data.clientProjects} />
 {:else}
-	<StudioProjects {data} />
+	<StudioHome {data} />
 {/if}

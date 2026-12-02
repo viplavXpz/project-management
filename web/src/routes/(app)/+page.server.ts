@@ -1,7 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import { api } from '$lib/api/client';
 import { landing } from '$lib/nav';
-import { loadStudioProjects } from '$lib/server/studio-projects';
+import { loadStudioHome } from '$lib/server/studio-home';
 import type { components } from '$lib/api/schema';
 import type { PageServerLoad } from './$types';
 
@@ -14,7 +14,7 @@ export const load: PageServerLoad = async ({ fetch, request, locals, url, depend
 	const me = locals.me!;
 	if (me.side === 'studio') {
 		if (landing(me) === 'work') redirect(307, url.search ? `/projects${url.search}` : '/my-work');
-		return loadStudioProjects({ fetch, request, url }, me.studio_caps);
+		return loadStudioHome({ fetch, request, url, depends }, me);
 	}
 
 	// Plan 6 S4: the client home (D15); reloaded on window focus (D18, and Plan 7's live updates).

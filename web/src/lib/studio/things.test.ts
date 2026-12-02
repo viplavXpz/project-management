@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { messageFor } from './message';
+import { actionLabel, ago, dueText, healthText, lateText, matches, subjectOf, thingFacts, thingSentence, type Thing } from './things';
+
+const today = '2026-12-02';
+const thing = (over: object): Thing =>
+	({ key: 'k', project_id: 'p1', project_name: 'Juniper', client_company_name: 'Kestrel', milestone_name: 'Hero film', actions: [], ...over }) as unknown as Thing;
+const line = (over: object) => {
+	const t = thing(over);
+	return `${thingSentence(t, today)} | ${thingFacts(t, today).join(', ')} | ${lateText(t)}`;
+};
+
+describe('the words of the rows', () => {
+	it('each_kind_is_one_sentence_and_one_line_of_facts', () => {
+		expect(line({ kind: 'unassigned_feedback', comment_ids: ['a', 'b'], client_number: 1, since_on: '2026-12-01' })).toBe('2 comments on Hero film, Version 1 | yesterday | ');
+		expect(line({ kind: 'extra_round', round_number: 4, comment_count: 1, since_on: today })).toBe('Kestrel asks for an extra round | round 4 on Hero film, 1 comment, today | ');
+		expect(line({ kind: 'version_ready_to_share', version_number: 3, actions: ['share_version'], since_on: today })).toBe('Draft 3 of Hero film is ready | today | ');
+		expect(line({ kind: 'version_ready_to_share', version_number: 3, client_number: 2, taken_back: true, actions: ['share_version'] })).toBe('Version 2 of Hero film was taken back |  | ');
+		expect(line({ kind: 'version_ready_to_share', version_number: 1, actions: ['release_final'] })).toBe('The final files are ready to deliver |  | ');
+		expect(line({ kind: 'client_late', due_on: '2026-11-27', arrived_on: '2026-12-01', overdue_days: 4 })).toBe('Feedback on Hero film came 4 days late | due Fri 27 Nov, came Tue 1 Dec | ');
+		expect(line({ kind: 'late_work', due_on: '2026-11-30', overdue_days: 2, client_told: false })).toBe('Hero film is 2 days late | agreed for Mon 30 Nov, the client was not told why | ');
+		expect(line({ kind: 'plan_not_sent', dates_to_set: 2 })).toBe('The plan was not sent yet | 2 milestones still have template dates | ');
+		expect(line({ kind: 'plan_question', asked_by_name: 'Riya', question: 'Can Friday move?' })).toBe('Riya has a question about the plan | “Can Friday move?” | ');
+		expect(line({ kind: 'double_booking', person_name: 'Arjun', from: '2026-12-07', to: '2026-12-09', booked: [{ name: 'Light', project_name: 'A' }, { name: 'Grade', project_name: 'B' }], booked_count: 2 })).toBe(
+			'Arjun is double-booked | Mon 7 Dec to Wed 9 Dec, Light (A) and Grade (B) | '
+		);
+		expect(line({ kind: 'delivered_archive', since_on: '2026-11-20' })).toBe('Delivered 12 days ago |  | ');
+		expect(line({ kind: 'client_not_signed_in', invited: [{ name: 'Maya', expired: false }], since_on: '2026-12-01', due_on: '2026-12-03' })).toBe('Maya has not signed in yet | invited yesterday, due tomorrow | ');
+		expect(line({ kind: 'client_not_signed_in', invited: [{ name: 'Maya', expired: true }], since_on: '2026-12-01' })).toBe('The invitation to Maya ran out | invited yesterday | ');
+	});
+
+	it('waiting_rows_name_who_what_and_by_when', () => {
+		expect(line({ kind: 'confirm_plan', due_on: '2026-12-03' })).toBe('Kestrel: confirm the plan | due tomorrow | ');
+		expect(line({ kind: 'review', client_number: 1, due_on: '2026-11-30', overdue_days: 2 })).toBe('Kestrel: review Hero film, Version 1 |  | 2 days late');
+		expect(line({ kind: 'decide_date_change', change_kind: 'move', from: '2026-12-22', to: '2026-12-29', due_on: today, blocked_by_plan: true, client_can_answer: false })).toBe(
+			'Kestrel: answer the new date for Hero film | Tue 22 Dec to Tue 29 Dec, after the plan, due today, nobody there can answer in the portal | '
+		);
+	});
+
+	it('buttons_name_what_they_do', () => {
+		expect(actionLabel('assign_comments', thing({ comment_ids: ['a'] }))).toBe('Assign 1 comment');
+		expect(actionLabel('send_plan', thing({ dates_to_set: 1 }))).toBe('Set the dates');
+		expect(actionLabel('send_plan', thing({ plan_update: true }))).toBe('Send the new plan');
+		expect(actionLabel('record_answer', thing({}))).toBe('Client said…');
+	});
+
+	it('client_said_starts_with_the_pressed_row', () => {
+		expect(subjectOf(thing({ kind: 'confirm_plan' }))).toEqual({ kind: 'plan' });
+		expect(subjectOf(thing({ kind: 'decide_date_change', request_id: 'r' }))).toEqual({ kind: 'date', id: 'r' });
+		expect(subjectOf(thing({ kind: 'review', version_id: 'v' }))).toEqual({ kind: 'version', id: 'v' });
+		expect(subjectOf(thing({ kind: 'extra_round' }))).toBeNull();
+	});
+
+	it('health_says_why', () => {
+		expect(healthText('on_track', null)).toBe('On track');
+		expect(healthText('late', { code: 'milestone_late', milestone_name: 'Look', due_on: '2026-11-30' }, today)).toBe('Late: Look was due Mon 30 Nov');
+		expect(healthText('at_risk', { code: 'date_change_waiting', milestone_name: 'Final', asked_date: '2026-12-29' }, today)).toBe('At risk: the move of Final to Tue 29 Dec is not answered yet');
+		expect(healthText('at_risk', { code: 'milestone_overrun', milestone_name: 'Modelling', overdue_days: 1 }, today)).toBe('At risk: Modelling is 1 day over');
+	});
+
+	it('days_and_search', () => {
+		expect([ago(today, today), ago('2026-12-01', today), ago('2026-11-29', today)]).toEqual(['today', 'yesterday', '3 days ago']);
+		expect([dueText(today, today), dueText('2026-12-03', today), dueText('2026-12-04', today), dueText('2026-12-01', today)]).toEqual(['due today', 'due tomorrow', 'due Fri 4 Dec', '']);
+		expect(matches('jun kes', 'Juniper', 'Kestrel')).toBe(true);
+		expect(matches('orrin', 'Juniper', 'Kestrel')).toBe(false);
+	});
+});
+
+describe('copy message', () => {
+	const origin = 'https://x.test';
+	it('says_what_and_by_when_with_the_link_and_never_that_they_are_late', () => {
+		const review = thing({ kind: 'review', version_id: 'v1', client_number: 1, due_on: '2026-12-04' });
+		expect(messageFor(review, origin, today)).toBe(
+			'Juniper: Hero film, Version 1, is ready for you. Please send your comments or approve it by Fri 4 Dec: https://x.test/projects/p1/versions/v1'
+		);
+		const late = messageFor({ ...review, due_on: '2026-11-30', overdue_days: 2 }, origin, today);
+		expect(late).not.toMatch(/late|overdue|30 Nov/);
+		expect(messageFor(thing({ kind: 'confirm_plan', due_on: today }), origin, today)).toContain('/projects/p1#plan');
+	});
+	it('for_someone_not_signed_in_it_is_about_what_waits', () => {
+		const t = thing({ kind: 'client_not_signed_in', invited: [{ name: 'Maya' }] });
+		const text = messageFor(t, origin, today, [thing({ kind: 'confirm_plan' })]);
+		expect(text).toContain('Hi Maya. The plan for Juniper is ready.');
+		expect(text).toContain('You get a code, no password.');
+	});
+});

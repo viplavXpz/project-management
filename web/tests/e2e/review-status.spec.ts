@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { chooseFrom, openMilestone, panelOf, recordSaid, rowOf, said } from './studio-helpers';
 
 // Plan 4 Slice D (SD3): review milestones follow the review (share, approval, Lead reopen), the
 // project's turn and rounds on every surface, and final masters released only after approval of
@@ -60,8 +61,12 @@ test('approve_completes_review_and_project_shows_done @ci', async ({ page }) => 
 	expect(res.ok()).toBeTruthy();
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
+	await chooseFrom(page.locator('header'), 'Review fixture', 'Review rounds');
 	await expect(summary(page).getByTestId('review-summary-row')).toContainText(/Approved \d+ \w+/);
-	await expect(page.getByTestId('status-follows-review').first()).toContainText('Done · Follows the review');
+	// Finished milestones fold away.
+	await page.getByRole('button', { name: 'Show 1 finished' }).click();
+	await openMilestone(page, 'Review fixture');
+	await expect(page.getByTestId('status-follows-review').first()).toContainText('Done. Follows the review');
 });
 
 test('client_your_action_lists_review_and_drafts', async ({ page }) => {
@@ -80,14 +85,15 @@ test('client_your_action_lists_review_and_drafts', async ({ page }) => {
 	await expect(page.getByTestId('rounds-used')).toContainText('0 of 3 feedback rounds used');
 });
 
-test('projects_home_turn_and_rounds_columns', async ({ page }) => {
+test('home_says_how_late_the_client_is', async ({ page }) => {
 	const f = await fixture(page, { state: 'overdue' });
 	await signInAs(page, f.lead.email);
 	await open(page, '/');
-	const row = page.locator('li.row-card', { has: page.getByRole('link', { name: 'Review fixture' }) }).first();
-	await expect(row.getByTestId('turn-cell')).toContainText(`${f.overdue_days} days overdue`);
-	await expect(row.getByTestId('rounds-cell')).toHaveText('Rounds 0/3');
-	await expect(page.getByRole('list', { name: 'Filters' })).toContainText('client feedback overdue');
+	const row = page.getByTestId('waiting').getByTestId('thing').filter({ hasText: 'review Review fixture' });
+	await expect(row).toContainText(`${f.overdue_days} days late`);
+	await open(page, `/projects/${f.project_id}`);
+	await expect(page.getByTestId('rounds-used')).toContainText('Rounds used 0 of 3');
+	await expect(rowOf(page, 'Review fixture')).toContainText(`Client ${f.overdue_days} days late`);
 	// The client reads when feedback was due, never how late.
 	await signInAs(page, f.client_lead!.email);
 	await open(page, `/projects/${f.project_id}`);
@@ -99,20 +105,23 @@ test('settings_wording_and_limit_zero_help', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared', round_limit: 0 });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await page.getByRole('button', { name: 'Edit details' }).click();
+	await chooseFrom(page.locator('header'), 'Review fixture', 'Project details');
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Anyone at the client (default)');
 	await expect(page.getByLabel('Who can send feedback')).toContainText('Only client leads');
-	await expect(page.getByTestId('rounds-help')).toContainText('Every feedback round needs your OK');
+	await expect(panelOf(page)).toContainText('Every feedback round needs your OK');
 	await open(page, '/projects/new');
+	await page.getByRole('button', { name: /^Change template/ }).click();
 	await page.getByLabel('Review rounds included').fill('0');
-	await expect(page.getByTestId('rounds-help')).toContainText('Every feedback round needs your OK');
+	await expect(page.locator('main')).toContainText('Every feedback round needs your OK');
 });
 
 test('review_milestone_has_no_manual_status', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared' });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await expect(page.getByTestId('status-follows-review').first()).toContainText('In progress · Follows the review');
+	await expect(rowOf(page, 'Review fixture').getByLabel(/^Status of/)).toHaveCount(0);
+	await openMilestone(page, 'Review fixture');
+	await expect(page.getByTestId('status-follows-review').first()).toContainText('In progress. Follows the review');
 	const res = await page.request.put(`/api/projects/${f.project_id}/milestones/${f.milestone_id}/status`, {
 		data: { status: 'done' }
 	});
@@ -124,11 +133,13 @@ test('reopen_review_then_share_again', async ({ page }) => {
 	const f = await fixture(page, { state: 'approved' });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}`);
-	await summary(page).getByRole('button', { name: 'Reopen review' }).click();
+	await page.getByRole('button', { name: 'Show 1 finished' }).click();
+	await chooseFrom(rowOf(page, 'Review fixture'), 'Review fixture', 'Reopen review');
 	const dialog = page.getByRole('dialog', { name: /Reopen the review of/ });
 	await dialog.getByLabel(/Reason/).fill('The client wants one more pass on the logo.');
 	await dialog.getByRole('button', { name: 'Reopen review' }).click();
 	await expect(page.getByText('Review reopened.')).toBeVisible();
+	await openMilestone(page, 'Review fixture');
 	await expect(page.getByTestId('status-follows-review').first()).toContainText('In progress');
 	// The client reads it in the history, with the reason.
 	await signInAs(page, f.client_lead!.email);
@@ -148,11 +159,11 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	await expect(page.getByText(`The client has not approved Version ${f.client_number} of Review fixture in the portal.`)).toBeVisible();
 	// No override: the only way on is recording the client's approval.
 	await expect(page.getByRole('button', { name: /override/i })).toHaveCount(0);
-	await gate.getByRole('button', { name: 'Record their approval' }).click();
-	const record = page.getByRole('dialog', { name: "Record the client's approval" });
-	await record.getByRole('radio', { name: 'Call' }).check();
-	await record.getByLabel(/Note/i).fill('Riya approved it on the call.');
-	await record.getByRole('button', { name: 'Record approval' }).click();
+	await gate.getByRole('button', { name: 'Client said…' }).click();
+	// It is about that review and starts on the approval; how they told you is still asked.
+	const record = said(page);
+	await expect(record.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeChecked();
+	await recordSaid(record, [], 'Call', 'Riya approved it on the call.');
 	// The delivery page's state line (the toast says the same words, check mark included).
 	await expect(page.locator('p.state', { hasText: '✓ Released to the client' })).toBeVisible();
 });
