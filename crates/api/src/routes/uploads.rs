@@ -230,7 +230,11 @@ async fn begin(
         // Briefs belong to the project, never to a version.
         return Err(ApiError::Unprocessable("file_purpose_mismatch"));
     }
-    if body.note.as_deref().is_some_and(crate::scope::bad_multiline) {
+    if body
+        .note
+        .as_deref()
+        .is_some_and(crate::scope::bad_multiline)
+    {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     // Refuse what classification refuses before anything exists in storage.

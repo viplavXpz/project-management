@@ -108,9 +108,11 @@ impl ApiError {
 /// a wrong kind of value instead.
 pub(crate) fn is_out_of_range(message: &str) -> bool {
     message.contains("invalid value: integer `")
-        && ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize"]
-            .iter()
-            .any(|t| message.contains(&format!(", expected {t}")))
+        && [
+            "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+        ]
+        .iter()
+        .any(|t| message.contains(&format!(", expected {t}")))
 }
 
 /// The field a serde failure message names: "…target type: planned_end: invalid…" or

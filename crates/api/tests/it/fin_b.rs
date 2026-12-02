@@ -60,8 +60,15 @@ async fn numbers_outside_their_range_have_one_code(pool: PgPool) {
         results.push((size, status, body_json(res).await));
     }
     // A negative size is a whole number the field cannot hold.
-    assert_eq!(results[0].1, StatusCode::UNPROCESSABLE_ENTITY, "{results:?}");
-    assert_eq!(results[0].2, json!({ "error": "out_of_range", "field": "size" }));
+    assert_eq!(
+        results[0].1,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{results:?}"
+    );
+    assert_eq!(
+        results[0].2,
+        json!({ "error": "out_of_range", "field": "size" })
+    );
     // A fraction, text, or a float too big to be a whole number is the wrong kind of value.
     for r in &results[1..] {
         assert_eq!(r.1, StatusCode::BAD_REQUEST, "{r:?}");
