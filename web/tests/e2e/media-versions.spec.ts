@@ -159,10 +159,10 @@ test('lead_adds_files_the_draft_is_made_and_shared_once_every_file_arrived', asy
 	await expect(dialog).toContainText('They will see Hero 16:9, Cutdown 9:16.');
 	await expect(dialog).not.toContainText('hero_by_arjun');
 	// P-6: it says how the client is told.
-	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
+	await expect(dialog).toContainText('The client is notified by email');
 	await dialog.getByRole('button', { name: 'Share with client' }).click();
 	await expect(listRow(page, 'Version 1')).toContainText('With the client');
-	await expect(ready.getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
+	await expect(ready.getByTestId('send-link')).toContainText('is notified by email');
 	// Frozen now: no Delete or Replace; Take back instead.
 	await expect(ready.getByTestId('delete-version')).toHaveCount(0);
 	await expect(ready.getByTestId('replace-file')).toHaveCount(0);

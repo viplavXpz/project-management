@@ -5231,6 +5231,15 @@ export interface components {
             /** Format: uuid */
             user_id: string;
         };
+        /** @description How an active person is told about things on the project now. */
+        PersonTold: {
+            /** @description They can get email (the studio's own sending switches aside). */
+            email: boolean;
+            /** @description It is between 21:00 and 09:00 where they are: messages wait until 9:00 their time. */
+            quiet: boolean;
+            /** @description They can get WhatsApp messages. */
+            whatsapp: boolean;
+        };
         /** @description A pin on the surface of a 3D model (the Plan 3 contract), stored as `comments.pin`. */
         Pin: {
             /** @description Placed on `glb_mobile` when the precise geometry could not load (D12). */
@@ -5489,6 +5498,7 @@ export interface components {
             role_name: string;
             /** @description `active`, `invited`, `expired` or `withdrawn`. */
             status: string;
+            told?: null | components["schemas"]["PersonTold"];
             /** Format: uuid */
             user_id: string;
         };
@@ -6242,6 +6252,8 @@ export interface components {
             access_ends_on?: string | null;
             id: components["schemas"]["UserId"];
             is_freelancer: boolean;
+            /** @description Their role gives out work (an Admin or a Lead): the web offers artists before them. */
+            manages: boolean;
             /** @description `null` without `people.view_artist_names`. */
             name?: string | null;
         };
@@ -6611,6 +6623,11 @@ export interface components {
              * @description The studio's own number of the version ("V3").
              */
             version_number?: number | null;
+            /**
+             * @description Waiting rows nobody active can answer: the invited people (their names) who could once
+             *     they signed in.
+             */
+            waiting_for?: string[] | null;
         };
         /**
          * @description What a row is about. The last three wait on the client; the others need the studio.
@@ -6641,6 +6658,11 @@ export interface components {
         SystemView: {
             archive?: null | components["schemas"]["ArchiveView"];
             backups: components["schemas"]["BackupView"][];
+            /**
+             * @description This is a production build: missing backups and archiving that is off are worth saying.
+             *     A test or development build (feature `test-endpoints`) never has either.
+             */
+            backups_expected: boolean;
             checks: components["schemas"]["SystemCheckView"][];
             disks: components["schemas"]["DiskView"][];
             /** @description The 20 latest Admin alerts, newest first. */
@@ -7082,6 +7104,7 @@ export interface components {
             frame?: number | null;
             /** @description A snapshot exists: `GET /api/projects/{project}/comments/{id}/snapshot` serves it. */
             has_snapshot: boolean;
+            in_draft?: null | components["schemas"]["WorkFixDraft"];
             is_pin: boolean;
             /** @description The due day is a template's placeholder: listed under Later, never Overdue. */
             is_placeholder: boolean;
@@ -7100,6 +7123,13 @@ export interface components {
              * @description Working days from today to the due day; 0 once overdue.
              */
             working_days_left: number;
+        };
+        /** @description "In Draft 2, with Lena". */
+        WorkFixDraft: {
+            /** Format: int32 */
+            number: number;
+            /** @description The project's contact, who shares it (absent: the project has none). */
+            with?: string | null;
         };
         /**
          * @description How the studio got the client's feedback when it logged it for them and recorded the round.
@@ -7154,6 +7184,12 @@ export interface components {
             /** Format: date */
             start: string;
             status: components["schemas"]["WorkStatus"];
+            /**
+             * Format: date
+             * @description The client has the milestone's version since this day (IST): the work is not the
+             *     person's to finish now, and never Overdue.
+             */
+            with_client_since?: string | null;
             /**
              * Format: int32
              * @description Working days from today (or the start, when later) to the end; 0 once overdue.

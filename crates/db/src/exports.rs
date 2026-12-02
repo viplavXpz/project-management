@@ -34,7 +34,7 @@ pub fn pdf_key(studio: StudioId, export: Uuid) -> String {
 pub struct ExportRow {
     pub id: Uuid,
     pub project_id: ProjectId,
-    pub project_code: String,
+    pub project_name: String,
     pub status: String,
     pub rows: i32,
     pub fingerprint: String,
@@ -93,7 +93,7 @@ pub async fn create_pdf(
     Ok(())
 }
 
-/// The export, if it is the caller's own (row-level security), with its project's code.
+/// The export, if it is the caller's own (row-level security), with its project's name.
 pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ExportRow>, sqlx::Error> {
     type Raw = (
         Uuid,
@@ -107,7 +107,7 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ExportRow>,
         DateTime<Utc>,
     );
     let row: Option<Raw> = sqlx::query_as(
-        "select e.id, e.project_id, p.code, e.status, e.rows, e.fingerprint, e.object_key, \
+        "select e.id, e.project_id, p.name, e.status, e.rows, e.fingerprint, e.object_key, \
                 e.created_at, e.expires_at \
          from app.decision_exports e join app.projects p on p.id = e.project_id \
          where e.id = $1",
@@ -116,11 +116,11 @@ pub async fn get(conn: &mut PgConnection, id: Uuid) -> Result<Option<ExportRow>,
     .fetch_optional(conn)
     .await?;
     Ok(row.map(
-        |(id, project, code, status, rows, fingerprint, object_key, created_at, expires_at)| {
+        |(id, project, name, status, rows, fingerprint, object_key, created_at, expires_at)| {
             ExportRow {
                 id,
                 project_id: ProjectId(project),
-                project_code: code,
+                project_name: name,
                 status,
                 rows,
                 fingerprint,

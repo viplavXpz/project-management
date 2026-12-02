@@ -19,7 +19,7 @@
 	import { flagSentences } from '$lib/admin/errors';
 	import { api, sendJson } from '$lib/api/client';
 	import type { components } from '$lib/api/schema';
-	import { istToday, rowDay } from '$lib/format';
+	import { instantDay, istToday, rowDay } from '$lib/format';
 	import MediaStage from '$lib/media/MediaStage.svelte';
 	import { formatBytes, formatDuration } from '$lib/media/format';
 	import type { Marking } from '$lib/media/gestures';
@@ -908,14 +908,14 @@
 					shared: sv.visibility === 'shared',
 					company: data.project.client_company_name,
 					madeBy: sv.created_by,
-					madeOn: rowDay(sv.created_at.slice(0, 10)) === rowDay(istToday()) ? 'today' : rowDay(sv.created_at.slice(0, 10)),
+					madeOn: instantDay(sv.created_at) === istToday() ? 'today' : rowDay(instantDay(sv.created_at)),
 					mayShare: !!acts?.share,
 					shareBlocked: acts?.share ? (shareBlockReason(sv, { archived: data.project.archived, milestoneKind: (data.milestone?.kind ?? 'review') as MilestoneKind }) ?? '') : '',
 					fixed: fixedCount,
 					mayAssign: writable && can.has('comment.assign'),
 					uploading: sv.uploading ?? [],
 					mayUpload: writable && can.has('version.upload'),
-					givenOn: sv.shared_at ? rowDay(sv.shared_at.slice(0, 10)) : ''
+					givenOn: sv.shared_at ? rowDay(instantDay(sv.shared_at)) : ''
 				}
 			: null
 	);

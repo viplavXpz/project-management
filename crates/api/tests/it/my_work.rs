@@ -955,3 +955,92 @@ async fn unrecorded_logged_comments_never_appear(pool: PgPool) {
         assert!(g["fixes"].as_array().unwrap().is_empty(), "{body}");
     }
 }
+
+/// Final review S6: a fix that a draft claims is out of the artist's hands: it names the draft and
+/// who has it, until the draft is shared.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_fix_in_a_draft_says_which_and_with_whom(pool: PgPool) {
+    let w = world(pool).await;
+    let (v, item, round) = w.review(20, None).await;
+    let c = w.fix(item, round, 1, false, "open", w.meera).await;
+    let (_, body) = w.get(w.meera).await;
+    assert!(fixes(&body, "later")[0]["in_draft"].is_null(), "{body}");
+    let (ms, slot, file): (Uuid, Uuid, Uuid) = sqlx::query_as(
+        "select v.milestone_id, vi.slot_id, vi.file_id from app.versions v \
+         join app.version_items vi on vi.version_id = v.id where v.id = $1",
+    )
+    .bind(v)
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    let draft =
+        w.h.studio
+            .version(NewVersion {
+                items: &[(slot, file)],
+                ..NewVersion::internal(MilestoneId(ms), 2, w.meera)
+            })
+            .await
+            .unwrap();
+    sqlx::query("update app.projects set contact_user_id = $1 where id = $2")
+        .bind(w.lead.as_uuid())
+        .bind(w.alpha.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    sqlx::query(
+        "insert into app.comment_addresses (comment_id, version_id, studio_id, project_id, marked_by, marked_at) \
+         select id, $2, studio_id, project_id, $3, now() from app.comments where id = $1",
+    )
+    .bind(c)
+    .bind(draft)
+    .bind(w.meera.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let lead: String = sqlx::query_scalar("select display_name from app.users where id = $1")
+        .bind(w.lead.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    let (_, body) = w.get(w.meera).await;
+    assert_eq!(
+        fixes(&body, "later")[0]["in_draft"],
+        json!({ "number": 2, "with": lead }),
+        "{body}"
+    );
+}
+
+/// Final review, Later: work is not the artist's to be late with while the client has it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn work_with_the_client_is_not_overdue(pool: PgPool) {
+    let w = world(pool).await;
+    let (v, _, round) = w.review(-2, None).await;
+    let ms: Uuid = sqlx::query_scalar("select milestone_id from app.versions where id = $1")
+        .bind(v)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    w.whole(MilestoneId(ms), w.meera).await;
+    // Their feedback is in: the work is the artist's again, and late.
+    let (_, body) = w.get(w.meera).await;
+    assert_eq!(
+        names(&items(&body, "overdue")),
+        vec!["Layout review"],
+        "{body}"
+    );
+    assert!(items(&body, "overdue")[0]["with_client_since"].is_null());
+    sqlx::query("delete from app.rounds where id = $1")
+        .bind(round)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let (_, body) = w.get(w.meera).await;
+    assert!(items(&body, "overdue").is_empty(), "{body}");
+    let held = items(&body, "later");
+    assert_eq!(names(&held), vec!["Layout review"]);
+    assert_eq!(
+        held[0]["with_client_since"].as_str().unwrap().len(),
+        10,
+        "{body}"
+    );
+}

@@ -19,6 +19,8 @@
 //!   `422 has_tasks | plan_not_confirmed | milestone_done` as on the project page.
 //!   A preview session is refused `403 preview_read_only` by the guard.
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -36,6 +38,7 @@ use domain::ids::{MilestoneId, ProjectId, TaskId};
 use domain::my_work::{WorkGroup, group_of, week_end};
 use domain::planning::{MilestoneKind, WorkStatus, today_ist};
 use domain::principal::Side;
+use domain::review::ReviewState;
 use domain::schedule::{Calendar, ItemRef, Span};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -118,6 +121,10 @@ pub struct WorkItem {
     /// The dates are a template's placeholder ("Dates not set yet", gate C-6): never Overdue,
     /// listed under Later.
     pub is_placeholder: bool,
+    /// The client has the milestone's version since this day (IST): the work is not the
+    /// person's to finish now, and never Overdue.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with_client_since: Option<NaiveDate>,
     /// The dates moved in the last 3 days: where they were.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<MovedFrom>,
@@ -147,6 +154,15 @@ pub struct WorkFixRecorded {
     pub agreed_on: NaiveDate,
 }
 
+/// "In Draft 2, with Lena".
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WorkFixDraft {
+    pub number: i32,
+    /// The project's contact, who shares it (absent: the project has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+}
+
 /// One client comment assigned to the caller: open, in progress or reopened. Carries what the
 /// card shows and the link to the frame; no author (a client's name is not needed to fix it).
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -161,6 +177,9 @@ pub struct WorkFix {
     pub done: bool,
     /// The client people who disagree with it.
     pub disputed_by: Vec<String>,
+    /// Files for it are in a draft that is not shared yet: not the artist's work to fix any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_draft: Option<WorkFixDraft>,
     /// "Not yet" without words: show "no text".
     pub no_text: bool,
     pub body: String,
@@ -216,6 +235,7 @@ fn item(
     p: &domain::principal::Principal,
     cal: &Calendar<'_>,
     today: NaiveDate,
+    with_client_since: Option<NaiveDate>,
     r: WorkRow,
 ) -> (WorkGroup, WorkItem) {
     let (kind, id) = match r.item {
@@ -242,7 +262,11 @@ fn item(
             .then(|| format!("/projects/{project}/versions")),
     };
     (
-        group_of(r.span.end, today, r.dates_placeholder),
+        group_of(
+            r.span.end,
+            today,
+            r.dates_placeholder || (with_client_since.is_some() && r.span.end < today),
+        ),
         WorkItem {
             kind,
             id,
@@ -265,6 +289,7 @@ fn item(
             can_set_status: settable,
             can_set_done: finishable,
             is_placeholder: r.dates_placeholder,
+            with_client_since,
             moved_from: r.moved_from.map(|(start, end)| MovedFrom { start, end }),
             links,
         },
@@ -303,6 +328,10 @@ fn fix(
         status: r.status,
         done: r.done,
         disputed_by: r.disputed_by,
+        in_draft: r.in_draft.map(|number| WorkFixDraft {
+            number,
+            with: r.draft_with,
+        }),
         no_text: r.body.is_empty(),
         body: r.body,
         frame: r.frame,
@@ -332,13 +361,25 @@ async fn read(
     }
     let now = state.clock.now();
     let today = today_ist(now);
-    let (rows, truncated, calendar, fix_rows) =
+    let (rows, truncated, calendar, fix_rows, held) =
         with_user_read_only(&state.db, p.user_id, async |c| {
             let (rows, truncated) = db::my_work::mine(c, p.user_id, MAX_ITEMS, now).await?;
             let calendar = db::calendar::get(c).await?;
             let mut fix_rows = db::assignments::fixes_for(c, p.user_id).await?;
             fix_rows.truncate(usize::try_from(MAX_ITEMS).unwrap_or(500));
-            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows))
+            let mut projects: Vec<ProjectId> = rows.iter().map(|r| r.project_id).collect();
+            projects.sort_unstable_by_key(|p| p.as_uuid());
+            projects.dedup();
+            // The milestones whose version the client has now, and since when.
+            let held: HashMap<Uuid, NaiveDate> =
+                db::review_state::for_projects(c, &projects, Side::Studio)
+                    .await?
+                    .into_values()
+                    .flatten()
+                    .filter(|r| r.state == ReviewState::WithClient)
+                    .filter_map(|r| Some((r.milestone_id.as_uuid(), r.with_client_since?)))
+                    .collect();
+            Ok::<_, ApiError>((rows, truncated, calendar, fix_rows, held))
         })
         .await?;
     let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
@@ -356,7 +397,13 @@ async fn read(
         .collect();
     // `mine` is sorted by end, start, project code: so each group already is.
     for row in rows {
-        let (g, it) = item(&p, &cal, today, row);
+        let (g, it) = item(
+            &p,
+            &cal,
+            today,
+            held.get(&row.milestone_id.as_uuid()).copied(),
+            row,
+        );
         let at = WorkGroup::ALL.iter().position(|x| *x == g).unwrap_or(3);
         groups[at].items.push(it);
     }
@@ -476,6 +523,7 @@ async fn set_milestone_status(
         WorkItem,
         WorkFix,
         WorkFixRecorded,
+        WorkFixDraft,
         WorkItemKind,
         WorkProject,
         WorkMilestone,

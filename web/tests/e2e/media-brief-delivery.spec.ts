@@ -153,7 +153,7 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await expect(dialog).toContainText('What the client will see:');
 	await expect(dialog).toContainText('Hero still');
 	await expect(dialog).not.toContainText('grid_3000x2000');
-	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
+	await expect(dialog).toContainText('The client is notified by email');
 	// Plan 3B D11: a release can be taken back, so the dialog no longer says it cannot.
 	await expect(dialog).toContainText('You can take them back later; anything the client already downloaded stays with them.');
 	await expect(dialog).not.toContainText('cannot be taken back');
@@ -162,7 +162,7 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await expect(version.getByRole('button', { name: 'Deliver to client' })).toHaveCount(0);
 	// Released: no more Rename, Replace or Remove, and a link to send.
 	await expect(version.getByTestId('master-actions')).toHaveCount(0);
-	await expect(version.getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
+	await expect(version.getByTestId('send-link')).toContainText('is notified by email');
 
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);

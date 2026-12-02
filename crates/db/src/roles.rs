@@ -269,9 +269,13 @@ pub struct RoleRecord {
 const ROLE_SELECT: &str = "select r.id, r.side, r.name, r.project_scope, r.is_builtin, r.builtin_key, \
      coalesce((select array_agg(c.cap_key order by c.cap_key) \
                from app.role_capabilities c where c.role_id = r.id), '{}'::text[]) as caps, \
-     (select count(*) from app.studio_memberships m where m.role_id = r.id) \
-       + (select count(*) from app.project_members pm \
-          where pm.role_id = r.id and pm.status <> 'removed') as member_count, \
+     (select count(distinct u.id) from app.users u \
+       where u.status <> 'deactivated' \
+         and (exists (select 1 from app.studio_memberships m \
+                      where m.role_id = r.id and m.user_id = u.id) \
+              or exists (select 1 from app.project_members pm \
+                         where pm.role_id = r.id and pm.user_id = u.id \
+                           and pm.status <> 'removed'))) as member_count, \
      (select count(*) from app.studio_memberships m where m.role_id = r.id) \
        + (select count(*) from app.project_members pm where pm.role_id = r.id) \
        + (select count(*) from app.invitations i where i.role_id = r.id) as refs \

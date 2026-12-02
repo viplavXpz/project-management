@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JobView } from '$lib/media/types';
-import { adminMenuLabel, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
+import { adminMenuLabel, faults, healthProblems, jobSentence, systemProblemCount, verdict } from './health';
 
 const system = (over: Record<string, unknown> = {}) =>
 	({
@@ -32,6 +32,28 @@ describe('health', () => {
 		expect(verdict(0)).toBe('All fine');
 		expect(verdict(1)).toBe('1 thing needs you');
 		expect(verdict(2)).toBe('2 things need you');
+	});
+
+	it('backups_never_made_and_archiving_off_are_said_calmly_in_production', () => {
+		const never = (kind: string) => ({ kind, last_at: null, last_ok: null, last_ok_at: null, last_bytes: null });
+		const made = { ...never('dump'), last_at: '2026-12-02T01:00:00Z', last_ok: true, last_ok_at: '2026-12-02T01:00:00Z' };
+		const off = { enabled: false, archived_count: 0, failed_count: 0, last_archived_at: null, last_failed_at: null };
+		const bare = { backups: [never('dump'), never('base'), never('drill')], archive: off };
+		// A test or development stack has neither and is fine.
+		expect(healthProblems({ system: system({ ...bare, backups_expected: false }), jobs: [], notify: null })).toEqual([]);
+		const s = system({ ...bare, backups_expected: true });
+		const ps = healthProblems({ system: s, jobs: [], notify: null });
+		expect(ps.map((p) => p.title)).toEqual(['No backup was made yet', 'Point-in-time recovery is off']);
+		expect(ps[0].sentence).toContain('nightly dump or base backup');
+		expect(verdict(ps.length, ps.length - faults(ps))).toBe('Working, 2 things to set up');
+		expect(verdict(3, 2)).toBe('3 things need you');
+		expect(systemProblemCount(s)).toBe(0);
+		// One of the two is there: exactly the other is named.
+		const half = healthProblems({ system: system({ backups: [made, never('base')], archive: { ...off, enabled: true }, backups_expected: true }), jobs: [], notify: null });
+		expect(half.map((p) => p.title)).toEqual(['No base backup was made yet']);
+		// The watchdog already says it.
+		const said = system({ ...bare, backups_expected: true, checks: [{ kind: 'backups', ok: false, detail: 'none', since: '2026-12-02T08:00:00Z', checked_at: '2026-12-02T09:00:00Z' }] });
+		expect(healthProblems({ system: said, jobs: [], notify: null }).map((p) => p.id)).toEqual(['check-backups', 'archive-off']);
 	});
 
 	it('a_failing_check_is_one_row_with_its_own_words', () => {

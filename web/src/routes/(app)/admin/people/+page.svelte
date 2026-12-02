@@ -9,7 +9,7 @@
 	import { clearLockHref, isErased, lockClearedText } from '$lib/admin/person-data';
 	import InviteDialog from '$lib/admin/InviteDialog.svelte';
 	import type { components } from '$lib/api/schema';
-	import { istToday, rowDay } from '$lib/format';
+	import { instantDay, istToday, rowDay } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import InlineEdit from '$lib/ui/InlineEdit.svelte';
 	import List from '$lib/ui/List.svelte';
@@ -76,7 +76,7 @@
 	/** "Last here today", "yesterday", "Tue 22 Dec"; "Invited" or "Never" for someone who has not been. */
 	function lastHere(u: User): string {
 		if (!u.last_active_at) return u.status === 'invited' ? 'Invited' : 'Never here';
-		const day = new Date(new Date(u.last_active_at).getTime() + 330 * 60_000).toISOString().slice(0, 10);
+		const day = instantDay(u.last_active_at);
 		if (day === today) return 'Last here today';
 		const yesterday = new Date(new Date(today).getTime() - 86_400_000).toISOString().slice(0, 10);
 		return day === yesterday ? 'Last here yesterday' : `Last here ${rowDay(day, today)}`;

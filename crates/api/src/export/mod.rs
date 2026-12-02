@@ -87,19 +87,17 @@ pub fn fingerprint(csv: &[u8]) -> String {
         .collect()
 }
 
-/// `{code}-decision-history-{YYYYMMDD}.{ext}`: ASCII only (letters, digits, `-` and `_` of the
-/// code; anything else becomes `-`).
-pub fn file_name(code: &str, now: DateTime<Utc>, ext: &str) -> String {
-    let safe: String = code
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
+/// `{project name}-decision-history-{YYYYMMDD}.{ext}`, never the hidden project code: ASCII only
+/// (letters, digits, `-` and `_` of the name; every run of anything else becomes one `-`).
+pub fn file_name(project: &str, now: DateTime<Utc>, ext: &str) -> String {
+    let mut safe = String::new();
+    for c in project.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            safe.push(c);
+        } else if !safe.ends_with('-') {
+            safe.push('-');
+        }
+    }
     let safe = safe.trim_matches('-');
     let safe = if safe.is_empty() { "project" } else { safe };
     format!("{safe}-decision-history-{}.{ext}", ist_compact_day(now))
@@ -227,15 +225,15 @@ mod tests {
     use chrono::TimeZone;
 
     #[test]
-    fn file_names_are_ascii_from_the_code() {
+    fn file_names_are_ascii_from_the_project_name() {
         let now = Utc.with_ymd_and_hms(2026, 12, 1, 20, 0, 0).unwrap(); // 2 Dec in IST
         assert_eq!(
-            file_name("KES-1", now, "csv"),
-            "KES-1-decision-history-20261202.csv"
+            file_name("Tove tea jar stills", now, "csv"),
+            "Tove-tea-jar-stills-decision-history-20261202.csv"
         );
         assert_eq!(
             file_name("Ré/../x\"y", now, "pdf"),
-            "R-----x-y-decision-history-20261202.pdf"
+            "R-x-y-decision-history-20261202.pdf"
         );
         assert_eq!(
             file_name("東京", now, "csv"),

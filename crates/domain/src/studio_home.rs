@@ -209,6 +209,10 @@ pub struct StudioItem {
     /// can record it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_can_answer: Option<bool>,
+    /// Waiting rows nobody active can answer: the invited people (their names) who could once
+    /// they signed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<Vec<String>>,
     /// Waiting rows: approving this date change has to wait for the plan.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_by_plan: Option<bool>,
@@ -269,6 +273,7 @@ impl StudioItem {
             booked: None,
             booked_count: None,
             client_can_answer: None,
+            waiting_for: None,
             blocked_by_plan: None,
             since_on: None,
             due_on: None,

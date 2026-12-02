@@ -37,6 +37,10 @@ describe('the words of the rows', () => {
 		);
 	});
 
+	it('an_invited_person_who_could_answer_is_waited_for', () => {
+		expect(line({ kind: 'confirm_plan', due_on: '2026-12-03', client_can_answer: false, waiting_for: ['Ines Weber'] })).toBe('Kestrel: confirm the plan | due tomorrow, waiting for Ines Weber to sign in | ');
+	});
+
 	it('buttons_name_what_they_do', () => {
 		expect(actionLabel('assign_comments', thing({ comment_ids: ['a'] }))).toBe('Assign 1 comment');
 		expect(actionLabel('send_plan', thing({ dates_to_set: 1 }))).toBe('Set the dates');
