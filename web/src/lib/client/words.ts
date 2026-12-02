@@ -5,7 +5,7 @@
  */
 import { IST_DEADLINE, istToday, rowDay } from '$lib/format';
 import type { ClientHome, ClientProgress, NeedItem } from '$lib/home/types';
-import { viaPhrase } from '$lib/project/history';
+import { dayText, viaPhrase } from '$lib/project/history';
 import type { ClientProject, DateChange, OnBehalfClient } from '$lib/project/types';
 import type { StatusKind } from '$lib/ui/icons';
 import type { components } from '$lib/api/schema';
@@ -267,7 +267,7 @@ export function recordedLine(
 export function approvalLine(how: ApprovalHow, approvedOn: string | null | undefined, today: string): string {
 	if (how.how === 'recorded') return recordedLine('Approved', how, today);
 	const day = approvedOn ? `, ${rowDay(approvedOn, today)}` : '';
-	return how.by_you ? `Approved by you${day}` : `Approved by ${how.name ? firstName(how.name) : 'your team'}${day}`;
+	return how.by_you ? `Approved by you${day}` : `Approved by ${how.name || 'your team'}${day}`;
 }
 
 /** "1 of 3 rounds used", with the extra ones apart. */
@@ -294,4 +294,10 @@ export function roleFor<R extends { name: string; can_confirm: boolean }>(roles:
 export function mailTo(contact: Contact, subject: string): string | null {
 	const email = contact?.email?.trim();
 	return email ? `mailto:${email}?subject=${encodeURIComponent(subject)}` : null;
+}
+
+/** "Final 1: Hero cut, taken back by the studio on 3 Dec: “reason”". It never says who. */
+export function withdrawnFinalLine(f: ClientProgress['withdrawn_finals'][number], today: string): string {
+	const name = f.label ? `Final ${f.client_number}: ${f.label}` : `Final ${f.client_number}`;
+	return `${name}, taken back by the studio on ${dayText(f.withdrawn_on, today)}: “${f.reason}”`;
 }

@@ -92,7 +92,7 @@ test('lead_withdraws_a_release_and_the_client_loses_the_download', async ({ page
 	await signInAs(page, seed.client_email);
 	await open(page, delivery());
 	await expect(page.getByRole('button', { name: /Download/ })).toHaveCount(0);
-	await expect(page.getByTestId('finals-empty')).toContainText('Your final files will appear here');
+	await expect(page.getByTestId('finals-empty')).toContainText('They come here');
 	const line = page.getByTestId('withdrawn-final');
 	await expect(line).toContainText('Final 1 was taken back by the studio on');
 	await expect(line).toContainText(REASON);

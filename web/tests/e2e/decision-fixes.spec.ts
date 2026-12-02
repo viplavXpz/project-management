@@ -283,10 +283,10 @@ test('a_backdated_record_says_when_it_was_recorded_to_both_audiences', async ({ 
 	// The client reads the same, without the studio person's name.
 	const client = await (await browser.newContext({ baseURL: WEB })).newPage();
 	await signInAs(client, seed.client_email);
-	await open(client);
-	const entry = client.getByRole('region', { name: 'History' }).getByRole('listitem').first();
+	await open(client, `/projects/${seed.project_visible}/history`);
+	const entry = client.getByRole('list', { name: 'History' }).getByRole('listitem').first();
 	await expect(entry).toContainText(
-		`Plan confirmed by the studio on your behalf · agreed in a meeting · recorded ${dayShort(istDay())}`
+		`Plan confirmed in a meeting. Added by the studio, ${dayShort(istDay())}`
 	);
 	expect(await client.locator('body').innerText()).not.toContain('Lena');
 	await client.context().close();
@@ -362,10 +362,10 @@ test('the_client_reads_refusals_in_the_clients_words', async ({ page }) => {
 	await page.route('**/plan/confirm', (route) =>
 		route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'already_confirmed' }) })
 	);
-	await page.getByRole('button', { name: 'Confirm plan' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click();
+	// One tap (owner answer 8): no second question.
+	await page.getByRole('button', { name: 'Confirm these dates' }).click();
 	await expect(page.getByTestId('form-message')).toContainText(
-		'This plan has already been confirmed. Reload the page to see it.'
+		'These dates were confirmed a moment ago. The page now shows it.'
 	);
 });
 

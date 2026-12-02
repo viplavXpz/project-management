@@ -68,16 +68,16 @@ test('client_your_action_lists_review_and_drafts', async ({ page }) => {
 	const f = await fixture(page, { state: 'drafts' });
 	await signInAs(page, f.client_lead!.email);
 	await open(page, `/projects/${f.project_id}`);
-	const action = page.getByRole('region', { name: 'Your action' });
+	const action = page.getByRole('region', { name: 'Your turn' });
 	await expect(action.getByTestId('action-review').first()).toContainText(
-		`Review Version ${f.client_number} of Review fixture · feedback due`
+		`review Review fixture, Version ${f.client_number}`
 	);
-	await expect(action).toContainText(/Your team has \d+ draft comments? waiting to be sent/);
-	await action.getByRole('link', { name: 'Open the review' }).click();
+	await expect(action).toContainText(/\d+ comments? not sent yet/);
+	await action.getByRole('link', { name: /^Review / }).click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${f.project_id}/versions/${f.version_id}`));
 	// A reviewer who may send (default mode) reads the drafts line too; the project line counts rounds.
 	await open(page, `/projects/${f.project_id}`);
-	await expect(page.getByTestId('rounds-used')).toContainText('Rounds used 0 of 3');
+	await expect(page.getByTestId('rounds-used')).toContainText('0 of 3 feedback rounds used');
 });
 
 test('projects_home_turn_and_rounds_columns', async ({ page }) => {
@@ -91,7 +91,7 @@ test('projects_home_turn_and_rounds_columns', async ({ page }) => {
 	// The client reads when feedback was due, never how late.
 	await signInAs(page, f.client_lead!.email);
 	await open(page, `/projects/${f.project_id}`);
-	await expect(page.getByRole('region', { name: 'Your action' })).toContainText('feedback was due');
+	await expect(page.getByRole('region', { name: 'Your turn' })).toContainText('Your answer was due');
 	await expect(page.locator('body')).not.toContainText('overdue');
 });
 

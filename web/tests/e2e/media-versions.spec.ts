@@ -237,7 +237,7 @@ test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ p
 	const client = await browser.newPage();
 	await signInAs(client, seed.client_email);
 	await open(client, `/projects/${seed.project_visible}`);
-	await client.getByTestId('latest-version-link').click();
+	await client.getByRole('link', { name: 'Layout review, Version 1' }).click();
 	await expect(client).toHaveURL(new RegExp(`/versions/${v3.id}`));
 	await client.locator('html[data-hydrated]').waitFor();
 	// P-13: every milestone counts its own versions, so the milestone name comes with the number.

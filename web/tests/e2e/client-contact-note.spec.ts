@@ -68,7 +68,7 @@ test('lead_sets_contact_and_client_sees_buttons', async ({ page, browser }) => {
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	const card = page.getByTestId('contact-card');
-	await expect(card).toContainText('Your contact: Lena');
+	await expect(card).toContainText('Questions? Lena');
 	const email = card.getByRole('link', { name: 'Email Lena' });
 	await expect(email).toHaveAttribute('href', /^mailto:lena@xperie\.nz\?subject=About%20Alpha$/);
 	expect((await email.boundingBox())!.height).toBeGreaterThanOrEqual(44);

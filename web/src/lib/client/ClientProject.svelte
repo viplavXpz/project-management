@@ -9,7 +9,6 @@
 	import { page } from '$app/state';
 	import { istToday, rowDay } from '$lib/format';
 	import type { ClientProgress } from '$lib/home/types';
-	import { withdrawnFinalLine } from '$lib/project/standing';
 	import type { ClientMilestone, ClientPlan, ClientProject, DateChange } from '$lib/project/types';
 	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import Status from '$lib/ui/Status.svelte';
@@ -18,7 +17,7 @@
 	import Still from './Still.svelte';
 	import TurnCard from './TurnCard.svelte';
 	import type { PlanQuestion, ReviewStateClient } from './types';
-	import { deliveryLine, firstName, lateLine, mailTo, nextLine, recordedLine, roundsLine } from './words';
+	import { deliveryLine, firstName, lateLine, mailTo, nextLine, recordedLine, roundsLine, withdrawnFinalLine } from './words';
 
 	let { id, project, milestones, plan, dateChanges, progress, review, questions, can }: {
 		id: string;
@@ -54,6 +53,11 @@
 	const seen = $derived(can.includes('version.view_shared') ? progress.latest_seen : null);
 	const confirmed = $derived(plan.plan_status === 'confirmed' ? plan.snapshot : null);
 	const wrong = $derived(mailTo(contact, `${project.name}: the dates were confirmed by mistake`));
+	/** Not said again when it is the step that is late. */
+	const next = $derived(progress.next_from_us?.milestone_name === project.late?.milestone_name ? null : progress.next_from_us);
+	/** A wrong tap is noticed at once or not at all: the line goes after a week. */
+	const confirmedOn = $derived(confirmed?.confirmed_at ? istToday(new Date(confirmed.confirmed_at)) : '');
+	const fresh = $derived(!!confirmedOn && Date.parse(today) - Date.parse(confirmedOn) <= 7 * 86_400_000);
 	/** The Lead's sentence is said once: as the reason of "Late", or as the note. */
 	const note = $derived(project.studio_note && project.studio_note.body !== project.late?.reason ? project.studio_note : null);
 </script>
@@ -82,7 +86,7 @@
 	{/if}
 
 	<div class="facts" data-testid="where-things-stand">
-		{#if progress.next_from_us}<p data-testid="next-from-us">{nextLine(progress.next_from_us, today)}</p>{/if}
+		{#if next}<p data-testid="next-from-us">{nextLine(next, today)}</p>{/if}
 		{#if contact}
 			<p data-testid="contact-card">
 				Questions? <span data-testid="contact-name">{contact.name}</span>
@@ -105,7 +109,10 @@
 	{/if}
 
 	<section class="steps" aria-labelledby="steps-h">
-		<h2 id="steps-h">Steps</h2>
+		<div class="head">
+			<h2 id="steps-h">Steps</h2>
+			{#if progress.timeline.some((r) => r.agreed)}<span>Agreed date</span>{/if}
+		</div>
 		{#if progress.timeline.length === 0}
 			<p>The studio is still planning this project.</p>
 		{:else}
@@ -116,10 +123,10 @@
 				{recordedLine('Dates agreed', confirmed.on_behalf, today)}{confirmed.on_behalf.note ? `: “${confirmed.on_behalf.note}”` : ''}
 				{#if email}<a href={email}>Not right? Email {firstName(contact!.name)}</a>{/if}
 			</p>
-		{:else if confirmed?.confirmed_at}
+		{:else if confirmedOn}
 			<p class="agreed" data-testid="plan-confirmed">
-				Dates confirmed {rowDay(istToday(new Date(confirmed.confirmed_at)), today)}.
-				{#if wrong && can.includes('plan.confirm')}<a href={wrong}>Confirmed by mistake? Email {firstName(contact!.name)}</a>{/if}
+				Dates confirmed {rowDay(confirmedOn, today)}.
+				{#if fresh && wrong && can.includes('plan.confirm')}<a href={wrong}>Confirmed by mistake? Email {firstName(contact!.name)}</a>{/if}
 			</p>
 		{/if}
 		<p class="agreed" data-testid="rounds-used">{roundsLine(project)}</p>
@@ -180,12 +187,20 @@
 	.steps {
 		margin-top: var(--space-5);
 	}
-	h2 {
-		margin: 0;
+	/* The columns of Steps. */
+	.head {
+		display: grid;
+		grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.8fr);
+		gap: var(--space-4);
 		padding-bottom: var(--space-2);
 		border-bottom: 1px solid var(--border);
-		font: var(--t-label);
 		color: var(--text-2);
+		font: var(--t-label);
+	}
+	h2 {
+		margin: 0;
+		font: inherit;
+		color: inherit;
 	}
 	.steps > p {
 		margin: var(--space-3) 0 0;
@@ -193,6 +208,11 @@
 	.agreed {
 		font: var(--t-label);
 		font-weight: 400;
+	}
+	@media (max-width: 767px) {
+		.head {
+			grid-template-columns: minmax(0, 1fr) auto;
+		}
 	}
 	nav {
 		display: flex;

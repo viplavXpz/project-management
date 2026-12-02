@@ -38,6 +38,8 @@
 	let working = $state('');
 	let message = $state('');
 	let attempt = $state(0);
+	/** The item the message is about: it stands right under that item's buttons. */
+	let about = $state('');
 	let said = $state('');
 	let heading: HTMLElement | undefined = $state();
 
@@ -58,6 +60,7 @@
 	const items = $derived(
 		progress.needs_you.filter((n) => n.can_act && !folded.some((f) => f.need.key === n.key))
 	);
+	const placed = $derived(items.some((n) => n.key === about));
 	const waits = $derived(progress.needs_you.filter((n) => !n.can_act));
 	const rows = $derived((plan.snapshot?.milestones ?? []).filter((x) => x.kind !== 'internal'));
 	const newNames = $derived(
@@ -94,6 +97,7 @@
 		message = '';
 		said = '';
 		working = 'plan';
+		about = planNeed?.key ?? '';
 		const version = planNeed?.plan_version ?? plan.snapshot?.version;
 		const name = (cid: string) => dateChanges.find((c) => c.id === cid)?.milestone_name ?? 'the new date';
 		const confirmed = await m.run(() => sendJson(fetch, 'POST', `/api/projects/${id}/plan/confirm`, { version }), {
@@ -140,6 +144,7 @@
 		message = '';
 		said = '';
 		working = change.id;
+		about = items.find((n) => n.subject_id === change.id)?.key ?? '';
 		const r = await m.run(
 			() => sendJson(fetch, 'POST', `/api/date-changes/${change.id}/decide`, { approve, note: note || undefined }),
 			{ messages: DECIDE, fallback: () => heading }
@@ -157,6 +162,7 @@
 	async function question(text: string): Promise<boolean> {
 		message = '';
 		working = 'question';
+		about = planNeed?.key ?? '';
 		const r = await m.run(() => sendJson(fetch, 'POST', `/api/projects/${id}/plan/question`, { text }), {
 			messages: { not_sent: DECIDE.not_sent, not_found: DECIDE.not_found }
 		});
@@ -223,11 +229,12 @@
 					{/if}
 				</div>
 			{/if}
+			{#if n.key === about}<FormMessage {message} {attempt} />{/if}
 		</div>
 	{:else}
 		<h2 class="nothing" tabindex="-1" bind:this={heading}>Nothing for you right now</h2>
 	{/each}
-	<FormMessage {message} {attempt} />
+	{#if !placed}<FormMessage {message} {attempt} />{/if}
 </section>
 
 {#if waits.length > 0}

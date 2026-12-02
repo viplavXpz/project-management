@@ -587,14 +587,21 @@ async fn waits_for_names_active_colleagues_only(pool: PgPool) {
     assert_eq!(names(&dev, 0), Some(json!(["Riya"])));
     assert_eq!(names(&dev, 1), Some(json!(["Riya"])));
     assert_eq!(names(&dev, 2), None);
-    assert_eq!(w.home(&w.dev).await["needs_you"], dev["needs_you"]);
+    // The home serves the same items (in its own order).
+    let home = w.home(&w.dev).await;
+    let of = |body: &Value| {
+        let mut all = body["needs_you"].as_array().unwrap().clone();
+        all.sort_by_key(|n| n["key"].to_string());
+        all
+    };
+    assert_eq!(of(&home), of(&dev));
     // Riya can finish all of it; on Epsilon nobody can, so there is nobody to name.
     let riya = w.progress(&w.riya, w.w.alpha).await;
     assert!((0..3).all(|n| names(&riya, n).is_none()), "{riya}");
     let eps = w.progress(&w.riya, w.w.epsilon).await;
     assert_eq!(names(&eps, 0), None);
     // A deactivated lead is not named.
-    sqlx::query("update app.users set status = 'deactivated' where id = $1")
+    sqlx::query("update app.users set status = 'deactivated', deactivated_at = now() where id = $1")
         .bind(w.w.riya.as_uuid())
         .execute(&w.h.db.admin)
         .await
@@ -614,9 +621,15 @@ async fn home_says_where_final_files_are_ready(pool: PgPool) {
     };
     // Beta's only final was taken back.
     assert_eq!(of(&w.home(&w.riya).await, w.w.beta), None);
-    sqlx::query("update app.versions set released_at = now(), withdrawn_at = null where id = $1")
-        .bind(w.w.beta_final.as_uuid())
-        .execute(&w.h.db.admin)
+    let delivery: Uuid = sqlx::query_scalar(
+        "select id from app.milestones where project_id = $1 and kind = 'delivery'",
+    )
+    .bind(w.w.beta.as_uuid())
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    w.h.studio
+        .released_final(domain::ids::MilestoneId(delivery), 2, 2, w.w.lena)
         .await
         .unwrap();
     let body = w.home(&w.riya).await;

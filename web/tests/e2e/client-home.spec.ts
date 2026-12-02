@@ -58,70 +58,88 @@ const needsBox = (page: Page) => page.locator('#needs-you');
 const waitingBox = (page: Page) => page.locator('#waiting-for-lead');
 const cards = (page: Page) => page.getByTestId('project-card');
 
-test('needs_you_lists_items_across_projects_with_one_button_each', async ({ page }) => {
+test('things_for_you_across_projects_with_one_button_each', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, '/');
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hi Riya');
-	// Alpha's plan, change and review, and Epsilon's review: four items, each with one button.
+	// Alpha's plan (with its date question folded in) and review, and Epsilon's review.
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things for you');
 	const box = needsBox(page);
-	await expect(box.getByRole('heading', { level: 2 })).toHaveText('Needs you · 4');
 	const items = box.getByTestId('need');
-	await expect(items).toHaveCount(4);
-	for (let i = 0; i < 4; i++) {
+	await expect(items).toHaveCount(3);
+	for (let i = 0; i < 3; i++) {
 		await expect(items.nth(i).getByRole('link')).toHaveCount(1);
 		const height = (await items.nth(i).getByRole('link').boundingBox())?.height ?? 0;
 		expect(height).toBeGreaterThanOrEqual(44);
 	}
-	await expect(box.getByRole('link', { name: 'Confirm plan' })).toHaveAttribute('href', `/projects/${fx.projects.alpha}#plan`);
-	await expect(box.getByRole('link', { name: 'Confirm the plan first' })).toHaveAttribute(
+	const plan = items.filter({ hasText: 'Confirm the dates, and a new one for Final delivery' });
+	await expect(plan.getByRole('link')).toHaveAttribute('href', `/projects/${fx.projects.alpha}#plan`);
+	await expect(plan).toContainText('Alpha');
+	await expect(box.getByRole('link', { name: /^Review Epsilon/ })).toHaveAttribute(
 		'href',
-		`/projects/${fx.projects.alpha}#change-${fx.alpha.change}`
+		new RegExp(`/projects/${fx.projects.epsilon}/versions/`)
 	);
-	await expect(box.getByRole('link', { name: 'Open the review' }).first()).toHaveAttribute(
-		'href',
-		new RegExp(`/projects/(${fx.projects.alpha}|${fx.projects.epsilon})/versions/`)
-	);
-	await expect(box.getByTestId('need').first()).toContainText(/Alpha|Epsilon/);
-	// Lateness is never worded in what waits on the client (a project's health chip is D15's own).
+	// Lateness is never worded in what waits on the client.
 	await expect(box).not.toContainText(/overdue|\blate\b/i);
 	// The button leads to the thing.
-	await box.getByRole('link', { name: 'Confirm plan' }).click();
+	await plan.getByRole('link').click();
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}#plan$`));
 });
 
-test('project_cards_show_the_progress_line_and_tags', async ({ page }) => {
+test('projects_show_one_state_and_one_date', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, '/');
 	// Alpha, Beta and Epsilon; never the archived Delta or Gamma (no client login).
 	await expect(cards(page)).toHaveCount(3);
-	await expect(page.getByRole('link', { name: 'Delta' })).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Gamma' })).toHaveCount(0);
-	const alpha = cards(page).filter({ has: page.getByRole('link', { name: 'Alpha', exact: true }) });
-	await expect(alpha.getByRole('list', { name: 'Progress' })).toBeVisible();
-	await expect(alpha.getByRole('listitem').filter({ hasText: 'Hero film' })).toBeVisible();
-	await expect(alpha).toContainText(/Now: .+ · \d+ of \d+ done/);
-	await expect(alpha).toContainText('Needs you');
-	await expect(alpha).toContainText(/Delivery .+ · Rounds used \d+ of \d+/);
-	// A step has an accessible name and status, and the current one is marked.
-	await expect(alpha.locator('[aria-current="step"]')).toHaveCount(1);
-	const beta = cards(page).filter({ has: page.getByRole('link', { name: 'Beta', exact: true }) });
-	await expect(beta).not.toContainText('Needs you');
-	await expect(beta).not.toContainText('Waiting for your client lead');
+	// Neither is in the page's data.
+	const html = (await (await page.request.get('/')).text()).replace(/<style[\s\S]*?<\/style>/g, '');
+	for (const secret of [fx.projects.delta, fx.projects.gamma, 'at_risk', 'At risk', 'lena@']) expect(html).not.toContain(secret);
+	const alpha = cards(page).filter({ hasText: 'Alpha' });
+	await expect(alpha).toContainText('We deliver');
+	await expect(alpha).toContainText('Waiting for you');
+	await expect(cards(page).filter({ hasText: 'Beta' })).toContainText('Late');
 });
 
-test('waiting_for_lead_group_for_reviewer', async ({ page }) => {
-	// Dev reviews Alpha: the review is his; the plan and the date change are his client lead's.
+test('a_reviewer_with_one_project_lands_on_it_and_reads_names', async ({ page }) => {
+	// Dev reviews Alpha: the review is his; the plan and the date change are Riya's.
 	await signInAs(page, fx.client_reviewer_email);
 	await open(page, '/');
-	// Alpha is his only project, so it opens directly with the same two groups.
 	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
-	await expect(needsBox(page).getByRole('link', { name: 'Open the review' })).toBeVisible();
-	const waiting = waitingBox(page);
-	await expect(waiting.getByRole('heading', { level: 2 })).toHaveText(/Waiting for your client lead/);
-	await expect(waiting.locator('[data-key]')).toHaveCount(2);
-	await expect(waiting).toContainText('A client lead confirms this here, or tells the studio, who records it for you.');
-	await expect(waiting).toContainText('A client lead decides this here, or tells the studio, who records it for you.');
-	await expect(page.getByRole('button', { name: /Confirm plan|Approve|Decline/ })).toHaveCount(0);
+	await expect(needsBox(page).getByRole('link', { name: /^Review / })).toBeVisible();
+	await expect(waitingBox(page).locator('[data-key]')).toHaveCount(2);
+	await expect(waitingBox(page)).toContainText('Riya is confirming the dates');
+	await expect(page.getByRole('button', { name: /^(Confirm|Yes|No)/ })).toHaveCount(0);
+	// He cannot invite, so there is no People page for him.
+	await expect(page.getByRole('link', { name: 'People' })).toHaveCount(0);
+	await open(page, `/projects/${fx.projects.alpha}/people`);
+	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
+});
+
+test('a_new_colleague_can_comment_unless_ticked', async ({ page }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, `/projects/${fx.projects.alpha}/people`);
+	const html = (await page.content()).replace(/<style[\s\S]*?<\/style>/g, '');
+	// Names and what they may do; never an address of a colleague.
+	expect(html).not.toContain('dev@kestrel.com');
+	await page.getByRole('button', { name: 'Add a colleague' }).click();
+	await expect(page.getByLabel('Can also approve and confirm dates')).not.toBeChecked();
+	await page.getByRole('button', { name: 'Send invitation' }).click();
+	await expect(page.getByLabel('Name')).toBeFocused();
+	await page.getByLabel('Name').fill('Kim Client');
+	await page.getByLabel('Email or WhatsApp number').fill('kim@kestrel.example');
+	const [req] = await Promise.all([
+		page.waitForRequest((r) => r.url().endsWith('/invitations') && r.method() === 'POST'),
+		page.getByRole('button', { name: 'Send invitation' }).click()
+	]);
+	const roles = (await (await page.request.get(`/api/projects/${fx.projects.alpha}/people`)).json()).roles as {
+		id: string;
+		can_confirm: boolean;
+	}[];
+	expect(roles.find((r) => r.id === req.postDataJSON().role_id)?.can_confirm).toBe(false);
+	// Said on the page until they sign in, also after a reload, so nobody invites twice.
+	await expect(page.getByTestId('just-invited')).toContainText('Kim Client');
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByTestId('just-invited')).toContainText('Invitation sent');
 });
 
 test('single_project_opens_directly_and_says_nothing_is_needed', async ({ page, request }) => {
@@ -132,16 +150,16 @@ test('single_project_opens_directly_and_says_nothing_is_needed', async ({ page, 
 	await signInAs(page, 'riya@kestrel.com');
 	await open(page, '/');
 	await expect(page).toHaveURL(new RegExp(`/projects/${project_visible}$`));
-	await expect(needsBox(page)).toContainText("We'll let you know here when the studio needs something from you.");
+	await expect(needsBox(page)).toContainText('Nothing for you right now');
 	await expect(waitingBox(page)).toHaveCount(0);
-	await expect(page.getByRole('link', { name: /All projects/ })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Projects', exact: true })).toHaveCount(0);
 });
 
 test('recorded_item_leaves_the_home', async ({ page, browser }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, '/');
-	await expect(needsBox(page).getByRole('heading', { level: 2 })).toHaveText('Needs you · 4');
-	await expect(needsBox(page).getByRole('link', { name: 'Confirm plan' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 things for you');
+	await expect(needsBox(page)).toContainText('Confirm the dates');
 
 	// Lena records Riya's plan confirmation, as the studio does after a call.
 	const lead = await leadPage(browser);
@@ -167,27 +185,30 @@ test('recorded_item_leaves_the_home', async ({ page, browser }) => {
 	// Coming back to the window reloads the home (D18): here a reload does the same.
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await expect(needsBox(page).getByRole('heading', { level: 2 })).toHaveText('Needs you · 3');
-	await expect(needsBox(page).getByRole('link', { name: 'Confirm plan' })).toHaveCount(0);
-	// The decision shows under Recent decisions, with its project and "On your behalf".
-	const recent = page.locator('section', { has: page.getByRole('heading', { name: 'Recent decisions' }) });
-	await expect(recent).toContainText('Alpha');
-	await expect(recent).toContainText('On your behalf');
+	// The plan is gone; its date question now stands on its own.
+	await expect(needsBox(page)).not.toContainText('Confirm the dates');
+	await expect(needsBox(page)).toContainText('Move Final delivery to');
+	// How it was agreed is in that project's history.
+	await open(page, `/projects/${fx.projects.alpha}/history`);
+	await expect(page.getByRole('list', { name: 'History' }).getByRole('listitem').first()).toContainText(
+		'on a call. Added by the studio'
+	);
 });
 
-test('recent_decisions_name_their_project', async ({ page }) => {
-	await signInAs(page, fx.client_lead_email);
-	await open(page, '/');
-	const recent = page.locator('section', { has: page.getByRole('heading', { name: 'Recent decisions' }) });
-	await expect(recent.getByRole('heading', { level: 2 })).toBeVisible();
-	const rows = recent.getByRole('listitem');
-	const count = await rows.count();
-	expect(count).toBeGreaterThan(0);
-	expect(count).toBeLessThanOrEqual(5);
-	// Each entry is prefixed by its project, linking to its place in that project's history.
-	const first = rows.first().getByRole('link');
-	await expect(first).toHaveAttribute('href', /\/projects\/[0-9a-f-]+\/history#entry-[0-9a-f-]+$/);
-	await expect(first).toHaveText(/Alpha|Beta|Epsilon/);
+test('someone_taken_off_their_last_project_is_told_whom_to_ask', async ({ page, browser }) => {
+	await signInAs(page, fx.client_reviewer_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const lead = await leadPage(browser);
+	const base = `/api/projects/${fx.projects.alpha}/people`;
+	const people = (await (await lead.request.get(base)).json()) as { people: { user_id: string; name: string }[] };
+	const dev = people.people.find((p) => p.name === 'Dev')!;
+	expect((await lead.request.delete(`${base}/${dev.user_id}`)).status()).toBe(204);
+	await page.goto(`/projects/${fx.projects.alpha}`);
+	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+	await expect(page.locator('main')).toContainText('ask your contact at the studio');
+	expect(await page.locator('body').innerText()).not.toContain('Alpha');
+	await page.goto('/');
+	await expect(page.locator('main')).toContainText('You are not on a project right now');
 });
 
 test('home_phone_no_horizontal_scroll', async ({ page }) => {
@@ -216,7 +237,7 @@ test('keyboard_reaches_every_button_in_order', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, '/');
 	const hrefs = await needsBox(page).getByTestId('need').getByRole('link').evaluateAll((els) => els.map((e) => (e as HTMLAnchorElement).pathname + (e as HTMLAnchorElement).hash));
-	expect(hrefs.length).toBe(4);
+	expect(hrefs.length).toBe(3);
 	// Tab until the first Needs-you button has focus, then each next button follows in order.
 	const first = needsBox(page).getByTestId('need').getByRole('link').first();
 	await first.focus();

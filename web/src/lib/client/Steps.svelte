@@ -50,7 +50,11 @@
 					>
 				{/if}
 			</div>
-			<span class="date num">{r.due_on ? `${late ? 'Was ' : ''}${rowDay(r.due_on, today)}${r.agreed || r.kind === 'internal' ? '' : ', not agreed yet'}` : ''}</span>
+			<span class="date num"
+				>{r.due_on ? `${late ? 'Was ' : ''}${rowDay(r.due_on, today)}` : ''}{#if r.due_on && !r.agreed && !['approved', 'done'].includes(r.state)}{' '}<small
+						>not agreed yet</small
+					>{/if}</span
+			>
 			<span class="state"><Status kind={s.kind} text={s.text} /></span>
 		</li>
 	{/each}
@@ -97,6 +101,11 @@
 	}
 	.date {
 		color: var(--text);
+	}
+	small {
+		display: block;
+		font: var(--t-label);
+		font-weight: 400;
 	}
 	@media (max-width: 767px) {
 		li {

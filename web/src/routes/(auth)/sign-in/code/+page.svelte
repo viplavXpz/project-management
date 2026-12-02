@@ -177,7 +177,7 @@
 	</button>
 </form>
 
-<p>No code after 2 minutes? Use the address your invitation came to. If the invitation is more than 7 days old, ask the person who invited you for a new one.</p>
+<p>No code after 2 minutes? Use the address your invitation came to. An invitation lasts 7 days; after that, ask the person who invited you for a new one.</p>
 <p><a href={`/sign-in?return_to=${encodeURIComponent(returnTo)}`}>Use a different email or number</a></p>
 
 <style>

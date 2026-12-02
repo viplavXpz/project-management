@@ -7,6 +7,7 @@ import {
 	byDay,
 	cannotFinish,
 	lateLine,
+	mailTo,
 	orNames,
 	projectStatus,
 	recordedLine,
@@ -19,6 +20,7 @@ import {
 	thingsHeading,
 	turnSentence,
 	waitingLine,
+	withdrawnFinalLine,
 	type Timeline
 } from './words';
 
@@ -169,11 +171,26 @@ describe('the project page', () => {
 		const recorded = { how: 'recorded' as const, via: 'call' as const, agreed_on: TODAY, note: 'ok', added_by: 'Lena Fischer' };
 		expect(approvalLine(recorded, TODAY, TODAY)).toBe('Approved on a call, Wed 2 Dec. Added by Lena');
 		expect(approvalLine({ ...recorded, added_by: undefined }, TODAY, TODAY)).toBe('Approved on a call, Wed 2 Dec. Added by the studio');
-		expect(approvalLine({ how: 'portal', name: 'Riya Shah', by_you: false }, TODAY, TODAY)).toBe('Approved by Riya, Wed 2 Dec');
+		expect(approvalLine({ how: 'portal', name: 'Riya Shah', by_you: false }, TODAY, TODAY)).toBe('Approved by Riya Shah, Wed 2 Dec');
 		expect(approvalLine({ how: 'portal', name: 'Riya', by_you: true }, TODAY, TODAY)).toBe('Approved by you, Wed 2 Dec');
 		expect(recordedLine('Dates agreed', { via: 'whatsapp', agreed_on: TODAY }, TODAY)).toBe(
 			'Dates agreed on WhatsApp, Wed 2 Dec. Added by the studio'
 		);
+	});
+
+	it('says the studio took a final back, when and why, never who', () => {
+		const f = { client_number: 1, label: 'Hero cut', withdrawn_on: '2026-12-03', reason: 'The colour grade was wrong.' };
+		expect(withdrawnFinalLine(f, TODAY)).toBe('Final 1: Hero cut, taken back by the studio on 3 Dec: “The colour grade was wrong.”');
+		expect(withdrawnFinalLine({ ...f, label: undefined }, TODAY)).toMatch(/^Final 1, taken back/);
+	});
+
+	it('writes to the contact with the project in the subject, only when there is an address', () => {
+		expect(mailTo({ name: 'Lena Lead', email: 'lena@xperie.nz' }, 'About Hero film & more')).toBe(
+			'mailto:lena@xperie.nz?subject=About%20Hero%20film%20%26%20more'
+		);
+		expect(mailTo({ name: 'Lena', email: '  ' }, 'x')).toBeNull();
+		expect(mailTo({ name: 'Lena' }, 'x')).toBeNull();
+		expect(mailTo(null, 'x')).toBeNull();
 	});
 
 	it('counts rounds', () => {

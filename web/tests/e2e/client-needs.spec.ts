@@ -1,5 +1,6 @@
 /**
- * Plan 6 S1: the client's "Your action" comes from the server's one rule (`GET …/progress`).
+ * The client's "Your turn" card comes from the server's one rule (`GET …/progress`, Plan 6 S1;
+ * redesign W2): the plan with the open date question in one card, then the review.
  * On a 375×812 phone. Every test starts from the test seed and the small client-home fixture
  * (`POST /api/test/client-home-fixture {size: "small"}`, see `db::testing_client_home`):
  *
@@ -51,66 +52,127 @@ async function leadPage(browser: Browser): Promise<Page> {
 
 const action = (page: Page) => page.locator('#needs-you');
 
-test('lead_sees_plan_change_and_review_in_order', async ({ page }) => {
+test('lead_sees_plan_with_the_date_question_then_the_review', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
 	const box = action(page);
-	await expect(box.getByRole('heading', { level: 2 })).toHaveText('Your action');
-	// The server's order: the plan, the change, the review.
-	const items = box.locator('[data-key]');
-	await expect(items).toHaveCount(3);
-	await expect(items.nth(0)).toHaveAttribute('data-testid', 'action-plan');
-	await expect(items.nth(1)).toHaveAttribute('data-testid', 'action-date-change');
-	await expect(items.nth(2)).toHaveAttribute('data-testid', 'action-review');
-	await expect(items.nth(0)).toContainText('Please confirm the updated plan');
-	await expect(items.nth(0).getByRole('button', { name: 'Confirm plan' })).toBeVisible();
-	// Approving waits for the plan; declining does not.
-	await expect(items.nth(1).getByTestId('decide-wait')).toHaveText(
-		'Confirm the plan above first; then you can approve this request.'
-	);
-	await expect(items.nth(1).getByRole('button', { name: 'Decline' })).toBeVisible();
-	await expect(items.nth(1).getByRole('button', { name: 'Approve new date' })).toHaveCount(0);
-	await expect(items.nth(2)).toContainText(/Review Version 1 of Hero film · feedback due \w{3} \d{1,2} \w{3}/);
-	await expect(items.nth(2).getByTestId('action-drafts')).toHaveText(
-		'Your team has 2 draft comments waiting to be sent'
-	);
-	await expect(box.getByTestId('cannot-finish')).toHaveCount(0);
+	await expect(box.getByRole('heading', { level: 2 })).toHaveText(/^Your turn: confirm the changed dates( by|, was due) \w{3} \d{1,2} \w{3}$/);
+	const plan = box.getByTestId('action-plan');
+	await expect(plan.getByRole('button', { name: 'Confirm these dates' })).toBeVisible();
+	// One date per step: the one the studio wants to move stands as a question, with equal answers.
+	const change = plan.getByTestId('action-date-change');
+	await expect(change).toContainText(/The studio asks for \w{3} \d{1,2} \w{3}.* instead of \w{3} \d{1,2} \w{3}/);
+	const yes = change.getByRole('button', { name: /^Yes, / });
+	const no = change.getByRole('button', { name: /^No, / });
+	const look = (b: typeof yes) =>
+		b.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, e.clientHeight, e.clientWidth]);
+	expect(await look(yes)).toEqual(await look(no));
+	await expect(plan.getByRole('listitem').filter({ hasText: 'Extra review' })).toContainText('New');
+	await expect(plan.getByRole('listitem').filter({ hasText: 'Hero film' })).not.toContainText('New');
+	// Internal steps are not part of what is agreed.
+	await expect(plan).not.toContainText('Modelling');
+	const review = box.getByTestId('action-review');
+	await expect(review).toContainText('Then: review Hero film, Version 1');
+	await expect(review).toContainText(/Your answer by \w{3} \d{1,2} \w{3}, 18:00 IST/);
+	await expect(review.getByTestId('action-drafts')).toHaveText('2 comments not sent yet');
+	await expect(page.getByTestId('cannot-finish')).toHaveCount(0);
 	// Never a lateness word for the client; no horizontal scroll on a phone.
-	await expect(box).not.toContainText(/overdue|\blate\b/i);
+	await expect(box).not.toContainText(/overdue|\blate\b|at risk/i);
 	const scroll = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(scroll).toBeLessThanOrEqual(0);
 });
 
-test('reviewer_reads_the_lead_sentence', async ({ page }) => {
-	// Dev reviews Alpha: the plan and the change are the lead's; the review is his too (any
-	// member sends on Alpha).
-	await signInAs(page, fx.client_reviewer_email);
+test('two_taps_confirm_the_plan_and_answer_the_date', async ({ page }) => {
+	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
 	const box = action(page);
-	const waiting = page.locator('#waiting-for-lead');
-	await expect(box.getByRole('heading', { level: 2 })).toHaveText('Your action');
-	await expect(waiting.getByRole('heading', { level: 2 })).toHaveText('Waiting for your client lead');
-	await expect(waiting.getByTestId('action-plan').getByTestId('cannot-finish')).toHaveText(
-		'A client lead confirms this here, or tells the studio, who records it for you.'
-	);
-	await expect(waiting.getByTestId('action-date-change').getByTestId('cannot-finish')).toHaveText(
-		'A client lead decides this here, or tells the studio, who records it for you.'
-	);
-	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Decline' })).toHaveCount(0);
-	await expect(box.getByTestId('action-review').getByTestId('cannot-finish')).toHaveCount(0);
+	// Without an answer nothing is sent: the question is named and gets the focus.
+	let sent = 0;
+	page.on('request', (r) => {
+		if (r.url().endsWith('/plan/confirm')) sent += 1;
+	});
+	await box.getByRole('button', { name: 'Confirm these dates' }).click();
+	await expect(box.getByRole('alert')).toContainText('Answer first: move Final delivery to');
+	const yes = box.getByRole('button', { name: /^Yes, / });
+	await expect(yes).toBeFocused();
+	expect(sent).toBe(0);
 
-	// Riya is a reviewer on Epsilon (client lead only): she comments, a client lead finishes.
+	await yes.click();
+	await expect(yes).toHaveAttribute('aria-pressed', 'true');
+	await box.getByRole('button', { name: 'Confirm these dates' }).click();
+	await expect(box.getByTestId('action-plan')).toHaveCount(0);
+	await expect(page.getByTestId('action-date-change')).toHaveCount(0);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(page.getByTestId('plan-confirmed')).toContainText('Dates confirmed');
+	const base = `/api/projects/${fx.projects.alpha}`;
+	const changes = (await (await page.request.get(`${base}/date-changes`)).json()) as { id: string; status: string }[];
+	expect(changes.find((c) => c.id === fx.alpha.change)?.status).toBe('approved');
+	expect((await (await page.request.get(`${base}/plan`)).json()).plan_status).toBe('confirmed');
+});
+
+test('a_confirmation_that_does_not_arrive_is_never_shown_as_done', async ({ page, context }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const box = action(page);
+	await box.getByRole('button', { name: /^No, / }).click();
+	await context.setOffline(true);
+	await box.getByRole('button', { name: 'Confirm these dates' }).click();
+	await expect(box.getByRole('alert')).toContainText('Not confirmed. Check your connection and try again.');
+	await expect(box.getByTestId('action-plan')).toBeVisible();
+	await expect(box.getByRole('button', { name: /^No, / })).toHaveAttribute('aria-pressed', 'true');
+	await context.setOffline(false);
+	// The plan arrives but the answer does not: the question stays, and the page says so.
+	await page.route('**/api/date-changes/*/decide', (r) => r.abort());
+	await box.getByRole('button', { name: 'Confirm these dates' }).click();
+	await expect(page.getByRole('alert')).toContainText('The dates are confirmed. Your answer about Final delivery was not saved');
+	await expect(page.getByTestId('action-date-change')).toContainText('move Final delivery to');
+	await page.unroute('**/api/date-changes/*/decide');
+	await page.getByRole('button', { name: /^No, keep/ }).click();
+	await page.getByLabel('Tell the studio why (optional)').fill('Our launch is fixed');
+	await page.getByRole('button', { name: /^No, keep/ }).click();
+	await expect(page.getByTestId('action-date-change')).toHaveCount(0);
+});
+
+test('something_does_not_work_reaches_the_studio_and_the_plan_stays', async ({ page, context }) => {
+	await signInAs(page, fx.client_lead_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const text = 'Friday is a holiday here. Can it move?';
+	await page.getByRole('button', { name: "Something doesn't work" }).click();
+	await page.getByLabel("What doesn't work?").fill(text);
+	// Typed text survives a reload and a lost connection.
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(page.getByLabel("What doesn't work?")).toHaveValue(text);
+	await context.setOffline(true);
+	await page.getByRole('button', { name: /^Send to / }).click();
+	await expect(page.getByRole('alert')).toContainText('Not sent. Your text is kept.');
+	await expect(page.getByLabel("What doesn't work?")).toHaveValue(text);
+	await context.setOffline(false);
+	await page.getByRole('button', { name: /^Send to / }).click();
+	await expect(page.getByTestId('plan-question')).toContainText(`You asked: “${text}”`);
+	await expect(page.getByRole('button', { name: 'Confirm these dates' })).toBeVisible();
+});
+
+test('reviewer_reads_who_is_doing_it_by_name', async ({ page }) => {
+	// Dev reviews Alpha: the plan and the change are Riya's; the review is his too (any member
+	// sends on Alpha).
+	await signInAs(page, fx.client_reviewer_email);
+	await open(page, `/projects/${fx.projects.alpha}`);
+	const waiting = page.locator('#waiting-for-lead');
+	await expect(action(page).getByRole('heading', { level: 2 })).toHaveText('Your turn: review Hero film, Version 1');
+	await expect(waiting.getByTestId('action-plan')).toHaveText('Riya is confirming the dates');
+	await expect(waiting.getByTestId('action-date-change')).toContainText('Riya is answering about');
+	await expect(page.getByRole('button', { name: /^(Confirm|Yes|No)/ })).toHaveCount(0);
+	await expect(action(page).getByTestId('cannot-finish')).toHaveCount(0);
+
+	// Riya is a reviewer on Epsilon (client lead only) and its only member: nobody there can
+	// finish it, so the page says whom to ask (P-2).
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.epsilon}`);
-	const eps = action(page);
-	await expect(eps.getByRole('heading', { level: 2 })).toHaveText('Your action');
-	// P-2: Riya is Epsilon's only member and not a lead, so no active client lead could finish
-	// it: the sentence says the studio is waiting for the client's team, not for "a client lead".
-	await expect(eps.getByTestId('action-review').getByTestId('cannot-finish')).toHaveText(
-		'Waiting for the studio to hear from your team'
+	await expect(action(page).getByTestId('cannot-finish')).toHaveText(
+		'No one on your side can send or approve here. Ask the studio.'
 	);
-	await expect(eps.getByRole('link', { name: 'Open the review' })).toBeVisible();
+	await expect(page.getByRole('link', { name: /^Review / })).toBeVisible();
 });
 
 test('recorded_plan_disappears_from_your_action', async ({ page, browser }) => {
@@ -145,14 +207,14 @@ test('recorded_plan_disappears_from_your_action', async ({ page, browser }) => {
 	await expect(box.getByTestId('action-plan')).toHaveCount(0);
 	// The change is no longer held by the plan: it can be approved now.
 	await expect(box.getByTestId('action-date-change').getByTestId('decide-wait')).toHaveCount(0);
-	await expect(box.getByRole('button', { name: 'Approve new date' })).toBeVisible();
+	await expect(box.getByRole('button', { name: 'Yes, move it' })).toBeVisible();
 	await expect(box.locator('[data-key]')).toHaveCount(2);
 });
 
 test('review_button_opens_the_version', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
-	const link = action(page).getByTestId('action-review').getByRole('link', { name: 'Open the review' });
+	const link = action(page).getByTestId('action-review').getByRole('link', { name: /^Review / });
 	await expect(link).toHaveAttribute('href', `/projects/${fx.projects.alpha}/versions/${fx.alpha.version}`);
 	const box = await link.boundingBox();
 	expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
@@ -166,7 +228,7 @@ test('hash_link_scrolls_to_the_change', async ({ page }) => {
 	const change = page.locator(`#change-${fx.alpha.change}`);
 	await expect(change).toBeVisible();
 	await expect(change).toBeInViewport();
-	await expect(change).toContainText('The studio asks to move a date');
+	await expect(change).toContainText('The studio asks for');
 	// The other anchors exist for Plan 7's links.
 	await expect(page.locator('#plan')).toHaveCount(1);
 	await expect(page.locator('#needs-you')).toHaveCount(1);
@@ -185,7 +247,7 @@ test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, r
 	};
 	const before = await emailOf(fx.client_lead_email);
 	await page.getByLabel('Email or WhatsApp number').fill(fx.client_lead_email);
-	await page.getByRole('button', { name: 'Send me a code' }).click();
+	await page.getByRole('button', { name: 'Send code' }).click();
 	await expect(page).toHaveURL(/\/sign-in\/code/);
 	let code: string | null = before;
 	for (let i = 0; i < 40 && (!code || code === before); i++) {
@@ -199,26 +261,13 @@ test('signed_out_deep_link_keeps_its_fragment_through_sign_in', async ({ page, r
 	await expect(change).toBeInViewport();
 });
 
-test('reviewer_sees_what_only_a_lead_can_do_under_its_own_heading', async ({ page }) => {
-	await signInAs(page, fx.client_reviewer_email);
-	await open(page, `/projects/${fx.projects.alpha}`);
-	const act = page.getByRole('region', { name: 'Your action' });
-	await expect(act.getByTestId('action-review')).toHaveCount(1);
-	await expect(act.getByTestId('action-plan')).toHaveCount(0);
-	const waiting = page.getByRole('region', { name: /^Waiting for/ });
-	await expect(waiting.getByTestId('action-plan')).toHaveCount(1);
-	await expect(waiting.getByTestId('action-date-change')).toHaveCount(1);
-});
-
-test('where_things_stand_holds_next_from_us_under_its_heading', async ({ page }) => {
+test('next_from_us_and_the_version_stand_once', async ({ page }) => {
 	await signInAs(page, fx.client_lead_email);
 	await open(page, `/projects/${fx.projects.alpha}`);
-	const section = page.getByRole('region', { name: 'Where things stand' });
-	await expect(section.getByRole('heading', { level: 2 })).toHaveText('Where things stand');
-	await expect(section.getByTestId('next-from-us')).toBeVisible();
-	const open_ = section.getByTestId('latest-seen').getByRole('link');
-	await expect(open_).toContainText('Open');
-	await expect(open_).toContainText('Hero film');
+	await expect(page.getByTestId('where-things-stand').getByTestId('next-from-us')).toBeVisible();
+	const step = page.getByTestId('step').filter({ hasText: 'Hero film' });
+	await expect(step.getByRole('link', { name: 'Hero film, Version 1' })).toHaveAttribute('href', /\/versions\/[0-9a-f-]{36}$/);
+	await expect(step).toContainText('Waiting for you');
 });
 
 test('home_skip_link_jumps_past_needs_you', async ({ page }) => {
@@ -228,5 +277,5 @@ test('home_skip_link_jumps_past_needs_you', async ({ page }) => {
 	await skip.focus();
 	await expect(skip).toBeVisible();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('heading', { name: 'Your projects' })).toBeFocused();
+	await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeFocused();
 });

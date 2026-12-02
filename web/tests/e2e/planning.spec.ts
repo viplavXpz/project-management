@@ -314,18 +314,17 @@ test.describe('on a 375px phone', () => {
 		await signInAs(page, seed.client_email);
 		await open(page, `/projects/${seed.project_visible}`);
 
-		const action = page.getByRole('region', { name: 'Your action' });
-		await expect(action).toContainText('Please confirm the plan');
+		const action = page.getByRole('region', { name: 'Your turn' });
+		await expect(action).toContainText('Your turn: confirm the dates');
 		await expect(action).toContainText('Layout review');
 		await expect(action).not.toContainText('Modelling');
 		const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 		expect(fits, 'no horizontal scrolling at 375px').toBe(true);
 
-		await action.getByRole('button', { name: 'Confirm plan' }).click();
-		// A binding decision asks once more.
-		await page.getByRole('dialog').getByRole('button', { name: 'Confirm plan' }).click();
-		await expect(action).toContainText('Nothing is waiting for you');
-		await expect(page.getByRole('region', { name: 'Where things stand' })).toContainText('Agreed');
+		// One tap (owner answer 8).
+		await action.getByRole('button', { name: 'Confirm these dates' }).click();
+		await expect(action).toContainText('Nothing for you right now');
+		await expect(page.getByRole('region', { name: 'Steps' })).toContainText('Agreed date');
 	});
 });
 
@@ -333,16 +332,12 @@ test('the confirm button works from the keyboard with a visible focus ring', asy
 	await (await leadSendsPlan(playwright)).dispose();
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const confirm = page.getByRole('button', { name: 'Confirm plan' });
+	const confirm = page.getByRole('button', { name: 'Confirm these dates' });
 	await confirm.focus();
 	const outline = await confirm.evaluate((el) => getComputedStyle(el).outlineStyle);
 	expect(outline).not.toBe('none');
 	await page.keyboard.press('Enter');
-	// The confirmation dialog opens with Cancel focused; Tab to Confirm and press Enter.
-	await expect(page.getByRole('dialog')).toBeVisible();
-	await page.keyboard.press('Tab');
-	await page.keyboard.press('Enter');
-	await expect(page.getByRole('region', { name: 'Your action' })).toContainText('Nothing is waiting for you');
+	await expect(page.getByRole('region', { name: 'Your turn' })).toContainText('Nothing for you right now');
 });
 
 test('a client declines a date change and the old date stands', async ({ page, playwright }) => {
@@ -358,16 +353,18 @@ test('a client declines a date change and the old date stands', async ({ page, p
 
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	const action = page.getByRole('region', { name: 'Your action' });
-	await expect(action).toContainText('The studio asks to move a date');
+	const action = page.getByRole('region', { name: 'Your turn' });
+	await expect(action).toContainText('move Layout review to');
 	await expect(action).toContainText('Assets arrived late');
-	await action.getByRole('button', { name: 'Decline' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Decline' }).click();
-	await expect(action).toContainText('Nothing is waiting for you');
-	const progress = page.getByRole('region', { name: 'Where things stand' });
-	await expect(progress).toContainText('Thu, 14 Mar 2030');
-	// Decisions are in the client's History (Plan 3B): the 'Date changes' list is gone.
-	await expect(page.getByRole('region', { name: 'History' })).toContainText('New date for Layout review declined: 14 Mar 2030 → 18 Mar 2030 · by Riya');
+	// No opens the optional reason; its button says what stays.
+	await action.getByRole('button', { name: /^No, keep/ }).click();
+	await action.getByRole('button', { name: 'No, keep Thu 14 Mar 2030' }).click();
+	await expect(action).toContainText('Nothing for you right now');
+	await expect(page.getByRole('region', { name: 'Steps' })).toContainText('Thu 14 Mar 2030');
+	await page.getByRole('link', { name: 'History' }).click();
+	await expect(page.getByRole('list', { name: 'History' })).toContainText(
+		'New date for Layout review declined: 14 Mar 2030 to 18 Mar 2030, by Riya'
+	);
 });
 
 test('a client never sees artist names, tasks or the dates of internal work @ci', async ({ page, playwright }) => {
@@ -390,7 +387,7 @@ test('a client never sees artist names, tasks or the dates of internal work @ci'
 	await expect(body).not.toContainText('Arjun');
 	await expect(body).not.toContainText('Blocking pass');
 	// The internal milestone shows by name and status only: no date next to it.
-	await expect(page.getByRole('region', { name: 'Where things stand' }).getByRole('listitem').filter({ hasText: 'Modelling' })).not.toContainText('2030');
+	await expect(page.getByTestId('step').filter({ hasText: 'Modelling' })).not.toContainText('2030');
 });
 
 test('a client cannot open the admin screens @ci', async ({ page }) => {
@@ -543,7 +540,7 @@ test('a very long name never makes the page scroll sideways', async ({ page }) =
 test('the sign-in form checks the address before claiming a code was sent', async ({ page }) => {
 	await open(page, '/sign-in');
 	await page.getByLabel('Email or WhatsApp number').fill('not an email');
-	await page.getByRole('button', { name: 'Send me a code' }).click();
+	await page.getByRole('button', { name: 'Send code' }).click();
 	await expect(page.getByRole('alert')).toContainText('Enter your email address');
 	await expect(page).toHaveURL(/\/sign-in(\?|$)/);
 	// The code page without a request goes back to sign-in.

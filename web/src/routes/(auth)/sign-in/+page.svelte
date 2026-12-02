@@ -117,6 +117,7 @@
 	form {
 		display: grid;
 		gap: var(--space-1);
+		margin-top: var(--space-5);
 	}
 	label {
 		font: var(--t-label);
