@@ -180,6 +180,9 @@ function makeBadge(onselect?: (id: string) => void): HTMLButtonElement {
 	return b;
 }
 
+/** Nothing new for this long (no bytes, no finished model): the load is given up as failed. */
+const MODEL_STALL_MS = 60_000;
+
 /** Create the viewer on `canvas` and load the model. Rejects if WebGL2 is missing or loading fails. */
 export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOptions): Promise<Viewer> {
 	// WebGLRenderer (since r163) only creates WebGL2 contexts and throws when it cannot.
@@ -207,6 +210,16 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	controls.screenSpacePanning = true;
 
 	const ktx2 = new KTX2Loader().setTranscoderPath(opts.transcoderPath ?? TRANSCODER_PATH).detectSupport(renderer);
+	// KTX2Loader never answers when its worker dies (a policy or a broken file): hear of it here.
+	let onStuck: (why: string) => void = () => {};
+	const pool = ktx2.workerPool;
+	const setCreator = pool.setWorkerCreator.bind(pool);
+	pool.setWorkerCreator = (make) =>
+		setCreator(() => {
+			const worker = make();
+			worker.addEventListener('error', () => onStuck('texture_worker_failed'));
+			return worker;
+		});
 	const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
 
 	let disposed = false;
@@ -350,12 +363,23 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	};
 
 	const loadedSrc = chooseSource(opts);
+	let stalled: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const gltf = await loader.loadAsync(loadedSrc);
+		const gltf = await new Promise<Awaited<ReturnType<typeof loader.loadAsync>>>((resolve, reject) => {
+			onStuck = (why) => reject(new Error(why));
+			const waitOn = () => {
+				clearTimeout(stalled);
+				stalled = setTimeout(() => onStuck('model_load_stalled'), MODEL_STALL_MS);
+			};
+			waitOn();
+			loader.loadAsync(loadedSrc, waitOn).then(resolve, reject);
+		});
 		model = gltf.scene;
 	} catch (e) {
 		cleanup();
 		throw e;
+	} finally {
+		clearTimeout(stalled);
 	}
 	scene.add(model);
 	if (look.mode !== 'shaded') applyMode(look.mode);
