@@ -23,6 +23,8 @@ export interface ReviewFixture {
 	drafts?: string[];
 	held_back?: string;
 	logged?: string[];
+	comment_ids?: string[];
+	next_version_id?: string;
 }
 
 export async function seed(request: APIRequestContext) {

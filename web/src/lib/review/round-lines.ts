@@ -13,43 +13,10 @@ export interface RoundNextView {
 	extra: boolean;
 }
 
-/** "Round 2 of 3"; an extra round; or, with a limit of 0, "Every feedback round needs the studio's OK". */
-export function roundLine(next: RoundNextView, audience: 'client' | 'studio' = 'client'): string {
-	if (next.limit === 0) return "Every feedback round needs the studio's OK";
-	if (next.extra) {
-		const used =
-			next.limit === 1 ? 'the 1 included round is used' : `all ${next.limit} included rounds are used`;
-		return `Extra round: ${used}; the studio accepts it before work starts`;
-	}
-	// QA-11: the studio reads the client's NEXT round, so "Round 2 of 3" must not look like rounds used.
-	return audience === 'studio' ? `Next client round: ${next.number} of ${next.limit}` : `Round ${next.number} of ${next.limit}`;
-}
-
-/**
- * The studio's record button: "Record as round 2", "Record as extra round 4" (P-16). With nothing
- * logged the press records only checks or item approvals, not a round (gate P-2): "Record their answer".
- */
-export function recordLabel(next: RoundNextView, loggedCount = 1): string {
-	if (loggedCount === 0) return 'Record their answer';
-	return next.extra ? `Record as extra round ${next.number}` : `Record as round ${next.number}`;
-}
-
-/** What the send dialog says before sending (D4: a second send on one version is another round). */
-export function sendNotice(next: RoundNextView): string {
-	if (next.extra)
-		return 'This is an extra round. The studio reads it now, but work starts only when they accept it.';
-	return `This starts round ${next.number} of ${next.limit}.`;
-}
-
 /** What the record dialog says before recording (D6: a logged round at the limit). */
 export function recordNotice(next: RoundNextView): string {
 	if (next.extra) return 'This is an extra round: the client asked for it.';
 	return `This becomes round ${next.number} of ${next.limit}.`;
-}
-
-/** "8 of 9 changes made". */
-export function addressedLine(n: number, total: number): string {
-	return `${n} of ${total} ${total === 1 ? 'change' : 'changes'} made`;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

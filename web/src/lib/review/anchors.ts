@@ -33,8 +33,6 @@ export interface NormRect {
 	h: number;
 }
 
-/** A drag shorter than this (CSS pixels) is a click: it places a point, not a rectangle. */
-export const DRAG_THRESHOLD_PX = 6;
 /** The smallest rectangle side, normalised (a keyboard-sized rectangle never vanishes). */
 export const MIN_RECT = 0.01;
 

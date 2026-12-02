@@ -11,7 +11,7 @@
 	import type { Change } from './room-rules';
 	import VerdictButtons from './VerdictButtons.svelte';
 
-	let { changes, at = $bindable(0), projectId, mayAnswer, onshow, onnotyet, onfine, onanswered, onall }: {
+	let { changes, at = $bindable(0), projectId, mayAnswer, onshow, onnotyet, onfine, allGoodFor, onallgood, onanswered, onall }: {
 		changes: Change[];
 		at?: number;
 		projectId: string;
@@ -20,12 +20,16 @@
 		onshow: (c: Change) => void;
 		onnotyet: (id: string) => void;
 		onfine: (id: string, on: boolean) => void;
+		/** The unanswered changes of an item that may be answered together (S8). */
+		allGoodFor: (item: string) => string[];
+		onallgood: (ids: string[]) => Promise<void>;
 		onanswered: () => void;
 		onall: () => void;
 	} = $props();
 
 	const index = $derived(Math.min(at, Math.max(0, changes.length - 1)));
 	const c = $derived(changes[index]);
+	const together = $derived(c ? allGoodFor(c.item) : []);
 	const shownId = $derived(c?.id);
 	$effect(() => {
 		if (shownId) untrack(() => onshow(c));
@@ -61,6 +65,9 @@
 			{#key c.id}
 				<VerdictButtons {projectId} change={c} {onnotyet} {onfine} onanswered={answered} />
 			{/key}
+		{/if}
+		{#if together.length > 0}
+			<button type="button" class="btn text all" onclick={() => onallgood(together)} data-testid="all-good">All {together.length} on {c.item} look good</button>
 		{/if}
 		<button type="button" class="btn text all" onclick={onall} data-testid="see-all">See them all</button>
 	</section>

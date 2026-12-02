@@ -88,11 +88,20 @@
 </section>
 
 <style>
+	.addresses {
+		padding: 0 var(--space-4) var(--space-3);
+		border-bottom: 1px solid var(--border);
+	}
 	.addresses h3 {
-		font-size: 15px;
+		font: var(--t-label);
+		color: var(--text-2);
 		margin: 0;
 	}
+	.addresses p {
+		margin: var(--space-2) 0 0;
+	}
 	.list {
+		margin: var(--space-2) 0 0;
 		list-style: none;
 		padding: 0;
 		display: grid;

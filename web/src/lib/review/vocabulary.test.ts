@@ -4,7 +4,6 @@ import {
 	clientStatusText,
 	dueLine,
 	loggedLine,
-	markSummary,
 	studioStatusText
 } from './vocabulary';
 
@@ -50,35 +49,5 @@ describe('vocabulary_table', () => {
 		expect(dueLine('2026-12-02', '2026-12-02')).toBe('Feedback due today (18:00 IST)');
 		expect(dueLine('2026-12-02', '2026-12-04')).toBe('Feedback was due Wed 2 Dec');
 		expect(dueLine(null, '2026-12-04')).toBe('');
-	});
-
-	it('summarises a mark per kind', () => {
-		const fps = { num: 24, den: 1 };
-		expect(markSummary({ kind: 'point', x: 0.4, y: 0.3, frame: 120, fps })).toBe('Point · frame 121 · 00:00:05:00');
-		expect(markSummary({ kind: 'rect', x: 0, y: 0, w: 0.5, h: 0.5, frame: 0, fps })).toBe('Area · frame 1 · 00:00:00:00');
-		expect(markSummary({ kind: 'whole', frame: 24, fps })).toBe('Whole frame · frame 25 · 00:00:01:00');
-		expect(markSummary({ kind: 'point', x: 0.1, y: 0.1, frame: 108, range: [108, 144], fps })).toBe(
-			'Point · range 00:00:04:12–00:00:06:00'
-		);
-		expect(markSummary({ kind: 'whole' })).toBe('Whole item');
-		expect(markSummary({ kind: 'point', x: 0.5, y: 0.5 })).toBe('Point');
-		expect(markSummary({ kind: 'rect', x: 0.5, y: 0.5, w: 0.1, h: 0.1 })).toBe('Area');
-		expect(
-			markSummary({
-				kind: 'pin',
-				pin: {
-					rendition_id: 'r',
-					mesh_path: 'Cap/Mesh_2',
-					local_point: [0, 0, 0],
-					eye: [0, 0, 1],
-					target: [0, 0, 0],
-					fov: 45,
-					render_mode: 'shaded',
-					lighting: 'studio',
-					exposure: 1,
-					approximate: false
-				}
-			})
-		).toBe('Pin on Cap/Mesh_2');
 	});
 });

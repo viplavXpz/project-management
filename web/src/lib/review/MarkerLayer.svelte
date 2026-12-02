@@ -147,13 +147,14 @@
 	}
 	.mark {
 		--size: 26px;
+		--target: var(--hit);
 		position: absolute;
 		display: grid;
 		place-items: center;
-		width: var(--hit);
-		height: var(--hit);
+		width: var(--target);
+		height: var(--target);
 		/* The number's lower left corner touches the spot. */
-		margin: calc(-1 * (var(--hit) + var(--size)) / 2 - 3px) 0 0 calc((var(--size) - var(--hit)) / 2 + 3px);
+		margin: calc(-1 * (var(--target) + var(--size)) / 2 - 3px) 0 0 calc((var(--size) - var(--target)) / 2 + 3px);
 		padding: 0;
 		border: 0;
 		background: none;
@@ -161,10 +162,16 @@
 		cursor: pointer;
 	}
 	.mark.left {
-		margin-left: calc(-1 * (var(--hit) + var(--size)) / 2 - 3px);
+		margin-left: calc(-1 * (var(--target) + var(--size)) / 2 - 3px);
 	}
 	.mark.below {
-		margin-top: calc((var(--size) - var(--hit)) / 2 + 3px);
+		margin-top: calc((var(--size) - var(--target)) / 2 + 3px);
+	}
+	/* Marks stand close together: a mouse is exact enough for a smaller target (WCAG 2.5.8: 24 px). */
+	@media (pointer: fine) {
+		.mark {
+			--target: 28px;
+		}
 	}
 	.mark span {
 		display: grid;

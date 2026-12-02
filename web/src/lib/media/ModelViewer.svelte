@@ -422,7 +422,7 @@
 				{#if onsavelook}
 					<button
 						type="button"
-						class="btn small"
+						class="btn secondary small"
 						aria-disabled={savingLook ? 'true' : undefined}
 						disabled={phase !== 'ready'}
 						onclick={saveLook}

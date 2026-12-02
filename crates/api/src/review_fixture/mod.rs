@@ -52,7 +52,7 @@ pub struct ReviewFixtureBody {
     pub state: String,
     /// `video` (default) | `image` | `model`.
     pub kind: Option<String>,
-    /// Items on the shared version (default 1, at most 12).
+    /// Items on the shared version (default 1, at most 100).
     pub items: Option<u32>,
     #[serde(default)]
     pub no_client_login: bool,
@@ -150,7 +150,7 @@ pub async fn review_fixture(
     if !(0..=20).contains(&limit) {
         return Err(ApiError::Unprocessable("bad_round_limit"));
     }
-    let items = body.items.unwrap_or(1).clamp(1, 12);
+    let items = body.items.unwrap_or(1).clamp(1, 100);
     let admin = owner_pool(&state, 2).await?;
     let base = build_base(&state, &admin, &body, fixture, items, mode, limit).await?;
 

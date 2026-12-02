@@ -270,20 +270,21 @@ export function clientBar(i: ClientBarInput): Bar {
 		};
 	}
 
-	if (i.withStudio > 0 && i.changes.every((c) => c.answer === 'good' || !c.made)) {
+	// The checks alone can go to the studio too (that is not a round).
+	const checks: BarButton | undefined =
+		p.powers.send && p.verdicts.length > 0 ? { key: 'send', label: `Send ${count(p.verdicts.length, 'check')}` } : undefined;
+
+	// What was sent is said first, also with changes still unanswered beside it.
+	if (i.withStudio > 0) {
 		return {
 			note: [
 				i.recorded ? `${count(i.withStudio, 'comment')} with the studio.` : `Sent to the studio, ${count(i.withStudio, 'comment')}.`,
 				i.contact ? `${studio}'s team is on it.` : 'The studio is on it.'
 			],
 			second: p.powers.comment ? { key: 'add', label: 'Add something?' } : undefined,
-			menu: approve ? [{ key: 'approve', label: 'Approve this version' }] : []
+			menu: [...(checks ? [checks] : []), ...(approve ? [{ key: 'approve' as const, label: 'Approve this version' }] : [])]
 		};
 	}
-
-	// The checks alone can go to the studio too (that is not a round).
-	const checks: BarButton | undefined =
-		p.powers.send && p.verdicts.length > 0 ? { key: 'send', label: `Send ${count(p.verdicts.length, 'check')}` } : undefined;
 
 	if (i.changes.length > 0) {
 		const seen = i.changes.filter((c) => c.looked).length;

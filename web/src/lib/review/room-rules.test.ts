@@ -150,6 +150,7 @@ describe('client bar by state', () => {
 		expect(b.main).toBeUndefined();
 		expect(b.second?.label).toBe('Add something?');
 		expect(b.menu.map((m) => m.key)).toEqual(['approve']);
+		expect(bar({ withStudio: 1, changes: [change({ answer: null })] }).note[0]).toBe('Sent to the studio, 1 comment.');
 		// Written down by the studio: not "sent".
 		expect(bar({ withStudio: 1, recorded: true }).note[0]).toBe('1 comment with the studio.');
 	});

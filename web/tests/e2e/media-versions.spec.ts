@@ -300,7 +300,7 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 	await expect(page.getByTestId('media-stage')).toBeVisible();
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 	expect(overflow).toBeLessThanOrEqual(0);
-	const bar = page.getByTestId('bottom-bar');
+	const bar = page.getByTestId('review-actions');
 	await expect(bar).toBeVisible();
 	const box = await bar.boundingBox();
 	expect(box!.y + box!.height).toBeLessThanOrEqual(812 + 1);
@@ -309,9 +309,8 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 		expect(b!.width).toBeGreaterThanOrEqual(44);
 		expect(b!.height).toBeGreaterThanOrEqual(44);
 	}
-	// The bottom bar moves to the next item.
-	await bar.getByRole('button', { name: 'Next item' }).click();
-	await expect(page.getByTestId('file-details')).toContainText('Still 07');
+	// The thumbnails move to the next item.
+	await page.getByTestId('item-strip').getByRole('button', { name: /^Still 07/ }).click();
 	await expect(page.getByTestId('media-stage')).toHaveAttribute('data-kind', 'image');
 	// The versions page fits too.
 	await open(page, versionsPage());

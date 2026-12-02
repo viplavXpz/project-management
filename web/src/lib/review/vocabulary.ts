@@ -102,20 +102,3 @@ export function dueLine(due: string | null | undefined, today: string): string {
 type MarkInput = AnchorLike & { fps?: Fps | null };
 
 const KIND_WORD = { point: 'Point', rect: 'Area' } as const;
-
-/**
- * A mark in a few words: "Point · frame 121 · 00:00:05:00" (frames count from 1, like the
- * player's readout), "Whole frame · …", "Point · range 00:00:04:12–00:00:06:00", "Area",
- * "Whole item", "Pin on Cap/Mesh_2".
- */
-export function markSummary(a: MarkInput): string {
-	if (a.kind === 'pin') return `Pin on ${a.pin?.mesh_path ?? 'the model'}${a.pin?.approximate ? ' (approximate)' : ''}`;
-	const fps = a.fps;
-	const video = fps && a.frame != null;
-	const what = a.kind === 'whole' ? (video ? 'Whole frame' : 'Whole item') : KIND_WORD[a.kind];
-	if (!video) return what;
-	if (a.range && a.range.length === 2) {
-		return `${what} · range ${timecode(a.range[0], fps)}–${timecode(a.range[1], fps)}`;
-	}
-	return `${what} · frame ${a.frame! + 1} · ${timecode(a.frame!, fps)}`;
-}

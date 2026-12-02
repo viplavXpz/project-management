@@ -153,7 +153,7 @@
 						<label>
 							<input type="checkbox" bind:checked={ticks[id]} />
 							<span>
-								{words(id)}
+								<span class="words">{words(id)}</span>
 								<span class="where">{where(id)}</span>
 								{#if disagreed.has(id) && !g.mine}<span class="flag">You disagree with this one</span>{/if}
 							</span>
@@ -220,8 +220,10 @@
 		min-height: var(--hit);
 		padding: var(--space-3) 0;
 		color: var(--text-strong);
-		white-space: pre-wrap;
 		cursor: pointer;
+	}
+	.words {
+		white-space: pre-wrap;
 	}
 	label input {
 		flex: none;

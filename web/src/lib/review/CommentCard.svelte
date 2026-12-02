@@ -169,7 +169,7 @@
 			</div>
 		{:else}
 			{#if mayEdit}
-				<button type="button" class="body own" class:open-text={open} use:fold onclick={edit} title="Click to edit">{c.body}<span class="sr-only"> (edit)</span></button>
+				<button type="button" class="body own" class:open-text={open} use:fold onclick={edit} title="Click to edit">{c.body || 'No words yet. Say what is missing'}<span class="sr-only"> (edit)</span></button>
 			{:else}
 				<p class="body" class:open-text={open} use:fold>{c.no_text ? 'no text' : c.body}</p>
 			{/if}
@@ -220,6 +220,7 @@
 		padding: var(--space-3) var(--space-4) var(--space-3) calc(var(--space-4) - 2px);
 		border-bottom: 1px solid var(--border);
 		border-left: 2px solid transparent;
+		isolation: isolate;
 	}
 	.comment:has(.tick) {
 		grid-template-columns: var(--hit) 26px minmax(0, 1fr) auto;
@@ -371,6 +372,7 @@
 	textarea,
 	.main > :global(div) {
 		position: relative;
+		z-index: 1;
 	}
 	.menu {
 		margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-3)) 0 0;

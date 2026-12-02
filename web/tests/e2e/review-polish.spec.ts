@@ -1,11 +1,11 @@
 /**
- * Plan 4 fix round B: the review page's web polish. A phone with several items (the fixed item bar
- * and the review actions), the composer as a bottom sheet, unsaved text kept, mark mode, toasts above
- * the bars, the Approve dialog's words, the due line, and the studio board at 375 px.
+ * The review room's polish (Plan 4 fix round B, redesign W1). A phone with several items, the composer as
+ * a bottom sheet, unsaved text kept, taps and marks, toasts above the bar, the Approve dialog's words,
+ * the due day, and the project's whole list at 375 px.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { WEB } from './stack';
-import { markOn, openReview, reviewFixture, seed, signInAs } from './review-helpers';
+import { markOn, openReview, reviewFixture, roomMenu, seed, sendDialog, signInAs } from './review-helpers';
 
 test.use({ baseURL: WEB, channel: 'chrome' });
 
@@ -25,18 +25,19 @@ async function bars(page: Page) {
 test.describe('on a 375 px phone', () => {
 	test.use({ viewport: { width: 375, height: 812 } });
 
-	test('three_items_review_actions_sit_above_the_item_bar', async ({ page, request }) => {
+	test('three_items_one_bar_and_the_send_button_is_on_top', async ({ page, request }) => {
 		const f = await reviewFixture(request, { state: 'drafts', kind: 'image', items: 3 });
 		await signInAs(page, f.client_lead!.email);
 		await openReview(page, f);
 		const send = page.getByTestId('send-feedback');
 		await expect(send).toBeVisible();
-		const item = page.getByTestId('bottom-bar');
-		await expect(item).toBeVisible();
-		const [s, b] = await Promise.all([send.boundingBox(), item.boundingBox()]);
-		// The action bar is not under the item bar...
-		expect(s!.y + s!.height, 'Send feedback ends above the item bar').toBeLessThanOrEqual(b!.y);
-		// ...and what is at the centre of the button is the button (it can be pressed).
+		// One bar, at most 72 px, and the thumbnails are not under it.
+		const list = await bars(page);
+		expect(list).toHaveLength(1);
+		expect(list[0].height).toBeLessThanOrEqual(72);
+		const strip = (await page.getByTestId('item-strip').boundingBox())!;
+		expect(strip.y + strip.height).toBeLessThanOrEqual(list[0].y);
+		// What is at the centre of the button is the button (it can be pressed).
 		const hit = await send.evaluate((el) => {
 			const r = el.getBoundingClientRect();
 			const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
@@ -44,7 +45,7 @@ test.describe('on a 375 px phone', () => {
 		});
 		expect(hit, 'the send button is the topmost element at its centre').toBe(true);
 		await send.click();
-		await expect(page.getByRole('dialog', { name: 'Send feedback to the studio' })).toBeVisible();
+		await expect(sendDialog(page)).toBeVisible();
 	});
 
 	test('composer_is_a_bottom_sheet_that_keeps_the_mark_visible', async ({ page, request }) => {
@@ -77,6 +78,9 @@ test.describe('on a 375 px phone', () => {
 		await page.getByTestId('comment-whole').click();
 		await page.getByTestId('composer').getByRole('textbox').fill('A toast test');
 		await page.getByTestId('composer-save').click();
+		// Adding says nothing (the comment is there); deleting offers Undo.
+		await page.getByRole('button', { name: 'More for comment 1' }).click();
+		await page.getByRole('menuitem', { name: 'Delete' }).click();
 		const toast = page.getByTestId('toast').first();
 		await expect(toast).toBeVisible();
 		await expect
@@ -95,17 +99,21 @@ test.describe('on a 375 px phone', () => {
 		const f = await reviewFixture(request, { state: 'sent', kind: 'image' });
 		await signInAs(page, f.lead.email);
 		await page.goto(`/projects/${f.project_id}/feedback`);
+		await expect(page).toHaveURL(/\/versions\/[0-9a-f-]+\?all=1$/);
 		await page.locator('html[data-hydrated]').waitFor();
-		await expect(page.getByTestId('board-row').first()).toBeVisible();
+		// The words come first on a phone (the old table had them off the screen).
+		const card = page.getByTestId('comment-card').first();
+		await expect(card).toContainText('Make the cap darker');
+		const box = (await card.boundingBox())!;
+		expect(box.x + box.width).toBeLessThanOrEqual(375);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-		await expect(page.getByTestId('board-updated')).toContainText('Last updated');
 	});
 });
 
 test.describe('on a touch phone', () => {
 	test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
 
-	test('mark_mode_ends_after_a_save_on_touch', async ({ page, request }) => {
+	test('a_tap_opens_the_comment_box_and_a_double_tap_zooms_without_marking', async ({ page, request }) => {
 		const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 		await signInAs(page, f.client_lead!.email);
 		await openReview(page, f);
@@ -115,7 +123,13 @@ test.describe('on a touch phone', () => {
 		await page.getByTestId('composer').getByRole('textbox').fill('Tapped');
 		await page.getByTestId('composer-save').click();
 		await expect(page.getByTestId('composer')).toHaveCount(0);
-		await expect(page.getByTestId('mark-mode')).toHaveAttribute('aria-pressed', 'false');
+		await expect(page.getByTestId('mark')).toHaveCount(1);
+		const viewer = page.getByTestId('image-viewer');
+		await expect(viewer).toHaveAttribute('data-zoom', '1.00');
+		for (let i = 0; i < 2; i++) await page.touchscreen.tap(img.x + img.width * 0.7, img.y + img.height * 0.7);
+		await expect(viewer).toHaveAttribute('data-zoom', '2.00');
+		await page.waitForTimeout(500);
+		await expect(page.getByTestId('composer')).toHaveCount(0);
 	});
 });
 
@@ -131,7 +145,7 @@ test('typed_text_is_kept_when_the_composer_is_hidden', async ({ page, request })
 	await expect(page.getByTestId('composer').getByRole('textbox')).toHaveValue('Half written');
 	await expect(page.getByTestId('composer-restored')).toBeVisible();
 	// An outside click keeps it too.
-	await page.getByRole('heading', { level: 1 }).click();
+	await page.getByTestId('top-bar').getByText('Review fixture').first().click();
 	await expect(page.getByTestId('composer')).toHaveCount(0);
 	await page.getByTestId('comment-whole').click();
 	await expect(page.getByTestId('composer').getByRole('textbox')).toHaveValue('Half written');
@@ -141,7 +155,7 @@ test('typed_text_is_kept_when_the_composer_is_hidden', async ({ page, request })
 	await expect(page.getByTestId('composer').getByRole('textbox')).toHaveValue('');
 });
 
-test('escape_leaves_mark_mode_and_marks_stay_tappable', async ({ page, request }) => {
+test('a_mark_selects_its_comment_and_another_click_moves_the_unsaved_one', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
@@ -151,14 +165,21 @@ test('escape_leaves_mark_mode_and_marks_stay_tappable', async ({ page, request }
 	await page.getByTestId('composer').getByRole('textbox').fill('A point');
 	await page.getByTestId('composer-save').click();
 	await expect(page.getByTestId('composer')).toHaveCount(0);
-	// Marking is still on (a mouse); the mark just placed is pressable, and pressing it selects it.
-	await expect(page.getByTestId('mark-mode')).toHaveAttribute('aria-pressed', 'true');
+	// The mark just placed is pressable: it selects its comment and opens no new one.
 	await page.getByTestId('mark').first().click();
 	await expect(page.getByTestId('composer')).toHaveCount(0);
 	await expect(page.locator('[data-testid="comment-card"][aria-current="true"]')).toHaveCount(1);
-	// Escape leaves marking.
-	await page.keyboard.press('Escape');
-	await expect(page.getByTestId('mark-mode')).toHaveAttribute('aria-pressed', 'false');
+	// Half-written words follow the next click to another spot.
+	await page.mouse.click(img.x + img.width * 0.6, img.y + img.height * 0.6);
+	await page.getByTestId('composer').getByRole('textbox').fill('Still the same words');
+	await page.mouse.click(img.x + img.width * 0.2, img.y + img.height * 0.2);
+	await expect(page.getByTestId('composer').getByRole('textbox')).toHaveValue('Still the same words');
+	await page.getByTestId('composer-save').click();
+	await expect(page.getByTestId('mark')).toHaveCount(2);
+	const res = await page.request.get(`/api/projects/${f.project_id}/versions/${f.version_id}/comments`);
+	const saved = ((await res.json()).comments as { body: string; anchor: { x: number; y: number } }[]).find((c) => c.body.startsWith('Still'))!;
+	expect(Math.abs(saved.anchor.x - 0.2)).toBeLessThan(0.02);
+	expect(Math.abs(saved.anchor.y - 0.2)).toBeLessThan(0.02);
 });
 
 // STUDIO-11: a live update reloads the page's data; the comment someone is on stays selected.
@@ -193,18 +214,19 @@ test('approve_dialog_explains_what_approving_does_and_the_due_line_shows', async
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('due-line')).toContainText(/Feedback (was )?due/);
+	await expect(page.getByTestId('review-actions')).toContainText(/Feedback (was )?due/);
 	await page.getByTestId('approve').click();
 	const dialog = page.getByRole('dialog', { name: /Approve Version 1/ });
 	await expect(dialog).toContainText('sign-off for delivery');
 });
 
-test('studio_reads_the_next_client_round_and_the_due_line', async ({ page, request }) => {
+test('studio_reads_the_due_day_and_the_rounds', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'shared', kind: 'image' });
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('round-badge')).toHaveText('Next client round: 1 of 3');
-	await expect(page.getByTestId('due-line')).toContainText(/Feedback (was )?due/);
+	await expect(page.getByTestId('review-actions')).toContainText(/Feedback (was )?due/);
+	await roomMenu(page, 'Review rounds');
+	await expect(page.getByRole('dialog', { name: 'Review rounds' })).toContainText('No feedback rounds yet.');
 });
 
 test('snapshot_is_requested_only_for_comments_that_have_one', async ({ page, request }) => {
@@ -215,7 +237,9 @@ test('snapshot_is_requested_only_for_comments_that_have_one', async ({ page, req
 		if (/\/comments\/[^/]+\/snapshot$/.test(r.url()) && r.status() === 404) missing.push(r.url());
 	});
 	await openReview(page, f);
-	await expect(page.getByTestId('comment-card').first()).toBeVisible();
+	// The chosen comment shows its frame.
+	await page.getByTestId('comment-card').first().locator('.open').click();
+	await expect(page.getByTestId('snapshot-thumb')).toBeVisible();
 	await page.waitForTimeout(800);
 	expect(missing, 'no 404 snapshot requests').toEqual([]);
 });

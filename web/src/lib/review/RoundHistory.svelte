@@ -94,7 +94,7 @@
 	<p>It stays in the history but no longer counts against the included rounds. This cannot be undone.</p>
 	<label class="form-row">
 		<span>Reason</span>
-		<textarea bind:value={reason} maxlength="500" rows="3" required></textarea>
+		<textarea class="input" bind:value={reason} maxlength="500" rows="3" required></textarea>
 	</label>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">

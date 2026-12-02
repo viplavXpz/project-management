@@ -8,7 +8,7 @@
 	uses `invalidate: false` and then calls `onchanged`, so the player never reloads while someone writes.
 -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { istToday, rowDay } from '$lib/format';
 	import { versionDueLine } from '$lib/project/review-summary';
 	import { contactMailto, firstName } from '$lib/project/contact';
@@ -142,14 +142,16 @@
 		return () => document.removeEventListener('visibilitychange', back);
 	});
 
+	let gone = false;
+	onDestroy(() => (gone = true));
 	let reads = 0;
 	let applied = 0;
 	export async function refresh(): Promise<RoundPanel | null> {
 		const n = ++reads;
 		const res = await api(fetch, `${url}/round`).catch(() => null);
-		if (!res?.ok || n < applied) return panel;
+		if (gone || !res?.ok || n < applied) return panel;
 		const next = (await res.json()) as RoundPanel;
-		if (n < applied) return panel;
+		if (gone || n < applied) return panel;
 		applied = n;
 		panel = next;
 		if (isStudioPanel(next) && next.extra_pending) {

@@ -324,6 +324,12 @@
 		if (typeof sessionStorage === 'undefined') return;
 		untrack(() => {
 			memory = readRoom(data.viewer, key);
+			// Another version in the same room: nothing of the last one stands while this one's is read.
+			panel = null;
+			requests = [];
+			stepAt = 0;
+			seeAll = choosing = false;
+			if (composing) hide();
 			remembered = true;
 		});
 	});
@@ -396,10 +402,13 @@
 
 	// ---- Approve this one (S1) --------------------------------------------------------------
 
+	const withStudio = $derived(
+		!studio && rows.some((c) => !isStudioComment(c) && c.version_id === data.version.id && !isUnsent(c) && !c.not_sent)
+	);
 	const approvedItem = $derived(!!shown && !!panel?.approved_items?.includes(shown.id));
 	const unsentOn = (item: string) => rows.some((c) => isUnsent(c) && c.item_id === item);
 	const mayTick = $derived(
-		items.length > 1 && !!clientPanel?.powers.approve && !!clientPanel.powers.send && mayAnswer && !clientPanel.extra_pending && !approvedItem
+		items.length > 1 && !!clientPanel?.powers.approve && !!clientPanel.powers.send && mayAnswer && !clientPanel.extra_pending && !approvedItem && !withStudio
 	);
 	const tickedItems = $derived(
 		mayTick || clientPanel?.powers.approve
@@ -533,7 +542,13 @@
 	/** "Client said…", Changes: their words, on the picture or for the whole item. */
 	function writeForClient() {
 		logMode = true;
-		void tick().then(() => commentWhole());
+		void menuGone().then(() => commentWhole());
+	}
+
+	/** A menu or dialog that opened this gives the focus back as it closes, which would close the comment box. */
+	async function menuGone() {
+		for (let i = 0; i < 30 && document.querySelector('.ui-menu, .ui-dialog'); i++) await new Promise((r) => setTimeout(r, 20));
+		await new Promise((r) => setTimeout(r, 60));
 	}
 
 	const anchorOf = (c: Comment): AnchorBody => {
@@ -546,6 +561,7 @@
 		const old = [...rows, ...notMadeRows].find((c) => c.id === id);
 		const item = old && (items.find((i) => i.slot_name === old.slot_name) ?? items[0]);
 		if (!old || !item) return void toast('That item is not part of this version.', 'error');
+		if (log) await menuGone();
 		const from = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		store.select(id);
 		openComment(old);
@@ -565,7 +581,7 @@
 		if (!old) return;
 		logMode = false;
 		openComment(old);
-		await tick();
+		await menuGone();
 		await startCompose({ anchor: anchorOf(old), at: (document.activeElement as HTMLElement) ?? { x: 200, y: 200 } });
 	}
 
@@ -670,6 +686,35 @@
 		const id = store.selected;
 		if (id) untrack(() => changes.some((c) => c.id === id) && looked(id));
 	});
+	/** S8: many changes on one item: once it was opened, all that are unanswered on it at once. */
+	const allGoodFor = (item: string) => {
+		const it = items.find((i) => i.slot_name === item);
+		if (!mayAnswer || !it || !memory.opened.includes(it.id)) return [];
+		const open = changes.filter((c) => c.item === item && c.made && c.answer === null);
+		return open.length >= 3 ? open.map((c) => c.id) : [];
+	};
+	async function allGood(ids: string[]) {
+		const p = `/api/projects/${encodeURIComponent(data.id)}/comments`;
+		const put = async (verified: boolean) => {
+			let last!: Response;
+			for (const id of ids) {
+				last = await sendJson(fetch, 'PUT', `${p}/${encodeURIComponent(id)}/verdict`, { verified });
+				if (!last.ok) break;
+			}
+			return last;
+		};
+		const result = await mutator.run(() => put(true), {
+			invalidate: false,
+			done: `${ids.length} changes look good`,
+			undo: async () => {
+				const res = await put(false);
+				void store.refresh();
+				return res;
+			}
+		});
+		if (result.status === 'error') toast(messageOf(result), 'error');
+		await store.refresh();
+	}
 	function fine(id: string, on: boolean) {
 		memory.fine = on ? [...memory.fine, id] : memory.fine.filter((x) => x !== id);
 		looked(id);
@@ -745,9 +790,6 @@
 
 	// ---- The box's words --------------------------------------------------------------------
 
-	const withStudio = $derived(
-		!studio && rows.some((c) => !isStudioComment(c) && c.version_id === data.version.id && !isUnsent(c) && !c.not_sent)
-	);
 	const cost = $derived(clientPanel && withStudio && !pending?.about ? roundCost(clientPanel, contact?.name ?? 'the studio') : '');
 	const composerWhere = $derived(
 		pending && shown
@@ -893,7 +935,7 @@
 		<p class="empty" data-testid="no-items">
 			{#if sv?.visibility === 'shared'}
 				This version is shared but has no files, so the client sees it empty. If an Admin deleted this project's
-				media, an Admin can restore it for 30 days; otherwise add files or take the version back.
+				media, an Admin can restore it from the project page for 30 days; otherwise add files or take the version back.
 				<a href={base}>All versions</a>
 			{:else}
 				This version has no files yet. {#if studio}<a href={base}>Add files</a>{/if}
@@ -967,7 +1009,7 @@
 				</div>
 			</section>
 			{#if compareNote && comparing}<p class="compare-note" role="status">{compareNote}</p>{/if}
-			{#if items.length > 1 || compareWith || approvedItem}
+			{#if items.length > 1 || compareWith}
 				<div class="under">
 					{#if items.length > 1}
 						<ItemStrip items={strip} {current} label="Items in {label}" onselect={select} onneed={needThumbs} />
@@ -1008,7 +1050,7 @@
 						<p data-testid="composer-closed">{closedWhy}</p>
 					{/if}
 					<span class="grow"></span>
-					{#if board}<span class="scope">All the project's comments</span>{/if}
+					{#if board}<span class="scope" data-testid="whole-project">Whole project</span>{/if}
 					{#if seeAll && phone && mayAnswer && changes.length > 0}
 						<button type="button" class="btn text" onclick={() => (seeAll = false)}>One by one</button>
 					{/if}
@@ -1034,6 +1076,8 @@
 						onshow={showChange}
 						onnotyet={(id) => void notYet(id)}
 						onfine={fine}
+						{allGoodFor}
+						onallgood={allGood}
 						onanswered={() => void store.refresh()}
 						onall={() => (seeAll = true)}
 					/>
@@ -1055,6 +1099,8 @@
 						onopen={openComment}
 						onnotyet={(id) => void notYet(id)}
 						onfine={fine}
+						{allGoodFor}
+						onallgood={allGood}
 						onanswered={refreshed}
 						onlog={writable && store.mayLog && store.log.allowed ? (id) => void notYet(id, true) : undefined}
 						onnote={writable && store.composer.allowed ? (id) => void noteAt(id) : undefined}
@@ -1194,7 +1240,7 @@
 		height: 100dvh;
 		overflow: hidden;
 	}
-	:global(body:has(.room) > div) {
+	:global(body > div:has(.room)) {
 		/* The document's wrapper says display: contents in its own style. */
 		display: flex !important;
 		flex-direction: column;
@@ -1344,6 +1390,7 @@
 		padding: 0 var(--space-2) 0 var(--space-4);
 	}
 	.head .btn.text {
+		flex: none;
 		padding-left: 0;
 	}
 	.head p,

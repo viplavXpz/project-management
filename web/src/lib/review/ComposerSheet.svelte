@@ -47,7 +47,8 @@
 		const node = sheet;
 		void covered;
 		const y = at && !(at instanceof HTMLElement) ? at.y : null;
-		if (!node) return;
+		// On its side the sheet stands beside the picture: nothing to lift.
+		if (!node || matchMedia('(max-height: 479px)').matches) return;
 		void tick().then(() => onlift?.(Math.max(0, scrollToRevealPoint(y, node.getBoundingClientRect().top))));
 		return () => onlift?.(0);
 	});

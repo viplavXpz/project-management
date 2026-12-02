@@ -112,8 +112,11 @@
 			flex: 1 1 0;
 			min-width: 0;
 			display: -webkit-box;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
+			/* Three lines of it are 54 px: the bar stays within 72. */
+			font-size: 13px;
+			line-height: 18px;
+			-webkit-line-clamp: 3;
+			line-clamp: 3;
 			-webkit-box-orient: vertical;
 			overflow: hidden;
 		}

@@ -58,29 +58,58 @@ async function draft(page: Page, f: Fixture, body: string, item = f.items[0].ite
 }
 
 const actions = (page: Page) => page.getByTestId('review-actions');
-const sendDialog = (page: Page) => page.getByRole('dialog', { name: 'Send feedback to the studio' });
+const sendDialog = (page: Page) => page.getByRole('dialog', { name: /^Send .* to the studio\?$/ });
+const send = (page: Page) => actions(page).getByTestId('send-feedback');
+const sendNow = (page: Page) => sendDialog(page).getByTestId('send-confirm').click();
+
+/** "Client said…", then one of the answers. */
+async function clientSaid(page: Page, answer: 'record-approval' | 'said-changes' | 'said-answers') {
+	const button = actions(page).getByTestId('client-said');
+	const more = actions(page).getByRole('button', { name: 'More for Review' });
+	await expect(button.or(more).first()).toBeVisible();
+	if (await button.isVisible()) await button.click();
+	else {
+		await more.click();
+		await page.getByRole('menuitem', { name: 'Client said…' }).click();
+	}
+	await page.getByTestId(answer).click();
+}
 
 test('reviewer_drafts_lead_reviews_and_sends @ci', async ({ page }) => {
 	const f = await fixture(page, { state: 'shared' });
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'Make the cap darker');
 	await open(page, f);
-	// Any member mode: the reviewer may send too.
-	await expect(actions(page).getByRole('button', { name: /Send feedback to studio/ })).toBeVisible();
+	// Any member mode: the reviewer may send too, beside telling the lead.
+	await expect(actions(page).getByTestId('ready')).toHaveText(/^I'm done, tell /);
+	await expect(send(page)).toBeVisible();
 	await signInAs(page, f.client_lead!.email);
 	await open(page, f);
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
+	// M4: the reviewer is still writing, so nothing of theirs is ticked; it goes only on purpose.
+	await expect(actions(page)).toContainText('is still writing');
+	await send(page).click();
 	await expect(sendDialog(page)).toContainText('Make the cap darker');
-	await expect(sendDialog(page)).toContainText('This starts round 1 of 3.');
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
-	await expect(page.getByTestId('round-badge')).toHaveText('Round 2 of 3');
+	await expect(sendDialog(page).getByRole('checkbox')).not.toBeChecked();
+	await sendDialog(page).getByTestId('send-confirm').click();
+	await expect(sendDialog(page)).toContainText('Tick at least one comment.');
+	await sendDialog(page).getByRole('checkbox').check();
+	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('Uses round 1 of 3');
+	await expect(sendDialog(page).getByTestId('send-cost')).toContainText('This is round 1 of 3');
+	await sendNow(page);
+	await expect(actions(page)).toContainText('Sent to the studio, 1 comment.');
+	// High 2: no invitation to a second round, only a quiet way to add.
+	await expect(send(page)).toHaveCount(0);
+	await expect(actions(page).getByTestId('add-something')).toBeVisible();
 
 	// Only client leads: the reviewer reads the lead sentence.
 	const g = await fixture(page, { state: 'shared', send_mode: 'client_lead_only' });
 	await signInAs(page, g.reviewer!.email);
 	await open(page, g);
-	await expect(actions(page)).toContainText('Your client lead sends the feedback.');
+	await draft(page, g, 'Mine');
+	await open(page, g);
+	await expect(actions(page)).toContainText(/ can send/);
+	await expect(send(page)).toHaveCount(0);
+	await expect(page.getByTestId('approve')).toHaveCount(0);
 });
 
 test('studio_sees_comments_after_send', async ({ page, browser }) => {
@@ -92,8 +121,8 @@ test('studio_sees_comments_after_send', async ({ page, browser }) => {
 	await open(studio, f);
 	await expect(studio.getByText('Warmer light on the bottle')).toHaveCount(0);
 	await open(page, f);
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
+	await send(page).click();
+	await sendNow(page);
 	// Within one poll (20 s), or at once on focus.
 	await studio.bringToFront();
 	await expect(studio.getByText('Warmer light on the bottle')).toBeVisible({ timeout: 25_000 });
@@ -104,17 +133,23 @@ test('colleague_draft_during_send_shows_batch_changed', async ({ page }) => {
 	await signInAs(page, f.client_lead!.email);
 	await draft(page, f, 'First note');
 	await open(page, f);
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
+	await send(page).click();
 	await expect(sendDialog(page)).toContainText('First note');
 	// A colleague adds one while the dialog is open.
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'Second note');
 	await signInAs(page, f.client_lead!.email);
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(sendDialog(page)).toContainText('Your team changed the drafts; check the list again.');
+	await sendNow(page);
+	await expect(sendDialog(page)).toContainText('Your team changed the comments. Check the list, then send again.');
 	await expect(sendDialog(page)).toContainText('Second note');
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
+	// Own comment still ticked, the colleague's new one not (M4).
+	await expect(sendDialog(page).getByRole('checkbox', { name: /First note/ })).toBeChecked();
+	await expect(sendDialog(page).getByRole('checkbox', { name: /Second note/ })).not.toBeChecked();
+	await sendNow(page);
+	await expect(page.getByTestId('sent-section')).toContainText('First note');
+	await expect(page.getByTestId('drafts-section')).toContainText('Second note');
+	// What stayed behind can join the round until the studio starts.
+	await expect(actions(page)).toContainText('Joins round 1');
 });
 
 test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => {
@@ -122,10 +157,14 @@ test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => 
 	await signInAs(page, f.client_lead!.email);
 	const changeId = await draft(page, f, 'Only the second one', f.items[1].item_id);
 	await open(page, f);
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
-	await sendDialog(page).getByRole('checkbox').first().check();
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
+	await page.getByTestId('approve-item').check();
+	// S1: no tick for the one with an unsent comment on it.
+	await page.getByTestId('item-strip').getByRole('button').nth(1).click();
+	await expect(page.getByTestId('approve-item')).toBeDisabled();
+	await send(page).click();
+	await expect(sendDialog(page)).toContainText('Approved with this');
+	await sendNow(page);
+	await expect(page.getByTestId('sent-section')).toContainText('Only the second one');
 	// The studio makes the next version from this one (every item carried over), ticks the
 	// change and shares it. The carried-over, already approved item gets no approve box.
 	await signInAs(page, f.lead.email);
@@ -138,8 +177,10 @@ test('partial_approval_then_carry_over_stays_approved @ci', async ({ page }) => 
 	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${next}/share`)).status()).toBe(200);
 	await signInAs(page, f.client_lead!.email);
 	await open(page, f, next);
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
-	await expect(sendDialog(page).getByRole('checkbox')).toHaveCount(1);
+	await expect(page.getByTestId('item-approved')).toBeVisible();
+	await expect(page.getByTestId('approve-item')).toHaveCount(0);
+	await page.getByTestId('item-strip').getByRole('button').nth(1).click();
+	await expect(page.getByTestId('approve-item')).toBeEnabled();
 });
 
 test('extra_round_at_limit_reviewer_sends_and_lead_accepts', async ({ page }) => {
@@ -147,11 +188,13 @@ test('extra_round_at_limit_reviewer_sends_and_lead_accepts', async ({ page }) =>
 	await signInAs(page, f.reviewer!.email);
 	await draft(page, f, 'One more change');
 	await open(page, f);
-	await expect(page.getByTestId('round-badge')).toHaveText("Every feedback round needs the studio's OK");
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
-	await expect(sendDialog(page)).toContainText('This is an extra round.');
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(actions(page)).toContainText('Waiting for the studio to accept the extra round.');
+	await expect(actions(page)).toContainText('Extra round');
+	await send(page).click();
+	await expect(sendDialog(page).getByTestId('send-cost')).toContainText(/Extra round: .* has to say yes first/);
+	await sendNow(page);
+	await expect(actions(page)).toContainText(/has to say yes to the extra round first/);
+	// CLIENT-8: no further round while it waits.
+	await expect(send(page)).toHaveCount(0);
 	await signInAs(page, f.lead.email);
 	await open(page, f);
 	await page.getByTestId('request-card').getByRole('button', { name: 'Accept extra round' }).click();
@@ -176,19 +219,27 @@ test('addressed_changes_checked_and_reopened', async ({ page }) => {
 	const f = await fixture(page, { state: 'addressed', items: 3 });
 	await signInAs(page, f.client_lead!.email);
 	await open(page, f, f.next_version_id);
-	await expect(page.getByText('8 of 9 changes made')).toBeVisible();
-	await page.getByRole('group', { name: /Check the change for/ }).first().getByRole('button', { name: 'Looks good' }).click();
-	await expect(
-		page.getByRole('group', { name: /Check the change for/ }).first().getByRole('button', { name: 'Looks good ✓' })
-	).toBeVisible();
-	await page.getByRole('group', { name: /Check the change for/ }).nth(1).getByRole('button', { name: 'Still needs work' }).click();
-	await page.getByRole('textbox').last().fill('Still too light');
-	await page.getByRole('button', { name: 'Save draft' }).click();
-	await expect(page.getByText(/^Your drafts \(1\)/)).toBeVisible();
-	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
-	await expect(sendDialog(page)).toContainText('Changes you checked (1)');
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(page.getByText('Reopened').first()).toBeVisible();
+	await expect(page.getByText('What you asked for: 8 of 9 made')).toBeVisible();
+	// 5a and M5: nothing looked at yet, so approving is quiet and says only "Approve".
+	await expect(page.getByTestId('approve')).toHaveText('Approve');
+	await expect(page.getByTestId('approve')).toHaveClass(/quiet/);
+	// The change not made is one of them, in its own words.
+	await expect(page.getByTestId('not-made')).toContainText('Not made yet');
+	const answers = page.getByTestId('changes-section').getByRole('group', { name: /^Answer change/ });
+	await answers.first().getByRole('button', { name: 'Looks good' }).click();
+	await expect(answers.first().getByRole('button', { name: 'Looks good' })).toHaveAttribute('aria-pressed', 'true');
+	await answers.nth(1).getByRole('button', { name: 'Not yet' }).click();
+	// M10: it asks what is missing.
+	await expect(page.getByTestId('composer')).toContainText('What is still missing?');
+	await page.getByTestId('composer').getByRole('textbox').fill('Still too light');
+	await page.getByTestId('composer-save').click();
+	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (1)');
+	await expect(answers.nth(1).getByRole('button', { name: 'Not yet' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(send(page)).toHaveText('Send 1 change back');
+	await send(page).click();
+	await expect(sendDialog(page)).toContainText('1 change you said looks good');
+	await sendNow(page);
+	await expect(page.locator('[data-status="reopened"]').first()).toContainText('Sent back');
 });
 
 // Gate P-1 / P-2 (fix round A): the studio records the client's "still needs work" from Log
@@ -198,13 +249,12 @@ test('studio_logs_still_needs_work_and_records_looks_good', async ({ page }) => 
 	const f = await fixture(page, { state: 'addressed', items: 3 });
 	await signInAs(page, f.lead.email);
 	await open(page, f, f.next_version_id);
-	await page.getByTestId('log-toggle').getByRole('checkbox').check();
-	const checks = page.getByRole('group', { name: /Check the change for/ });
-	await expect(checks.first()).toBeVisible();
-	const reopenedTag = ((await checks.first().getAttribute('aria-label')) ?? '').replace('Check the change for ', '');
-	await checks.first().getByRole('button', { name: 'Log "still needs work"' }).click();
-	await page.getByRole('textbox').last().fill('Client on the call: still too light');
-	await page.getByRole('button', { name: 'Log for the client' }).click();
+	const reopenedTag = '1';
+	await page.getByRole('button', { name: 'Work on comment 1' }).click();
+	await page.getByRole('menuitem', { name: 'The client says: not yet' }).click();
+	await expect(page.getByTestId('composer')).toContainText('What does the client still want?');
+	await page.getByTestId('composer').getByRole('textbox').fill('Client on the call: still too light');
+	await page.getByTestId('composer-save').click();
 	await expect(page.getByTestId('logged-section')).toContainText('Client on the call: still too light');
 	// Record: the logged comment, and one change the client said looks good.
 	await actions(page).getByTestId('record-round').click();
@@ -229,11 +279,22 @@ test('compare_toggle_same_frame', async ({ page }) => {
 	const f = await fixture(page, { state: 'addressed', kind: 'video' });
 	await signInAs(page, f.client_lead!.email);
 	await open(page, f, f.next_version_id);
+	await expect(page.getByTestId('media-stage')).toBeVisible();
 	const toggle = page.getByTestId('compare-toggle');
 	await expect(toggle).toHaveAttribute('aria-pressed', 'false');
 	await page.locator('body').press('c');
 	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-	await expect(toggle).toContainText('Showing Version 1');
+	await expect(page.getByTestId('before-badge')).toHaveText('Version 1');
+	await page.locator('body').press('c');
+	await expect(page.getByTestId('before-badge')).toHaveCount(0);
+	// Held: only while the button is down.
+	const b = (await toggle.boundingBox())!;
+	await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+	await page.mouse.down();
+	await expect(page.getByTestId('before-badge')).toHaveText('Version 1');
+	await page.waitForTimeout(500);
+	await page.mouse.up();
+	await expect(page.getByTestId('before-badge')).toHaveCount(0);
 });
 
 test('phone_send_at_375px', async ({ page }) => {
@@ -246,9 +307,9 @@ test('phone_send_at_375px', async ({ page }) => {
 	await expect(bar).toBeVisible();
 	const noScroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 	expect(noScroll).toBeTruthy();
-	await bar.getByRole('button', { name: /Send feedback to studio/ }).click();
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();
-	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
+	await send(page).click();
+	await sendNow(page);
+	await expect(bar).toContainText('Sent to the studio, 1 comment.');
 });
 
 test('lead_records_logged_round', async ({ page }) => {
@@ -262,8 +323,8 @@ test('lead_records_logged_round', async ({ page }) => {
 		expect(res.status()).toBe(201);
 	}
 	await open(page, f);
-	await expect(actions(page)).toContainText('Nobody at the client can send feedback in the portal');
-	await actions(page).getByRole('button', { name: 'Record as round 1' }).click();
+	await expect(actions(page)).toContainText('2 comments from the client, not recorded yet');
+	await actions(page).getByRole('button', { name: 'Record 2 comments' }).click();
 	await page.getByTestId('record-feedback-next').click();
 	const record = page.locator('[role="dialog"].record');
 	await record.getByRole('radio', { name: 'Call' }).check();
@@ -278,14 +339,20 @@ test('lead_records_approval', async ({ page }) => {
 	const f = await fixture(page, { state: 'sent' });
 	await signInAs(page, f.lead.email);
 	await open(page, f);
-	await actions(page).getByRole('button', { name: "Record the client's approval" }).click();
+	await clientSaid(page, 'record-approval');
 	const record = page.locator('[role="dialog"].record');
 	await expect(record).toContainText(`Approve Version ${f.client_number}`);
+	// How is evidence: never preselected.
+	await expect(record.getByRole('radio', { checked: true })).toHaveCount(0);
 	await record.getByRole('radio', { name: 'Email' }).check();
 	await record.getByLabel('Note').fill('Approved by email.');
 	await record.getByRole('button', { name: 'Record approval' }).click();
-	await expect(page.getByText("The client's approval is recorded.")).toBeVisible();
-	await expect(actions(page)).toContainText('Approved for the client by');
+	await expect(actions(page)).toContainText(/Approved by email, .*Added by /);
+	// M1: the client reads how it was given, never "Approved by you".
+	await signInAs(page, f.client_lead!.email);
+	await open(page, f);
+	await expect(actions(page)).toContainText(/Approved by email, .*Added by /);
+	await expect(actions(page)).not.toContainText('by you');
 });
 
 test('mark_logged_round_not_counted', async ({ page }) => {
@@ -304,13 +371,12 @@ test('send_by_keyboard', async ({ page }) => {
 	await signInAs(page, f.client_lead!.email);
 	await draft(page, f, 'Keyboard only');
 	await open(page, f);
-	const send = actions(page).getByRole('button', { name: /Send feedback to studio/ });
-	await send.focus();
+	await send(page).focus();
 	await page.keyboard.press('Enter');
 	await expect(sendDialog(page)).toBeVisible();
-	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).focus();
+	await sendDialog(page).getByTestId('send-confirm').focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByText('Sent to the studio as round 1.')).toBeVisible();
+	await expect(actions(page)).toContainText('Sent to the studio, 1 comment.');
 	// Focus comes back to the page, not the top of the document.
 	await expect(page.locator(':focus')).not.toHaveCount(0);
 	const axe = await new AxeBuilder({ page }).include('[data-testid="review-actions"]').analyze();

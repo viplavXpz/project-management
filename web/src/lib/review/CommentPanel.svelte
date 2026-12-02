@@ -44,6 +44,8 @@
 		onopen,
 		onnotyet,
 		onfine,
+		allGoodFor,
+		onallgood,
 		onanswered,
 		onlog,
 		onnote
@@ -71,6 +73,8 @@
 		onopen: (c: Comment) => void;
 		onnotyet?: (id: string) => void;
 		onfine?: (id: string, on: boolean) => void;
+		allGoodFor?: (item: string) => string[];
+		onallgood?: (ids: string[]) => Promise<void>;
 		onanswered?: () => void;
 		onlog?: (commentId: string) => void;
 		onnote?: (commentId: string) => void;
@@ -349,7 +353,7 @@
 					<span>{chosen.length} selected</span>
 				</label>
 				{#if chosen.length > 0}
-					{#if people?.length}<div class="who"><AssigneePicker {people} label="Give {chosen.length} to" id="bulk-assign" onpick={give} /></div>{/if}
+					{#if people?.length}<div class="who"><AssigneePicker {people} current="" label="Give {chosen.length} to" id="bulk-assign" onpick={give} /></div>{/if}
 					<button type="button" class="btn quiet" aria-disabled={m.busy ? 'true' : undefined} onclick={() => give(me)}>Give them to me</button>
 				{/if}
 			</div>
@@ -382,6 +386,12 @@
 	{#if changes.length > 0}
 		<section aria-labelledby="changes-title" data-testid="changes-section">
 			<h2 id="changes-title">{madeLine(changes)}</h2>
+			{#each items as i (i.id)}
+				{@const ids = allGoodFor?.(i.name) ?? []}
+				{#if ids.length > 0}
+					<p class="line"><button type="button" class="btn text" onclick={() => onallgood?.(ids)} data-testid="all-good">All {ids.length} on {i.name} look good</button></p>
+				{/if}
+			{/each}
 			{@render rowsOf(asked)}
 			{#if notMade.length > 0}
 				<ul>
