@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><script src="tracer.js"></script>
+<script type="module">
+import * as S from './scenes.js';
+const cache = new Map();
+const lab = (l) => { const k = JSON.stringify(l.label); if (!cache.has(k)) cache.set(k, [k, S.LABELS[l.label[0]](...l.label.slice(1))]); return cache.get(k); };
+const sc = (l) => ({ glsl: S.GLSL[l.glsl], bounces: 10, step: S.STEP[l.glsl] ?? 1 });
+const post = async (cv, url, type, q) => { const b = await new Promise((r) => cv.toBlob(r, type, q)); const x = await fetch(url, { method: 'POST', body: b }); if (!x.ok) throw new Error(url); };
+window.still = async (name, W, H, spp, url) => { const t0 = performance.now(); const l = S.STILLS[name]; const cv = await Tracer.render(W, H, spp, sc(l), () => l, lab(l)); await post(cv, url, 'image/png'); return Math.round(performance.now() - t0); };
+window.frame = async (name, n, fps, W, H, spp, url) => { const f = S.FILMS[name], l0 = f.shot(n / fps);
+  // half the frame's time is exposed: real motion blur
+  const cv = await Tracer.render(W, H, spp, sc(l0), (k) => f.shot((n + k * .5) / fps), lab(l0)); await post(cv, url, 'image/jpeg', .97); };
+window.names = { stills: Object.keys(S.STILLS), films: Object.fromEntries(Object.entries(S.FILMS).map(([k, v]) => [k, v.secs])) };
+window.ready = true;
+</script>
