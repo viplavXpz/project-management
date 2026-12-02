@@ -36,7 +36,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::history::{HistoryEntryClient, client_entry},
+    routes::history::{ApprovalHow, HistoryEntryClient, approval_how, client_entry},
     scope::{parse_project_id, require_in},
 };
 
@@ -135,6 +135,9 @@ pub struct LatestSeenView {
     pub approved_on: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<SeenOnBehalf>,
+    /// How the approval was given, when approved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_how: Option<ApprovalHow>,
 }
 
 /// A final the studio took back and has not released again (D13). Never says who.
@@ -277,13 +280,23 @@ async fn progress(
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
     // C-7: the project, its review states and its milestones are read once for the whole page.
-    let (found, contact) = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (found, contact, how, recorder) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
         let Some(page) = db::client_progress::project_page(c, project).await? else {
-            return Ok::<_, sqlx::Error>((None, None));
+            return Ok::<_, sqlx::Error>((None, None, None, None));
         };
         let contact = db::contact::for_client(c, project).await?;
-        Ok((Some(page), contact))
+        let approved = latest_seen(&page.1.seen)
+            .filter(|s| s.state == ReviewState::Approved)
+            .map(|s| s.version);
+        let how = match approved {
+            Some(v) => approval_how(c, project, v, p.user_id).await?,
+            None => None,
+        };
+        let recorder = db::contact::recording_contacts(c, &[project])
+            .await?
+            .remove(&project.as_uuid());
+        Ok((Some(page), contact, how, recorder))
     })
     .await?;
     let (facts, standing) = found.ok_or(ApiError::NotFound)?;
@@ -306,6 +319,7 @@ async fn progress(
         on_behalf: c
             .recorded
             .map(|(via, agreed_on)| SeenOnBehalf { via, agreed_on }),
+        approved_how: how,
     });
     let withdrawn_finals = standing
         .withdrawn
@@ -322,7 +336,7 @@ async fn progress(
         .recent
         .into_iter()
         .take(RECENT_HISTORY)
-        .map(client_entry)
+        .map(|r| client_entry(r, recorder.as_ref(), p.user_id))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(ClientProgress {
         today,

@@ -40,6 +40,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/conflicts", post(create))
+        .route(
+            "/api/projects/{id}/comments/{cid}/disagree",
+            axum::routing::put(disagree),
+        )
         .route("/api/projects/{id}/conflicts/{fid}", delete(remove))
 }
 
@@ -167,10 +171,50 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DisagreeBody {
+    pub disagree: bool,
+}
+
+/// A client person disagrees with a colleague's comment (critique M3), or no longer does. It stays
+/// through the send: the team and, once sent, the studio read who. `422 own_comment |
+/// comment_closed | project_archived`.
+#[utoipa::path(
+    put, path = "/api/projects/{id}/comments/{cid}/disagree", tag = "review",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("cid" = uuid::Uuid, Path, description = "Comment id")),
+    request_body = DisagreeBody,
+    responses((status = 204), (status = 400), (status = 404), (status = 422))
+)]
+async fn disagree(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw, raw_c)): Path<(String, String)>,
+    body: Result<Json<DisagreeBody>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let project = parse_project_id(&raw)?;
+    if p.side != Side::Client {
+        return Err(ApiError::NotFound);
+    }
+    require_in(&p, Cap::CommentCreate, project)?;
+    let comment: CommentId = parse_id(&raw_c)?;
+    let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    with_user(&state.db, p.user_id, async |c| {
+        outcome_of(
+            db::conflicts::set_disagree(c, project, comment, p.user_id, body.disagree, now).await?,
+        )
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(create, remove),
-    components(schemas(ConflictFlag, NewConflict, ConflictCreated))
+    paths(create, remove, disagree),
+    components(schemas(ConflictFlag, NewConflict, ConflictCreated, DisagreeBody))
 )]
 pub struct Doc;

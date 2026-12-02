@@ -797,6 +797,7 @@ async fn facts_fill_client_reviews_and_counts(pool: PgPool) {
                 expected_verdicts: vec![],
                 approve_items: vec![],
                 expected_join: None,
+                chosen: None,
             },
             t(2),
         )
@@ -885,6 +886,7 @@ async fn share_release_withdraw_keep_lock_order(pool: PgPool) {
         expected_verdicts: vec![],
         approve_items: vec![],
         expected_join: None,
+        chosen: None,
     };
     for _ in 0..3 {
         let (share, send, release, withdraw) = tokio::join!(

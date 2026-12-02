@@ -253,6 +253,7 @@ impl W {
                 expected_verdicts: verdicts,
                 approve_items: approve.to_vec(),
                 expected_join: None,
+                chosen: None,
             },
             now,
         )
@@ -502,6 +503,7 @@ async fn send_refuses_when_batch_changed(pool: PgPool) {
                 expected_verdicts: verdicts,
                 approve_items: vec![],
                 expected_join: None,
+                chosen: None,
             },
             t(1),
         )
@@ -537,6 +539,7 @@ async fn concurrent_sends_make_one_round(pool: PgPool) {
         expected_verdicts: verdicts,
         approve_items: vec![],
         expected_join: None,
+        chosen: None,
     };
     let (a, b) = tokio::join!(
         w.send_raw(w.cl, LEAD, input.clone(), t(1)),
@@ -591,6 +594,7 @@ async fn race_send_unshare(pool: PgPool, send_first: bool) {
             expected_verdicts: vec![],
             approve_items: vec![w.items[0]],
             expected_join: None,
+            chosen: None,
         };
         let waiting = || async {
             w.n("select count(*) from pg_stat_activity \
@@ -677,6 +681,7 @@ async fn send_vs_approve_race(pool: PgPool) {
         expected_verdicts: verdicts,
         approve_items: vec![],
         expected_join: None,
+        chosen: None,
     };
     let approve = async {
         with_user(&w.db.app, w.cl, async |c| {

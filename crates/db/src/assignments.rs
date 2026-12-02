@@ -164,6 +164,52 @@ pub async fn assign(
     Ok(Outcome::Done(()))
 }
 
+/// The result of [`assign_many`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Assigned {
+    pub assigned: Vec<CommentId>,
+    /// Left alone: the client team disagrees on them.
+    pub disputed: Vec<CommentId>,
+}
+
+/// Give several comments to one person ("Give all"), each under [`assign`]'s rules. With
+/// `skip_disputed`, comments the client team disagrees on are left out and named. The first
+/// refusal is the answer and the caller must roll back.
+#[allow(clippy::too_many_arguments)]
+pub async fn assign_many(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    comments: &[CommentId],
+    assignee: UserId,
+    skip_disputed: bool,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<Assigned>, sqlx::Error> {
+    // Under the lock, so a "Disagree" that raced is either seen or comes after.
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let mut out = Assigned::default();
+    for c in comments {
+        if skip_disputed {
+            let disputed: bool = sqlx::query_scalar("select cardinality(app.disputed_by($1)) > 0")
+                .bind(c.as_uuid())
+                .fetch_one(&mut *conn)
+                .await?;
+            if disputed {
+                out.disputed.push(*c);
+                continue;
+            }
+        }
+        match assign(conn, project, *c, Some(assignee), by, now).await? {
+            Outcome::Done(()) => out.assigned.push(*c),
+            Outcome::Refused(code) => return Ok(Outcome::Refused(code)),
+            Outcome::NotFound => return Ok(Outcome::NotFound),
+        }
+    }
+    Ok(Outcome::Done(out))
+}
+
 /// Drop every assignment `user` holds on `project` (they left the project's studio people).
 /// Called inside the transaction of the removal, under the project lock the caller holds.
 /// One `comment.unassigned` audit entry per comment. Returns how many were cleared.
@@ -246,6 +292,8 @@ pub struct FixRow {
     pub assigned_at: DateTime<Utc>,
     /// Marked done: made, waiting for the next version.
     pub done: bool,
+    /// The client people who disagree with it (empty: nobody).
+    pub disputed_by: Vec<String>,
 }
 
 /// The open, in-progress and reopened comments assigned to `user` on projects they can see,
@@ -254,7 +302,7 @@ pub struct FixRow {
 /// recorded yet (status `logged`) is never listed (Plan 4 D38).
 pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixRow>, sqlx::Error> {
     let rows = sqlx::query(
-        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
+        "select c.id, c.project_id, p.name, m.name, c.version_id, c.version_item_id, c.file_id,                 c.number, c.status, c.body, c.frame_index, c.anchor_kind = 'pin',                 exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id),                 coalesce(v.feedback_due_on, m.planned_end),                 (v.feedback_due_on is null and m.dates_placeholder),                 case when c.logged_by is not null then ob.via end,                 case when c.logged_by is not null then ob.agreed_on end,                 ca.assigned_at, p.code, exists (select 1 from app.comment_done d where d.comment_id = c.id) as done, app.disputed_by(c.id) as disputed_by from app.comment_assignments ca          join app.comments c on c.id = ca.comment_id          join app.projects p on p.id = c.project_id          join app.milestones m on m.id = c.milestone_id          join app.versions v on v.id = c.version_id          left join app.rounds r on r.id = c.round_id          left join app.on_behalf_records ob on ob.id = r.on_behalf_id          where ca.assignee_id = $1 and $1 = app.current_user_id()            and c.deleted_at is null and c.status in ('open', 'in_progress', 'reopened')            and p.archived_at is null          order by ca.assigned_at, c.id",
     )
     .bind(user.as_uuid())
     .fetch_all(conn)
@@ -290,6 +338,7 @@ pub async fn fixes_for(conn: &mut PgConnection, user: UserId) -> Result<Vec<FixR
                 .map(|(via, agreed_on)| FixRecorded { via, agreed_on }),
             assigned_at: r.try_get(17)?,
             done: r.try_get("done")?,
+            disputed_by: r.try_get("disputed_by")?,
         });
     }
     Ok(out)

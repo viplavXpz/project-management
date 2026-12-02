@@ -267,6 +267,12 @@ pub struct CommentStudio {
     /// Marked done by the studio: made, waiting for the next version. Never sent to a client.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<CommentDone>,
+    /// The client team disagrees on it.
+    pub disputed: bool,
+    /// Who.
+    pub disputed_by: Vec<String>,
+    /// "Not yet" without words: show "no text".
+    pub no_text: bool,
     /// Whether the caller wrote it (they may edit it while open).
     pub mine: bool,
     pub created_at: String,
@@ -308,6 +314,12 @@ pub struct CommentClient {
     pub logged: Option<OnBehalfClient>,
     /// About the whole version, not one item.
     pub whole_version: bool,
+    /// A colleague disagrees with it (`disputes` says who).
+    pub disputed: bool,
+    /// A draft left unsent when the review was approved: read-only, "Not sent".
+    pub not_sent: bool,
+    /// "Not yet" without words: show "no text".
+    pub no_text: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -356,8 +368,19 @@ pub struct CommentsClient {
     /// The caller may leave drafts out of the send (D8: they may send).
     pub may_hold_back: bool,
     pub conflicts: Vec<ConflictFlag>,
+    /// Every disputed comment of this list, whole on every answer (a changes-only answer too).
+    pub disputes: Vec<Dispute>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_version: Option<CurrentVersion>,
+}
+
+/// Who at the client disagrees with a comment.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct Dispute {
+    pub comment_id: Uuid,
+    pub by: Vec<String>,
+    /// The reader pressed "Disagree" on it.
+    pub mine: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -426,6 +449,7 @@ fn client_view(r: CommentClientRow) -> CommentClient {
         slot_name: r.slot_name,
         author_name: r.author_name,
         mine: r.mine,
+        no_text: r.body.is_empty(),
         body: r.body,
         anchor: anchor_view(r.anchor),
         sent_at: r.sent_at.map(instant),
@@ -440,6 +464,8 @@ fn client_view(r: CommentClientRow) -> CommentClient {
             note: l.note,
         }),
         whole_version: r.whole_version,
+        disputed: r.disputed,
+        not_sent: r.not_sent,
         created_at: instant(r.created_at),
         updated_at: instant(r.updated_at),
     }
@@ -456,6 +482,7 @@ fn preview_filter(p: &Principal, rows: Vec<CommentClientRow>) -> Vec<CommentClie
         .map(|mut r| {
             r.pending_verdict = false;
             r.held_back_by_name = None;
+            r.disputed = false;
             r
         })
         .collect()
@@ -490,6 +517,7 @@ pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) 
             who: author_ref(&r.author, names),
         },
         logged_by: r.logged_by.as_ref().map(|a| author_ref(a, names)),
+        no_text: r.body.is_empty(),
         body: r.body,
         anchor: anchor_view(r.anchor),
         round_id: r.round_id.map(|x| x.as_uuid()),
@@ -500,6 +528,8 @@ pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) 
         not_changing_reason: r.not_changing_reason,
         has_snapshot: r.has_snapshot,
         whole_version: r.whole_version,
+        disputed: !r.disputed_by.is_empty(),
+        disputed_by: r.disputed_by,
         done: r.done.map(|(by, at)| CommentDone {
             by: names.person(by),
             at: instant(at),
@@ -681,6 +711,20 @@ async fn list(
                     });
                 }
                 let conflicts = flags.into_iter().map(|f| flag_view(f, p.user_id)).collect();
+                // A preview reads nothing of what the client people say to each other.
+                let disputes = if p.preview_of.is_some() {
+                    Vec::new()
+                } else {
+                    db::conflicts::disputes_of_version(c, version, p.user_id)
+                        .await?
+                        .into_iter()
+                        .map(|(id, by, mine)| Dispute {
+                            comment_id: id.as_uuid(),
+                            by,
+                            mine,
+                        })
+                        .collect()
+                };
                 Ok::<_, ApiError>(CommentsClient {
                     comments: rows.into_iter().map(client_view).collect(),
                     removed: removed.into_iter().map(|c| c.as_uuid()).collect(),
@@ -689,6 +733,7 @@ async fn list(
                     composer,
                     may_hold_back: powers.send,
                     conflicts,
+                    disputes,
                     current_version: current_if_other(c, v.milestone, version).await?,
                 })
             })
@@ -1196,6 +1241,7 @@ async fn remove_logged(
         AnchorView,
         CommentAuthor,
         CommentDone,
+        Dispute,
         CommentStudio,
         CommentClient,
         BulkLoggedItem,

@@ -39,6 +39,17 @@ type Raw = (
     Option<Uuid>,
 );
 
+/// The approval that completed a version: the latest of its items.
+pub async fn latest(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<Option<ApprovalRow>, sqlx::Error> {
+    Ok(for_version(conn, version)
+        .await?
+        .into_iter()
+        .max_by_key(|a| a.approved_at))
+}
+
 /// The approvals that cover the items of `version`, in item order, as the caller can see them.
 pub async fn for_version(
     conn: &mut PgConnection,

@@ -40,6 +40,33 @@ pub async fn last_told(
     .await
 }
 
+/// Who said "I'm done" on `version` and wrote nothing unsent since (client context): someone who
+/// started another comment is writing again.
+pub async fn done_people(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<Vec<(UserId, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "select r.user_id, u.display_name from app.ready_notices r \
+         left join app.users u on u.id = r.user_id \
+         where r.version_id = $1 and not exists ( \
+             select 1 from app.comments c where c.version_id = r.version_id \
+               and c.author_id = r.user_id and c.side = 'client' and c.status = 'pending' \
+               and c.deleted_at is null and c.updated_at > r.done_at) \
+         order by lower(u.display_name), r.user_id",
+    )
+    .bind(version.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, n)| {
+            let name = n.unwrap_or_else(|| crate::comments::FORMER_MEMBER.to_string());
+            (UserId(id), name)
+        })
+        .collect())
+}
+
 /// Tell the client leads; `Done(false)` when the caller did in the last 12 hours. Refusals: those
 /// of `client_may_comment`, and `no_client_lead` when nobody else at the client can act on it.
 /// The caller holds `comment.create`.

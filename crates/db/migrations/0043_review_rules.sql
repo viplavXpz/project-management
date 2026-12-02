@@ -10,7 +10,11 @@
 --  3. Pasted feedback: `comments.whole_version`, about the whole version and not one item.
 --  4. "I'm done" (client reviewers): `app.ready_notices` and `app.notify_client_ready`, which
 --     writes the message to the outbox itself. Never the audit log (the studio reads it), and the
---     studio's list of sent messages leaves the event out.
+--     studio's list of sent messages leaves the event out. The client team reads who is done.
+--  5. From the independent critique (M1, M3, M10): `app.comment_disputes` (a client person
+--     disagrees with a colleague's comment; it stays after the send), `app.client_unsent` (how
+--     many unsent comments by whom, for the person recording an approval; never their text), and
+--     a reopening comment ("Not yet") without text.
 --
 -- Redefined from their latest definitions: `app.history_matches_decision` (0033),
 -- `app.notify_audit_actions` (0029), `app.live_query` (0028); policy `app_studio_read` on
@@ -195,13 +199,16 @@ grant select (whole_version), insert (whole_version) on app.comments to xp_app;
 -- 4. "I'm done": a client member tells the client leads
 ------------------------------------------------------------------------------------------
 
--- When a person last told their leads about a version. Own rows only.
+-- When a person last told their leads about a version. The project's client team reads it; the
+-- studio never.
 create table app.ready_notices (
     version_id uuid not null,
     user_id    uuid not null,
     studio_id  uuid not null references app.studios (id),
     project_id uuid not null,
+    -- The last message, and the last press (a press within 12 hours sends no message).
     told_at    timestamptz not null,
+    done_at    timestamptz not null,
     primary key (version_id, user_id),
     foreign key (version_id, project_id, studio_id)
         references app.versions (id, project_id, studio_id) on delete cascade,
@@ -211,8 +218,10 @@ alter table app.ready_notices enable row level security;
 alter table app.ready_notices force row level security;
 create policy owner_all on app.ready_notices as permissive for all to xp_migrator
     using (true) with check (true);
-create policy app_own on app.ready_notices as permissive for select to xp_app
-    using ((select app.current_side()) = 'client' and user_id = (select app.current_user_id()));
+create policy app_client on app.ready_notices as permissive for select to xp_app
+    using ((select app.current_side()) = 'client'
+           and project_id in (select app.visible_project_ids())
+           and exists (select 1 from app.versions v where v.id = ready_notices.version_id));
 grant select on app.ready_notices to xp_app;
 
 -- The people at the client who can send or approve for everyone (the client leads), other than
@@ -262,11 +271,14 @@ begin
     select told_at into v_told from app.ready_notices
     where version_id = p_version and user_id = v_user;
     if v_told is not null and p_at < v_told + interval '12 hours' then
+        update app.ready_notices set done_at = greatest(done_at, p_at)
+        where version_id = p_version and user_id = v_user;
         return false;
     end if;
-    insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at)
-    values (p_version, v_user, v_version.studio_id, v_version.project_id, p_at)
-    on conflict (version_id, user_id) do update set told_at = excluded.told_at;
+    insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at, done_at)
+    values (p_version, v_user, v_version.studio_id, v_version.project_id, p_at, p_at)
+    on conflict (version_id, user_id) do update
+    set told_at = excluded.told_at, done_at = excluded.done_at;
     insert into app.notify_outbox
         (studio_id, source, action, project_id, actor_id, actor_side, subject_type, subject_id,
          data, at)
@@ -284,7 +296,87 @@ create policy app_studio_read on app.notify_sends as permissive for select to xp
            and event <> 'client_ready');
 
 ------------------------------------------------------------------------------------------
--- 5. History, notifications and live hints
+-- 5. Disagreeing, unsent comments at an approval, and "Not yet" without text
+------------------------------------------------------------------------------------------
+
+-- A client person disagrees with a colleague's comment. Readable with the comment: by the client
+-- team from the start, by the studio once the comment is sent (its own row-level view of
+-- comments), so it says nothing about an unsent one.
+create table app.comment_disputes (
+    comment_id uuid not null,
+    user_id    uuid not null,
+    studio_id  uuid not null references app.studios (id),
+    project_id uuid not null,
+    created_at timestamptz not null,
+    primary key (comment_id, user_id),
+    foreign key (comment_id, project_id, studio_id)
+        references app.comments (id, project_id, studio_id) on delete restrict,
+    foreign key (user_id, studio_id) references app.users (id, studio_id)
+);
+alter table app.comment_disputes enable row level security;
+alter table app.comment_disputes force row level security;
+create policy owner_all on app.comment_disputes as permissive for all to xp_migrator
+    using (true) with check (true);
+create policy app_select on app.comment_disputes as permissive for select to xp_app
+    using (project_id in (select app.visible_project_ids())
+           and exists (select 1 from app.comments c
+                       where c.id = comment_disputes.comment_id and c.deleted_at is null));
+create policy app_insert on app.comment_disputes as permissive for insert to xp_app
+    with check ((select app.current_side()) = 'client'
+                and user_id = (select app.current_user_id())
+                and project_id in (select app.visible_project_ids())
+                and exists (select 1 from app.comments c
+                            where c.id = comment_disputes.comment_id and c.side = 'client'
+                              and c.deleted_at is null));
+create policy app_delete on app.comment_disputes as permissive for delete to xp_app
+    using ((select app.current_side()) = 'client' and user_id = (select app.current_user_id()));
+grant select, insert, delete on app.comment_disputes to xp_app;
+
+-- Who disputes a comment, as far as the caller may know: the disagreeing people, and those who
+-- flagged it as conflicting with another comment. Runs as the caller (row-level security).
+create function app.disputed_by(p_comment uuid) returns text[]
+language sql stable
+set search_path = app, pg_temp
+as $$
+    select coalesce(array_agg(distinct coalesce(u.display_name, 'A former member')), '{}')
+    from (select d.user_id from app.comment_disputes d where d.comment_id = p_comment
+          union
+          select f.flagged_by from app.conflict_flags f
+          where p_comment in (f.comment_a, f.comment_b) and f.side = 'client'
+            and f.cleared_at is null) x
+    left join app.users u on u.id = x.user_id
+$$;
+
+-- The unsent client comments of a version by author: a name and a count, never their text. Only
+-- for a studio person who may record the client's decisions on the project, asked when they are
+-- about to record an approval (which leaves these comments unsent).
+create function app.client_unsent(p_version uuid)
+returns table (name text, n bigint)
+language sql stable security definer
+set search_path = app, pg_temp
+as $$
+    select coalesce(u.display_name, 'A former member'), count(*)
+    from app.comments c
+    join app.versions v on v.id = c.version_id and v.deleted_at is null and v.visibility = 'shared'
+    left join app.users u on u.id = c.author_id
+    where c.version_id = p_version and c.side = 'client' and c.status = 'pending'
+      and c.deleted_at is null
+      and app.current_side() = 'studio'
+      and v.studio_id = app.current_studio_id()
+      and v.project_id in (select app.visible_project_ids())
+      and app.current_user_has_project_cap(v.project_id, 'client_decision.record')
+    group by c.author_id, u.display_name
+    order by lower(u.display_name), c.author_id
+$$;
+
+-- "Not yet" needs no words: a client's comment that reopens another may be empty.
+alter table app.comments drop constraint comments_body_check;
+alter table app.comments add constraint comments_body_check check (
+    char_length(body) <= 4000
+    and (body <> '' or (reopens_comment_id is not null and side = 'client' and logged_by is null)));
+
+------------------------------------------------------------------------------------------
+-- 6. History, notifications and live hints
 ------------------------------------------------------------------------------------------
 
 -- 0033's function: `feedback_sent` and `items_approved` also about a round someone added to.
@@ -427,6 +519,9 @@ as $$
             'select studio_id, project_id, ''studio'', null::uuid, ''comments'', null::uuid from {r}
              union all
              select studio_id, project_id, ''user'', assignee_id, ''work'', null::uuid from {r}'
+        when 'comment_disputes' then
+            'select r.studio_id, r.project_id, app.live_comment_audience(c.side, c.status), null::uuid, ''comments'', c.version_id
+             from {r} r join app.comments c on c.id = r.comment_id'
         when 'comment_done' then
             'select studio_id, project_id, ''studio'', null::uuid, ''comments'', null::uuid from {r}
              union all
@@ -502,7 +597,7 @@ do $$
 declare
     t text;
 begin
-    foreach t in array array['comment_done', 'round_additions'] loop
+    foreach t in array array['comment_disputes', 'comment_done', 'round_additions'] loop
         execute format(
             'create trigger %I after insert on app.%I referencing new table as new_rows
              for each statement execute function app.live_capture()', t || '_live_ins', t);
@@ -517,7 +612,7 @@ end
 $$;
 
 ------------------------------------------------------------------------------------------
--- 6. Function grants
+-- 7. Function grants
 ------------------------------------------------------------------------------------------
 
 revoke all on function app.round_touched(uuid) from public;
@@ -526,6 +621,10 @@ revoke all on function app.guard_round_addition() from public;
 revoke all on function app.clear_comment_done() from public;
 revoke all on function app.client_leads(uuid) from public;
 revoke all on function app.notify_client_ready(uuid, timestamptz) from public;
+revoke all on function app.disputed_by(uuid) from public;
+revoke all on function app.client_unsent(uuid) from public;
+grant execute on function app.disputed_by(uuid) to xp_app;
+grant execute on function app.client_unsent(uuid) to xp_app;
 grant execute on function app.joinable_round(uuid) to xp_app;
 grant execute on function app.guard_round_addition() to xp_app;
 grant execute on function app.clear_comment_done() to xp_app;

@@ -34,6 +34,10 @@ pub fn router() -> Router<AppState> {
             "/api/projects/{id}/comments/{cid}/assignee",
             put(set_assignee),
         )
+        .route(
+            "/api/projects/{id}/comments/assign",
+            axum::routing::post(assign_many),
+        )
         .route("/api/projects/{id}/assignable", get(assignable))
 }
 
@@ -44,6 +48,76 @@ pub struct AssigneeBody {
     #[serde(deserialize_with = "crate::routes::milestones::nullable")]
     #[schema(required = true)]
     pub user_id: Option<Uuid>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssignManyBody {
+    /// 1-200 sent comments.
+    pub comment_ids: Vec<Uuid>,
+    pub user_id: Uuid,
+    /// Leave out the comments the client team disagrees on (the default) and name them.
+    #[serde(default = "yes")]
+    pub skip_disputed: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AssignManyAnswer {
+    pub assigned: Vec<Uuid>,
+    /// Not given to anyone: ask the client first.
+    pub disputed: Vec<Uuid>,
+}
+
+/// "Give all 9 to Arjun": all or nothing but for the disputed ones. `422` as the single one, plus
+/// `nothing_to_assign | too_many_items`.
+#[utoipa::path(
+    post, path = "/api/projects/{id}/comments/assign", tag = "review",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id")),
+    request_body = AssignManyBody,
+    responses((status = 200, body = AssignManyAnswer), (status = 400), (status = 404), (status = 422))
+)]
+async fn assign_many(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path(raw): Path<String>,
+    body: Result<Json<AssignManyBody>, JsonRejection>,
+) -> Result<Json<AssignManyAnswer>, ApiError> {
+    let project = parse_project_id(&raw)?;
+    require_in(&p, Cap::CommentAssign, project)?;
+    let now = state.clock.now();
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if body.comment_ids.is_empty() {
+        return Err(ApiError::Unprocessable("nothing_to_assign"));
+    }
+    if body.comment_ids.len() > 200 {
+        return Err(ApiError::Unprocessable("too_many_items"));
+    }
+    let comments: Vec<CommentId> = body.comment_ids.into_iter().map(CommentId).collect();
+    let done = with_user(&state.db, p.user_id, async |c| {
+        outcome(
+            db::assignments::assign_many(
+                c,
+                project,
+                &comments,
+                UserId(body.user_id),
+                body.skip_disputed,
+                p.user_id,
+                now,
+            )
+            .await?,
+        )
+    })
+    .await?;
+    let uuids = |v: Vec<CommentId>| v.into_iter().map(|c| c.as_uuid()).collect();
+    Ok(Json(AssignManyAnswer {
+        assigned: uuids(done.assigned),
+        disputed: uuids(done.disputed),
+    }))
 }
 
 #[utoipa::path(
@@ -131,7 +205,7 @@ async fn assignable(
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(set_assignee, assignable),
-    components(schemas(AssigneeBody, Assignable))
+    paths(set_assignee, assign_many, assignable),
+    components(schemas(AssigneeBody, AssignManyBody, AssignManyAnswer, Assignable))
 )]
 pub struct Doc;

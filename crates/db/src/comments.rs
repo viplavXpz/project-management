@@ -628,6 +628,12 @@ pub async fn edit(
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }
+    // M1: a draft that can no longer be sent is read-only (its author may still delete it).
+    if cur.side == CommentSide::Client
+        && !crate::conflicts::drafts_open(conn, cur.version.as_uuid()).await?
+    {
+        return Ok(Outcome::Refused("not_sendable"));
+    }
     let (new_body, kind) = match rewrite(conn, id, &cur, body, anchor.as_ref(), now).await? {
         Outcome::Done(v) => v,
         Outcome::Refused(code) => return Ok(Outcome::Refused(code)),
@@ -805,6 +811,9 @@ pub async fn set_held_back(
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }
+    if !crate::conflicts::drafts_open(conn, cur.version.as_uuid()).await? {
+        return Ok(Outcome::Refused("not_sendable"));
+    }
     let n = allowing_review_write(conn, async |c| {
         sqlx::query(
             "update app.comments set held_back_by = $2, held_back_at = $3, updated_at = $4 \
@@ -872,6 +881,8 @@ pub struct CommentStudioRow {
     pub whole_version: bool,
     /// Marked done (made, waiting for the next version): by whom and when.
     pub done: Option<(UserId, DateTime<Utc>)>,
+    /// The client people who disagree with it.
+    pub disputed_by: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -911,6 +922,10 @@ pub struct CommentClientRow {
     pub logged: Option<LoggedClient>,
     /// Feedback about the whole version, not its item.
     pub whole_version: bool,
+    /// A colleague disagrees with it.
+    pub disputed: bool,
+    /// A draft that can no longer be sent (the review was approved without it): read-only.
+    pub not_sent: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -943,6 +958,7 @@ const STUDIO_SELECT: &str = "select c.id, c.number, c.side, c.milestone_id, c.ve
      ca.assigned_at, c.addressed_in_version_id, c.reopens_comment_id, c.not_changing_reason, \
      exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id) as has_snapshot, \
      c.whole_version and c.anchor_kind = 'whole' as whole_version, cd.done_by, cd.done_at, \
+     app.disputed_by(c.id) as disputed_by, \
      c.created_at, c.updated_at, ";
 
 const STUDIO_FROM: &str = " from app.comments c \
@@ -1017,6 +1033,7 @@ fn studio_from(row: &PgRow) -> Result<CommentStudioRow, sqlx::Error> {
             (Some(by), Some(at)) => Some((UserId(by), at)),
             _ => None,
         },
+        disputed_by: row.try_get("disputed_by")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -1075,6 +1092,7 @@ const CLIENT_SELECT: &str = "select c.id, c.number, c.milestone_id, c.version_id
      c.author_id, ua.display_name as author_name, c.logged_by is not null as logged, c.body, \
      c.status, c.sent_at, av.client_number as addressed_in_client_number, \
      c.reopens_comment_id, c.not_changing_reason, ob.via, ob.agreed_on, ob.note, \
+     cardinality(app.disputed_by(c.id)) > 0 as disputed, \
      c.whole_version and c.anchor_kind = 'whole' as whole_version, \
      c.deleted_at, c.created_at, c.updated_at, ";
 
@@ -1113,6 +1131,7 @@ fn client_from(
     row: &PgRow,
     me: UserId,
     marks: &std::collections::HashMap<Uuid, (bool, Option<String>)>,
+    drafts_open: bool,
 ) -> Result<Option<CommentClientRow>, sqlx::Error> {
     let status: String = row.try_get("status")?;
     let status = CommentStatus::parse(&status).ok_or_else(|| decode_err("status"))?;
@@ -1164,6 +1183,8 @@ fn client_from(
         held_back_by_name,
         pending_verdict,
         logged: recorded,
+        disputed: row.try_get("disputed")?,
+        not_sent: status == CommentStatus::Pending && !drafts_open,
         whole_version: row.try_get("whole_version")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
@@ -1218,6 +1239,7 @@ pub async fn list_client(
     for origin in origins {
         marks.extend(draft_marks(conn, VersionId(origin)).await?);
     }
+    let drafts_open = crate::conflicts::drafts_open(conn, version.as_uuid()).await?;
     let mut page = ClientPage::default();
     for row in &rows {
         let at = Cursor(row.try_get("updated_at")?, row.try_get("id")?);
@@ -1227,7 +1249,7 @@ pub async fn list_client(
             page.removed.push(CommentId(at.1));
             continue;
         }
-        if let Some(c) = client_from(row, me, &marks)? {
+        if let Some(c) = client_from(row, me, &marks, drafts_open)? {
             page.rows.push(c);
         }
     }
@@ -1255,5 +1277,6 @@ pub async fn get_client(
     };
     let version = VersionId(row.try_get("version_id")?);
     let marks = draft_marks(conn, version).await?;
-    client_from(&row, me, &marks)
+    let open = crate::conflicts::drafts_open(conn, version.as_uuid()).await?;
+    client_from(&row, me, &marks, open)
 }

@@ -42,7 +42,7 @@ use crate::{
     extract::Authed,
     routes::history::{AgreementBody, agreement},
     routes::plans::RecordConfirmationResult,
-    routes::rounds::{BatchChanged, RecordedApprovalAnswer, SentAnswer},
+    routes::rounds::{BatchChanged, RecordedApprovalAnswer, SentAnswer, not_sent},
     scope::{parse_project_id, require_in},
 };
 
@@ -427,6 +427,7 @@ async fn record_parts(
                 (ApproveOutcome::Approved { milestone_done }, client_started) => {
                     RecordedApprovalAnswer {
                         milestone_done,
+                        not_sent: not_sent(c, VersionId(version)).await?,
                         client_started,
                     }
                 }

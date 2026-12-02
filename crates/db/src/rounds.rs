@@ -68,6 +68,9 @@ pub struct SendInput {
     pub expected_drafts: Vec<CommentId>,
     pub expected_verdicts: Vec<CommentId>,
     pub approve_items: Vec<VersionItemId>,
+    /// The drafts to send, out of `expected_drafts`; `None`: all of them. The others stay unsent
+    /// drafts (critique M4: any sender may leave comments out).
+    pub chosen: Option<Vec<CommentId>>,
     /// The round the dialog said the comments would join. When the send would make a new round
     /// instead (the studio started meanwhile), nothing is written ([`SendOutcome::RoundChanged`]).
     pub expected_join: Option<i32>,
@@ -1017,7 +1020,8 @@ pub async fn logged_batch(
 
 /// A client's Send feedback (D2–D9). Refusals: `nothing_to_send`, `cannot_send`,
 /// `extra_round_needs_lead`, `cannot_approve`, `item_not_in_version`, `not_current_review`,
-/// `review_approved`, `project_archived`.
+/// `review_approved`, `project_archived`, `not_shown` (a chosen draft the dialog did not show),
+/// `pending_comments` (the approvals would complete the review while drafts are left out).
 pub async fn send(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -1059,6 +1063,21 @@ pub async fn send(
             verdicts,
         });
     }
+    // The chosen set (M4), checked against what was shown.
+    let (drafts, left_out) = match &input.chosen {
+        None => (drafts, false),
+        Some(chosen) => {
+            if chosen.iter().any(|c| !draft_ids.contains(c)) {
+                return Ok(SendOutcome::Refused("not_shown"));
+            }
+            let kept: Vec<_> = drafts
+                .into_iter()
+                .filter(|(id, _)| chosen.contains(id))
+                .collect();
+            let left = kept.len() < draft_ids.len();
+            (kept, left)
+        }
+    };
     if drafts.is_empty() && verdicts.is_empty() && input.approve_items.is_empty() {
         return Ok(SendOutcome::Refused("nothing_to_send"));
     }
@@ -1104,11 +1123,15 @@ pub async fn send(
     // C-5 (coordinator ruling): one send may not both send comments and complete the review
     // (the comments would be left open on an approved review). The comments go first, or the
     // approval waits for the studio's answer.
-    if round != RoundPlan::None
+    if (round != RoundPlan::None || left_out)
         && !approvals.is_empty()
         && would_complete(conn, t.milestone, version, &approvals).await?
     {
-        return Ok(SendOutcome::Refused("send_comments_first"));
+        return Ok(SendOutcome::Refused(if left_out {
+            "pending_comments"
+        } else {
+            "send_comments_first"
+        }));
     }
     let plan = SendPlan {
         project,
@@ -1241,6 +1264,18 @@ pub async fn record_approval(
     let o = approve_inner(conn, project, recorder, version, Some(agreement), now).await?;
     let started = matches!(o, ApproveOutcome::Approved { .. }) && before;
     Ok((o, started))
+}
+
+/// The unsent client comments of `version` by author, for a person about to record an approval
+/// (critique M1): names and counts, never text (`app.client_unsent`).
+pub async fn client_unsent(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as("select name, n from app.client_unsent($1)")
+        .bind(version.as_uuid())
+        .fetch_all(conn)
+        .await
 }
 
 /// What the studio may know of the client having started on a version (D24 signal, one bit):

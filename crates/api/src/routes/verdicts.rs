@@ -138,6 +138,8 @@ impl ReopenAnchorBody {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ReopenBody {
     pub item_id: Uuid,
+    /// What is still missing. May be empty or absent ("Not yet"): the studio then reads "no text".
+    #[serde(default)]
     pub body: String,
     pub anchor: ReopenAnchorBody,
 }

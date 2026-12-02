@@ -17,17 +17,17 @@ fn comment(w: &W, c: Uuid, tail: &str) -> String {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn late_send_joins_and_the_panel_says_so(pool: PgPool) {
     let w = w(pool).await;
-    w.draft(w.items[0], w.kiran).await;
-    w.draft(w.items[0], w.kiran).await;
-    w.draft(w.items[1], w.riya).await;
+    let c1 = w.draft(w.items[0], w.kiran).await;
+    let c2 = w.draft(w.items[0], w.kiran).await;
+    let c3 = w.draft(w.items[1], w.riya).await;
     let p = w.panel(&w.riya_s).await;
     assert_eq!(p["joins_round"], Value::Null);
     assert!(p.as_object().unwrap().contains_key("joins_round"));
     assert_eq!(
         p["unsent"],
         json!([
-            { "name": "Riya", "mine": true, "count": 1 },
-            { "name": "Kiran", "mine": false, "count": 2 },
+            { "name": "Riya", "mine": true, "count": 1, "done": false, "drafts": [c3] },
+            { "name": "Kiran", "mine": false, "count": 2, "done": false, "drafts": [c1, c2] },
         ])
     );
     let (_, sent) = w.send(&w.riya_s, &[]).await;
@@ -140,7 +140,11 @@ async fn done_never_reaches_a_client(pool: PgPool) {
     let after = reads().await;
     assert_eq!(after, before);
     let mut k = Vec::new();
-    after.iter().for_each(|v| keys(v, &mut k));
+    // (The round panel's own `done` is about "I'm done".)
+    after
+        .iter()
+        .filter(|v| v.get("ready").is_none())
+        .for_each(|v| keys(v, &mut k));
     assert!(!k.contains(&"done".to_string()) && !k.contains(&"done_comments".to_string()));
 
     // The studio: the comment, My work, the fixes feed.
@@ -245,7 +249,7 @@ async fn ready_tells_the_leads_and_nobody_else(pool: PgPool) {
     // Riya leads; Sam's own role may send. Never the reader.
     assert_eq!(
         p["ready"],
-        json!({ "leads": ["Riya", "Sam"], "may_tell": true })
+        json!({ "leads": ["Riya", "Sam"], "done": false, "done_people": [], "may_tell": true })
     );
     let uri = w.v("ready");
     for s in [&w.lena_s, &w.arun_s, &w.sender_s] {
@@ -279,8 +283,11 @@ async fn ready_tells_the_leads_and_nobody_else(pool: PgPool) {
     let p = w.panel(&w.kiran_s).await;
     assert_eq!(p["ready"]["may_tell"], false);
     assert!(p["ready"]["told_at"].is_string());
-    // Only their own: Riya's panel does not show Kiran's press, the studio's has no such key.
-    assert!(w.panel(&w.riya_s).await["ready"].get("told_at").is_none());
+    assert_eq!(p["ready"]["done"], true);
+    // The team sees who is done (M4); the studio's panel has no such key.
+    let lead = w.panel(&w.riya_s).await;
+    assert_eq!(lead["ready"]["done_people"], json!(["Kiran"]));
+    assert!(lead["ready"].get("told_at").is_none());
     assert!(w.panel(&w.lena_s).await.get("ready").is_none());
     assert_eq!(w.n("select count(*) from app.audit_events").await, audits);
 
@@ -602,4 +609,338 @@ async fn the_record_limit_counts_parts(pool: PgPool) {
     body.as_object_mut().unwrap().remove("approve_version");
     let (status, _) = w.call(Method::POST, &uri, &w.lena_s, Some(body)).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// M4: the sender chooses out of what was shown. What is left out stays a draft and may join.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_sender_chooses_what_goes(pool: PgPool) {
+    let w = w(pool).await;
+    let mine = w.draft(w.items[0], w.kiran).await;
+    let riyas = w.draft(w.items[0], w.riya).await;
+    let uri = w.v("send-feedback");
+    let send = async |s: &str, body: Value| w.call(Method::POST, &uri, s, Some(body)).await;
+    // The batch check still covers everything shown, not only the chosen ones.
+    let (status, body) = send(&w.kiran_s, json!({ "drafts": [mine], "chosen": [mine] })).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!("batch_changed"))
+    );
+    assert_eq!(
+        send(
+            &w.kiran_s,
+            json!({ "drafts": [mine, riyas], "chosen": [Uuid::now_v7()] })
+        )
+        .await,
+        unprocessable("not_shown")
+    );
+    assert_eq!(
+        send(&w.kiran_s, json!({ "drafts": [mine, riyas], "chosen": [] })).await,
+        unprocessable("nothing_to_send")
+    );
+    let (status, sent) = send(
+        &w.kiran_s,
+        json!({ "drafts": [mine, riyas], "chosen": [mine] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(w.status_of(mine).await, "open");
+    assert_eq!(w.status_of(riyas).await, "pending");
+    // Nothing of hers reached the studio.
+    let (_, studio) = w.call(Method::GET, &w.v("comments"), &w.lena_s, None).await;
+    assert_eq!(studio["comments"].as_array().unwrap().len(), 1);
+    // Leaving a comment out is no way past "send your comments first".
+    assert_eq!(
+        send(
+            &w.riya_s,
+            json!({ "drafts": [riyas], "chosen": [], "approve_items": w.items })
+        )
+        .await,
+        unprocessable("pending_comments")
+    );
+    // Hers joins the same round.
+    let (_, sent) = w.send(&w.riya_s, &[]).await;
+    assert_eq!(
+        (&sent["joined"], &sent["number"]),
+        (&json!(true), &json!(1))
+    );
+
+    // "I'm done" holds until the person writes again.
+    let c = w.draft(w.items[0], w.kiran).await;
+    sqlx::query("update app.comments set updated_at = $1 where id = $2")
+        .bind(t0() - chrono::Duration::minutes(5))
+        .bind(c)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    w.call(Method::POST, &w.v("ready"), &w.kiran_s, None).await;
+    assert_eq!(w.panel(&w.riya_s).await["unsent"][0]["done"], true);
+    sqlx::query("update app.comments set updated_at = $1 where id = $2")
+        .bind(t0() + chrono::Duration::minutes(5))
+        .bind(c)
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(w.panel(&w.riya_s).await["unsent"][0]["done"], false);
+    assert_eq!(w.panel(&w.kiran_s).await["ready"]["may_tell"], true);
+}
+
+/// M3: a "Disagree" lives through the send; the studio learns of it only with the comment.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_disagreement_survives_the_send(pool: PgPool) {
+    let w = w(pool).await;
+    let logo = w.draft(w.items[0], w.kiran).await;
+    let cap = w.draft(w.items[0], w.kiran).await;
+    let uri = comment(&w, logo, "disagree");
+    let put = async |s: &str, on: bool| {
+        w.call(Method::PUT, &uri, s, Some(json!({ "disagree": on })))
+            .await
+    };
+    assert_eq!(put(&w.lena_s, true).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(put(&w.kiran_s, true).await, unprocessable("own_comment"));
+    let audits = w.n("select count(*) from app.audit_events").await;
+    let studio_hints = "select count(*) from app.live_events where audience in ('studio', 'both')";
+    let hints = w.n(studio_hints).await;
+    assert_eq!(put(&w.riya_s, true).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(put(&w.riya_s, true).await.0, StatusCode::NO_CONTENT);
+    // Before the send: the client team only, no audit, no hint to the studio.
+    assert_eq!(w.n("select count(*) from app.audit_events").await, audits);
+    assert_eq!(w.n(studio_hints).await, hints);
+    let seen: i64 = db::tx::with_user(&w.h.db.app, w.lena, async |c| {
+        sqlx::query_scalar("select count(*) from app.comment_disputes")
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 0);
+    let (_, list) = w
+        .call(Method::GET, &w.v("comments"), &w.kiran_s, None)
+        .await;
+    assert_eq!(
+        list["disputes"],
+        json!([{ "comment_id": logo, "by": ["Riya"], "mine": false }])
+    );
+    assert_eq!(w.send(&w.riya_s, &[]).await.0, StatusCode::OK);
+    for s in [&w.riya_s, &w.lena_s] {
+        let (_, list) = w.call(Method::GET, &w.v("comments"), s, None).await;
+        assert_eq!(list["comments"][0]["disputed"], true, "{list}");
+        assert_eq!(list["comments"][1]["disputed"], false);
+    }
+    let (_, list) = w.call(Method::GET, &w.v("comments"), &w.lena_s, None).await;
+    assert_eq!(list["comments"][0]["disputed_by"], json!(["Riya"]));
+
+    // "Give all" leaves it out and says so; asked to, it takes it too.
+    let assign = format!("/api/projects/{}/comments/assign", w.p1);
+    let give = async |s: &str, body: Value| w.call(Method::POST, &assign, s, Some(body)).await;
+    let all = json!({ "comment_ids": [logo, cap], "user_id": w.lena });
+    for s in [&w.riya_s, &w.arun_s] {
+        assert_eq!(give(s, all.clone()).await.0, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(
+        give(
+            &w.lena_s,
+            json!({ "comment_ids": [cap, Uuid::now_v7()], "user_id": w.lena })
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(w.n("select count(*) from app.comment_assignments").await, 0);
+    assert_eq!(
+        give(&w.lena_s, all).await,
+        (
+            StatusCode::OK,
+            json!({ "assigned": [cap], "disputed": [logo] })
+        )
+    );
+    let forced = json!({ "comment_ids": [logo], "user_id": w.lena, "skip_disputed": false });
+    assert_eq!(give(&w.lena_s, forced).await.1["assigned"], json!([logo]));
+}
+
+/// M1 both sides: how many unsent comments by whom (never their text), then "not sent" and
+/// read-only; and an approval the client did not give in the portal is never shown as theirs.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_recorded_approval_is_told_as_it_was(pool: PgPool) {
+    let w = w(pool).await;
+    let a = w.draft(w.items[0], w.kiran).await;
+    w.draft(w.items[1], w.kiran).await;
+    let check = w.v("approval-check");
+    for s in [&w.riya_s, &w.arun_s] {
+        assert_eq!(
+            w.call(Method::GET, &check, s, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let want = json!([{ "name": "Kiran", "count": 2 }]);
+    assert_eq!(
+        w.call(Method::GET, &check, &w.lena_s, None).await,
+        (StatusCode::OK, json!({ "not_sent": want }))
+    );
+    // An artist cannot ask the database either.
+    let arun: i64 = db::tx::with_user(&w.h.db.app, w.kiran, async |c| {
+        sqlx::query_scalar("select count(*) from app.client_unsent($1)")
+            .bind(w.v1)
+            .fetch_one(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(arun, 0);
+    let (status, body) = w
+        .call(
+            Method::POST,
+            &w.v("record-approval"),
+            &w.lena_s,
+            Some(json!({ "agreed": agreed() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["not_sent"], want);
+
+    let (_, list) = w
+        .call(Method::GET, &w.v("comments"), &w.kiran_s, None)
+        .await;
+    assert_eq!(list["comments"][0]["not_sent"], true);
+    assert_eq!(list["comments"][0]["status"], "draft");
+    let p = w.panel(&w.kiran_s).await;
+    assert_eq!((&p["drafts"], &p["unsent"]), (&json!([]), &json!([])));
+    let one = format!("/api/projects/{}/comments/{a}", w.p1);
+    assert_eq!(
+        w.call(
+            Method::PATCH,
+            &one,
+            &w.kiran_s,
+            Some(json!({ "body": "x" }))
+        )
+        .await,
+        unprocessable("not_sendable")
+    );
+    assert_eq!(
+        w.call(
+            Method::PUT,
+            &comment(&w, a, "held-back"),
+            &w.riya_s,
+            Some(json!({ "held": true }))
+        )
+        .await,
+        unprocessable("not_sendable")
+    );
+    assert_eq!(
+        w.call(
+            Method::PUT,
+            &comment(&w, a, "disagree"),
+            &w.riya_s,
+            Some(json!({ "disagree": true }))
+        )
+        .await,
+        unprocessable("comment_closed")
+    );
+
+    // How: everywhere the same; the studio person only while they are the contact.
+    let hows = async || {
+        let uris = [
+            w.v("round"),
+            format!("/api/projects/{}/review", w.p1),
+            format!("/api/projects/{}/progress", w.p1),
+            format!("/api/projects/{}/history", w.p1),
+        ];
+        let mut out = Vec::new();
+        for uri in uris {
+            let (status, b) = w.call(Method::GET, &uri, &w.riya_s, None).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            out.push(b);
+        }
+        let how = vec![
+            out[0]["approved"]["how"].clone(),
+            out[1]["milestones"][0]["approved_how"].clone(),
+            out[2]["latest_seen"]["approved_how"].clone(),
+            out[3][0]["approved_how"].clone(),
+        ];
+        (how, out)
+    };
+    let mut recorded = json!({ "how": "recorded", "via": "call", "agreed_on": "2026-12-01",
+                               "note": "Agreed on the review call." });
+    let contact = async |who: Option<Uuid>| {
+        sqlx::query("update app.projects set contact_user_id = $1")
+            .bind(who)
+            .execute(&w.h.db.admin)
+            .await
+            .unwrap();
+    };
+    contact(None).await;
+    let (how, all) = hows().await;
+    assert!(how.iter().all(|h| *h == recorded), "{how:?}");
+    assert!(!json!(all).to_string().contains("Lena"));
+    contact(Some(w.lena.as_uuid())).await;
+    recorded["added_by"] = json!("Lena");
+    let (how, _) = hows().await;
+    assert!(how.iter().all(|h| *h == recorded), "{how:?}");
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_portal_approval_names_the_person(pool: PgPool) {
+    let w = w(pool).await;
+    w.call(Method::POST, &w.v("approve"), &w.riya_s, None).await;
+    for (s, you) in [(&w.riya_s, true), (&w.kiran_s, false)] {
+        assert_eq!(
+            w.panel(s).await["approved"]["how"],
+            json!({ "how": "portal", "name": "Riya", "by_you": you })
+        );
+    }
+}
+
+/// M10: "Not yet" without words. Any other comment still needs some.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn not_yet_may_be_empty(pool: PgPool) {
+    let w = w(pool).await;
+    let c = w.draft(w.items[0], w.kiran).await;
+    w.send(&w.riya_s, &[]).await;
+    let v2 = w.v2().await;
+    w.call(
+        Method::PUT,
+        &w.vv(v2, &format!("addresses/{c}")),
+        &w.lena_s,
+        None,
+    )
+    .await;
+    w.call(Method::POST, &w.vv(v2, "share"), &w.lena_s, None)
+        .await;
+    let item: Uuid = sqlx::query_scalar(
+        "select id from app.version_items where version_id = $1 and slot_id = $2",
+    )
+    .bind(v2)
+    .bind(w.slots[0])
+    .fetch_one(&w.h.db.admin)
+    .await
+    .unwrap();
+    let whole = json!({ "item_id": item, "anchor": { "kind": "whole" } });
+    let (status, body) = w
+        .call(
+            Method::POST,
+            &comment(&w, c, "reopen"),
+            &w.kiran_s,
+            Some(whole),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let empty = json!({ "item_id": item, "body": " ", "anchor": { "kind": "whole" } });
+    assert_eq!(
+        w.call(Method::POST, &w.vv(v2, "comments"), &w.kiran_s, Some(empty))
+            .await,
+        unprocessable("empty_comment")
+    );
+    let (status, sent) = w.send_on(&w.riya_s, v2, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    assert_eq!(w.status_of(c).await, "reopened");
+    let (_, list) = w
+        .call(Method::GET, &w.vv(v2, "comments"), &w.lena_s, None)
+        .await;
+    let row = list["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == body["id"])
+        .unwrap()
+        .clone();
+    assert_eq!((&row["no_text"], &row["body"]), (&json!(true), &json!("")));
 }
