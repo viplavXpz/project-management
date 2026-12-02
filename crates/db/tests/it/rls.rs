@@ -538,7 +538,7 @@ async fn populate_everything(w: &World) {
         "insert into app.comment_disputes (comment_id, user_id, studio_id, project_id, created_at) \
          select id, $2, studio_id, project_id, now() from app.comments where id = $1",
         "insert into app.round_additions (id, studio_id, project_id, round_id, added_by, added_at,          comment_count) select uuidv7(), studio_id, project_id, round_id, author_id, now(), 1          from app.comments where id = $1 and $2::uuid is not null",
-        "insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at)          select version_id, author_id, studio_id, project_id, now() from app.comments          where id = $1 and $2::uuid is not null",
+        "insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at, done_at)          select version_id, author_id, studio_id, project_id, now(), now() from app.comments          where id = $1 and $2::uuid is not null",
     ] {
         sqlx::query(sql)
             .bind(sent)

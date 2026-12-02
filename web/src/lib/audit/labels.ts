@@ -74,6 +74,7 @@ export const LABELS: Record<string, string> = {
 	'round.sent': 'Sent a review round',
 	'round.added': 'Added comments to a review round',
 	'comment.done': 'Marked a comment done or not done',
+	'comment.disagreed': 'Disagreed with a comment, or no longer',
 	'round.not_counted': 'Did not count a review round',
 	'extra_round.requested': 'Asked for an extra review round',
 	'extra_round.approved': 'Decided an extra review round',

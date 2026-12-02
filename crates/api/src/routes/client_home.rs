@@ -104,7 +104,13 @@ async fn home(
             .await?
             .unwrap_or_default();
         let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT, &p).await?;
-        let ids: Vec<_> = loaded.detailed.iter().map(|h| h.id).collect();
+        // Only a recorded decision can name the contact (`ApprovalHow`).
+        let ids: Vec<_> = loaded
+            .detailed
+            .iter()
+            .filter(|h| h.recent.iter().any(|r| r.on_behalf.is_some()))
+            .map(|h| h.id)
+            .collect();
         let contacts = db::contact::recording_contacts(c, &ids).await?;
         Ok::<_, sqlx::Error>((name, loaded, contacts))
     })
