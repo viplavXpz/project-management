@@ -195,3 +195,10 @@ begin
 end
 $$;
 
+
+-- XSEC-13: the older sign-in overloads are superseded and nothing calls them any more (the Rust
+-- code uses the 12-argument verify and the 14-argument send reservation; no other function
+-- calls any of these three). Dropping them takes their execute grants to xp_app with them.
+drop function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer);
+drop function app.auth_verify_otp(uuid, bytea, bytea, timestamptz, integer, integer, interval);
+drop function app.auth_otp_reserve_send(uuid, text, inet, timestamptz, interval, integer, interval, integer);

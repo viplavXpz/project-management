@@ -445,7 +445,7 @@ async fn populate_everything(w: &World) {
     .await
     .unwrap();
     let reserved: bool = sqlx::query_scalar(
-        "select app.auth_otp_reserve_send($1, 'riya@kestrel.com', $2::inet, $3, $4, 3, $5, 10)",
+        "select allowed from app.auth_otp_reserve_send($1, 'riya@kestrel.com', $2::inet, $3, decode('01', 'hex'), null, null, null, $4, 3, $4, 3, $5, 10)",
     )
     .bind(w.s.id.as_uuid())
     .bind("203.0.113.9")
@@ -1013,16 +1013,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_find_user_by_google_sub",
         "auth_find_user_by_identifier",
         "auth_known_device_gen",
-        "auth_otp_reserve_send",
-        // FX1 (SEC-2): the per-browser send limits (12 arguments).
+        // FX1 (SEC-2): the per-browser send limits. The older overloads are gone (XSEC-13).
         "auth_otp_reserve_send",
         "auth_purge",
         "auth_single_studio_id",
         "auth_touch_session",
-        "auth_verify_otp",
-        // Plan 8 H6: the capped overload (7 arguments).
-        "auth_verify_otp",
-        // FX1 (SEC-1): with the cross-browser throttles (10 arguments).
+        // FX1 (SEC-1): with the throttles. The older overloads are gone (XSEC-13).
         "auth_verify_otp",
         "can_create_projects",
         "client_draft_marks",
@@ -1860,7 +1856,7 @@ async fn otp_verify_enforces_binding_expiry_and_attempts(pool: PgPool) {
     let create =
         "select app.auth_create_otp_challenge($1, 'riya@kestrel.com', 'email', $2, $3, $4)";
     let verify =
-        "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, 5)";
+        "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, 5, 1000, interval '1 day', null, 1000, 1000, null, null) \n         where outcome = 'ok'";
     let new_challenge = async || -> Uuid {
         sqlx::query_scalar(create)
             .bind(w.s.id.as_uuid())
@@ -1943,7 +1939,9 @@ async fn otp_verify_enforces_binding_expiry_and_attempts(pool: PgPool) {
 async fn otp_send_reservation_limits(pool: PgPool) {
     let w = world(pool).await;
     let reserve = async |ident: &str, ip: Option<&str>, now: DateTime<Utc>| -> bool {
-        sqlx::query_scalar("select app.auth_otp_reserve_send($1, $2, $3::inet, $4, $5, 3, $6, 4)")
+        sqlx::query_scalar(
+            "select allowed from app.auth_otp_reserve_send($1, $2, $3::inet, $4, decode('01', 'hex'),              null, null, null, $5, 3, $5, 3, $6, 4)",
+        )
             .bind(w.s.id.as_uuid())
             .bind(ident)
             .bind(ip)
