@@ -16,10 +16,14 @@ use crate::notify::remind::effective_due;
 use crate::planning::{ChangeKind, Health, MilestoneFacts, MilestoneKind, Stage, WorkStatus};
 use crate::schedule::Calendar;
 
-/// What a row is about. The first eight need the studio; the last three wait on the client.
+/// What a row is about. The last three wait on the client; the others need the studio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StudioItemKind {
+    /// An agreed date passed and the work is still the studio's.
+    LateWork,
+    /// The client said something in the plan does not work (slice S3 fills these).
+    PlanQuestion,
     /// The client asked for a round past the limit: say yes or no.
     ExtraRound,
     /// Sent client comments nobody is working on.
@@ -57,7 +61,11 @@ impl From<NeedKind> for StudioItemKind {
 /// row's button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum StudioAction {
+pub enum HomeAction {
+    /// Tell the client in one sentence why it is late: `PUT …/note`.
+    WriteReason,
+    /// Answer the client's question about the plan (slice S3).
+    AnswerPlanQuestion,
     /// `PUT …/comments/{cid}/assignee` for each of `comment_ids`.
     AssignComments,
     /// `POST …/versions/{version_id}/share`.
@@ -94,6 +102,9 @@ pub struct InvitedPerson {
     /// The invitation ran out: it has to be sent again.
     pub expired: bool,
 }
+
+/// How many booked things a double-booking row names.
+pub const MAX_BOOKED: usize = 5;
 
 /// One of the things a person is booked on at the same time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -174,6 +185,10 @@ pub struct StudioItem {
     /// A date change: the date asked for; a double-booking: its last day.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<NaiveDate>,
+    /// `late_work`: the client has been given a reason (a studio note posted on or after the agreed
+    /// day).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_told: Option<bool>,
     /// `client_not_signed_in`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invited: Option<Vec<InvitedPerson>>,
@@ -184,6 +199,9 @@ pub struct StudioItem {
     pub person_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub booked: Option<Vec<BookedWork>>,
+    /// How many things in all: `booked` holds the first [`MAX_BOOKED`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub booked_count: Option<u32>,
     /// Waiting rows: somebody at the client can answer it in the portal. `false`: only the studio
     /// can record it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -205,7 +223,7 @@ pub struct StudioItem {
     pub overdue_days: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_date: Option<NewDateSuggestion>,
-    pub actions: Vec<StudioAction>,
+    pub actions: Vec<HomeAction>,
 }
 
 impl StudioItem {
@@ -233,10 +251,12 @@ impl StudioItem {
             change_kind: None,
             from: None,
             to: None,
+            client_told: None,
             invited: None,
             person_id: None,
             person_name: None,
             booked: None,
+            booked_count: None,
             client_can_answer: None,
             blocked_by_plan: None,
             since_on: None,
@@ -270,6 +290,8 @@ pub enum HealthReasonCode {
     MilestoneLate,
     /// A date change is not answered yet (At risk).
     DateChangeWaiting,
+    /// The plan puts the next version after the agreed date (At risk).
+    VersionAfterAgreed,
     /// A milestone passed its planned end, which nobody was promised (At risk).
     MilestoneOverrun,
 }
@@ -282,7 +304,8 @@ pub struct HealthReasonView {
     pub milestone_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub milestone_name: Option<String>,
-    /// The day that passed (`milestone_late`, `milestone_overrun`).
+    /// The day that passed (`milestone_late`, `milestone_overrun`), or the agreed date
+    /// (`version_after_agreed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_on: Option<NaiveDate>,
     /// `milestone_late`: the day was agreed with the client.
@@ -290,6 +313,9 @@ pub struct HealthReasonView {
     pub agreed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overdue_days: Option<i64>,
+    /// `version_after_agreed`: when the plan has the version ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_on: Option<NaiveDate>,
     /// `date_change_waiting`: the date asked for (absent when a removal is asked for).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asked_date: Option<NaiveDate>,
@@ -322,24 +348,35 @@ pub struct RunningProject {
     pub delivery_date: Option<NaiveDate>,
 }
 
-/// "Needs you" order: by what blocks others most (the order of [`StudioItemKind`]), the one that
-/// waits longest first, then by name.
-pub fn sort_needs_you(items: &mut [StudioItem]) {
+/// How much a "needs you" row costs by waiting, on `today`: late first (the longest late first),
+/// then due today, then by the day it is due, then what has no day (the oldest first); archiving
+/// something delivered comes last. A client's own late answer is not the studio's lateness, so
+/// it has no day here. A double-booking is due on its first day.
+fn cost(i: &StudioItem, today: NaiveDate) -> (u8, Option<NaiveDate>, Option<NaiveDate>) {
+    let day = match i.kind {
+        StudioItemKind::DeliveredArchive => return (4, i.since_on, None),
+        StudioItemKind::ClientLate => None,
+        StudioItemKind::DoubleBooking => i.from.map(|f| f.max(today)),
+        _ => i.due_on,
+    };
+    match day {
+        Some(d) if d < today => (0, Some(d), i.since_on),
+        Some(d) if d == today => (1, Some(d), i.since_on),
+        Some(d) => (2, Some(d), i.since_on),
+        None => (3, i.since_on, None),
+    }
+}
+
+/// "Needs you" order: what costs most first ([`cost`]), never by kind; kind, name and key only
+/// break ties.
+pub fn sort_needs_you(items: &mut [StudioItem], today: NaiveDate) {
     items.sort_by(|a, b| {
-        (
-            a.kind,
-            a.since_on.is_none(),
-            a.since_on,
-            &a.project_name,
-            &a.key,
-        )
-            .cmp(&(
-                b.kind,
-                b.since_on.is_none(),
-                b.since_on,
-                &b.project_name,
-                &b.key,
-            ))
+        (cost(a, today), a.kind, &a.project_name, &a.key).cmp(&(
+            cost(b, today),
+            b.kind,
+            &b.project_name,
+            &b.key,
+        ))
     });
 }
 
@@ -377,11 +414,13 @@ pub fn sort_running(rows: &mut [RunningProject]) {
 }
 
 /// Which milestone a client delay of `days` on the milestone at `position` pushes, and to which
-/// day: the first one from there on that is not done and has an agreed date.
+/// day: the first one from there on that is not done and has an agreed date. Never a day that has
+/// passed: a date already missed moves to the next working day at the earliest.
 pub fn pushed_by_delay(
     milestones: &[MilestoneFacts],
     position: i32,
     days: i64,
+    today: NaiveDate,
     cal: &Calendar,
 ) -> Option<(i32, NaiveDate, NaiveDate)> {
     milestones
@@ -390,7 +429,8 @@ pub fn pushed_by_delay(
         .filter_map(|m| m.agreed_date.map(|agreed| (m.position, agreed)))
         .min()
         .map(|(p, agreed)| {
-            let moved = agreed + chrono::Duration::days(days);
+            let moved =
+                (agreed + chrono::Duration::days(days)).max(today + chrono::Duration::days(1));
             (p, agreed, effective_due(moved, cal))
         })
 }
@@ -417,22 +457,41 @@ mod tests {
     }
 
     #[test]
-    fn needs_you_is_by_kind_then_age() {
-        let item = |kind, since, key: &str| StudioItem {
-            since_on: since,
+    fn needs_you_is_by_cost_not_kind() {
+        use StudioItemKind as K;
+        let item = |kind, since: Option<u32>, due: Option<u32>, key: &str| StudioItem {
+            since_on: since.map(d),
+            due_on: due.map(d),
             ..StudioItem::new(kind, key.into())
         };
-        use StudioItemKind::{ExtraRound, PlanNotSent, UnassignedFeedback};
         let mut items = vec![
-            item(PlanNotSent, Some(d(1)), "plan"),
-            item(UnassignedFeedback, None, "unknown"),
-            item(UnassignedFeedback, Some(d(4)), "new"),
-            item(UnassignedFeedback, Some(d(2)), "old"),
-            item(ExtraRound, Some(d(5)), "extra"),
+            item(K::DeliveredArchive, Some(1), None, "archive"),
+            item(K::ExtraRound, Some(5), Some(20), "extra"),
+            item(K::PlanNotSent, Some(1), None, "plan"),
+            item(K::ClientLate, Some(6), Some(2), "their delay"),
+            item(K::VersionReadyToShare, Some(7), Some(8), "today"),
+            item(K::UnassignedFeedback, Some(7), Some(7), "one day late"),
+            item(K::LateWork, None, Some(3), "five days late"),
+            StudioItem {
+                from: Some(d(9)),
+                ..item(K::DoubleBooking, Some(9), None, "tomorrow")
+            },
         ];
-        sort_needs_you(&mut items);
+        sort_needs_you(&mut items, d(8));
         let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, ["extra", "old", "new", "unknown", "plan"]);
+        assert_eq!(
+            keys,
+            [
+                "five days late",
+                "one day late",
+                "today",
+                "tomorrow",
+                "extra",
+                "plan",
+                "their delay",
+                "archive"
+            ]
+        );
     }
 
     #[test]
@@ -464,7 +523,15 @@ mod tests {
             holidays: &[],
         };
         // Fri 11 + 2 days is a Sunday: Monday 14.
-        assert_eq!(pushed_by_delay(&ms, 1, 2, &cal), Some((3, d(11), d(14))));
-        assert_eq!(pushed_by_delay(&ms, 4, 2, &cal), None);
+        assert_eq!(
+            pushed_by_delay(&ms, 1, 2, d(8), &cal),
+            Some((3, d(11), d(14)))
+        );
+        // Asked for after the date has gone: tomorrow, not a day in the past.
+        assert_eq!(
+            pushed_by_delay(&ms, 1, 2, d(16), &cal),
+            Some((3, d(11), d(17)))
+        );
+        assert_eq!(pushed_by_delay(&ms, 4, 2, d(8), &cal), None);
     }
 }

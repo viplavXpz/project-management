@@ -26,8 +26,8 @@ use domain::planning::{ChangeKind, MilestoneKind, WorkStatus, today_ist};
 use domain::principal::Side;
 use domain::review::ReviewState;
 use domain::studio_home::{
-    BookedWork, HealthReasonCode, HealthReasonView, InvitedPerson, NewDateSuggestion, NextDate,
-    RunningProject, StudioAction, StudioItem, StudioItemKind,
+    BookedWork, HealthReasonCode, HealthReasonView, HomeAction, InvitedPerson, NewDateSuggestion,
+    NextDate, RunningProject, StudioItem, StudioItemKind,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -358,7 +358,7 @@ async fn overview(
         StudioHomeView,
         StudioItem,
         StudioItemKind,
-        StudioAction,
+        HomeAction,
         InvitedPerson,
         BookedWork,
         NewDateSuggestion,

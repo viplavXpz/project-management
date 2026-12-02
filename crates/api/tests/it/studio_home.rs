@@ -161,7 +161,11 @@ async fn home_lists_things_not_turns(pool: PgPool) {
     assert_eq!(home["today"], "2026-12-01");
     assert_eq!(
         kinds(&home["needs_you"]),
-        vec![pair("unassigned_feedback", "Beta")]
+        // Beta's two agreed days passed; only the look review is still open.
+        vec![
+            pair("late_work", "Beta"),
+            pair("unassigned_feedback", "Beta")
+        ]
     );
     // Due first; one project's rows of a day keep the client's own order.
     assert_eq!(
@@ -535,6 +539,101 @@ async fn a_double_booking_names_the_person_and_the_work(pool: PgPool) {
     }
 }
 
+/// Critique S10 and owner answer 5: late work is in "Needs you", with whether the client has been
+/// told why; the Lead's sentence is the studio note, and the client reads it with "Late".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn late_work_asks_for_the_sentence_the_client_reads(pool: PgPool) {
+    let w = world(pool).await;
+    let note = format!("/api/projects/{}/note", w.w.beta);
+    let post = async |body: &str| {
+        let (status, answer) = w
+            .call(Method::PUT, &note, &w.lena, Some(json!({ "body": body })))
+            .await;
+        assert!(status.is_success(), "{status} {answer}");
+    };
+    let client =
+        async || w.get(&format!("/api/projects/{}", w.w.beta), &w.riya).await["late"].clone();
+    let row = w.needs("late_work").await;
+    assert_eq!(row.len(), 1);
+    assert_eq!(row[0]["milestone_name"], "Look review");
+    assert_eq!(row[0]["due_on"], "2026-11-25");
+    assert_eq!(row[0]["overdue_days"], 6);
+    assert_eq!(row[0]["client_told"], false);
+    assert_eq!(row[0]["client_number"], 1);
+    assert_eq!(row[0]["actions"], json!(["write_reason", "ask_new_date"]));
+    assert_eq!(client().await["reason"], Value::Null);
+
+    post("The label artwork reached us late.").await;
+    let row = w.needs("late_work").await;
+    assert_eq!(row[0]["client_told"], true);
+    assert_eq!(row[0]["actions"], json!(["ask_new_date"]));
+    assert_eq!(
+        client().await["reason"],
+        "The label artwork reached us late."
+    );
+
+    // A note from before the date was missed is about something else.
+    sqlx::query("update app.studio_notes set posted_at = '2026-11-20 09:00+00'")
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(w.needs("late_work").await[0]["client_told"], false);
+    assert_eq!(client().await["reason"], Value::Null);
+}
+
+/// Critique S12: one row per person and period, however many things overlap.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn forty_overlapping_milestones_are_one_row(pool: PgPool) {
+    let w = world(pool).await;
+    let s = &w.h.studio;
+    let arjun = s
+        .staff("Arjun", "arjun@xperie.nz", w.h.roles.artist)
+        .await
+        .unwrap();
+    s.assign(w.w.alpha, arjun).await.unwrap();
+    for n in 0..40 {
+        let m = s
+            .milestone(
+                w.w.alpha,
+                100 + n,
+                &format!("Work {n}"),
+                MilestoneKind::Internal,
+                d(7) + Duration::days(i64::from(n % 5)),
+                d(18) + Duration::days(i64::from(n % 3)),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "insert into app.milestone_assignees (studio_id, project_id, milestone_id, user_id) \
+             values ($1, $2, $3, $4)",
+        )
+        .bind(s.id.as_uuid())
+        .bind(w.w.alpha.as_uuid())
+        .bind(m.as_uuid())
+        .bind(arjun.as_uuid())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    }
+    let started = std::time::Instant::now();
+    let rows = w.needs("double_booking").await;
+    let took = started.elapsed();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["booked_count"], 40);
+    assert_eq!(rows[0]["booked"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        (&rows[0]["from"], &rows[0]["to"]),
+        (&json!("2026-12-07"), &json!("2026-12-19")),
+        "one period"
+    );
+    assert!(
+        rows[0].to_string().len() < 2_000,
+        "{}",
+        rows[0].to_string().len()
+    );
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Client delays
 // ---------------------------------------------------------------------------------------------
@@ -581,6 +680,10 @@ async fn a_late_answer_stays_until_somebody_decides(pool: PgPool) {
     // The next agreed date that is still ahead: the look review itself (25 Nov agreed), since it
     // is not done.
     assert_eq!(row[0]["new_date"]["milestone_name"], "Look review");
+    assert_eq!(
+        row[0]["new_date"]["suggested_date"], "2026-12-02",
+        "25 Nov + 2 has passed"
+    );
     let uri = format!("/api/projects/{}/delay-flags", w.w.beta);
 
     // Who may not ask for a date may not settle either; a client never finds the route.
@@ -850,7 +953,9 @@ async fn at_risk_never_reaches_a_client(pool: PgPool) {
     assert_eq!(studio["health_reason"]["code"], "date_change_waiting");
     assert_eq!(studio["health_reason"]["milestone_name"], "Final delivery");
     // Beta's agreed look review date passed and the studio has the feedback: late for both.
-    let late = json!({ "milestone_name": "Look review", "agreed_date": "2026-11-25" });
+    let late = json!({
+        "milestone_name": "Look review", "agreed_date": "2026-11-25", "reason": null
+    });
 
     // Every GET of the contract a client can call, with every id filled in from the world.
     let doc = w.get("/api/openapi.json", &w.riya).await;

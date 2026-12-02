@@ -151,6 +151,13 @@ pub enum HealthReason {
     },
     /// A date-change request waits for the client. At risk.
     DateChangeWaiting,
+    /// The plan itself puts the next version of a client-facing milestone (its position) after the
+    /// date agreed for it: the internal work before it ends on `expected`. At risk.
+    VersionAfterAgreed {
+        position: i32,
+        agreed: NaiveDate,
+        expected: NaiveDate,
+    },
     /// A milestone (its position) passed its planned end, which nobody was promised. At risk.
     MilestoneOverrun {
         position: i32,
@@ -162,9 +169,9 @@ impl HealthReason {
     pub fn health(self) -> Health {
         match self {
             HealthReason::MilestoneLate { .. } => Health::Late,
-            HealthReason::DateChangeWaiting | HealthReason::MilestoneOverrun { .. } => {
-                Health::AtRisk
-            }
+            HealthReason::DateChangeWaiting
+            | HealthReason::VersionAfterAgreed { .. }
+            | HealthReason::MilestoneOverrun { .. } => Health::AtRisk,
         }
     }
 }
@@ -203,6 +210,24 @@ pub fn health_reason(f: &ProjectFacts, today: NaiveDate) -> Option<HealthReason>
             .then_some(HealthReason::DateChangeWaiting)
     })
     .or_else(|| {
+        f.milestones
+            .iter()
+            .filter(|m| m.status != WorkStatus::Done && !held_by_client(f, m))
+            .filter_map(|m| {
+                let expected = expected_version_on(f, m)?;
+                let agreed = m.agreed_date.filter(|a| expected > *a)?;
+                Some((agreed, m.position, expected))
+            })
+            .min()
+            .map(
+                |(agreed, position, expected)| HealthReason::VersionAfterAgreed {
+                    position,
+                    agreed,
+                    expected,
+                },
+            )
+    })
+    .or_else(|| {
         not_done()
             .filter(|m| today > m.planned_end)
             .min_by_key(|m| (m.planned_end, m.position))
@@ -213,21 +238,52 @@ pub fn health_reason(f: &ProjectFacts, today: NaiveDate) -> Option<HealthReason>
     })
 }
 
+/// When the plan expects the next version of a client-facing milestone: the last planned end of
+/// the open internal milestones that feed it (between the client-facing milestone before it and
+/// itself). `None` without any. The milestone's own planned end never lies after its agreed date
+/// (the database refuses it), and nobody enters an expected day for a version, so this is all the
+/// plan knows. Template dates nobody set say nothing.
+pub fn expected_version_on(f: &ProjectFacts, m: &MilestoneFacts) -> Option<NaiveDate> {
+    if !m.kind.client_facing() {
+        return None;
+    }
+    let before = f
+        .milestones
+        .iter()
+        .filter(|o| o.kind.client_facing() && o.position < m.position)
+        .map(|o| o.position)
+        .max();
+    f.milestones
+        .iter()
+        .filter(|o| !o.kind.client_facing() && o.status != WorkStatus::Done && !o.dates_placeholder)
+        .filter(|o| o.position < m.position && before.is_none_or(|b| o.position > b))
+        .map(|o| o.planned_end)
+        .max()
+}
+
+/// The client-facing milestones whose **agreed** date has passed and that are the studio's to
+/// finish: `(position, agreed date)`, the one missed first leading. Empty once delivered. A
+/// review the client holds is not the studio's lateness (D21).
+pub fn missed_agreed(f: &ProjectFacts, today: NaiveDate) -> Vec<(i32, NaiveDate)> {
+    if stage(f) == Stage::Delivered {
+        return Vec::new();
+    }
+    let mut out: Vec<(i32, NaiveDate)> = f
+        .milestones
+        .iter()
+        .filter(|m| m.kind.client_facing() && m.status != WorkStatus::Done && !held_by_client(f, m))
+        .filter_map(|m| Some((m.position, m.agreed_date.filter(|a| today > *a)?)))
+        .collect();
+    out.sort_by_key(|(position, agreed)| (*agreed, *position));
+    out
+}
+
 /// What a client reads about lateness (owner answer 5): the milestone (position) and the agreed
 /// date that was missed, the earliest one. Only an **agreed** date counts: a planned end, an
 /// internal overrun, a waiting date change and everything else behind "At risk" stay with the
 /// studio. A review the client holds is never late for them (D21).
 pub fn client_late(f: &ProjectFacts, today: NaiveDate) -> Option<(i32, NaiveDate)> {
-    if stage(f) == Stage::Delivered {
-        return None;
-    }
-    f.milestones
-        .iter()
-        .filter(|m| m.kind.client_facing() && m.status != WorkStatus::Done && !held_by_client(f, m))
-        .filter_map(|m| m.agreed_date.map(|agreed| (agreed, m.position)))
-        .filter(|(agreed, _)| today > *agreed)
-        .min()
-        .map(|(agreed, position)| (position, agreed))
+    missed_agreed(f, today).into_iter().next()
 }
 
 /// The next date of a project: its first client-facing milestone that is not done, by due day
@@ -614,6 +670,68 @@ mod tests {
         assert_eq!(health_reason(&f, d(2026, 12, 4)), None);
         f.milestones = &m;
         assert_eq!(next_milestone(&f).map(|m| m.position), Some(3));
+    }
+
+    #[test]
+    fn a_version_the_plan_expects_after_its_agreed_date_is_at_risk() {
+        let today = d(2026, 12, 2);
+        let work = |position, end| {
+            ms(
+                position,
+                Internal,
+                InProgress,
+                d(2026, 12, 1),
+                d(2026, 12, end),
+                None,
+            )
+        };
+        let hero = ms(
+            2,
+            Review,
+            NotStarted,
+            d(2026, 12, 3),
+            d(2026, 12, 4),
+            Some(d(2026, 12, 4)),
+        );
+        let m = [work(1, 7), hero, work(3, 20)];
+        let f = facts(PlanStatus::Confirmed, &m);
+        assert_eq!(
+            health_reason(&f, today),
+            Some(HealthReason::VersionAfterAgreed {
+                position: 2,
+                agreed: d(2026, 12, 4),
+                expected: d(2026, 12, 7),
+            })
+        );
+        assert_eq!(health(&f, today), Health::AtRisk);
+        assert_eq!(client_late(&f, today), None);
+        // In time, or the work is done: nothing to say. Work after the review is not for it.
+        let m = [work(1, 4), hero, work(3, 20)];
+        assert_eq!(
+            health(&facts(PlanStatus::Confirmed, &m), today),
+            Health::OnTrack
+        );
+        let mut done = work(1, 7);
+        done.status = Done;
+        let m = [done, hero];
+        assert_eq!(
+            health(&facts(PlanStatus::Confirmed, &m), today),
+            Health::OnTrack
+        );
+        // Work that fed an earlier review is not for this one.
+        let first = ms(2, Review, NotStarted, d(2026, 12, 3), d(2026, 12, 30), None);
+        let m = [
+            work(1, 7),
+            first,
+            MilestoneFacts {
+                position: 4,
+                ..hero
+            },
+        ];
+        assert_eq!(
+            health(&facts(PlanStatus::Confirmed, &m), today),
+            Health::OnTrack
+        );
     }
 
     #[test]

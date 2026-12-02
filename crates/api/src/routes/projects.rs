@@ -113,6 +113,9 @@ pub struct ProjectSummaryStudio {
 pub struct ClientLate {
     pub milestone_name: String,
     pub agreed_date: NaiveDate,
+    /// The Lead's one sentence why: the studio note posted since the agreed day. `null` when the
+    /// Lead has not written one (the studio home asks for it).
+    pub reason: Option<String>,
 }
 
 /// What client users see of a project. No health (At risk and the reasons behind it are the
@@ -227,6 +230,7 @@ pub(crate) fn studio_view(
 async fn client_lates(
     c: &mut sqlx::PgConnection,
     facts: &HashMap<Uuid, PlanFacts>,
+    notes: &HashMap<Uuid, (String, DateTime<Utc>)>,
     today: NaiveDate,
 ) -> Result<HashMap<Uuid, ClientLate>, sqlx::Error> {
     let late: Vec<(Uuid, Uuid, NaiveDate)> = facts
@@ -254,6 +258,7 @@ async fn client_lates(
                 ClientLate {
                     milestone_name: m.name.clone(),
                     agreed_date,
+                    reason: db::notes::late_reason(notes.get(&project), agreed_date),
                 },
             ))
         })
@@ -340,7 +345,7 @@ async fn list(
                 let rows = db::projects::list_client(c).await?;
                 let facts = db::projects::facts_all(c).await?;
                 let notes = db::notes::current_all(c).await?;
-                let late = client_lates(c, &facts, today).await?;
+                let late = client_lates(c, &facts, &notes, today).await?;
                 Ok::<_, ApiError>((rows, facts, notes, late))
             })
             .await?;
@@ -403,8 +408,11 @@ async fn detail(
                     .await?
                     .unwrap_or_else(PlanFacts::empty);
                 let facts = HashMap::from([(id.as_uuid(), facts)]);
-                let late = client_lates(c, &facts, today).await?.remove(&id.as_uuid());
                 let note = db::notes::current(c, id).await?;
+                let notes = note.iter().map(|n| (id.as_uuid(), n.clone())).collect();
+                let late = client_lates(c, &facts, &notes, today)
+                    .await?
+                    .remove(&id.as_uuid());
                 Ok::<_, ApiError>((facts, note, late))
             })
             .await?;

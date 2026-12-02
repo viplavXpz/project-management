@@ -30,6 +30,18 @@ pub async fn post(
     .await
 }
 
+/// The Lead's sentence about a missed agreed date (owner answer 5). There is no field of its own:
+/// the studio note is the one line a Lead writes for the client, so the current note is the
+/// reason when it was posted on or after the agreed day (IST). An older note is about something
+/// else. The studio home's "told / not told" and the client's `late.reason` both ask here.
+pub fn late_reason(
+    note: Option<&(String, DateTime<Utc>)>,
+    agreed: chrono::NaiveDate,
+) -> Option<String> {
+    note.filter(|(_, at)| domain::planning::today_ist(*at) >= agreed)
+        .map(|(body, _)| body.clone())
+}
+
 /// The current note of every project the caller can see, keyed by project id.
 pub async fn current_all(
     conn: &mut PgConnection,

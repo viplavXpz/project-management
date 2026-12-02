@@ -26,8 +26,8 @@ use domain::principal::{Principal, Side};
 use domain::review::ReviewState;
 use domain::schedule::Calendar;
 use domain::studio_home::{
-    BookedWork, InvitedPerson, NewDateSuggestion, RunningProject, StudioAction, StudioItem,
-    StudioItemKind, pushed_by_delay, sort_needs_you, sort_running, sort_waiting,
+    BookedWork, HomeAction, InvitedPerson, MAX_BOOKED, NewDateSuggestion, RunningProject,
+    StudioItem, StudioItemKind, pushed_by_delay, sort_needs_you, sort_running, sort_waiting,
 };
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -134,6 +134,22 @@ struct Loaded {
     delays: Vec<Delay>,
     invited: Vec<Invited>,
     delivered_at: HashMap<Uuid, DateTime<Utc>>,
+    /// The current studio note of each project (the notifier gets every studio's).
+    notes: HashMap<Uuid, (String, DateTime<Utc>)>,
+}
+
+/// **The place for `plan_question` rows** (decisions.md 8, M9: the client pressed "Something doesn't
+/// work" on the plan). Slice S3 brings the function `open_plan_questions`; when it is merged, read
+/// it here for `projects` in **one** statement and return a [`StudioItem`] of kind
+/// `PlanQuestion`, action `AnswerPlanQuestion`, per open question, for people who may send the
+/// plan (`plan.send`) on that project. Home, project page and daily summary then have it; the
+/// summary's words are `notify::digest::need_text`.
+async fn plan_questions(
+    _conn: &mut PgConnection,
+    _p: &Principal,
+    _projects: &[Project],
+) -> Result<Vec<StudioItem>, sqlx::Error> {
+    Ok(Vec::new())
 }
 
 /// The day the lists are for.
@@ -210,7 +226,9 @@ pub async fn load(
                 .map(|c| clash_item(c, names)),
         );
     }
-    sort_needs_you(&mut out.needs_you);
+    out.needs_you
+        .extend(plan_questions(conn, p, &projects).await?);
+    sort_needs_you(&mut out.needs_you, day.today);
     sort_waiting(&mut out.waiting);
     sort_running(&mut out.running);
     out.facts = facts;
@@ -222,6 +240,7 @@ fn clash_item(c: crate::clashes::Clash, names: bool) -> StudioItem {
     let booked = c
         .items
         .iter()
+        .take(MAX_BOOKED)
         .map(|i| BookedWork {
             project_id: i.project.as_uuid(),
             project_name: i.project_name.clone(),
@@ -236,7 +255,8 @@ fn clash_item(c: crate::clashes::Clash, names: bool) -> StudioItem {
         to: Some(c.span.end),
         since_on: Some(c.span.start),
         booked: Some(booked),
-        actions: vec![StudioAction::FixDoubleBooking],
+        booked_count: Some(u32::try_from(c.items.len()).unwrap_or(u32::MAX)),
+        actions: vec![HomeAction::FixDoubleBooking],
         ..StudioItem::new(StudioItemKind::DoubleBooking, c.key())
     }
     .with_person_name(names.then_some(c.person_name))
@@ -274,7 +294,7 @@ fn one_project(
         }
         let from = milestone.and_then(position_of).unwrap_or(0);
         let (position, agreed_date, suggested_date) =
-            pushed_by_delay(&f.milestones, from, days, &day.cal)?;
+            pushed_by_delay(&f.milestones, from, days, day.today, &day.cal)?;
         let (milestone_id, milestone_name) = f.milestone_names.get(&position)?.clone();
         Some(NewDateSuggestion {
             milestone_id,
@@ -284,9 +304,49 @@ fn one_project(
         })
     };
 
+    // The milestone's day: when a row about it starts to cost.
+    let milestone_due = |milestone: Uuid| {
+        position_of(milestone)
+            .and_then(|p| f.milestones.iter().find(|m| m.position == p))
+            .filter(|m| !m.dates_placeholder)
+            .map(planning::due)
+    };
+
+    // Late work: the client agreed to a day that has passed. The sentence they read is the
+    // Lead's note; without one they read only "Late".
+    for (position, agreed) in planning::missed_agreed(&plan, day.today) {
+        let Some((milestone, name)) = f.milestone_names.get(&position).cloned() else {
+            continue;
+        };
+        let told = crate::notes::late_reason(loaded.notes.get(&x.id), agreed).is_some();
+        let new_date = new_date(Some(milestone), (day.today - agreed).num_days());
+        let mut actions = Vec::new();
+        if !told && may(Cap::StudioNotePost) {
+            actions.push(HomeAction::WriteReason);
+        }
+        if new_date.is_some() {
+            actions.push(HomeAction::AskNewDate);
+        }
+        if actions.is_empty() {
+            continue;
+        }
+        let shown = reviews
+            .iter()
+            .find(|r| r.milestone_id.as_uuid() == milestone);
+        let row = StudioItem {
+            milestone_id: Some(milestone),
+            milestone_name: Some(name),
+            client_number: shown.and_then(|r| r.client_number),
+            client_told: Some(told),
+            new_date,
+            actions,
+            ..item(StudioItemKind::LateWork, format!("late_work:{milestone}"))
+        };
+        out.needs_you.push(row.due(Some(agreed), day.today));
+    }
     if may(Cap::ExtraRoundDecide) {
         for e in loaded.extra.iter().filter(|e| e.project_id == x.id) {
-            out.needs_you.push(StudioItem {
+            let row = StudioItem {
                 milestone_id: Some(e.milestone),
                 milestone_name: Some(e.milestone_name.clone()),
                 version_id: Some(e.version),
@@ -296,17 +356,19 @@ fn one_project(
                 request_id: Some(e.request),
                 comment_count: Some(e.comments),
                 since_on: Some(today_ist(e.asked)),
-                actions: vec![StudioAction::DecideExtraRound],
+                actions: vec![HomeAction::DecideExtraRound],
                 ..item(
                     StudioItemKind::ExtraRound,
                     format!("extra_round:{}", e.request),
                 )
-            });
+            };
+            out.needs_you
+                .push(row.due(milestone_due(e.milestone), day.today));
         }
     }
     if may(Cap::CommentAssign) {
         for u in loaded.unassigned.iter().filter(|u| u.project_id == x.id) {
-            out.needs_you.push(StudioItem {
+            let row = StudioItem {
                 milestone_id: Some(u.milestone),
                 milestone_name: Some(u.milestone_name.clone()),
                 version_id: Some(u.version),
@@ -314,12 +376,14 @@ fn one_project(
                 client_number: u.client_number,
                 comment_ids: Some(u.comments.clone()),
                 since_on: Some(today_ist(u.since)),
-                actions: vec![StudioAction::AssignComments],
+                actions: vec![HomeAction::AssignComments],
                 ..item(
                     StudioItemKind::UnassignedFeedback,
                     format!("unassigned_feedback:{}", u.version),
                 )
-            });
+            };
+            out.needs_you
+                .push(row.due(milestone_due(u.milestone), day.today));
         }
     }
     if may(Cap::VersionShare) {
@@ -328,14 +392,10 @@ fn one_project(
             if v.is_final && !(f.ever_confirmed && final_review_approved(reviews)) {
                 continue;
             }
-            let due = position_of(v.milestone)
-                .and_then(|p| f.milestones.iter().find(|m| m.position == p))
-                .filter(|m| !m.dates_placeholder)
-                .map(planning::due);
             let action = if v.is_final {
-                StudioAction::ReleaseFinal
+                HomeAction::ReleaseFinal
             } else {
-                StudioAction::ShareVersion
+                HomeAction::ShareVersion
             };
             let row = StudioItem {
                 milestone_id: Some(v.milestone),
@@ -351,14 +411,15 @@ fn one_project(
                     format!("version_ready_to_share:{}", v.version),
                 )
             };
-            out.needs_you.push(row.due(due, day.today));
+            out.needs_you
+                .push(row.due(milestone_due(v.milestone), day.today));
         }
     }
     if may(Cap::DateChangeRequest) && !delivered {
         for d in loaded.delays.iter().filter(|d| d.project_id == x.id) {
             let days = (d.arrived_on - d.expected_on).num_days();
             let new_date = new_date(d.milestone, days);
-            let ask = new_date.is_some().then_some(StudioAction::AskNewDate);
+            let ask = new_date.is_some().then_some(HomeAction::AskNewDate);
             out.needs_you.push(StudioItem {
                 milestone_id: d.milestone,
                 milestone_name: d.milestone_name.clone(),
@@ -369,7 +430,7 @@ fn one_project(
                 arrived_on: Some(d.arrived_on),
                 overdue_days: Some(days),
                 new_date,
-                actions: ask.into_iter().chain([StudioAction::SettleDelay]).collect(),
+                actions: ask.into_iter().chain([HomeAction::SettleDelay]).collect(),
                 ..item(
                     StudioItemKind::ClientLate,
                     format!("client_late:{}", d.flag),
@@ -388,7 +449,7 @@ fn one_project(
             dates_to_set: Some(u32::try_from(unset).unwrap_or(u32::MAX)),
             // When a sent plan went back to draft is not stored: no age beats a wrong one.
             since_on: (!f.ever_sent).then_some(x.created_on),
-            actions: vec![StudioAction::SendPlan],
+            actions: vec![HomeAction::SendPlan],
             ..item(
                 StudioItemKind::PlanNotSent,
                 format!("plan_not_sent:{}", x.id),
@@ -427,11 +488,16 @@ fn one_project(
         if let Some(since) = invited.iter().map(|i| i.invited_on).min() {
             // A link that ran out is of no use: send a new one first.
             let actions = if invited.iter().all(|i| i.expired) {
-                vec![StudioAction::ResendInvitation]
+                vec![HomeAction::ResendInvitation]
             } else {
-                vec![StudioAction::CopyMessage, StudioAction::ResendInvitation]
+                vec![HomeAction::CopyMessage, HomeAction::ResendInvitation]
             };
-            out.needs_you.push(StudioItem {
+            let due = waits
+                .iter()
+                .filter(|w| !w.client_lead_present)
+                .filter_map(|w| w.due_on)
+                .min();
+            let row = StudioItem {
                 invited: Some(invited),
                 since_on: Some(since),
                 actions,
@@ -439,13 +505,14 @@ fn one_project(
                     StudioItemKind::ClientNotSignedIn,
                     format!("client_not_signed_in:{}", x.id),
                 )
-            });
+            };
+            out.needs_you.push(row.due(due, day.today));
         }
     }
     if delivered && may(Cap::ProjectArchive) {
         out.needs_you.push(StudioItem {
             since_on: loaded.delivered_at.get(&x.id).map(|at| today_ist(*at)),
-            actions: vec![StudioAction::ArchiveProject],
+            actions: vec![HomeAction::ArchiveProject],
             ..item(
                 StudioItemKind::DeliveredArchive,
                 format!("delivered_archive:{}", x.id),
@@ -496,11 +563,11 @@ fn one_project(
             }
         }
         if may(Cap::ClientDecisionRecord) {
-            row.actions.push(StudioAction::RecordAnswer);
+            row.actions.push(HomeAction::RecordAnswer);
         }
-        row.actions.push(StudioAction::CopyMessage);
+        row.actions.push(HomeAction::CopyMessage);
         if row.new_date.is_some() {
-            row.actions.push(StudioAction::AskNewDate);
+            row.actions.push(HomeAction::AskNewDate);
         }
         out.waiting.push(row);
     }
@@ -645,6 +712,7 @@ async fn rows(
         delays,
         invited,
         delivered_at: delivered.into_iter().collect(),
+        notes: crate::notes::current_all(conn).await?,
     })
 }
 

@@ -173,6 +173,20 @@ fn need_text(i: &StudioItem, today: NaiveDate) -> String {
         n => format!("{n} comments"),
     };
     let text = match i.kind {
+        StudioItemKind::LateWork => {
+            return format!(
+                "{} is late by {}, agreed {}, the client {} why",
+                milestone(i),
+                days(i.overdue_days.unwrap_or_default()),
+                i.due_on.map(day).unwrap_or_default(),
+                if i.client_told == Some(true) {
+                    "has been told"
+                } else {
+                    "has not been told"
+                }
+            );
+        }
+        StudioItemKind::PlanQuestion => "the client has a question about the plan".to_string(),
         StudioItemKind::ExtraRound => format!(
             "answer the extra round {} on {}{}",
             i.round_number.unwrap_or_default(),
@@ -260,12 +274,17 @@ fn clash_text(i: &StudioItem) -> String {
         .flatten()
         .map(|b| format!("{}: {}", b.project_name, b.name))
         .collect();
+    let more = (i.booked_count.unwrap_or_default() as usize).saturating_sub(things.len());
+    let more = match more {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
     let range = match (i.from, i.to) {
         (Some(from), Some(to)) => domain::notify::wording::range(from, to),
         _ => String::new(),
     };
     format!(
-        "{} is double-booked {range}: {}",
+        "{} is double-booked {range}: {}{more}",
         i.person_name.as_deref().unwrap_or("Someone"),
         things.join(", ")
     )
@@ -276,6 +295,11 @@ fn reason_text(r: &HealthReasonView) -> String {
     let name = r.milestone_name.as_deref().unwrap_or("a milestone");
     match (r.code, r.due_on) {
         (HealthReasonCode::MilestoneLate, Some(due)) => format!("{name} was due {}", day(due)),
+        (HealthReasonCode::VersionAfterAgreed, Some(agreed)) => format!(
+            "the next version of {name} is expected {}, after the agreed {}",
+            r.expected_on.map(day).unwrap_or_default(),
+            day(agreed)
+        ),
         (HealthReasonCode::MilestoneOverrun, Some(end)) => {
             format!("{name} is past its planned end ({})", day(end))
         }

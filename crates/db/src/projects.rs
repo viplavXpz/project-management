@@ -299,6 +299,7 @@ impl PlanFacts {
                     due_on: Some(due),
                     agreed: Some(agreed),
                     overdue_days: Some((today - due).num_days()),
+                    expected_on: None,
                     asked_date: None,
                 }
             }
@@ -312,8 +313,26 @@ impl PlanFacts {
                 due_on: None,
                 agreed: None,
                 overdue_days: None,
+                expected_on: None,
                 asked_date: self.pending_change.as_ref().and_then(|c| c.to),
             },
+            HealthReason::VersionAfterAgreed {
+                position,
+                agreed,
+                expected,
+            } => {
+                let (milestone_id, milestone_name) = self.named(position);
+                HealthReasonView {
+                    code: HealthReasonCode::VersionAfterAgreed,
+                    milestone_id,
+                    milestone_name,
+                    due_on: Some(agreed),
+                    agreed: Some(true),
+                    overdue_days: None,
+                    expected_on: Some(expected),
+                    asked_date: None,
+                }
+            }
             HealthReason::MilestoneOverrun {
                 position,
                 planned_end,
@@ -326,6 +345,7 @@ impl PlanFacts {
                     due_on: Some(planned_end),
                     agreed: None,
                     overdue_days: Some((today - planned_end).num_days()),
+                    expected_on: None,
                     asked_date: None,
                 }
             }
