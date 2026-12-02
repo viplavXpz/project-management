@@ -286,6 +286,16 @@ export function fieldCopy<T extends Record<string, unknown>>(server: () => T) {
 			const now = server();
 			return (Object.keys(now) as (keyof T)[]).some((key) => !same(draft[key], now[key]));
 		},
+		/**
+		 * After a save: the fields still holding what was sent take the server's value (a trimmed
+		 * name shows trimmed); one edited again while the page reloaded keeps the new edit.
+		 */
+		saved(sent: Partial<T>) {
+			const now = untrack(server);
+			for (const key of Object.keys(sent) as (keyof T)[]) {
+				if (same(draft[key], sent[key])) draft[key] = now[key];
+			}
+		},
 		/** Put fields back to the server's values (all of them when no keys are given). */
 		reset(keys?: (keyof T)[]) {
 			const now = untrack(server);

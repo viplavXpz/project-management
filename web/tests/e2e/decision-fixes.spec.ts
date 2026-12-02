@@ -338,7 +338,7 @@ test('a_decision_that_waits_for_the_plan_says_why_approve_is_missing', async ({ 
 	// Add a client milestone after the delivery: the plan reopens, and is sent again with the request still waiting.
 	const lead = await leadApi(playwright);
 	const added = await lead.post(`/api/projects/${seed.project_visible}/milestones`, {
-		data: { name: 'Aftercare', kind: 'review', planned_start: '2030-03-21', planned_end: '2030-03-22' }
+		data: { name: 'Aftercare', kind: 'review', planned_start: '2030-04-21', planned_end: '2030-04-22' }
 	});
 	expect(added.ok(), await added.text()).toBeTruthy();
 	const sent = await lead.post(`/api/projects/${seed.project_visible}/plan/send`);

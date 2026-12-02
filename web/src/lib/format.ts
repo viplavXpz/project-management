@@ -64,7 +64,8 @@ function formatterFor(zone: string): Intl.DateTimeFormat {
 
 /** The short zone name ("IST", "PST"; "GMT+1" where there is no common abbreviation). */
 function zoneName(at: Date, zone: string): string {
-	if (zone === STUDIO_ZONE) return 'IST';
+	// Chrome on Windows reports India by its old name.
+	if (zone === STUDIO_ZONE || zone === 'Asia/Calcutta') return 'IST';
 	const name = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: zone })
 		.formatToParts(at)
 		.find((p) => p.type === 'timeZoneName')?.value;

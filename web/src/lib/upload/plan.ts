@@ -202,10 +202,17 @@ export function acceptFor(purpose: FilePurpose): string {
  * failed (MEDIA-15: choosing a file twice, or dropping a folder again, would upload it twice).
  */
 export function isDuplicateSelection(
-	file: { name: string; size: number },
-	existing: readonly { name: string; size: number; state: UploadState }[]
+	file: { name: string; size: number; lastModified?: number },
+	existing: readonly { name: string; size: number; lastModified?: number; state: UploadState }[]
 ): boolean {
-	return existing.some((e) => e.state !== 'failed' && e.name === file.name && e.size === file.size);
+	// Renders of one name and size in different folders (frames of two passes) differ by their date.
+	return existing.some(
+		(e) =>
+			e.state !== 'failed' &&
+			e.name === file.name &&
+			e.size === file.size &&
+			(e.lastModified === undefined || file.lastModified === undefined || e.lastModified === file.lastModified)
+	);
 }
 
 /** The refusal the server would give for this name and size, or null. */

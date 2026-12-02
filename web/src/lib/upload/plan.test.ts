@@ -306,4 +306,9 @@ describe('isDuplicateSelection (MEDIA-15)', () => {
 		expect(isDuplicateSelection({ name: 'a.mov', size: 11 }, queue)).toBe(false);
 		expect(isDuplicateSelection({ name: 'c.mov', size: 10 }, queue)).toBe(false);
 	});
+	it('keeps two renders of one name and size from different folders apart by their date', () => {
+		const frames = [{ name: '0001.tif', size: 10, lastModified: 1000, state: 'uploading' as const }];
+		expect(isDuplicateSelection({ name: '0001.tif', size: 10, lastModified: 2000 }, frames)).toBe(false);
+		expect(isDuplicateSelection({ name: '0001.tif', size: 10, lastModified: 1000 }, frames)).toBe(true);
+	});
 });

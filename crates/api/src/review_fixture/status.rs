@@ -14,7 +14,7 @@
 //! Approvals, items and the release go through the db functions the API uses, as the base's
 //! people in their own RLS context.
 
-use chrono::Duration;
+use chrono::{Datelike, Duration, Weekday};
 use db::rounds::ApproveOutcome;
 use db::testing::{NewFile, StudioFixture};
 use db::tx::with_user;
@@ -47,11 +47,17 @@ fn fixture(ctx: &FixtureCtx<'_>) -> StudioFixture {
 }
 
 async fn overdue(ctx: &FixtureCtx<'_>) -> Result<Value, ApiError> {
-    let due = today_ist(ctx.state.clock.now()) - Duration::days(2);
+    // At least two days ago and on a weekday: a feedback day on a day off counts as the next
+    // working day (NOTIFY-11), which would change the number of days with the day of the week.
+    let today = today_ist(ctx.state.clock.now());
+    let mut due = today - Duration::days(2);
+    while matches!(due.weekday(), Weekday::Sat | Weekday::Sun) {
+        due -= Duration::days(1);
+    }
     fixture(ctx)
         .set_feedback_due(ctx.base.version.as_uuid(), due)
         .await?;
-    Ok(json!({ "feedback_due_on": due }))
+    Ok(json!({ "feedback_due_on": due, "overdue_days": (today - due).num_days() }))
 }
 
 async fn final_version(ctx: &FixtureCtx<'_>, release: bool) -> Result<Value, ApiError> {

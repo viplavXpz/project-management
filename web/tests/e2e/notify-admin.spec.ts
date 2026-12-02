@@ -92,9 +92,8 @@ test("unsubscribe_page_mutes_category", async ({ page, request }) => {
   const broken = await request.post(`${API}${api_path.replace(/t=./, "t=x")}`);
   expect(broken.status()).toBe(404);
 
-  // A link someone follows by hand shows the page and changes nothing by itself.
+  // A damaged link says so at once, with nothing to click.
   const bad = await page.goto(path.replace(/t=./, "t=x"));
   expect(bad?.status()).toBe(200);
-  await page.getByTestId("unsub-button").click();
   await expect(page.getByTestId("unsub-invalid")).toBeVisible();
 });

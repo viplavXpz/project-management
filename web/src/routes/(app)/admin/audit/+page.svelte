@@ -62,7 +62,7 @@
 
 <h1>Audit log</h1>
 <p class="muted intro">
-	Everything people did in the portal, newest first, in IST. Studio people only: clients never see this page. Use
+	Everything people did in the portal, newest first. Times are in your time zone; the date filter uses IST days. Studio people only: clients never see this page. Use
 	<strong>Recorded for the client</strong> to see the decisions the studio recorded on a client's behalf.
 </p>
 

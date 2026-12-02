@@ -9,7 +9,7 @@
 <table class="audit" aria-label="Audit log">
 	<thead>
 		<tr>
-			<th scope="col">When (IST)</th>
+			<th scope="col">When</th>
 			<th scope="col">Who</th>
 			<th scope="col">What</th>
 			<th scope="col">Project</th>

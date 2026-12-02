@@ -125,7 +125,7 @@ test('discard_drafts_is_asked_before_sharing_a_newer_version', async ({ page, re
 	const shared = async () =>
 		((await (await page.request.get(`/api/projects/${f.project_id}/versions/${next}`)).json()) as { visibility: string })
 			.visibility;
-	await open(page, `/projects/${f.project_id}/versions/${next}`);
+	await open(page, `/projects/${f.project_id}/versions`);
 	const share = async () => {
 		await page.getByRole('button', { name: 'Share with client' }).first().click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Share with client' }).click();

@@ -789,7 +789,8 @@ async fn fixture_states_overdue_and_final_released(pool: PgPool) {
 
     let (status, body) = fixture(json!({"state": "overdue", "kind": "image"})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["feedback_due_on"], "2026-11-29");
+    // 1 Dec less two days is a Sunday: the fixture takes the Friday before.
+    assert_eq!(body["feedback_due_on"], "2026-11-27");
     let lead = h.session_for(UserId(id(&body["lead"]["user_id"]))).await;
     let res = h
         .call(
@@ -800,7 +801,7 @@ async fn fixture_states_overdue_and_final_released(pool: PgPool) {
         )
         .await;
     let p = body_json(res).await;
-    assert_eq!(p["client_overdue_days"], 2, "{p}");
+    assert_eq!(p["client_overdue_days"], 4, "{p}");
 
     // A final waiting for the review's approval: the release names the review.
     let (status, body) = fixture(json!({"state": "final_ready", "kind": "image"})).await;

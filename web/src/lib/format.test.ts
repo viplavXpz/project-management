@@ -14,6 +14,8 @@ describe('formatInstant', () => {
 	it('reads in IST, labelled, until the viewer zone is known', () => {
 		expect(formatInstant('2026-11-30T11:07:00Z')).toBe('30 Nov 2026, 16:37 IST');
 		expect(formatInstant('2026-11-30T18:30:00Z')).toBe('1 Dec 2026, 00:00 IST');
+		// Chrome on Windows reports India by its old name.
+		expect(formatInstant('2026-11-30T11:07:00Z', 'Asia/Calcutta')).toBe('30 Nov 2026, 16:37 IST');
 		expect(formatInstant(null)).toBe('');
 		expect(formatInstant('not a date')).toBe('not a date');
 	});

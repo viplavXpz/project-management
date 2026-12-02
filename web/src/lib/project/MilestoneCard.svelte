@@ -141,7 +141,7 @@
 		if (result.status === 'ok') {
 			datesTouched = false;
 			// What was saved is now the server's value (a trimmed name shows trimmed).
-			fields.reset(Object.keys(changed) as (keyof typeof changed)[]);
+			fields.saved(changed);
 		}
 	}
 

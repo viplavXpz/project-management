@@ -733,7 +733,8 @@ pub async fn big(s: &StudioFixture, app: &PgPool, now: DateTime<Utc>) -> Fixture
                 return Err(format!("big request: {o:?}"));
             }
         }
-        let entries: i64 = if long { 300 } else { 60 };
+        // With the plan's own confirmation.
+        let entries: i64 = if long { 299 } else { 59 };
         sqlx::query(
             "insert into app.project_history \
              (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, subject_id, facts) \
@@ -746,7 +747,7 @@ pub async fn big(s: &StudioFixture, app: &PgPool, now: DateTime<Utc>) -> Fixture
         .bind(p.as_uuid())
         .bind(maya.as_uuid())
         .bind(now)
-        .bind(i32::try_from(entries).unwrap_or(60))
+        .bind(i32::try_from(entries).unwrap_or(59))
         .execute(&s.admin)
         .await
         .map_err(err)?;

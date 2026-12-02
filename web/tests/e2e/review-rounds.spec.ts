@@ -184,6 +184,7 @@ test('addressed_changes_checked_and_reopened', async ({ page }) => {
 	await page.getByRole('group', { name: /Check the change for/ }).nth(1).getByRole('button', { name: 'Still needs work' }).click();
 	await page.getByRole('textbox').last().fill('Still too light');
 	await page.getByRole('button', { name: 'Save draft' }).click();
+	await expect(page.getByText(/^Your drafts \(1\)/)).toBeVisible();
 	await actions(page).getByRole('button', { name: /Send feedback to studio/ }).click();
 	await expect(sendDialog(page)).toContainText('Changes you checked (1)');
 	await sendDialog(page).getByRole('button', { name: 'Send to the studio' }).click();

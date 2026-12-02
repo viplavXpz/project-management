@@ -80,7 +80,7 @@
 		if (accept) body.accept_access_ends = true;
 		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Task saved.' }, accept);
 		if (!accept && (await askEnds(result))) return saveNow(true);
-		if (result.status === 'ok') fields.reset(Object.keys(changed) as (keyof typeof changed)[]);
+		if (result.status === 'ok') fields.saved(changed);
 	}
 
 	async function remove() {

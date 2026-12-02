@@ -30,6 +30,7 @@ interface Fixture {
 	client_lead: Person | null;
 	reviewer: Person | null;
 	feedback_due_on?: string;
+	overdue_days?: number;
 	delivery_milestone_id?: string;
 	final_version_id?: string;
 }
@@ -84,7 +85,7 @@ test('projects_home_turn_and_rounds_columns', async ({ page }) => {
 	await signInAs(page, f.lead.email);
 	await open(page, '/');
 	const row = page.locator('li.row-card', { has: page.getByRole('link', { name: 'Review fixture' }) }).first();
-	await expect(row.getByTestId('turn-cell')).toContainText('2 days overdue');
+	await expect(row.getByTestId('turn-cell')).toContainText(`${f.overdue_days} days overdue`);
 	await expect(row.getByTestId('rounds-cell')).toHaveText('Rounds 0/3');
 	await expect(page.getByRole('list', { name: 'Filters' })).toContainText('client feedback overdue');
 	// The client reads when feedback was due, never how late.

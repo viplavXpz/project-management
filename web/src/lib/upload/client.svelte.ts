@@ -58,6 +58,8 @@ export interface UploadItem {
 	id: string;
 	name: string;
 	size: number;
+	/** The chosen file's date, to tell two files of one name and size apart. */
+	lastModified?: number;
 	sent: number;
 	state: UploadState;
 	error?: string;
@@ -274,7 +276,7 @@ export function createUploader(options: UploaderOptions) {
 		let index = 0;
 		for (const file of files) {
 			const duplicate = isDuplicateSelection(file, items);
-			const item: UploadItem = { id: `${prefix}-${++seq}`, name: file.name, size: file.size, sent: 0, state: 'queued' };
+			const item: UploadItem = { id: `${prefix}-${++seq}`, name: file.name, size: file.size, lastModified: file.lastModified, sent: 0, state: 'queued' };
 			items.push(item);
 			const live = items[items.length - 1];
 			const rt = newRuntime(file, options.versionId ?? null, null);
@@ -794,6 +796,7 @@ export function createUploader(options: UploaderOptions) {
 			id: `${prefix}-${++seq}`,
 			name: status.original_name,
 			size: status.size,
+			lastModified: file.lastModified,
 			sent: 0,
 			state: 'queued',
 			sessionId,

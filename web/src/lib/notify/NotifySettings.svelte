@@ -32,7 +32,15 @@
 	const zones = $derived(zoneNames(settings.time_zone.tz, detected));
 	const channels: ChannelKey[] = ['email', 'whatsapp'];
 
-	async function run(call: () => Promise<Response>, done: string, revert?: () => void) {
+	// One at a time, in order: a second switch clicked while the first is still saving waits its
+	// turn instead of being dropped.
+	let queue: Promise<void> = Promise.resolve();
+	function run(call: () => Promise<Response>, done: string, revert?: () => void): Promise<void> {
+		queue = queue.then(() => runNow(call, done, revert));
+		return queue;
+	}
+
+	async function runNow(call: () => Promise<Response>, done: string, revert?: () => void) {
 		message = '';
 		const result = await m.run(call, { done });
 		message = messageOf(result);
