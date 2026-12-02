@@ -24,7 +24,7 @@
 		color: var(--text-strong);
 		background: var(--surface-2);
 		border-bottom: 1px solid var(--border);
-		font-size: 0.9rem;
+		font-size: 13px;
 		overflow-wrap: anywhere;
 	}
 </style>

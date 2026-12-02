@@ -707,16 +707,16 @@
 		<form class="card add" onsubmit={addMilestone} oninput={() => (addMessage = '')} onchange={() => (addMessage = '')} novalidate>
 			<h3>Add a milestone</h3>
 			<div class="fields">
-				<label>New milestone name <input class="field" type="text" maxlength="120" bind:value={newName} /></label>
+				<label>New milestone name <input class="input" type="text" maxlength="120" bind:value={newName} /></label>
 				<label>New milestone kind
-					<select class="field" bind:value={newKind} onchange={() => (kindChosen = true)}>
+					<select class="input" bind:value={newKind} onchange={() => (kindChosen = true)}>
 						<option value="review">Client review</option>
 						<option value="internal">Internal</option>
 						{#if !hasDelivery}<option value="delivery">Final delivery</option>{/if}
 					</select>
 				</label>
-				<label>New milestone starts <input class="field" type="date" bind:value={newStart} /></label>
-				<label>New milestone ends <input class="field" type="date" bind:value={newEnd} /></label>
+				<label>New milestone starts <input class="input" type="date" bind:value={newStart} /></label>
+				<label>New milestone ends <input class="input" type="date" bind:value={newEnd} /></label>
 			</div>
 			{#if newKind === 'internal'}
 				<p class="hint" data-testid="internal-hint">Clients see this name and its status.</p>
@@ -809,7 +809,7 @@
 			<div class="fields">
 				<label>What to ask
 					<select
-						class="field"
+						class="input"
 						bind:value={changeKind}
 						onchange={() => {
 							if (!changeChoices.some((m) => m.id === changeMilestone)) changeMilestone = '';
@@ -821,7 +821,7 @@
 					</select>
 				</label>
 				<label>Milestone
-					<select class="field" bind:value={changeMilestone}>
+					<select class="input" bind:value={changeMilestone}>
 						<option value="">Choose…</option>
 						{#each changeChoices as m (m.id)}
 							<option value={m.id}>{m.name} (agreed {formatDay(m.agreed_date)})</option>
@@ -829,9 +829,9 @@
 					</select>
 				</label>
 				{#if changeKind === 'move'}
-					<label>New date <input class="field" type="date" bind:value={changeTo} /></label>
+					<label>New date <input class="input" type="date" bind:value={changeTo} /></label>
 				{/if}
-				<label>Reason for the client <input class="field" type="text" name="reason" maxlength="500" bind:value={changeReason} /></label>
+				<label>Reason for the client <input class="input" type="text" name="reason" maxlength="500" bind:value={changeReason} /></label>
 			</div>
 			{#if noConfirmer && canRecordChange && changeModeChoice === null}
 				<p class="hint" data-testid="record-default-hint">
@@ -899,16 +899,16 @@
 				<h3>Flag a client delay</h3>
 				<div class="fields">
 					<label>Related milestone
-						<select class="field" bind:value={flagMilestone}>
+						<select class="input" bind:value={flagMilestone}>
 							<option value="">None</option>
 							{#each milestones as m (m.id)}
 								<option value={m.id}>{m.name}</option>
 							{/each}
 						</select>
 					</label>
-					<label>Expected on <input class="field" type="date" bind:value={flagExpected} /></label>
-					<label>Arrived on <input class="field" type="date" bind:value={flagArrived} /></label>
-					<label>Note <input class="field" type="text" maxlength="500" bind:value={flagNote} /></label>
+					<label>Expected on <input class="input" type="date" bind:value={flagExpected} /></label>
+					<label>Arrived on <input class="input" type="date" bind:value={flagArrived} /></label>
+					<label>Note <input class="input" type="text" maxlength="500" bind:value={flagNote} /></label>
 				</div>
 				<FormMessage message={flagMessage} />
 				<p><button class="btn secondary" type="submit" disabled={!ready || !flagExpected || !flagArrived} aria-disabled={waiting}>Record delay</button></p>
@@ -923,7 +923,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 		font-weight: 600;
 	}
 	.media-link {
@@ -936,7 +936,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 		font-weight: 600;
 	}
 	.head {
@@ -990,7 +990,7 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	.plain {
@@ -1001,7 +1001,7 @@
 		gap: var(--space-3);
 	}
 	.chip {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 1px var(--space-3);
 		border: 1px solid currentColor;
 		border-radius: 999px;
@@ -1017,10 +1017,10 @@
 		color: var(--danger);
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	h3 {
-		font-size: 1rem;
+		font-size: 15px;
 		margin-top: var(--space-4);
 	}
 	.withdraw,
@@ -1040,7 +1040,7 @@
 		gap: var(--space-2) var(--space-5);
 	}
 	.mode legend {
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 		margin-bottom: var(--space-1);
 	}
@@ -1049,7 +1049,7 @@
 		align-items: center;
 		gap: var(--space-2);
 		min-height: 44px;
-		font-size: 0.95rem;
+		font-size: 15px;
 		color: var(--text);
 	}
 	.add {

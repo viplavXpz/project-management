@@ -231,9 +231,9 @@
 		height: var(--stage-height, min(70vh, 40rem));
 		min-height: 16rem;
 		overflow: hidden;
-		border-radius: var(--radius-card);
-		background: #000;
-		border: 1px solid var(--border);
+		border-radius: 2px;
+		/* One neutral surround for image, video and 3D: a black one makes a picture look lighter. */
+		background: var(--stage);
 	}
 	/* QA3-15: on a phone a video stage is as tall as the video's shape needs (VideoPlayer caps it). */
 	@media (max-width: 767px) {
@@ -248,6 +248,7 @@
 		height: 100%;
 	}
 	.stage:fullscreen {
+		background: #000;
 		width: 100vw;
 		height: 100vh;
 	}

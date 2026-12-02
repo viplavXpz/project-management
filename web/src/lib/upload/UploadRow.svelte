@@ -188,7 +188,6 @@
 	progress {
 		width: 100%;
 		height: 10px;
-		accent-color: var(--accent);
 	}
 	.detail,
 	.problem,

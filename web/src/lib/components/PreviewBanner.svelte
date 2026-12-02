@@ -4,7 +4,7 @@
 
 <div class="banner" role="status" data-testid="preview-banner">
 	<span>{role ? `Viewing as the ${role} role` : `Viewing as ${name}`} — read-only</span>
-	<button type="button" class="btn" onclick={onexit}>Exit preview</button>
+	<button type="button" class="btn quiet" onclick={onexit}>Exit preview</button>
 </div>
 
 <style>
@@ -18,14 +18,15 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 		padding: var(--space-2) var(--space-4);
-		background: var(--accent);
-		color: var(--on-accent);
+		background: var(--surface-3);
+		color: var(--text-strong);
+		border-bottom: 1px solid var(--control-line);
 		font-weight: 600;
 	}
 	.btn {
 		min-height: 44px;
 		padding: 0 var(--space-4);
-		background: var(--on-accent);
+		background: var(--bg);
 		color: var(--text-strong);
 	}
 	.btn:hover:not(:disabled) {

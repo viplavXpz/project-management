@@ -61,7 +61,7 @@
 		overflow-y: auto;
 		padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));
 		background: var(--surface-1);
-		border-top: 2px solid var(--accent);
+		border-top: 2px solid var(--text-strong);
 		box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
 	}
 	.bar {

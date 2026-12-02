@@ -160,7 +160,7 @@
 		position: absolute;
 		height: 24px;
 		color: var(--bar-text);
-		font-size: 0.78rem;
+		font-size: 12px;
 		font-weight: 600;
 		line-height: 24px;
 		/* `clip`, not `hidden`: a scroll container would stop the label sticking to the timeline. */

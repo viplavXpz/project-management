@@ -88,7 +88,7 @@
 		<label for="{uid}-name">New name for {slot.name}</label>
 		<input
 			id="{uid}-name"
-			class="field"
+			class="input"
 			type="text"
 			maxlength={MAX_ITEM_NAME + 1}
 			autocomplete="off"

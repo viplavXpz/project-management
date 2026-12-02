@@ -220,14 +220,14 @@
 		touch-action: none;
 	}
 	.annotate.on:focus-visible {
-		outline: 3px solid var(--accent);
+		outline: 3px solid var(--focus);
 		outline-offset: -3px;
 	}
 	.rect {
 		position: absolute;
 		border: 2px dashed #fff;
 		outline: 2px solid #000;
-		background: color-mix(in srgb, var(--accent) 18%, transparent);
+		background: color-mix(in srgb, var(--text-strong) 18%, transparent);
 	}
 	.rect.sizing {
 		border-style: solid;

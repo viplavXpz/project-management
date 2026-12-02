@@ -87,11 +87,11 @@
 
 		<label class="field-row">
 			Why (kept after the erasure: leave their name and contact details out)
-			<textarea class="field" rows="2" maxlength="300" bind:value={reason} data-testid="erase-reason"></textarea>
+			<textarea class="input" rows="2" maxlength="300" bind:value={reason} data-testid="erase-reason"></textarea>
 		</label>
 		<label class="field-row">
 			Type their name, <strong>{person.display_name}</strong>, to confirm
-			<input class="field" type="text" autocomplete="off" bind:value={typed} data-testid="erase-confirm-name" />
+			<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="erase-confirm-name" />
 		</label>
 		<FormMessage {message} />
 		<div class="ui-dialog__actions">
@@ -130,7 +130,7 @@
 		overflow-wrap: anywhere;
 	}
 	.tag {
-		font-size: 0.8rem;
+		font-size: 13px;
 		color: var(--warning);
 		margin-left: var(--space-1);
 	}

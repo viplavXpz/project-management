@@ -351,7 +351,7 @@
 	}
 	.hint {
 		margin: 0;
-		color: var(--muted);
+		color: var(--text-2);
 	}
 	.banner {
 		margin: 0;
@@ -367,7 +367,7 @@
 		.review-actions {
 			position: sticky;
 			bottom: 0;
-			background: var(--surface, var(--bg));
+			background: var(--bg);
 			padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
 			border-top: 1px solid var(--border);
 			z-index: 5;

@@ -88,12 +88,12 @@
 
 <form class="card" onsubmit={submit} novalidate>
 	<label for="name">Name</label>
-	<input id="name" class="field" type="text" bind:value={name} required autocomplete="off" />
+	<input id="name" class="input" type="text" bind:value={name} required autocomplete="off" />
 
 	<label for="identifier">Email or WhatsApp number</label>
 	<input
 		id="identifier"
-		class="field"
+		class="input"
 		type="text"
 		bind:value={identifier}
 		required
@@ -103,7 +103,7 @@
 	/>
 
 	<label for="role">Role</label>
-	<select id="role" class="field" bind:value={roleId}>
+	<select id="role" class="input" bind:value={roleId}>
 		{#each roles as r (r.id)}
 			<option value={r.id}>{r.name}</option>
 		{/each}
@@ -119,7 +119,7 @@
 
 	{#if freelancer}
 		<label for="ends">Access ends on</label>
-		<input id="ends" class="field" type="date" min={today} bind:value={endsOn} required />
+		<input id="ends" class="input" type="date" min={today} bind:value={endsOn} required />
 		<p class="muted small">Access stops automatically at the end of that day (India time).</p>
 	{/if}
 
@@ -147,10 +147,9 @@
 	.check input {
 		width: 20px;
 		height: 20px;
-		accent-color: var(--accent);
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 		margin: 0;
 	}
 	button {

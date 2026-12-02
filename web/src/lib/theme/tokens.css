@@ -1,32 +1,98 @@
-/* Neutral grey "pro tool" dark theme: renders are judged on a colour-neutral background.
-   Orange is the only accent. Never use colour as the only signal. */
+/* The viewing room (ux redesign, system.md 3.2 and 3.3): dark, every grey R=G=B, because renders
+   are judged on it. Rules the tests hold (theme.test.ts):
+   - `--accent` is the fill of the one main button per view, and nothing else.
+   - Focus is white. `--control-line` is the edge of every control; `--border` is only a line
+     between rows.
+   - Every variable used anywhere is defined somewhere.
+   Never use colour as the only signal. */
 :root {
-	--bg: #1a1a1a;
-	--surface-1: #1e1e1e;
-	--surface-2: #262626;
-	--surface-3: #2e2e2e;
-	--border: #333333;
-	--text-strong: #f2f2f2;
-	--text: #d6d6d6;
-	--text-2: #a3a3a3;
-	--accent: #e26f26;
-	--accent-hover: #f08a4b;
-	--on-accent: #111111;
-	--success: #5fd39a;
-	--warning: #f2b84b;
-	--danger: #f87075;
-	--client: #8fa8ff;
+	/* Surfaces: one step, one meaning. */
+	--bg: #171717; /* the page */
+	--surface-1: #202020; /* side panel, dialog, the one "now" block, row hover */
+	--surface-2: #292929; /* inputs, menus, toasts, selected row */
+	--surface-3: #303030; /* hover and selected on surface-2 */
+	--stage: #1c1c1c; /* the review picture's surround: image, video and 3D alike */
+	--scrim: rgb(0 0 0 / 0.6);
 
-	--radius-card: 16px;
-	--radius-input: 12px;
+	/* Lines. */
+	--border: #333333; /* row lines: decoration, never the only edge of a control */
+	--control-line: #858585; /* edge of inputs, checkboxes, quiet buttons: 3:1 on every surface */
+
+	/* Text. */
+	--text-strong: #f0f0f0; /* titles, names, values, links */
+	--text: #c9c9c9; /* sentences */
+	--text-2: #a6a6a6; /* labels, dates, meta */
+
+	/* The one accent: the main button. */
+	--accent: #e26f26;
+	--accent-hover: #ec8544;
+	--accent-press: #d06420;
+	--on-accent: #141414;
+	--focus: #ffffff;
+
+	/* Status words, always with a shape beside them. */
+	--success: #79c9a0;
+	--warning: #e3b461;
+	--danger: #f2888a;
+	--client: #a3b5f7;
+
+	--radius-s: 6px;
+	--radius-input: 8px;
+	--radius-card: 12px;
+	--radius-round: 999px;
+
 	--space-1: 4px;
 	--space-2: 8px;
 	--space-3: 12px;
 	--space-4: 16px;
 	--space-5: 24px;
 	--space-6: 32px;
+	--space-7: 48px;
+	--space-8: 64px;
+
+	/* Type: five steps, three weights, the device's own font (timecodes need tabular figures). */
+	--font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif;
+	--t-title: 600 24px/30px var(--font); /* one per page */
+	--t-head: 600 17px/24px var(--font); /* the "now" sentence, panel, dialog and section titles */
+	--t-body: 400 15px/22px var(--font);
+	--t-strong: 600 15px/22px var(--font); /* names, buttons */
+	--t-label: 500 13px/18px var(--font); /* labels, meta, status, group names */
+	--t-tiny: 500 12px/16px var(--font); /* counts, schedule day names; nothing is smaller */
+
+	--hit: 44px;
+	--row: 56px;
+	--row-dense: 44px;
+	--top: 56px;
+	--panel: 420px;
+	--comments: 360px;
+	--page: 1120px;
+	--read: 640px;
+
+	--fast: 120ms cubic-bezier(0.2, 0, 0, 1);
+	--slide: 200ms cubic-bezier(0.2, 0, 0, 1);
+	--shadow-float: 0 12px 32px rgb(0 0 0 / 0.5);
+	--z-sticky: 10;
+	--z-panel: 900;
+	--z-dialog: 1000;
+	--z-popover: 1100;
+	--z-tooltip: 1200;
+	--z-toast: 1300;
 
 	color-scheme: dark;
+	/* Ticked boxes, radios and progress are light grey, never orange. */
+	accent-color: var(--text-strong);
+}
+
+/* Three widths only: phone to 767, tablet to 1023, desktop from 1024 (the schedule also 1280). */
+@media (max-width: 767px) {
+	:root {
+		--t-title: 600 22px/28px var(--font);
+		--t-body: 400 16px/24px var(--font); /* 16px: iOS does not zoom into fields */
+		--t-strong: 600 16px/24px var(--font);
+		--t-label: 500 14px/20px var(--font);
+		--row: 64px;
+		--top: 52px;
+	}
 }
 
 *,
@@ -43,59 +109,78 @@ body {
 	margin: 0;
 	background: var(--bg);
 	color: var(--text);
-	font-family:
-		system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-	font-size: 15px;
-	line-height: 1.5;
+	font: var(--t-body);
+	/* Long words, codes and pasted URLs wrap instead of pushing the page sideways. */
+	overflow-wrap: anywhere;
+}
+
+/* Names and numbers in tables and buttons keep their words whole (`anywhere` lets a column
+   shrink to one letter); a word longer than its box still breaks. */
+th,
+button,
+.btn {
+	overflow-wrap: break-word;
 }
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
 	color: var(--text-strong);
-	line-height: 1.25;
+	font: var(--t-head);
 	margin: 0 0 var(--space-3);
 }
 
 h1 {
-	font-size: 1.6rem;
+	font: var(--t-title);
+	letter-spacing: -0.01em;
 }
 
+/* A link is light text with a thin underline (none where the whole row is the link). */
 a {
-	color: var(--accent);
+	color: var(--text-strong);
+	text-decoration-thickness: 1px;
+	text-decoration-color: var(--control-line);
+	text-underline-offset: 4px;
 }
 
 a:hover {
-	color: var(--accent-hover);
+	text-decoration-color: currentColor;
 }
 
-/* Visible focus on every control (WCAG 2.2 AA). */
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: 2px solid var(--focus);
 	outline-offset: 2px;
 }
 
 button,
 input,
-select {
+select,
+textarea {
 	font: inherit;
 }
 
+/* ---- Buttons --------------------------------------------------------------------------------
+   .btn          the main button: orange, one per view (an open dialog is its own view)
+   .btn.quiet    an outlined second button (`.secondary` is the old name)
+   .btn.text     a text button, for rows and beside a main one
+   .btn.danger   ends or deletes something; only inside a confirm
+   .btn.icon     44 x 44 with an Icon; needs an aria-label */
 .btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: var(--space-2);
-	min-height: 44px;
-	padding: 0 var(--space-5);
-	border-radius: 999px;
+	min-height: var(--hit);
+	padding: 0 var(--space-4);
+	border-radius: var(--radius-input);
 	border: 1px solid transparent;
 	background: var(--accent);
 	color: var(--on-accent);
-	font-weight: 600;
+	font: var(--t-strong);
 	cursor: pointer;
 	text-decoration: none;
-	transition: background-color 150ms ease-out;
+	transition: background-color var(--fast);
 }
 
 .btn:hover:not(:disabled) {
@@ -103,36 +188,139 @@ select {
 	color: var(--on-accent);
 }
 
-.btn:disabled {
-	opacity: 0.5;
-	cursor: not-allowed;
+.btn:active:not(:disabled) {
+	background: var(--accent-press);
 }
 
+.btn.quiet,
 .btn.secondary {
 	background: transparent;
 	color: var(--text-strong);
-	border-color: var(--text-2);
+	border-color: var(--control-line);
 }
 
-.btn.secondary:hover:not(:disabled) {
-	background: var(--surface-3);
+.btn.text,
+.btn.icon {
+	background: transparent;
 	color: var(--text-strong);
 }
 
-.field {
-	display: block;
-	width: 100%;
-	min-height: 48px;
-	padding: 0 var(--space-4);
+.btn.text {
+	padding: 0 var(--space-2);
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-decoration-color: var(--control-line);
+	text-underline-offset: 4px;
+}
+
+.btn.icon {
+	width: var(--hit);
+	flex: none;
+	padding: 0;
+	color: var(--text-2);
+}
+
+.btn.quiet:hover:not(:disabled),
+.btn.secondary:hover:not(:disabled),
+.btn.text:hover:not(:disabled),
+.btn.icon:hover:not(:disabled) {
 	background: var(--surface-2);
 	color: var(--text-strong);
-	border: 1px solid var(--border);
+}
+
+.btn.quiet:active:not(:disabled),
+.btn.secondary:active:not(:disabled),
+.btn.text:active:not(:disabled),
+.btn.icon:active:not(:disabled) {
+	background: var(--surface-3);
+}
+
+.btn.danger {
+	background: var(--danger);
+	color: var(--on-accent);
+}
+
+.btn.danger:hover:not(:disabled) {
+	background: #f59a9c;
+	color: var(--on-accent);
+}
+
+/* Inactive, but still readable. `aria-disabled` is used while a save runs: it keeps focus. */
+.btn:disabled {
+	cursor: not-allowed;
+}
+.btn[aria-disabled='true'],
+.link-button[aria-disabled='true'] {
+	cursor: progress;
+}
+.btn[aria-disabled='true'],
+.btn[aria-disabled='true']:hover,
+.btn:disabled {
+	background: var(--surface-3);
+	color: var(--text-2);
+	border-color: var(--border);
+}
+.btn.text[aria-disabled='true'],
+.btn.text:disabled,
+.btn.icon[aria-disabled='true'],
+.btn.icon:disabled {
+	background: transparent;
+	border-color: transparent;
+}
+
+/* Old name of `.btn.text` (wave 2 removes its uses). */
+.link-button {
+	background: none;
+	border: 0;
+	padding: var(--space-2) 0;
+	min-height: var(--hit);
+	color: var(--text-strong);
+	cursor: pointer;
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-decoration-color: var(--control-line);
+	text-underline-offset: 4px;
+	font: inherit;
+}
+
+/* ---- Fields ---------------------------------------------------------------------------------
+   `.input` is the look of a native input, select or textarea. Not `.field`: that name belonged to
+   labels and wrappers too, and drew them as empty boxes (H2). Use lib/ui/Field.svelte round it. */
+.input {
+	display: block;
+	width: 100%;
+	min-height: var(--hit);
+	padding: 0 var(--space-3);
+	background: var(--surface-2);
+	color: var(--text-strong);
+	border: 1px solid var(--control-line);
 	border-radius: var(--radius-input);
 }
 
+textarea.input {
+	padding-block: var(--space-2);
+}
+
+.input[aria-invalid='true'] {
+	border-color: var(--danger);
+}
+
+.input::placeholder {
+	color: var(--text-2);
+	opacity: 1;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+	width: 18px;
+	height: 18px;
+}
+
+/* Old grouping box. A card no longer has a frame: the step from page to surface groups it.
+   New screens use lists and at most one NowBlock. */
 .card {
 	background: var(--surface-1);
-	border: 1px solid var(--border);
+	border: 1px solid transparent; /* shows in forced colours */
 	border-radius: var(--radius-card);
 	padding: var(--space-5);
 }
@@ -145,6 +333,13 @@ select {
 	color: var(--danger);
 }
 
+/* Hint under a field or button. */
+.hint {
+	font: var(--t-label);
+	color: var(--text-2);
+	margin: var(--space-1) 0 0;
+}
+
 .sr-only {
 	position: absolute;
 	width: 1px;
@@ -154,22 +349,9 @@ select {
 	white-space: nowrap;
 }
 
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
-		scroll-behavior: auto !important;
-	}
-}
-
-/* ---- QA pass: robustness for any text people type ---------------------------------------- */
-
-/* Long words, codes and pasted URLs wrap instead of pushing the page sideways. */
-body {
-	overflow-wrap: anywhere;
+/* Numbers that line up (timecodes, counts, dates in columns). */
+.num {
+	font-variant-numeric: tabular-nums;
 }
 
 /* Flex and grid children may shrink below their content, so long text wraps inside them. */
@@ -185,18 +367,8 @@ section {
 	min-width: 0;
 }
 
-.btn.small,
-.btn.secondary.small {
-	min-height: 40px;
-}
-
-/* Comfortable touch targets on phones (WCAG 2.5.8; the studio's own aim is 44px). */
-@media (max-width: 720px), (pointer: coarse) {
-	.btn,
-	.btn.small,
-	.btn.secondary.small {
-		min-height: 44px;
-	}
+/* Comfortable touch targets (WCAG 2.5.8; the studio's own aim is 44px). */
+@media (max-width: 767px), (pointer: coarse) {
 	input[type='checkbox'],
 	input[type='radio'] {
 		width: 22px;
@@ -204,35 +376,15 @@ section {
 	}
 }
 
-/* Disabled buttons: clearly inactive but still readable (not just half transparent).
-   `aria-disabled` is used while a save runs: the button looks inactive but keeps focus. */
-.btn[aria-disabled='true'],
-.link-button[aria-disabled='true'] {
-	cursor: progress;
-}
-.btn[aria-disabled='true'],
-.btn[aria-disabled='true']:hover,
-.btn:disabled {
-	opacity: 1;
-	background: var(--surface-3);
-	color: var(--text-2);
-	border-color: var(--border);
-}
-
-.btn.danger {
-	background: var(--danger);
-	color: #111;
-}
-
 /* Skip link: hidden until focused by keyboard. */
 .skip-link {
 	position: absolute;
 	left: var(--space-4);
 	top: -100px;
-	z-index: 60;
+	z-index: var(--z-toast);
 	padding: var(--space-3) var(--space-4);
-	background: var(--accent);
-	color: var(--on-accent);
+	background: var(--text-strong);
+	color: var(--bg);
 	border-radius: var(--radius-input);
 	font-weight: 600;
 }
@@ -240,21 +392,13 @@ section {
 	top: var(--space-3);
 }
 
-/* A text-looking button for secondary actions ("Add a client company"). */
-.link-button {
-	background: none;
-	border: 0;
-	padding: var(--space-2) 0;
-	min-height: 44px;
-	color: var(--accent);
-	cursor: pointer;
-	text-decoration: underline;
-	font: inherit;
-}
-
-/* Hint under a disabled main button, saying what is still missing. */
-.hint {
-	font-size: 0.85rem;
-	color: var(--text-2);
-	margin: var(--space-1) 0 0;
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
 }

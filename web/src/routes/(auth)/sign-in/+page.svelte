@@ -100,7 +100,7 @@
 		<label for="identifier">Email or WhatsApp number</label>
 		<input
 			id="identifier"
-			class="field"
+			class="input"
 			type="text"
 			name="identifier"
 			autocomplete="username"
@@ -131,10 +131,7 @@
 		margin-bottom: var(--space-4);
 	}
 	h2 {
-		font-size: 1rem;
-		color: var(--text-2);
-		text-transform: uppercase;
-		letter-spacing: 0.08em;
+		font: var(--t-strong);
 	}
 	.wide {
 		width: 100%;
@@ -165,6 +162,5 @@
 	.choice input {
 		width: 20px;
 		height: 20px;
-		accent-color: var(--accent);
 	}
 </style>

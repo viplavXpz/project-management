@@ -148,7 +148,7 @@
 	{#if companies.length > 0 && !addingCompany}
 		<select
 			id="company"
-			class="field"
+			class="input"
 			bind:value={companyId}
 			aria-invalid={tried && companyProblem ? 'true' : undefined}
 		>
@@ -162,7 +162,7 @@
 		<div class="inline">
 			<input
 				id="new-company"
-				class="field"
+				class="input"
 				type="text"
 				placeholder="Company name"
 				aria-label="New company name"
@@ -195,7 +195,7 @@
 	<label for="code">Project code</label>
 	<input
 		id="code"
-		class="field"
+		class="input"
 		type="text"
 		maxlength="40"
 		bind:this={codeInput}
@@ -212,7 +212,7 @@
 	<label for="name">Project name</label>
 	<input
 		id="name"
-		class="field"
+		class="input"
 		type="text"
 		maxlength="120"
 		bind:value={name}
@@ -223,10 +223,10 @@
 	{#if tried && nameProblem}<p id="name-error" class="error-text field-error">{nameProblem}</p>{/if}
 
 	<label for="job">Kind of job <span class="muted">(optional, e.g. 3D video, ad, render)</span></label>
-	<input id="job" class="field" type="text" maxlength="60" bind:value={jobType} autocomplete="off" />
+	<input id="job" class="input" type="text" maxlength="60" bind:value={jobType} autocomplete="off" />
 
 	<label for="template">Start from a template</label>
-	<select id="template" class="field" bind:value={templateId}>
+	<select id="template" class="input" bind:value={templateId}>
 		<option value="">No template</option>
 		{#each data.templates as t (t.id)}
 			<option value={t.id}>{t.name}</option>
@@ -236,7 +236,7 @@
 	<label for="rounds">Review rounds included</label>
 	<input
 		id="rounds"
-		class="field"
+		class="input"
 		type="number"
 		min="0"
 		max="20"
@@ -254,7 +254,7 @@
 	{#if tried && roundsProblem}<p id="rounds-error" class="error-text field-error">{roundsProblem}</p>{/if}
 
 	<label for="mode">Who can send feedback</label>
-	<select id="mode" class="field" bind:value={sendMode}>
+	<select id="mode" class="input" bind:value={sendMode}>
 		<option value="any_member">Anyone at the client (default)</option>
 		<option value="client_lead_only">Only client leads</option>
 	</select>
@@ -280,7 +280,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.inline .field {
+	.inline .input {
 		flex: 1 1 12rem;
 	}
 	.nowrap {
@@ -289,7 +289,7 @@
 	.field-error {
 		margin: 0;
 	}
-	select.field {
+	select.input {
 		text-overflow: ellipsis;
 	}
 	.back {

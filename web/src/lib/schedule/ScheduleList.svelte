@@ -142,25 +142,25 @@
 	}
 	.pager h2 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: 15px;
 		text-align: center;
 	}
 	.pager .btn {
 		min-height: 44px;
 	}
 	.small {
-		font-size: 0.8rem;
+		font-size: 13px;
 	}
 	.group {
 		margin-top: var(--space-4);
 	}
 	h3 {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: 0 0 var(--space-2);
 	}
 	h4 {
 		margin: var(--space-2) 0 var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	ul {
@@ -179,7 +179,7 @@
 		background: var(--surface-1);
 		color: var(--text);
 		font: inherit;
-		font-size: 0.9rem;
+		font-size: 13px;
 		text-align: left;
 		overflow-wrap: anywhere;
 		cursor: pointer;

@@ -166,7 +166,7 @@
 	}
 	.fill {
 		height: 100%;
-		background: var(--accent);
+		background: var(--text-strong);
 	}
 	.range {
 		position: absolute;
@@ -174,8 +174,8 @@
 		height: 12px;
 		margin-top: -6px;
 		border-radius: 3px;
-		background: color-mix(in srgb, var(--accent) 45%, transparent);
-		outline: 2px solid var(--accent);
+		background: color-mix(in srgb, var(--text-strong) 45%, transparent);
+		outline: 2px solid var(--focus);
 		pointer-events: none;
 	}
 	.tick {
@@ -196,7 +196,7 @@
 		margin: -9px 0 0 -9px;
 		border-radius: 50%;
 		background: var(--text-strong);
-		border: 2px solid var(--accent);
+		border: 2px solid var(--text-strong);
 	}
 	.preview {
 		position: absolute;
@@ -211,7 +211,7 @@
 		border: 1px solid var(--border);
 		border-radius: 8px;
 		color: var(--text-strong);
-		font-size: 0.75rem;
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		pointer-events: none;
 		z-index: 5;

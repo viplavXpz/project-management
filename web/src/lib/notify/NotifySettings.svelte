@@ -171,7 +171,7 @@
 		<label for="tz">Your time zone</label>
 		<select
 			id="tz"
-			class="field"
+			class="input"
 			value={settings.time_zone.tz}
 			disabled={readOnly}
 			onchange={(e) => setZone(e.currentTarget)}
@@ -212,7 +212,7 @@
 		gap: var(--space-5);
 	}
 	h2 {
-		font-size: 1.1rem;
+		font-size: 17px;
 	}
 	.master {
 		margin-top: var(--space-3);
@@ -239,7 +239,7 @@
 	.prefs thead th {
 		color: var(--text-2);
 		font-weight: 600;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.prefs tbody th {
 		font-weight: 400;
@@ -252,7 +252,7 @@
 	}
 	.desc {
 		display: block;
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.cell-label {
 		display: none;
@@ -260,7 +260,7 @@
 	.reason,
 	.none {
 		display: block;
-		font-size: 0.85rem;
+		font-size: 13px;
 		margin-top: var(--space-1);
 		max-width: 16rem;
 	}
@@ -295,12 +295,12 @@
 		transition: transform 120ms ease-out;
 	}
 	.switch:checked {
-		background: var(--accent);
-		border-color: var(--accent);
+		background: var(--text-strong);
+		border-color: var(--text-strong);
 	}
 	.switch:checked::after {
 		transform: translateX(20px);
-		background: var(--on-accent);
+		background: var(--bg);
 	}
 	.switch:disabled {
 		opacity: 0.55;

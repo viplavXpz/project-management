@@ -109,7 +109,7 @@
 		background: transparent;
 	}
 	.unread .dot {
-		background: var(--accent);
+		background: var(--text-strong);
 	}
 	.unread .title {
 		font-weight: 700;
@@ -127,7 +127,7 @@
 	}
 	.meta,
 	.more {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.batch summary {
 		cursor: pointer;

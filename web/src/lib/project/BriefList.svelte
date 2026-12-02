@@ -331,7 +331,7 @@
 		flex: 1;
 	}
 	.name {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: 0;
 	}
 	.facts,

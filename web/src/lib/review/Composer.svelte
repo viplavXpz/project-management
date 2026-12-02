@@ -94,7 +94,7 @@
 	<label class="sr-only" for="composer-body">Comment</label>
 	<textarea
 		id="composer-body"
-		class="field"
+		class="input"
 		bind:this={textarea}
 		bind:value={body}
 		rows="4"
@@ -154,7 +154,7 @@
 	}
 	.counter {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 		text-align: right;
 	}
@@ -172,6 +172,6 @@
 	}
 	.hint {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 </style>

@@ -174,7 +174,7 @@
 		max-width: 70ch;
 	}
 	.studio-note {
-		border-left: 3px solid var(--accent);
+		border-left: 3px solid var(--text-strong);
 		padding-left: var(--space-4);
 	}
 	.older {
@@ -189,7 +189,7 @@
 		white-space: nowrap;
 	}
 	:global(li.target) {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 		outline-offset: 4px;
 	}
 </style>

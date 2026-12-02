@@ -105,7 +105,7 @@
 			</p>
 			<label>
 				Type the project code, <strong>{project.code}</strong>, to confirm
-				<input class="field" type="text" autocomplete="off" bind:value={typed} data-testid="media-confirm-code" />
+				<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="media-confirm-code" />
 			</label>
 			<div class="ui-dialog__actions">
 				<button type="button" class="btn secondary" onclick={() => (open = false)}>Keep the media</button>

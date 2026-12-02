@@ -50,6 +50,6 @@
 	}
 	.tabs a[aria-current='page'] {
 		color: var(--text-strong);
-		border-bottom-color: var(--accent);
+		border-bottom-color: var(--text-strong);
 	}
 </style>

@@ -47,16 +47,16 @@
 	}
 	/* The orange box: it has a heading and a count, so it is not colour alone. */
 	.needs {
-		border: 2px solid var(--accent);
+		background: var(--surface-1);
 		border-radius: var(--radius-card);
 		padding: var(--space-4);
 	}
 	.needs h2 {
-		color: var(--accent);
+		color: var(--text-strong);
 		margin-top: 0;
 	}
 	.waiting h2 {
 		color: var(--text-2);
-		font-size: 1rem;
+		font-size: 15px;
 	}
 </style>

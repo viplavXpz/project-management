@@ -48,7 +48,7 @@
 			<div class="inline">
 				<select
 					id="contact-pick"
-					class="field"
+					class="input"
 					value={value}
 					onchange={(e) => (chosen = e.currentTarget.value)}
 				>
@@ -77,7 +77,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.inline .field {
+	.inline .input {
 		flex: 1;
 		min-width: 12rem;
 		min-height: 44px;

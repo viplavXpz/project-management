@@ -102,8 +102,8 @@
 	</fieldset>
 
 	<div class="hours">
-		<label>Day starts <input class="field" type="time" bind:value={dayStart} /></label>
-		<label>Day ends <input class="field" type="time" bind:value={dayEnd} /></label>
+		<label>Day starts <input class="input" type="time" bind:value={dayStart} /></label>
+		<label>Day ends <input class="input" type="time" bind:value={dayEnd} /></label>
 	</div>
 
 	<h2>Holidays</h2>
@@ -120,8 +120,8 @@
 		</ul>
 	{/if}
 	<div class="add">
-		<label>Holiday date <input id="holiday-date" class="field" type="date" bind:value={newDate} onkeydown={holidayKey} /></label>
-		<label>Holiday name <input class="field" type="text" bind:value={newName} onkeydown={holidayKey} /></label>
+		<label>Holiday date <input id="holiday-date" class="input" type="date" bind:value={newDate} onkeydown={holidayKey} /></label>
+		<label>Holiday name <input class="input" type="text" bind:value={newName} onkeydown={holidayKey} /></label>
 		<button type="button" class="btn secondary" disabled={!ready || !newDate || !newName.trim()} onclick={addHoliday}>Add holiday</button>
 	</div>
 
@@ -162,12 +162,12 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	.check {
 		color: var(--text);
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	.holidays {
 		list-style: none;

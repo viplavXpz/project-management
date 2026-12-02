@@ -91,8 +91,8 @@
 		pointer-events: none;
 	}
 	.area.selected {
-		border-color: var(--accent);
-		outline: 2px solid #fff;
+		border-width: 3px;
+		outline: 2px solid #000;
 	}
 	.mark {
 		position: absolute;
@@ -103,9 +103,9 @@
 		border-radius: 50%;
 		border: 2px solid #fff;
 		outline: 1px solid #000;
-		background: #1a1a1a;
+		background: #141414;
 		color: #fff;
-		font-size: 0.8rem;
+		font-size: 13px;
 		font-weight: 700;
 		pointer-events: auto;
 		cursor: pointer;
@@ -125,14 +125,16 @@
 			margin: -22px 0 0 -22px;
 		}
 	}
+	/* The selected pin is the inverse: white with a dark ring. No colour touches the picture. */
 	.mark.selected {
-		background: var(--accent);
-		color: var(--on-accent);
+		background: #fff;
+		color: #141414;
+		border-color: #141414;
 		outline: 2px solid #fff;
-		outline-offset: 2px;
 	}
 	.mark:focus-visible {
-		outline: 3px solid var(--accent);
+		outline: 3px solid #fff;
 		outline-offset: 3px;
+		box-shadow: 0 0 0 3px #141414;
 	}
 </style>

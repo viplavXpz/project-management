@@ -104,13 +104,13 @@
 			{/snippet}
 			<p>Finals are released to the client one version at a time.</p>
 			<label class="field-label" for="pop-note">Note</label>
-			<input id="pop-note" class="field" />
+			<input id="pop-note" class="input" />
 		</Popover>
 		<p class="muted">Click the grey box to drop a pin: a popover anchored to a point.</p>
 		<button type="button" class="stage" data-testid="pin-stage" aria-label="Drop a comment pin on the frame" onclick={dropPin}></button>
 		<Popover bind:open={pinOpen} label="Comment at this point" anchor={pin}>
 			<label class="field-label" for="pin-text">Comment</label>
-			<textarea id="pin-text" class="field" rows="2"></textarea>
+			<textarea id="pin-text" class="input" rows="2"></textarea>
 		</Popover>
 	</section>
 

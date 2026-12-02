@@ -3,13 +3,6 @@
    Motion is enter-only and short; tokens.css already shrinks every animation and transition to
    ~0 under prefers-reduced-motion, so nothing here needs its own switch. Exit has no animation
    on purpose: content that depends on app state (confirm, record) would blank mid-fade. */
-:root {
-	--z-dialog: 1000;
-	--z-popover: 1100;
-	--z-tooltip: 1200;
-	--shadow-float: 0 8px 28px rgb(0 0 0 / 0.55);
-}
-
 @keyframes ui-fade-in {
 	from {
 		opacity: 0;
@@ -27,7 +20,7 @@
 	position: fixed;
 	inset: 0;
 	z-index: var(--z-dialog);
-	background: rgb(0 0 0 / 0.6);
+	background: var(--scrim);
 }
 .ui-overlay[data-state='open'] {
 	animation: ui-fade-in 120ms ease-out;
@@ -38,14 +31,15 @@
 	margin: auto;
 	height: fit-content;
 	z-index: var(--z-dialog);
-	width: min(var(--ui-dialog-width, 32rem), calc(100vw - 2 * var(--space-4)));
+	width: min(var(--ui-dialog-width, 520px), calc(100vw - 2 * var(--space-4)));
 	max-height: calc(100vh - 2 * var(--space-4));
 	max-height: calc(100dvh - 2 * var(--space-4));
 	overflow-y: auto;
 	background: var(--surface-1);
 	color: var(--text);
-	border: 1px solid var(--border);
+	border: 1px solid transparent; /* shows in forced colours */
 	border-radius: var(--radius-card);
+	box-shadow: var(--shadow-float);
 	padding: var(--space-5);
 	overflow-wrap: anywhere;
 }
@@ -53,7 +47,7 @@
 	animation: ui-pop-in 140ms ease-out;
 }
 .ui-dialog.sm {
-	--ui-dialog-width: 28rem;
+	--ui-dialog-width: 400px;
 }
 .ui-dialog.lg {
 	--ui-dialog-width: 44rem;
@@ -63,22 +57,33 @@
 }
 .ui-dialog__title {
 	margin: 0 0 var(--space-3);
-	font-size: 1.15rem;
+	font: var(--t-head);
 }
 .ui-dialog__actions {
 	display: flex;
 	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: var(--space-3);
-	margin-top: var(--space-4);
+	margin-top: var(--space-5);
 }
-.btn.danger {
-	background: var(--danger);
-	color: #111;
-}
-.btn.danger:hover:not(:disabled) {
-	background: #ff7a7e;
-	color: #111;
+/* Phone: a bottom sheet, buttons full width with the main one on top (the last in the markup). */
+@media (max-width: 767px) {
+	.ui-dialog {
+		inset: auto 0 0;
+		margin: 0;
+		width: 100%;
+		max-height: calc(100vh - var(--space-7));
+		max-height: calc(100dvh - var(--space-7));
+		border-radius: var(--radius-card) var(--radius-card) 0 0;
+		padding: var(--space-5) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+	}
+	.ui-dialog__actions {
+		flex-direction: column-reverse;
+		gap: var(--space-2);
+	}
+	.ui-dialog__actions > .btn {
+		width: 100%;
+	}
 }
 
 /* ---- Floating panels (Menu, Select, Combobox, Popover, DatePicker) ------------------------- */
@@ -86,8 +91,8 @@
 	z-index: var(--z-popover);
 	background: var(--surface-2);
 	color: var(--text);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-input);
+	border: 1px solid transparent; /* shows in forced colours */
+	border-radius: var(--radius-card);
 	box-shadow: var(--shadow-float);
 	padding: var(--space-2);
 	max-width: calc(100vw - 2 * var(--space-3));
@@ -113,7 +118,8 @@
 	overflow-y: auto;
 }
 .ui-menu {
-	min-width: 12rem;
+	min-width: 200px;
+	max-width: min(320px, calc(100vw - 2 * var(--space-3)));
 	max-height: 70vh;
 	overflow-y: auto;
 }
@@ -124,7 +130,7 @@
 	gap: var(--space-3);
 	min-height: 44px;
 	padding: var(--space-2) var(--space-3);
-	border-radius: 8px;
+	border-radius: var(--radius-s);
 	cursor: pointer;
 	color: var(--text-strong);
 	user-select: none;
@@ -141,12 +147,12 @@
 }
 .ui-item__hint {
 	display: block;
-	font-size: 0.85rem;
+	font: var(--t-label);
 	color: var(--text-2);
 }
 .ui-item__check {
 	flex: none;
-	color: var(--accent);
+	color: var(--text-strong);
 }
 .ui-sep {
 	height: 1px;
@@ -165,11 +171,11 @@
 	justify-content: space-between;
 	gap: var(--space-2);
 	width: 100%;
-	min-height: 48px;
-	padding: 0 var(--space-4);
+	min-height: var(--hit);
+	padding: 0 var(--space-3);
 	background: var(--surface-2);
 	color: var(--text-strong);
-	border: 1px solid var(--border);
+	border: 1px solid var(--control-line);
 	border-radius: var(--radius-input);
 	font: inherit;
 	text-align: start;
@@ -203,13 +209,13 @@ input.ui-field {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 48px;
+	width: 44px;
 	background: transparent;
 	border: 0;
 	cursor: pointer;
 }
 .ui-combo input.ui-field {
-	padding-inline-end: 48px;
+	padding-inline-end: 44px;
 }
 .ui-chips {
 	display: flex;
@@ -227,8 +233,8 @@ input.ui-field {
 	padding: 0 var(--space-3);
 	background: var(--surface-3);
 	color: var(--text-strong);
-	border: 1px solid var(--border);
-	border-radius: 999px;
+	border: 1px solid var(--control-line);
+	border-radius: var(--radius-input);
 	font: inherit;
 	cursor: pointer;
 }
@@ -240,9 +246,9 @@ input.ui-field {
 	padding: var(--space-1) var(--space-3);
 	background: var(--surface-3);
 	color: var(--text-strong);
-	border: 1px solid var(--text-2);
-	border-radius: 8px;
-	font-size: 0.875rem;
+	border: 1px solid transparent;
+	border-radius: var(--radius-s);
+	font: var(--t-label);
 	box-shadow: var(--shadow-float);
 	pointer-events: none;
 }
@@ -266,7 +272,7 @@ input.ui-field {
 	background: transparent;
 	color: var(--text-2);
 	border: 0;
-	border-bottom: 3px solid transparent;
+	border-bottom: 2px solid transparent;
 	font: inherit;
 	font-weight: 600;
 	cursor: pointer;
@@ -276,7 +282,7 @@ input.ui-field {
 }
 .ui-tabs__tab[data-state='active'] {
 	color: var(--text-strong);
-	border-bottom-color: var(--accent);
+	border-bottom-color: var(--text-strong);
 }
 .ui-tabs__tab[data-disabled] {
 	opacity: 0.5;
@@ -310,8 +316,8 @@ input.ui-field {
 	height: 44px;
 	background: transparent;
 	color: var(--text-strong);
-	border: 1px solid var(--border);
-	border-radius: 999px;
+	border: 0;
+	border-radius: var(--radius-input);
 	cursor: pointer;
 }
 .ui-cal__nav:hover:not([data-disabled]) {
@@ -325,8 +331,7 @@ input.ui-field {
 	border-collapse: collapse;
 }
 .ui-cal__grid th {
-	font-size: 0.8rem;
-	font-weight: 600;
+	font: var(--t-tiny);
 	color: var(--text-2);
 	padding: 0 0 var(--space-1);
 }
@@ -339,7 +344,7 @@ input.ui-field {
 	justify-content: center;
 	width: 44px;
 	height: 44px;
-	border-radius: 999px;
+	border-radius: var(--radius-input);
 	color: var(--text-strong);
 	cursor: pointer;
 	user-select: none;
@@ -354,9 +359,9 @@ input.ui-field {
 .ui-cal__day[data-selected],
 .ui-cal__day[data-selection-start],
 .ui-cal__day[data-selection-end] {
-	background: var(--accent);
-	color: var(--on-accent);
-	font-weight: 700;
+	background: var(--text-strong);
+	color: var(--bg);
+	font-weight: 600;
 }
 .ui-cal__day[data-highlighted]:not([data-selected]) {
 	background: var(--surface-3);
@@ -376,12 +381,6 @@ input.ui-field {
 	display: flex;
 	justify-content: flex-end;
 	margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) var(--space-1) 0;
-}
-.btn.secondary.small.ui-popover__close {
-	width: 44px;
-	min-height: 44px;
-	padding: 0;
-	border-radius: 999px;
 }
 .ui-item {
 	text-decoration: none;

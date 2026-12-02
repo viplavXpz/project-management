@@ -140,7 +140,7 @@
 		background: var(--surface-1);
 	}
 	.card-comment.selected {
-		border: 2px solid var(--accent);
+		border: 2px solid var(--text-strong);
 	}
 	.card-comment.unsent {
 		border-style: dashed;
@@ -169,7 +169,7 @@
 		font-weight: 600;
 	}
 	.mark {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.body {
 		margin: 0;
@@ -178,18 +178,18 @@
 	}
 	.status {
 		margin: 0;
-		font-size: 0.9rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	.dot {
-		font-size: 0.6rem;
+		font-size: 12px;
 	}
 	.conflict {
 		color: var(--warning);
 	}
 	.small {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.actions {
 		display: flex;

@@ -263,7 +263,7 @@
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
-		background: #111;
+		background: var(--stage);
 		cursor: grab;
 		touch-action: none;
 		user-select: none;

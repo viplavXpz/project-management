@@ -30,7 +30,7 @@
 		margin: 0;
 		padding: 0;
 		gap: var(--space-2) var(--space-3);
-		font-size: 0.8rem;
+		font-size: 13px;
 	}
 	li {
 		display: flex;
@@ -54,8 +54,8 @@
 		font-weight: 600;
 	}
 	.current .dot {
-		background: var(--accent);
-		border-color: var(--accent);
+		background: var(--text-strong);
+		border-color: var(--text-strong);
 	}
 	/* Only the current stage is labelled; the others are dots, named for screen readers. */
 	.compact li:not(.current) .label {

@@ -165,13 +165,13 @@
 
 <style>
 	.sub {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: var(--space-2, 0.5rem) 0 0;
 	}
 	.item {
-		font-size: 0.9rem;
+		font-size: 13px;
 		margin: var(--space-2, 0.5rem) 0 0;
-		color: var(--muted);
+		color: var(--text-2);
 	}
 	.list {
 		margin: 0.25rem 0;

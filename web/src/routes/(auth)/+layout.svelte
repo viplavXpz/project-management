@@ -32,7 +32,6 @@
 <style>
 	.shell {
 		min-height: 100dvh;
-		background: radial-gradient(60% 40% at 50% 0%, rgba(226, 111, 38, 0.08), transparent);
 	}
 	.hint {
 		display: flex;
@@ -54,11 +53,8 @@
 		padding: var(--space-6) var(--space-4);
 	}
 	.brand {
-		color: var(--accent);
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		font-size: 0.8rem;
+		color: var(--text-strong);
+		font: var(--t-strong);
 		margin: 0 0 var(--space-4);
 	}
 </style>

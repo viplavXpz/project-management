@@ -58,7 +58,7 @@
 		<form onsubmit={save} oninput={() => (message = '')} novalidate>
 			<label for="note" class="muted">One line the client sees on their project page</label>
 			<div class="inline">
-				<input id="note" class="field" type="text" maxlength="200" bind:value={noteCopy.draft.body} />
+				<input id="note" class="input" type="text" maxlength="200" bind:value={noteCopy.draft.body} />
 				<button type="submit" class="btn secondary" disabled={!ready} aria-disabled={waiting}>Save note</button>
 				<button
 					type="button"
@@ -89,7 +89,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-3);
 	}
-	.inline .field {
+	.inline .input {
 		flex: 1;
 		min-width: 12rem;
 	}

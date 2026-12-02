@@ -156,7 +156,7 @@
 		min-height: 44px;
 	}
 	.small {
-		font-size: 0.8rem;
+		font-size: 13px;
 		margin: 0;
 	}
 	.empty {
@@ -171,7 +171,7 @@
 		max-width: 36rem;
 	}
 	.empty-title {
-		font-size: 1.1rem;
+		font-size: 17px;
 		font-weight: 600;
 		color: var(--text-strong);
 		margin-bottom: var(--space-2) !important;
@@ -180,7 +180,7 @@
 		margin-top: var(--space-4);
 	}
 	h2 {
-		font-size: 1.1rem;
+		font-size: 17px;
 		margin: 0 0 var(--space-2);
 	}
 	.count {
@@ -189,7 +189,7 @@
 		padding: 0 var(--space-2);
 		border-radius: 999px;
 		background: var(--border);
-		font-size: 0.8rem;
+		font-size: 13px;
 		text-align: center;
 	}
 	ul {

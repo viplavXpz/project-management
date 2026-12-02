@@ -399,7 +399,7 @@
 				>
 				<label class="inline">
 					<span class="sr-only">Lighting</span>
-					<select class="field" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
+					<select class="input" bind:value={lighting} disabled={phase !== 'ready'} data-testid="lighting-select">
 						{#each LIGHTINGS as l (l)}<option value={l}>{LIGHTING_LABEL[l]}</option>{/each}
 					</select>
 				</label>
@@ -455,7 +455,7 @@
 		position: relative;
 		flex: 1;
 		min-height: 0;
-		background: #262626;
+		background: var(--stage);
 	}
 	.surface {
 		position: relative;

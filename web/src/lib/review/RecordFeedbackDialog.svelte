@@ -175,7 +175,7 @@
 
 <style>
 	.sub {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: 0.5rem 0 0;
 	}
 	.list {

@@ -127,11 +127,11 @@
 		{#if open}
 			<form onsubmit={save} oninput={() => (message = '')} novalidate>
 				<div class="fields">
-					<label>Project name <input class="field" type="text" maxlength="120" bind:value={f.name} /></label>
-					<label>Kind of job <input class="field" type="text" maxlength="60" bind:value={f.jobType} /></label>
+					<label>Project name <input class="input" type="text" maxlength="120" bind:value={f.name} /></label>
+					<label>Kind of job <input class="input" type="text" maxlength="60" bind:value={f.jobType} /></label>
 					<label>Review rounds included
 						<input
-							class="field"
+							class="input"
 							type="number"
 							min="0"
 							max="20"
@@ -147,7 +147,7 @@
 						</span>
 					</label>
 					<label>Who can send feedback
-						<select class="field" bind:value={f.mode}>
+						<select class="input" bind:value={f.mode}>
 							<option value="any_member">Anyone at the client (default)</option>
 							<option value="client_lead_only">Only client leads</option>
 						</select>
@@ -190,7 +190,7 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 </style>

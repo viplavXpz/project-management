@@ -53,6 +53,5 @@
 		width: 18px;
 		height: 18px;
 		margin-top: 3px;
-		accent-color: var(--accent);
 	}
 </style>

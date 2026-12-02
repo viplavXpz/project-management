@@ -202,7 +202,7 @@
 		{#if actions.watermark && version.kind === 'review'}
 			<label class="watermark">
 				<span>Watermark</span>
-				<select class="field" value={version.watermark_mode} onchange={setWatermark} aria-disabled={waiting} data-testid="version-watermark">
+				<select class="input" value={version.watermark_mode} onchange={setWatermark} aria-disabled={waiting} data-testid="version-watermark">
 					<option value="inherit">{inheritLabel}</option>
 					<option value="off">Off for this version</option>
 				</select>
@@ -219,7 +219,7 @@
 			<p class="hint">{NOT_NOTIFIED}</p>
 			<div class="link-row">
 				<label class="sr-only" for="{uid}-link">Link for the client to {studioTitle(version)}</label>
-				<input id="{uid}-link" class="field" type="text" readonly value={clientLink} bind:this={linkField} onfocus={(e) => e.currentTarget.select()} />
+				<input id="{uid}-link" class="input" type="text" readonly value={clientLink} bind:this={linkField} onfocus={(e) => e.currentTarget.select()} />
 				<button type="button" class="btn secondary" onclick={copyLink} data-testid="copy-link">
 					Copy link<span class="sr-only">{' '}for the client to {studioTitle(version)}</span>
 				</button>
@@ -253,7 +253,7 @@
 		gap: var(--space-2);
 		color: var(--text-2);
 	}
-	.watermark .field {
+	.watermark .input {
 		width: auto;
 		min-height: 44px;
 	}
@@ -273,7 +273,7 @@
 		gap: var(--space-2);
 		align-items: center;
 	}
-	.link-row .field {
+	.link-row .input {
 		flex: 1 1 14rem;
 		min-width: 0;
 		min-height: 44px;

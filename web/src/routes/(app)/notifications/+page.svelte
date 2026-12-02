@@ -56,7 +56,7 @@
 			<form class="filter" method="get" action="/notifications" onsubmit={apply}>
 				<label>
 					<span class="sr-only">Show</span>
-					<select class="field" name="category" value={data.category}>
+					<select class="input" name="category" value={data.category}>
 						<option value="">All notifications</option>
 						{#each categoriesFor(side) as key (key)}
 							<option value={key}>{CATEGORIES[key].label}</option>
@@ -138,7 +138,7 @@
 		gap: var(--space-2);
 		align-items: center;
 	}
-	.filter .field {
+	.filter .input {
 		min-width: 14rem;
 	}
 	h1:focus {

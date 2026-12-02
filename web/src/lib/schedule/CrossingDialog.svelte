@@ -181,7 +181,7 @@
 				<label for="crossing-reason">Reason</label>
 				<textarea
 					id="crossing-reason"
-					class="field"
+					class="input"
 					rows="2"
 					maxlength="500"
 					required
@@ -240,7 +240,7 @@
 	}
 	.choice h3 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	.choice .btn {
 		justify-self: start;
@@ -248,7 +248,7 @@
 	.hint {
 		margin: 0;
 		color: var(--text-2);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.help {
 		margin-top: var(--space-3);
@@ -263,6 +263,6 @@
 		color: var(--text-2);
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 </style>

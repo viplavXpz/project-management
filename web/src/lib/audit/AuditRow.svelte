@@ -79,7 +79,7 @@
 		color: var(--text-2);
 	}
 	.tag {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 1px var(--space-2);
 		border: 1px solid var(--border);
 		border-radius: 999px;
@@ -99,13 +99,13 @@
 	.note {
 		margin: var(--space-2) 0 0;
 		padding: var(--space-2) var(--space-3);
-		border-left: 3px solid var(--accent);
+		border-left: 3px solid var(--text-strong);
 		background: var(--surface-2);
 		white-space: pre-wrap;
 	}
 	.correct {
 		margin: var(--space-1) 0 0;
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	details {
 		margin-top: var(--space-2);
@@ -147,7 +147,7 @@
 		td::before {
 			content: attr(data-label);
 			display: block;
-			font-size: 0.8rem;
+			font-size: 13px;
 			color: var(--text-2);
 		}
 	}

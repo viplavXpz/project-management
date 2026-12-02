@@ -69,16 +69,16 @@
 <form class="bar" aria-label="Filters" onsubmit={(e) => e.preventDefault()}>
 	<div class="field-group">
 		<label for="audit-from">From</label>
-		<input id="audit-from" class="field" type="date" value={filters.from} onchange={(e) => setField('from', e.currentTarget.value)} />
+		<input id="audit-from" class="input" type="date" value={filters.from} onchange={(e) => setField('from', e.currentTarget.value)} />
 	</div>
 	<div class="field-group">
 		<label for="audit-to">To</label>
-		<input id="audit-to" class="field" type="date" value={filters.to} onchange={(e) => setField('to', e.currentTarget.value)} />
+		<input id="audit-to" class="input" type="date" value={filters.to} onchange={(e) => setField('to', e.currentTarget.value)} />
 	</div>
 	{#if data.people}
 		<div class="field-group">
 			<label for="audit-actor">Person</label>
-			<select id="audit-actor" class="field" value={filters.actor} onchange={(e) => setField('actor', e.currentTarget.value)}>
+			<select id="audit-actor" class="input" value={filters.actor} onchange={(e) => setField('actor', e.currentTarget.value)}>
 				<option value="">Everyone</option>
 				{#each data.people as p (p.id)}
 					<option value={p.id}>{p.name}{p.side === 'client' ? ' (client)' : ''}{p.deactivated ? ' (deactivated)' : ''}</option>
@@ -88,7 +88,7 @@
 	{/if}
 	<div class="field-group">
 		<label for="audit-project">Project</label>
-		<select id="audit-project" class="field" value={filters.project} onchange={(e) => setField('project', e.currentTarget.value)}>
+		<select id="audit-project" class="input" value={filters.project} onchange={(e) => setField('project', e.currentTarget.value)}>
 			<option value="">All projects</option>
 			{#each data.projects as p (p.id)}
 				<option value={p.id}>{p.code} · {p.name}</option>
@@ -97,7 +97,7 @@
 	</div>
 	<div class="field-group">
 		<label for="audit-source">Source</label>
-		<select id="audit-source" class="field" value={filters.source} onchange={(e) => setField('source', e.currentTarget.value)}>
+		<select id="audit-source" class="input" value={filters.source} onchange={(e) => setField('source', e.currentTarget.value)}>
 			<option value="">Any source</option>
 			{#each SOURCES as s (s.value)}
 				<option value={s.value}>{s.label}</option>
@@ -162,7 +162,7 @@
 		gap: var(--space-1);
 		min-width: 0;
 	}
-	.field-group :global(.field) {
+	.field-group :global(.input) {
 		max-width: 100%;
 	}
 	.toggle {
@@ -187,7 +187,7 @@
 		cursor: pointer;
 	}
 	.chip[aria-pressed='true'] {
-		border-color: var(--accent);
+		border-color: var(--text-strong);
 		color: var(--text-strong);
 		background: var(--surface-2);
 	}

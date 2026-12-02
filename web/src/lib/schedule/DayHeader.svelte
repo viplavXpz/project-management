@@ -109,7 +109,7 @@
 		height: 20px;
 		padding-left: 4px;
 		overflow: hidden;
-		font-size: 0.78rem;
+		font-size: 12px;
 		font-weight: 600;
 		color: var(--text-strong);
 		white-space: nowrap;
@@ -124,7 +124,7 @@
 		background: transparent;
 		color: var(--text-2);
 		font: inherit;
-		font-size: 0.72rem;
+		font-size: 12px;
 		line-height: 26px;
 		text-align: center;
 		overflow: hidden;
@@ -132,7 +132,7 @@
 	}
 	.day small {
 		margin-right: 2px;
-		font-size: 0.68rem;
+		font-size: 12px;
 	}
 	.day.off {
 		background: var(--surface-2);
@@ -143,7 +143,7 @@
 		cursor: help;
 	}
 	.day.today {
-		color: var(--accent);
+		color: var(--text-strong);
 		font-weight: 700;
 	}
 	.wk {

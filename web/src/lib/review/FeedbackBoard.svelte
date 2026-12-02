@@ -225,21 +225,21 @@
 		<div class="filters" role="group" aria-label="Filter the comments">
 			<label>
 				<span>Round</span>
-				<select class="field" bind:value={filters.round}>
+				<select class="input" bind:value={filters.round}>
 					<option value="">All rounds</option>
 					{#each roundOptions as o (o.id)}<option value={o.id}>{o.label}</option>{/each}
 				</select>
 			</label>
 			<label>
 				<span>Status</span>
-				<select class="field" bind:value={filters.status}>
+				<select class="input" bind:value={filters.status}>
 					<option value="">Any status</option>
 					{#each STATUSES as s (s)}<option value={s}>{studioStatusText(s)}</option>{/each}
 				</select>
 			</label>
 			<label>
 				<span>Assignee</span>
-				<select class="field" bind:value={filters.assignee}>
+				<select class="input" bind:value={filters.assignee}>
 					<option value="">Anyone</option>
 					<option value="none">Not assigned</option>
 					{#each people as p (p.user_id)}<option value={p.user_id}>{p.name}</option>{/each}
@@ -247,7 +247,7 @@
 			</label>
 			<label>
 				<span>Item</span>
-				<select class="field" bind:value={filters.item}>
+				<select class="input" bind:value={filters.item}>
 					<option value="">All items</option>
 					{#each itemOptions as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
 				</select>
@@ -440,13 +440,13 @@
 		display: block;
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.open {
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.btn.small {
 		min-height: 44px;

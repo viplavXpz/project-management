@@ -87,6 +87,6 @@
 	}
 	.hint,
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 </style>

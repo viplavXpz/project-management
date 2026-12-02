@@ -89,7 +89,7 @@
 		scroll-margin-top: 5rem;
 	}
 	time {
-		color: var(--text-muted, inherit);
+		color: var(--text-2);
 		font-variant-numeric: tabular-nums;
 	}
 	.line,
@@ -108,7 +108,7 @@
 		margin-left: var(--space-2);
 		padding: 0 var(--space-2);
 		border: 1px solid var(--border);
-		border-radius: var(--radius-pill, 999px);
+		border-radius: var(--radius-round);
 		font-size: 0.85em;
 		font-weight: 600;
 		color: var(--text-strong);

@@ -513,7 +513,7 @@
 					<p class="hint">{NOT_NOTIFIED}</p>
 					<div class="link-row">
 						<label class="sr-only" for={fieldId}>Link to the client’s Final delivery page</label>
-						<input id={fieldId} class="field" type="text" readonly value={deliveryLink} onfocus={(e) => e.currentTarget.select()} />
+						<input id={fieldId} class="input" type="text" readonly value={deliveryLink} onfocus={(e) => e.currentTarget.select()} />
 						<button type="button" class="btn secondary small" onclick={() => copyLink(document.getElementById(fieldId) as HTMLInputElement | null)}>
 							Copy link<span class="sr-only">{' '}to the client’s Final delivery page</span>
 						</button>
@@ -616,7 +616,7 @@
 				<label class="field-label" for="withdraw-reason">Reason</label>
 				<textarea
 					id="withdraw-reason"
-					class="field"
+					class="input"
 					rows="3"
 					bind:value={reason}
 					bind:this={reasonInput}
@@ -645,7 +645,7 @@
 	}
 	.head h2 {
 		margin: 0;
-		font-size: 1.15rem;
+		font-size: 17px;
 	}
 	.state {
 		margin: var(--space-1) 0 var(--space-4);
@@ -676,7 +676,7 @@
 	}
 	.slot {
 		margin: 0;
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	.facts,
 	.status {
@@ -724,7 +724,7 @@
 		gap: var(--space-2);
 		align-items: center;
 	}
-	.link-row .field {
+	.link-row .input {
 		flex: 1 1 14rem;
 		min-width: 0;
 		min-height: 44px;
@@ -757,7 +757,7 @@
 		color: var(--client);
 	}
 	.empty h2 {
-		font-size: 1.15rem;
+		font-size: 17px;
 	}
 	.state {
 		overflow-wrap: anywhere;

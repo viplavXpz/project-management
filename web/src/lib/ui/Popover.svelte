@@ -112,7 +112,7 @@
 		>
 			{#if closable}
 				<div class="ui-popover__bar">
-					<Popover.Close class="btn secondary small ui-popover__close" aria-label="Close">
+					<Popover.Close class="btn icon ui-popover__close" aria-label="Close">
 						<Icon path={CLOSE} size={18} />
 					</Popover.Close>
 				</div>

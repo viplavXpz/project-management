@@ -44,7 +44,7 @@
 <style>
 	/* A notice's link lands on this item (#item-{id}). */
 	.card:target {
-		outline: 2px solid var(--focus, currentColor);
+		outline: 2px solid var(--focus);
 		scroll-margin-top: 5rem;
 	}
 	.card {
@@ -58,7 +58,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.swatch {
 		width: 0.75rem;
@@ -77,14 +77,14 @@
 	}
 	h3 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: 17px;
 	}
 	p {
 		margin: var(--space-1) 0 0;
 	}
 	.of,
 	.source {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.body {
 		white-space: pre-wrap;

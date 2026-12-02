@@ -81,11 +81,11 @@
 	}
 	h2 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	h3 {
 		margin: var(--space-3) 0 var(--space-1);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.toggle {
 		min-height: 44px;
@@ -116,12 +116,12 @@
 		background: var(--surface-2);
 		color: var(--text);
 		font: inherit;
-		font-size: 0.85rem;
+		font-size: 13px;
 		text-align: left;
 		cursor: pointer;
 	}
 	.tray.drop {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 	}
 	.item.draggable {
 		cursor: grab;

@@ -203,7 +203,7 @@
 						<div class="what">
 							{#if person.status !== 'withdrawn' && people.roles.length > 0}
 								<select
-									class="field slim"
+									class="input slim"
 									aria-label={`Project role for ${person.name}`}
 									bind:this={roleSelects[person.user_id]}
 									value={roleDrafts[person.user_id] ?? person.role_id}
@@ -284,11 +284,11 @@
 		<form onsubmit={invite} oninput={() => (message = '')} novalidate>
 			<h3>Invite someone</h3>
 			<div class="fields">
-				<label>Name <input class="field" type="text" maxlength="200" bind:this={nameInput} bind:value={name} autocomplete="off" /></label>
+				<label>Name <input class="input" type="text" maxlength="200" bind:this={nameInput} bind:value={name} autocomplete="off" /></label>
 				<label
 					>Email or WhatsApp number
 					<input
-						class="field"
+						class="input"
 						type="text"
 						bind:this={contactInput}
 						bind:value={contact}
@@ -299,7 +299,7 @@
 				>
 				<label
 					>Role
-					<select class="field" bind:value={roleId}>
+					<select class="input" bind:value={roleId}>
 						{#each people.roles as role (role.id)}
 							<option value={role.id}>{role.name}</option>
 						{/each}
@@ -362,7 +362,7 @@
 		gap: var(--space-2);
 	}
 	.chip {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 1px var(--space-3);
 		border: 1px solid currentColor;
 		border-radius: 999px;
@@ -378,12 +378,12 @@
 		color: var(--warning);
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.slim {
 		min-height: 40px;
 		padding: 0 var(--space-3);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.fields {
 		display: grid;
@@ -393,11 +393,11 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	h3 {
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	p {
 		margin: var(--space-2) 0;

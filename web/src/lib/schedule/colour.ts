@@ -1,6 +1,7 @@
 /**
- * Project colours (Plan 5 D10): one of 12 entries, chosen by a stable hash of the project's id.
+ * Project colours (Plan 5 D10): one of 9 entries, chosen by a stable hash of the project's id.
  * Each entry is tuned for the dark grey theme and carries a text colour that meets 4.5:1 on it.
+ * No orange, coral or rose: they read as "main action", "late" and "double-booked".
  * Colour is never the only signal: every bar also shows the project code as text.
  */
 
@@ -13,15 +14,12 @@ export interface PaletteEntry {
 const DARK = '#111111';
 
 export const PALETTE: readonly PaletteEntry[] = [
-	{ name: 'orange', bg: '#e8955a', text: DARK },
 	{ name: 'sky', bg: '#7fb8e8', text: DARK },
 	{ name: 'green', bg: '#7fcf9a', text: DARK },
 	{ name: 'violet', bg: '#b49af0', text: DARK },
-	{ name: 'rose', bg: '#ef8fa8', text: DARK },
 	{ name: 'sand', bg: '#d8bf7a', text: DARK },
 	{ name: 'teal', bg: '#6fc9c2', text: DARK },
 	{ name: 'lime', bg: '#b5d16a', text: DARK },
-	{ name: 'coral', bg: '#f09a85', text: DARK },
 	{ name: 'blue', bg: '#9aa9f5', text: DARK },
 	{ name: 'mauve', bg: '#d49ad8', text: DARK },
 	{ name: 'steel', bg: '#a8b8c8', text: DARK }

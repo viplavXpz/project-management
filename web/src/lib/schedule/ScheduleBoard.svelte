@@ -218,7 +218,7 @@
 <div class="controls">
 	<label class="zoom timeline-only" class:hidden={listForced}>
 		<span>Zoom</span>
-		<select class="field" bind:value={zoom}>
+		<select class="input" bind:value={zoom}>
 			{#each ZOOMS as z (z)}<option value={z}>{ZOOM_LABEL[z]}</option>{/each}
 		</select>
 	</label>
@@ -366,7 +366,7 @@
 		gap: var(--space-2);
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.error {
 		color: var(--danger);

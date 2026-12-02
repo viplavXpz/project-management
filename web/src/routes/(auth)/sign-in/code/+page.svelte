@@ -135,7 +135,7 @@
 	<label for="code">6-digit code</label>
 	<input
 		id="code"
-		class="field code"
+		class="input code"
 		bind:this={input}
 		bind:value={code}
 		oninput={onInput}
@@ -173,7 +173,7 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.wide {
 		width: 100%;

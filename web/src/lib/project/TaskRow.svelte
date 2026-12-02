@@ -117,11 +117,11 @@
 <li class="task" data-testid="task" bind:this={row}>
 	{#if canEdit}
 		<form class="row" onsubmit={save} novalidate>
-			<input class="field" type="text" aria-label="Task name" maxlength="120" bind:this={nameInput} bind:value={f.name} />
-			<input class="field" type="date" aria-label="Task starts" min={milestone.planned_start} max={milestone.planned_end} bind:value={f.start} />
-			<input class="field" type="date" aria-label="Task ends" min={milestone.planned_start} max={milestone.planned_end} bind:value={f.end} />
+			<input class="input" type="text" aria-label="Task name" maxlength="120" bind:this={nameInput} bind:value={f.name} />
+			<input class="input" type="date" aria-label="Task starts" min={milestone.planned_start} max={milestone.planned_end} bind:value={f.start} />
+			<input class="input" type="date" aria-label="Task ends" min={milestone.planned_start} max={milestone.planned_end} bind:value={f.end} />
 			{#if canAssign}
-				<select class="field" aria-label="Task artist" bind:value={f.person}>
+				<select class="input" aria-label="Task artist" bind:value={f.person}>
 					<option value="">Unassigned</option>
 					{#each people as p (p.user_id)}
 						<option value={p.user_id}>{p.name}</option>
@@ -137,7 +137,7 @@
 				<span class="muted">{task.assignee.name}</span>
 			{/if}
 			<select
-				class="field"
+				class="input"
 				aria-label="Task status"
 				bind:this={statusSelect}
 				value={statusDraft ?? task.status}

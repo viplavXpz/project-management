@@ -33,7 +33,7 @@
 		padding: var(--space-2) var(--space-3);
 		color: var(--text-2);
 		font-weight: 600;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	@media (max-width: 899px) {
 		.audit,

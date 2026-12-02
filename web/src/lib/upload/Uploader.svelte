@@ -212,7 +212,7 @@
 			{#if names.base !== null && staged.length > 1}
 				<div class="renumber">
 					<label for="{uid}-base">Number them as</label>
-					<input id="{uid}-base" class="field" type="text" maxlength={MAX_ITEM_NAME} autocomplete="off" bind:value={base} />
+					<input id="{uid}-base" class="input" type="text" maxlength={MAX_ITEM_NAME} autocomplete="off" bind:value={base} />
 					<button type="button" class="btn secondary" onclick={renumber}>Renumber</button>
 				</div>
 			{/if}
@@ -225,7 +225,7 @@
 						</label>
 						<input
 							id="{uid}-name-{i}"
-							class="field"
+							class="input"
 							type="text"
 							maxlength={MAX_ITEM_NAME + 1}
 							autocomplete="off"
@@ -276,7 +276,7 @@
 		outline: none;
 	}
 	.list-title:focus-visible {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 		outline-offset: 2px;
 	}
 	.drop {
@@ -290,7 +290,7 @@
 		background: var(--surface-1);
 	}
 	.drop.dragging {
-		border-color: var(--accent);
+		border-color: var(--text-strong);
 		background: var(--surface-2);
 	}
 	.drop .hint {
@@ -320,7 +320,7 @@
 		align-items: center;
 		gap: var(--space-2);
 	}
-	.renumber .field {
+	.renumber .input {
 		width: auto;
 		flex: 1 1 10rem;
 	}

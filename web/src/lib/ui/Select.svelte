@@ -3,7 +3,7 @@
 	 * Select: pick one option from a list, with a custom list that is styled and reachable by
 	 * keyboard, mouse and touch (Bits UI Select underneath).
 	 *
-	 * Use a plain native `<select class="field">` for ordinary short lists: native is accessible
+	 * Use a plain native `<select class="input">` for ordinary short lists: native is accessible
 	 * and the best phone experience. Use this wrapper when the list needs something native cannot
 	 * do: option hints, long lists that must stay inside the screen, consistent styling in a
 	 * dialog or popover, or a value the page reads as it changes.

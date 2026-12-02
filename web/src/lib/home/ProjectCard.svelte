@@ -56,7 +56,7 @@
 	}
 	h3 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: 17px;
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}

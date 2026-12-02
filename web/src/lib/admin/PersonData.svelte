@@ -140,7 +140,7 @@
 <style>
 	h2 {
 		margin-top: var(--space-5);
-		font-size: 1.05rem;
+		font-size: 17px;
 	}
 	.notes {
 		display: grid;

@@ -93,7 +93,7 @@
 <style>
 	/* A notice's link lands on this item (#item-{id}). */
 	.card:target {
-		outline: 2px solid var(--focus, currentColor);
+		outline: 2px solid var(--focus);
 		scroll-margin-top: 5rem;
 	}
 	.card {
@@ -114,7 +114,7 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.swatch {
 		width: 0.75rem;
@@ -127,14 +127,14 @@
 	}
 	h3 {
 		margin: var(--space-1) 0 0;
-		font-size: 1.05rem;
+		font-size: 17px;
 	}
 	p {
 		margin: var(--space-1) 0 0;
 	}
 	.of,
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.due.overdue {
 		color: var(--danger);
@@ -161,15 +161,15 @@
 		cursor: pointer;
 	}
 	.seg.on {
-		border-color: var(--accent);
-		background: color-mix(in srgb, var(--accent) 18%, transparent);
+		border-color: var(--text-strong);
+		background: color-mix(in srgb, var(--text-strong) 18%, transparent);
 		font-weight: 600;
 	}
 	.seg[aria-disabled='true'] {
 		cursor: progress;
 	}
 	.seg:focus-visible {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 		outline-offset: 2px;
 	}
 	.links {

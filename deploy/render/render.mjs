@@ -68,7 +68,7 @@ function authorised(req) {
 const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>render</title>
 <style>
-  html, body { margin: 0; background: #262626; overflow: hidden; }
+  html, body { margin: 0; background: #1c1c1c; overflow: hidden; }
   #c { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
   #pins { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
 </style></head>

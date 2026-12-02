@@ -182,7 +182,7 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 	renderer.setPixelRatio(opts.pixelRatio ?? Math.min(2, window.devicePixelRatio || 1));
 	renderer.toneMapping = NeutralToneMapping;
 	renderer.outputColorSpace = SRGBColorSpace;
-	renderer.setClearColor(0x262626, 1);
+	renderer.setClearColor(0x1c1c1c, 1);
 
 	let look: LookSetting = { ...DEFAULT_LOOK, ...opts.look, exposure: clampExposure(opts.look?.exposure ?? 1) };
 	renderer.toneMappingExposure = look.exposure;

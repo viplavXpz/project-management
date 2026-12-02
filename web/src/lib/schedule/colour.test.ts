@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PALETTE, contrast, projectColour } from './colour';
 
 describe('project colours', () => {
-	it('has 12 entries', () => {
-		expect(PALETTE).toHaveLength(12);
+	it('has 9 entries', () => {
+		expect(PALETTE).toHaveLength(9);
 	});
 
 	it('is stable for an id and spreads ids over the palette', () => {
@@ -13,7 +13,7 @@ describe('project colours', () => {
 		for (let n = 0; n < 200; n++) {
 			used.add(PALETTE.indexOf(projectColour(`0193a7b2-0000-7000-8000-${String(n).padStart(12, '0')}`)));
 		}
-		expect(used.size).toBeGreaterThanOrEqual(10);
+		expect(used.size).toBe(9);
 	});
 
 	it('bar text meets 4.5:1 on every entry', () => {

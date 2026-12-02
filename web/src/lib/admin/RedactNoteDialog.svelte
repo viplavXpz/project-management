@@ -58,7 +58,7 @@
 			</p>
 			<label class="field-row">
 				Why (kept in the privacy log: leave out names and contact details)
-				<textarea class="field" rows="2" maxlength="300" bind:value={reason} data-testid="redact-reason"></textarea>
+				<textarea class="input" rows="2" maxlength="300" bind:value={reason} data-testid="redact-reason"></textarea>
 			</label>
 			<FormMessage {message} />
 			<div class="ui-dialog__actions">

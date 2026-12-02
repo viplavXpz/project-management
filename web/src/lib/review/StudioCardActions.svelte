@@ -157,7 +157,7 @@
 			{#if reasoning && mayAct}
 				<div class="reason">
 					<label for="reason-{comment.id}">Why isn't this changing? The client reads it.</label>
-					<textarea id="reason-{comment.id}" class="field" rows="2" maxlength="600" bind:value={reason}></textarea>
+					<textarea id="reason-{comment.id}" class="input" rows="2" maxlength="600" bind:value={reason}></textarea>
 					<div class="row">
 						<button
 							type="button"
@@ -189,7 +189,7 @@
 	}
 	.small {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.btn.small {
 		min-height: 44px;

@@ -220,7 +220,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.head {
 		margin-bottom: var(--space-4);
@@ -280,6 +280,6 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 </style>

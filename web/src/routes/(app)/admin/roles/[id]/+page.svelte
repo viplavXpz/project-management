@@ -75,12 +75,12 @@
 <form onsubmit={save} novalidate>
 	<div class="card top">
 		<label for="role-name">Name</label>
-		<input id="role-name" class="field" type="text" bind:value={name} maxlength="80" required aria-describedby="role-name-help" />
+		<input id="role-name" class="input" type="text" bind:value={name} maxlength="80" required aria-describedby="role-name-help" />
 		<p id="role-name-help" class="hint">Up to 80 characters.</p>
 
 		{#if data.side === 'studio'}
 			<label for="scope">Project access</label>
-			<select id="scope" class="field" bind:value={scope} disabled={scopeFixed}>
+			<select id="scope" class="input" bind:value={scope} disabled={scopeFixed}>
 				<option value="all">All projects</option>
 				<option value="assigned">Assigned projects only</option>
 			</select>
@@ -125,10 +125,10 @@
 		margin-top: var(--space-2);
 	}
 	h2 {
-		font-size: 1.1rem;
+		font-size: 17px;
 	}
 	.small {
-		font-size: 0.85rem;
+		font-size: 13px;
 		margin: 0;
 	}
 	.buttons {

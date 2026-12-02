@@ -229,14 +229,14 @@
 	}
 	.top h2 {
 		margin: 0;
-		font-size: 1.05rem;
+		font-size: 17px;
 	}
 	h3 {
-		font-size: 0.95rem;
+		font-size: 15px;
 		margin: 0 0 var(--space-2);
 	}
 	h4.item {
-		font-size: 0.85rem;
+		font-size: 13px;
 		margin: var(--space-2) 0 var(--space-1);
 		color: var(--text-2);
 	}
@@ -256,7 +256,7 @@
 	}
 	.small {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	/* P-16: a phone has no J and K keys. */
 	@media (pointer: coarse), (max-width: 767px) {

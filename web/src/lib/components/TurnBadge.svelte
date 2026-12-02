@@ -8,7 +8,7 @@
 <style>
 	.turn {
 		white-space: nowrap;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.client {
 		color: var(--client);

@@ -117,7 +117,7 @@
 	}
 	/* The shown item: an accent border and a bold name (not colour alone). */
 	button[aria-current='true'] {
-		border: 2px solid var(--accent);
+		border: 2px solid var(--text-strong);
 		background: var(--surface-2);
 	}
 	button[aria-current='true'] .name {
@@ -141,7 +141,7 @@
 		object-fit: cover;
 	}
 	.kind-icon {
-		font-size: 0.75rem;
+		font-size: 12px;
 		color: var(--text-2);
 		font-weight: 700;
 	}
@@ -156,7 +156,7 @@
 		white-space: nowrap;
 	}
 	.kind {
-		font-size: 0.8rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	@media (max-width: 767px) {

@@ -211,9 +211,9 @@
 		text-decoration: none;
 	}
 	.counter.active {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--on-accent);
+		background: var(--text-strong);
+		border-color: var(--text-strong);
+		color: var(--bg);
 		font-weight: 600;
 	}
 	.showing {
@@ -256,7 +256,7 @@
 		}
 	}
 	h2 {
-		font-size: 1.05rem;
+		font-size: 17px;
 		margin-bottom: var(--space-1);
 	}
 	h2 a,
@@ -297,7 +297,7 @@
 	}
 	.board section h2 {
 		color: var(--text-2);
-		font-size: 0.9rem;
+		font-size: 13px;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
 	}
@@ -330,7 +330,7 @@
 		border-radius: var(--radius-card);
 	}
 	.archived {
-		font-size: 0.85rem;
+		font-size: 13px;
 		padding: 2px var(--space-3);
 		border: 1px dashed var(--text-2);
 		border-radius: 999px;

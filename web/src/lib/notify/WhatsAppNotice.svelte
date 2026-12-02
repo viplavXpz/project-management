@@ -70,7 +70,7 @@
 		min-width: 0;
 	}
 	h2 {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: 0 0 var(--space-1);
 	}
 	p {

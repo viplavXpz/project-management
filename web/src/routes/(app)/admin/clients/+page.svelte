@@ -47,7 +47,7 @@
 
 <form class="card add" onsubmit={add} novalidate>
 	<label for="company">Add a client company</label>
-	<input id="company" class="field" type="text" maxlength="120" bind:value={name} autocomplete="off" />
+	<input id="company" class="input" type="text" maxlength="120" bind:value={name} autocomplete="off" />
 	<FormMessage {message} />
 	<p><button class="btn" type="submit" disabled={!ready || !name.trim()} aria-disabled={mutator.busy ? 'true' : undefined}>Add company</button></p>
 </form>

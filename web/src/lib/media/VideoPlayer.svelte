@@ -428,7 +428,7 @@
 				{#if options.length > 1}
 					<label class="quality">
 						<span>Quality</span>
-						<select class="field" value={rendition} onchange={chooseQuality}>
+						<select class="input" value={rendition} onchange={chooseQuality}>
 							{#each options as o (o.rendition)}
 								<option value={o.rendition}>{qualityLabel(o.rendition)}</option>
 							{/each}
@@ -477,7 +477,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		background: #000;
+		background: var(--stage);
 	}
 	/* Phones: the screen has the video's aspect ratio, capped so the controls stay in view. */
 	@media (max-width: 767px) {
@@ -563,11 +563,6 @@
 	.ctl:hover {
 		background: var(--surface-3);
 	}
-	.ctl.primary {
-		background: var(--accent);
-		border-color: var(--accent);
-		color: var(--on-accent);
-	}
 	.ctl svg {
 		width: 22px;
 		height: 22px;
@@ -576,16 +571,16 @@
 	.frame {
 		font-variant-numeric: tabular-nums;
 		color: var(--text-strong);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.quality {
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
 		color: var(--text-2);
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
-	.quality .field {
+	.quality .input {
 		width: auto;
 		min-height: 44px;
 		padding: 0 var(--space-3);
@@ -593,7 +588,7 @@
 	.keys {
 		margin-top: var(--space-2);
 		color: var(--text-2);
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.keys summary {
 		display: inline-flex;

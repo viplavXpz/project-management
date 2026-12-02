@@ -136,7 +136,7 @@
 		cursor: pointer;
 	}
 	.bell:hover {
-		color: var(--accent);
+		color: var(--text-strong);
 		background: var(--surface-3);
 	}
 	.badge {
@@ -147,9 +147,9 @@
 		height: 20px;
 		padding: 0 5px;
 		border-radius: 10px;
-		background: var(--accent);
-		color: var(--on-accent);
-		font-size: 0.75rem;
+		background: var(--text-strong);
+		color: var(--bg);
+		font-size: 12px;
 		font-weight: 700;
 		line-height: 20px;
 		text-align: center;
@@ -168,7 +168,7 @@
 		margin-right: 44px;
 	}
 	h2 {
-		font-size: 1rem;
+		font-size: 15px;
 		margin: 0;
 	}
 	.pad {

@@ -17,7 +17,7 @@
 		padding: 2px var(--space-3);
 		border-radius: 999px;
 		border: 1px solid currentColor;
-		font-size: 0.85rem;
+		font-size: 13px;
 		white-space: nowrap;
 	}
 	.on_track {

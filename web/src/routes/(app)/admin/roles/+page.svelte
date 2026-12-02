@@ -144,11 +144,11 @@
 		gap: var(--space-3);
 	}
 	h2 {
-		font-size: 1.1rem;
+		font-size: 17px;
 		margin: 0;
 	}
 	.badge {
-		font-size: 0.75rem;
+		font-size: 12px;
 		padding: 2px var(--space-3);
 		border: 1px solid var(--border);
 		border-radius: 999px;

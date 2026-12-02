@@ -858,7 +858,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.head h1 {
 		margin-bottom: var(--space-1);
@@ -892,7 +892,7 @@
 		gap: var(--space-5);
 	}
 	.panel h2 {
-		font-size: 1.05rem;
+		font-size: 17px;
 		margin-bottom: var(--space-2);
 	}
 	.switcher ul {
@@ -916,7 +916,7 @@
 		text-decoration: none;
 	}
 	.switcher a[aria-current='page'] {
-		border-color: var(--accent);
+		border-color: var(--text-strong);
 		color: var(--text-strong);
 		font-weight: 600;
 	}
@@ -928,7 +928,7 @@
 	}
 	.note {
 		font-weight: 400;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	dl {
 		margin: 0;
@@ -969,7 +969,7 @@
 	}
 	.small {
 		margin: 0;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.log-toggle {
 		display: flex;

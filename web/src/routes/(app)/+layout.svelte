@@ -130,11 +130,11 @@
 		padding: var(--space-2) var(--space-4);
 	}
 	.brand {
-		color: var(--accent);
+		color: var(--text-strong);
 		font-weight: 700;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
-		font-size: 0.85rem;
+		font-size: 13px;
 		text-decoration: none;
 	}
 	.brand,
@@ -155,10 +155,10 @@
 	}
 	nav a[aria-current='page'] {
 		color: var(--text-strong);
-		border-bottom-color: var(--accent);
+		border-bottom-color: var(--text-strong);
 	}
 	nav a:hover {
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.who {
 		display: flex;
@@ -190,7 +190,7 @@
 	}
 	.settings-link:hover,
 	.settings-link[aria-current='page'] {
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.name {
 		max-width: 12rem;

@@ -371,7 +371,7 @@
 														<!-- QA3-6: the label sits above the menu, so it never wraps letter by letter. -->
 														<label class="exr">
 															<span>Colour view</span>
-															<select class="field" value={exrView[item.id] ?? currentExrView(item.file)} onchange={(e) => (exrView[item.id] = e.currentTarget.value)} data-testid="exr-view">
+															<select class="input" value={exrView[item.id] ?? currentExrView(item.file)} onchange={(e) => (exrView[item.id] = e.currentTarget.value)} data-testid="exr-view">
 																{#each EXR_VIEWS as view (view.value)}
 																	<option value={view.value}>{view.label}</option>
 																{/each}
@@ -462,7 +462,7 @@
 		outline: none;
 	}
 	.v-head h3:focus-visible {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 	}
 	.v-meta {
 		margin: 0;
@@ -475,7 +475,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 		justify-self: start;
 	}
 	.item {
@@ -494,7 +494,7 @@
 		justify-content: center;
 		overflow: hidden;
 		color: var(--text-2);
-		font-size: 0.8rem;
+		font-size: 13px;
 	}
 	.thumb img {
 		width: 100%;
@@ -515,7 +515,7 @@
 		align-items: baseline;
 	}
 	.badge {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 0 var(--space-2);
 		border: 1px solid var(--border);
 		border-radius: 999px;
@@ -555,7 +555,7 @@
 	.exr span {
 		white-space: nowrap;
 	}
-	.exr .field {
+	.exr .input {
 		width: auto;
 		max-width: 100%;
 		min-height: 44px;

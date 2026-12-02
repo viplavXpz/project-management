@@ -137,7 +137,7 @@
 		border-bottom: 1px solid var(--border);
 	}
 	.row.drop {
-		outline: 2px solid var(--accent);
+		outline: 2px solid var(--focus);
 		outline-offset: -2px;
 		background: rgba(110, 168, 254, 0.08);
 	}
@@ -150,7 +150,7 @@
 		background: var(--surface-1);
 		border-right: 1px solid var(--border);
 		overflow: hidden;
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.double {
 		position: absolute;
@@ -175,7 +175,7 @@
 		line-height: 12px;
 		background: var(--bg);
 		color: var(--danger);
-		font-size: 0.68rem;
+		font-size: 12px;
 		font-weight: 700;
 		white-space: nowrap;
 	}

@@ -116,14 +116,14 @@
 		gap: var(--space-4);
 	}
 	.title {
-		font-size: 1.05rem;
+		font-size: 17px;
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		align-items: center;
 	}
 	.badge {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 2px var(--space-2);
 		border: 1px solid var(--warning);
 		color: var(--warning);
@@ -147,7 +147,7 @@
 	}
 	.facts dt {
 		color: var(--text-2);
-		font-size: 0.85rem;
+		font-size: 13px;
 	}
 	.facts dd {
 		margin: 0;

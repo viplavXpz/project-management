@@ -297,7 +297,7 @@
 				{/if}
 				{#if n.can_finish && c}
 					<label>Add a note (optional)
-						<input class="field" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
+						<input class="input" type="text" maxlength="500" value={notes[c.id] ?? ''} oninput={(e) => (notes[c.id] = e.currentTarget.value)} />
 					</label>
 					{#if n.blocked_by_plan}
 						<!-- Approving waits for the plan (the API refuses it: plan_sent); declining does not. -->
@@ -415,7 +415,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: 44px;
-		color: var(--accent);
+		color: var(--text-strong);
 		font-weight: 600;
 	}
 	.back {
@@ -440,17 +440,17 @@
 		margin-top: var(--space-5);
 	}
 	.studio-note {
-		border-left: 3px solid var(--accent);
+		border-left: 3px solid var(--text-strong);
 		padding-left: var(--space-4);
 	}
 	.action {
 		margin-bottom: var(--space-4);
 	}
 	.action.needs {
-		border-color: var(--accent);
+		border-color: var(--text-strong);
 	}
 	.action.needs h2 {
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	/* The hash links of "Needs you" (#needs-you, #plan, #change-{id}) land clear of the header. */
 	.action,
@@ -463,7 +463,7 @@
 		border-top: 1px solid var(--border);
 	}
 	h3 {
-		font-size: 1.05rem;
+		font-size: 17px;
 	}
 	.dates {
 		list-style: none;
@@ -490,7 +490,7 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	.line {
@@ -521,15 +521,15 @@
 		border-color: var(--success);
 	}
 	.dot.status-in_progress {
-		border-color: var(--accent);
-		background: var(--accent);
+		border-color: var(--text-strong);
+		background: var(--text-strong);
 	}
 	.now strong {
-		color: var(--accent);
+		color: var(--text-strong);
 	}
 	.due {
 		color: var(--client);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.see-all {
 		min-height: 44px;

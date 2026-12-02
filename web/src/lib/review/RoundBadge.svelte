@@ -16,7 +16,7 @@
 		padding: 0.15rem 0.6rem;
 		border: 1px solid var(--border);
 		border-radius: 999px;
-		font-size: 0.875rem;
+		font-size: 13px;
 	}
 	.round-badge.extra {
 		border-style: dashed;

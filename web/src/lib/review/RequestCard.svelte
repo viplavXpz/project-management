@@ -89,7 +89,7 @@
 	}
 	.request-card h3 {
 		margin: 0;
-		font-size: 1rem;
+		font-size: 15px;
 	}
 	.actions {
 		display: flex;

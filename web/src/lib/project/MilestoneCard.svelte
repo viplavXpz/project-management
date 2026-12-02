@@ -342,11 +342,11 @@
 		>
 			<div class="fields">
 				<label>Name
-					<input class="field" type="text" maxlength="120" bind:value={f.name} />
+					<input class="input" type="text" maxlength="120" bind:value={f.name} />
 				</label>
 				<label>Kind
 					<select
-						class="field"
+						class="input"
 						bind:value={f.kind}
 						disabled={isDelivery || locked}
 						aria-describedby={isDelivery ? `why-${milestone.id}` : locked ? `lock-${milestone.id}` : undefined}
@@ -357,14 +357,14 @@
 					</select>
 				</label>
 				<label>Starts
-					<input class="field" type="date" bind:value={f.start} oninput={() => (datesTouched = true)} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
+					<input class="input" type="date" bind:value={f.start} oninput={() => (datesTouched = true)} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				<label>Ends
-					<input class="field" type="date" bind:value={f.end} oninput={() => (datesTouched = true)} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
+					<input class="input" type="date" bind:value={f.end} oninput={() => (datesTouched = true)} max={milestone.agreed_date ?? undefined} aria-invalid={message ? 'true' : undefined} aria-describedby={message ? `msg-${milestone.id}` : undefined} />
 				</label>
 				{#if locked}
 					<label>Agreed date
-						<input class="field" type="date" value={milestone.agreed_date} disabled />
+						<input class="input" type="date" value={milestone.agreed_date} disabled />
 					</label>
 				{/if}
 			</div>
@@ -439,7 +439,7 @@
 		<div class="statusrow">
 			<label>Status
 				<select
-					class="field"
+					class="input"
 					bind:this={statusSelect}
 					value={statusDraft ?? milestone.status}
 					disabled={!ready || tasks.length > 0 || (isDelivery && milestone.status === 'done')}
@@ -512,17 +512,17 @@
 					<form onsubmit={addTask} novalidate>
 						<div class="fields">
 							<label>Task name
-								<input class="field" type="text" maxlength="120" bind:value={taskName} />
+								<input class="input" type="text" maxlength="120" bind:value={taskName} />
 							</label>
 							<label>Task starts
-								<input class="field" type="date" bind:value={taskStart} min={milestone.planned_start} max={milestone.planned_end} />
+								<input class="input" type="date" bind:value={taskStart} min={milestone.planned_start} max={milestone.planned_end} />
 							</label>
 							<label>Task ends
-								<input class="field" type="date" bind:value={taskEnd} min={milestone.planned_start} max={milestone.planned_end} />
+								<input class="input" type="date" bind:value={taskEnd} min={milestone.planned_start} max={milestone.planned_end} />
 							</label>
 							{#if canAssign}
 								<label>Task artist
-									<select class="field" bind:value={taskPerson}>
+									<select class="input" bind:value={taskPerson}>
 										<option value="">Unassigned</option>
 										{#each people as person (person.user_id)}
 											<option value={person.user_id}>{person.name}</option>
@@ -565,7 +565,7 @@
 		min-width: 0;
 	}
 	.kind {
-		font-size: 0.8rem;
+		font-size: 13px;
 		padding: 2px var(--space-3);
 		border-radius: 999px;
 		border: 1px solid var(--text-2);
@@ -577,8 +577,8 @@
 		color: var(--client);
 	}
 	.lock {
-		color: var(--accent);
-		font-size: 0.9rem;
+		color: var(--text-strong);
+		font-size: 13px;
 	}
 	.pending {
 		color: var(--client);
@@ -595,7 +595,7 @@
 	label {
 		display: grid;
 		gap: var(--space-1);
-		font-size: 0.85rem;
+		font-size: 13px;
 		color: var(--text-2);
 	}
 	.statusrow {
@@ -619,7 +619,7 @@
 	}
 	.note {
 		margin: var(--space-2) 0 0;
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	.placeholder {
 		border-left: 3px solid var(--warning);
@@ -640,7 +640,7 @@
 		gap: var(--space-2);
 		min-height: 44px;
 		color: var(--text);
-		font-size: 0.95rem;
+		font-size: 15px;
 	}
 	.tasks ul {
 		list-style: none;
@@ -650,6 +650,6 @@
 		gap: var(--space-3);
 	}
 	h3 {
-		font-size: 0.95rem;
+		font-size: 15px;
 	}
 </style>

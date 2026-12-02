@@ -94,12 +94,12 @@
 	.dot.current {
 		width: 16px;
 		height: 16px;
-		border-color: var(--accent);
+		border-color: var(--text-strong);
 	}
 	.now {
 		margin: var(--space-2) 0 0;
 		color: var(--text-2);
-		font-size: 0.9rem;
+		font-size: 13px;
 		overflow-wrap: anywhere;
 	}
 </style>

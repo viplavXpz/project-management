@@ -32,12 +32,12 @@
 		margin: 0;
 	}
 	.project {
-		font-size: 0.85rem;
+		font-size: 13px;
 		font-weight: 600;
 		color: var(--text-2);
 	}
 	.line {
-		font-size: 1.05rem;
+		font-size: 17px;
 		color: var(--text-strong);
 		overflow-wrap: anywhere;
 	}

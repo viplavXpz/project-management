@@ -246,7 +246,7 @@
 						{#if u.side === 'studio' && data.roles.length > 0 && u.status !== 'deactivated' && manageable(u)}
 							<span class="end">
 								<select
-									class="field slim"
+									class="input slim"
 									aria-label={`Role for ${u.display_name}`}
 									bind:this={roleSelects[u.id]}
 									value={roleDrafts[u.id] ?? u.role_id ?? ''}
@@ -282,7 +282,7 @@
 						{#if u.is_freelancer && u.access_ends_on && u.status !== 'deactivated' && manageable(u)}
 							<span class="end">
 								<input
-									class="field slim"
+									class="input slim"
 									type="date"
 									aria-label={`Access end date for ${u.display_name}`}
 									bind:this={endInputs[u.id]}
@@ -399,7 +399,7 @@
 	thead th {
 		color: var(--text-2);
 		font-weight: 500;
-		font-size: 0.85rem;
+		font-size: 13px;
 		white-space: nowrap;
 	}
 	tbody tr:last-child th,
@@ -419,7 +419,7 @@
 	.contact {
 		display: block;
 		font-weight: 400;
-		font-size: 0.85rem;
+		font-size: 13px;
 		overflow-wrap: anywhere;
 	}
 	.actions {
@@ -432,7 +432,7 @@
 	.slim {
 		min-height: 40px;
 		padding: 0 var(--space-3);
-		font-size: 0.9rem;
+		font-size: 13px;
 	}
 	select.slim {
 		min-width: 8rem;
@@ -474,7 +474,7 @@
 			display: inline-block;
 			min-width: 7.5rem;
 			color: var(--text-2);
-			font-size: 0.85rem;
+			font-size: 13px;
 		}
 		.actions {
 			text-align: left;

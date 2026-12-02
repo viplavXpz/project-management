@@ -156,7 +156,7 @@
 	<form class="add" onsubmit={start} novalidate>
 		<div class="field-row">
 			<label for="{uid}-slot">Item</label>
-			<select id="{uid}-slot" class="field" bind:value={choice} data-testid="item-choice">
+			<select id="{uid}-slot" class="input" bind:value={choice} data-testid="item-choice">
 				{#each free as s (s.id)}
 					<option value={s.id}>{s.name}</option>
 				{/each}
@@ -169,7 +169,7 @@
 				<label for="{uid}-name">Name of the new item</label>
 				<input
 					id="{uid}-name"
-					class="field"
+					class="input"
 					type="text"
 					maxlength={MAX_ITEM_NAME + 1}
 					autocomplete="off"
@@ -186,7 +186,7 @@
 				<label for="{uid}-base">Name them</label>
 				<input
 					id="{uid}-base"
-					class="field"
+					class="input"
 					type="text"
 					maxlength={MAX_ITEM_NAME + 1}
 					autocomplete="off"
