@@ -26,7 +26,13 @@ export type SaveResult = 'started' | 'unavailable';
  */
 export async function linkWorks(url: string, doFetch: typeof fetch): Promise<boolean> {
 	try {
-		const res = await doFetch(url, { method: 'GET', headers: { Range: 'bytes=0-0' } });
+		// Not cached: the browser would otherwise build the download on the one byte it already has
+		// (extra requests to the store, each of which can fail).
+		const res = await doFetch(url, {
+			method: 'GET',
+			headers: { Range: 'bytes=0-0' },
+			cache: 'no-store'
+		});
 		void res.body?.cancel().catch(() => {});
 		return res.ok || res.status === 416;
 	} catch {

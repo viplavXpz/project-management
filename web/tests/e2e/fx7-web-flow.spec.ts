@@ -50,6 +50,8 @@ test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	await page.getByRole('button', { name: /^Preview as Artist/ }).click();
 	await page.waitForURL(/\/$/);
 	await expect(page.getByTestId('preview-banner')).toContainText('Viewing as the Artist role');
+	// The banner is there before its button works.
+	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByRole('button', { name: 'Exit preview' }).click();
 	await page.waitForURL(/\/admin\/people/);
 });
