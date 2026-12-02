@@ -12,6 +12,7 @@
 	import { firstSignInNoticeDue } from '$lib/notify/prefs';
 	import { detectTimeZone, shouldSendTimeZone } from '$lib/notify/timezone';
 	import type { NotifySettings } from '$lib/notify/types';
+	import { setReactiveZone } from '$lib/zone.svelte';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { page } from '$app/state';
 
@@ -37,6 +38,8 @@
 				const res = await api(fetch, '/api/me/notify');
 				if (!res.ok) return;
 				const s = (await res.json()) as NotifySettings;
+				// The zone the person chose (or we stored) wins over the browser's for reading times.
+				if (s.time_zone.source === 'manual') setReactiveZone(s.time_zone.tz);
 				const detected = detectTimeZone();
 				if (detected && shouldSendTimeZone(detected, s.time_zone)) {
 					await sendJson(fetch, 'PUT', '/api/me/time-zone', { tz: detected, source: 'browser' });
@@ -69,7 +72,7 @@
 </script>
 
 {#if data.me.preview_of}
-	<PreviewBanner name={data.me.display_name} onexit={exitPreview} />
+	<PreviewBanner name={data.me.display_name} role={data.me.preview_of.role_name} onexit={exitPreview} />
 {/if}
 
 <LiveInvalidator />

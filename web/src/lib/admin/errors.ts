@@ -104,6 +104,8 @@ const MESSAGES: Record<string, string> = {
 		'That is a studio address. Studio team members are invited from Admin → People and sign in with Google.',
 	has_signed_in:
 		'This person has already signed in, so they can’t be deleted. Deactivate them instead.',
+	preview_role_studio_only:
+		'Only a studio role can be previewed. To see the client view, preview a person at the client.',
 	preview_access_ended: 'This freelancer’s access has ended, so there is nothing to preview.',
 	preview_needs_all_projects:
 		'Previewing shows every project the person can see, so it needs a role that reaches all projects.',

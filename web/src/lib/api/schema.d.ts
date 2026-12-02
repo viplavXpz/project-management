@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/preview/role/{role_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/preview/{user_id}": {
         parameters: {
             query?: never;
@@ -4537,6 +4553,8 @@ export interface components {
         PreviewInfo: {
             /** @description The real Admin behind this preview session. */
             admin_user_id: components["schemas"]["UserId"];
+            /** @description Set when the Admin previews a role rather than a person: the role's name. */
+            role_name?: string | null;
         };
         /** @description An agreement note on one of the person's projects. */
         PrivacyNoteView: {
@@ -6505,6 +6523,47 @@ export interface operations {
             };
             /** @description signed_out; both cookies cleared */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    start_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The studio role to view the app as */
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Role preview started (cookies set) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_read_only */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description preview_needs_all_projects, preview_target_stronger, preview_role_studio_only */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

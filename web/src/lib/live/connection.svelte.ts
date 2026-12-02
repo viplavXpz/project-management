@@ -19,6 +19,8 @@ export type { LiveChange, Topic } from './topics';
 export const WATCHDOG_MS = 45_000;
 export const OFFLINE_NOTICE_MS = 30_000;
 export const BACKOFF_MAX_MS = 30_000;
+/** A connection must stay up this long before the backoff starts over (RACE-5). */
+export const STABLE_MS = 20_000;
 /** Visible again after this long without a message: reopen rather than trust the socket. */
 const STALE_ON_VISIBLE_MS = 30_000;
 
@@ -131,6 +133,9 @@ export function startLive(
 	let watchdog: ReturnType<typeof setTimeout> | null = null;
 	let retry: ReturnType<typeof setTimeout> | null = null;
 	let offline: ReturnType<typeof setTimeout> | null = null;
+	let stable: ReturnType<typeof setTimeout> | null = null;
+	/** The server closed this stream for a newer one of the same person: no automatic reconnect. */
+	let replaced = false;
 	let stopped = false;
 	running += 1;
 	setStatus('connecting');
@@ -147,7 +152,10 @@ export function startLive(
 	}
 
 	function connected() {
-		attempt = 0;
+		// The backoff starts over only once the connection has held for a while: a stream the
+		// server keeps closing (an 11th tab) must not reconnect every second for ever.
+		stable = clear(stable);
+		stable = setTimeout(() => (attempt = 0), STABLE_MS);
 		offline = clear(offline);
 		setStatus('live');
 	}
@@ -161,6 +169,7 @@ export function startLive(
 	}
 
 	function close() {
+		stable = clear(stable);
 		es?.close();
 		es = null;
 		watchdog = clear(watchdog);
@@ -170,6 +179,7 @@ export function startLive(
 	function open() {
 		if (stopped) return;
 		retry = clear(retry);
+		replaced = false;
 		close();
 		const url = cursor ? `${env.url}?after=${encodeURIComponent(cursor)}` : env.url;
 		const source = new env.EventSource(url, { withCredentials: true });
@@ -227,12 +237,20 @@ export function startLive(
 				h.onSignedOut();
 			})
 		);
+		source.addEventListener(
+			'replaced',
+			mine(() => {
+				replaced = true;
+			})
+		);
 		source.addEventListener('error', () => {
 			if (es !== source || stopped) return;
 			// Take reconnection into our own hands (EventSource would retry with its own timing
 			// and give up for good on some errors).
 			close();
 			disconnected();
+			// Replaced by another tab: it comes back when this one is looked at again.
+			if (replaced) return;
 			retry = setTimeout(() => open(), backoffMs(attempt, env.rand));
 			attempt += 1;
 		});
@@ -251,7 +269,7 @@ export function startLive(
 	};
 	const onVisible = () => {
 		if (env.doc.visibilityState !== 'visible') return;
-		if (status !== 'live' || !es || Date.now() - lastHeard > STALE_ON_VISIBLE_MS) {
+		if (replaced || status !== 'live' || !es || Date.now() - lastHeard > STALE_ON_VISIBLE_MS) {
 			attempt = 0;
 			reopen();
 		}
@@ -265,6 +283,7 @@ export function startLive(
 		close();
 		retry = clear(retry);
 		offline = clear(offline);
+		stable = clear(stable);
 		env.win.removeEventListener('online', onOnline);
 		env.doc.removeEventListener('visibilitychange', onVisible);
 		running -= 1;

@@ -11,6 +11,8 @@
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { SESSION_ENDED } from '$lib/admin/errors';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { MAX_BODY, COUNTER_FROM } from './composer-rules';
 
 	let {
@@ -120,7 +122,10 @@
 	{/if}
 	<p id="composer-hint" class="muted hint">{hint}</p>
 	{#if error}
-		<p class="error-text" role="alert">{error}</p>
+		<FormMessage message={error} />
+		{#if error === SESSION_ENDED}
+			<p class="muted hint" data-testid="composer-kept">Your text is kept: it will be here when you come back.</p>
+		{/if}
 	{/if}
 	<div class="actions">
 		<button type="submit" class="btn" aria-disabled={busy || length === 0 || length > MAX_BODY ? 'true' : undefined} data-testid="composer-save">

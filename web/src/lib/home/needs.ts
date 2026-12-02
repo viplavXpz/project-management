@@ -4,6 +4,7 @@
  * items and who can act on them come from the server (`GET …/progress`); nothing here decides
  * what waits. The client is never told it is late: "feedback was due", never "overdue" (D21).
  */
+import { IST_DEADLINE } from '$lib/format';
 import { shortDay } from '$lib/project/review-summary';
 import type { NeedItem } from './types';
 
@@ -31,7 +32,9 @@ export function needLine(n: NeedItem, today: string): string {
 				? `Review Version ${n.client_number} of ${name}`
 				: `Review the new version of ${name}`;
 			if (!n.due_on) return what;
-			return `${what} · ${n.due_on < today ? 'feedback was due' : 'feedback due'} ${shortDay(n.due_on)}`;
+			return n.due_on < today
+				? `${what} · feedback was due ${shortDay(n.due_on)}`
+				: `${what} · feedback due ${shortDay(n.due_on)} (${IST_DEADLINE})`;
 		}
 	}
 }

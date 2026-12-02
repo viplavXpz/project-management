@@ -6,7 +6,7 @@
  * it to the studio and "on your behalf" to the client, never a studio name (D41).
  */
 import type { components } from '$lib/api/schema';
-import { istToday } from '$lib/format';
+import { IST_DEADLINE, istToday } from '$lib/format';
 import { dayText, viaPhrase } from './history';
 import { dueLine } from '$lib/review/vocabulary';
 
@@ -63,12 +63,12 @@ export function reviewLine(m: ReviewStudio | ReviewClient, audience: 'studio' | 
 				const since = s.with_client_since ? `With client since ${shortDay(s.with_client_since)}` : 'With client';
 				const days = s.client_overdue_days ?? 0;
 				if (days > 0) return line(`${since} · Client · ${days} ${days === 1 ? 'day' : 'days'} overdue`, 'warn');
-				return line(s.feedback_due_on ? `${since} · feedback due ${shortDay(s.feedback_due_on)}` : since, 'neutral');
+				return line(s.feedback_due_on ? `${since} · feedback due ${shortDay(s.feedback_due_on)} (${IST_DEADLINE})` : since, 'neutral');
 			}
 			const due = m.feedback_due_on;
 			if (!due) return line(`${version} is waiting on you`, 'neutral');
-			const verb = due < today ? 'feedback was due' : 'feedback due';
-			return line(`${version} is waiting on you · ${verb} ${shortDay(due)}`, 'neutral');
+			const when = due < today ? `feedback was due ${shortDay(due)}` : `feedback due ${shortDay(due)} (${IST_DEADLINE})`;
+			return line(`${version} is waiting on you · ${when}`, 'neutral');
 		}
 		case 'with_studio': {
 			const round = m.last_round ? ` (round ${m.last_round})` : '';

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { api } from '$lib/api/client';
+	import { errorText } from '$lib/admin/errors';
 	import type { components } from '$lib/api/schema';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import { NETWORK_ERROR, createMutator, messageOf } from '$lib/ui/mutate.svelte';
 
 	type Role = components['schemas']['RoleView'];
 
@@ -12,6 +13,24 @@
 	let message = $state('');
 	const mutator = createMutator();
 	let heading: HTMLElement | undefined = $state();
+
+	const canPreview = $derived(data.me.studio_caps.includes('preview_as.use'));
+
+	/** Preview as a role (SPEC-6): the app with that role's permissions, read-only. */
+	async function previewAs(r: Role) {
+		if (mutator.busy) return;
+		message = '';
+		try {
+			const res = await api(fetch, `/api/admin/preview/role/${r.id}`, { method: 'POST' });
+			if (res.status === 204) {
+				window.location.assign('/');
+			} else {
+				message = await errorText(res);
+			}
+		} catch {
+			message = NETWORK_ERROR;
+		}
+	}
 
 	const sideLabel = $derived(data.side === 'client' ? 'client' : 'studio');
 
@@ -68,6 +87,9 @@
 			<div class="buttons">
 				<a class="btn secondary slim" href={`/admin/roles/${r.id}`} aria-label="Edit {r.name}">Edit</a>
 				<a class="btn secondary slim" href={`/admin/roles/new?side=${r.side}&copy_from=${r.id}`} aria-label="Copy {r.name}">Copy</a>
+				{#if canPreview && data.side === 'studio'}
+					<button type="button" class="btn secondary slim" aria-disabled={mutator.busy ? 'true' : undefined} aria-label="Preview as {r.name}" onclick={() => previewAs(r)}>Preview as</button>
+				{/if}
 				{#if !r.is_builtin && r.deletable}
 					<button type="button" class="btn secondary slim" aria-disabled={mutator.busy ? 'true' : undefined} aria-label="Delete {r.name}" onclick={() => askDelete(r)}>Delete</button>
 				{/if}

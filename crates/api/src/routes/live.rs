@@ -333,7 +333,12 @@ impl Stream {
             tokio::select! {
                 biased;
                 _ = stop.changed() => return Ok(()),
-                () = guard.closed.notified() => return Ok(()),
+                () = guard.closed.notified() => {
+                    // RACE-5: tell the tab why, so it waits until it is looked at again
+                    // instead of reconnecting at once and evicting another tab in a loop.
+                    let _ = self.send(named("replaced")).await;
+                    return Ok(());
+                }
                 r = rx.recv() => match r {
                     Ok(HubEvent::Batch(b)) => {
                         if !self.deliver(b.from, b.to, &b.hints).await? {

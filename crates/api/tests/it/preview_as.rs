@@ -698,3 +698,94 @@ async fn exit_without_a_preview_leaves_an_ordinary_session_alone(pool: PgPool) {
         "still signed in"
     );
 }
+
+// ---- FX7 (SPEC-6): preview as a role -------------------------------------------------------
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn preview_as_a_role_reads_the_app_with_that_roles_caps_read_only(pool: PgPool) {
+    let w = world(pool).await;
+    let res = w
+        .send(
+            Method::POST,
+            &format!("/api/admin/preview/role/{}", w.h.roles.artist),
+            Some(&cookie_header(&w.asha_token, None)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let cookies = set_cookies(&res);
+    let token = cookie_value(&cookies, "xp_session").unwrap();
+    let admin = cookie_value(&cookies, "xp_session_admin").unwrap();
+    let cookie = cookie_header(&token, Some(&admin));
+
+    let me = body_json(w.send(Method::GET, "/api/me", Some(&cookie), None).await).await;
+    assert_eq!(me["preview_of"]["admin_user_id"], json!(w.asha.to_string()));
+    assert_eq!(me["preview_of"]["role_name"], json!("Artist"));
+    let caps = me["studio_caps"].as_array().unwrap();
+    assert!(
+        !caps.iter().any(|c| c == "users.manage"),
+        "an Artist has no Admin powers: {caps:?}"
+    );
+
+    // Read-only like every preview.
+    let res = w
+        .send(
+            Method::POST,
+            &format!("/api/projects/{}/invitations", w.p1),
+            Some(&cookie),
+            Some(json!({"display_name": "Dev", "email": "dev@kestrel.com", "role_id": w.h.roles.client_reviewer})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Audited, and the Admin's own session is untouched.
+    let actions = w.audit_actions().await;
+    assert_eq!(actions.first().map(String::as_str), Some("preview.started"));
+    let me = body_json(
+        w.send(
+            Method::GET,
+            "/api/me",
+            Some(&cookie_header(&w.asha_token, None)),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert!(me["preview_of"].is_null());
+    assert!(
+        me["studio_caps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c == "users.manage")
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn preview_as_a_role_refuses_client_roles_and_non_admins(pool: PgPool) {
+    let w = world(pool).await;
+    let res = w
+        .send(
+            Method::POST,
+            &format!("/api/admin/preview/role/{}", w.h.roles.client_lead),
+            Some(&cookie_header(&w.asha_token, None)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(res).await,
+        json!({"error": "preview_role_studio_only"})
+    );
+    // A client cannot start one at all.
+    let riya = w.h.session_for(w.riya).await;
+    let res = w
+        .send(
+            Method::POST,
+            &format!("/api/admin/preview/role/{}", w.h.roles.artist),
+            Some(&cookie_header(&riya, None)),
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

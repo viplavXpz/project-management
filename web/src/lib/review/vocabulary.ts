@@ -3,6 +3,7 @@
  * studio's stored words, how logged feedback is credited ("the studio", never a name), the
  * feedback due line, and a short summary of a mark. Pure, so it is unit-tested.
  */
+import { IST_DEADLINE } from '$lib/format';
 import { timecode, type Fps } from '$lib/media/frames';
 import { dayText } from '$lib/project/history';
 import type { ClientStatus, CommentStatus } from './types';
@@ -94,8 +95,8 @@ export function weekdayDay(day: string, today?: string): string {
 /** "Feedback due Tue 2 Dec", "Feedback due today", "Feedback was due Tue 2 Dec"; '' without a date. */
 export function dueLine(due: string | null | undefined, today: string): string {
 	if (!due) return '';
-	if (due === today) return 'Feedback due today';
-	return due < today ? `Feedback was due ${weekdayDay(due, today)}` : `Feedback due ${weekdayDay(due, today)}`;
+	if (due === today) return `Feedback due today (${IST_DEADLINE})`;
+	return due < today ? `Feedback was due ${weekdayDay(due, today)}` : `Feedback due ${weekdayDay(due, today)} (${IST_DEADLINE})`;
 }
 
 type MarkInput = AnchorLike & { fps?: Fps | null };

@@ -32,6 +32,7 @@ use crate::{AppState, cookies, error::ApiError, extract::Authed};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/admin/preview/exit", post(exit))
+        .route("/api/admin/preview/role/{role_id}", post(start_role))
         .route("/api/admin/preview/{user_id}", post(start))
 }
 
@@ -44,6 +45,7 @@ enum Started {
     No,
     Stronger,
     AccessEnded,
+    ClientRole,
 }
 
 #[utoipa::path(
@@ -154,8 +156,112 @@ async fn start(
         Started::AccessEnded => {
             return Err(ApiError::Unprocessable("preview_access_ended"));
         }
+        Started::ClientRole => unreachable!("a person preview never meets a client role"),
     }
 
+    let secure = state.config.cookie_secure();
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    append(
+        &mut res,
+        cookies::set(
+            name,
+            &token.encode(),
+            "/",
+            preview_ttl().num_seconds(),
+            secure,
+        )?,
+    );
+    append(
+        &mut res,
+        cookies::set(
+            &state.config.admin_cookie_name(),
+            &admin_cookie,
+            "/",
+            SESSION_MAX_AGE_SECS,
+            secure,
+        )?,
+    );
+    Ok(res)
+}
+
+#[utoipa::path(
+    post, path = "/api/admin/preview/role/{role_id}", tag = "admin",
+    security(("session" = [])),
+    params(("role_id" = uuid::Uuid, Path, description = "The studio role to view the app as")),
+    responses((status = 204, description = "Role preview started (cookies set)"), (status = 403, description = "preview_read_only"), (status = 404), (status = 422, description = "preview_needs_all_projects, preview_target_stronger, preview_role_studio_only"))
+)]
+async fn start_role(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    headers: HeaderMap,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    // SPEC-6: the app as a studio role (its capabilities, across every project), read-only.
+    if p.preview_of.is_some() || !can(&p, Cap::PreviewAsUse, None) {
+        return Err(ApiError::NotFound);
+    }
+    let role_id = raw
+        .parse::<uuid::Uuid>()
+        .map(domain::ids::RoleId)
+        .map_err(|_| ApiError::NotFound)?;
+    if p.studio_role.as_ref().map(|r| r.scope) != Some(domain::principal::ProjectScope::All) {
+        return Err(ApiError::Unprocessable("preview_needs_all_projects"));
+    }
+    let name = state.config.session_cookie_name.as_str();
+    let admin_cookie = cookies::get(&headers, name).ok_or(ApiError::SignedOut)?;
+
+    let now = state.clock.now();
+    let expires_at = now + preview_ttl();
+    let token = SessionToken::generate().map_err(bad_random)?;
+    let ua = user_agent(&headers);
+    let started = with_user(&state.db, p.user_id, async |c| {
+        let Some(role) = db::roles::get_role(&mut *c, role_id).await? else {
+            return Ok::<Started, sqlx::Error>(Started::No);
+        };
+        // Client roles act per project, so they have nothing to show without a person.
+        if role.side != domain::principal::Side::Studio {
+            return Ok(Started::ClientRole);
+        }
+        if !crate::scope::role_within_actor(&p, &role) {
+            return Ok(Started::Stronger);
+        }
+        db::sessions::create_with_role(
+            &mut *c,
+            NewSession {
+                studio_id: p.studio_id,
+                user_id: p.user_id,
+                token_hash: &token.hash(),
+                now,
+                expires_at,
+                user_agent: ua.as_deref(),
+                preview_target: Some(p.user_id),
+            },
+            Some(role_id),
+        )
+        .await?;
+        audit::record(
+            c,
+            AuditEntry {
+                actor: Some(p.user_id),
+                preview_of: Some(p.user_id),
+                action: "preview.started",
+                target_type: "role",
+                target_id: Some(role_id.as_uuid()),
+                data: json!({ "expires_at": expires_at, "role": role.name }),
+                at: now,
+            },
+        )
+        .await?;
+        Ok(Started::Yes)
+    })
+    .await?;
+    match started {
+        Started::Yes => {}
+        Started::No => return Err(ApiError::NotFound),
+        Started::Stronger => return Err(ApiError::Unprocessable("preview_target_stronger")),
+        Started::ClientRole => return Err(ApiError::Unprocessable("preview_role_studio_only")),
+        Started::AccessEnded => return Err(ApiError::Unprocessable("preview_access_ended")),
+    }
     let secure = state.config.cookie_secure();
     let mut res = StatusCode::NO_CONTENT.into_response();
     append(
@@ -283,5 +389,5 @@ async fn exit(State(state): State<AppState>, headers: HeaderMap) -> Result<Respo
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(start, exit))]
+#[openapi(paths(start, start_role, exit))]
 pub struct Doc;

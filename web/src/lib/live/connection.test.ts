@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	OFFLINE_NOTICE_MS,
+	STABLE_MS,
 	WATCHDOG_MS,
 	backoffMs,
 	dispatchChanges,
@@ -117,10 +118,35 @@ describe('startLive', () => {
 		expect(FakeES.all.length).toBe(2);
 		vi.advanceTimersByTime(1);
 		expect(FakeES.all.length).toBe(3);
+		// A connection that drops again at once has not earned a reset (RACE-5): the next wait is 4 s.
 		FakeES.last().emit('hello', '{"cursor":"h.1"}');
 		FakeES.last().emit('error');
-		vi.advanceTimersByTime(1000);
+		vi.advanceTimersByTime(3999);
+		expect(FakeES.all.length).toBe(3);
+		vi.advanceTimersByTime(1);
 		expect(FakeES.all.length).toBe(4);
+		// One that stayed up long enough starts over at 1 s.
+		FakeES.last().emit('hello', '{"cursor":"h.2"}');
+		vi.advanceTimersByTime(STABLE_MS);
+		FakeES.last().emit('ping');
+		FakeES.last().emit('error');
+		vi.advanceTimersByTime(1000);
+		expect(FakeES.all.length).toBe(5);
+		live.stop();
+	});
+
+	it('a stream replaced by the 11th tab waits for the tab to be looked at, never loops (RACE-5)', () => {
+		const { d, live } = setup();
+		const es = FakeES.last();
+		es.emit('hello', '{"cursor":"h.1"}');
+		es.emit('replaced');
+		es.emit('error');
+		expect(es.closed).toBe(true);
+		vi.advanceTimersByTime(120_000);
+		expect(FakeES.all.length).toBe(1);
+		// Looked at again: it reconnects once.
+		d.dispatchEvent(new Event('visibilitychange'));
+		expect(FakeES.all.length).toBe(2);
 		live.stop();
 	});
 

@@ -53,11 +53,11 @@ describe('review_summary_lines', () => {
 
 	it('with the client: since when and when feedback is due', () => {
 		expect(reviewLine(studio({ feedback_due_on: '2026-12-08' }), 'studio', TODAY)).toEqual({
-			text: 'With client since Tue 1 Dec · feedback due Tue 8 Dec',
+			text: 'With client since Tue 1 Dec · feedback due Tue 8 Dec (18:00 IST)',
 			tone: 'neutral'
 		});
 		expect(reviewLine(client({}), 'client', TODAY)).toEqual({
-			text: 'Version 3 is waiting on you · feedback due Tue 8 Dec',
+			text: 'Version 3 is waiting on you · feedback due Tue 8 Dec (18:00 IST)',
 			tone: 'neutral'
 		});
 	});
@@ -144,7 +144,7 @@ describe('review_page_due_line', () => {
 		{ current_version: 'v9', state: 'approved', feedback_due_on: '2026-12-08' }
 	];
 	it('shows the due day while the version waits on the client, for the current version only (P-10)', () => {
-		expect(versionDueLine(ms, 'v3', TODAY)).toBe('Feedback due Tue 8 Dec');
+		expect(versionDueLine(ms, 'v3', TODAY)).toBe('Feedback due Tue 8 Dec (18:00 IST)');
 		expect(versionDueLine(ms, 'v3', '2026-12-10')).toBe('Feedback was due Tue 8 Dec');
 		expect(versionDueLine(ms, 'v9', TODAY)).toBe('');
 		expect(versionDueLine(ms, 'v1', TODAY)).toBe('');

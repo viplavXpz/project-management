@@ -16,6 +16,12 @@ export function findRepeat(list: ToastLike[], text: string, tone: ToastLike['ton
 	return list.findIndex((t) => t.text === text && t.tone === tone);
 }
 
+/** The ids of the "done" toasts still showing: a failure removes them, so the live region never
+ *  reads "Milestone saved." next to the error that followed (STUDIO-10). */
+export function staleOkIds(list: ToastLike[]): number[] {
+	return list.filter((t) => t.tone === 'ok').map((t) => t.id);
+}
+
 /** "Saved" or "Saved (×3)". */
 export function toastText(t: ToastLike): string {
 	return t.count && t.count > 1 ? `${t.text} (×${t.count})` : t.text;
