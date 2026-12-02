@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use domain::clock::{Clock, SystemClock};
 use domain::media::Pool;
-use sqlx::postgres::PgPoolOptions;
 use storage::{ObjectStore, S3Store};
 use tokio_util::sync::CancellationToken;
 use worker::config::{Config, LogFormat};
