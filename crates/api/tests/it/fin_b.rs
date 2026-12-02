@@ -49,26 +49,22 @@ async fn numbers_outside_their_range_have_one_code(pool: PgPool) {
     let s = h.session_for(asha).await;
     let company = h.studio.client_company("Kestrel").await.unwrap();
     let project = h.studio.project(company, "KES-1", "Alpha").await.unwrap();
-    let uri = format!("/api/projects/{}/milestones", project.as_uuid());
-    let base = json!({ "name": "x", "kind": "internal", "planned_start": "2026-12-01", "planned_end": "2026-12-02" });
+    let uri = format!("/api/projects/{}/uploads", project.as_uuid());
+    let base = json!({ "purpose": "review", "filename": "a.mp4" });
     let mut results = Vec::new();
-    for position in [json!(-1), json!(2147483648_i64), json!(1.5), json!("3")] {
+    for size in [json!(-1), json!(1.5), json!("3"), json!(1e30)] {
         let mut b = base.clone();
-        b["position"] = position.clone();
+        b["size"] = size.clone();
         let res = h.call(Method::POST, &uri, Some(&s), Some(b)).await;
         let status = res.status();
-        results.push((position, status, body_json(res).await));
+        results.push((size, status, body_json(res).await));
     }
-    assert_eq!(
-        results[0].1,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{results:?}"
-    );
-    assert_eq!(results[0].2, json!({ "error": "out_of_range", "field": "position" }));
-    assert_eq!(results[1].1, StatusCode::UNPROCESSABLE_ENTITY, "{results:?}");
-    assert_eq!(results[1].2, json!({ "error": "out_of_range", "field": "position" }));
-    for r in &results[2..] {
+    // A negative size is a whole number the field cannot hold.
+    assert_eq!(results[0].1, StatusCode::UNPROCESSABLE_ENTITY, "{results:?}");
+    assert_eq!(results[0].2, json!({ "error": "out_of_range", "field": "size" }));
+    // A fraction, text, or a float too big to be a whole number is the wrong kind of value.
+    for r in &results[1..] {
         assert_eq!(r.1, StatusCode::BAD_REQUEST, "{r:?}");
-        assert_eq!(r.2, json!({ "error": "invalid_request", "field": "position" }));
+        assert_eq!(r.2, json!({ "error": "invalid_request", "field": "size" }));
     }
 }
