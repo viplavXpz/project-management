@@ -86,6 +86,8 @@
 		problems[t.key] = messageOf(result, { confirmed: options.confirmed });
 	}
 
+	const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 	async function copy(t: Thing) {
 		try {
 			await navigator.clipboard.writeText(messageFor(t, location.origin, today, waiting));
@@ -185,7 +187,7 @@
 				<a class="what" href={hrefOf(t)}>{sentence}</a>
 				<p class="facts">
 					{#if showProject && t.project_id}<a class="project" href="/projects/{t.project_id}">{t.project_name}</a>{facts.length > 0 || late ? ', ' : ''}{/if}<span
-						>{facts.join(', ')}</span
+						>{showProject ? facts.join(', ') : capital(facts.join(', '))}</span
 					>
 					{#if late}<Status kind="late" text={late} />{/if}
 				</p>

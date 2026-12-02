@@ -1,0 +1,123 @@
+<!--
+	The project's rare settings in the side panel: name, kind of job, rounds, who sends feedback, and
+	the client company while nothing has reached a client (the server decides: `company_fixed`).
+-->
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { api, sendJson } from '$lib/api/client';
+	import type { components } from '$lib/api/schema';
+	import type { StudioProject } from '$lib/project/types';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { fieldCopy, messageOf, useMutator } from '$lib/ui/mutate.svelte';
+
+	let { project, formId, offerCompany, dirty = $bindable(false), onsaved }: {
+		project: StudioProject;
+		formId: string;
+		/** The plan was never sent: the company may still be wrong and changed. */
+		offerCompany: boolean;
+		dirty?: boolean;
+		onsaved: () => void;
+	} = $props();
+
+	const mutator = useMutator();
+	let companies = $state<components['schemas']['CompanyView'][]>([]);
+	onMount(async () => {
+		if (!offerCompany) return;
+		try {
+			const res = await api(fetch, '/api/companies');
+			if (res.ok) companies = await res.json();
+		} catch {
+			// The field stays away: everything else works.
+		}
+	});
+
+	const fields = fieldCopy(() => ({
+		name: project.name,
+		company: project.client_company_id,
+		jobType: project.job_type ?? '',
+		rounds: project.round_limit as number | null,
+		mode: project.feedback_send_mode
+	}));
+	const f = fields.draft;
+	let message = $state('');
+	let tried = $state(false);
+	$effect(() => {
+		dirty = fields.dirty;
+	});
+	const roundsOk = $derived(f.rounds !== null && Number.isInteger(f.rounds) && f.rounds >= 0 && f.rounds <= 20);
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		if (mutator.busy) return;
+		message = '';
+		tried = true;
+		if (!f.name.trim() || !roundsOk) return;
+		const changed = fields.changed();
+		const body: Record<string, unknown> = {};
+		if ('name' in changed) body.name = f.name.trim();
+		if ('company' in changed) body.company_id = f.company;
+		if ('jobType' in changed) body.job_type = f.jobType.trim();
+		if ('rounds' in changed) body.round_limit = f.rounds;
+		if ('mode' in changed) body.feedback_send_mode = f.mode;
+		if (Object.keys(body).length === 0) return onsaved();
+		const result = await mutator.run(() => sendJson(fetch, 'PATCH', `/api/projects/${project.id}`, body), {
+			done: 'Project details saved.',
+			messages: { company_fixed: 'Something already reached this client, so the project stays with them.' },
+			onOk: () => fields.saved(changed)
+		});
+		message = messageOf(result);
+		if (result.status === 'ok') {
+			dirty = false;
+			onsaved();
+		}
+	}
+</script>
+
+<form id={formId} onsubmit={save} oninput={() => (message = '')} novalidate>
+	<Field label="Project name" width="full" error={tried && !f.name.trim() ? 'Enter a project name.' : ''}>
+		{#snippet children(a)}<input class="input" type="text" maxlength="120" bind:value={f.name} {...a.input} />{/snippet}
+	</Field>
+	{#if companies.length > 1}
+		<Field label="Client" width="full" hint="Can change until something is sent or shared">
+			{#snippet children(a)}
+				<select class="input" bind:value={f.company} {...a.input}>
+					{#each companies as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+				</select>
+			{/snippet}
+		</Field>
+	{/if}
+	<Field label="Kind of job" optional width="full">
+		{#snippet children(a)}<input class="input" type="text" maxlength="60" bind:value={f.jobType} {...a.input} />{/snippet}
+	</Field>
+	<Field
+		label="Review rounds included"
+		width="date"
+		error={tried && !roundsOk ? 'Review rounds must be a whole number from 0 to 20.' : ''}
+		hint={f.rounds === 0
+			? 'Every feedback round needs your OK: each send arrives as an extra round for a Lead to accept.'
+			: 'Past this, a send arrives as an extra round for a Lead to accept or decline.'}
+	>
+		{#snippet children(a)}<input class="input" type="number" min="0" max="20" step="1" inputmode="numeric" bind:value={f.rounds} {...a.input} />{/snippet}
+	</Field>
+	<Field label="Who can send feedback" width="full">
+		{#snippet children(a)}
+			<select class="input" bind:value={f.mode} {...a.input}>
+				<option value="any_member">Anyone at the client (default)</option>
+				<option value="client_lead_only">Only client leads</option>
+			</select>
+		{/snippet}
+	</Field>
+	<FormMessage {message} />
+</form>
+
+<style>
+	form {
+		display: grid;
+		gap: var(--space-4);
+	}
+	/* The container owns the gap. */
+	form :global(.fld + .fld) {
+		margin: 0;
+	}
+</style>

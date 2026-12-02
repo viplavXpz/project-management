@@ -4,18 +4,10 @@ import type {
 	ClientMilestone,
 	ClientPlan,
 	ClientProject,
-	ContactView,
 	DateChange,
-	DelayFlag,
-	HistoryEntryStudio,
-	PeopleClient,
-	PeopleStudio,
-	Person,
-	StudioMilestone,
-	StudioPlan,
-	StudioProject,
-	StudioProjectPerson
+	PeopleClient
 } from '$lib/project/types';
+import { loadStudioProject } from '$lib/server/studio-project';
 import type { ClientProgress } from '$lib/home/types';
 import type { PageServerLoad } from './$types';
 
@@ -44,38 +36,11 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	const caps = new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[params.id] ?? [])]);
 	const can = [...caps];
 
-	// The project itself first: a project that does not exist (or is not theirs) is the plain
-	// not-found page before anything else is asked. The rest is independent: ask at once.
 	if (me?.side === 'studio') {
-		const project = (await get<StudioProject>(''))!;
-		const [milestones, plan, dateChanges, flags, people, projectPeople, studioPeople, history, contact] = await Promise.all([
-			get<StudioMilestone[]>('/milestones').then((x) => x ?? []),
-			get<StudioPlan>('/plan').then((x) => x!),
-			get<DateChange[]>('/date-changes').then((x) => x ?? []),
-			caps.has('delay_flag.view') ? get<DelayFlag[]>('/delay-flags', true).then((x) => x ?? []) : [],
-			caps.has('task.assign') ? get<Person[]>('/assignable-people', true).then((x) => x ?? []) : [],
-			caps.has('client.invite') ? get<PeopleStudio>('/people', true) : null,
-			caps.has('task.assign') && caps.has('people.view_artist_names')
-				? get<StudioProjectPerson[]>('/studio-people', true)
-				: null,
-			get<HistoryEntryStudio[]>('/history').then((x) => x ?? []),
-			get<ContactView>('/contact', true)
-		]);
-		return {
-			studioPeople,
-			side: 'studio' as const,
-			id: params.id,
-			project,
-			milestones,
-			plan,
-			dateChanges,
-			flags,
-			people,
-			projectPeople,
-			history,
-			contact,
-			can
-		};
+		// Its rows also show versions and comments: those hints refresh it too.
+		depends('app:versions');
+		depends('app:comments');
+		return loadStudioProject(params.id, get, caps, !!me.preview_of);
 	}
 
 	// Plan 6 D18: the client's page reloads with `invalidate('app:client-progress')` (on window

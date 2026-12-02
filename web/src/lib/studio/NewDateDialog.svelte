@@ -187,6 +187,10 @@
 		display: grid;
 		gap: var(--space-4);
 	}
+	/* The container owns the gap. */
+	form :global(.fld + .fld) {
+		margin: 0;
+	}
 	form p {
 		margin: 0;
 	}
