@@ -32,7 +32,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::history::{OnBehalfClient, OnBehalfStudio, StudioNames},
+    routes::history::{ApprovalHow, OnBehalfClient, OnBehalfStudio, StudioNames, approval_how},
     routes::media::outcome,
     routes::rounds::{RoundNext, client_holder, round_next},
     scope::{instant, parse_id, parse_project_id, require_in},
@@ -121,6 +121,9 @@ pub struct MilestoneReviewClient {
     /// Set when the studio recorded the approval on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved_on_behalf: Option<OnBehalfClient>,
+    /// How the approval was given, when approved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_how: Option<ApprovalHow>,
     /// Reopened by the studio and not approved again yet (C-6, P-8): the client may comment
     /// again. With when and why (the reason the project history shows too).
     pub reopened: bool,
@@ -179,10 +182,16 @@ async fn review(
         match p.side {
             Side::Client => {
                 let preview = p.preview_of.is_some();
-                let milestones = reviews
-                    .into_iter()
-                    .map(|r| client_entry(r, preview))
-                    .collect();
+                let mut milestones = Vec::with_capacity(reviews.len());
+                for r in reviews {
+                    let how = match (r.state, r.current_version) {
+                        (ReviewState::Approved, Some(v)) => {
+                            approval_how(c, project, v, p.user_id).await?
+                        }
+                        _ => None,
+                    };
+                    milestones.push(client_entry(r, how, preview));
+                }
                 Ok(Json(ReviewStateClient {
                     milestones,
                     powers: client_powers(&p, project, mode),
@@ -277,7 +286,11 @@ fn studio_entry(
     }
 }
 
-fn client_entry(r: MilestoneReview, preview: bool) -> MilestoneReviewClient {
+fn client_entry(
+    r: MilestoneReview,
+    how: Option<ApprovalHow>,
+    preview: bool,
+) -> MilestoneReviewClient {
     MilestoneReviewClient {
         milestone_id: r.milestone_id.as_uuid(),
         milestone_name: r.milestone_name,
@@ -301,6 +314,7 @@ fn client_entry(r: MilestoneReview, preview: bool) -> MilestoneReviewClient {
             agreed_on: o.agreed_on,
             note: o.note,
         }),
+        approved_how: how,
         reopened: r.reopened,
         reopened_at: r.reopened_at.map(|at: DateTime<Utc>| instant(at)),
         reopen_reason: r.reopen_reason,

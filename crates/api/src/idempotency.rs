@@ -58,6 +58,8 @@ const HEADER: &str = "idempotency-key";
 const CREATE_PATHS: &[&str] = &[
     "/api/projects/{}/versions/{}/comments",
     "/api/projects/{}/versions/{}/logged-comments",
+    "/api/projects/{}/versions/{}/logged-comments/bulk",
+    "/api/projects/{}/record",
     "/api/projects/{}/versions",
     "/api/projects/{}/milestones",
     "/api/projects/{}/milestones/{}/tasks",

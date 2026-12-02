@@ -98,13 +98,21 @@ async fn home(
         return Err(ApiError::NotFound);
     }
     let today = today_ist(state.clock.now());
-    let (name, loaded) = with_user_read_only(&state.db, p.user_id, async |c| {
+    let (name, loaded, contacts) = with_user_read_only(&state.db, p.user_id, async |c| {
         read_timeout(c).await?;
         let name = db::users::display_name(c, p.user_id)
             .await?
             .unwrap_or_default();
         let loaded = db::client_progress::home_projects(c, DETAIL_LIMIT, &p).await?;
-        Ok::<_, sqlx::Error>((name, loaded))
+        // Only a recorded decision can name the contact (`ApprovalHow`).
+        let ids: Vec<_> = loaded
+            .detailed
+            .iter()
+            .filter(|h| h.recent.iter().any(|r| r.on_behalf.is_some()))
+            .map(|h| h.id)
+            .collect();
+        let contacts = db::contact::recording_contacts(c, &ids).await?;
+        Ok::<_, sqlx::Error>((name, loaded, contacts))
     })
     .await?;
     let preview = p.preview_of.is_some();
@@ -140,7 +148,7 @@ async fn home(
         .into_iter()
         .take(RECENT)
         .map(|(id, project_name, row)| {
-            client_entry(row).map(|entry| RecentEntry {
+            client_entry(row, contacts.get(&id.as_uuid()), p.user_id).map(|entry| RecentEntry {
                 project_id: id.as_uuid(),
                 project_name,
                 entry,

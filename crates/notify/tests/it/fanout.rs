@@ -347,3 +347,62 @@ async fn no_client_login_no_client_sends(pool: PgPool) {
     assert!(sends(&w).await.is_empty());
     assert_eq!(outbox_status(&w).await[0].1, "done");
 }
+
+/// Owner answer 1: each addition to a round is its own message, in the adder's name.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn comments_added_to_a_round_are_announced_each(pool: PgPool) {
+    let w = world(pool).await;
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let data = |n: i32| {
+        json!({ "project": w.project, "milestone": w.milestone, "version": w.version,
+                "number": 1, "extra": false, "comment_count": n, "recorded": false })
+    };
+    audit(&w, w.riya, "round.sent", "round", round, data(3), t0()).await;
+    audit(&w, w.lou, "round.added", "round", round, data(1), mins(5)).await;
+    audit(&w, w.riya, "round.added", "round", round, data(2), mins(9)).await;
+    fanout(&w, mins(9)).await;
+    let lead = notices_of(&notices(&w).await, w.lead);
+    let titles: Vec<&str> = lead.iter().map(|n| n.3.as_str()).collect();
+    let added = "KES: comments were added to round 1 on Lighting V3";
+    assert_eq!(
+        titles,
+        vec!["KES: round 1 arrived on Lighting V3", added, added]
+    );
+    assert_eq!(lead[1].4, "1 more change from Lou Lane.");
+    assert_eq!(lead[2].4, "2 more changes from Riya Rao.");
+}
+
+/// "I'm done" goes to the client leads, on their channels, and to nobody at the studio.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn client_ready_reaches_the_client_leads_only(pool: PgPool) {
+    let w = world(pool).await;
+    share(&w, t0()).await;
+    fanout(&w, t0()).await;
+    let before = notices(&w).await.len();
+    db::tx::with_user(&w.db.app, w.riya, async |c| {
+        sqlx::query("select app.notify_client_ready($1, $2)")
+            .bind(w.version)
+            .bind(mins(5))
+            .execute(c)
+            .await
+    })
+    .await
+    .unwrap();
+    fanout(&w, mins(5)).await;
+    let all = notices(&w).await;
+    let ready: Vec<_> = all.iter().filter(|n| n.2 == "client_ready").collect();
+    assert_eq!(all.len(), before + ready.len());
+    assert_eq!(ready.len(), 1, "the other lead, not the sender: {ready:?}");
+    assert_eq!(ready[0].1, w.lou.as_uuid());
+    assert_eq!(
+        ready[0].3,
+        "Kestrel film: Riya Rao is done commenting on Lighting V3"
+    );
+    let sent: Vec<_> = sends(&w)
+        .await
+        .into_iter()
+        .filter(|s| s.event == "client_ready")
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|s| s.user == w.lou && s.status == "queued"));
+}

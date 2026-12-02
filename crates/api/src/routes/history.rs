@@ -26,7 +26,7 @@ use db::history::HistoryRow;
 use db::on_behalf::OnBehalfRow;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{HistoryEntryId, ProjectId, UserId};
+use domain::ids::{HistoryEntryId, ProjectId, UserId, VersionId};
 use domain::on_behalf::{Agreement, AgreementInput, Channel, validate_agreement};
 use domain::planning::{ChangeKind, today_ist};
 use domain::principal::{Principal, Side};
@@ -98,6 +98,63 @@ pub struct OnBehalfClient {
     pub via: Channel,
     pub agreed_on: NaiveDate,
     pub note: String,
+}
+
+/// How an approval was given, as the client reads it (critique M1): by a person of theirs in the
+/// portal, or agreed elsewhere and added by the studio. The studio person is named only when they
+/// are the project's contact, whom the client knows by name already.
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum ApprovalHow {
+    Portal {
+        name: String,
+        by_you: bool,
+    },
+    Recorded {
+        via: Channel,
+        agreed_on: NaiveDate,
+        note: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        added_by: Option<String>,
+    },
+}
+
+/// The project's contact (id and name), to decide what a client may read ([`ApprovalHow`]).
+pub(crate) type ContactPerson = (UserId, String);
+
+/// How the approval that completed `version` was given, if there is one. `me` is the reader (in a
+/// preview the previewed person). Client context.
+pub(crate) async fn approval_how(
+    c: &mut PgConnection,
+    project: ProjectId,
+    version: VersionId,
+    me: UserId,
+) -> Result<Option<ApprovalHow>, sqlx::Error> {
+    let Some(a) = db::approvals::latest(c, version).await? else {
+        return Ok(None);
+    };
+    if let Some(r) = a.on_behalf {
+        let contact = db::contact::recording_contacts(c, &[project])
+            .await?
+            .remove(&project.as_uuid());
+        return Ok(Some(ApprovalHow::Recorded {
+            via: r.via,
+            agreed_on: r.agreed_on,
+            note: r.note,
+            added_by: added_by(contact.as_ref(), r.recorded_by),
+        }));
+    }
+    let name = db::users::display_name(c, a.approved_by).await?;
+    Ok(Some(ApprovalHow::Portal {
+        name: name.unwrap_or_else(|| db::comments::FORMER_MEMBER.to_string()),
+        by_you: a.approved_by == me,
+    }))
+}
+
+fn added_by(contact: Option<&ContactPerson>, recorder: UserId) -> Option<String> {
+    contact
+        .filter(|(id, _)| *id == recorder)
+        .map(|(_, name)| name.clone())
 }
 
 /// Someone who acted on a client decision, as studio users read them: a client person by id and
@@ -291,6 +348,9 @@ pub struct ReviewEventFacts {
     pub items_approved: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<bool>,
+    /// `feedback_sent`: the comments were added to a round sent before (owner answer 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<bool>,
     /// `changes_checked`: how many changes the answer checked "looks good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<i32>,
@@ -351,6 +411,9 @@ pub struct HistoryEntryClient {
     pub by: HistoryActorClient,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfClient>,
+    /// Approvals only (`version_approved`, `items_approved`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approved_how: Option<ApprovalHow>,
     pub facts: HistoryFactsClient,
 }
 
@@ -395,7 +458,11 @@ fn client_name(row: &HistoryRow) -> String {
         .to_string()
 }
 
-pub(crate) fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiError> {
+pub(crate) fn client_entry(
+    row: HistoryRow,
+    contact: Option<&ContactPerson>,
+    me: UserId,
+) -> Result<HistoryEntryClient, ApiError> {
     let facts = facts_of(&row)?;
     let by = match row.actor_side {
         Side::Client => HistoryActorClient::Client {
@@ -403,6 +470,22 @@ pub(crate) fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiErr
         },
         Side::Studio => HistoryActorClient::Studio,
     };
+    let approval = matches!(
+        row.kind,
+        db::history::HistoryKind::VersionApproved | db::history::HistoryKind::ItemsApproved
+    );
+    let approved_how = approval.then(|| match &row.on_behalf {
+        Some(r) => ApprovalHow::Recorded {
+            via: r.via,
+            agreed_on: r.agreed_on,
+            note: r.note.clone(),
+            added_by: added_by(contact, r.recorded_by),
+        },
+        None => ApprovalHow::Portal {
+            name: client_name(&row),
+            by_you: row.actor == Some(me),
+        },
+    });
     Ok(HistoryEntryClient {
         id: row.id.as_uuid(),
         kind: row.kind.into(),
@@ -414,6 +497,7 @@ pub(crate) fn client_entry(row: HistoryRow) -> Result<HistoryEntryClient, ApiErr
             agreed_on: r.agreed_on,
             note: r.note,
         }),
+        approved_how,
         facts,
     })
 }
@@ -469,32 +553,36 @@ async fn list(
         )),
     };
     let studio = p.side == Side::Studio;
-    let (rows, names) = load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
-        // The project itself must be visible: an empty history of an unknown id is a 404.
-        if db::on_behalf::project_created_ist(c, project)
-            .await?
-            .is_none()
-        {
-            return Ok(None);
-        }
-        let Some(rows) = db::history::page(c, project, HISTORY_LIMIT, before).await? else {
-            return Ok(None);
-        };
-        let names = if studio {
-            let mut ids: Vec<UserId> = Vec::new();
-            for r in &rows {
-                if r.actor_side == Side::Studio {
-                    ids.extend(r.actor);
-                }
-                ids.extend(r.on_behalf.as_ref().map(|o| o.recorded_by));
+    let (rows, names, contact) =
+        load_in_project(&state, &p, project, Cap::ProjectView, async |c| {
+            // The project itself must be visible: an empty history of an unknown id is a 404.
+            if db::on_behalf::project_created_ist(c, project)
+                .await?
+                .is_none()
+            {
+                return Ok(None);
             }
-            Some(StudioNames::load(c, &p, project, ids).await?)
-        } else {
-            None
-        };
-        Ok(Some((rows, names)))
-    })
-    .await?;
+            let Some(rows) = db::history::page(c, project, HISTORY_LIMIT, before).await? else {
+                return Ok(None);
+            };
+            let names = if studio {
+                let mut ids: Vec<UserId> = Vec::new();
+                for r in &rows {
+                    if r.actor_side == Side::Studio {
+                        ids.extend(r.actor);
+                    }
+                    ids.extend(r.on_behalf.as_ref().map(|o| o.recorded_by));
+                }
+                Some(StudioNames::load(c, &p, project, ids).await?)
+            } else {
+                None
+            };
+            let contact = db::contact::recording_contacts(c, &[project])
+                .await?
+                .remove(&project.as_uuid());
+            Ok(Some((rows, names, contact)))
+        })
+        .await?;
     match names {
         Some(names) => {
             let out = rows
@@ -506,7 +594,7 @@ async fn list(
         None => {
             let out = rows
                 .into_iter()
-                .map(client_entry)
+                .map(|r| client_entry(r, contact.as_ref(), p.user_id))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Json(out).into_response())
         }
@@ -521,6 +609,7 @@ async fn list(
         AgreementBody,
         ActorRef,
         OnBehalfClient,
+        ApprovalHow,
         OnBehalfStudio,
         HistoryKind,
         HistoryActorClient,

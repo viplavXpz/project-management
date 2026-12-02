@@ -8,9 +8,18 @@
 //!   checkable comments, `client_started` (D24 signal: no count, no content),
 //!   `nobody_can_send` / `nobody_can_approve` (D40, information only), the pending extra-round
 //!   request and the approval with its record.
-//! - `POST …/versions/{vid}/send-feedback {drafts, verdicts, approve_items}` (client,
+//!   Late comments (UX redesign S1, owner answer 1): `joins_round` is the round the next send of
+//!   comments joins, `null` when it makes a new one; `unsent` counts the sendable drafts by
+//!   author; `ready` is the "I'm done" button.
+//! - `POST …/versions/{vid}/ready` (`comment.create`, client): tell the client leads the caller is
+//!   done commenting. `200 {told, leads}`; `told: false` when they were told by the caller in the
+//!   last 12 hours; `422 no_client_lead | not_current_review | review_approved |
+//!   project_archived`. Nothing about it reaches the studio.
+//! - `POST …/versions/{vid}/send-feedback {drafts, verdicts, approve_items, joins_round?}` (client,
 //!   `review::client_powers`): `200 {round_id?, number?, extra, rounds_used, milestone_done}`;
-//!   `409 {error: "batch_changed", drafts, verdicts}`; `422 nothing_to_send | cannot_send |
+//!   `409 {error: "batch_changed", drafts, verdicts}`; `409 {error: "round_changed", joins_round,
+//!   round_next}` when `joins_round` was sent and the comments would no longer join that round;
+//!   `422 nothing_to_send | cannot_send |
 //!   extra_round_needs_lead | cannot_approve | item_not_in_version | not_current_review |
 //!   send_comments_first (comments and the approval that would complete the review in one send) |
 //!   review_approved | project_archived`. A send without drafts is not a round (D4): no
@@ -59,7 +68,8 @@ use crate::{
     error::ApiError,
     extract::Authed,
     routes::history::{
-        ActorRef, AgreementBody, OnBehalfClient, OnBehalfStudio, StudioNames, agreement,
+        ActorRef, AgreementBody, ApprovalHow, OnBehalfClient, OnBehalfStudio, StudioNames,
+        agreement, approval_how,
     },
     scope::{instant, parse_id, parse_project_id, require_in},
 };
@@ -67,6 +77,11 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/versions/{vid}/round", get(panel))
+        .route("/api/projects/{id}/versions/{vid}/ready", post(ready))
+        .route(
+            "/api/projects/{id}/versions/{vid}/approval-check",
+            get(approval_check),
+        )
         .route(
             "/api/projects/{id}/versions/{vid}/send-feedback",
             post(send_feedback),
@@ -121,6 +136,9 @@ pub struct ApprovedClient {
     /// Set when the studio recorded the approval on the client's behalf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfClient>,
+    /// How it was given, in one field: what the bar, the step row and the history all say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub how: Option<ApprovalHow>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -128,6 +146,34 @@ pub struct ApprovedStudio {
     pub on: NaiveDate,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_behalf: Option<OnBehalfStudio>,
+}
+
+/// Unsent comments of one person (the sendable ones: held-back drafts are not counted).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct UnsentByAuthor {
+    pub name: String,
+    pub mine: bool,
+    pub count: u32,
+    /// They said "I'm done" and wrote nothing since: their comments start ticked.
+    pub done: bool,
+    /// Their sendable drafts (a part of `drafts`).
+    pub drafts: Vec<Uuid>,
+}
+
+/// "I'm done, tell Riya".
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ReadyPanel {
+    /// The client leads who would be told (never the reader). Empty: no button.
+    pub leads: Vec<String>,
+    /// When the reader last told them about this version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub told_at: Option<String>,
+    /// The reader is done: they said so and wrote nothing unsent since.
+    pub done: bool,
+    /// The colleagues who are done.
+    pub done_people: Vec<String>,
+    /// The reader may say so now (comments still go to this version, and not done already).
+    pub may_tell: bool,
 }
 
 /// The review action bar as a client reads it.
@@ -138,7 +184,14 @@ pub struct RoundPanelClient {
     pub is_current: bool,
     pub archived: bool,
     pub powers: ClientPowers,
+    /// The next new round.
     pub round_next: RoundNext,
+    /// The round a send of comments joins now, so it uses no new one (`null`: it makes the round
+    /// in `round_next`). Send it back as `joins_round` with the send.
+    pub joins_round: Option<i32>,
+    /// Who wrote the sendable drafts: the reader first, then by name.
+    pub unsent: Vec<UnsentByAuthor>,
+    pub ready: ReadyPanel,
     /// The sendable drafts of the batch (held-back ones excluded), in creation order.
     pub drafts: Vec<Uuid>,
     /// Addressed comments checked "looks good" (unsent).
@@ -263,6 +316,38 @@ async fn approval_of(
         .map(|a| (today_ist(a.approved_at), a.approved_by, a.on_behalf)))
 }
 
+/// The sendable drafts by author (client context).
+async fn unsent_by_author(
+    c: &mut PgConnection,
+    drafts: &[Uuid],
+    done: &[(UserId, String)],
+    me: UserId,
+) -> Result<Vec<UnsentByAuthor>, sqlx::Error> {
+    if drafts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(Uuid, Option<String>, Vec<Uuid>)> = sqlx::query_as(
+        "select c.author_id, u.display_name, array_agg(c.id order by c.created_at, c.id) from app.comments c \
+         left join app.users u on u.id = c.author_id where c.id = any($1) \
+         group by c.author_id, u.display_name \
+         order by c.author_id = $2 desc, lower(u.display_name) nulls last, c.author_id",
+    )
+    .bind(drafts)
+    .bind(me.as_uuid())
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(author, name, drafts)| UnsentByAuthor {
+            name: name.unwrap_or_else(|| db::comments::FORMER_MEMBER.to_string()),
+            mine: author == me.as_uuid(),
+            count: u32::try_from(drafts.len()).unwrap_or(u32::MAX),
+            done: done.iter().any(|(id, _)| id.as_uuid() == author),
+            drafts,
+        })
+        .collect())
+}
+
 #[utoipa::path(
     get, path = "/api/projects/{id}/versions/{vid}/round", tag = "review",
     security(("session" = [])),
@@ -315,11 +400,67 @@ async fn panel(
                     .await?
                     .ok_or(ApiError::NotFound)?;
                 let powers = client_powers(&p, project, mode);
+                // In a preview `user_id` is the previewed person (`preview_of` the Admin).
+                let reader = p.user_id;
                 // A preview never receives draft marks (Global Constraints, preview-as).
                 let (drafts, verdicts) = if p.preview_of.is_some() {
                     (Vec::new(), Vec::new())
                 } else {
                     db::rounds::client_batch(c, version).await?
+                };
+                let how = match &approved {
+                    Some(_) => approval_how(c, project, version, reader).await?,
+                    None => None,
+                };
+                let open_here = domain::review::client_may_comment(&facts).is_ok();
+                // M1: drafts that can no longer be sent are not offered (the list says `not_sent`).
+                let (drafts, verdicts) = if open_here {
+                    (drafts, verdicts)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let done_people = if p.preview_of.is_some() {
+                    Vec::new()
+                } else {
+                    db::ready::done_people(c, version).await?
+                };
+                let draft_ids: Vec<Uuid> = drafts.iter().map(|(id, _)| id.as_uuid()).collect();
+                let unsent = unsent_by_author(c, &draft_ids, &done_people, p.user_id).await?;
+                let joins_round = if open_here && !facts.extra_pending {
+                    db::rounds::joinable_round(c, version)
+                        .await?
+                        .map(|r| r.number)
+                } else {
+                    None
+                };
+                let told_at = db::ready::last_told(c, version, p.user_id).await?;
+                let leads: Vec<String> = db::ready::leads(c, project)
+                    .await?
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .collect();
+                let ready = if p.preview_of.is_some() {
+                    // A preview reads nothing of what the client people tell each other.
+                    ReadyPanel {
+                        leads,
+                        told_at: None,
+                        done: false,
+                        done_people: Vec::new(),
+                        may_tell: false,
+                    }
+                } else {
+                    let done = done_people.iter().any(|(id, _)| *id == reader);
+                    ReadyPanel {
+                        may_tell: open_here && powers.comment && !leads.is_empty() && !done,
+                        done,
+                        done_people: done_people
+                            .into_iter()
+                            .filter(|(id, _)| *id != reader)
+                            .map(|(_, name)| name)
+                            .collect(),
+                        leads,
+                        told_at: told_at.map(instant),
+                    }
                 };
                 let carried: Vec<(Uuid, Option<i32>, Uuid, Option<i32>)> = sqlx::query_as(
                     "select c.id, c.number, cv.id, cv.client_number from app.comments c \
@@ -343,8 +484,6 @@ async fn panel(
                 .bind(version.as_uuid())
                 .fetch_one(&mut *c)
                 .await?;
-                // In a preview `user_id` is the previewed person (`preview_of` the Admin).
-                let reader = p.user_id;
                 let approver = match &approved {
                     Some((_, by, None)) if *by != reader => {
                         sqlx::query_scalar::<_, String>(
@@ -362,6 +501,9 @@ async fn panel(
                     archived: facts.archived,
                     powers,
                     round_next: next,
+                    joins_round,
+                    unsent,
+                    ready,
                     drafts: drafts.into_iter().map(|(id, _)| id.as_uuid()).collect(),
                     verdicts: uuids(&verdicts),
                     addressed_total: u32::try_from(addressed.len()).unwrap_or(u32::MAX),
@@ -389,6 +531,7 @@ async fn panel(
                             agreed_on: r.agreed_on,
                             note: r.note,
                         }),
+                        how,
                     }),
                 })
                 .into_response())
@@ -449,15 +592,24 @@ async fn panel(
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SendBody {
-    /// The ids of the drafts the dialog showed (D9).
+    /// The ids of the drafts the dialog showed (D9), all of them: the check against a batch that
+    /// changed meanwhile.
     #[serde(default)]
     pub drafts: Vec<Uuid>,
+    /// The ones to send. The others stay unsent drafts. Absent: all of `drafts`.
+    #[serde(default)]
+    pub chosen: Option<Vec<Uuid>>,
     /// The ids of the "looks good" checks the dialog showed.
     #[serde(default)]
     pub verdicts: Vec<Uuid>,
     /// Items approved with this send (`version.approve`).
     #[serde(default)]
     pub approve_items: Vec<Uuid>,
+    /// The panel's `joins_round` the dialog showed: when the studio started meanwhile and the
+    /// comments would use a new round, nothing is sent (`409 round_changed`). Absent: send
+    /// either way.
+    #[serde(default)]
+    pub joins_round: Option<i32>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -468,8 +620,19 @@ pub struct SentAnswer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<i32>,
     pub extra: bool,
+    /// The comments were added to round `number`; no new round was made.
+    pub joined: bool,
     pub rounds_used: u32,
     pub milestone_done: bool,
+}
+
+/// `409 round_changed`: the comments no longer join the round the dialog named. Nothing was sent.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RoundChanged {
+    /// Always `round_changed`.
+    pub error: String,
+    pub joins_round: Option<i32>,
+    pub round_next: RoundNext,
 }
 
 /// `409 batch_changed` with the current lists (D9).
@@ -499,6 +662,7 @@ async fn sent_answer(
             round,
             number,
             extra,
+            joined,
             milestone_done,
         } => {
             let (used, _) = db::rounds::counts(c, project).await?;
@@ -506,11 +670,21 @@ async fn sent_answer(
                 round_id: round.map(|r| r.as_uuid()),
                 number,
                 extra,
+                joined,
                 rounds_used: used,
                 milestone_done,
             })
             .into_response())
         }
+        SendOutcome::RoundChanged { joins } => Ok((
+            StatusCode::CONFLICT,
+            Json(RoundChanged {
+                error: "round_changed".into(),
+                joins_round: joins,
+                round_next: round_next(c, project).await?,
+            }),
+        )
+            .into_response()),
         SendOutcome::BatchChanged { drafts, verdicts } => {
             let (drafts, logged) = if recorded {
                 (None, Some(uuids(&drafts)))
@@ -540,7 +714,8 @@ async fn sent_answer(
            ("vid" = uuid::Uuid, Path, description = "Version id")),
     request_body = SendBody,
     responses((status = 200, body = SentAnswer), (status = 400), (status = 404),
-              (status = 409, body = BatchChanged), (status = 422))
+              (status = 409, body = BatchChanged, description = "batch_changed, or round_changed (RoundChanged)"),
+              (status = 422))
 )]
 async fn send_feedback(
     State(state): State<AppState>,
@@ -560,6 +735,10 @@ async fn send_feedback(
         expected_drafts: body.drafts.into_iter().map(CommentId).collect(),
         expected_verdicts: body.verdicts.into_iter().map(CommentId).collect(),
         approve_items: body.approve_items.into_iter().map(VersionItemId).collect(),
+        chosen: body
+            .chosen
+            .map(|ids| ids.into_iter().map(CommentId).collect()),
+        expected_join: body.joins_round,
     };
     with_user(&state.db, p.user_id, async |c| {
         let mode = db::rounds::send_mode(c, project)
@@ -568,6 +747,44 @@ async fn send_feedback(
         let powers = client_powers(&p, project, mode);
         let o = db::rounds::send(c, project, p.user_id, powers, &input, now).await?;
         sent_answer(c, project, o, false).await
+    })
+    .await
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReadyAnswer {
+    /// `false`: the caller told them in the last 12 hours, so no new message went.
+    pub told: bool,
+    /// The client leads.
+    pub leads: Vec<String>,
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/versions/{vid}/ready", tag = "review",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("vid" = uuid::Uuid, Path, description = "Version id")),
+    responses((status = 200, body = ReadyAnswer), (status = 404), (status = 422))
+)]
+async fn ready(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw, raw_v)): Path<(String, String)>,
+) -> Result<Json<ReadyAnswer>, ApiError> {
+    let (project, version) = ids(&raw, &raw_v)?;
+    if p.side != Side::Client {
+        return Err(ApiError::NotFound);
+    }
+    require_in(&p, Cap::VersionViewShared, project)?;
+    require_in(&p, Cap::CommentCreate, project)?;
+    let now = state.clock.now();
+    with_user(&state.db, p.user_id, async |c| {
+        let told = crate::routes::media::outcome(db::ready::tell(c, project, version, now).await?)?;
+        let leads = db::ready::leads(c, project).await?;
+        Ok(Json(ReadyAnswer {
+            told,
+            leads: leads.into_iter().map(|(_, name)| name).collect(),
+        }))
     })
     .await
 }
@@ -673,9 +890,60 @@ pub struct RecordApprovalBody {
     pub agreed: AgreementBody,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct NotSent {
+    pub name: String,
+    pub count: i64,
+}
+
+/// What recording an approval leaves behind.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ApprovalCheck {
+    pub not_sent: Vec<NotSent>,
+}
+
+pub(crate) async fn not_sent(
+    c: &mut PgConnection,
+    version: VersionId,
+) -> Result<Vec<NotSent>, sqlx::Error> {
+    Ok(db::rounds::client_unsent(c, version)
+        .await?
+        .into_iter()
+        .map(|(name, count)| NotSent { name, count })
+        .collect())
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/versions/{vid}/approval-check", tag = "review",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("vid" = uuid::Uuid, Path, description = "Version id")),
+    responses((status = 200, body = ApprovalCheck), (status = 404))
+)]
+async fn approval_check(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw, raw_v)): Path<(String, String)>,
+) -> Result<Json<ApprovalCheck>, ApiError> {
+    let (project, version) = ids(&raw, &raw_v)?;
+    require_in(&p, Cap::ClientDecisionRecord, project)?;
+    with_user(&state.db, p.user_id, async |c| {
+        db::versions::get_studio(c, project, version)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        Ok(Json(ApprovalCheck {
+            not_sent: not_sent(c, version).await?,
+        }))
+    })
+    .await
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct RecordedApprovalAnswer {
     pub milestone_done: bool,
+    /// Unsent client comments that will not be sent now, by author: a name and a count, never
+    /// their text (critique M1).
+    pub not_sent: Vec<NotSent>,
     /// The client had sent or approved something on this version in the portal. Client drafts
     /// are invisible to the studio, so they never count here.
     pub client_started: bool,
@@ -706,6 +974,7 @@ async fn record_approval(
             (ApproveOutcome::Approved { milestone_done }, started) => {
                 Ok(Json(RecordedApprovalAnswer {
                     milestone_done,
+                    not_sent: not_sent(c, version).await?,
                     client_started: started,
                 })
                 .into_response())
@@ -958,6 +1227,8 @@ async fn not_counted(
 #[openapi(
     paths(
         panel,
+        ready,
+        approval_check,
         send_feedback,
         approve,
         record_feedback,
@@ -975,6 +1246,12 @@ async fn not_counted(
         RoundPanelDoc,
         SendBody,
         SentAnswer,
+        RoundChanged,
+        UnsentByAuthor,
+        ReadyPanel,
+        ReadyAnswer,
+        NotSent,
+        ApprovalCheck,
         BatchChanged,
         ApprovedAnswer,
         RecordedVerdict,

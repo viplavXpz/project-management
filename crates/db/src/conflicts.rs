@@ -216,6 +216,116 @@ pub async fn clear(
     Ok(Outcome::Done(()))
 }
 
+/// "Disagree" with a colleague's comment, or take it back (critique M3). It stays through the send.
+/// The caller is a client with `comment.create`. Refusals: `own_comment`, `comment_closed`
+/// (checked, not changing), `project_archived`. Idempotent. Audited only on a sent comment (the
+/// audit log is the studio's).
+pub async fn set_disagree(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    comment: CommentId,
+    by: UserId,
+    disagree: bool,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(locked) = lock_media_project(conn, project).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    let now = crate::history::after_lock(conn, project, now).await?;
+    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select author_id, version_id, status from app.comments \
+         where id = $1 and project_id = $2 and side = 'client' and deleted_at is null",
+    )
+    .bind(comment.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((author, version, status)) = row else {
+        return Ok(Outcome::NotFound);
+    };
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
+    if author == by.as_uuid() {
+        return Ok(Outcome::Refused("own_comment"));
+    }
+    let closed = matches!(status.as_str(), "verified" | "not_changing");
+    if closed || (status == "pending" && !drafts_open(conn, version).await?) {
+        return Ok(Outcome::Refused("comment_closed"));
+    }
+    let changed = if disagree {
+        sqlx::query(
+            "insert into app.comment_disputes (comment_id, user_id, studio_id, project_id, created_at) \
+             values ($1, $2, $3, $4, $5) on conflict do nothing",
+        )
+        .bind(comment.as_uuid())
+        .bind(by.as_uuid())
+        .bind(locked.studio.as_uuid())
+        .bind(project.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?
+    } else {
+        sqlx::query("delete from app.comment_disputes where comment_id = $1 and user_id = $2")
+            .bind(comment.as_uuid())
+            .bind(by.as_uuid())
+            .execute(&mut *conn)
+            .await?
+    };
+    if changed.rows_affected() == 1 && status != "pending" {
+        record(
+            conn,
+            audit_entry(
+                by,
+                "comment.disagreed",
+                "comment",
+                comment.as_uuid(),
+                json!({
+                    "project": project,
+                    "before": { "disagrees": !disagree }, "after": { "disagrees": disagree },
+                }),
+                now,
+            ),
+        )
+        .await?;
+    }
+    Ok(Outcome::Done(()))
+}
+
+/// Whether unsent comments of `version` can still be sent (else they are "not sent", read-only).
+pub(crate) async fn drafts_open(
+    conn: &mut PgConnection,
+    version: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let facts = crate::review_core::review_facts(conn, domain::ids::VersionId(version)).await?;
+    Ok(facts.is_some_and(|f| domain::review::client_may_comment(&f).is_ok()))
+}
+
+/// The client people disagreeing with each comment of a version the caller can read, whole on
+/// every read (a poll since a cursor carries changed comments only): `(comment, names, mine)`.
+pub async fn disputes_of_version(
+    conn: &mut PgConnection,
+    version: domain::ids::VersionId,
+    me: UserId,
+) -> Result<Vec<(CommentId, Vec<String>, bool)>, sqlx::Error> {
+    let rows: Vec<(Uuid, Vec<String>, bool)> = sqlx::query_as(
+        "select * from (select c.id, app.disputed_by(c.id) as names, \
+                exists (select 1 from app.comment_disputes d \
+                        where d.comment_id = c.id and d.user_id = $2) as mine \
+         from app.comments c where (c.version_id = $1 or c.addressed_in_version_id = $1) \
+           and c.side = 'client' and c.deleted_at is null) x \
+         where cardinality(names) > 0 order by id",
+    )
+    .bind(version.as_uuid())
+    .bind(me.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(c, names, mine)| (CommentId(c), names, mine))
+        .collect())
+}
+
 /// The active flags of a milestone the caller may read (row-level security decides the
 /// audience).
 pub async fn list_for_milestone(

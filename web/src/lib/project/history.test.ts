@@ -225,6 +225,9 @@ describe('history_lines_review_kinds', () => {
 		expect(line(client({ kind: 'feedback_sent', by: riya, facts: { ...hero, round: 2, comments: 3 } }), 'client')).toEqual({
 			text: 'Feedback sent on Version 2 of Hero film (round 2) by Riya Shah'
 		});
+		expect(line(client({ kind: 'feedback_sent', by: riya, facts: { ...hero, round: 1, comments: 2, added: true } }), 'client')).toEqual({
+			text: '2 comments added to round 1 on Version 2 of Hero film by Riya Shah'
+		});
 		expect(line(client({ kind: 'items_approved', by: riya, facts: { ...hero, round: 2, items_approved: 1 } }), 'client')).toEqual({
 			text: '1 item approved on Version 2 of Hero film by Riya Shah'
 		});

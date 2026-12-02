@@ -112,6 +112,8 @@ pub(super) async fn send_round(
         expected_drafts: ids.clone(),
         expected_verdicts: vec![],
         approve_items: vec![],
+        expected_join: None,
+        chosen: None,
     };
     let powers = ClientPowers {
         comment: true,

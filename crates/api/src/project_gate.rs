@@ -41,6 +41,7 @@ const PLANNING: &[&str] = &[
     "/schedule",
     "/templates",
     "/requests",
+    "/record",
 ];
 
 /// `/api/projects/{uuid}` and what follows it.

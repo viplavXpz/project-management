@@ -86,6 +86,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         .merge(routes::comments::router())
         .merge(routes::conflicts::router())
         .merge(routes::rounds::router())
+        .merge(routes::record::router())
         .merge(routes::requests::router())
         .merge(routes::addresses::router())
         .merge(routes::verdicts::router())

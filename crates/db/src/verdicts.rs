@@ -124,8 +124,10 @@ pub async fn reopen(
     if item_slot != slot {
         return Ok(Outcome::Refused("item_not_in_version"));
     }
+    // M10: "Not yet" may come without words; the studio reads "no text".
     let body = match validate_body(&input.body) {
         Ok(b) => b,
+        Err("empty_comment") => String::new(),
         Err(code) => return Ok(Outcome::Refused(code)),
     };
     let Some((file, _, facts)) = file_facts(conn, input.item).await? else {

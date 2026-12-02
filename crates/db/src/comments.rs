@@ -52,6 +52,9 @@ pub struct NewComment<'a> {
     /// Logged comments only: the addressed comment the client said still needs work (D16,
     /// D38). Drafts that reopen are Slice B's `verdicts::reopen`.
     pub reopens: Option<CommentId>,
+    /// Logged comments only: about the whole version. `item` is then the version's first item and
+    /// the anchor `whole` (see migration 0043).
+    pub whole_version: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -316,9 +319,9 @@ async fn insert(
         "insert into app.comments (id, studio_id, project_id, milestone_id, version_id, \
          version_item_id, slot_id, file_id, side, author_id, logged_by, body, anchor_kind, x, y, \
          w, h, frame_index, fps_num, fps_den, range_start, range_end, pin, status, \
-         reopens_comment_id, created_at, updated_at) \
+         reopens_comment_id, created_at, updated_at, whole_version) \
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, \
-         $19, $20, $21, $22, $23, $24, $25, $26, $26)",
+         $19, $20, $21, $22, $23, $24, $25, $26, $26, $27)",
     )
     .bind(id.as_uuid())
     .bind(locked.studio.as_uuid())
@@ -346,6 +349,7 @@ async fn insert(
     .bind(status)
     .bind(reopens.map(|r| r.as_uuid()))
     .bind(now)
+    .bind(kind == Kind::Logged && c.whole_version)
     .execute(&mut *conn)
     .await?;
     // Drafts are never audited (D33): the audit log is studio-readable.
@@ -366,7 +370,8 @@ async fn insert(
                     "project": project,
                     "version": c.version,
                     "item": c.item,
-                    "after": { "body": body, "anchor_kind": cols.kind, "reopens": reopens },
+                    "after": { "body": body, "anchor_kind": cols.kind, "reopens": reopens,
+                               "whole_version": c.whole_version },
                 }),
                 now,
             ),
@@ -419,6 +424,70 @@ pub async fn create_logged(
     now: DateTime<Utc>,
 ) -> Result<Outcome<CommentId>, sqlx::Error> {
     insert(conn, project, by, c, Kind::Logged, now).await
+}
+
+/// One line of a pasted message.
+#[derive(Debug, Clone)]
+pub struct LoggedLine {
+    pub body: String,
+    /// The item it is about; `None`: the whole version.
+    pub item: Option<VersionItemId>,
+}
+
+/// Log several comments at once (UX redesign S1), in the order given, each under
+/// [`create_logged`]'s rules with a `whole` anchor (on video: frame 0). Without an item the
+/// comment is about the whole version: it belongs to the version's first item and carries
+/// `whole_version`. The first refusal is the answer and the caller must roll back: all or nothing.
+pub async fn create_logged_many(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    version: VersionId,
+    by: UserId,
+    lines: &[LoggedLine],
+    now: DateTime<Utc>,
+) -> Result<Outcome<Vec<CommentId>>, sqlx::Error> {
+    if lock_media_project(conn, project).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let now = crate::history::after_lock(conn, project, now).await?;
+    if version_in_project(conn, project, version).await?.is_none() {
+        return Ok(Outcome::NotFound);
+    }
+    let items: Vec<(Uuid, String)> = sqlx::query_as(
+        "select vi.id, f.media_kind from app.version_items vi join app.files f on f.id = vi.file_id \
+         where vi.version_id = $1 order by vi.position, vi.id",
+    )
+    .bind(version.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let found = match line.item {
+            Some(i) => items.iter().find(|(id, _)| *id == i.as_uuid()),
+            None => items.first(),
+        };
+        let Some((item, kind)) = found else {
+            return Ok(Outcome::Refused("item_not_in_version"));
+        };
+        let new = NewComment {
+            version,
+            item: VersionItemId(*item),
+            body: &line.body,
+            anchor: AnchorInput {
+                mark: Mark::Whole,
+                frame: (kind == "video").then_some(0),
+                range: None,
+            },
+            reopens: None,
+            whole_version: line.item.is_none(),
+        };
+        match insert(conn, project, by, &new, Kind::Logged, now).await? {
+            Outcome::Done(id) => out.push(id),
+            Outcome::Refused(code) => return Ok(Outcome::Refused(code)),
+            Outcome::NotFound => return Ok(Outcome::NotFound),
+        }
+    }
+    Ok(Outcome::Done(out))
 }
 
 /// The stored row a write needs.
@@ -558,6 +627,12 @@ pub async fn edit(
     }
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
+    }
+    // M1: a draft that can no longer be sent is read-only (its author may still delete it).
+    if cur.side == CommentSide::Client
+        && !crate::conflicts::drafts_open(conn, cur.version.as_uuid()).await?
+    {
+        return Ok(Outcome::Refused("not_sendable"));
     }
     let (new_body, kind) = match rewrite(conn, id, &cur, body, anchor.as_ref(), now).await? {
         Outcome::Done(v) => v,
@@ -736,6 +811,9 @@ pub async fn set_held_back(
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }
+    if !crate::conflicts::drafts_open(conn, cur.version.as_uuid()).await? {
+        return Ok(Outcome::Refused("not_sendable"));
+    }
     let n = allowing_review_write(conn, async |c| {
         sqlx::query(
             "update app.comments set held_back_by = $2, held_back_at = $3, updated_at = $4 \
@@ -799,6 +877,12 @@ pub struct CommentStudioRow {
     pub reopens: Option<CommentId>,
     pub not_changing_reason: Option<String>,
     pub has_snapshot: bool,
+    /// Logged feedback about the whole version, not its item.
+    pub whole_version: bool,
+    /// Marked done (made, waiting for the next version): by whom and when.
+    pub done: Option<(UserId, DateTime<Utc>)>,
+    /// The client people who disagree with it.
+    pub disputed_by: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -836,6 +920,12 @@ pub struct CommentClientRow {
     pub held_back_by_name: Option<String>,
     pub pending_verdict: bool,
     pub logged: Option<LoggedClient>,
+    /// Feedback about the whole version, not its item.
+    pub whole_version: bool,
+    /// A colleague disagrees with it.
+    pub disputed: bool,
+    /// A draft that can no longer be sent (the review was approved without it): read-only.
+    pub not_sent: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -867,6 +957,8 @@ const STUDIO_SELECT: &str = "select c.id, c.number, c.side, c.milestone_id, c.ve
      ul.display_name as logged_name, c.body, c.status, c.round_id, c.sent_at, ca.assignee_id, \
      ca.assigned_at, c.addressed_in_version_id, c.reopens_comment_id, c.not_changing_reason, \
      exists (select 1 from app.comment_snapshots cs where cs.comment_id = c.id) as has_snapshot, \
+     c.whole_version and c.anchor_kind = 'whole' as whole_version, cd.done_by, cd.done_at, \
+     app.disputed_by(c.id) as disputed_by, \
      c.created_at, c.updated_at, ";
 
 const STUDIO_FROM: &str = " from app.comments c \
@@ -874,7 +966,8 @@ const STUDIO_FROM: &str = " from app.comments c \
      join app.slots s on s.id = c.slot_id \
      left join app.users ua on ua.id = c.author_id \
      left join app.users ul on ul.id = c.logged_by \
-     left join app.comment_assignments ca on ca.comment_id = c.id";
+     left join app.comment_assignments ca on ca.comment_id = c.id \
+     left join app.comment_done cd on cd.comment_id = c.id";
 
 fn side_of(raw: Option<String>) -> Side {
     match raw.as_deref() {
@@ -932,6 +1025,15 @@ fn studio_from(row: &PgRow) -> Result<CommentStudioRow, sqlx::Error> {
             .map(CommentId),
         not_changing_reason: row.try_get("not_changing_reason")?,
         has_snapshot: row.try_get("has_snapshot")?,
+        whole_version: row.try_get("whole_version")?,
+        done: match (
+            row.try_get::<Option<Uuid>, _>("done_by")?,
+            row.try_get::<Option<DateTime<Utc>>, _>("done_at")?,
+        ) {
+            (Some(by), Some(at)) => Some((UserId(by), at)),
+            _ => None,
+        },
+        disputed_by: row.try_get("disputed_by")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     })
@@ -990,6 +1092,8 @@ const CLIENT_SELECT: &str = "select c.id, c.number, c.milestone_id, c.version_id
      c.author_id, ua.display_name as author_name, c.logged_by is not null as logged, c.body, \
      c.status, c.sent_at, av.client_number as addressed_in_client_number, \
      c.reopens_comment_id, c.not_changing_reason, ob.via, ob.agreed_on, ob.note, \
+     cardinality(app.disputed_by(c.id)) > 0 as disputed, \
+     c.whole_version and c.anchor_kind = 'whole' as whole_version, \
      c.deleted_at, c.created_at, c.updated_at, ";
 
 const CLIENT_FROM: &str = " from app.comments c \
@@ -1027,6 +1131,7 @@ fn client_from(
     row: &PgRow,
     me: UserId,
     marks: &std::collections::HashMap<Uuid, (bool, Option<String>)>,
+    drafts_open: bool,
 ) -> Result<Option<CommentClientRow>, sqlx::Error> {
     let status: String = row.try_get("status")?;
     let status = CommentStatus::parse(&status).ok_or_else(|| decode_err("status"))?;
@@ -1078,6 +1183,9 @@ fn client_from(
         held_back_by_name,
         pending_verdict,
         logged: recorded,
+        disputed: row.try_get("disputed")?,
+        not_sent: status == CommentStatus::Pending && !drafts_open,
+        whole_version: row.try_get("whole_version")?,
         created_at: row.try_get("created_at")?,
         updated_at: row.try_get("updated_at")?,
     }))
@@ -1131,6 +1239,7 @@ pub async fn list_client(
     for origin in origins {
         marks.extend(draft_marks(conn, VersionId(origin)).await?);
     }
+    let drafts_open = crate::conflicts::drafts_open(conn, version.as_uuid()).await?;
     let mut page = ClientPage::default();
     for row in &rows {
         let at = Cursor(row.try_get("updated_at")?, row.try_get("id")?);
@@ -1140,7 +1249,7 @@ pub async fn list_client(
             page.removed.push(CommentId(at.1));
             continue;
         }
-        if let Some(c) = client_from(row, me, &marks)? {
+        if let Some(c) = client_from(row, me, &marks, drafts_open)? {
             page.rows.push(c);
         }
     }
@@ -1168,5 +1277,6 @@ pub async fn get_client(
     };
     let version = VersionId(row.try_get("version_id")?);
     let marks = draft_marks(conn, version).await?;
-    client_from(&row, me, &marks)
+    let open = crate::conflicts::drafts_open(conn, version.as_uuid()).await?;
+    client_from(&row, me, &marks, open)
 }

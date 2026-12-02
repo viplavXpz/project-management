@@ -166,6 +166,16 @@ pub async fn still_true(
                 Some(_) => Relevance::True,
             }
         }
+        EventKey::ClientReady => {
+            let Some(version) = subject_id else {
+                return Ok(Relevance::True);
+            };
+            // Approved, unshared or replaced by a newer version: nothing left to send.
+            match review_facts(conn, VersionId(version)).await? {
+                Some(f) if domain::review::client_may_comment(&f).is_ok() => Relevance::True,
+                _ => Relevance::Cancelled("no_longer_waiting"),
+            }
+        }
         EventKey::PlanSent => {
             let version = data.get("version").and_then(Value::as_i64).unwrap_or(1);
             let still: bool = sqlx::query_scalar(

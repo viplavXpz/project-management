@@ -189,6 +189,9 @@ pub enum EventKey {
     RecordedForYou,
     StudioNote,
     Reminder,
+    /// A colleague at the client is done commenting (UX redesign S1): for the client leads, never
+    /// the studio.
+    ClientReady,
     // Studio side.
     FeedbackArrived,
     ClientApproved,
@@ -225,6 +228,7 @@ impl EventKey {
             EventKey::RecordedForYou => "recorded_for_you",
             EventKey::StudioNote => "studio_note",
             EventKey::Reminder => "reminder",
+            EventKey::ClientReady => "client_ready",
             EventKey::FeedbackArrived => "feedback_arrived",
             EventKey::ClientApproved => "client_approved",
             EventKey::ExtraRoundRequested => "extra_round_requested",
@@ -307,6 +311,7 @@ pub fn spec(k: EventKey) -> EventSpec {
         E::RecordedForYou => row(client, C::RecordedForYou, true, Some("xp_recorded_for_you")),
         E::StudioNote => row(client, C::StudioNotes, true, Some("xp_studio_note")),
         E::Reminder => row(client, C::Reminders, true, Some("xp_reminder")),
+        E::ClientReady => row(client, C::Reviews, true, Some("xp_client_ready")),
         E::FeedbackArrived => row(studio, C::Feedback, true, Some("xp_feedback_arrived")),
         // WhatsApp only for a whole-version approval (`version.approved`); the fan-out drops it
         // for `items.approved`.
@@ -398,6 +403,7 @@ pub const AUDIT_ACTIONS: &[&str] = &[
     "milestone.updated",
     "plan.confirmed",
     "plan.sent",
+    "round.added",
     "round.not_counted",
     "round.sent",
     "studio_note.posted",
@@ -459,7 +465,8 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
             }
             // `milestone.status` is not announced (gate ruling S2-R3: MilestoneDone dropped)
             // and is no longer copied into the outbox.
-            "round.sent" => vec![E::FeedbackArrived],
+            // `round.added`: comments that joined a round (owner answer 1).
+            "round.sent" | "round.added" => vec![E::FeedbackArrived],
             "version.approved" | "items.approved" => vec![E::ClientApproved],
             "extra_round.requested" => vec![E::ExtraRoundRequested],
             "plan.confirmed" => vec![E::PlanConfirmed],
@@ -583,6 +590,7 @@ mod tests {
         assert_eq!(spec(EventKey::AdminAlert).quiet, Quiet::Bypass);
         assert!(spec(EventKey::AdminAlert).ignores_mutes);
         assert_eq!(spec(EventKey::ReviewReady).quiet, Quiet::Hold);
+        assert_eq!(spec(EventKey::ClientReady).audience, Some(Side::Client));
         // Serde names equal the stored names.
         for k in EventKey::iter() {
             assert_eq!(serde_json::to_value(k).unwrap(), json!(k.as_str()));
@@ -629,6 +637,8 @@ mod tests {
             audit("round.sent", json!({"comments": [1, 2, 3]})),
             vec![E::FeedbackArrived]
         );
+        assert_eq!(audit("round.added", json!({})), vec![E::FeedbackArrived]);
+        assert_eq!(audit("comment.done", json!({})), vec![]);
         assert_eq!(audit("comment.created", json!({})), vec![]);
         assert_eq!(
             audit("version.approved", json!({})),

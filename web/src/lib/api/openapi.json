@@ -3099,6 +3099,63 @@
         ]
       }
     },
+    "/api/projects/{id}/comments/assign": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "summary": "\"Give all 9 to Arjun\": all or nothing but for the disputed ones. `422` as the single one, plus\n`nothing_to_assign | too_many_items`.",
+        "operationId": "assign_many",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignManyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignManyAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/comments/{cid}": {
       "get": {
         "tags": [
@@ -3276,6 +3333,125 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AssigneeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/comments/{cid}/disagree": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "summary": "A client person disagrees with a colleague's comment (critique M3), or no longer does. It stays\nthrough the send: the team and, once sent, the studio read who. `422 own_comment |\ncomment_closed | project_archived`.",
+        "operationId": "disagree",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisagreeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/comments/{cid}/done": {
+      "put": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "done",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cid",
+            "in": "path",
+            "description": "Comment id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentDoneBody"
               }
             }
           },
@@ -6212,6 +6388,68 @@
         ]
       }
     },
+    "/api/projects/{id}/record": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "record",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordedAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "The refusing part's own answer with `part`"
+          },
+          "422": {
+            "description": "The refusing part's own answer with `part`"
+          },
+          "429": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/requests": {
       "get": {
         "tags": [
@@ -7168,6 +7406,56 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/approval-check": {
+      "get": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "approval_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalCheck"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/approve": {
       "post": {
         "tags": [
@@ -7612,6 +7900,72 @@
         ]
       }
     },
+    "/api/projects/{id}/versions/{vid}/logged-comments/bulk": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "create_logged_bulk",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkLoggedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkLoggedCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/versions/{vid}/logged-comments/{cid}": {
       "delete": {
         "tags": [
@@ -7720,6 +8074,59 @@
           },
           "400": {
             "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/ready": {
+      "post": {
+        "tags": [
+          "review"
+        ],
+        "operationId": "ready",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadyAnswer"
+                }
+              }
+            }
           },
           "404": {
             "description": ""
@@ -8039,7 +8446,7 @@
             "description": ""
           },
           "409": {
-            "description": "",
+            "description": "batch_changed, or round_changed (RoundChanged)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8112,6 +8519,59 @@
           },
           "422": {
             "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/versions/{vid}/share-check": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "operationId": "share_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareCheck"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "final_not_shareable"
           }
         },
         "security": [
@@ -8743,7 +9203,9 @@
           "version_number",
           "slot_name",
           "assigned_to_me",
-          "ticked"
+          "ticked",
+          "done",
+          "waiting"
         ],
         "properties": {
           "assigned_to_me": {
@@ -8755,6 +9217,10 @@
           "comment_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Marked done (made, waiting for the next version): the picker pre-ticks it."
           },
           "number": {
             "type": [
@@ -8776,6 +9242,10 @@
             "type": "integer",
             "format": "int32",
             "description": "The studio number of the version the comment was made on."
+          },
+          "waiting": {
+            "type": "boolean",
+            "description": "Its extra round still waits for the studio's answer: ticking it is refused\n`extra_round_pending`."
           }
         }
       },
@@ -9147,6 +9617,81 @@
           }
         }
       },
+      "ApprovalCheck": {
+        "type": "object",
+        "description": "What recording an approval leaves behind.",
+        "required": [
+          "not_sent"
+        ],
+        "properties": {
+          "not_sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotSent"
+            }
+          }
+        }
+      },
+      "ApprovalHow": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "by_you",
+              "how"
+            ],
+            "properties": {
+              "by_you": {
+                "type": "boolean"
+              },
+              "how": {
+                "type": "string",
+                "enum": [
+                  "portal"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "via",
+              "agreed_on",
+              "note",
+              "how"
+            ],
+            "properties": {
+              "added_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "agreed_on": {
+                "type": "string",
+                "format": "date"
+              },
+              "how": {
+                "type": "string",
+                "enum": [
+                  "recorded"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "via": {
+                "$ref": "#/components/schemas/Channel"
+              }
+            }
+          }
+        ],
+        "description": "How an approval was given, as the client reads it (critique M1): by a person of theirs in the\nportal, or agreed elsewhere and added by the studio. The studio person is named only when they\nare the project's contact, whom the client knows by name already."
+      },
       "ApprovalStatus": {
         "type": "string",
         "enum": [
@@ -9185,6 +9730,17 @@
           "by_you": {
             "type": "boolean",
             "description": "CLIENT-2: the reader approved it themselves (not another client person, not the\nstudio on their behalf)."
+          },
+          "how": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalHow",
+                "description": "How it was given, in one field: what the bar, the step row and the history all say."
+              }
+            ]
           },
           "on": {
             "type": "string",
@@ -9258,6 +9814,56 @@
             ]
           }
         }
+      },
+      "AssignManyAnswer": {
+        "type": "object",
+        "required": [
+          "assigned",
+          "disputed"
+        ],
+        "properties": {
+          "assigned": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "disputed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Not given to anyone: ask the client first."
+          }
+        }
+      },
+      "AssignManyBody": {
+        "type": "object",
+        "required": [
+          "comment_ids",
+          "user_id"
+        ],
+        "properties": {
+          "comment_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1-200 sent comments."
+          },
+          "skip_disputed": {
+            "type": "boolean",
+            "description": "Leave out the comments the client team disagrees on (the default) and name them."
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
       },
       "Assignable": {
         "type": "object",
@@ -9774,6 +10380,59 @@
             }
           }
         }
+      },
+      "BulkLoggedBody": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkLoggedItem"
+            },
+            "description": "1–50 comments, in the order the client wrote them."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkLoggedCreated": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The new comments, in the order of `items`."
+          }
+        }
+      },
+      "BulkLoggedItem": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "1–4000 characters after trimming."
+          },
+          "item_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The item it is about; absent: the whole version."
+          }
+        },
+        "additionalProperties": false
       },
       "CalendarView": {
         "type": "object",
@@ -10581,6 +11240,10 @@
           "body",
           "anchor",
           "pending_verdict",
+          "whole_version",
+          "disputed",
+          "not_sent",
+          "no_text",
           "created_at",
           "updated_at"
         ],
@@ -10603,6 +11266,10 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "disputed": {
+            "type": "boolean",
+            "description": "A colleague disagrees with it (`disputes` says who)."
           },
           "held_back_by_name": {
             "type": [
@@ -10636,11 +11303,19 @@
           "mine": {
             "type": "boolean"
           },
+          "no_text": {
+            "type": "boolean",
+            "description": "\"Not yet\" without words: show \"no text\"."
+          },
           "not_changing_reason": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "not_sent": {
+            "type": "boolean",
+            "description": "A draft left unsent when the review was approved: read-only, \"Not sent\"."
           },
           "number": {
             "type": [
@@ -10682,6 +11357,10 @@
           "version_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "whole_version": {
+            "type": "boolean",
+            "description": "About the whole version, not one item."
           }
         }
       },
@@ -10696,6 +11375,35 @@
             "format": "uuid"
           }
         }
+      },
+      "CommentDone": {
+        "type": "object",
+        "description": "\"Done, waiting for the next version\" (studio only).",
+        "required": [
+          "by",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "by": {
+            "$ref": "#/components/schemas/ActorRef"
+          }
+        }
+      },
+      "CommentDoneBody": {
+        "type": "object",
+        "required": [
+          "done"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "`true`: made, waiting for the next version. `false`: not yet after all."
+          }
+        },
+        "additionalProperties": false
       },
       "CommentSide": {
         "type": "string",
@@ -10767,6 +11475,10 @@
           "body",
           "anchor",
           "has_snapshot",
+          "whole_version",
+          "disputed",
+          "disputed_by",
+          "no_text",
           "mine",
           "created_at",
           "updated_at"
@@ -10801,6 +11513,28 @@
           "created_at": {
             "type": "string"
           },
+          "disputed": {
+            "type": "boolean",
+            "description": "The client team disagrees on it."
+          },
+          "disputed_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who."
+          },
+          "done": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CommentDone",
+                "description": "Marked done by the studio: made, waiting for the next version. Never sent to a client."
+              }
+            ]
+          },
           "file_id": {
             "type": "string",
             "format": "uuid"
@@ -10834,6 +11568,10 @@
           "mine": {
             "type": "boolean",
             "description": "Whether the caller wrote it (they may edit it while open)."
+          },
+          "no_text": {
+            "type": "boolean",
+            "description": "\"Not yet\" without words: show \"no text\"."
           },
           "not_changing_reason": {
             "type": [
@@ -10899,6 +11637,10 @@
           "version_number": {
             "type": "integer",
             "format": "int32"
+          },
+          "whole_version": {
+            "type": "boolean",
+            "description": "Logged feedback about the whole version (`item_id` is then only its first item)."
           }
         }
       },
@@ -10911,7 +11653,8 @@
           "full",
           "composer",
           "may_hold_back",
-          "conflicts"
+          "conflicts",
+          "disputes"
         ],
         "properties": {
           "comments": {
@@ -10942,6 +11685,13 @@
           "cursor": {
             "type": "string",
             "description": "Pass as `since` on the next poll."
+          },
+          "disputes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Dispute"
+            },
+            "description": "Every disputed comment of this list, whole on every answer (a changes-only answer too)."
           },
           "full": {
             "type": "boolean",
@@ -12074,6 +12824,18 @@
           }
         }
       },
+      "DisagreeBody": {
+        "type": "object",
+        "required": [
+          "disagree"
+        ],
+        "properties": {
+          "disagree": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "DiskView": {
         "type": "object",
         "required": [
@@ -12103,6 +12865,31 @@
           "total_bytes": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Dispute": {
+        "type": "object",
+        "description": "Who at the client disagrees with a comment.",
+        "required": [
+          "comment_id",
+          "by",
+          "mine"
+        ],
+        "properties": {
+          "by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The reader pressed \"Disagree\" on it."
           }
         }
       },
@@ -12327,6 +13114,7 @@
           "recorded_for_you",
           "studio_note",
           "reminder",
+          "client_ready",
           "feedback_arrived",
           "client_approved",
           "extra_round_requested",
@@ -12922,6 +13710,8 @@
           "file_id",
           "status",
           "assigned_at",
+          "done",
+          "disputed_by",
           "link"
         ],
         "properties": {
@@ -12931,6 +13721,17 @@
           "comment_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "disputed_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The client people who disagree with it."
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Marked done: made, waiting for the next version."
           },
           "due": {
             "type": [
@@ -13090,6 +13891,17 @@
           "facts"
         ],
         "properties": {
+          "approved_how": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalHow",
+                "description": "Approvals only (`version_approved`, `items_approved`)."
+              }
+            ]
+          },
           "at": {
             "type": "string"
           },
@@ -13483,6 +14295,17 @@
           "state"
         ],
         "properties": {
+          "approved_how": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalHow",
+                "description": "How the approval was given, when approved."
+              }
+            ]
+          },
           "approved_on": {
             "type": [
               "string",
@@ -14196,6 +15019,17 @@
             "format": "int32",
             "minimum": 0
           },
+          "approved_how": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalHow",
+                "description": "How the approval was given, when approved."
+              }
+            ]
+          },
           "approved_on": {
             "type": [
               "string",
@@ -14842,6 +15676,22 @@
           "reason": {
             "type": "string",
             "description": "1–500 characters."
+          }
+        }
+      },
+      "NotSent": {
+        "type": "object",
+        "required": [
+          "name",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -16143,6 +16993,67 @@
           }
         }
       },
+      "ReadyAnswer": {
+        "type": "object",
+        "required": [
+          "told",
+          "leads"
+        ],
+        "properties": {
+          "leads": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The client leads."
+          },
+          "told": {
+            "type": "boolean",
+            "description": "`false`: the caller told them in the last 12 hours, so no new message went."
+          }
+        }
+      },
+      "ReadyPanel": {
+        "type": "object",
+        "description": "\"I'm done, tell Riya\".",
+        "required": [
+          "leads",
+          "done",
+          "done_people",
+          "may_tell"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "The reader is done: they said so and wrote nothing unsent since."
+          },
+          "done_people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The colleagues who are done."
+          },
+          "leads": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The client leads who would be told (never the reader). Empty: no button."
+          },
+          "may_tell": {
+            "type": "boolean",
+            "description": "The reader may say so now (comments still go to this version, and not done already)."
+          },
+          "told_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the reader last told them about this version."
+          }
+        }
+      },
       "RecentAlertView": {
         "type": "object",
         "description": "An admin alert raised lately (P-9).",
@@ -16190,6 +17101,30 @@
           }
         }
       },
+      "RecordAgreed": {
+        "type": "object",
+        "description": "How and when the client said it, once for every part.",
+        "required": [
+          "via",
+          "agreed_on",
+          "note"
+        ],
+        "properties": {
+          "agreed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string",
+            "description": "1-300 characters; the client reads it as written."
+          },
+          "via": {
+            "type": "string",
+            "description": "`call | meeting | email | whatsapp | other`."
+          }
+        },
+        "additionalProperties": false
+      },
       "RecordApprovalBody": {
         "type": "object",
         "required": [
@@ -16200,6 +17135,53 @@
             "$ref": "#/components/schemas/AgreementBody"
           }
         }
+      },
+      "RecordBody": {
+        "type": "object",
+        "required": [
+          "agreed"
+        ],
+        "properties": {
+          "agreed": {
+            "$ref": "#/components/schemas/RecordAgreed"
+          },
+          "approve_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The version the client approved as a whole."
+          },
+          "date_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordDatePart"
+            },
+            "description": "At most 20, decided in this order."
+          },
+          "feedback_version": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecordFeedbackPart"
+              }
+            ]
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecordPlanPart"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "RecordChangeBody": {
         "type": "object",
@@ -16239,6 +17221,23 @@
             "description": "Required for a move; must be absent otherwise."
           }
         }
+      },
+      "RecordCheck": {
+        "type": "object",
+        "required": [
+          "comment_id",
+          "verified"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "RecordConfirmationBody": {
         "type": "object",
@@ -16285,6 +17284,25 @@
             "description": "The confirmed version."
           }
         }
+      },
+      "RecordDatePart": {
+        "type": "object",
+        "description": "\"Yes (or no) to a new date\".",
+        "required": [
+          "id",
+          "approve"
+        ],
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The date-change request."
+          }
+        },
+        "additionalProperties": false
       },
       "RecordDecisionBody": {
         "type": "object",
@@ -16341,10 +17359,148 @@
           }
         }
       },
+      "RecordFeedbackPart": {
+        "type": "object",
+        "description": "\"Changes to Hero film V2\", as `POST .../record-feedback` takes it.",
+        "required": [
+          "version_id"
+        ],
+        "properties": {
+          "approve_items": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "checkable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The addressed comments the sheet listed as checkable."
+          },
+          "logged": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The logged comments the sheet showed."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordCheck"
+            }
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordPlanDate": {
+        "type": "object",
+        "required": [
+          "milestone_id",
+          "due_date"
+        ],
+        "properties": {
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "milestone_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordPlanPart": {
+        "type": "object",
+        "description": "\"Yes to the plan\", as `POST .../plan/record-confirmation` takes it.",
+        "required": [
+          "dates"
+        ],
+        "properties": {
+          "dates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordPlanDate"
+            },
+            "description": "Every client-facing milestone as the sheet showed it, in plan order."
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The Sent version the sheet showed; absent when the plan is a Draft."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecordedAnswer": {
+        "type": "object",
+        "description": "What was recorded, part by part.",
+        "required": [
+          "date_changes"
+        ],
+        "properties": {
+          "approval": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecordedApprovalAnswer"
+              }
+            ]
+          },
+          "date_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordedDate"
+            }
+          },
+          "feedback": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SentAnswer"
+              }
+            ]
+          },
+          "plan": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RecordConfirmationResult"
+              }
+            ]
+          }
+        }
+      },
       "RecordedApprovalAnswer": {
         "type": "object",
         "required": [
           "milestone_done",
+          "not_sent",
           "client_started"
         ],
         "properties": {
@@ -16354,6 +17510,29 @@
           },
           "milestone_done": {
             "type": "boolean"
+          },
+          "not_sent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotSent"
+            },
+            "description": "Unsent client comments that will not be sent now, by author: a name and a count, never\ntheir text (critique M1)."
+          }
+        }
+      },
+      "RecordedDate": {
+        "type": "object",
+        "required": [
+          "id",
+          "approved"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -16492,7 +17671,6 @@
         "type": "object",
         "required": [
           "item_id",
-          "body",
           "anchor"
         ],
         "properties": {
@@ -16500,7 +17678,8 @@
             "$ref": "#/components/schemas/ReopenAnchorBody"
           },
           "body": {
-            "type": "string"
+            "type": "string",
+            "description": "What is still missing. May be empty or absent (\"Not yet\"): the studio then reads \"no text\"."
           },
           "item_id": {
             "type": "string",
@@ -16679,6 +17858,13 @@
           "milestone_name"
         ],
         "properties": {
+          "added": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`feedback_sent`: the comments were added to a round sent before (owner answer 1)."
+          },
           "checked": {
             "type": [
               "integer",
@@ -16994,6 +18180,30 @@
           }
         }
       },
+      "RoundChanged": {
+        "type": "object",
+        "description": "`409 round_changed`: the comments no longer join the round the dialog named. Nothing was sent.",
+        "required": [
+          "error",
+          "round_next"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Always `round_changed`."
+          },
+          "joins_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "round_next": {
+            "$ref": "#/components/schemas/RoundNext"
+          }
+        }
+      },
       "RoundClient": {
         "type": "object",
         "description": "A round as client users read it: never who recorded it, never studio ids.",
@@ -17130,6 +18340,8 @@
           "archived",
           "powers",
           "round_next",
+          "unsent",
+          "ready",
           "drafts",
           "verdicts",
           "addressed_total",
@@ -17195,11 +18407,23 @@
             "type": "boolean",
             "description": "The milestone's current review version (only it takes feedback)."
           },
+          "joins_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The round a send of comments joins now, so it uses no new one (`null`: it makes the round\nin `round_next`). Send it back as `joins_round` with the send."
+          },
           "powers": {
             "$ref": "#/components/schemas/ClientPowers"
           },
+          "ready": {
+            "$ref": "#/components/schemas/ReadyPanel"
+          },
           "round_next": {
-            "$ref": "#/components/schemas/RoundNext"
+            "$ref": "#/components/schemas/RoundNext",
+            "description": "The next new round."
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
@@ -17209,6 +18433,13 @@
             "format": "int32",
             "description": "CLIENT-9: sent comments of this milestone the studio has not addressed (open or in\nprogress, this version's included). Approving leaves them unmade: the dialog warns.",
             "minimum": 0
+          },
+          "unsent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnsentByAuthor"
+            },
+            "description": "Who wrote the sendable drafts: the reader first, then by name."
           },
           "verdicts": {
             "type": "array",
@@ -18053,13 +19284,32 @@
             },
             "description": "Items approved with this send (`version.approve`)."
           },
+          "chosen": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The ones to send. The others stay unsent drafts. Absent: all of `drafts`."
+          },
           "drafts": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
             },
-            "description": "The ids of the drafts the dialog showed (D9)."
+            "description": "The ids of the drafts the dialog showed (D9), all of them: the check against a batch that\nchanged meanwhile."
+          },
+          "joins_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The panel's `joins_round` the dialog showed: when the studio started meanwhile and the\ncomments would use a new round, nothing is sent (`409 round_changed`). Absent: send\neither way."
           },
           "verdicts": {
             "type": "array",
@@ -18102,12 +19352,17 @@
         "type": "object",
         "required": [
           "extra",
+          "joined",
           "rounds_used",
           "milestone_done"
         ],
         "properties": {
           "extra": {
             "type": "boolean"
+          },
+          "joined": {
+            "type": "boolean",
+            "description": "The comments were added to round `number`; no new round was made."
           },
           "milestone_done": {
             "type": "boolean"
@@ -18163,6 +19418,51 @@
               "$ref": "#/components/schemas/ItemBody"
             },
             "description": "The version's items, in order."
+          }
+        }
+      },
+      "ShareCheck": {
+        "type": "object",
+        "description": "What to check before sharing a version.",
+        "required": [
+          "items_total",
+          "unchanged_files",
+          "done_comments",
+          "open_comments"
+        ],
+        "properties": {
+          "compared_with": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "\"Version N\" the client has now, which `unchanged_files` compares with; absent when the\nclient has none on this milestone."
+          },
+          "done_comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressCandidate"
+            },
+            "description": "Comments marked done and not ticked otherwise: pre-tick them, then `PUT` a tick for each\none kept before sharing."
+          },
+          "items_total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "open_comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressCandidate"
+            },
+            "description": "The other comments still to make. `ticked` ones are addressed by the share already."
+          },
+          "unchanged_files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnchangedFile"
+            }
           }
         }
       },
@@ -18654,6 +19954,29 @@
           }
         }
       },
+      "UnchangedFile": {
+        "type": "object",
+        "description": "An item whose file is the same as in the version the client has now.",
+        "required": [
+          "item_id",
+          "slot_id",
+          "slot_name"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "slot_name": {
+            "type": "string",
+            "description": "The item's name (never the file's)."
+          }
+        }
+      },
       "UnreachablePersonView": {
         "type": "object",
         "required": [
@@ -18719,6 +20042,42 @@
           "count": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "UnsentByAuthor": {
+        "type": "object",
+        "description": "Unsent comments of one person (the sendable ones: held-back drafts are not counted).",
+        "required": [
+          "name",
+          "mine",
+          "count",
+          "done",
+          "drafts"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "done": {
+            "type": "boolean",
+            "description": "They said \"I'm done\" and wrote nothing since: their comments start ticked."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Their sendable drafts (a part of `drafts`)."
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -19518,6 +20877,9 @@
           "project",
           "milestone_name",
           "status",
+          "done",
+          "disputed_by",
+          "no_text",
           "body",
           "is_pin",
           "has_snapshot",
@@ -19533,6 +20895,17 @@
           "comment_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "disputed_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The client people who disagree with it."
+          },
+          "done": {
+            "type": "boolean",
+            "description": "Marked done: made, waiting for the next version."
           },
           "due": {
             "type": "string",
@@ -19564,6 +20937,10 @@
           },
           "milestone_name": {
             "type": "string"
+          },
+          "no_text": {
+            "type": "boolean",
+            "description": "\"Not yet\" without words: show \"no text\"."
           },
           "number": {
             "type": [

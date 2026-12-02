@@ -116,7 +116,7 @@ async fn list(
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut rows = with_user_read_only(&state.db, p.user_id, async |c| {
-        db::notices::page(c, before, limit + 1, category).await
+        db::notices::page(c, before, limit + 1, category, p.preview_of.is_some()).await
     })
     .await?;
     let next = if rows.len() as i64 > limit {
@@ -152,7 +152,7 @@ async fn unread(
     Authed(p): Authed,
 ) -> Result<Json<UnreadCount>, ApiError> {
     let count = with_user_read_only(&state.db, p.user_id, async |c| {
-        db::notices::unread_count(c).await
+        db::notices::unread_count(c, p.preview_of.is_some()).await
     })
     .await?;
     Ok(Json(UnreadCount { count }))

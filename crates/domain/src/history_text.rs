@@ -114,6 +114,16 @@ pub fn line(kind: &str, facts: &Value) -> String {
         "date_change_declined" => with_reason(change_text(f, "declined"), f),
         "finals_released" => format!("{} released", final_name(f)),
         "finals_withdrawn" => with_reason(format!("{} withdrawn", final_name(f)), f),
+        // Owner answer 1: comments that joined a round the studio had not started on.
+        "feedback_sent" if f.get("added") == Some(&Value::Bool(true)) => {
+            let to = int(f, "round").map(|r| format!(" to round {r}"));
+            format!(
+                "{} added{} on {}",
+                plural(int(f, "comments").unwrap_or(0), "comment", "comments"),
+                to.unwrap_or_default(),
+                review_target(f)
+            )
+        }
         "feedback_sent" => format!("Feedback sent on {}{round}", review_target(f)),
         "items_approved" => format!(
             "{} approved on {}",
@@ -229,6 +239,11 @@ mod tests {
                 "feedback_sent",
                 hero(json!({ "round": 2, "comments": 3 })),
                 "Feedback sent on Version 2 of Hero film (round 2)",
+            ),
+            (
+                "feedback_sent",
+                hero(json!({ "round": 1, "comments": 2, "added": true })),
+                "2 comments added to round 1 on Version 2 of Hero film",
             ),
             (
                 "items_approved",

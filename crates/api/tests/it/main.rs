@@ -78,3 +78,5 @@ mod media_delete;
 mod privacy;
 mod record_limit;
 mod security;
+// UX redesign S1
+mod review_rules;

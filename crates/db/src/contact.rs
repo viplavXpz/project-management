@@ -30,6 +30,28 @@ pub async fn for_client(
     Ok(row.map(|(name, email)| ContactRow { name, email }))
 }
 
+/// The client contact of each project the caller can see, with the person's id: what decides
+/// whether a client may read who recorded a decision (only the contact, whom it knows by name).
+/// The id never leaves the API. One statement.
+pub async fn recording_contacts(
+    conn: &mut PgConnection,
+    projects: &[ProjectId],
+) -> Result<std::collections::HashMap<Uuid, (UserId, String)>, sqlx::Error> {
+    let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select p.id, p.contact_user_id, k.display_name from app.projects p \
+         cross join lateral app.project_contact(p.id) k \
+         where p.id = any($1) and p.contact_user_id is not null",
+    )
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(p, u, name)| (p, (UserId(u), name)))
+        .collect())
+}
+
 /// The studio's view of the current contact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StudioContact {

@@ -148,6 +148,12 @@ pub struct WorkFix {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<i32>,
     pub status: domain::review::CommentStatus,
+    /// Marked done: made, waiting for the next version.
+    pub done: bool,
+    /// The client people who disagree with it.
+    pub disputed_by: Vec<String>,
+    /// "Not yet" without words: show "no text".
+    pub no_text: bool,
     pub body: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<u64>,
@@ -285,6 +291,9 @@ fn fix(
         milestone_name: r.milestone_name,
         number: r.number,
         status: r.status,
+        done: r.done,
+        disputed_by: r.disputed_by,
+        no_text: r.body.is_empty(),
         body: r.body,
         frame: r.frame,
         is_pin: r.is_pin,

@@ -128,6 +128,7 @@ async fn board(
                 Some(r.author.id),
                 r.logged_by.as_ref().map(|a| a.id),
                 r.assignee,
+                r.done.map(|(by, _)| by),
             ]
             .into_iter()
             .flatten()
