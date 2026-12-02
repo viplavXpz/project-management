@@ -146,6 +146,8 @@ test('drag_to_another_person_reassigns', async ({ page }) => {
 });
 
 test('tray_to_person_assigns', async ({ page }) => {
+	// The tray is above the rows now: a tall window shows both ends of the drag.
+	await page.setViewportSize({ width: 1280, height: 1100 });
 	const fx = await fixture(page);
 	await signIn(page);
 	await open(page, fx.today, 'person');
