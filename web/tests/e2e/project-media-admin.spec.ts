@@ -45,7 +45,7 @@ test('admin_deletes_and_restores_archived_media', async ({ page }) => {
 	await expect(dialog).toContainText('Its history, comments and decisions stay.');
 	const confirm = dialog.getByRole('button', { name: 'Delete media' });
 	await expect(confirm).toBeDisabled();
-	await dialog.getByTestId('media-confirm-code').fill(String(project.code).toLowerCase());
+	await dialog.getByTestId('media-confirm-code').fill(String(project.name).toLowerCase());
 	await confirm.click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByTestId('toast').filter({ hasText: 'You can restore them for 30 days' })).toBeVisible();

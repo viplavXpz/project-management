@@ -73,7 +73,7 @@
 
 	// ---- the one side panel
 	let panelDirty = $state(false);
-	const panel = usePanel({ dirty: () => panelDirty });
+	const panel = usePanel({ dirty: () => panelDirty, refresh: true });
 	const FORM = 'panel-form';
 	const open = $derived(milestones.find((m) => m.id === panel.id) ?? null);
 	const titles: Record<string, string> = {

@@ -11,12 +11,12 @@
 
 	/**
 	 * An archived project's media, for Admins (`settings.manage`; Plan 8 H5, D15): delete every
-	 * file of the project by hand (typed project code), and undo it while the files are not yet
+	 * file of the project by hand (typed project name), and undo it while the files are not yet
 	 * being removed from storage (30 days).
 	 */
 	type MediaView = components['schemas']['ProjectMediaView'];
 
-	let { project }: { project: { id: string; code: string; archived: boolean } } = $props();
+	let { project }: { project: { id: string; code: string; name: string; archived: boolean } } = $props();
 
 	const allowed = $derived(
 		!!page.data.me?.studio_caps?.includes('settings.manage') && !page.data.me?.preview_of
@@ -39,15 +39,15 @@
 	}
 	onMount(load);
 
-	const matches = $derived(typed.trim().toLowerCase() === project.code.trim().toLowerCase());
+	const matches = $derived(typed.trim().toLowerCase() === project.name.trim().toLowerCase());
 
 	async function remove(event: SubmitEvent) {
 		event.preventDefault();
 		if (!matches || mutator.busy) return;
 		const result = await mutator.run<{ files: number; bytes: number }>(
-			() => sendJson(fetch, 'POST', `/api/admin/projects/${project.id}/media/delete`, { confirm_code: typed.trim() }),
+			() => sendJson(fetch, 'POST', `/api/admin/projects/${project.id}/media/delete`, { confirm_code: project.code }),
 			{
-				done: (d) => `Deleted ${filesText(d?.files ?? 0)} of ${project.code}. You can restore them for 30 days.`,
+				done: (d) => `Deleted ${filesText(d?.files ?? 0)} of ${project.name}. You can restore them for 30 days.`,
 				invalidate: false,
 				fallback: () => heading,
 				onSettled: (r) => {
@@ -88,12 +88,12 @@
 			{/if}
 		{/if}
 		{#if media.live_files > 0}
-			<button type="button" class="btn danger small" onclick={() => (open = true)}>Delete this project's media</button>
+			<button type="button" class="btn secondary" onclick={() => (open = true)}>Delete this project's media</button>
 		{/if}
 		<FormMessage {message} />
 	</section>
 
-	<Dialog bind:open title="Delete the media of {project.code}?" size="sm" dismissible={!mutator.busy}>
+	<Dialog bind:open title="Delete the media of {project.name}?" size="sm" dismissible={!mutator.busy}>
 		<form onsubmit={remove} novalidate>
 			<p>
 				Every review file, final and brief of this project is deleted ({filesText(media.live_files)},
@@ -104,7 +104,7 @@
 				the storage keeps a safety copy for 30 more days.
 			</p>
 			<label>
-				Type the project code, <strong>{project.code}</strong>, to confirm
+				Type the project's name, <strong>{project.name}</strong>, to confirm
 				<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="media-confirm-code" />
 			</label>
 			<div class="ui-dialog__actions">

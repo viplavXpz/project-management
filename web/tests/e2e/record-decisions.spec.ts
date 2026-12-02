@@ -1,9 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { chooseFrom, openMilestone, openPeople, openSaid, recordSaid, rowOf, said } from './studio-helpers';
 
 // Plan 3B Task 10: a Lead records the client's decisions made outside the portal (a call, a
-// meeting, email, WhatsApp) on the studio's project page. Every test starts from the test seed
+// meeting, email, WhatsApp) with "Client said…". Every test starts from the test seed
 // (Admin Asha, Lead Lena, Artist Arjun, client lead Riya on Alpha; Alpha's plan has Modelling
 // (internal), Layout review (ends 14 Mar 2030) and Final delivery (ends 20 Mar 2030)) and then
 // the decisions fixture for the state it needs.
@@ -60,97 +61,96 @@ function localDay(offsetDays = 0): string {
 }
 
 const planRegion = (page: Page) => page.getByRole('region', { name: 'Plan' });
-const changesRegion = (page: Page) => page.getByRole('region', { name: 'Date changes' });
-const recordDialog = (page: Page) => page.locator('[role="dialog"].record');
-
-/** Fill the record dialog (how, a note) and confirm it with its button. */
-async function fillAndRecord(page: Page, how: string, note: string, confirmLabel: RegExp | string) {
-	const dialog = recordDialog(page);
-	await expect(dialog).toBeVisible();
-	await dialog.getByRole('radio', { name: how }).check();
-	await dialog.getByLabel('Note for the record').fill(note);
-	await dialog.getByRole('button', { name: confirmLabel }).click();
-	await expect(dialog).toBeHidden();
-}
+const PLAN = /^Yes to the plan/;
 
 test('lead_records_confirmation_on_a_project_without_client_login @ci', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
 
-	await planRegion(page).getByRole('button', { name: "Record the client's confirmation" }).click();
-	const dialog = recordDialog(page);
+	const dialog = await openSaid(page);
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
 	await expect(dialog).toContainText('These dates become agreed:');
 	await expect(dialog).toContainText('Layout review');
 	await expect(dialog).toContainText('Final delivery');
 	// The internal milestone is never part of what the client agrees.
 	await expect(dialog).not.toContainText('Modelling');
-	await expect(dialog).toContainText('The client sees this note in their history');
-	await fillAndRecord(page, 'Call', 'Riya agreed the dates on the Monday call.', 'Record confirmation');
+	await expect(dialog).toContainText('Kestrel Films sees this note in the history');
+	await expect(dialog.getByTestId('said-record')).toHaveText('Record confirmation');
+	await recordSaid(dialog, [], 'Call', 'Riya agreed the dates on the Monday call.');
 
-	await expect(page.getByTestId('toast').filter({ hasText: 'recorded' })).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: 'The plan is confirmed and its dates are agreed.' })).toBeVisible();
 	const status = page.getByTestId('plan-status');
-	await expect(status).toContainText('Confirmed for the client by Lena');
-	await expect(status).toContainText('agreed on a call');
+	await expect(status).toContainText('Confirmed on a call');
+	await expect(status).toContainText('Recorded by Lena');
 	await expect(planRegion(page)).toContainText('“Riya agreed the dates on the Monday call.”');
 	// The client-facing dates are agreed and locked; the internal one is not.
-	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Agreed date')).toHaveValue('2030-03-14');
-	await expect(page.getByRole('article', { name: 'Final delivery' }).getByLabel('Agreed date')).toHaveValue('2030-03-20');
-	await expect(page.getByRole('article', { name: 'Modelling' }).getByLabel('Agreed date')).toHaveCount(0);
+	await expect(rowOf(page, 'Layout review')).toContainText('Agreed Thu 14 Mar 2030');
+	await expect(rowOf(page, 'Final delivery')).toContainText('Agreed Wed 20 Mar 2030');
+	await expect(rowOf(page, 'Modelling')).not.toContainText('Agreed');
 	// Nothing left to record or send.
-	await expect(page.getByRole('button', { name: "Record the client's confirmation" })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Send/ })).toHaveCount(0);
+	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	await expect(said(page)).toContainText('Nothing waits for an answer from Kestrel Films now.');
 });
 
 test('send_without_a_client_confirmer_says_to_record_their_confirmation', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
-	await expect(page.getByTestId('no-confirmer')).toHaveText(
+	const people = await openPeople(page);
+	await expect(people.getByTestId('no-confirmer')).toHaveText(
 		'Nobody at the client can confirm in the portal. You can still record their decisions here.'
 	);
 
-	await planRegion(page).getByRole('button', { name: 'Send plan to client' }).click();
+	await planRegion(page).getByRole('button', { name: 'Send plan' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Send plan' }).click();
-	await expect(planRegion(page).getByTestId('send-notice')).toHaveText(
-		'Sent. Nobody at the client can confirm in the portal. Record their confirmation here when they agree.'
-	);
+	await expect(
+		page.getByTestId('toast').filter({
+			hasText: 'Nobody at the client can confirm in the portal. Record their confirmation here when they agree.'
+		})
+	).toBeVisible();
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
 
 	// From Sent, the recording carries the version the lead saw.
-	await planRegion(page).getByRole('button', { name: "Record the client's confirmation" }).click();
-	await fillAndRecord(page, 'WhatsApp', 'Riya said yes on WhatsApp.', 'Record confirmation');
-	await expect(page.getByTestId('plan-status')).toContainText('Confirmed for the client by Lena');
-	await expect(page.getByTestId('plan-status')).toContainText('agreed on WhatsApp');
+	const dialog = await openSaid(page);
+	const asked = page.waitForRequest((r) => r.url().endsWith('/record') && r.method() === 'POST');
+	await recordSaid(dialog, [PLAN], 'WhatsApp');
+	// The note was prefilled from the channel (owner answer 4).
+	expect((await asked).postDataJSON()).toMatchObject({
+		plan: { version: 1 },
+		agreed: { via: 'whatsapp', note: 'Told me on WhatsApp' }
+	});
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed on WhatsApp');
 });
 
-test('record_with_changed_plan_shows_the_reload_sentence', async ({ page, context }) => {
+test('record_with_changed_plan_keeps_the_sheet_and_shows_the_new_dates', async ({ page }) => {
+	await page.route('**/api/live**', (route) => route.abort());
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
 
-	await planRegion(page).getByRole('button', { name: "Record the client's confirmation" }).click();
-	const dialog = recordDialog(page);
+	const dialog = await openSaid(page);
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
 	await dialog.getByRole('radio', { name: 'Meeting' }).check();
 	await dialog.getByLabel('Note for the record').fill('Agreed in the review meeting.');
 
-	// Meanwhile, in a second tab, a date the client would agree changes.
-	const other = await context.newPage();
-	await open(other);
-	const card = other.getByRole('article', { name: 'Final delivery' });
-	await card.getByLabel('Ends').fill('2030-03-22');
-	await card.getByRole('button', { name: 'Save milestone' }).click();
-	await expect(other.getByTestId('toast').filter({ hasText: 'Milestone saved' })).toBeVisible();
-	await other.close();
+	// Meanwhile a date the client would agree changes.
+	const base = `/api/projects/${seed.project_visible}/milestones`;
+	const list = await (await page.request.get(base)).json();
+	const delivery = list.find((m: { name: string }) => m.name === 'Final delivery');
+	expect((await page.request.patch(`${base}/${delivery.id}`, { data: { planned_end: '2030-03-22' } })).ok()).toBeTruthy();
 
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
-	await expect(planRegion(page)).toContainText(
-		'The plan changed while you were recording. Check the dates and record again.'
-	);
-	// Nothing was locked; the page now shows the new date to record again.
-	await expect(page.getByTestId('plan-status')).toContainText('Draft');
-	await expect(page.getByRole('article', { name: 'Final delivery' }).getByLabel('Ends')).toHaveValue('2030-03-22');
-	await planRegion(page).getByRole('button', { name: "Record the client's confirmation" }).click();
-	await expect(dialog).toContainText('22 Mar 2030');
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog.getByRole('alert')).toContainText('The plan changed while you were writing. Check the dates and record again.');
+	// Nothing was locked; what was typed is still there, with the new date to record.
+	await expect(dialog.getByLabel('Note for the record')).toHaveValue('Agreed in the review meeting.');
+	await expect(dialog).toContainText('Final delivery: Fri 22 Mar 2030');
+	const plan = await (await page.request.get(`/api/projects/${seed.project_visible}/plan`)).json();
+	expect(plan.plan_status).toBe('draft');
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog).toBeHidden();
+	await expect(rowOf(page, 'Final delivery')).toContainText('Agreed Fri 22 Mar 2030');
 });
 
 test('lead_records_approval_of_a_pending_request @ci', async ({ page }) => {
@@ -158,54 +158,53 @@ test('lead_records_approval_of_a_pending_request @ci', async ({ page }) => {
 	await fixture(page, 'request_pending');
 	await open(page);
 
-	const row = changesRegion(page).getByTestId('date-change');
-	await expect(row).toContainText('Waiting for the client');
-	// The milestone card offers the same two buttons.
-	const card = page.getByRole('article', { name: 'Final delivery' });
-	await expect(card.getByRole('button', { name: "Record client's approval" })).toBeVisible();
-	await expect(card.getByRole('button', { name: "Record client's decline" })).toBeVisible();
+	await expect(rowOf(page, 'Final delivery')).toContainText('Asked: Wed 27 Mar 2030');
+	// The panel offers the same sheet, with this request first.
+	const panel = await openMilestone(page, 'Final delivery');
+	await expect(panel.getByTestId('pending-request')).toContainText('Waiting for the client');
+	await panel.getByRole('button', { name: 'Client said…' }).click();
+	const dialog = said(page);
+	await dialog.getByRole('checkbox', { name: /^Yes to Wed 27 Mar 2030/ }).check();
+	await expect(dialog).toContainText('Final delivery moves from Wed 20 Mar 2030 to Wed 27 Mar 2030. This becomes the agreed date.');
+	// Yes and no exclude each other.
+	await dialog.getByRole('checkbox', { name: /^No to/ }).check();
+	await expect(dialog.getByRole('checkbox', { name: /^Yes to Wed/ })).not.toBeChecked();
+	await recordSaid(dialog, [/^Yes to Wed/], 'Email', 'Riya approved the new date by email.');
 
-	await row.getByRole('button', { name: "Record client's approval" }).click();
-	const dialog = recordDialog(page);
-	await expect(dialog).toContainText('Final delivery moves from');
-	await expect(dialog).toContainText('27 Mar 2030');
-	await fillAndRecord(page, 'Email', 'Riya approved the new date by email.', 'Record approval');
-
-	await expect(row).toContainText('Approved for the client');
-	await expect(row).toContainText('approved for the client by Lena · agreed by email');
+	await expect(rowOf(page, 'Final delivery')).toContainText('Agreed Wed 27 Mar 2030');
+	await expect(panel.getByTestId('pending-request')).toHaveCount(0);
+	await panel.getByText('Earlier date changes').click();
+	const row = panel.getByTestId('date-change');
+	await expect(row).toContainText('Yes, by email');
+	await expect(row).toContainText('Recorded by Lena');
 	await expect(row).toContainText('“Riya approved the new date by email.”');
-	await expect(card.getByLabel('Agreed date')).toHaveValue('2030-03-27');
-	await expect(card.getByRole('button', { name: "Record client's approval" })).toHaveCount(0);
 });
 
 test('lead_records_an_agreed_change_in_one_step', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
-	const fx = await fixture(page, 'request_pending');
-	const layout = fx.milestones.find((m) => m.name === 'Layout review')!;
+	await fixture(page, 'request_pending');
 	// Start from a confirmed plan with nothing waiting: withdraw the fixture's request.
 	await open(page);
-	await changesRegion(page).getByRole('button', { name: /Withdraw request/ }).click();
+	await chooseFrom(page, 'Final delivery', 'Withdraw request');
 	await page.getByRole('dialog').getByRole('button', { name: 'Withdraw request' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Request withdrawn' })).toBeVisible();
 
-	const section = changesRegion(page);
-	await expect(section).toContainText(
-		"Agreed dates only move with the client's approval, given here or recorded by the studio."
-	);
-	await section.getByRole('radio', { name: 'They already agreed: record it' }).check();
-	await section.getByRole('combobox', { name: 'Milestone', exact: true }).selectOption(layout.id);
-	await section.getByLabel('New date').fill('2030-03-17');
-	await section.getByLabel('Reason for the client').fill('More time for layout');
-	await section.getByRole('button', { name: 'Record agreed change' }).click();
+	await chooseFrom(page, 'Layout review', 'Ask for a new date');
+	const dialog = page.getByRole('dialog', { name: 'New date for Layout review' });
+	await dialog.getByRole('radio', { name: 'They already agreed' }).check();
+	await dialog.getByLabel('New date').fill('2030-03-17');
+	await dialog.getByLabel('Reason for the client').fill('More time for layout');
+	await expect(dialog.getByTestId('date-effect')).toContainText('Layout review moves from Thu 14 Mar 2030 to Sun 17 Mar 2030');
+	await expect(dialog.getByTestId('record-permanent')).toBeVisible();
+	await dialog.getByRole('radio', { name: 'WhatsApp' }).check();
+	await dialog.getByLabel('Note for the record').fill('Riya agreed the later layout date on WhatsApp.');
+	await dialog.getByRole('button', { name: 'Record agreed change' }).click();
+	await expect(dialog).toBeHidden();
 
-	const dialog = recordDialog(page);
-	await expect(dialog).toContainText('Layout review moves from');
-	await expect(dialog).toContainText('17 Mar 2030');
-	await fillAndRecord(page, 'WhatsApp', 'Riya agreed the later layout date on WhatsApp.', 'Record approval');
-
-	const row = section.getByTestId('date-change').filter({ hasText: 'Layout review' });
-	await expect(row).toContainText('approved for the client by Lena · agreed on WhatsApp');
-	await expect(page.getByRole('article', { name: 'Layout review' }).getByLabel('Agreed date')).toHaveValue('2030-03-17');
+	await expect(rowOf(page, 'Layout review')).toContainText('Agreed Sun 17 Mar 2030');
+	const panel = await openMilestone(page, 'Layout review');
+	await panel.getByText('Earlier date changes').click();
+	await expect(panel.getByTestId('date-change')).toContainText('Yes, on WhatsApp');
 });
 
 test('artist_sees_no_record_buttons @ci', async ({ page }) => {
@@ -213,35 +212,43 @@ test('artist_sees_no_record_buttons @ci', async ({ page }) => {
 	// A draft plan: nothing to record for an artist.
 	await open(page);
 	await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible();
-	await expect(page.getByRole('button', { name: /^Record (the client|client's|agreed)/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
 
-	// A request waiting for the client: still nothing to record.
+	// A request waiting for the client: still nothing to record, in the row or its panel.
 	await fixture(page, 'request_pending');
 	await open(page);
-	await expect(changesRegion(page).getByTestId('date-change')).toContainText('Waiting for the client');
-	await expect(page.getByRole('button', { name: /^Record (the client|client's|agreed)/ })).toHaveCount(0);
-	await expect(page.getByRole('radio', { name: 'They already agreed: record it' })).toHaveCount(0);
+	await expect(rowOf(page, 'Final delivery')).toContainText('Asked:');
+	const panel = await openMilestone(page, 'Final delivery');
+	await expect(panel.getByTestId('pending-request')).toBeVisible();
+	await expect(panel.getByRole('button', { name: /Client said|Withdraw|Ask/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /Client said/ })).toHaveCount(0);
 });
 
-test('record_dialog_keyboard_only_and_focus_returns', async ({ page }) => {
+test('client_said_keyboard_only_and_focus_returns', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
 
-	const trigger = planRegion(page).getByRole('button', { name: "Record the client's confirmation" });
+	const trigger = page.locator('header').getByRole('button', { name: 'Client said…' });
 	await trigger.focus();
 	await page.keyboard.press('Enter');
-	const dialog = recordDialog(page);
-	await expect(dialog).toBeVisible();
-	// Focus starts on the first way they could have agreed.
-	await expect(dialog.getByRole('radio', { name: 'Call' })).toBeFocused();
-	// Escape cancels and focus goes back to the button that opened it.
+	const dialog = said(page);
+	// Focus starts on the first thing they can have said, and Escape gives it back.
+	const plan = dialog.getByRole('checkbox', { name: PLAN });
+	await expect(plan).toBeFocused();
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	await expect(trigger).toBeFocused();
 
-	// Again, keyboard only, to the end.
+	// Again, keyboard only, to the end. How they told you is never preselected.
 	await page.keyboard.press('Enter');
+	await expect(plan).toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(plan).toBeChecked();
+	for (const channel of ['Call', 'Meeting', 'Email', 'WhatsApp', 'Other']) {
+		await expect(dialog.getByRole('radio', { name: channel })).not.toBeChecked();
+	}
+	await page.keyboard.press('Tab');
 	await expect(dialog.getByRole('radio', { name: 'Call' })).toBeFocused();
 	await page.keyboard.press('Space');
 	await expect(dialog.getByRole('radio', { name: 'Call' })).toBeChecked();
@@ -249,48 +256,55 @@ test('record_dialog_keyboard_only_and_focus_returns', async ({ page }) => {
 	for (let i = 0; i < 6 && !(await note.evaluate((el) => el === document.activeElement)); i++) {
 		await page.keyboard.press('Tab');
 	}
-	await expect(note).toBeFocused();
-	await page.keyboard.type('Agreed on the call this morning.');
+	await expect(note).toHaveValue('Told me on a call');
+	await page.keyboard.press('Control+End');
+	await page.keyboard.type(' this morning');
 	await page.keyboard.press('Tab');
-	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await expect(dialog.getByRole('button', { name: 'Go back' })).toBeFocused();
 	await page.keyboard.press('Tab');
-	await expect(dialog.getByRole('button', { name: 'Record confirmation' })).toBeFocused();
+	await expect(dialog.getByTestId('said-record')).toBeFocused();
 	await page.keyboard.press('Enter');
 	await expect(dialog).toBeHidden();
-	await expect(page.getByTestId('plan-status')).toContainText('Confirmed for the client by Lena');
-	// The button is gone with the recorded confirmation: focus lands on the Plan heading.
-	await expect(planRegion(page).getByRole('heading', { name: 'Plan', exact: true })).toBeFocused();
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed on a call');
+	await expect(planRegion(page)).toContainText('“Told me on a call this morning”');
+	await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false);
 });
 
-test('record_dialog_validates_like_the_server', async ({ page }) => {
+test('client_said_validates_like_the_server', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'draft_no_client');
 	await open(page);
 	const sent: string[] = [];
 	page.on('request', (r) => {
-		if (r.url().includes('/record-confirmation')) sent.push(r.url());
+		if (r.url().endsWith('/record')) sent.push(r.url());
 	});
 
-	await planRegion(page).getByRole('button', { name: "Record the client's confirmation" }).click();
-	const dialog = recordDialog(page);
+	const dialog = await openSaid(page);
+	const record = dialog.getByTestId('said-record');
+	await record.click();
+	await expect(dialog).toContainText('Tick what they said.');
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await record.click();
+	await expect(dialog).toContainText('Choose how they told you.');
 	await dialog.getByRole('radio', { name: 'Call' }).check();
+	await dialog.getByRole('button', { name: 'Change when they told you' }).click();
 	await dialog.getByLabel('When?').fill(localDay(1));
 	await dialog.getByLabel('Note for the record').fill('   ');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
+	await record.click();
 
 	await expect(dialog).toBeVisible();
-	await expect(dialog).toContainText("The date they agreed can't be later than today.");
-	await expect(dialog).toContainText('Add a short note saying how and when the client agreed.');
-	await expect(dialog.getByLabel('When?')).toHaveAttribute('aria-describedby', /record-date-error/);
-	await expect(dialog.getByLabel('Note for the record')).toHaveAttribute('aria-describedby', /record-note-error/);
+	await expect(dialog).toContainText("The day they told you can't be later than today.");
+	await expect(dialog).toContainText('Add a short note saying how and when they told you.');
+	await expect(dialog.getByLabel('When?')).toHaveAttribute('aria-describedby', /day-err/);
+	await expect(dialog.getByLabel('Note for the record')).toHaveAttribute('aria-describedby', /note-err/);
 	expect(sent, 'nothing is sent until the fields pass').toEqual([]);
 
 	// Fixed, it records.
 	await dialog.getByLabel('When?').fill(localDay(0));
 	await dialog.getByLabel('Note for the record').fill('Agreed by phone.');
-	await dialog.getByRole('button', { name: 'Record confirmation' }).click();
+	await record.click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByTestId('plan-status')).toContainText('Confirmed for the client');
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed on a call');
 	expect(sent).toHaveLength(1);
 });
 
@@ -299,11 +313,10 @@ test('removing_the_last_confirmer_warns_but_works', async ({ page }) => {
 	await fixture(page, 'sent');
 	await open(page);
 
-	const people = page.getByRole('region', { name: 'Client people on this project' });
+	const people = await openPeople(page);
 	await expect(people.getByTestId('no-confirmer')).toHaveCount(0);
-	await people.getByRole('button', { name: 'Remove Riya from the project' }).click();
-	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Remove Riya from this project?');
+	await chooseFrom(page, 'Riya', 'Remove from project');
+	const dialog = page.getByRole('dialog', { name: 'Remove Riya from this project?' });
 	await expect(dialog).toContainText(
 		'Nobody at the client can confirm in the portal. You can still record their decisions here.'
 	);
@@ -314,27 +327,50 @@ test('removing_the_last_confirmer_warns_but_works', async ({ page }) => {
 	);
 	// The plan still waits, and the studio can record the confirmation.
 	await expect(page.getByTestId('plan-status')).toContainText('Sent');
-	await expect(planRegion(page).getByRole('button', { name: "Record the client's confirmation" })).toBeVisible();
+	await expect((await openSaid(page)).getByRole('checkbox', { name: PLAN })).toBeVisible();
 });
 
-test('record_dialog_axe_clean', async ({ page }) => {
+test('client_said_axe_clean', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'request_pending');
 	await open(page);
-
-	await changesRegion(page).getByTestId('date-change').getByRole('button', { name: "Record client's decline" }).click();
-	const dialog = recordDialog(page);
-	await expect(dialog).toBeVisible();
+	const dialog = await openSaid(page);
+	await dialog.getByRole('checkbox', { name: /^No to/ }).check();
 	const tags = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
-	expect((await new AxeBuilder({ page }).include('[role="dialog"].record').withTags(tags).analyze()).violations).toEqual([]);
+	expect((await new AxeBuilder({ page }).include('[role="dialog"].said').withTags(tags).analyze()).violations).toEqual([]);
 
 	// With its validation messages showing, too.
-	await dialog.getByRole('button', { name: 'Record decline' }).click();
-	await expect(dialog).toContainText('Add a short note saying how and when the client agreed.');
-	expect((await new AxeBuilder({ page }).include('[role="dialog"].record').withTags(tags).analyze()).violations).toEqual([]);
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog).toContainText('Choose how they told you.');
+	expect((await new AxeBuilder({ page }).include('[role="dialog"].said').withTags(tags).analyze()).violations).toEqual([]);
 
-	// And the page with the record buttons.
+	// And the page itself.
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	expect((await new AxeBuilder({ page }).include('main').withTags(tags).analyze()).violations).toEqual([]);
+});
+
+test('plan_and_new_date_are_recorded_together_in_the_right_order', async ({ page }) => {
+	await signInAs(page, seed.lead_email);
+	await fixture(page, 'request_pending');
+	// The plan is sent again while the request still waits: the old dialogs could not record both.
+	const base = `/api/projects/${seed.project_visible}`;
+	const added = await page.request.post(`${base}/milestones`, {
+		data: { name: 'Aftercare', kind: 'review', planned_start: '2030-04-21', planned_end: '2030-04-22' }
+	});
+	expect(added.ok(), await added.text()).toBeTruthy();
+	expect((await page.request.post(`${base}/plan/send`)).ok()).toBeTruthy();
+	await open(page);
+	const dialog = await openSaid(page);
+	// The new date alone has to wait for the plan; nothing is sent.
+	await dialog.getByRole('checkbox', { name: /^Yes to Wed 27 Mar/ }).check();
+	await dialog.getByRole('radio', { name: 'Call' }).check();
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog.getByRole('alert')).toContainText('Tick "Yes to the plan" as well');
+	await dialog.getByRole('checkbox', { name: PLAN }).check();
+	await expect(dialog.getByTestId('said-record')).toHaveText('Record 2 answers');
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByTestId('plan-status')).toContainText('Confirmed on a call');
+	await expect(rowOf(page, 'Final delivery')).toContainText('Agreed Wed 27 Mar 2030');
 });

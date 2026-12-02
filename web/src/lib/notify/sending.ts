@@ -138,7 +138,7 @@ export function planTold(
 	if (going.length > 0) {
 		const verb = going.length === 1 ? 'has' : 'have';
 		parts.push(
-			`${nameList(going)} ${verb} not signed in yet: the invitation ${invited ? 'went' : 'goes'} to them again, with the plan in it.`
+			`${nameList(going)} ${verb} not signed in yet: the invitation ${invited ? 'went' : 'goes'} to them with the plan in it.`
 		);
 	}
 	if (full.length > 0) {

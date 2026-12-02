@@ -42,8 +42,10 @@
 	const f = fields.draft;
 	let message = $state('');
 	let tried = $state(false);
+	/** Saved: the page's new data may arrive a moment later, and nothing is lost by closing. */
+	let done = $state(false);
 	$effect(() => {
-		dirty = fields.dirty;
+		dirty = !done && fields.dirty;
 	});
 	const roundsOk = $derived(f.rounds !== null && Number.isInteger(f.rounds) && f.rounds >= 0 && f.rounds <= 20);
 
@@ -68,6 +70,7 @@
 		});
 		message = messageOf(result);
 		if (result.status === 'ok') {
+			done = true;
 			dirty = false;
 			onsaved();
 		}

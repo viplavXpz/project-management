@@ -1,0 +1,71 @@
+/** The studio's project page in the browser specs: rows, the side panel, "Client said…". */
+import { expect, type Locator, type Page } from '@playwright/test';
+
+/** A milestone's row (exact name). */
+export const rowOf = (page: Page, name: string): Locator =>
+	page.getByTestId('milestone').filter({ has: page.locator('.name').getByRole('button', { name, exact: true }) });
+
+/** The open side panel. */
+export const panelOf = (page: Page): Locator => page.getByTestId('side-panel');
+
+/** Open a milestone's panel (nothing when it is open already). */
+export async function openMilestone(page: Page, name: string): Promise<Locator> {
+	const button = rowOf(page, name).locator('.name').getByRole('button', { name, exact: true });
+	if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+	const panel = panelOf(page);
+	await expect(panel.getByRole('heading', { level: 2, name, exact: true })).toBeVisible();
+	return panel;
+}
+
+/** "…" of the project ("Project details") or of one of its things ("Remove" of "Modelling"). */
+export async function chooseFrom(page: Page, menu: string, item: string | RegExp) {
+	await page.getByRole('button', { name: `More for ${menu}`, exact: true }).click();
+	await page.getByRole('menuitem', { name: item }).click();
+}
+
+export async function openPeople(page: Page): Promise<Locator> {
+	await page.getByRole('button', { name: /^People: / }).click();
+	const panel = panelOf(page);
+	await expect(panel.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+	return panel;
+}
+
+/** Choose who works on something, in a row or the panel. */
+export async function pickPeople(page: Page, where: Locator, label: string, names: RegExp[]) {
+	await where.getByRole('button', { name: new RegExp(`change People on ${label}$`) }).click();
+	const list = page.getByRole('dialog', { name: `People on ${label}` });
+	for (const name of names) await list.getByRole('button', { name }).click();
+	await page.keyboard.press('Escape');
+}
+
+export const said = (page: Page): Locator => page.locator('[role="dialog"].said');
+
+/** Open "Client said…" from the page's head and wait until it knows what is open. */
+export async function openSaid(page: Page): Promise<Locator> {
+	await page.locator('header').getByRole('button', { name: 'Client said…' }).click();
+	const dialog = said(page);
+	await expect(dialog.getByText('What did they say?')).toBeVisible();
+	return dialog;
+}
+
+/** Tick answers, say how, write a note and record. */
+export async function recordSaid(dialog: Locator, answers: (string | RegExp)[], how: string, note?: string) {
+	for (const a of answers) await dialog.getByRole('checkbox', { name: a }).check();
+	await dialog.getByRole('radio', { name: how }).check();
+	if (note) await dialog.getByLabel('Note for the record').fill(note);
+	await dialog.getByTestId('said-record').click();
+	await expect(dialog).toBeHidden();
+}
+
+/** A new milestone through the side panel. */
+export async function addMilestone(page: Page, m: { name: string; kind: 'review' | 'internal' | 'delivery'; start: string; end: string }) {
+	const panel = panelOf(page);
+	if (!(await panel.getByRole('heading', { name: 'New milestone' }).isVisible())) {
+		await page.getByRole('button', { name: 'Add milestone' }).first().click();
+	}
+	await panel.getByLabel('Name').fill(m.name);
+	await panel.getByLabel('Kind').selectOption(m.kind);
+	await panel.getByLabel('Starts').fill(m.start);
+	await panel.getByLabel('Ends').fill(m.end);
+	await panel.getByRole('button', { name: 'Add milestone' }).click();
+}

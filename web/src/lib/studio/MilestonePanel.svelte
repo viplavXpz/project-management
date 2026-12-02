@@ -97,7 +97,8 @@
 
 	async function act<T>(fn: () => Promise<Response>, options: MutateOptions<T> = {}, confirmed = false) {
 		message = '';
-		const result = await mutator.run<T>(fn, options);
+		// The Save button goes with the change it saved: the panel's title takes the focus.
+		const result = await mutator.run<T>(fn, { fallback: () => document.querySelector<HTMLElement>('.ui-side__head h2'), ...options });
 		message = messageOf(result, { confirmed });
 		return result;
 	}

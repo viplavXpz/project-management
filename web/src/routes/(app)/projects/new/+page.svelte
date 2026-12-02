@@ -23,7 +23,7 @@
 	let contact = $state('');
 	// The last used template, changed behind "Change".
 	let templateId = $state(
-		untrack(() => [...data.templates].filter((t) => t.last_used_at).sort((a, b) => (b.last_used_at! > a.last_used_at! ? 1 : -1))[0]?.id ?? '')
+		untrack(() => [...data.templates].filter((t) => t.last_used_at).sort((a, b) => (b.last_used_at! > a.last_used_at! ? 1 : -1))[0]?.id ?? data.templates[0]?.id ?? '')
 	);
 	let rounds = $state<number | null>(3);
 	let sendMode = $state('any_member');

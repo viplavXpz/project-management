@@ -89,7 +89,7 @@ The name is the link (`href`) or button (`onopen`) and covers the row; cells and
 </SidePanel>
 ```
 
-`usePanel` keeps the id in the address (`?open=id`): links work, Back closes, nothing is loaded again. `dirty` is asked before Close, Escape, Back, another row and a link away. Call it once, in the page's script. From 1024 px the page moves over and stays usable; below, it is a full-screen sheet.
+`usePanel` keeps the id in the address (`?open=id`): links work, Back closes, nothing is loaded again. `dirty` is asked before Close, Escape, Back, another row and a link away. Call it once, in the page's script. `refresh: true` where rows or the panel save in place: going back in the history stops a reload that is still running, so it loads once more. From 1024 px the page moves over and stays usable; below, it is a full-screen sheet.
 
 ## 6. OverflowMenu
 
@@ -112,7 +112,7 @@ At most 7, rare things only. Dangerous items go last by themselves. PageHeader, 
 <InlineEdit as="status" label="Status of Modelling" value={t.kind} states={['not_started', 'in_progress', 'done']} save={saveStatus} />
 ```
 
-`save` gets the value and returns the call's `Response`; the page's data is reloaded and the toast offers Undo (the old value, sent the same way). Each InlineEdit has its own mutator and queue: two fast edits both arrive. Pass one `queue={createQueue()}` to the edits of a row when their order matters. `readonly` for people without the permission. `undo={false}` where the rules refuse the opposite change. Text is required unless `required={false}`.
+`save` gets the value and returns the call's `Response` (or null when the person said no to a question it asked: the old value comes back); the page's data is reloaded and the toast offers Undo (the old value, sent the same way). Each InlineEdit has its own mutator and queue: two fast edits both arrive. Pass one `queue={createQueue()}` to the edits of a row when their order matters. `readonly` for people without the permission. `undo={false}` where the rules refuse the opposite change. Text is required unless `required={false}`.
 
 ## 8. Status
 
