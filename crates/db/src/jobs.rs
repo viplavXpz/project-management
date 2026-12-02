@@ -291,15 +291,15 @@ pub async fn fail(
     jitter: f64,
 ) -> Result<JobOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row: Option<(i32, i32)> = sqlx::query_as(
-        "select attempts, max_attempts from app.jobs \
+    let row: Option<(i32, i32, String, Option<String>)> = sqlx::query_as(
+        "select attempts, max_attempts, kind, payload->>'file_id' from app.jobs \
          where id = $1 and lease_token = $2 and status = 'running' for update",
     )
     .bind(id.as_uuid())
     .bind(token)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((attempts, max_attempts)) = row else {
+    let Some((attempts, max_attempts, kind, file_id)) = row else {
         return Ok(JobOutcome::LeaseLost);
     };
     let attempts = attempts.saturating_add(1);
@@ -334,8 +334,43 @@ pub async fn fail(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    // MEDIA-8: a 3D poster that could not be made is shown on the file, not only in the job list.
+    if kind == JobKind::RenderModelPoster.key()
+        && matches!(outcome, JobOutcome::Failed | JobOutcome::Dead)
+        && let Some(file) = file_id.and_then(|f| f.parse::<Uuid>().ok())
+    {
+        sqlx::query(
+            "update app.files \
+             set flags = array(select distinct x from unnest(flags || 'poster_failed'::text) x \
+                               order by x) \
+             where id = $1 and not ('poster_failed' = any(flags))",
+        )
+        .bind(file)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(outcome)
+}
+
+/// Which of `ids` are running with a lease that has not expired (RACE-4: a scratch
+/// reservation whose job is not among them has no owner any more).
+pub async fn live_leases(
+    pool: &PgPool,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let live: Vec<Uuid> = sqlx::query_scalar(
+        "select id from app.jobs          where id = any($1) and status = 'running' and lease_expires_at > $2",
+    )
+    .bind(ids)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(live.into_iter().collect())
 }
 
 /// Graceful shutdown: give the job back (`queued`, due now) without counting the attempt.

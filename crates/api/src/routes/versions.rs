@@ -148,6 +148,13 @@ pub struct FileStudio {
     /// (`standard | aces_sdr`); absent when never chosen (the default, `standard`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exr_view: Option<String>,
+    /// While the file waits to be processed: how many jobs run or wait before it. Absent
+    /// when it is not waiting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_ahead: Option<i64>,
+    /// A ready file that is being processed again (the old preview still plays).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reprocessing: bool,
 }
 
 impl From<FileSummary> for FileStudio {
@@ -168,6 +175,8 @@ impl From<FileSummary> for FileStudio {
             size_bytes: f.size_bytes,
             flags: f.flags,
             exr_view: f.exr_view,
+            queue_ahead: f.queue_ahead,
+            reprocessing: f.reprocessing,
         }
     }
 }

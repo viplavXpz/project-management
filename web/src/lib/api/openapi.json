@@ -443,7 +443,7 @@
             "description": ""
           },
           "422": {
-            "description": "job_not_replayable"
+            "description": "job_not_replayable | job_replay_futile"
           }
         },
         "security": [
@@ -12455,6 +12455,18 @@
           "purpose": {
             "$ref": "#/components/schemas/FilePurpose"
           },
+          "queue_ahead": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While the file waits to be processed: how many jobs run or wait before it. Absent\nwhen it is not waiting."
+          },
+          "reprocessing": {
+            "type": "boolean",
+            "description": "A ready file that is being processed again (the old preview still plays)."
+          },
           "size_bytes": {
             "type": "integer",
             "format": "int64"
@@ -13212,7 +13224,8 @@
           "run_after",
           "payload",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "file_fault"
         ],
         "properties": {
           "attempts": {
@@ -13221,6 +13234,10 @@
           },
           "created_at": {
             "type": "string"
+          },
+          "file_fault": {
+            "type": "boolean",
+            "description": "The job stopped because of the file itself (damaged, wrong type, too large): replaying\ncannot help, a corrected file must be uploaded (MEDIA-14)."
           },
           "finished_at": {
             "type": [

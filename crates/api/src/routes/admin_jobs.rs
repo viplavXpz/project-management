@@ -19,7 +19,7 @@ use db::audit::{AuditEntry, record};
 use db::tx::with_user;
 use domain::capability::Cap;
 use domain::ids::JobId;
-use domain::media::JobKind;
+use domain::media::{FailureClass, JobKind, failure_class};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -53,6 +53,14 @@ pub struct JobsQuery {
     pub status: Option<String>,
 }
 
+/// Whether a job's `last_error` (`code: detail`) names a failure that is the file's own.
+fn is_file_fault(last_error: Option<&str>) -> bool {
+    last_error
+        .and_then(|e| e.split(':').next())
+        .map(str::trim)
+        .is_some_and(|code| failure_class(code) == FailureClass::Permanent)
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct JobView {
     pub id: Uuid,
@@ -69,6 +77,9 @@ pub struct JobView {
     pub created_at: String,
     pub updated_at: String,
     pub finished_at: Option<String>,
+    /// The job stopped because of the file itself (damaged, wrong type, too large): replaying
+    /// cannot help, a corrected file must be uploaded (MEDIA-14).
+    pub file_fault: bool,
 }
 
 #[utoipa::path(
@@ -96,19 +107,23 @@ async fn list(
     .await?;
     Ok(Json(
         rows.into_iter()
-            .map(|j| JobView {
-                id: j.id.as_uuid(),
-                kind: j.kind,
-                status: j.status,
-                priority: j.priority,
-                attempts: j.attempts,
-                max_attempts: j.max_attempts,
-                run_after: instant(j.run_after),
-                last_error: j.last_error,
-                payload: j.payload,
-                created_at: instant(j.created_at),
-                updated_at: instant(j.updated_at),
-                finished_at: j.finished_at.map(instant),
+            .map(|j| {
+                let file_fault = j.status == "failed" && is_file_fault(j.last_error.as_deref());
+                JobView {
+                    id: j.id.as_uuid(),
+                    kind: j.kind,
+                    status: j.status,
+                    priority: j.priority,
+                    attempts: j.attempts,
+                    max_attempts: j.max_attempts,
+                    run_after: instant(j.run_after),
+                    payload: j.payload,
+                    created_at: instant(j.created_at),
+                    updated_at: instant(j.updated_at),
+                    finished_at: j.finished_at.map(instant),
+                    file_fault,
+                    last_error: j.last_error,
+                }
             })
             .collect(),
     ))
@@ -118,7 +133,8 @@ async fn list(
     post, path = "/api/admin/jobs/{id}/replay", tag = "admin",
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Job id")),
-    responses((status = 204), (status = 404), (status = 422, description = "job_not_replayable"))
+    responses((status = 204), (status = 404),
+              (status = 422, description = "job_not_replayable | job_replay_futile"))
 )]
 async fn replay(
     State(state): State<AppState>,
@@ -129,14 +145,20 @@ async fn replay(
     let id: JobId = parse_id(&raw)?;
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
-        let before: Option<(String, i32, String)> =
-            sqlx::query_as("select status, attempts, kind from app.jobs where id = $1 for update")
-                .bind(id.as_uuid())
-                .fetch_optional(&mut *c)
-                .await?;
-        let Some((status, attempts, kind)) = before else {
+        let before: Option<(String, i32, String, Option<String>)> = sqlx::query_as(
+            "select status, attempts, kind, last_error from app.jobs where id = $1 for update",
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(&mut *c)
+        .await?;
+        let Some((status, attempts, kind, last_error)) = before else {
             return Err(ApiError::NotFound);
         };
+        // MEDIA-14: a job that stopped because of the file itself (damaged, wrong type...)
+        // fails the same way again; the way forward is a corrected upload.
+        if status == "failed" && is_file_fault(last_error.as_deref()) {
+            return Err(ApiError::Unprocessable("job_replay_futile"));
+        }
         if !db::jobs::replay(c, id, now).await? {
             return Err(ApiError::Unprocessable("job_not_replayable"));
         }

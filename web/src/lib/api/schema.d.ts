@@ -3627,6 +3627,14 @@ export interface components {
             media_kind: components["schemas"]["MediaKind"];
             original_name: string;
             purpose: components["schemas"]["FilePurpose"];
+            /**
+             * Format: int64
+             * @description While the file waits to be processed: how many jobs run or wait before it. Absent
+             *     when it is not waiting.
+             */
+            queue_ahead?: number | null;
+            /** @description A ready file that is being processed again (the old preview still plays). */
+            reprocessing?: boolean;
             /** Format: int64 */
             size_bytes: number;
             /** @description `uploading | uploaded | processing | ready | failed | corrupt | rejected`. */
@@ -3869,6 +3877,11 @@ export interface components {
             /** Format: int32 */
             attempts: number;
             created_at: string;
+            /**
+             * @description The job stopped because of the file itself (damaged, wrong type, too large): replaying
+             *     cannot help, a corrected file must be uploaded (MEDIA-14).
+             */
+            file_fault: boolean;
             finished_at?: string | null;
             /** Format: uuid */
             id: string;
@@ -6257,7 +6270,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description job_not_replayable */
+            /** @description job_not_replayable | job_replay_futile */
             422: {
                 headers: {
                     [name: string]: unknown;

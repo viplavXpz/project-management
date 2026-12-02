@@ -128,6 +128,45 @@ async fn replay_requeues_and_audits(pool: PgPool) {
     assert_eq!(w.audit("job.replayed").await.len(), 1);
 }
 
+/// MEDIA-14: a job that failed because of the file itself says so, and replaying it is
+/// refused; a dead job (a system failure) is still replayable.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_failure_that_is_the_files_fault_is_marked_and_not_replayable(pool: PgPool) {
+    let w = world(pool).await;
+    let failed = job(&w, "failed", "b").await; // last_error: unsupported_codec: bad stream
+    let dead = job(&w, "dead", "a").await;
+    let (_, list) = w.get_json("/api/admin/jobs", &w.admin_s).await;
+    let by_id = |id: Uuid| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|j| j["id"] == json!(id))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_id(failed)["file_fault"], true);
+    assert_eq!(by_id(dead)["file_fault"], false);
+    let res = w
+        .call(
+            Method::POST,
+            &format!("/api/admin/jobs/{failed}/replay"),
+            &w.admin_s,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body_json(res).await["error"], "job_replay_futile");
+    let res = w
+        .call(
+            Method::POST,
+            &format!("/api/admin/jobs/{dead}/replay"),
+            &w.admin_s,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn lead_without_settings_manage_gets_404(pool: PgPool) {
     let w = world(pool).await;

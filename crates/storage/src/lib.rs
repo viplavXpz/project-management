@@ -128,12 +128,15 @@ pub trait ObjectStore: Send + Sync {
     /// Starts a multipart upload and returns its upload id.
     async fn create_multipart(&self, key: &str, content_type: &str)
     -> Result<String, StorageError>;
-    /// A URL the browser PUTs one part to.
+    /// A URL the browser PUTs one part to. `content_length` is signed into the URL (SEC-6): a
+    /// PUT of any other length is refused by the store, so a part can never be larger than
+    /// the plan said.
     async fn presign_part(
         &self,
         key: &str,
         upload_id: &str,
         part: u32,
+        content_length: u64,
         ttl: Duration,
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError>;

@@ -592,3 +592,15 @@ fn tools_fixture(name: &str) -> std::path::PathBuf {
         .join("../../web/tests/fixtures/media")
         .join(name)
 }
+
+#[test]
+fn a_model_with_too_many_triangles_is_refused_up_front() {
+    // MEDIA-8: 11 million triangles ran out of memory after 25 minutes; now it is said at once.
+    use worker::pipelines::model::{MAX_MODEL_TRIANGLES, check_triangles};
+    let err = check_triangles(Some(11_000_000)).unwrap_err();
+    assert_eq!(err.code(), "model_too_large");
+    assert!(err.is_permanent());
+    assert!(check_triangles(Some(MAX_MODEL_TRIANGLES)).is_ok());
+    assert!(check_triangles(Some(2_000_000)).is_ok());
+    assert!(check_triangles(None).is_ok());
+}

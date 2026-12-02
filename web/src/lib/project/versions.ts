@@ -4,7 +4,7 @@
  * keep the pages from offering what the API would refuse (capabilities come from `GET /api/me`,
  * the state rules mirror `domain::media`). No `$app` imports, so it is unit-tested in Node.
  */
-import { FILE_FAILURE_TEXT, FILE_FAILED_FALLBACK } from '$lib/admin/errors';
+import { FILE_FAILURE_TEXT, failureSentence } from '$lib/admin/errors';
 import type { FileStudio, ItemStudio, VersionClient, VersionStudio } from '$lib/media/types';
 
 export type MilestoneKind = 'review' | 'internal' | 'delivery';
@@ -98,14 +98,29 @@ export interface FileStatusView {
 }
 
 /** A file's processing state as words, an icon and (for failures) a reason sentence. */
-export function fileStatus(f: Pick<FileStudio, 'status' | 'failure_code'>): FileStatusView {
+export function fileStatus(
+	f: Pick<FileStudio, 'status' | 'failure_code'> & {
+		media_kind?: string | null;
+		queue_ahead?: number | null;
+		reprocessing?: boolean;
+	}
+): FileStatusView {
 	switch (f.status) {
 		case 'uploading':
 			return { label: 'Uploading', icon: '↑', tone: 'busy' };
 		case 'uploaded':
 		case 'processing':
+			// MEDIA-4: how many jobs come first, so a long wait is not a mystery.
+			if (f.queue_ahead != null && f.queue_ahead > 0)
+				return {
+					label: `Waiting in line (${f.queue_ahead} ahead)`,
+					icon: '…',
+					tone: 'busy'
+				};
 			return { label: 'Processing', icon: '…', tone: 'busy' };
 		case 'ready':
+			// MEDIA-19: a queued or running re-process is not "ready" yet; the old preview still works.
+			if (f.reprocessing) return { label: 'Re-processing', icon: '…', tone: 'busy' };
 			return { label: 'Ready', icon: '✓', tone: 'ok' };
 		case 'corrupt':
 			return {
@@ -126,7 +141,7 @@ export function fileStatus(f: Pick<FileStudio, 'status' | 'failure_code'>): File
 				label: 'Failed',
 				icon: '✕',
 				tone: 'bad',
-				reason: FILE_FAILURE_TEXT[f.failure_code ?? ''] ?? FILE_FAILED_FALLBACK
+				reason: failureSentence(f.failure_code, f.media_kind)
 			};
 	}
 }

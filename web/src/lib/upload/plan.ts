@@ -146,8 +146,14 @@ export interface Fingerprint {
 	headSha256: string;
 }
 
+/**
+ * Name, size and the hash of the first MiB. The modified date is kept for the record but is not
+ * compared (MEDIA-9): copying a file to another disk or re-saving its metadata changes it, and
+ * a file with the same name, size and first megabyte is the same file for resuming; the server
+ * re-hashes the whole object afterwards anyway.
+ */
 export function fingerprintsMatch(a: Fingerprint, b: Fingerprint): boolean {
-	return a.name === b.name && a.size === b.size && a.lastModified === b.lastModified && a.headSha256 === b.headSha256;
+	return a.name === b.name && a.size === b.size && a.headSha256 === b.headSha256;
 }
 
 /**
@@ -189,6 +195,17 @@ export function acceptFor(purpose: FilePurpose): string {
 	return extensionsFor(purpose)
 		.map((e) => `.${e}`)
 		.join(',');
+}
+
+/**
+ * Whether `file` is already in the list: the same name and size as an upload that has not
+ * failed (MEDIA-15: choosing a file twice, or dropping a folder again, would upload it twice).
+ */
+export function isDuplicateSelection(
+	file: { name: string; size: number },
+	existing: readonly { name: string; size: number; state: UploadState }[]
+): boolean {
+	return existing.some((e) => e.state !== 'failed' && e.name === file.name && e.size === file.size);
 }
 
 /** The refusal the server would give for this name and size, or null. */

@@ -774,9 +774,9 @@ pub async fn media_status(
 ) -> Result<Option<MediaStatus>, sqlx::Error> {
     let row = sqlx::query(
         "select p.archived_at is not null as archived, \
-                (select count(*) from app.files f where f.project_id = p.id and f.deleted_at is null) as n, \
+                (select count(*) from app.files f where f.project_id = p.id and f.deleted_at is null and f.status <> 'rejected') as n, \
                 (select coalesce(sum(f.size_bytes), 0)::bigint from app.files f \
-                  where f.project_id = p.id and f.deleted_at is null) as bytes \
+                  where f.project_id = p.id and f.deleted_at is null and f.status <> 'rejected') as bytes \
          from app.projects p where p.id = $1",
     )
     .bind(project.as_uuid())

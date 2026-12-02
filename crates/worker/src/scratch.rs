@@ -190,6 +190,89 @@ impl Scratch {
     }
 }
 
+/// A reservation file as found on the shared volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReservationEntry {
+    /// The job it was made for (the last 36 characters of the file name).
+    pub job: Uuid,
+    pub path: PathBuf,
+    /// The job directory it names (second line), when it has one.
+    pub dir: Option<PathBuf>,
+    pub age: std::time::Duration,
+}
+
+/// Every reservation under the shared `.reservations` directory next to `scratch_root`
+/// (every owner's, not only this worker's).
+pub fn reservation_entries(scratch_root: &Path) -> io::Result<Vec<ReservationEntry>> {
+    let shared = scratch_root.parent().unwrap_or(scratch_root);
+    let dir = shared.join(RESERVATIONS_DIR);
+    let mut out = Vec::new();
+    let read = match std::fs::read_dir(&dir) {
+        Ok(r) => r,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    for entry in read {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == LOCK_FILE || name.len() < 36 {
+            continue;
+        }
+        let Some(job) = name.get(name.len() - 36..).and_then(|t| Uuid::parse_str(t).ok()) else {
+            continue;
+        };
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .unwrap_or_default();
+        let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+        let dir = text.lines().nth(1).map(|l| PathBuf::from(l.trim()));
+        out.push(ReservationEntry {
+            job,
+            path: entry.path(),
+            dir,
+            age,
+        });
+    }
+    Ok(out)
+}
+
+/// Remove the reservations (and the job directories they name, when inside `scratch_root`) of
+/// jobs that hold no live lease, older than `min_age`. A worker killed with a container id
+/// that is never used again leaves its reservations behind, and every one shrinks the pool's
+/// capacity until jobs defer for good (RACE-4); a live job's lease is the proof its owner
+/// still runs it. Returns how many reservations were removed.
+pub fn reclaim_orphans(
+    scratch_root: &Path,
+    entries: &[ReservationEntry],
+    live: &std::collections::HashSet<Uuid>,
+    min_age: std::time::Duration,
+) -> io::Result<u64> {
+    let shared = scratch_root.parent().unwrap_or(scratch_root);
+    let _lock = lock(&shared.join(RESERVATIONS_DIR))?;
+    let jobs_root = scratch_root.join(JOBS_DIR);
+    let mut removed = 0;
+    for e in entries {
+        if live.contains(&e.job) || e.age < min_age {
+            continue;
+        }
+        if let Some(dir) = &e.dir
+            && dir.starts_with(&jobs_root)
+            && dir != &jobs_root
+        {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        match std::fs::remove_file(&e.path) {
+            Ok(()) => removed += 1,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(removed)
+}
+
 fn remove(path: &Path) -> io::Result<()> {
     if path.is_dir() {
         std::fs::remove_dir_all(path)
@@ -539,4 +622,39 @@ mod tests {
         assert!(estimate::stores_source(K::ProcessBrief, M::Image));
         assert!(estimate::stores_source(K::ProcessVideo, M::Video));
     }
+
+    #[test]
+    fn reservations_of_dead_owners_are_reclaimed_live_ones_kept() {
+        // RACE-4: a killed container's reservation must not shrink the pool for ever.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("general");
+        let dead_owner = Scratch::with_owner(&root, "old-container-id", Limits::default()).unwrap();
+        let live_owner = Scratch::with_owner(&root, "worker-general", Limits::default()).unwrap();
+        let (dead_job, live_job) = (JobId::new(), JobId::new());
+        let dead = dead_owner.admit(dead_job, 1000).unwrap().unwrap();
+        let dead_dir = dead_owner.job_dir(dead_job).unwrap();
+        std::fs::write(dead_dir.path().join("source"), b"x").unwrap();
+        let live = live_owner.admit(live_job, 500).unwrap().unwrap();
+        // The dead owner's guard is never dropped (the process was killed).
+        std::mem::forget(dead);
+        std::mem::forget(dead_dir);
+        let before = live_owner.available().unwrap();
+
+        let entries = reservation_entries(&root).unwrap();
+        assert_eq!(entries.len(), 2);
+        let alive: std::collections::HashSet<Uuid> = [live_job.as_uuid()].into();
+        // Too young to judge: nothing is removed.
+        assert_eq!(
+            reclaim_orphans(&root, &entries, &alive, std::time::Duration::from_secs(3600)).unwrap(),
+            0
+        );
+        let removed =
+            reclaim_orphans(&root, &entries, &alive, std::time::Duration::ZERO).unwrap();
+        assert_eq!(removed, 1);
+        assert!(live_owner.available().unwrap() >= before, "capacity did not shrink");
+        assert!(!root.join("jobs").join("old_container_id").join(dead_job.to_string()).exists());
+        assert_eq!(reservation_entries(&root).unwrap().len(), 1);
+        drop(live);
+    }
+
 }

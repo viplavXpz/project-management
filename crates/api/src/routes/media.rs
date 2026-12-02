@@ -327,16 +327,101 @@ async fn project_label(c: &mut PgConnection, project: ProjectId) -> Result<Strin
     })
 }
 
-/// Top-level scalar values of the stored probe (no nested tool output).
+/// Scalar facts of the stored probe: the top-level scalars (a still's `tool`, `bands`), plus
+/// the few nested facts the studio reads for videos and models, flattened under plain names
+/// (MEDIA-11: the video and model probes keep their facts one level down, so the summary was
+/// `{}`). No tool output beyond these.
 fn probe_summary(probe: Option<Value>) -> Option<Value> {
-    let Value::Object(map) = probe? else {
+    let root = probe?;
+    let Value::Object(map) = &root else {
         return None;
     };
-    let kept: serde_json::Map<String, Value> = map
-        .into_iter()
-        .filter(|(_, v)| matches!(v, Value::Bool(_) | Value::Number(_) | Value::String(_)))
+    let is_scalar = |v: &Value| matches!(v, Value::Bool(_) | Value::Number(_) | Value::String(_));
+    let mut kept: serde_json::Map<String, Value> = map
+        .iter()
+        .filter(|(_, v)| is_scalar(v))
+        .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let mut take = |name: &str, v: Option<&Value>| {
+        if let Some(v) = v.filter(|v| is_scalar(v)) {
+            kept.entry(name.to_string()).or_insert_with(|| v.clone());
+        }
+    };
+    // Videos: what the worker recorded, then ffprobe's first video stream and the container.
+    let video = map
+        .get("streams")
+        .and_then(Value::as_array)
+        .and_then(|s| {
+            s.iter()
+                .find(|s| s.get("codec_type").and_then(Value::as_str) == Some("video"))
+        });
+    for key in ["codec", "rotation", "source_frames_declared"] {
+        take(key, root.pointer(&format!("/xp/{key}")));
+    }
+    for key in [
+        "profile",
+        "pix_fmt",
+        "color_space",
+        "color_transfer",
+        "color_primaries",
+        "r_frame_rate",
+        "avg_frame_rate",
+    ] {
+        take(key, video.and_then(|v| v.get(key)));
+    }
+    take("container", root.pointer("/format/format_name"));
+    take("bit_rate", root.pointer("/format/bit_rate"));
+    // Models: the source's size and the validator's counts.
+    take("source_triangles", root.pointer("/model/source/triangles"));
+    take("source_vertices", root.pointer("/model/source/vertices"));
+    take("source_bytes", root.pointer("/model/source/bytes"));
+    take("texture_count", root.pointer("/model/source/texture_count"));
+    take("max_texture_edge", root.pointer("/model/source/max_texture_edge"));
+    take("validator_warnings", root.pointer("/model/validator/warnings"));
+    take("generator", root.pointer("/model/validator/generator"));
     Some(Value::Object(kept))
+}
+
+#[cfg(test)]
+mod probe_summary_tests {
+    use super::probe_summary;
+    use serde_json::json;
+
+    #[test]
+    fn videos_and_models_keep_their_facts_in_the_summary() {
+        // MEDIA-11.
+        let video = json!({
+            "streams": [
+                {"codec_type": "audio", "codec_name": "aac"},
+                {"codec_type": "video", "profile": "High", "pix_fmt": "yuv420p",
+                 "color_transfer": "bt709", "r_frame_rate": "24/1", "tags": {"x": "y"}}
+            ],
+            "format": {"format_name": "mov,mp4,m4a", "bit_rate": "1000"},
+            "xp": {"codec": "h264", "rotation": 0, "source_frames_declared": 150}
+        });
+        let s = probe_summary(Some(video)).unwrap();
+        assert_eq!(s["codec"], "h264");
+        assert_eq!(s["pix_fmt"], "yuv420p");
+        assert_eq!(s["container"], "mov,mp4,m4a");
+        assert_eq!(s["source_frames_declared"], 150);
+        assert!(s.get("tags").is_none() && s.get("streams").is_none());
+
+        let model = json!({"model": {
+            "source": {"triangles": 2_000_000, "bytes": 5, "texture_count": 2},
+            "validator": {"warnings": 3, "generator": "Blender"},
+            "renditions": {"glb_web": {"triangles": 1}}
+        }});
+        let s = probe_summary(Some(model)).unwrap();
+        assert_eq!(s["source_triangles"], 2_000_000);
+        assert_eq!(s["validator_warnings"], 3);
+        assert!(s.get("renditions").is_none());
+
+        // A still keeps its top-level scalars as before.
+        let still = json!({"tool": "vips", "bands": 3, "channels": ["R", "G", "B"]});
+        let s = probe_summary(Some(still)).unwrap();
+        assert_eq!(s["tool"], "vips");
+        assert!(s.get("channels").is_none());
+    }
 }
 
 struct Loaded {

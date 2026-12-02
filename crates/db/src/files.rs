@@ -41,6 +41,12 @@ pub struct FileSummary {
     /// EXR files: the view transform of the current renditions (`standard | aces_sdr`);
     /// `None` for other files and for EXRs processed with the default.
     pub exr_view: Option<String>,
+    /// While the file waits for processing: how many jobs of its kind run or wait before it
+    /// (MEDIA-4). `None` when it is not waiting.
+    pub queue_ahead: Option<i64>,
+    /// A ready file whose re-process is queued or running: the old preview still works
+    /// (MEDIA-19).
+    pub reprocessing: bool,
 }
 
 /// A file as client users see it: what the player needs, never the original name, size,
@@ -63,7 +69,19 @@ pub(crate) const FILE_COLS: &str = "f.id as f_id, f.purpose as f_purpose, \
      f.width as f_width, f.height as f_height, f.fps_num as f_fps_num, f.fps_den as f_fps_den, \
      f.frame_count as f_frame_count, f.duration_ms as f_duration_ms, f.has_alpha as f_has_alpha, \
      f.original_name as f_original_name, f.size_bytes as f_size_bytes, f.flags as f_flags, \
-     f.exr_view as f_exr_view";
+     f.exr_view as f_exr_view, \
+     case when f.status in ('uploaded', 'processing') then ( \
+         select (select count(*) from app.jobs q where q.status = 'queued' and q.kind = j.kind \
+                   and q.id <> j.id \
+                   and (q.priority, q.run_after, q.id) < (j.priority, j.run_after, j.id)) \
+              + (select count(*) from app.jobs r where r.status = 'running' and r.kind = j.kind \
+                   and r.id <> j.id) \
+         from app.jobs j where j.status = 'queued' \
+           and j.idempotency_key like 'process:' || f.id::text || ':%' \
+         order by j.created_at desc limit 1) end as f_queue_ahead, \
+     (f.status = 'ready' and exists (select 1 from app.jobs j2 \
+         where j2.idempotency_key like 'process:' || f.id::text || ':%' \
+           and j2.status in ('queued', 'running'))) as f_reprocessing";
 
 /// Client columns of `app.files f` (a strict subset of [`FILE_COLS`]).
 pub(crate) const FILE_CLIENT_COLS: &str = "f.id as f_id, f.media_kind as f_media_kind, \
@@ -105,6 +123,8 @@ pub(crate) fn summary_from(row: &PgRow) -> Result<FileSummary, sqlx::Error> {
         size_bytes: row.try_get("f_size_bytes")?,
         flags: row.try_get("f_flags")?,
         exr_view: row.try_get("f_exr_view")?,
+        queue_ahead: row.try_get("f_queue_ahead")?,
+        reprocessing: row.try_get("f_reprocessing")?,
     })
 }
 
@@ -418,7 +438,7 @@ pub async fn request_reprocess(
 
 /// Enqueue run `run` of the file's pipeline job: key `process:{file}:{run}`, payload
 /// `{"file_id": "…"}` (the worker reads the rest from the file row).
-pub(crate) async fn enqueue_pipeline(
+pub async fn enqueue_pipeline(
     conn: &mut PgConnection,
     studio: domain::ids::StudioId,
     file: FileId,
@@ -427,6 +447,11 @@ pub(crate) async fn enqueue_pipeline(
     now: DateTime<Utc>,
 ) -> Result<JobId, sqlx::Error> {
     let key = format!("process:{file}:{run}");
+    let size: Option<i64> = sqlx::query_scalar("select size_bytes from app.files where id = $1")
+        .bind(file.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await?;
+    let priority = domain::media::job_priority(kind, u64::try_from(size.unwrap_or(0)).unwrap_or(0));
     enqueue(
         conn,
         studio,
@@ -434,7 +459,7 @@ pub(crate) async fn enqueue_pipeline(
             kind,
             payload: json!({ "file_id": file }),
             idempotency_key: &key,
-            priority: 100,
+            priority,
             run_after: now,
         },
         now,

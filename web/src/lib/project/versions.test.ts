@@ -217,3 +217,28 @@ describe('grouping', () => {
 		expect(latestShared([])).toBeNull();
 	});
 });
+
+describe('what a waiting or failed file says (MEDIA-2, 4, 5, 19)', () => {
+	it('says how many are ahead, and that a re-process is under way', () => {
+		const waiting = fileStatus({ status: 'processing', failure_code: null, queue_ahead: 2 });
+		expect(waiting.label).toBe('Waiting in line (2 ahead)');
+		expect(fileStatus({ status: 'processing', failure_code: null, queue_ahead: 0 }).label).toBe('Processing');
+		expect(fileStatus({ status: 'ready', failure_code: null, reprocessing: true }).label).toBe('Re-processing');
+		expect(fileStatus({ status: 'ready', failure_code: null }).label).toBe('Ready');
+	});
+
+	it('words an unreadable file by its kind, never "video" for a still', () => {
+		const image = fileStatus({ status: 'failed', failure_code: 'unsupported_codec', media_kind: 'image' });
+		expect(image.reason).toMatch(/image/);
+		expect(image.reason).not.toMatch(/video/i);
+		const video = fileStatus({ status: 'failed', failure_code: 'unsupported_codec', media_kind: 'video' });
+		expect(video.reason).toMatch(/video/i);
+		expect(fileStatus({ status: 'failed', failure_code: 'incomplete_file', media_kind: 'image' }).reason).toMatch(/cut off/);
+		expect(fileStatus({ status: 'failed', failure_code: 'no_video_track', media_kind: 'video' }).reason).toMatch(/no picture/);
+	});
+
+	it('says when it was the system, not the file', () => {
+		const r = fileStatus({ status: 'failed', failure_code: 'storage_unavailable' }).reason;
+		expect(r).toMatch(/our side/);
+	});
+});

@@ -17,7 +17,7 @@
  */
 import { invalidateAll } from '$app/navigation';
 import { api, postJson, sendJson } from '$lib/api/client';
-import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText } from '$lib/admin/errors';
+import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText, failureSentence } from '$lib/admin/errors';
 import { formatBytes } from '$lib/media/format';
 import type {
 	FilePurpose,
@@ -35,6 +35,7 @@ import {
 	isBusy,
 	milestoneCrossed,
 	precheck,
+	isDuplicateSelection,
 	sentBytes,
 	transition,
 	type UploadEvent,
@@ -272,6 +273,7 @@ export function createUploader(options: UploaderOptions) {
 		const added: UploadItem[] = [];
 		let index = 0;
 		for (const file of files) {
+			const duplicate = isDuplicateSelection(file, items);
 			const item: UploadItem = { id: `${prefix}-${++seq}`, name: file.name, size: file.size, sent: 0, state: 'queued' };
 			items.push(item);
 			const live = items[items.length - 1];
@@ -282,6 +284,14 @@ export function createUploader(options: UploaderOptions) {
 			if (rt.slotName) live.itemName = rt.slotName;
 			runtimes.set(live.id, rt);
 			added.push(live);
+			if (duplicate) {
+				// MEDIA-15: said, not silently uploaded twice.
+				live.state = 'failed';
+				live.canRetry = false;
+				live.error = `${file.name} is already in this list, so this copy was not uploaded.`;
+				say(`${file.name} was already chosen, so it was skipped.`);
+				continue;
+			}
 			const refused = precheck(options.purpose, file.name, file.size);
 			if (refused) {
 				live.state = 'failed';
@@ -551,7 +561,7 @@ export function createUploader(options: UploaderOptions) {
 						live.error =
 							file.status === 'corrupt'
 								? FAILURE_TEXT.corrupt
-								: (FAILURE_TEXT[file.failure_code ?? ''] ?? FAILED_FALLBACK);
+								: failureSentence(file.failure_code, (file as { media_kind?: string }).media_kind);
 						live.canRetry = false;
 						say(`${live.name} could not be prepared. ${live.error}`);
 						return;

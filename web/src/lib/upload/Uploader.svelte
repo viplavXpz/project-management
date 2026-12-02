@@ -195,7 +195,7 @@
 			</button>
 			<span class="drop-hint muted" aria-hidden="true">or drop {multiple ? 'them' : 'it'} here</span>
 			<p class="hint" id="{uid}-hint">
-				{kinds}. Up to 10 GB per file.{#if naming}{' '}Each file becomes its own item, and you name the items next: the client sees those names, never the files’ names.{/if}
+				{kinds}. Up to 10 GiB (about 10.7 GB) per file.{#if naming}{' '}Each file becomes its own item, and you name the items next: the client sees those names, never the files’ names.{/if}
 			</p>
 		</div>
 	{:else if names}

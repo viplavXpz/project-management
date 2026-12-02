@@ -48,6 +48,20 @@ const WARNINGS_KEPT: usize = 20;
 const MAX_KTX_JOBS: usize = 4;
 /// Largest GLB the pipeline takes (W-10).
 pub const MAX_MODEL_BYTES: u64 = 1024 * 1024 * 1024;
+/// More triangles than this exhaust the optimiser's memory (an 11-million-triangle model was
+/// killed on its first attempt after 25 minutes, MEDIA-8): refused up front, with the reason.
+pub const MAX_MODEL_TRIANGLES: u64 = 6_000_000;
+
+/// `model_too_large` when the validator counted more than [`MAX_MODEL_TRIANGLES`].
+pub fn check_triangles(triangles: Option<u64>) -> Result<(), PipelineError> {
+    match triangles {
+        Some(n) if n > MAX_MODEL_TRIANGLES => Err(PipelineError::Permanent(
+            "model_too_large",
+            format!("the model has {n} triangles; at most {MAX_MODEL_TRIANGLES} can be prepared"),
+        )),
+        _ => Ok(()),
+    }
+}
 /// The cleaning tool (deploy/worker-tools/glb-clean.mjs).
 pub const CLEAN_PROGRAM: &str = "glb-clean";
 
@@ -488,6 +502,19 @@ fn tool_error(step: &str, e: ToolError) -> PipelineError {
                 tail(&stderr_tail)
             ),
         ),
+        // Out of memory (killed by the kernel, or Node's heap limit): the model is too heavy,
+        // and a retry runs out the same way (MEDIA-8).
+        ToolError::NonZero {
+            program,
+            code,
+            stderr_tail,
+        } if code.is_none() || tools::out_of_memory(&stderr_tail) => PipelineError::Permanent(
+            "model_too_large",
+            format!(
+                "{program} ({step}) ran out of memory ({code:?}): {}",
+                tail(&stderr_tail)
+            ),
+        ),
         ToolError::NonZero {
             program,
             code,
@@ -607,6 +634,7 @@ pub async fn process(
     }
 
     let report = validate(src, dir, &deadline, cancel).await?;
+    check_triangles(report.triangles)?;
     let source = inspect(src, dir, &deadline, cancel).await?;
     let source_bytes = file_size(src).await?;
 

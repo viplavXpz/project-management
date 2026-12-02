@@ -932,7 +932,7 @@ async fn briefs_have_a_byte_budget(pool: PgPool) {
     let brief = |size: u64| json!({ "purpose": "brief", "filename": "b.pdf", "size": size });
     assert_eq!(
         begin(&w, &w.riya_s, brief(2 * GIB + 1)).await,
-        refused("brief_quota")
+        refused("brief_too_large")
     );
     let (status, _) = begin(&w, &w.riya_s, brief(2 * GIB)).await;
     assert_eq!(status, StatusCode::CREATED);

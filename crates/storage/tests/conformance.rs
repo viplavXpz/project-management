@@ -86,7 +86,14 @@ impl Backend {
     async fn put_part(&self, key: &str, upload_id: &str, part: u32, bytes: Vec<u8>) {
         let presigned = self
             .store()
-            .presign_part(key, upload_id, part, Duration::from_secs(600), Utc::now())
+            .presign_part(
+                key,
+                upload_id,
+                part,
+                u64::try_from(bytes.len()).unwrap(),
+                Duration::from_secs(600),
+                Utc::now(),
+            )
             .await
             .expect("presign_part");
         assert_eq!(presigned.method, "PUT");
@@ -329,7 +336,7 @@ async fn presigned_part_url_expires() {
         .await
         .expect("create");
     let presigned = store
-        .presign_part(&key, &upload_id, 1, Duration::from_secs(1), Utc::now())
+        .presign_part(&key, &upload_id, 1, 4, Duration::from_secs(1), Utc::now())
         .await
         .expect("presign");
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -666,4 +673,43 @@ fn disposition_header_encodes_rfc6266() {
         d.header_value(),
         "attachment; filename=\"download\"; filename*=UTF-8''download"
     );
+}
+
+/// SEC-6: the part length is signed, so a PUT of another length is refused and the one of the
+/// planned length goes through.
+#[tokio::test]
+async fn presigned_part_url_fixes_the_length() {
+    let (store, _) = s3().await;
+    let key = format!("{}/original", prefix());
+    let upload_id = store
+        .create_multipart(&key, "image/png")
+        .await
+        .expect("create");
+    let presigned = store
+        .presign_part(&key, &upload_id, 1, 8, Duration::from_secs(600), Utc::now())
+        .await
+        .expect("presign");
+    let http = reqwest::Client::new();
+    let too_long = http
+        .put(&presigned.url)
+        .body(vec![1u8; 4096])
+        .send()
+        .await
+        .expect("PUT");
+    assert!(
+        too_long.status().is_client_error(),
+        "a longer part must be refused, got {}",
+        too_long.status()
+    );
+    let exact = http
+        .put(&presigned.url)
+        .body(vec![1u8; 8])
+        .send()
+        .await
+        .expect("PUT");
+    assert!(exact.status().is_success(), "{}", exact.status());
+    let parts = store.list_parts(&key, &upload_id).await.expect("list");
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].size, 8);
+    store.abort_multipart(&key, &upload_id).await.expect("abort");
 }

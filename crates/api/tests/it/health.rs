@@ -84,6 +84,7 @@ impl ObjectStore for DownStore {
         _: &str,
         _: &str,
         _: u32,
+        _: u64,
         _: Duration,
         _: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {

@@ -58,6 +58,16 @@ pub fn check_type(declared: domain::media::SourceFormat, head: &[u8]) -> Result<
                 other.key()
             ),
         ),
+        // A format we know by name but do not process (MKV, AVI, GIF...): a file of another
+        // type, not a damaged one (MEDIA-1).
+        None if domain::media::sniff_unsupported(head).is_some() => PipelineError::Permanent(
+            "type_mismatch",
+            format!(
+                "declared {}, content looks like {}",
+                declared.key(),
+                domain::media::sniff_unsupported(head).unwrap_or("another type")
+            ),
+        ),
         // Text (an OBJ, a CSV, a log renamed): a file of another type.
         None if looks_like_text(head) => PipelineError::Permanent(
             "type_mismatch",
@@ -123,6 +133,19 @@ mod tests {
             "type_mismatch",
             "a text file renamed is another type"
         );
+        // MEDIA-1: a renamed MKV or AVI is another type, not a damaged file.
+        for foreign in [
+            &[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81][..],
+            b"RIFF\0\0\0\0AVI LIST",
+        ] {
+            assert_eq!(
+                check_type(SourceFormat::Mp4, foreign).unwrap_err().code(),
+                "type_mismatch"
+            );
+        }
+        // BigTIFF and a fragmented MP4 are what they say.
+        assert!(check_type(SourceFormat::Tiff, b"II+\0\x08\0\0\0").is_ok());
+        assert!(check_type(SourceFormat::Mp4, b"\0\0\0\x18styp msdh\0\0\0\0").is_ok());
         assert!(check_type(SourceFormat::Mov, b"\0\0\0\x18ftypisom\0\0\0\0").is_ok());
         assert!(check_type(SourceFormat::Other, &random).is_ok());
     }

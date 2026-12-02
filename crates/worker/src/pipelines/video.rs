@@ -144,7 +144,14 @@ pub fn parse_probe(text: &str) -> Result<VideoProbe, PipelineError> {
                     .unwrap_or(0)
                     == 0
         })
-        .ok_or_else(|| unsupported("no video stream"))?;
+        .ok_or_else(|| {
+            // Audio only (an m4a renamed .mp4, MEDIA-2): a file with nothing to show.
+            if streams.iter().any(|s| is_type(s, "audio")) {
+                PipelineError::Permanent("no_video_track", "the file has audio but no video".into())
+            } else {
+                unsupported("no video stream")
+            }
+        })?;
     let has_audio = streams.iter().any(|s| is_type(s, "audio"));
 
     let dim = |k: &str| {
@@ -667,6 +674,9 @@ fn tool_error(step: &str, e: ToolError) -> PipelineError {
             } else if code.is_none() {
                 // Killed by a signal (out of memory, for example): may work next time.
                 PipelineError::Transient("tool_crashed", detail)
+            } else if tools::input_truncated(&stderr_tail) {
+                // A file with no index or cut short: damaged, not an unknown codec (MEDIA-2).
+                PipelineError::Permanent("incomplete_file", detail)
             } else {
                 PipelineError::Permanent("unsupported_codec", detail)
             }
@@ -691,6 +701,20 @@ async fn tool(
     timeout: Duration,
     step: &str,
 ) -> Result<Vec<u8>, PipelineError> {
+    tool_full(ctx, program, args, timeout, step)
+        .await
+        .map(|o| o.stdout)
+}
+
+/// As [`tool`], keeping what the tool printed on stderr (a decoder that coped with damaged
+/// data still says so, MEDIA-3).
+async fn tool_full(
+    ctx: &JobCtx<'_>,
+    program: &'static str,
+    args: Vec<OsString>,
+    timeout: Duration,
+    step: &str,
+) -> Result<tools::ToolOutput, PipelineError> {
     let run = ToolRun {
         program,
         args,
@@ -700,7 +724,6 @@ async fn tool(
     };
     tools::run(run, &ctx.cancel)
         .await
-        .map(|o| o.stdout)
         .map_err(|e| tool_error(step, e))
 }
 
@@ -758,6 +781,8 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
         )?;
     }
     let steps = u32::try_from(ladder.len()).unwrap_or(3);
+    // What the container says it holds, before any packet count of ours.
+    let declared_frames = probe.frame_count;
 
     let budget = tool_timeout(
         JobKind::ProcessVideo,
@@ -790,10 +815,11 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
     let mut top: Option<(PathBuf, u32, u32)> = None;
     let mut frame_count: Option<u64> = None;
     let (timescale, ticks) = probe.fps.track_timescale();
+    let mut damaged = false;
     for (kind, short_edge) in &ladder {
         let path = ctx.dir.path().join(format!("{}.mp4", kind.key()));
         let timeout = remaining(deadline, kind.key())?;
-        tool(
+        let made = tool_full(
             ctx,
             "ffmpeg",
             proxy_args(&probe, *short_edge, threads, &src, &path),
@@ -801,6 +827,7 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
             kind.key(),
         )
         .await?;
+        damaged |= tools::decode_damage(&made.stderr_tail);
         let frames = proxy_frames(ctx, &path, deadline).await?;
         match frame_count {
             None => frame_count = Some(frames),
@@ -882,6 +909,20 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
     });
 
     let mut flags = Vec::new();
+    // MEDIA-3: a source that decodes with errors, or that has fewer frames than its index says
+    // (an upload cut off after the index), still gets a preview, with a flag.
+    if damaged {
+        flags.push("decode_errors".to_string());
+    }
+    if declared_frames.is_some_and(|d| source_incomplete(d, frame_count)) {
+        flags.push("source_incomplete".to_string());
+    }
+    // MEDIA-12: yuv420p needs even sizes, so an odd source is shown one pixel smaller.
+    if let Some((_, edge)) = ladder.first()
+        && size_rounded(&probe, proxy_size(&probe, *edge))
+    {
+        flags.push("size_rounded".to_string());
+    }
     if probe.vfr {
         flags.push("vfr_source".to_string());
     }
@@ -914,6 +955,20 @@ pub async fn run(ctx: &JobCtx<'_>) -> Result<Outcome, PipelineError> {
         },
         renditions,
     })
+}
+
+/// Whether the proxy has clearly fewer frames than the source declares (MEDIA-3: a 150-frame
+/// MP4 cut off at frame 72). An edit list may hide a frame or two, so a small shortfall (the
+/// larger of two frames and one percent) is not a cut-off.
+pub fn source_incomplete(declared: u64, shown: u64) -> bool {
+    declared > shown && declared - shown > (declared / 100).max(2)
+}
+
+/// Whether the smallest proxy, made from a source that is no taller than the first step (so
+/// it is not scaled down), is not the size of the source: the source has an odd side
+/// (MEDIA-12).
+pub fn size_rounded(probe: &VideoProbe, proxy: (u32, u32)) -> bool {
+    probe.width.min(probe.height) <= 720 && proxy != (probe.width, probe.height)
 }
 
 /// The manifest stored on the sprite rendition (D15). All sheets are one JPEG, stacked top to

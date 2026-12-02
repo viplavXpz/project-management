@@ -857,6 +857,12 @@ where
             .execute(&mut *tx)
             .await?;
             upsert_gc(&mut tx, studio, &[object_key], "upload_abandoned", now).await?;
+            // MEDIA-7: the slot this upload's begin created goes with it.
+            sqlx::query("select app.upload_release_slot($1, $2)")
+                .bind(session)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         changed += 1;

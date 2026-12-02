@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
 	import { api, sendJson } from '$lib/api/client';
+	import { DOWNLOAD_UNAVAILABLE, openHiddenFrame, saveFromUrl } from '$lib/media/download';
 	import { flagSentences } from '$lib/admin/errors';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
@@ -135,17 +136,19 @@
 
 	async function download(row: Row) {
 		messages[row.id] = '';
+		let unavailable = false;
 		const result = await mutator.run<DownloadLink>(
 			() => api(fetch, downloadPath(project, row.id), { method: 'POST' }),
 			{
 				invalidate: false,
-				onOk: (link) => {
-					// An attachment: the browser saves it and stays on this page.
-					if (link?.url) window.location.assign(link.url);
+				onOk: async (link) => {
+					// CLIENT-10: probed first, saved in a hidden frame; the page never navigates away.
+					if (link?.url && (await saveFromUrl(link.url, { fetch, open: openHiddenFrame })) === 'unavailable')
+						unavailable = true;
 				}
 			}
 		);
-		messages[row.id] = messageOf(result);
+		messages[row.id] = unavailable ? DOWNLOAD_UNAVAILABLE : messageOf(result);
 	}
 
 	async function remove(row: Row) {

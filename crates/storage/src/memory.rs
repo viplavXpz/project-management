@@ -136,6 +136,7 @@ impl ObjectStore for MemoryStore {
         key: &str,
         upload_id: &str,
         part: u32,
+        _content_length: u64,
         ttl: Duration,
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {

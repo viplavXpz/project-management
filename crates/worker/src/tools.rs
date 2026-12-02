@@ -60,6 +60,49 @@ pub fn resources_exhausted(stderr: &str) -> bool {
         || stderr.contains("EAGAIN")
 }
 
+/// Whether a tool's error output says the input ends too early (a cut-off upload or copy, MEDIA-2):
+/// ffmpeg's `moov atom not found`, libvips' `premature end`, libpng and libtiff read errors.
+pub fn input_truncated(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    [
+        "moov atom not found",
+        "partial file",
+        "premature end",
+        "unexpected end of file",
+        "unexpected eof",
+        "truncated",
+        "not enough image data",
+        "end of file",
+        "failed to read scanline",
+        "failed to read tile",
+        "read error",
+    ]
+    .iter()
+    .any(|m| s.contains(m))
+}
+
+/// Whether a tool that still succeeded reported damaged picture data (MEDIA-3): libvips warns
+/// `error in tile` and `premature end of JPEG image`, ffmpeg's decoders report errors while
+/// decoding, missing references or invalid data.
+pub fn decode_damage(stderr: &str) -> bool {
+    let s = stderr.to_ascii_lowercase();
+    input_truncated(&s)
+        || [
+            "error in tile",
+            "error while decoding",
+            "invalid data found",
+            "corrupt",
+            "concealing",
+            "invalid nal",
+            "missing reference picture",
+            "non-existing pps",
+            "decode_slice_header error",
+            "no frame!",
+        ]
+        .iter()
+        .any(|m| s.contains(m))
+}
+
 /// Whether a tool's error output says it ran out of memory.
 pub fn out_of_memory(stderr: &str) -> bool {
     stderr.contains("bad_alloc")
@@ -298,5 +341,33 @@ mod unix {
         unsafe {
             libc::kill(-pgid, libc::SIGKILL);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_tool_messages_are_told_apart() {
+        // MEDIA-2: what ffprobe says about an MP4 with no index, and libvips about cut stills.
+        assert!(input_truncated(
+            "[mov,mp4,m4a,3gp,3g2,mj2 @ 0x5] moov atom not found\n/fx/t.mp4: Invalid data found when processing input"
+        ));
+        assert!(input_truncated(
+            "(vips:34): VIPS-WARNING **: VipsJpeg: premature end of JPEG image"
+        ));
+        assert!(!input_truncated("Unknown encoder 'libx265'"));
+        // MEDIA-3: warnings of a run that still succeeded.
+        assert!(decode_damage(
+            "(vips:27): VIPS-WARNING **: 03:58:57.914: error in tile 0 x 0"
+        ));
+        assert!(decode_damage(
+            "[h264 @ 0x1] error while decoding MB 10 20, bytestream -5"
+        ));
+        assert!(!decode_damage(""));
+        assert!(!decode_damage(
+            "deprecated pixel format used, make sure you did set range correctly"
+        ));
     }
 }

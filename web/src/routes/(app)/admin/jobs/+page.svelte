@@ -2,6 +2,7 @@
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
 	import { jobKindLabel, splitJobError } from '$lib/project/files';
+	import { failureSentence } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
@@ -18,8 +19,11 @@
 		return typeof p?.file_id === 'string' ? p.file_id : null;
 	}
 
-	/** What a job's status means, in words (QA3-5). */
-	function statusSentence(status: string): string {
+	/** What a job's status means, in words (QA3-5). A failure of the file itself says what to do (MEDIA-14). */
+	function statusSentence(job: JobView): string {
+		const status = job.status;
+		if (job.file_fault)
+			return `The file could not be processed, and trying again would fail the same way. ${failureSentence(splitJobError(job.last_error).code)}`;
 		if (status === 'dead') return 'Stopped: it failed on every attempt. It will not run again unless you replay it.';
 		if (status === 'failed') return 'Stopped for good: trying again would not fix it. Replay it once the cause is fixed.';
 		if (status === 'queued') return 'Waiting in the queue to run again.';
@@ -62,9 +66,11 @@
 			<li class="card job" data-testid="job-row">
 				<h2 class="title" data-focus-title>
 					{jobKindLabel(job.kind)}
-					<span class="badge" class:dead={job.status === 'dead'}>{job.status === 'dead' ? 'Dead' : 'Failed'}</span>
+					<span class="badge" class:dead={job.status === 'dead'}
+						>{job.status === 'dead' ? 'Dead (system)' : job.file_fault ? 'File problem' : 'Failed'}</span
+					>
 				</h2>
-				<p class="state" data-testid="job-state">{statusSentence(job.status)}</p>
+				<p class="state" data-testid="job-state">{statusSentence(job)}</p>
 				<dl class="facts">
 					{#if file}
 						<div><dt>File</dt><dd><code>{file}</code></dd></div>
@@ -84,7 +90,7 @@
 						<pre class="error">{err.detail}</pre>
 					</details>
 				{/if}
-				{#if !data.previewing}
+				{#if !data.previewing && !job.file_fault}
 					<div class="actions">
 						<button class="btn secondary small" type="button" aria-disabled={busy} onclick={() => replay(job)}>
 							Replay <span class="sr-only">{jobKindLabel(job.kind)} job</span>
