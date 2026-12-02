@@ -157,14 +157,21 @@ test('approve_warns_about_sent_comments_not_made', async ({ page, request }) => 
 	expect(sent.status()).toBe(200);
 	await open(page, `/projects/${f.project_id}/versions/${f.version_id}`);
 	const actions = page.getByTestId('review-actions');
-	await actions.getByRole('button', { name: /^Approve/ }).click();
+	// After sending, approving is not the thing to do: it is in the bar's "...".
+	const approve = async () => {
+		await actions.getByRole('button', { name: 'More for Review' }).click();
+		await page.getByRole('menuitem', { name: 'Approve this version' }).click();
+	};
+	await approve();
 	const ask = dialog(page, /^Approve /);
-	await expect(ask).toContainText('1 comment you sent is not made yet');
-	await ask.getByRole('button', { name: 'Cancel' }).click();
+	// M5: the one that will not be made, in its own words.
+	await expect(ask.getByTestId('approve-missing')).toContainText('This will not be made:');
+	await expect(ask.getByTestId('approve-missing')).toContainText('Make the cap darker');
+	await ask.getByRole('button', { name: 'Go back' }).click();
 	await expect(ask).toBeHidden();
-	await actions.getByRole('button', { name: /^Approve/ }).click();
+	await approve();
 	await ask.getByTestId('approve-confirm').click();
-	await expect(toast(page, 'Approved. The review of this milestone is complete.')).toBeVisible();
+	await expect(actions).toContainText('Approved by you');
 });
 
 test('whatsapp_can_be_switched_off_while_email_is_muted', async ({ page, request }) => {

@@ -45,9 +45,8 @@ async function glbWebRendition(page: Page, f: ReviewFixture): Promise<string> {
 	return m.sources.find((s: { rendition: string }) => s.rendition === 'glb_web').rendition_id;
 }
 
-/** Turn Pin mode on and click the middle of the model, then write the comment. */
+/** Click the middle of the model (no button first), then write the comment. */
 async function pinAtCentre(page: Page, body: string) {
-	await page.getByTestId('pin-mode').click();
 	const box = (await page.locator('[data-testid="model-viewer"] canvas').boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	const composer = page.getByTestId('composer');
@@ -194,9 +193,6 @@ test('pin_by_keyboard', async ({ page, request }) => {
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
 	await waitForModel(page);
-	await page.getByTestId('pin-mode').focus();
-	await page.keyboard.press('Enter');
-	await expect(page.getByTestId('pin-hint')).toBeVisible();
 	// Enter on the model pins the centre of the picture.
 	await page.getByRole('application').focus();
 	await page.keyboard.press('Enter');
@@ -215,7 +211,9 @@ test('snapshot_fallback_without_worker', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	const card = page.locator(`[data-comment="${(f as ReviewFixture & { pin_comment: string }).pin_comment}"]`);
+	const card = page.locator(`[data-testid="comment-card"][data-comment="${(f as ReviewFixture & { pin_comment: string }).pin_comment}"]`);
+	// The chosen comment shows the view it was written on.
+	await card.locator('.open').click();
 	const thumb = card.getByTestId('snapshot-thumb');
 	await expect(thumb).toBeVisible();
 	// No snapshot yet: the card shows the file's own picture (or its icon), never a broken image.
@@ -232,6 +230,7 @@ test('snapshot_shows_after_worker @pipeline', async ({ page, request }) => {
 		.poll(
 			async () => {
 				await openReview(page, f);
+				await page.locator(`[data-comment="${id}"] .open`).click();
 				return page.locator(`[data-comment="${id}"]`).getByTestId('snapshot-thumb').getAttribute('data-fallback');
 			},
 			{ timeout: 120_000, intervals: [3_000] }
@@ -265,6 +264,6 @@ test('poster_shows_on_model_card @pipeline', async ({ page, request }) => {
 		)
 		.toBe(true);
 	await openReview(page, f);
-	// The filmstrip's tile for the model is its poster.
+	// The strip's tile for the model is its poster.
 	await expect(page.getByRole('button', { name: /3d model/i }).first().locator('img')).toBeVisible();
 });

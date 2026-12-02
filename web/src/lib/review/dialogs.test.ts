@@ -1,24 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-	approveBoxLabel,
 	checkedLine,
 	recordKind,
 	recordPayload,
 	sendPayload,
 	submitBatch,
+	submitSend,
 	type BatchShown
 } from './dialogs';
 
 const agreed = { via: 'call' as const, agreed_on: '2026-12-02', note: 'Agreed on the call.' };
 
 describe('send_payload_is_what_was_shown', () => {
-	it('sends the ids the dialog showed, and only the ticked items', () => {
+	it('sends the ids the dialog showed, what is ticked of them, and the round it named', () => {
 		const shown: BatchShown = { comments: ['c1', 'c2'], verdicts: ['v1'] };
-		expect(sendPayload(shown, { i1: true, i2: false })).toEqual({
+		expect(sendPayload(shown, ['c2', 'gone'], ['i1'], 1)).toEqual({
 			drafts: ['c1', 'c2'],
+			chosen: ['c2'],
 			verdicts: ['v1'],
-			approve_items: ['i1']
+			approve_items: ['i1'],
+			joins_round: 1
 		});
+		expect(sendPayload(shown, ['c1'], [], null)).not.toHaveProperty('joins_round');
+	});
+	it('reads round_changed: what it would use now, and nothing was sent', async () => {
+		const body = { error: 'round_changed', joins_round: null, round_next: { number: 2, limit: 3, extra: false } };
+		const fetchFn = (async () => new Response(JSON.stringify(body), { status: 409 })) as unknown as typeof fetch;
+		const a = await submitSend(fetchFn, '/send', {});
+		expect(a.changed).toBeNull();
+		expect(a.round).toEqual({ joins_round: null, round_next: { number: 2, limit: 3, extra: false } });
 	});
 });
 
@@ -52,13 +62,13 @@ describe('batch_changed_rerenders', () => {
 			});
 		}) as unknown as typeof fetch;
 		let shown: BatchShown = { comments: ['c1'], verdicts: [] };
-		const first = await submitBatch(fetchFn, '/send', sendPayload(shown, {}), 'drafts');
+		const first = await submitBatch(fetchFn, '/send', sendPayload(shown, ['c1'], [], null), 'drafts');
 		expect(first.changed).toEqual({ comments: ['c1', 'c3'], verdicts: [] });
 		expect(first.res.status).toBe(409);
 		shown = first.changed!;
-		const second = await submitBatch(fetchFn, '/send', sendPayload(shown, {}), 'drafts');
+		const second = await submitBatch(fetchFn, '/send', sendPayload(shown, ['c1'], [], null), 'drafts');
 		expect(second.changed).toBeNull();
-		expect(calls[1]).toEqual({ drafts: ['c1', 'c3'], verdicts: [], approve_items: [] });
+		expect(calls[1]).toEqual({ drafts: ['c1', 'c3'], chosen: ['c1'], verdicts: [], approve_items: [] });
 	});
 
 	it('reads the logged list of a recorded round', async () => {
@@ -83,12 +93,9 @@ describe('recorded answer without comments (gate P-2)', () => {
 });
 
 describe('send_dialog_wording', () => {
-	it('has no double colon in a check line and one shape for every approve box (P-16, QA-8)', () => {
+	it('has no double colon in a check line (P-16)', () => {
 		const line = checkedLine('#4 · Riya: Make the cap darker');
 		expect(line).toBe('Looks good · #4 · Riya: Make the cap darker');
 		expect(line.match(/:/g)).toHaveLength(1);
-		expect(approveBoxLabel('Hero 16:9', true)).toBe('Hero 16:9');
-		expect(approveBoxLabel('Packshot', false)).toBe('Packshot (no comments yet)');
-		expect(approveBoxLabel('Packshot', false)).not.toMatch(/: /);
 	});
 });

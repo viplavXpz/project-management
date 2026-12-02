@@ -52,13 +52,13 @@
 
 <article class="request-card" data-testid="request-card">
 	<h3 data-focus-title>{label}</h3>
-	<p>Extra round requested. The studio can read it; work starts once a Lead accepts it.</p>
+	<p>The client asked for an extra round. You can read it; work starts once it is accepted.</p>
 	{#if canDecide}
 		<div class="actions">
-			<button type="button" class="btn primary" aria-disabled={mutator.busy} onclick={() => !mutator.busy && decide('approve')}>
+			<button type="button" class="btn quiet" aria-disabled={mutator.busy} onclick={() => !mutator.busy && decide('approve')}>
 				Accept extra round
 			</button>
-			<button type="button" class="btn secondary" onclick={() => (declining = true)}>Decline</button>
+			<button type="button" class="btn text" onclick={() => (declining = true)}>Decline</button>
 		</div>
 	{/if}
 	{#if !declining}<FormMessage {message} />{/if}
@@ -67,7 +67,7 @@
 <Dialog bind:open={declining} title="Decline the extra round?" size="sm" dismissible={!mutator.busy}>
 	<label class="form-row">
 		<span>Reason (the client reads it)</span>
-		<textarea bind:value={note} maxlength="500" rows="3" required></textarea>
+		<textarea class="input" bind:value={note} maxlength="500" rows="3" required></textarea>
 	</label>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
@@ -83,13 +83,15 @@
 
 <style>
 	.request-card {
-		border: 1px dashed var(--border);
-		border-radius: 0.5rem;
-		padding: 0.75rem 1rem;
+		padding: var(--space-3) var(--space-4) var(--space-4);
+		border-bottom: 1px solid var(--border);
 	}
 	.request-card h3 {
 		margin: 0;
-		font-size: 15px;
+		font: var(--t-strong);
+	}
+	.request-card p {
+		margin: var(--space-1) 0 var(--space-3);
 	}
 	.actions {
 		display: flex;

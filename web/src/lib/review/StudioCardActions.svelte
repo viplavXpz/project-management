@@ -1,23 +1,33 @@
 <!--
-	The studio's controls on one comment card of the review page (Plan 4 Slice E): who it is
-	assigned to, Assign (a Lead; `AssigneePicker`, or "Assign to me"), and the status actions the
-	rules allow (Start, Not changing with a reason the client reads, Reopen, Resolve). It shows
-	only what the API will accept: `allowedActions` follows the transition table, rows of a
-	pending extra round show "Waiting for a Lead to accept the extra round" instead, and
-	`resolve_own` holders see the actions only on comments assigned to them. Everything it reads
-	from the page comes through `studio-context`; every write is `invalidate: false` followed by
-	the page's `changed()`, so the player never reloads.
+	The studio's controls on one comment: who has it (click the name to give it to someone else), and for
+	the person who makes it the strip **Not started / In progress / Done** ("Done" = made, waiting for the
+	next version; the client sees it as fixed only once that version is shared). A Lead finds the same in
+	"..." on other people's comments, with Not changing (a reason the client reads), Reopen and Resolve.
+
+	It shows only what the API accepts: `allowedActions` follows the transition table, and comments of an
+	extra round nobody has answered show that they wait and nothing else. Everything it reads from the
+	page comes through `studio-context`; every write is `invalidate: false` followed by the page's
+	`changed()`, so the player never reloads.
 -->
 <script lang="ts">
 	import { api, sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import OverflowMenu from '$lib/ui/OverflowMenu.svelte';
+	import { CHEVRON_DOWN } from '$lib/ui/icons';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
+	import { firstName } from '$lib/project/contact';
 	import AssigneePicker from './AssigneePicker.svelte';
 	import { allowedActions, reopenLabel } from './board';
 	import { getStudioContext } from './studio-context';
 	import type { CommentStudio } from './types';
 
-	let { comment, compact = false }: { comment: CommentStudio; compact?: boolean } = $props();
+	let { comment, more = [] }: {
+		comment: CommentStudio;
+		/** The card's own rare actions, in the same menu. */
+		more?: MenuEntry[];
+	} = $props();
 
 	const ctx = getStudioContext();
 	const mutator = useMutator();
@@ -27,147 +37,145 @@
 	let message = $state('');
 	let people = $state<{ user_id: string; name: string }[] | null>(null);
 
+	const what = $derived(comment.number != null ? `comment ${comment.number}` : 'note');
 	const assigneeId = $derived(comment.assignee?.user_id ?? null);
-	const rounds = $derived(
-		ctx ? [...ctx.waitingRounds].map((id) => ({ id, extra_status: 'pending' as const })) : []
-	);
+	const isMine = $derived(!!ctx && assigneeId === ctx.me);
+	const rounds = $derived(ctx ? [...ctx.waitingRounds].map((id) => ({ id, extra_status: 'pending' as const })) : []);
 	const actions = $derived(allowedActions(comment, !!ctx?.mayAssign, rounds));
-	/** `comment.resolve_any`, or `comment.resolve_own` on a comment assigned to me. */
-	const mayAct = $derived(!!ctx && (ctx.mayResolveAny || (ctx.mayResolveOwn && assigneeId === ctx.me)));
+	/** `comment.resolve_any`, or `comment.resolve_own` on a comment given to me. */
+	const mayAct = $derived(!!ctx && (ctx.mayResolveAny || (ctx.mayResolveOwn && isMine)));
 	const sent = $derived(comment.status !== 'logged' && comment.status !== 'pending');
-	const assigneeText = $derived(
-		!comment.assignee
-			? 'Not assigned'
-			: assigneeId
-				? `Assigned to ${comment.assignee.name}`
-				: 'Assigned'
-	);
+	const client = $derived(comment.side === 'client');
+	const workable = $derived(client && (comment.status === 'open' || comment.status === 'in_progress' || comment.status === 'reopened'));
+	const step = $derived(comment.done ? 'done' : comment.status === 'in_progress' ? 'in_progress' : 'not_started');
+	const STEPS = [
+		['not_started', 'Not started'],
+		['in_progress', 'In progress'],
+		['done', 'Done']
+	] as const;
 
-	async function loadPeople() {
-		if (people || !ctx?.canSeeNames) return;
-		const res = await api(fetch, `/api/projects/${encodeURIComponent(ctx.projectId)}/assignable`);
-		people = res.ok ? ((await res.json()) as { user_id: string; name: string }[]) : [];
-	}
+	const base = $derived(ctx ? `/api/projects/${encodeURIComponent(ctx.projectId)}/comments/${encodeURIComponent(comment.id)}` : '');
 
 	async function openPicker() {
 		picking = !picking;
-		if (picking) await loadPeople();
+		if (!picking || people || !ctx?.canSeeNames) return;
+		const res = await api(fetch, `/api/projects/${encodeURIComponent(ctx.projectId)}/assignable`).catch(() => null);
+		people = res?.ok ? ((await res.json()) as { user_id: string; name: string }[]) : [];
 	}
 
-	async function assign(userId: string | null, trigger: HTMLElement | null = null) {
-		if (!ctx) return;
+	async function save(call: () => Promise<Response>, done?: string, undo?: () => Promise<Response>) {
+		if (!ctx || mutator.busy) return false;
 		message = '';
-		const result = await mutator.run(
-			() =>
-				sendJson(
-					fetch,
-					'PUT',
-					`/api/projects/${encodeURIComponent(ctx.projectId)}/comments/${encodeURIComponent(comment.id)}/assignee`,
-					{ user_id: userId }
-				),
-			{ invalidate: false, trigger, done: userId ? 'Assigned.' : 'Assignment removed.' }
-		);
-		if (result.status === 'ok') {
-			picking = false;
-			ctx.changed();
-		} else if (result.status === 'error') message = messageOf(result);
+		const result = await mutator.run(call, {
+			invalidate: false,
+			done,
+			undo: undo
+				? async () => {
+						const res = await undo();
+						ctx.changed();
+						return res;
+					}
+				: undefined
+		});
+		if (result.status === 'ok') ctx.changed();
+		else if (result.status === 'error') message = messageOf(result);
+		return result.status === 'ok';
 	}
 
-	async function act(action: 'start' | 'not_changing' | 'reopen' | 'resolve', trigger: HTMLElement | null = null) {
-		if (!ctx) return;
-		message = '';
-		const result = await mutator.run(
-			() =>
-				sendJson(
-					fetch,
-					'POST',
-					`/api/projects/${encodeURIComponent(ctx.projectId)}/comments/${encodeURIComponent(comment.id)}/status`,
-					action === 'not_changing' ? { action, reason: reason.trim() } : { action }
-				),
-			{
-				invalidate: false,
-				trigger,
-				done: { start: 'Started.', not_changing: 'Marked as not changing.', reopen: 'Reopened.', resolve: 'Resolved.' }[action]
-			}
-		);
-		if (result.status === 'ok') {
+	const put = (userId: string | null) => () => sendJson(fetch, 'PUT', `${base}/assignee`, { user_id: userId });
+	async function assign(userId: string | null) {
+		const before = assigneeId;
+		const name = people?.find((p) => p.user_id === userId)?.name;
+		const done = userId ? `Given to ${userId === ctx?.me ? 'you' : name ? firstName(name) : 'them'}` : 'Taken back';
+		if (await save(put(userId), done, put(before))) picking = false;
+	}
+
+	const status = (action: string) => () =>
+		sendJson(fetch, 'POST', `${base}/status`, action === 'not_changing' ? { action, reason: reason.trim() } : { action });
+	const done = (on: boolean) => () => sendJson(fetch, 'PUT', `${base}/done`, { done: on });
+
+	async function go(to: 'not_started' | 'in_progress' | 'done') {
+		if (to === step) return;
+		if (to === 'done') return void (await save(done(true), 'Done, waiting for the next version', done(false)));
+		if (comment.done && !(await save(done(false)))) return;
+		if (to === 'in_progress' && comment.status !== 'in_progress') await save(status('start'));
+		else if (to === 'not_started' && comment.status === 'in_progress') await save(status('reopen'));
+	}
+
+	async function notChanging() {
+		if (reason.trim() === '') return;
+		if (await save(status('not_changing'), 'The client reads your reason')) {
 			reasoning = false;
 			reason = '';
-			ctx.changed();
-		} else if (result.status === 'error') message = messageOf(result);
+		}
 	}
+
+	const menu = $derived.by<MenuEntry[]>(() => {
+		if (!mayAct || actions.waiting) return more;
+		const out: MenuEntry[] = [];
+		if (!isMine && workable) {
+			if (actions.start) out.push({ label: 'Start', onselect: () => void go('in_progress') });
+			out.push(
+				comment.done
+					? { label: 'Not done after all', onselect: () => void save(done(false)) }
+					: { label: 'Done', onselect: () => void go('done') }
+			);
+		}
+		if (actions.notChanging) out.push({ label: 'Not changing…', onselect: () => (reasoning = true) });
+		if (actions.reopen && !(isMine && comment.status === 'in_progress')) {
+			out.push({ label: reopenLabel(comment.status), onselect: () => void save(status('reopen'), 'Reopened') });
+		}
+		if (actions.resolve) out.push({ label: 'Resolve', onselect: () => void save(status('resolve'), 'Resolved') });
+		return [...out, ...more];
+	});
 </script>
 
 {#if ctx && sent}
-	<div class="studio-actions" data-testid="studio-card-actions">
-		{#if comment.side === 'client' && !compact}
-			<p class="muted small" data-testid="assignee-line">{assigneeText}</p>
-		{/if}
+	<div class="studio" data-testid="studio-card-actions">
 		{#if actions.waiting}
-			<p class="muted small" data-testid="waiting-extra">Waiting for a Lead to accept the extra round</p>
+			<p data-testid="waiting-extra">Waiting for an answer to the extra round</p>
 		{:else}
 			<div class="row">
 				{#if actions.assign}
-					<button type="button" class="btn secondary small" aria-expanded={picking} onclick={openPicker} data-testid="assign">
-						{comment.assignee ? 'Reassign' : 'Assign'}<span class="sr-only"> this comment</span>
+					<button type="button" class="btn text who" aria-expanded={picking} onclick={openPicker} data-testid="assign">
+						<span data-testid="assignee-line">{comment.assignee ? comment.assignee.name : 'Assign'}</span><span class="sr-only">, {what}</span>
+						<Icon path={CHEVRON_DOWN} size={16} />
 					</button>
-					{#if assigneeId !== ctx.me}
-						<button
-							type="button"
-							class="btn secondary small"
-							aria-disabled={mutator.busy}
-							onclick={(e) => !mutator.busy && assign(ctx.me, e.currentTarget)}
-						>
-							Assign to me
-						</button>
-					{/if}
+				{:else if client && comment.assignee}
+					<p data-testid="assignee-line">{isMine ? 'Yours' : comment.assignee.name}</p>
 				{/if}
-				{#if mayAct}
-					{#if actions.start}
-						<button type="button" class="btn secondary small" aria-disabled={mutator.busy} onclick={(e) => !mutator.busy && act('start', e.currentTarget)} data-testid="start">
-							Start
-						</button>
-					{/if}
-					{#if actions.notChanging}
-						<button type="button" class="btn secondary small" aria-expanded={reasoning} onclick={() => (reasoning = !reasoning)} data-testid="not-changing">
-							Not changing
-						</button>
-					{/if}
-					{#if actions.reopen}
-						<button type="button" class="btn secondary small" aria-disabled={mutator.busy} onclick={(e) => !mutator.busy && act('reopen', e.currentTarget)}>
-							{reopenLabel(comment.status)}
-						</button>
-					{/if}
-					{#if actions.resolve}
-						<button type="button" class="btn secondary small" aria-disabled={mutator.busy} onclick={(e) => !mutator.busy && act('resolve', e.currentTarget)}>
-							Resolve
-						</button>
-					{/if}
-				{/if}
+				{#if menu.length > 0}<OverflowMenu label="Work on {what}" items={menu} testid="work-menu" />{/if}
 			</div>
-			{#if picking}
-				{#if people}
-					<AssigneePicker {people} current={assigneeId} id="assign-{comment.id}" onpick={(u) => assign(u)} />
-				{:else if !ctx.canSeeNames}
-					<p class="muted small">Your role cannot see the team's names. Use "Assign to me".</p>
-				{:else}
-					<p class="muted small" role="status">Loading people…</p>
-				{/if}
+			{#if isMine && mayAct && workable}
+				<div class="steps" role="group" aria-label="State of {what}" data-testid="work-strip">
+					{#each STEPS as [key, word] (key)}
+						<button type="button" aria-pressed={step === key} aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => !mutator.busy && go(key)}>{word}</button>
+					{/each}
+				</div>
 			{/if}
-			{#if reasoning && mayAct}
-				<div class="reason">
+			{#if picking}
+				<div class="pick">
+					{#if assigneeId !== ctx.me}
+						<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={() => assign(ctx.me)}>Give it to me</button>
+					{/if}
+					{#if people}
+						<AssigneePicker {people} current={assigneeId} id="assign-{comment.id}" onpick={(u) => assign(u)} />
+					{:else if ctx.canSeeNames}
+						<p role="status">Loading people</p>
+					{:else}
+						<p>Your role cannot see the team's names.</p>
+					{/if}
+				</div>
+			{/if}
+			{#if reasoning}
+				<div class="pick">
 					<label for="reason-{comment.id}">Why isn't this changing? The client reads it.</label>
 					<textarea id="reason-{comment.id}" class="input" rows="2" maxlength="600" bind:value={reason}></textarea>
 					<div class="row">
-						<button
-							type="button"
-							class="btn small"
-							aria-disabled={mutator.busy || reason.trim() === ''}
-							onclick={(e) => !mutator.busy && reason.trim() !== '' && act('not_changing', e.currentTarget)}
-						>
-							Mark as not changing
+						<button type="button" class="btn quiet" aria-disabled={mutator.busy || reason.trim() === '' ? 'true' : undefined} onclick={notChanging}>
+							Not changing it
 						</button>
-						<button type="button" class="btn secondary small" onclick={() => ((reasoning = false), (reason = ''))}>Cancel</button>
+						<button type="button" class="btn text" onclick={() => ((reasoning = false), (reason = ''))}>Cancel</button>
 					</div>
 				</div>
 			{/if}
@@ -177,25 +185,49 @@
 {/if}
 
 <style>
-	.studio-actions {
+	.studio,
+	.pick {
 		display: grid;
-		gap: var(--space-1);
-		margin-top: var(--space-1);
+		gap: var(--space-2);
+	}
+	p {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
 	}
 	.row {
 		display: flex;
-		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--space-2);
 	}
-	.small {
-		margin: 0;
-		font-size: 13px;
+	.who {
+		padding-left: 0;
 	}
-	.btn.small {
-		min-height: 44px;
-	}
-	.reason {
+	.steps {
 		display: grid;
-		gap: var(--space-1);
+		grid-template-columns: repeat(3, auto);
+		justify-content: start;
+		border: 1px solid var(--control-line);
+		border-radius: var(--radius-input);
+		width: fit-content;
+		max-width: 100%;
+	}
+	.steps button {
+		min-height: var(--hit);
+		padding: 0 var(--space-3);
+		background: none;
+		border: 0;
+		border-radius: 7px;
+		font: var(--t-label);
+		color: var(--text-2);
+		cursor: pointer;
+	}
+	.steps button[aria-pressed='true'] {
+		background: var(--surface-3);
+		color: var(--text-strong);
+	}
+	.steps button:focus-visible {
+		outline-offset: -2px;
 	}
 </style>

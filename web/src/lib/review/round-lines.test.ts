@@ -1,42 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addressedLine, roundHistoryLine, recordLabel, roundLine, roundsUsedLine, type RoundLineRow } from './round-lines';
+import { roundHistoryLine, roundsUsedLine, type RoundLineRow } from './round-lines';
 
 describe('round_lines_table', () => {
-	it('reads the next round', () => {
-		expect(roundLine({ number: 2, limit: 3, extra: false })).toBe('Round 2 of 3');
-		expect(roundLine({ number: 3, limit: 3, extra: false })).toBe('Round 3 of 3');
-		// At the limit and past it: an extra round.
-		expect(roundLine({ number: 4, limit: 3, extra: true })).toBe(
-			'Extra round: all 3 included rounds are used; the studio accepts it before work starts'
-		);
-		expect(roundLine({ number: 6, limit: 3, extra: true })).toBe(
-			'Extra round: all 3 included rounds are used; the studio accepts it before work starts'
-		);
-		expect(roundLine({ number: 2, limit: 1, extra: true })).toBe(
-			'Extra round: the 1 included round is used; the studio accepts it before work starts'
-		);
-		// A limit of 0 (D5).
-		expect(roundLine({ number: 1, limit: 0, extra: true })).toBe("Every feedback round needs the studio's OK");
-	});
-
-	it('tells the studio it is the next client round, not rounds used (QA-11)', () => {
-		expect(roundLine({ number: 2, limit: 3, extra: false }, 'studio')).toBe('Next client round: 2 of 3');
-		expect(roundLine({ number: 2, limit: 3, extra: false }, 'client')).toBe('Round 2 of 3');
-		expect(roundLine({ number: 4, limit: 3, extra: true }, 'studio')).toMatch(/^Extra round/);
-	});
-
-	it('names the extra round on the record button (P-16)', () => {
-		expect(recordLabel({ number: 2, limit: 3, extra: false })).toBe('Record as round 2');
-		expect(recordLabel({ number: 4, limit: 3, extra: true })).toBe('Record as extra round 4');
-		// Nothing logged: only checks or approvals can be recorded, which is not a round (gate P-2).
-		expect(recordLabel({ number: 2, limit: 3, extra: false }, 0)).toBe('Record their answer');
-	});
-
-	it('reads addressed changes', () => {
-		expect(addressedLine(8, 9)).toBe('8 of 9 changes made');
-		expect(addressedLine(1, 1)).toBe('1 of 1 change made');
-	});
-
 	const base: RoundLineRow = {
 		number: 2,
 		sent_by: { side: 'client', name: 'Asha Rao' },

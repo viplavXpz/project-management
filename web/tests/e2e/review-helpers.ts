@@ -23,6 +23,8 @@ export interface ReviewFixture {
 	drafts?: string[];
 	held_back?: string;
 	logged?: string[];
+	comment_ids?: string[];
+	next_version_id?: string;
 }
 
 export async function seed(request: APIRequestContext) {
@@ -48,12 +50,19 @@ export async function openReview(page: Page, f: ReviewFixture, query = '') {
 	await expect(page.getByTestId('media-stage')).toBeVisible();
 }
 
-/** Marking stays on after a comment is saved (it is a toggle), so only switch it on when it is off. */
+/** The picture takes a comment at once, without any button first: wait until it does. */
 export async function markOn(page: Page) {
-	const toggle = page.getByTestId('mark-mode');
-	if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
-	await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('annotation-layer')).toHaveAttribute('data-mode', 'point');
 }
+
+/** The room's "..." and one of its entries. */
+export async function roomMenu(page: Page, item: string | RegExp) {
+	await page.getByTestId('room-menu').click();
+	await page.getByRole('menuitem', { name: item }).click();
+}
+
+/** The dialog that sends comments. */
+export const sendDialog = (page: Page) => page.getByRole('dialog', { name: /^Send .* to the studio\?$/ });
 
 /** Skip when the API runs on the in-memory store (no real signed URLs for the player). */
 export async function needsRealStorage(page: Page, f: ReviewFixture, skip: (cond: boolean, why: string) => void) {

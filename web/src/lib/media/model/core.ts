@@ -146,20 +146,30 @@ function makeBadge(onselect?: (id: string) => void): HTMLButtonElement {
 		position: 'absolute',
 		left: '0',
 		top: '0',
-		width: '28px',
-		height: '28px',
-		marginLeft: '-14px',
-		marginTop: '-14px',
-		borderRadius: '50%',
-		border: '2px solid #fff',
-		background: '#d6336c',
-		color: '#fff',
-		font: '600 12px/1 system-ui, sans-serif',
+		width: '44px',
+		height: '44px',
+		marginLeft: '-22px',
+		marginTop: '-22px',
+		border: '0',
+		background: 'none',
 		padding: '0',
 		cursor: 'pointer',
 		pointerEvents: 'auto',
-		display: 'none',
-		boxShadow: '0 1px 4px rgba(0,0,0,.6)'
+		display: 'none'
+	});
+	// Dark with a white ring, the inverse when selected: no colour touches the model.
+	Object.assign(b.appendChild(document.createElement('span')).style, {
+		display: 'grid',
+		placeItems: 'center',
+		width: '26px',
+		height: '26px',
+		margin: '9px',
+		borderRadius: '50%',
+		border: '2px solid #fff',
+		outline: '1px solid #000',
+		background: '#141414',
+		color: '#fff',
+		font: '600 12px/1 system-ui, sans-serif'
 	});
 	b.addEventListener('click', (e) => {
 		e.stopPropagation();
@@ -253,8 +263,12 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 			el.dataset.occluded = hidden ? 'true' : 'false';
 			el.style.opacity = hidden ? '0.35' : '1';
 			el.dataset.missing = at.missing ? 'true' : 'false';
-			el.style.outline = m.selected ? '3px solid #ffd43b' : 'none';
-			el.style.outlineOffset = '2px';
+			Object.assign((el.firstElementChild as HTMLElement).style, {
+				background: m.selected ? '#fff' : '#141414',
+				color: m.selected ? '#141414' : '#fff',
+				borderColor: m.selected ? '#141414' : '#fff',
+				outline: m.selected ? '2px solid #fff' : '1px solid #000'
+			});
 		}
 	}
 	function setPins(next: PinMarker[]) {
@@ -275,7 +289,7 @@ export async function createViewer(canvas: HTMLCanvasElement, opts: ViewerOption
 				badges.set(m.id, el);
 			}
 			el.dataset.pinId = m.id;
-			el.textContent = m.number != null ? String(m.number) : '+';
+			el.firstElementChild!.textContent = m.number != null ? String(m.number) : '+';
 			const missing = model ? resolvePinPosition(m.pin, model as never).missing : false;
 			el.setAttribute('aria-label', missing ? `${m.label}. Model changed since this comment.` : m.label);
 			el.setAttribute('aria-pressed', m.selected ? 'true' : 'false');

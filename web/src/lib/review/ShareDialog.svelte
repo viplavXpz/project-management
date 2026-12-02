@@ -1,0 +1,178 @@
+<!--
+	Share a draft with the client, from the review room (S1's `share-check`). It says who sees what and
+	how they hear of it, warns when files are the same as in the version they have, and lists the client's
+	comments with what is fixed: the ones the artist marked Done start ticked, the rest do not (M2). The
+	ticks are saved, then the version is shared. When the client is still writing on the version they
+	have, sharing would discard that, so it asks (RACE-3).
+-->
+<script lang="ts">
+	import { api, sendJson } from '$lib/api/client';
+	import type { components } from '$lib/api/schema';
+	import { clientNotified, loadReach, loadSending } from '$lib/notify/sending';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { count } from './room-rules';
+
+	type Check = components['schemas']['ShareCheck'];
+	type Candidate = components['schemas']['AddressCandidate'];
+
+	let {
+		open = $bindable(false),
+		projectId,
+		versionId,
+		milestoneName,
+		company,
+		items,
+		onshared
+	}: {
+		open?: boolean;
+		projectId: string;
+		versionId: string;
+		milestoneName: string;
+		company: string;
+		items: string[];
+		onshared: () => void;
+	} = $props();
+
+	const mutator = useMutator();
+	const base = $derived(`/api/projects/${projectId}/versions/${versionId}`);
+	let check = $state<Check | null>(null);
+	let ticks = $state<Record<string, boolean>>({});
+	let told = $state('');
+	let message = $state('');
+
+	async function load() {
+		check = null;
+		message = '';
+		const [res, sending, reach] = await Promise.all([
+			api(fetch, `${base}/share-check`).catch(() => null),
+			loadSending(),
+			loadReach(projectId)
+		]);
+		told = clientNotified(sending, reach);
+		if (!res?.ok) {
+			message = 'Could not check this version. Close this and try again.';
+			return;
+		}
+		const c = (await res.json()) as Check;
+		ticks = Object.fromEntries(
+			[...c.done_comments, ...c.open_comments].map((x) => [x.comment_id, !x.waiting && (x.ticked || x.done)])
+		);
+		check = c;
+	}
+	$effect(() => {
+		if (open) void load();
+	});
+
+	const list = $derived<Candidate[]>(check ? [...check.done_comments, ...check.open_comments].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)) : []);
+	const fixed = $derived(list.filter((c) => ticks[c.comment_id]).length);
+	const same = $derived(check?.unchanged_files ?? []);
+
+	async function share(discard = false): Promise<void> {
+		if (!check || mutator.busy) return;
+		message = '';
+		const result = await mutator.run<{ client_number: number }>(
+			async () => {
+				for (const c of list) {
+					if (c.waiting || c.ticked === !!ticks[c.comment_id]) continue;
+					const res = await sendJson(fetch, ticks[c.comment_id] ? 'PUT' : 'DELETE', `${base}/addresses/${c.comment_id}`);
+					if (!res.ok) return res;
+					c.ticked = !!ticks[c.comment_id];
+				}
+				return sendJson(fetch, 'POST', discard ? `${base}/share?discard_drafts=true` : `${base}/share`);
+			},
+			{ invalidate: false, done: (d) => `${company} has Version ${d?.client_number ?? ''}. ${told}` }
+		);
+		if (result.status === 'ok') {
+			open = false;
+			onshared();
+		} else if (result.status === 'error' && result.code === 'client_drafting' && !discard) {
+			const go = await confirmAction({
+				title: 'The client is writing feedback',
+				body: 'They have comments they have not sent yet on the version they have now. If you share this one, those unsent comments are discarded.',
+				confirmLabel: 'Share and discard their comments',
+				cancelLabel: 'Wait for their feedback',
+				danger: true
+			});
+			if (go) return share(true);
+			message = 'Not shared: the client is still writing feedback on the version they have now.';
+		} else if (result.status === 'error') message = messageOf(result);
+	}
+</script>
+
+<Dialog bind:open title="Share {milestoneName} with {company}?" size="md" dismissible={!mutator.busy} class="share-dialog">
+	<p>They will see {items.length > 6 ? count(items.length, 'item') : items.join(', ')}. {told}</p>
+	{#if check}
+		{#if same.length > 0}
+			<p class="warn" data-testid="unchanged">
+				{#if same.length === check.items_total}
+					{check.items_total === 1 ? 'The file is' : `All ${check.items_total} files are`} the same as in Version {check.compared_with}.
+				{:else}
+					Same as in Version {check.compared_with}: {same.map((f) => f.slot_name).join(', ')}.
+				{/if}
+			</p>
+		{/if}
+		{#if list.length > 0}
+			<fieldset>
+				<legend>{fixed} of {count(list.length, 'comment')} fixed in this version</legend>
+				{#each list as c (c.comment_id)}
+					<label>
+						<input type="checkbox" bind:checked={ticks[c.comment_id]} disabled={c.waiting} />
+						<span>{c.number ? `${c.number}. ` : ''}{c.body}<span class="where">{c.slot_name}{c.waiting ? ', waits for an answer to the extra round' : c.done ? ', done' : ''}</span></span>
+					</label>
+				{/each}
+			</fieldset>
+			<p class="where">They read which ones are fixed. The others stay open.</p>
+		{/if}
+	{:else if !message}
+		<p role="status">Checking the files and comments</p>
+	{/if}
+	<FormMessage {message} />
+	<div class="ui-dialog__actions">
+		<button type="button" class="btn quiet" onclick={() => (open = false)}>Not yet</button>
+		<button type="button" class="btn" aria-disabled={!check || mutator.busy ? 'true' : undefined} onclick={() => share()} data-testid="share-confirm">
+			{mutator.busy ? 'Sharing' : 'Share with client'}
+		</button>
+	</div>
+</Dialog>
+
+<style>
+	p {
+		margin: 0 0 var(--space-3);
+	}
+	.warn {
+		color: var(--warning);
+	}
+	fieldset {
+		margin: 0 0 var(--space-2);
+		padding: 0;
+		border: 0;
+		max-height: 45dvh;
+		overflow-y: auto;
+	}
+	legend {
+		padding: 0 0 var(--space-1);
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	label {
+		display: flex;
+		gap: var(--space-3);
+		min-height: var(--hit);
+		padding: var(--space-2) 0;
+		border-top: 1px solid var(--border);
+		color: var(--text-strong);
+	}
+	label input {
+		flex: none;
+		margin-top: 3px;
+	}
+	.where {
+		display: block;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+</style>

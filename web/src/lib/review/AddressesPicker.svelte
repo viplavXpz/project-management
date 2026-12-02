@@ -11,7 +11,14 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { AddressesView } from './dialogs';
 
-	let { projectId, versionId }: { projectId: string; versionId: string } = $props();
+	let { projectId, versionId, readOnly = false, onview }: {
+		projectId: string;
+		versionId: string;
+		/** Only to read: the review room (the ticks are set on the share, or on the versions page). */
+		readOnly?: boolean;
+		/** How many are ticked, for the room's bar. */
+		onview?: (v: { made: number; total: number }) => void;
+	} = $props();
 
 	const mutator = useMutator();
 	let view = $state<AddressesView | null>(null);
@@ -24,6 +31,7 @@
 		if (res.ok) {
 			view = (await res.json()) as AddressesView;
 			loadError = '';
+			onview?.({ made: view.candidates.filter((c) => c.ticked || c.done).length, total: view.candidates.length });
 		} else {
 			loadError = 'The comments could not be loaded.';
 		}
@@ -42,7 +50,7 @@
 </script>
 
 <section class="addresses" aria-labelledby="addresses-{versionId}" data-testid="addresses-picker">
-	<h3 id="addresses-{versionId}">This version addresses</h3>
+	<h3 id="addresses-{versionId}">{readOnly ? 'What the client asked for' : 'This version addresses'}</h3>
 	{#if loadError}
 		<p class="muted">{loadError}</p>
 	{:else if view}
@@ -59,6 +67,12 @@
 			<ul class="list">
 				{#each view.candidates as c (c.comment_id)}
 					<li>
+						{#if readOnly}
+							<p class="row">
+								{c.number ? `${c.number}. ` : ''}{c.body}
+								<span class:fixed={c.ticked || c.done}>{c.slot_name}. {c.ticked ? 'Fixed in this draft' : c.done ? 'Done' : 'Not made yet'}</span>
+							</p>
+						{:else}
 						<label>
 							<input
 								type="checkbox"
@@ -71,6 +85,7 @@
 								{#if c.assigned_to_me}<span class="mine"> · assigned to you</span>{/if}
 							</span>
 						</label>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -80,15 +95,38 @@
 </section>
 
 <style>
+	.addresses {
+		padding: 0 var(--space-4) var(--space-3);
+		border-bottom: 1px solid var(--border);
+	}
 	.addresses h3 {
-		font-size: 15px;
+		font: var(--t-label);
+		color: var(--text-2);
 		margin: 0;
 	}
+	.addresses p {
+		margin: var(--space-2) 0 0;
+	}
 	.list {
+		margin: var(--space-2) 0 0;
 		list-style: none;
 		padding: 0;
 		display: grid;
 		gap: 0.25rem;
+	}
+	.row {
+		padding: var(--space-2) 0;
+		border-top: 1px solid var(--border);
+		color: var(--text-strong);
+	}
+	.row span {
+		display: block;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.row .fixed {
+		color: var(--success);
 	}
 	.list label {
 		display: flex;

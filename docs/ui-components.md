@@ -36,6 +36,8 @@ Drawn by the app layout; pages never use it. The menu per role is in `lib/nav.ts
 return { topBar: { title: 'Hero film', back: { label: 'Alpha', href: `/projects/${id}` } } };
 ```
 
+`version: { label: 'Version 2', others: [{ label, href, note }] }` adds the version with a menu of the others (the review room). The project's name stands before the title, above it on a phone.
+
 ## 2. PageHeader
 
 ```svelte

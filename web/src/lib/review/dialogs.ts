@@ -19,9 +19,15 @@ function ticked(items: Record<string, boolean>): string[] {
 		.map(([id]) => id);
 }
 
-/** `POST …/send-feedback`. */
-export function sendPayload(shown: BatchShown, approve: Record<string, boolean>) {
-	return { drafts: [...shown.comments], verdicts: [...shown.verdicts], approve_items: ticked(approve) };
+/** `POST …/send-feedback`: everything that was shown, what is ticked of it, and the round it was said to join. */
+export function sendPayload(shown: BatchShown, chosen: string[], approve: string[], joins: number | null) {
+	return {
+		drafts: [...shown.comments],
+		chosen: shown.comments.filter((id) => chosen.includes(id)),
+		verdicts: [...shown.verdicts],
+		approve_items: [...approve],
+		...(joins != null && chosen.length > 0 ? { joins_round: joins } : {})
+	};
 }
 
 /** `POST …/record-feedback`: checks given for the client are "looks good" only (D16). */
@@ -63,11 +69,6 @@ export function checkedLine(label: string): string {
 	return `Looks good · ${label}`;
 }
 
-/** An item's approve box: every box reads the same way; an item nobody commented on says so (QA-8). */
-export function approveBoxLabel(name: string, commented: boolean): string {
-	return commented ? name : `${name} (no comments yet)`;
-}
-
 /** The answer of a send, with the current lists when the batch changed. */
 export interface BatchAnswer {
 	res: Response;
@@ -101,6 +102,34 @@ export async function submitBatch(
 	}
 }
 
+/** How a client's send ended: the response, or the lists or the round as they are now. */
+export interface SendAnswer {
+	res: Response;
+	changed: BatchShown | null;
+	/** The studio has started: the comments would no longer join the round that was shown. */
+	round: { joins_round: number | null; round_next: { number: number; limit: number; extra: boolean } } | null;
+}
+
+/** `POST …/send-feedback`, with both kinds of `409` read for the dialog. */
+export async function submitSend(fetchFn: typeof fetch, url: string, payload: unknown): Promise<SendAnswer> {
+	const { res, changed } = await submitBatch(fetchFn, url, payload, 'drafts');
+	if (changed || res.status !== 409) return { res, changed, round: null };
+	try {
+		const body = (await res.clone().json()) as Record<string, unknown>;
+		if (body.error !== 'round_changed') return { res, changed: null, round: null };
+		return {
+			res,
+			changed: null,
+			round: {
+				joins_round: typeof body.joins_round === 'number' ? body.joins_round : null,
+				round_next: body.round_next as NonNullable<SendAnswer['round']>['round_next']
+			}
+		};
+	} catch {
+		return { res, changed: null, round: null };
+	}
+}
+
 // The generated shapes Slice B's components use (re-exported from `types.ts` once Slice A's
 // review page has merged).
 import type { components } from '$lib/api/schema';
@@ -118,14 +147,12 @@ export type SentAnswer = S['SentAnswer'];
 /** A comment as a dialog lists it (the page's comment store knows the words). */
 export interface ListedComment {
 	id: string;
-	/** "#4 · Riya: Make the cap darker" or "Draft · Riya: …". */
+	/** "4 · Riya: Make the cap darker". */
 	label: string;
+	/** The words alone. */
+	body?: string;
 	/** The item it is on. */
 	item: string;
-	/** "Left out by Asha", for held-back drafts shown greyed (client senders only). */
-	note?: string;
-	/** Flagged as conflicting with another comment (D25). */
-	conflict?: boolean;
 }
 
 /** An item of the version, for the per-item approve boxes. */

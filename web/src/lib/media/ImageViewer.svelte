@@ -5,11 +5,15 @@
 	manifest (the new URLs arrive as props).
 	Plan 4: `view` (the zoom and pan) is bindable, and `overlay` draws over the image's content box
 	as it is zoomed and panned, so a mark stays on the same spot of the picture at any zoom.
+	Redesign W1: pointers go through `gestures.ts`. With `marking` a click or tap marks and a drag draws
+	(Space or Alt and a drag pans); without it a drag pans, as before. `room` is the review room's
+	quiet look; `kept` carries the zoom over to the same picture of another version (Before).
 -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { applyView, type ContentBox } from '$lib/review/anchors';
 	import { clampPan, fitScale, imageKey, minZoom, needsFullRendition, zoomAround, type View } from './player';
+	import { attachGestures, type Marking } from './gestures';
 	import type { MediaSource } from './types';
 
 	let {
@@ -22,7 +26,10 @@
 		ontogglefullscreen,
 		label = 'Image',
 		view = $bindable({ x: 0, y: 0, scale: 1 }),
-		overlay
+		overlay,
+		marking,
+		room = false,
+		kept
 	}: {
 		sources: MediaSource[];
 		/** The original's size (the rendition is drawn at this size, so swaps keep the layout). */
@@ -37,6 +44,10 @@
 		view?: View;
 		/** Drawn over the image, sized to its zoomed and panned content box. */
 		overlay?: Snippet<[ContentBox]>;
+		marking?: Marking;
+		room?: boolean;
+		/** The zoom and the picture's point in the middle of the box, kept by the page. */
+		kept?: { zoom: number; cx: number; cy: number };
 	} = $props();
 
 	const review = $derived(
@@ -63,7 +74,7 @@
 	const rendition = $derived(full && fullReady === full.url ? 'image_full' : (review?.rendition ?? ''));
 	const percent = $derived(Math.round(view.scale * 100));
 	const contentBox = $derived(applyView({ left: 0, top: 0, width: imgW, height: imgH }, view));
-	// QA3-11: one button is pressed at a time. At fit, Fit is; Actual size only when it differs.
+	// QA3-11: one button is pressed at a time. At fit, Fit is; 100% only when it differs.
 	const atFit = $derived(zoom === 1);
 	const atActual = $derived(!atFit && Math.abs(view.scale - 1) < 1e-6);
 
@@ -91,6 +102,26 @@
 		};
 	});
 
+	// The same spot at the same zoom, when the page switches to this picture's other version.
+	let restored = false;
+	$effect(() => {
+		if (restored || !(boxW > 0 && boxH > 0)) return;
+		restored = true;
+		if (!kept || kept.zoom <= 1) return;
+		const { zoom: z, cx, cy } = kept;
+		untrack(() => {
+			const scale = fit * Math.min(maxZoom, z);
+			zoom = Math.min(maxZoom, z);
+			view = { ...clampPan(boxW / 2 - cx * imgW * scale, boxH / 2 - cy * imgH * scale, scale, boxW, boxH, imgW, imgH), scale };
+		});
+	});
+	$effect(() => {
+		if (!kept || !(boxW > 0) || !restored) return;
+		kept.zoom = zoom;
+		kept.cx = (boxW / 2 - view.x) / (imgW * view.scale);
+		kept.cy = (boxH / 2 - view.y) / (imgH * view.scale);
+	});
+
 	function setZoom(next: number, px = boxW / 2, py = boxH / 2) {
 		const z = Math.min(maxZoom, Math.max(lowest, next));
 		const v = zoomAround(view, fit * z, px, py);
@@ -113,47 +144,43 @@
 		else pan(a.dx * boxW * 0.1, a.dy * boxH * 0.1);
 	}
 
-	// Wheel zoom needs a non-passive listener to stop the page scrolling.
+	// Space (or Alt) and a drag pans while a plain drag draws.
+	let space = $state(false);
+	let alt = false;
+	function onspace(e: KeyboardEvent, down: boolean) {
+		alt = e.altKey;
+		if (e.key !== ' ') return;
+		const t = e.target as HTMLElement | null;
+		if (down && t?.closest('button, a, input, textarea, select, summary, [role="dialog"], [role="menu"]')) return;
+		if (down && marking) e.preventDefault();
+		space = down;
+	}
+
+	let pinchZoom = 1;
+	let touching = $state(false);
 	$effect(() => {
 		const el = box;
 		if (!el) return;
-		const onwheel = (e: WheelEvent) => {
-			e.preventDefault();
-			const r = el.getBoundingClientRect();
-			setZoom(zoom * Math.exp(-e.deltaY * 0.002), e.clientX - r.left, e.clientY - r.top);
-		};
-		el.addEventListener('wheel', onwheel, { passive: false });
-		return () => el.removeEventListener('wheel', onwheel);
+		return attachGestures(
+			el,
+			{
+				mode: () => marking?.mode ?? 'off',
+				zoomed: () => zoom > 1,
+				panning: () => space || alt,
+				tap: (p) => marking?.tap(p),
+				rect: (a, b, done) => marking?.rect(a, b, done),
+				cancel: () => marking?.cancel(),
+				pan,
+				pinch: (f, at, start) => {
+					if (start) pinchZoom = zoom;
+					else setZoom(pinchZoom * f, at.x, at.y);
+				},
+				doubleTap: (p) => setZoom(zoom > 1 ? 1 : 2, p.x, p.y),
+				touching: (on) => (touching = on)
+			},
+			(e, at) => setZoom(zoom * Math.exp(-e.deltaY * 0.002), at.x, at.y)
+		);
 	});
-
-	// Drag to pan; two pointers pinch.
-	const pointers = new Map<number, { x: number; y: number }>();
-	let pinch: { distance: number; zoom: number } | null = null;
-	const distance = () => {
-		const [a, b] = [...pointers.values()];
-		return Math.hypot(a.x - b.x, a.y - b.y);
-	};
-	function onpointerdown(e: PointerEvent) {
-		box!.setPointerCapture(e.pointerId);
-		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		if (pointers.size === 2) pinch = { distance: distance(), zoom };
-	}
-	function onpointermove(e: PointerEvent) {
-		const prev = pointers.get(e.pointerId);
-		if (!prev) return;
-		pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-		if (pointers.size === 2 && pinch) {
-			const [a, b] = [...pointers.values()];
-			const r = box!.getBoundingClientRect();
-			setZoom(pinch.zoom * (distance() / Math.max(1, pinch.distance)), (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
-		} else if (pointers.size === 1) {
-			pan(e.clientX - prev.x, e.clientY - prev.y);
-		}
-	}
-	function onpointerup(e: PointerEvent) {
-		pointers.delete(e.pointerId);
-		if (pointers.size < 2) pinch = null;
-	}
 
 	async function onerror() {
 		const t = performance.now();
@@ -170,7 +197,13 @@
 	}
 </script>
 
-<div class="viewer" data-testid="image-viewer">
+<svelte:window
+	onkeydown={(e) => onspace(e, true)}
+	onkeyup={(e) => onspace(e, false)}
+	onblur={() => ((space = false), (alt = false))}
+/>
+
+<div class="viewer" class:room class:zoomed={zoom > 1} data-testid="image-viewer" data-zoom={zoom.toFixed(2)}>
 	<!-- A focusable pan-and-zoom surface: it takes the + − 0 and arrow keys itself. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
@@ -182,11 +215,9 @@
 		bind:this={box}
 		bind:clientWidth={boxW}
 		bind:clientHeight={boxH}
+		class:marks={marking && marking.mode !== 'off' && !space}
+		data-touching={touching ? '' : undefined}
 		{onkeydown}
-		{onpointerdown}
-		{onpointermove}
-		{onpointerup}
-		onpointercancel={onpointerup}
 	>
 		{#if src}
 			<img
@@ -219,9 +250,8 @@
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
 			</button>
 			<button type="button" class="btn secondary small" onclick={() => setZoom(1)} aria-pressed={atFit}>Fit</button>
-			<!-- Says what it does; the zoom readout beside the buttons is the only "N %" (QA3-11). -->
 			<button type="button" class="btn secondary small" onclick={() => setZoom(1 / fit)} aria-pressed={atActual}>
-				Actual size
+				100%
 			</button>
 			<button
 				type="button"
@@ -270,6 +300,49 @@
 	}
 	.box:active {
 		cursor: grabbing;
+	}
+	.box.marks,
+	.box.marks:active {
+		cursor: crosshair;
+	}
+	/* The review room: one quiet row under the picture; on a phone only what floats over its corner. */
+	.room .bar {
+		justify-content: flex-start;
+		padding: 0;
+		background: var(--stage);
+	}
+	.room .bar > :last-child {
+		margin-left: auto;
+	}
+	.room .ctl,
+	.room .btn {
+		border-color: transparent;
+	}
+	.room .btn[aria-pressed='true'] {
+		border-color: var(--control-line);
+	}
+	.room .zoom {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	@media (max-width: 767px), (max-height: 479px) {
+		.room .bar {
+			position: absolute;
+			right: var(--space-2);
+			bottom: var(--space-2);
+			background: none;
+		}
+		.room .group > .ctl,
+		.room .zoom,
+		.room:not(.zoomed) .group {
+			display: none;
+		}
+		.room .ctl,
+		.room .btn {
+			border-color: #fff;
+			outline: 1px solid #000;
+			background: rgb(20 20 20 / 0.82);
+		}
 	}
 	img {
 		position: absolute;

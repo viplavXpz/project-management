@@ -22,7 +22,7 @@
 	let { label, note, main, second, menu, testid = 'action-bar' }: {
 		/** The group's name: "Review", "Plan". */
 		label: string;
-		/** One line: whose comments, which round, by when. */
+		/** One line, or two with a line break: whose comments, which round, by when. */
 		note?: string;
 		main?: Action;
 		second?: Action;
@@ -80,12 +80,20 @@
 		margin: 0;
 		font: var(--t-label);
 		font-weight: 400;
-		color: var(--text-2);
+		color: var(--text);
+		/* Two facts may stand on two lines. */
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 	.buttons {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+	}
+	/* The column is narrow: its buttons share the width. */
+	.buttons > :global(.btn:not(.icon)) {
+		flex: 1 1 auto;
+		white-space: nowrap;
 	}
 	@media (max-width: 767px) {
 		.space {
@@ -104,14 +112,20 @@
 			flex: 1 1 0;
 			min-width: 0;
 			display: -webkit-box;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
+			/* Three lines of it are 54 px: the bar stays within 72. */
+			font-size: 13px;
+			line-height: 18px;
+			-webkit-line-clamp: 3;
+			line-clamp: 3;
 			-webkit-box-orient: vertical;
 			overflow: hidden;
 		}
 		.buttons {
 			flex: none;
-			max-width: 70%;
+			max-width: 78%;
+		}
+		.buttons > :global(.btn:not(.icon)) {
+			padding: 0 var(--space-3);
 		}
 		/* Without a note the main button takes the width. */
 		.buttons:first-child {

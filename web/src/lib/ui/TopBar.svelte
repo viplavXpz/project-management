@@ -11,7 +11,7 @@
 	import type { Snippet } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Menu from './Menu.svelte';
-	import { BACK } from './icons';
+	import { BACK, CHEVRON_DOWN } from './icons';
 	import type { MenuEntry } from './types';
 
 	let { links = [], person, account, bell, focused, mark = '' }: {
@@ -23,7 +23,7 @@
 		account: MenuEntry[];
 		bell?: Snippet;
 		/** The page's own head instead of the menu. */
-		focused?: { title: string; back: { label: string; href: string } };
+		focused?: App.PageData['topBar'];
 		/** Something needs this person in the account menu (Admin, 2 problems): a dot on the initials,
 		 *  and these words added to the menu's name. */
 		mark?: string;
@@ -43,7 +43,21 @@
 <header class="top" class:focused data-testid="top-bar">
 	{#if focused}
 		<a class="back" href={focused.back.href} aria-label="Back to {focused.back.label}"><Icon path={BACK} /></a>
-		<p class="title">{focused.title}</p>
+		<p class="title"><span class="from">{focused.back.label}</span><span class="name">{focused.title}</span></p>
+		{#if focused.version}
+			{#if focused.version.others.length > 0}
+				<Menu
+					label="{focused.version.label}, other versions"
+					items={focused.version.others.map((v) => ({ label: v.note ? `${v.label}, ${v.note}` : v.label, href: v.href }))}
+				>
+					{#snippet trigger({ props })}
+						<button {...props} type="button" class="btn icon version" data-testid="version-menu">{focused.version!.label} <Icon path={CHEVRON_DOWN} size={16} /></button>
+					{/snippet}
+				</Menu>
+			{:else}
+				<p class="version">{focused.version.label}</p>
+			{/if}
+		{/if}
 	{:else}
 		<a class="brand" href="/">Xperienz</a>
 		{#if links.length}
@@ -115,8 +129,25 @@
 		justify-content: center;
 		flex: none;
 	}
+	/* The project's name stands before the page's, small above it on a phone (S9). */
+	.from {
+		font: var(--t-body);
+		color: var(--text-2);
+		margin-right: var(--space-3);
+	}
+	.version {
+		flex: none;
+		width: auto;
+		margin: 0;
+		margin-left: var(--space-2);
+		white-space: nowrap;
+		font: var(--t-body);
+		color: var(--text-strong);
+	}
+	button.version {
+		padding: 0 var(--space-2);
+	}
 	.title {
-		flex: 1;
 		min-width: 0;
 		margin: 0;
 		font: var(--t-strong);
@@ -152,6 +183,21 @@
 		border-radius: 50%;
 		background: var(--text-strong);
 		border: 2px solid var(--bg);
+	}
+	@media (max-width: 767px) {
+		.from,
+		.name {
+			display: block;
+			margin: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.from {
+			font: var(--t-tiny);
+		}
+		.title {
+			line-height: 1.25;
+		}
 	}
 	/* One row on a phone: the menu's first entry is already the way home, so the name goes. */
 	@media (max-width: 767px) {
