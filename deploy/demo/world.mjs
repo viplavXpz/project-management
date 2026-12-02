@@ -90,7 +90,7 @@ on(-46, '10:00', async (c) => {
 		await lena.post('/api/templates', { name, items: items.map(([name, kind, length_days]) => ({ name, kind, length_days })) });
 });
 on(-1, '09:30', async (c) => {
-	await asha.put('/api/admin/calendar', { day_start: '10:00', day_end: '19:00', weekdays: [1, 2, 3, 4, 5], holidays: [{ date: c.D(7), name: 'Studio away day' }, { date: c.D(17), name: 'Founders’ day' }] });
+	await asha.put('/api/admin/calendar', { day_start: '10:00', day_end: '19:00', weekdays: [1, 2, 3, 4, 5], holidays: [{ date: c.D(7), name: 'Studio away day' }, { date: c.D(19), name: 'Founders’ day' }] });
 });
 
 // ---- 8. Spring pilot (Tove): finished, archived, with a rich history
@@ -228,7 +228,7 @@ on(-9, '17:00', async (c) => { await lena.post(`/api/projects/${pr.travel.id}/ve
 on(-6, '13:30', async () => { const p = pr.travel; await version(meera, p, 'stills', 's1', { Set: 'travel-set-v1.png', 'Close-up': 'travel-close-v1.png' }); await share(p, 's1'); });
 on(-4, '10:20', async () => {
 	const p = pr.travel;
-	p.c = await comments(sam, p, 's1', [['Set', 'The brown looks like autumn. Our winter colour is the dark green.', null], ['Set', 'The bands on the roll look thin. A bit wider.', [.28, .34, .07, .3]], ['Set', 'Make the bands tan, so they stand out.', [.42, .34, .07, .3]], ['Close-up', 'The strap must match the roll, so green here too.', [.64, .1, .2, .5]], ['Close-up', 'Less blue in the background.', [.12, .16]]]);
+	p.c = await comments(sam, p, 's1', [['Set', 'The brown looks like autumn. Our winter colour is the dark green.', null], ['Set', 'The bands on the roll look thin. A bit wider.', [.225, .32, .075, .3]], ['Set', 'Make the bands tan, so they stand out.', [.42, .32, .075, .3]], ['Close-up', 'The strap must match the roll, so green here too.', [.64, .1, .2, .5]], ['Close-up', 'Less blue in the background.', [.12, .16]]]);
 	await feedback(sam, p, 's1', p.c);
 });
 on(-4, '11:00', async () => { await give(pr.travel, pr.travel.c, meera); });
