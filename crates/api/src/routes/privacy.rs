@@ -186,7 +186,7 @@ async fn export(
     let name = format!(
         "attachment; filename=\"person-data-{}-{}.json\"",
         user.as_uuid(),
-        now.format("%Y%m%d")
+        crate::export::ist_compact_day(now)
     );
     Ok((
         [
