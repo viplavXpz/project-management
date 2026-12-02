@@ -5,8 +5,7 @@ import { run, repo, say } from './lib.mjs';
 const only = process.argv.slice(2);
 for (const [tag, file, ctx = repo] of [
 	['xperienz-demo-postgres', 'deploy/postgres.Dockerfile', path.join(repo, 'deploy')],
-	['xperienz-demo-web-product', 'deploy/web.Dockerfile'],
-	['xperienz-demo-web', 'deploy/demo/web.Dockerfile'],
+	['xperienz-demo-web', 'deploy/web.Dockerfile'],
 	['xperienz-demo-render', 'deploy/render.Dockerfile'],
 	['xperienz-demo-worker', 'deploy/worker.Dockerfile'],
 	['xperienz-demo-api', 'deploy/demo/api.Dockerfile']

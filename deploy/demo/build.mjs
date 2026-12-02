@@ -24,6 +24,8 @@ export async function build() {
 	const clock = new Clock();
 	await clock.run(steps);
 	ownTimeZones();
+	// "Last here" is kept per visit, at most once in a while: put it at what each person did last.
+	sql(`update app.users u set last_active_at = greatest((select max(created_at) from app.audit_events where actor_user_id = u.id), (select max(created_at) from app.comments where author_id = u.id)) where status = 'active' and last_active_at is not null`);
 	sql('delete from app.sessions; delete from app.otp_challenges; delete from app.otp_send_log; delete from app.invite_throttle_log');
 	compose(['stop', 'api', 'notifier', 'watchdog', 'worker-general', 'worker-video']);
 	// Sign-in codes of the past are noise.
