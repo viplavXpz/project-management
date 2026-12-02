@@ -60,7 +60,7 @@ async fn replace(
     require_in(&p, Cap::StudioNotePost, project)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
     let text = body.body.trim();
-    if crate::scope::has_control(text) || text.chars().count() > NOTE_MAX_CHARS {
+    if crate::scope::bad_multiline(text) || text.chars().count() > NOTE_MAX_CHARS {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let send = body.send_to_client;

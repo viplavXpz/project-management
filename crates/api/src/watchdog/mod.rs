@@ -26,7 +26,6 @@ use chrono::{DateTime, Utc};
 use domain::ids::UserId;
 use providers::EmailSender;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 use tokio_util::sync::CancellationToken;
 
 use crate::abuse::{self, AdminAlertDraft, Plan7Alerts, RaiseAlert};
@@ -399,10 +398,7 @@ pub fn healthcheck() -> Result<(), String> {
 
 /// Connect as `xp_ops`: two connections, five seconds to get one.
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
-    PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect_lazy(url)
+    db::pool::guarded_pool_options(2, Duration::from_secs(5)).connect_lazy(url)
 }
 
 /// The loop: a round every `interval` until `shutdown`; a heartbeat ping every five minutes.

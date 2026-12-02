@@ -15,6 +15,8 @@ await build({
 	root: web,
 	configFile: false,
 	logLevel: 'warn',
+	// The viewer code imports through SvelteKit's `$lib` alias, which this standalone build lacks.
+	resolve: { alias: { $lib: join(web, 'src', 'lib') } },
 	build: {
 		outDir: out,
 		emptyOutDir: true,

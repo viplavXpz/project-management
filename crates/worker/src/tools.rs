@@ -73,6 +73,7 @@ pub fn input_truncated(stderr: &str) -> bool {
         "truncated",
         "not enough image data",
         "end of file",
+        "end of stream",
         "failed to read scanline",
         "failed to read tile",
         "read error",
@@ -357,6 +358,8 @@ mod tests {
         assert!(input_truncated(
             "(vips:34): VIPS-WARNING **: VipsJpeg: premature end of JPEG image"
         ));
+        // FIN-B: what libvips says about a cut-off PNG (seen through the real worker image).
+        assert!(input_truncated("pngload: end of stream"));
         assert!(!input_truncated("Unknown encoder 'libx265'"));
         // MEDIA-3: warnings of a run that still succeeded.
         assert!(decode_damage(

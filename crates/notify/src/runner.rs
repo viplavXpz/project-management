@@ -12,7 +12,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use domain::clock::Clock;
 use domain::planning::today_ist;
 use sqlx::PgPool;
-use sqlx::postgres::{PgListener, PgPoolOptions};
+use sqlx::postgres::PgListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::NotifierConfig;
@@ -76,9 +76,7 @@ impl Scans {
 
 /// A pool that logs in as `xp_notifier` (and refuses any other role).
 pub async fn connect(url: &str, max: u32) -> Result<PgPool, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(max)
-        .acquire_timeout(Duration::from_secs(10))
+    let pool = db::pool::guarded_pool_options(max, Duration::from_secs(10))
         .connect(url)
         .await
         .map_err(|e| format!("database: {e}"))?;

@@ -835,15 +835,29 @@ mod media {
     }
 
     #[tokio::test]
-    async fn garbage_file_is_unsupported_codec() {
+    async fn garbage_file_is_incomplete_not_unsupported() {
         let tmp = tempfile::tempdir().unwrap();
+        let noise: Vec<u8> = (0..200_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        // Noise: ffprobe finds no index (`moov`) in it, so it is a damaged file, not an unknown
+        // codec (MEDIA-2).
         let junk = tmp.path().join("junk.mp4");
-        let mut bytes = b"\0\0\0\x18ftypmp42".to_vec();
-        bytes.extend((0..200_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8));
-        std::fs::write(&junk, &bytes).unwrap();
+        std::fs::write(&junk, &noise).unwrap();
         let j = job(&junk, SourceFormat::Mp4, false);
         match process(&j).await {
-            Err(PipelineError::Permanent("unsupported_codec", _)) => {}
+            Err(PipelineError::Permanent("incomplete_file", _)) => {}
+            other => panic!("{other:?}"),
+        }
+        // An MP4 header followed by noise has no index (`moov`): a damaged or cut-short file, not
+        // an unknown codec (MEDIA-2).
+        let cut = tmp.path().join("cut.mp4");
+        let mut bytes = b"\0\0\0\x18ftypmp42".to_vec();
+        bytes.extend(&noise);
+        std::fs::write(&cut, &bytes).unwrap();
+        let j = job(&cut, SourceFormat::Mp4, false);
+        match process(&j).await {
+            Err(PipelineError::Permanent("incomplete_file", _)) => {}
             other => panic!("{other:?}"),
         }
         // An audio-only file is not a video either.

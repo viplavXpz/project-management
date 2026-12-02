@@ -573,11 +573,7 @@ async fn reviewer_reads_who_approved(pool: PgPool) {
 async fn edit_keeps_pending_request_approvable(pool: PgPool) {
     let w = world(pool).await;
     let s = &w.h.studio;
-    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-        .bind(w.p1.as_uuid())
-        .execute(&s.admin)
-        .await
-        .unwrap();
+    s.confirm_plan(w.p1, w.lead).await.unwrap();
     s.agree(
         w.delivery_ms,
         chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),

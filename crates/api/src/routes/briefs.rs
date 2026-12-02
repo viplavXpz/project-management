@@ -254,7 +254,11 @@ async fn set_note(
     let (project, file) = ids(&raw_project, &raw_file)?;
     require_in(&p, Cap::ProjectView, project)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
-    if body.note.as_deref().is_some_and(crate::scope::has_control) {
+    if body
+        .note
+        .as_deref()
+        .is_some_and(crate::scope::bad_multiline)
+    {
         return Err(ApiError::Unprocessable("invalid_note"));
     }
     let edit_any = p.side == Side::Studio && can(&p, Cap::ProjectEdit, Some(project));

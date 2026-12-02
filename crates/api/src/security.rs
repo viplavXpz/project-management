@@ -205,7 +205,7 @@ pub async fn json_errors(req: Request, next: Next) -> Response {
         StatusCode::UNSUPPORTED_MEDIA_TYPE => {
             refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
         }
-        _ => crate::error::ApiError::BadBody(crate::error::field_of(&text)).into_response(),
+        _ => crate::error::ApiError::from_serde_message(&text).into_response(),
     }
 }
 

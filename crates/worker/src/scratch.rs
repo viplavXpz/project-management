@@ -631,8 +631,14 @@ mod tests {
         // RACE-4: a killed container's reservation must not shrink the pool for ever.
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("general");
-        let dead_owner = Scratch::with_owner(&root, "old-container-id", Limits::default()).unwrap();
-        let live_owner = Scratch::with_owner(&root, "worker-general", Limits::default()).unwrap();
+        // A fixed cap, so the numbers do not depend on the real disk's free space (which other
+        // processes change between two reads).
+        let limits = Limits {
+            capacity: Some(10_000),
+            min_free: 0,
+        };
+        let dead_owner = Scratch::with_owner(&root, "old-container-id", limits).unwrap();
+        let live_owner = Scratch::with_owner(&root, "worker-general", limits).unwrap();
         let (dead_job, live_job) = (JobId::new(), JobId::new());
         let dead = dead_owner.admit(dead_job, 1000).unwrap().unwrap();
         let dead_dir = dead_owner.job_dir(dead_job).unwrap();
@@ -659,10 +665,8 @@ mod tests {
         );
         let removed = reclaim_orphans(&root, &entries, &alive, std::time::Duration::ZERO).unwrap();
         assert_eq!(removed, 1);
-        assert!(
-            live_owner.available().unwrap() >= before,
-            "capacity did not shrink"
-        );
+        // The dead owner's 1000 reserved bytes are back in the pool.
+        assert_eq!(live_owner.available().unwrap(), before + 1000);
         assert!(
             !root
                 .join("jobs")

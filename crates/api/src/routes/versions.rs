@@ -679,7 +679,7 @@ async fn update(
         .note
         .as_ref()
         .and_then(|n| n.as_deref())
-        .is_some_and(has_control)
+        .is_some_and(crate::scope::bad_multiline)
     {
         return Err(ApiError::Unprocessable("invalid_note"));
     }

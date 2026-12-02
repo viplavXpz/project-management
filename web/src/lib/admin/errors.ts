@@ -552,3 +552,19 @@ Object.assign(MESSAGES, {
 	extra_round_waiting:
 		'Your extra round is waiting for the studio. You can send more feedback once they answer.'
 });
+
+// Finishing round FIN-B (FUZZ-4, FUZZ-7): the text rule is one for every multi-line field (line
+// breaks and tabs are fine, other control characters and direction overrides are not), and a number
+// outside its range has one code. These replace the earlier, stale sentences of the same codes.
+Object.assign(MESSAGES, {
+	bad_characters: 'This text has a character that cannot be saved. Line breaks and tabs are fine; remove anything else that is not a letter, number, symbol or space.',
+	agreement_bad_characters:
+		'The note has a character that cannot be saved. Line breaks and tabs are fine; remove anything else that is not a letter, number, symbol or space.',
+	withdraw_bad_characters:
+		'The reason has a character that cannot be saved. Line breaks and tabs are fine; remove anything else that is not a letter, number, symbol or space.',
+	invalid_note:
+		'The note has a character that cannot be saved, or is too long (200 characters for the client note, 500 for other notes). Line breaks are fine.',
+	invalid_reason:
+		'Give a short reason in plain text: up to 500 characters for a date change, 300 when erasing or redacting data.',
+	out_of_range: 'That number is outside what is allowed. Enter a smaller or larger number and try again.'
+});

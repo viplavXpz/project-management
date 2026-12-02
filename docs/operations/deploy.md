@@ -54,6 +54,9 @@ Kernel updates need a reboot: check `/var/run/reboot-required` monthly, or pick 
 1. Create an **A record** (and an **AAAA** record if the VPS has IPv6) for `APP_HOST` pointing at
    the server. Wait until `dig +short <APP_HOST>` shows it.
 2. Put `APP_HOST=<host>` and `ACME_EMAIL=<a mailbox someone reads>` in `deploy/.env`.
+   `ACME_EMAIL` may stay empty only when `APP_HOST` is `localhost`; for any other host Caddy
+   refuses to start without it. `powershell -File scripts/check-caddy.ps1` proves both, and that the
+   access log holds no cookie, code, state or unsubscribe token.
 3. Caddy obtains the certificate from Let's Encrypt by itself on the first request to that host
    and renews it (the `caddy_data` volume keeps it: do not delete that volume). Ports 80 and 443
    must be reachable for that.

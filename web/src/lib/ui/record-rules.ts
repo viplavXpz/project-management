@@ -43,9 +43,10 @@ export function agreementProblems(
 	const note = a.note.trim();
 	if (!note) out.note = 'agreement_note_required';
 	else if (noteLength(note) > MAX_NOTE) out.note = 'agreement_note_too_long';
-	// Control characters except newline (a pasted carriage return included).
+	// Control characters except tab, newline and carriage return (the server turns a pasted
+	// carriage return into a newline: FUZZ-4).
 	// eslint-disable-next-line no-control-regex
-	else if (/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/.test(note)) out.note = 'agreement_bad_characters';
+	else if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/.test(note)) out.note = 'agreement_bad_characters';
 	return out;
 }
 
