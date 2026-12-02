@@ -18,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
 use db::projects::{ClientProject, NewProject, PlanFacts, ProjectPatch, StudioProject};
 use db::tx::with_user;
