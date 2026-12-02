@@ -25,6 +25,7 @@ const ALL_TABLES: &[&str] = &[
     "client_users",
     "comment_addresses",
     "comment_assignments",
+    "comment_done",
     "comment_snapshots",
     "comments",
     "conflict_flags",
@@ -58,6 +59,8 @@ const ALL_TABLES: &[&str] = &[
     "renditions",
     "role_capabilities",
     "roles",
+    "ready_notices",
+    "round_additions",
     "rounds",
     "sessions",
     "slots",
@@ -530,6 +533,9 @@ async fn populate_everything(w: &World) {
         "insert into app.comment_snapshots (comment_id, studio_id, project_id, object_key, \
          content_type, width, height, created_at) select id, studio_id, project_id, \
          'seed/' || id, 'image/jpeg', 480, 270, now() from app.comments where id = $1",
+        "insert into app.comment_done (comment_id, studio_id, project_id, done_by, done_at)          select id, studio_id, project_id, $2, now() from app.comments where id = $1",
+        "insert into app.round_additions (id, studio_id, project_id, round_id, added_by, added_at,          comment_count) select uuidv7(), studio_id, project_id, round_id, author_id, now(), 1          from app.comments where id = $1 and $2::uuid is not null",
+        "insert into app.ready_notices (version_id, user_id, studio_id, project_id, told_at)          select version_id, author_id, studio_id, project_id, now() from app.comments          where id = $1 and $2::uuid is not null",
     ] {
         sqlx::query(sql)
             .bind(sent)
@@ -1021,8 +1027,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         // FX1 (SEC-1): with the throttles. The older overloads are gone (XSEC-13).
         "auth_verify_otp",
         "can_create_projects",
+        "clear_comment_done",
         "client_draft_marks",
         "client_has_drafts",
+        "client_leads",
         "client_mate_user_ids",
         "client_review_started",
         "close_extra_on_approval",
@@ -1042,6 +1050,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "guard_comment_insert",
         "guard_delivery_milestone_status",
         "guard_plan_confirmed",
+        "guard_round_addition",
         "guard_version_item",
         "guard_version_update",
         "history_matches_decision",
@@ -1050,6 +1059,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "invite_reserve_delivery",
         "invite_reserve_request",
         "job_enqueue",
+        "joinable_round",
         "live_capture",
         "live_file_audience",
         "live_prune",
@@ -1064,6 +1074,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "my_company_ids",
         "next_version_number",
         "notify_apply_provider_event",
+        "notify_client_ready",
         "notify_context_is_studio",
         "notify_enqueue_test",
         "notify_forget_core",
@@ -1124,6 +1135,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "review_complete_unscoped",
         "revoke_user_sessions",
         "role_is_builtin_admin",
+        "round_touched",
         "set_pending_invitation_role",
         "soft_delete_comment",
         "soft_delete_file",
@@ -1203,6 +1215,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // E2E FX3 (0033): asked by definer functions only.
             "review_complete_unscoped",
             "session_is_notifier",
+            // UX redesign S1 (0043): asked by app.joinable_round.
+            "round_touched",
             // XSEC-4 (0038): internal to the erasure.
             "privacy_clip",
             "privacy_html",
@@ -1423,8 +1437,15 @@ async fn studio_isolation_two_studios(pool: PgPool) {
             .await
             .unwrap();
             assert_eq!(foreign, 0, "{table}: studio B row visible to {user}");
-            // Plan 7: notices, mutes and consent are personal (the seed is the client's).
-            let personal = ["notifications", "notify_prefs", "whatsapp_consent"].contains(table);
+            // Plan 7: notices, mutes and consent are personal (the seed is the client's), and so is
+            // "I'm done" (S1): the studio never reads one.
+            let personal = [
+                "notifications",
+                "notify_prefs",
+                "ready_notices",
+                "whatsapp_consent",
+            ]
+            .contains(table);
             if user == w.admin && *table != "audit_events" && !personal {
                 assert!(
                     own > 0,

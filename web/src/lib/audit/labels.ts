@@ -72,6 +72,8 @@ export const LABELS: Record<string, string> = {
 	'conflict.flagged': 'Flagged conflicting comments',
 	'conflict.cleared': 'Cleared a conflict flag',
 	'round.sent': 'Sent a review round',
+	'round.added': 'Added comments to a review round',
+	'comment.done': 'Marked a comment done or not done',
 	'round.not_counted': 'Did not count a review round',
 	'extra_round.requested': 'Asked for an extra review round',
 	'extra_round.approved': 'Decided an extra review round',

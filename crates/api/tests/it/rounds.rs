@@ -170,7 +170,7 @@ async fn f4_unbuilt_state_is_422(pool: sqlx::PgPool) {
 // `cargo test -p api --test it rounds::`
 // =============================================================================================
 
-mod slice_b {
+pub(crate) mod slice_b {
     use axum::http::{Method, StatusCode};
     use db::testing::{MemberStatus, NewComment, NewFile, NewVersion};
     use domain::capability::Cap;
@@ -183,7 +183,7 @@ mod slice_b {
 
     use crate::common::*;
 
-    pub(super) struct W {
+    pub(crate) struct W {
         pub h: Harness,
         pub p1: ProjectId,
         pub ms: MilestoneId,
@@ -206,7 +206,7 @@ mod slice_b {
         chrono::NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
     }
 
-    pub(super) async fn w(pool: PgPool) -> W {
+    pub(crate) async fn w(pool: PgPool) -> W {
         let h = harness(pool).await;
         let s = &h.studio;
         let asha = h.admin_user().await;
@@ -391,6 +391,25 @@ mod slice_b {
                 .await
                 .unwrap()
         }
+        /// The studio starts on what was sent: a Lead takes the latest sent comment.
+        pub async fn start_work(&self) {
+            let c: Uuid = sqlx::query_scalar(
+                "select id from app.comments where round_id is not null and status = 'open' \
+                 order by number desc limit 1",
+            )
+            .fetch_one(&self.h.db.admin)
+            .await
+            .unwrap();
+            let (status, body) = self
+                .call(
+                    Method::PUT,
+                    &format!("/api/projects/{}/comments/{c}/assignee", self.p1),
+                    &self.lena_s,
+                    Some(json!({ "user_id": self.lena })),
+                )
+                .await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        }
         /// V2 of the milestone with the same files (not shared).
         pub async fn v2(&self) -> Uuid {
             self.h
@@ -407,11 +426,11 @@ mod slice_b {
         }
     }
 
-    pub(super) fn agreed() -> Value {
+    pub(crate) fn agreed() -> Value {
         json!({ "via": "call", "agreed_on": "2026-12-01", "note": "Agreed on the review call." })
     }
 
-    fn keys(v: &Value, out: &mut Vec<String>) {
+    pub(crate) fn keys(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(m) => {
                 for (k, v) in m {
@@ -424,7 +443,7 @@ mod slice_b {
         }
     }
 
-    fn unprocessable(code: &str) -> (StatusCode, Value) {
+    pub(crate) fn unprocessable(code: &str) -> (StatusCode, Value) {
         (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": code }))
     }
 
@@ -588,6 +607,8 @@ mod slice_b {
         );
         w.draft(w.items[0], w.kiran).await;
         assert_eq!(w.send(&w.kiran_s, &[]).await.0, StatusCode::OK);
+        // Owner answer 1 (2 Dec 2026): only once the studio started is the next send a new round.
+        w.start_work().await;
         w.draft(w.items[0], w.kiran).await;
         let (status, body) = w.send(&w.kiran_s, &[]).await;
         assert_eq!(

@@ -104,6 +104,11 @@ function reviewLine(
 	const round = f.round ? ` (round ${f.round})` : '';
 	switch (kind) {
 		case 'feedback_sent':
+			if (f.added) {
+				const n = f.comments ?? 0;
+				const to = f.round ? ` to round ${f.round}` : '';
+				return line(`${n} ${n === 1 ? 'comment' : 'comments'} added${to} on ${target} ${who}`, note);
+			}
 			return line(`Feedback sent on ${target}${round} ${who}`, note);
 		case 'items_approved': {
 			const n = f.items_approved ?? 0;

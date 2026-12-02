@@ -2,8 +2,6 @@
 //! addressed marks and verdicts, through `with_user` in each person's own RLS context. Drafts
 //! and logged comments come from F3's owner fixtures, so these tests do not wait for Slice A.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use db::approval_requests::{DecideOutcome, decide_extra};
 use db::roles::{BuiltinRoles, seed_builtin_roles};
@@ -380,6 +378,47 @@ impl W {
         (v2, items, c)
     }
 
+    /// The studio starts on what was sent: the first sent comment gets an assignee.
+    async fn start_work(&self) {
+        let c: Uuid = sqlx::query_scalar(
+            "select id from app.comments where round_id is not null and status = 'open' \
+             order by number desc limit 1",
+        )
+        .fetch_one(&self.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(
+            self.assign(CommentId(c), Some(self.artist)).await,
+            Outcome::Done(())
+        );
+    }
+
+    async fn assign(&self, c: CommentId, to: Option<UserId>) -> Outcome<()> {
+        with_user(&self.db.app, self.lead, async |conn| {
+            db::assignments::assign(conn, self.p1, c, to, self.lead, t(2)).await
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn done(&self, by: UserId, c: CommentId, done: bool, may_any: bool) -> Outcome<()> {
+        with_user(&self.db.app, by, async |conn| {
+            db::comment_status::set_done(conn, self.p1, c, by, done, may_any, t(2)).await
+        })
+        .await
+        .unwrap()
+    }
+
+    /// The round a send joins now, as the client reads it.
+    async fn joins(&self, v: VersionId) -> Option<i32> {
+        with_user(&self.db.app, self.rv, async |c| {
+            db::rounds::joinable_round(c, v).await
+        })
+        .await
+        .unwrap()
+        .map(|r| r.number)
+    }
+
     async fn audit_count(&self) -> i64 {
         self.n("select count(*) from app.audit_events").await
     }
@@ -670,6 +709,7 @@ async fn extra_round_rule_follows_send_mode(pool: PgPool) {
     w.draft(w.items[0], w.rv).await;
     let o = w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(1)).await;
     assert!(!sent(&o).2);
+    w.start_work().await;
     w.draft(w.items[0], w.rv).await;
     let o = w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(1)).await;
     assert!(sent(&o).2, "the second send is extra");
@@ -717,6 +757,8 @@ async fn second_send_on_same_version_is_next_round(pool: PgPool) {
     w.draft(w.items[0], w.rv).await;
     let o = w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await;
     assert_eq!(sent(&o).1, 1);
+    // Owner answer 1 (2 Dec 2026): a new round only once the studio started on the last one.
+    w.start_work().await;
     let late = w.draft(w.items[1], w.rv).await;
     let o = w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await;
     let (round, number, extra, _) = sent(&o);
@@ -770,6 +812,7 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
         DecideOutcome::Refused("already_decided")
     );
     // CLIENT-8: the next extra round only after the first was answered.
+    w.start_work().await;
     let b = w.draft(w.items[1], w.rv).await;
     let (r2, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
     let q2 = request(r2).await;
@@ -1223,6 +1266,7 @@ async fn late_send_flags_delay_once(pool: PgPool) {
     sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await);
     assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 0);
     // Two days late: one flag for this round.
+    w.start_work().await;
     w.draft(w.items[0], w.rv).await;
     sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(4)).await);
     let notes: Vec<(String, String, NaiveDate, NaiveDate)> =
@@ -1389,11 +1433,15 @@ async fn recorded_round_and_client_send_race_one_round(pool: PgPool) {
     let (r, c) = tokio::join!(record, client);
     let (r_round, r_n, ..) = sent(&r);
     let (c_round, c_n, ..) = sent(&c);
-    assert_ne!(r_round, c_round);
-    let mut numbers = BTreeSet::new();
-    numbers.insert(r_n);
-    numbers.insert(c_n);
-    assert_eq!(numbers.into_iter().collect::<Vec<_>>(), vec![1, 2]);
+    // Owner answer 1: recorded first, the client's own comments join that round; sent first, the
+    // recorded ones are a round of their own (their record belongs to it).
+    if r_n == 1 {
+        assert_eq!((c_round, c_n), (r_round, 1));
+        assert!(joined(&c));
+    } else {
+        assert_eq!((c_n, r_n), (1, 2));
+        assert_ne!(r_round, c_round);
+    }
     assert_eq!(w.comment(logged).await.2, Some(r_round.as_uuid()));
     assert_eq!(w.comment(draft).await.2, Some(c_round.as_uuid()));
 }
@@ -1860,6 +1908,7 @@ async fn one_delay_flag_per_version(pool: PgPool) {
         .unwrap();
     w.draft(w.items[0], w.rv).await;
     sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(4)).await);
+    w.start_work().await;
     w.draft(w.items[1], w.rv).await;
     sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(5)).await);
     assert!(matches!(
@@ -2053,5 +2102,638 @@ async fn studio_list_of_a_version_holds_what_it_addressed(pool: PgPool) {
     assert!(
         rows.iter().any(|r| r.id == c && r.addressed_in == Some(v2)),
         "{rows:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// UX redesign S1
+// ---------------------------------------------------------------------------------------------
+
+fn joined(o: &SendOutcome) -> bool {
+    matches!(o, SendOutcome::Sent { joined: true, .. })
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn late_comments_join_the_untouched_round(pool: PgPool) {
+    let w = w(pool).await;
+    w.set_limit(1, "any_member").await;
+    w.s.set_feedback_due(w.v1.as_uuid(), d(12, 2))
+        .await
+        .unwrap();
+    assert_eq!(w.joins(w.v1).await, None, "nothing sent yet");
+    w.draft(w.items[0], w.rv).await;
+    let (r1, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await);
+    assert_eq!(w.joins(w.v1).await, Some(1));
+
+    // Another member, at the round limit, two days after the due day, with an item approved:
+    // the same round, no extra-round request, no delay flag.
+    let late = w.draft(w.items[0], w.rv).await;
+    let o = w.send_all(w.cl, LEAD, w.v1, &[w.items[1]], t(4)).await;
+    assert!(joined(&o));
+    let (round, number, extra, _) = sent(&o);
+    assert_eq!((round, number, extra), (r1, 1, false));
+    let later = w.draft(w.items[0], w.rv).await;
+    assert!(joined(
+        &w.send_all(w.rv, REVIEWER_ANY, w.v1, &[], t(4)).await
+    ));
+    assert_eq!(
+        w.comment(late).await,
+        ("open".into(), Some(2), Some(r1.as_uuid()))
+    );
+    assert_eq!(w.comment(later).await.1, Some(3));
+    assert_eq!(w.n("select count(*) from app.rounds").await, 1);
+    assert_eq!(w.n("select count(*) from app.approval_requests").await, 0);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 0);
+    // The row as it was sent, the additions next to it; readers get the sum.
+    assert_eq!(w.n("select comment_count::bigint from app.rounds").await, 1);
+    for who in [w.lead, w.rv] {
+        let rows = with_user(&w.db.app, who, async |c| db::rounds::list(c, w.p1).await)
+            .await
+            .unwrap();
+        assert_eq!((rows[0].comment_count, rows[0].approved_count), (3, 1));
+        assert_eq!(rows[0].sent_by, w.cl);
+    }
+    // History and audit say comments were added to round 1, by whom.
+    let history: Vec<(Uuid, serde_json::Value)> = sqlx::query_as(
+        "select actor_id, facts from app.project_history where kind = 'feedback_sent' order by seq",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[0].1.get("added"), None);
+    assert_eq!(history[1].0, w.cl.as_uuid());
+    assert_eq!(history[2].0, w.rv.as_uuid());
+    assert_eq!(history[2].1["added"], true);
+    assert_eq!(history[2].1["round"], 1);
+    assert_eq!(
+        w.n("select count(*) from app.audit_events where action = 'round.added'")
+            .await,
+        2
+    );
+    assert_eq!(
+        w.n("select count(*) from app.notify_outbox where action = 'round.added'")
+            .await,
+        2
+    );
+}
+
+/// Everything that ends a round's being open, each on its own, undone or not.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn started_rounds_take_no_more_comments(pool: PgPool) {
+    use domain::review::StudioAction as A;
+    let act = async |w: &W, c: CommentId, a: A| {
+        with_user(&w.db.app, w.lead, async |conn| {
+            db::comment_status::studio_action(conn, w.p1, c, w.lead, a, None, true, t(2)).await
+        })
+        .await
+        .unwrap()
+    };
+    for case in [
+        "assigned",
+        "unassigned",
+        "started",
+        "reopened",
+        "done",
+        "undone",
+        "version",
+        "deleted",
+    ] {
+        let w = w(pool.clone()).await;
+        let c = w.draft(w.items[0], w.rv).await;
+        sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+        assert_eq!(w.joins(w.v1).await, Some(1), "{case}");
+        match case {
+            "assigned" | "unassigned" => {
+                w.assign(c, Some(w.artist)).await;
+                if case == "unassigned" {
+                    w.assign(c, None).await;
+                }
+            }
+            "started" | "reopened" => {
+                assert!(matches!(act(&w, c, A::Start).await, Outcome::Done(_)));
+                if case == "reopened" {
+                    assert!(matches!(act(&w, c, A::Reopen).await, Outcome::Done(_)));
+                }
+            }
+            "done" | "undone" => {
+                assert_eq!(w.done(w.lead, c, true, true).await, Outcome::Done(()));
+                if case == "undone" {
+                    assert_eq!(w.done(w.lead, c, false, true).await, Outcome::Done(()));
+                }
+            }
+            _ => {
+                let (v2, _) = w.version(2, w.files, None).await;
+                if case == "deleted" {
+                    let gone = with_user(&w.db.app, w.lead, async |conn| {
+                        db::versions::delete(conn, w.p1, v2, w.lead, t(2)).await
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(gone, Outcome::Done(()));
+                }
+            }
+        }
+        assert_eq!(w.joins(w.v1).await, None, "{case}");
+        w.draft(w.items[1], w.rv).await;
+        let o = w.send_all(w.cl, LEAD, w.v1, &[], t(3)).await;
+        assert!(!joined(&o), "{case}");
+        assert_eq!(sent(&o).1, 2, "{case}: a new round");
+        // Round 2 is open again, unless a newer version exists.
+        let open = !matches!(case, "version" | "deleted");
+        assert_eq!(w.joins(w.v1).await, open.then_some(2), "{case}");
+    }
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn extra_not_counted_and_reopened_rounds(pool: PgPool) {
+    let w = w(pool).await;
+    // An extra round waiting for the studio takes nothing (CLIENT-8 stands).
+    w.set_limit(0, "any_member").await;
+    w.draft(w.items[0], w.rv).await;
+    let (r1, _, extra, _) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    assert!(extra);
+    assert_eq!(w.joins(w.v1).await, None);
+    w.draft(w.items[0], w.rv).await;
+    assert_eq!(
+        w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await,
+        SendOutcome::Refused("extra_round_waiting")
+    );
+    // Accepted and untouched: it takes them, from someone who may ask for an extra round only.
+    let q: Uuid = sqlx::query_scalar("select id from app.approval_requests")
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    with_user(&w.db.app, w.lead, async |c| {
+        decide_extra(
+            c,
+            w.p1,
+            ApprovalRequestId(q),
+            Decision::Approve,
+            None,
+            w.lead,
+            t(2),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.joins(w.v1).await, Some(1));
+    assert_eq!(
+        w.send_all(w.cl, SEND_ONLY, w.v1, &[], t(2)).await,
+        SendOutcome::Refused("extra_round_needs_lead")
+    );
+    assert!(joined(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await));
+    assert_eq!(w.n("select count(*) from app.approval_requests").await, 1);
+    // Not counted: not joined.
+    with_user(&w.db.app, w.lead, async |c| {
+        mark_not_counted(c, w.p1, r1, "Our mistake", w.lead, t(2)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.joins(w.v1).await, None);
+
+    // After a reopen the old round is over.
+    w.set_limit(3, "any_member").await;
+    w.draft(w.items[0], w.rv).await;
+    assert_eq!(sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(2)).await).1, 2);
+    assert_eq!(w.joins(w.v1).await, Some(2));
+    assert!(matches!(
+        w.approve(w.cl, w.v1, t(3)).await,
+        ApproveOutcome::Approved { .. }
+    ));
+    assert_eq!(w.reopen(t(4)).await, Outcome::Done(()));
+    assert_eq!(w.joins(w.v1).await, None);
+    w.draft(w.items[0], w.rv).await;
+    assert_eq!(sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(5)).await).1, 3);
+}
+
+/// What the dialog said is what happens: a send that expected to join writes nothing once the
+/// studio started.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn expected_join_is_checked(pool: PgPool) {
+    let w = w(pool).await;
+    w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    w.draft(w.items[1], w.rv).await;
+    let (drafts, _) = w.batch(w.cl, w.v1).await;
+    let input = SendInput {
+        version: w.v1,
+        expected_drafts: drafts,
+        expected_join: Some(1),
+        ..SendInput::default()
+    };
+    w.start_work().await;
+    let before = w.audit_count().await;
+    assert_eq!(
+        w.send_raw(w.cl, LEAD, input.clone(), t(2)).await,
+        SendOutcome::RoundChanged { joins: None }
+    );
+    assert_eq!(w.audit_count().await, before);
+    assert_eq!(w.n("select count(*) from app.rounds").await, 1);
+    let o = w
+        .send_raw(
+            w.cl,
+            LEAD,
+            SendInput {
+                expected_join: None,
+                ..input
+            },
+            t(2),
+        )
+        .await;
+    assert_eq!(sent(&o).1, 2);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn late_send_first_then_assign_race(pool: PgPool) {
+    race_join_assign(pool, true).await;
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn assign_first_then_late_send_race(pool: PgPool) {
+    race_join_assign(pool, false).await;
+}
+
+/// Both requests queue on the project lock in a chosen order; the second decides on what the
+/// first committed.
+async fn race_join_assign(pool: PgPool, send_first: bool) {
+    let w = w(pool).await;
+    let c1 = w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    w.draft(w.items[1], w.rv).await;
+    let (drafts, _) = w.batch(w.cl, w.v1).await;
+    let input = SendInput {
+        version: w.v1,
+        expected_drafts: drafts,
+        ..SendInput::default()
+    };
+    let waiting = || async {
+        w.n("select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'")
+            .await
+    };
+    let until = async |n: i64| {
+        for _ in 0..1000 {
+            if waiting().await >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("{n} requests never queued on the project lock");
+    };
+    let mut gate = w.db.admin.begin().await.unwrap();
+    sqlx::query("select 1 from app.projects where id = $1 for update")
+        .bind(w.p1.as_uuid())
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let send = w.send_raw(w.cl, LEAD, input, t(2));
+    let assign = w.assign(c1, Some(w.artist));
+    let (o, a) = if send_first {
+        let (o, a) = tokio::join!(send, async {
+            until(1).await;
+            let (a, ()) = tokio::join!(assign, async {
+                until(2).await;
+                gate.commit().await.unwrap();
+            });
+            a
+        });
+        (o, a)
+    } else {
+        let (a, o) = tokio::join!(assign, async {
+            until(1).await;
+            let (o, ()) = tokio::join!(send, async {
+                until(2).await;
+                gate.commit().await.unwrap();
+            });
+            o
+        });
+        (o, a)
+    };
+    assert_eq!(a, Outcome::Done(()));
+    assert_eq!(joined(&o), send_first);
+    assert_eq!(sent(&o).1, if send_first { 1 } else { 2 });
+    assert_eq!(w.joins(w.v1).await, (!send_first).then_some(2));
+}
+
+/// The database refuses an addition the send would not have made, whatever the caller does.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn additions_are_backstopped(pool: PgPool) {
+    let w = w(pool).await;
+    w.draft(w.items[0], w.rv).await;
+    let (r1, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    let add = async |who: UserId, by: UserId, window: bool| {
+        with_user(&w.db.app, who, async |c| {
+            let sql = "insert into app.round_additions (id, studio_id, project_id, round_id, \
+                 added_by, added_at, comment_count) \
+                 select uuidv7(), studio_id, id, $1, $2, now(), 1 from app.projects";
+            let run = async |c: &mut sqlx::PgConnection| {
+                sqlx::query(sql)
+                    .bind(r1.as_uuid())
+                    .bind(by.as_uuid())
+                    .execute(c)
+                    .await
+                    .map(|_| ())
+            };
+            if window {
+                db::review_core::allowing_review_write_for_tests(c, run).await
+            } else {
+                run(c).await
+            }
+        })
+        .await
+    };
+    assert!(add(w.cl, w.cl, false).await.is_err(), "outside the window");
+    assert!(add(w.cl, w.rv, true).await.is_err(), "as someone else");
+    assert!(add(w.lead, w.lead, true).await.is_err(), "the studio");
+    assert!(add(w.cl, w.cl, true).await.is_ok());
+    w.start_work().await;
+    let e = add(w.cl, w.cl, true).await.unwrap_err().to_string();
+    assert!(e.contains("round_touched"), "{e}");
+    // Written once: nobody changes or removes one.
+    for sql in [
+        "update app.round_additions set comment_count = 9",
+        "delete from app.round_additions",
+    ] {
+        let r = with_user(&w.db.app, w.cl, async |c| sqlx::query(sql).execute(c).await).await;
+        assert!(r.is_err(), "{sql}");
+    }
+}
+
+/// Owner answer 6: the mark is the studio's alone. The client's rows, their `updated_at` and their
+/// live hints do not move until the share.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn done_is_invisible_to_the_client(pool: PgPool) {
+    let w = w(pool).await;
+    let c = w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    let client_view = || async {
+        with_user(&w.db.app, w.rv, async |conn| {
+            db::comments::list_client(conn, w.p1, w.v1, w.rv, None).await
+        })
+        .await
+        .unwrap()
+    };
+    // Only the assignee or a Lead.
+    assert_eq!(w.done(w.artist, c, true, false).await, Outcome::NotFound);
+    w.assign(c, Some(w.artist)).await;
+    let before = client_view().await;
+    let hints = "select count(*) from app.live_events where audience in ('both', 'client')";
+    let hints_before = w.n(hints).await;
+    assert_eq!(w.done(w.artist, c, true, false).await, Outcome::Done(()));
+    assert_eq!(
+        w.done(w.artist, c, true, false).await,
+        Outcome::Done(()),
+        "idempotent"
+    );
+    assert_eq!(client_view().await, before);
+    assert_eq!(w.n(hints).await, hints_before, "no hint reaches the client");
+    assert_eq!(
+        w.n("select count(*) from app.audit_events where action = 'comment.done'")
+            .await,
+        1
+    );
+    // Row-level security: a client reads no mark and writes none.
+    let seen: i64 = with_user(&w.db.app, w.cl, async |conn| {
+        sqlx::query_scalar("select count(*) from app.comment_done")
+            .fetch_one(conn)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 0);
+    let gone = with_user(&w.db.app, w.cl, async |conn| {
+        sqlx::query("delete from app.comment_done")
+            .execute(conn)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(gone.rows_affected(), 0);
+
+    // The artist sees it as done; the next version's picker offers it pre-ticked.
+    let fixes = with_user(&w.db.app, w.artist, async |conn| {
+        db::assignments::fixes_for(conn, w.artist).await
+    })
+    .await
+    .unwrap();
+    assert!(fixes[0].done);
+    let files = [w.image("a2.png").await, w.files[1]];
+    let (v2, _) = w.version(2, files, None).await;
+    let (cands, compared) = with_user(&w.db.app, w.lead, async |conn| {
+        Ok::<_, sqlx::Error>((
+            db::addresses::candidates(conn, v2, w.lead).await?,
+            db::share_check::compare(conn, v2).await?.unwrap(),
+        ))
+    })
+    .await
+    .unwrap();
+    assert!(cands[0].done && !cands[0].ticked);
+    assert_eq!(compared.client_number, 1);
+    assert_eq!(compared.unchanged.len(), 1);
+    assert_eq!(compared.unchanged[0].slot_name, "Hero 9:16");
+    // Shared with the tick: the client sees the change, the mark is gone.
+    with_user(&w.db.app, w.lead, async |conn| {
+        db::addresses::mark(conn, w.p1, v2, c, w.lead, t(3)).await?;
+        db::versions::share(conn, w.p1, v2, w.lead, t(3)).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.comment(c).await.0, "addressed");
+    assert_eq!(w.n("select count(*) from app.comment_done").await, 0);
+    assert_eq!(
+        w.done(w.lead, c, true, true).await,
+        Outcome::Refused("bad_transition")
+    );
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn done_ends_with_a_new_assignee_or_status(pool: PgPool) {
+    use domain::review::StudioAction;
+    let w = w(pool).await;
+    let c = w.draft(w.items[0], w.rv).await;
+    let unsent = w.draft(w.items[0], w.rv).await;
+    assert_eq!(w.done(w.lead, unsent, true, true).await, Outcome::NotFound);
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    let marks = "select count(*) from app.comment_done";
+    w.assign(c, Some(w.artist)).await;
+    w.done(w.artist, c, true, false).await;
+    // Taken back from the artist: still made. Given to someone else: to do again.
+    w.assign(c, None).await;
+    assert_eq!(w.n(marks).await, 1);
+    w.assign(c, Some(w.lead)).await;
+    assert_eq!(w.n(marks).await, 0);
+    w.done(w.lead, c, true, true).await;
+    with_user(&w.db.app, w.lead, async |conn| {
+        db::comment_status::studio_action(
+            conn,
+            w.p1,
+            c,
+            w.lead,
+            StudioAction::NotChanging,
+            Some("Brand rule"),
+            true,
+            t(2),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(w.n(marks).await, 0);
+    let studio = CommentId(
+        w.s.comment(NewComment::studio(w.items[0].as_uuid(), w.lead))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        w.done(w.lead, studio, true, true).await,
+        Outcome::Refused("bad_transition")
+    );
+}
+
+/// "I'm done": once per person and version in 12 hours, however many requests race, and no trace
+/// of it where the studio reads.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn ready_is_once_in_12_hours_and_never_the_studios(pool: PgPool) {
+    let w = w(pool).await;
+    let audits = w.audit_count().await;
+    let tell = async |who: UserId, at: DateTime<Utc>| {
+        with_user(&w.db.app, who, async |c| {
+            db::ready::tell(c, w.p1, w.v1, at).await
+        })
+        .await
+    };
+    let outbox = "select count(*) from app.notify_outbox where action = 'client_ready'";
+    let (a, b, c) = tokio::join!(tell(w.rv, t(1)), tell(w.rv, t(1)), tell(w.rv, t(1)));
+    let told = [a.unwrap(), b.unwrap(), c.unwrap()]
+        .iter()
+        .filter(|o| **o == Outcome::Done(true))
+        .count();
+    assert_eq!(told, 1);
+    assert_eq!(w.n(outbox).await, 1);
+    let later = |m: i64| t(1) + chrono::Duration::minutes(m);
+    assert_eq!(tell(w.rv, later(719)).await.unwrap(), Outcome::Done(false));
+    assert_eq!(tell(w.rv, later(720)).await.unwrap(), Outcome::Done(true));
+    assert_eq!(w.n(outbox).await, 2);
+    // The only client lead has nobody to tell.
+    assert_eq!(
+        tell(w.cl, t(1)).await.unwrap(),
+        Outcome::Refused("no_client_lead")
+    );
+    // Nothing for the studio: no audit, no history, no hint, no row, and no way to call it.
+    assert_eq!(w.audit_count().await, audits);
+    assert_eq!(w.n("select count(*) from app.project_history").await, 0);
+    assert_eq!(
+        w.n(
+            "select count(*) from app.live_events where audience in ('both', 'studio') \
+             and topic not in ('project', 'planning', 'versions', 'work', 'access')"
+        )
+        .await,
+        0
+    );
+    let seen: i64 = with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query_scalar(
+            "select (select count(*) from app.ready_notices) \
+                  + (select count(*) from app.client_leads($1))",
+        )
+        .bind(w.p1.as_uuid())
+        .fetch_one(c)
+        .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(seen, 0);
+    assert!(
+        with_user(&w.db.app, w.lead, async |c| {
+            sqlx::query("select app.notify_client_ready($1, now())")
+                .bind(w.v1.as_uuid())
+                .execute(c)
+                .await
+        })
+        .await
+        .is_err()
+    );
+    // The sent message stays out of the studio's delivery log.
+    for event in ["client_ready", "review_ready"] {
+        sqlx::query(
+            "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, \
+             status, send_after) \
+             select u.studio_id, $2, u.id, 'email', $2, 'queued', now() from app.users u where u.id = $1",
+        )
+        .bind(w.cl.as_uuid())
+        .bind(event)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let log: Vec<String> = with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query_scalar("select event from app.notify_sends")
+            .fetch_all(c)
+            .await
+    })
+    .await
+    .unwrap();
+    assert_eq!(log, vec!["review_ready"]);
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn pasted_lines_are_logged_in_order(pool: PgPool) {
+    let w = w(pool).await;
+    let line = |body: &str, item: Option<VersionItemId>| db::comments::LoggedLine {
+        body: body.into(),
+        item,
+    };
+    let out = with_user(&w.db.app, w.lead, async |c| {
+        db::comments::create_logged_many(
+            c,
+            w.p1,
+            w.v1,
+            w.lead,
+            &[
+                line("Darker cap", None),
+                line("Crop the top", Some(w.items[1])),
+                line("Warmer light", None),
+            ],
+            t(1),
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let Outcome::Done(ids) = out else {
+        panic!("{out:?}")
+    };
+    // Recorded, they are numbered in the order pasted.
+    sent(&w.record(w.v1, vec![], &[], d(12, 1), t(1)).await);
+    let rows: Vec<(Uuid, String, bool, Uuid)> = sqlx::query_as(
+        "select id, body, whole_version, version_item_id from app.comments order by number",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    let want = [
+        (0, "Darker cap", true, 0),
+        (1, "Crop the top", false, 1),
+        (2, "Warmer light", true, 0),
+    ];
+    for (row, (i, body, whole, item)) in rows.iter().zip(want) {
+        assert_eq!(
+            (row.0, row.1.as_str(), row.2, row.3),
+            (ids[i].as_uuid(), body, whole, w.items[item].as_uuid())
+        );
+    }
+    let client = with_user(&w.db.app, w.cl, async |c| {
+        db::comments::list_client(c, w.p1, w.v1, w.cl, None).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        client
+            .rows
+            .iter()
+            .map(|r| r.whole_version)
+            .collect::<Vec<_>>(),
+        vec![true, false, true]
     );
 }
