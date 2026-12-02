@@ -1,7 +1,7 @@
 //! Plan 8 H3: a project's decision history as CSV or PDF, for the studio (D3-D6).
 //!
 //! - `GET /api/projects/{id}/history/export.csv` (`history.export`): the CSV at once, as an
-//!   attachment named `{code}-decision-history-{YYYYMMDD}.csv`, with its fingerprint in
+//!   attachment named `{project name}-decision-history-{YYYYMMDD}.csv`, with its fingerprint in
 //!   `X-Export-Fingerprint`.
 //! - `POST /api/projects/{id}/history/export {format: "pdf"}` (`history.export`): `202
 //!   {export_id}`. The API writes a self-contained HTML document to
@@ -155,7 +155,7 @@ async fn csv(
         return Ok(limited);
     }
     let now = state.clock.now();
-    let (bytes, fp, code) = with_user(&state.db, p.user_id, async |c| {
+    let (bytes, fp, project_name) = with_user(&state.db, p.user_id, async |c| {
         let made = make(c, &p, project, now).await?;
         record(
             c,
@@ -170,10 +170,10 @@ async fn csv(
             ),
         )
         .await?;
-        Ok::<_, ApiError>((made.csv, made.fingerprint, made.header.code))
+        Ok::<_, ApiError>((made.csv, made.fingerprint, made.header.name))
     })
     .await?;
-    let name = file_name(&code, now, "csv");
+    let name = file_name(&project_name, now, "csv");
     let disposition = Disposition::Attachment {
         ascii: name.clone(),
         utf8: name,
@@ -354,7 +354,7 @@ async fn status(
     };
     let url = match (&row.object_key, status.as_str()) {
         (Some(key), "ready") if *key == pdf_key(p.studio_id, row.id) => {
-            let name = file_name(&row.project_code, row.created_at, "pdf");
+            let name = file_name(&row.project_name, row.created_at, "pdf");
             let signed = state
                 .storage
                 .presign_get(
