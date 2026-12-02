@@ -1613,7 +1613,7 @@ mod tests {
         );
         assert_eq!(
             c.title,
-            "LUM: comments were added to round 1 on Lighting V3"
+            "Lumen film: comments were added to round 1 on Lighting V3"
         );
         assert_eq!(c.body, "2 more changes from Asha.");
         let c = compose_client(&EventFacts::ClientReady {

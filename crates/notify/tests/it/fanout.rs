@@ -363,10 +363,10 @@ async fn comments_added_to_a_round_are_announced_each(pool: PgPool) {
     fanout(&w, mins(9)).await;
     let lead = notices_of(&notices(&w).await, w.lead);
     let titles: Vec<&str> = lead.iter().map(|n| n.3.as_str()).collect();
-    let added = "KES: comments were added to round 1 on Lighting V3";
+    let added = "Kestrel film: comments were added to round 1 on Lighting V3";
     assert_eq!(
         titles,
-        vec!["KES: round 1 arrived on Lighting V3", added, added]
+        vec!["Kestrel film: round 1 arrived on Lighting V3", added, added]
     );
     assert_eq!(lead[1].4, "1 more change from Lou Lane.");
     assert_eq!(lead[2].4, "2 more changes from Riya Rao.");

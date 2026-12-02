@@ -167,6 +167,14 @@ Hi {{1}}, the Xperienz studio portal needs a look: {{2}}. {{3}} Tap the button t
 
 Samples: `{{1}}` Lena; `{{2}}` Backups failing; `{{3}}` The nightly backup has failed twice in a row.
 
+### `xp_client_ready`
+
+```text
+Hi {{1}}, {{2}} has finished commenting on {{3}} in {{4}}. Tap the button to read the comments and send them to the studio.
+```
+
+Samples: `{{1}}` Riya; `{{2}}` Dev; `{{3}}` Hero film V1; `{{4}}` Lumen film
+
 ### `xp_test`
 
 ```text
