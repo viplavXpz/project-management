@@ -8,6 +8,10 @@ declare global {
 			/** `GET /api/me` failed with something other than a 401 (5xx, network error). */
 			apiUnavailable: boolean;
 		}
+		interface PageData {
+			/** A page's own narrow head instead of the menu (TopBar.svelte; the review room). */
+			topBar?: { title: string; back: { label: string; href: string } };
+		}
 	}
 }
 

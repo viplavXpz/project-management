@@ -9,6 +9,24 @@ export interface ToastLike {
 	/** `warning`: something to look at, not a failure (the change was saved). */
 	tone: 'ok' | 'error' | 'warning';
 	count?: number;
+	/** Which of the two places on the screen it has; it keeps it until it goes. */
+	slot?: number;
+	/** Stays until dismissed. */
+	sticky?: boolean;
+}
+
+/** At most two toasts: the place for a new one, and the id of the toast that makes room (the
+ *  oldest that would go by itself, else the oldest). */
+export function placeToast(list: ToastLike[], max = 2): { slot: number; drop: number | null } {
+	const taken = new Set(list.map((t) => t.slot));
+	for (let slot = 0; slot < max; slot++) if (!taken.has(slot)) return { slot, drop: null };
+	const out = list.find((t) => !t.sticky) ?? list[0];
+	return { slot: out.slot ?? 0, drop: out.id };
+}
+
+/** How long it stays: 8 s with Undo, 4 s without; an error stays until closed (0). */
+export function toastMs(tone: ToastLike['tone'], undo: boolean): number {
+	return tone === 'error' ? 0 : undo ? 8000 : 4000;
 }
 
 /** The index of a toast already showing the same text and tone, or -1. */

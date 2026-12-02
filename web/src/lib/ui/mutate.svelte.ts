@@ -58,6 +58,9 @@ export type MutateResult<T = unknown> =
 export interface MutateOptions<T> {
 	/** Toast on success (a function gets the parsed response body, or null). */
 	done?: string | ((data: T | null) => string);
+	/** Puts an Undo in the toast: the call that makes the opposite change. Only for changes that
+	 *  nobody at the client is told about and that can be reversed (docs/ui-components.md). */
+	undo?: () => Promise<Response>;
 	/** Per-screen wording for error codes. */
 	messages?: Record<string, string>;
 	/** Reload the page's data after success (default true). */
@@ -187,7 +190,8 @@ export function createMutator(): Mutator {
 				// The change is saved: a failure in the follow-up (a navigation, say) is not an error.
 			}
 			const done = typeof options.done === 'function' ? options.done(data) : options.done;
-			if (done) toast(done);
+			const undo = options.undo;
+			if (done) toast(done, undo ? { undo: () => void runUndo(undo, options.messages) } : {});
 			if (options.invalidate !== false) await reload();
 			return { status: 'ok', data, res };
 		}
@@ -209,6 +213,12 @@ export function createMutator(): Mutator {
 		},
 		run
 	};
+}
+
+/** Undo has its own mutator: it is never skipped because another save runs. */
+async function runUndo(call: () => Promise<Response>, messages?: Record<string, string>) {
+	const result = await createMutator().run(call, { done: 'Undone', messages });
+	if (result.status === 'error') toast(result.message, 'error');
 }
 
 /** Reload the page's data; a failed reload never turns a saved change into an error. */

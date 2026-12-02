@@ -6,14 +6,6 @@ import { shortDay } from '$lib/project/review-summary';
 import { roundsUsedLine } from '$lib/review/round-lines';
 import type { ClientHome, HomeProjectView, NeedItem, ProgressStep } from './types';
 
-/**
- * One project and nothing waiting (on any project, for anyone) is just that project's card
- * (spec §6); everything else is the full home.
- */
-export function homeLayout(projects: readonly unknown[], needs: readonly unknown[]): 'single' | 'full' {
-	return projects.length === 1 && needs.length === 0 ? 'single' : 'full';
-}
-
 /** "Maya Rao" gives "Maya"; the whole name when it has no space. */
 export function firstName(display: string): string {
 	return display.trim().split(/\s+/)[0] ?? '';

@@ -24,6 +24,8 @@ export type MenuEntry =
 			danger?: boolean;
 			disabled?: boolean;
 	  }
+	/** Plain text: whose menu this is. */
+	| { type: 'label'; label: string }
 	| { type: 'separator' };
 
 /** One tab of `Tabs`. */
@@ -37,4 +39,21 @@ export interface TabItem {
 export interface DayRange {
 	start: string;
 	end: string;
+}
+
+/** One thing to press, drawn by `ActionButton` in NowBlock, ActionBar, ListRow and EmptyState.
+ *  Give `href` (a link) or `onclick` (a button). */
+export interface Action {
+	/** Verb plus object, three words at most ("Send 3 comments"). */
+	label: string;
+	href?: string;
+	onclick?: () => void;
+	/** A save runs: the button says `busyLabel`, keeps its focus and ignores presses. */
+	busy?: boolean;
+	/** "Sending". Default: the label stays. */
+	busyLabel?: string;
+	/** Says more than the visible label where the page repeats it ("Assign 9 comments, Alpha").
+	 *  It must begin with the label. */
+	name?: string;
+	testid?: string;
 }

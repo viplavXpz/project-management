@@ -154,6 +154,12 @@
 	flex: none;
 	color: var(--text-strong);
 }
+.ui-menu__label {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	font: var(--t-label);
+	color: var(--text-2);
+}
 .ui-sep {
 	height: 1px;
 	margin: var(--space-1) 0;
@@ -390,4 +396,128 @@ input.ui-field {
 	justify-content: space-between;
 	gap: var(--space-2);
 	margin-top: var(--space-2);
+}
+
+/* ---- Editable text at rest (InlineEdit pickers, Status) ------------------------------------- */
+.ui-inline,
+.ui-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: var(--hit);
+	min-width: var(--hit);
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+.ui-inline > span,
+.ui-status > span {
+	border-bottom: 1px dotted transparent;
+}
+.ui-inline:hover > span,
+.ui-inline:focus-visible > span,
+.ui-inline[data-state='open'] > span,
+.ui-status:hover > span,
+.ui-status:focus-visible > span {
+	border-bottom-color: currentColor;
+}
+.ui-inline.none {
+	color: var(--text-2);
+}
+.ui-status {
+	font: var(--t-label);
+	color: var(--text-2);
+}
+.ui-status-option {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+.ui-status.with_client,
+.ui-status-option.with_client > svg {
+	color: var(--client);
+}
+.ui-status.done,
+.ui-status-option.done > svg {
+	color: var(--success);
+}
+.ui-status.at_risk,
+.ui-status-option.at_risk > svg {
+	color: var(--warning);
+}
+.ui-status.late,
+.ui-status-option.late > svg {
+	color: var(--danger);
+}
+
+/* ---- Side panel ----------------------------------------------------------------------------- */
+.ui-side {
+	position: fixed;
+	inset: 0 0 0 auto;
+	z-index: var(--z-panel);
+	width: var(--panel);
+	max-width: 100%;
+	display: flex;
+	flex-direction: column;
+	background: var(--surface-1);
+	color: var(--text);
+	border-left: 1px solid var(--border);
+	overflow-wrap: anywhere;
+	animation: ui-slide-in var(--slide);
+}
+.ui-side.sheet {
+	z-index: var(--z-dialog);
+	width: 100%;
+	border: 0;
+}
+@keyframes ui-slide-in {
+	from {
+		transform: translateX(24px);
+		opacity: 0;
+	}
+}
+.ui-side__head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	min-height: var(--top);
+	padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5);
+}
+.ui-side__head h2 {
+	margin: 0;
+	min-width: 0;
+}
+.ui-side__head h2:focus {
+	outline: none;
+}
+.ui-side__body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: var(--space-2) var(--space-5) var(--space-5);
+}
+.ui-side__foot {
+	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom));
+	border-top: 1px solid var(--border);
+}
+@media (max-width: 767px) {
+	.ui-side__head,
+	.ui-side__body,
+	.ui-side__foot {
+		padding-inline: var(--space-4);
+	}
+	.ui-side__foot > .btn {
+		flex: 1;
+	}
 }

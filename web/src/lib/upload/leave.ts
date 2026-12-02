@@ -13,7 +13,7 @@ let asking = false;
 
 export function guardNavigation(nav: BeforeNavigate, busy: boolean): void {
 	// A full page unload (tab closed, another site) asks through `beforeunload` instead.
-	if (!busy || nav.willUnload || !nav.to) return;
+	if (!busy || nav.willUnload || nav.shallow || !nav.to) return;
 	if (Date.now() < approvedUntil) return;
 	nav.cancel();
 	if (asking) return;

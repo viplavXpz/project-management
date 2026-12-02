@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { sendJson } from '$lib/api/client';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
@@ -227,7 +228,9 @@
 
 </script>
 
-<p><a class="back" href="/">← All projects</a></p>
+{#if Object.keys(page.data.me?.project_caps ?? {}).length > 1}
+	<p><a class="back" href="/">← All projects</a></p>
+{/if}
 <div class="head">
 	<h1>{project.name}</h1>
 	<div class="badges">

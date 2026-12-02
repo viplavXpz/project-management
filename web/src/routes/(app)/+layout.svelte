@@ -14,19 +14,42 @@
 	import { detectTimeZone, shouldSendTimeZone } from '$lib/notify/timezone';
 	import type { NotifySettings } from '$lib/notify/types';
 	import { setReactiveZone } from '$lib/zone.svelte';
+	import TopBar from '$lib/ui/TopBar.svelte';
+	import type { MenuEntry } from '$lib/ui/types';
+	import { onLive } from '$lib/live/connection.svelte';
+	import { landing, mainLinks } from '$lib/nav';
+	import type { WorkView } from '$lib/work/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { page } from '$app/state';
 
 	let { data, children } = $props();
 
-	// The Admin link leads to the first admin screen this person may open (none: no link).
 	const adminHref = $derived(firstAdminPage(adminAccess(data.me.studio_caps)));
-	const inAdmin = $derived(page.url.pathname.startsWith('/admin'));
-	const inSchedule = $derived(page.url.pathname.startsWith('/schedule'));
-	const inSettings = $derived(page.url.pathname.startsWith('/settings'));
-	const inMyWork = $derived(page.url.pathname.startsWith('/my-work'));
-	// Plan 5: the studio schedule, for people who may see the whole of it.
-	const canSchedule = $derived(data.me.studio_caps.includes('schedule.view_all'));
+
+	// A Lead sees My work in the menu only with work of their own: asked once, and again on a hint.
+	let hasWork = $state(false);
+	async function askForWork() {
+		if (landing(data.me) !== 'home') return;
+		try {
+			const res = await api(fetch, '/api/me/work');
+			if (res.ok) hasWork = ((await res.json()) as WorkView).groups.some((g) => g.items.length > 0);
+		} catch {
+			// Offline: the menu stays as it is.
+		}
+	}
+	onMount(() => {
+		void askForWork();
+		return onLive(['work'], () => void askForWork());
+	});
+
+	const links = $derived(mainLinks(data.me, page.url.pathname, hasWork));
+	const account = $derived<MenuEntry[]>([
+		{ type: 'label', label: data.me.display_name },
+		{ label: 'Settings', href: '/settings/notifications' },
+		...(adminHref ? [{ label: 'Admin', href: adminHref }] : []),
+		{ type: 'separator' },
+		{ label: 'Sign out', onselect: () => void signOut() }
+	]);
 
 	// Once per visit: send the browser's time zone when it differs from what we hold (never over
 	// one the person chose), and show the WhatsApp notice to someone with a phone who has not
@@ -82,29 +105,9 @@
 
 <a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
-	<header class="bar">
-		<div class="bar-inner">
-			<a class="brand" href="/">Xperienz</a>
-			<nav aria-label="Main">
-				<a href="/" aria-current={!inAdmin && !inSchedule && !inMyWork ? 'page' : undefined}>Projects</a>
-				{#if data.me.side === 'studio'}
-					<a href="/my-work" aria-current={inMyWork ? 'page' : undefined}>My work</a>
-				{/if}
-				{#if canSchedule}
-					<a href="/schedule" aria-current={inSchedule ? 'page' : undefined}>Schedule</a>
-				{/if}
-				{#if adminHref}
-					<a href={adminHref} aria-current={inAdmin ? 'page' : undefined}>Admin</a>
-				{/if}
-			</nav>
-			<div class="who">
-				<NoticeBell readOnly={!!data.me.preview_of} />
-				<a class="settings-link" href="/settings/notifications" aria-current={inSettings ? 'page' : undefined}>Settings</a>
-				<span class="muted name" title={data.me.display_name}>{data.me.display_name}</span>
-				<button type="button" class="btn secondary small" onclick={signOut}>Sign out</button>
-			</div>
-		</div>
-	</header>
+	<TopBar {links} person={data.me.display_name} {account} focused={page.data.topBar}>
+		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
+	</TopBar>
 	<LiveStatus />
 	{#if whatsappPhone !== null}
 		<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
@@ -115,105 +118,23 @@
 </div>
 
 <style>
-	.bar {
-		background: var(--surface-1);
-		border-bottom: 1px solid var(--border);
-	}
-	/* The header lines up with the page content at every width. */
-	.bar-inner {
-		max-width: 72rem;
-		margin: 0 auto;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--space-2) var(--space-5);
-		padding: var(--space-2) var(--space-4);
-	}
-	.brand {
-		color: var(--text-strong);
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		font-size: 13px;
-		text-decoration: none;
-	}
-	.brand,
-	nav a {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-	}
-	nav {
-		flex: 1;
-		display: flex;
-		gap: var(--space-5);
-	}
-	nav a {
-		color: var(--text-2);
-		text-decoration: none;
-		border-bottom: 2px solid transparent;
-	}
-	nav a[aria-current='page'] {
-		color: var(--text-strong);
-		border-bottom-color: var(--text-strong);
-	}
-	nav a:hover {
-		color: var(--text-strong);
-	}
-	.who {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		min-width: 0;
-		margin-left: auto;
-	}
-	/* QA3-17: words never break letter by letter at 375 px; the name shortens instead, and the
-	   person's part moves to its own line when there is no room. */
-	.brand,
-	nav a,
-	.who .btn {
-		white-space: nowrap;
-		overflow-wrap: normal;
-		word-break: normal;
-		flex-shrink: 0;
-	}
-	nav {
-		min-width: max-content;
-	}
-	.settings-link {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		color: var(--text-2);
-		text-decoration: none;
-		white-space: nowrap;
-	}
-	.settings-link:hover,
-	.settings-link[aria-current='page'] {
-		color: var(--text-strong);
-	}
-	.name {
-		max-width: 12rem;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		overflow-wrap: normal;
-	}
-	@media (max-width: 480px) {
-		.bar-inner {
-			gap: 0 var(--space-4);
-		}
-		.name {
-			max-width: 9rem;
-		}
-	}
 	.content {
-		max-width: 72rem;
+		max-width: calc(var(--page) + 2 * var(--space-5));
 		margin: 0 auto;
-		padding: var(--space-5) var(--space-4);
+		padding: var(--space-5) var(--space-5) var(--space-8);
 	}
 	.content:focus {
 		outline: none;
+	}
+	@media (max-width: 767px) {
+		.content {
+			padding: var(--space-4) var(--space-4) var(--space-7);
+		}
+	}
+	/* A side panel is open beside the page: the page moves over and stays usable. */
+	@media (min-width: 1024px) {
+		:global(html[data-panel]) .content {
+			margin-right: max(var(--panel), calc((100vw - var(--page)) / 2 - var(--space-5)));
+		}
 	}
 </style>

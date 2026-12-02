@@ -12,6 +12,7 @@
 	import Select from '$lib/ui/Select.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import Tooltip from '$lib/ui/Tooltip.svelte';
+	import Redesign from './Redesign.svelte';
 	import type { DayRange } from '$lib/ui/types';
 
 	const roles = [
@@ -47,7 +48,7 @@
 
 <svelte:head><title>UI kit · Xperienz</title></svelte:head>
 
-<main class="kit">
+<div class="kit">
 	<h1>UI kit</h1>
 	<p class="muted">Every wrapper in <code>src/lib/ui</code>. Last menu action: <span data-testid="last-action">{last}</span></p>
 
@@ -150,7 +151,8 @@
 		<DateRangePicker bind:value={window} label="Delivery window" clearable />
 		<p>Chosen: <span data-testid="range-value">{window.start || 'none'} to {window.end || 'none'}</span></p>
 	</section>
-</main>
+</div>
+<div class="redesign"><Redesign /></div>
 
 <style>
 	.kit {
@@ -171,6 +173,12 @@
 	.field-label {
 		font-weight: 600;
 		color: var(--text-strong);
+	}
+	.redesign {
+		margin-top: var(--space-7);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-6);
 	}
 	.label-gap {
 		margin: var(--space-3) 0 0;

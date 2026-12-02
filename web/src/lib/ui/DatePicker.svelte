@@ -37,6 +37,8 @@
 		disabled = false,
 		invalid = false,
 		describedBy,
+		look = 'field',
+		text: shown,
 		onValueChange
 	}: {
 		/** The chosen day, `YYYY-MM-DD`, or ''. Bind it. */
@@ -57,6 +59,10 @@
 		disabled?: boolean;
 		invalid?: boolean;
 		describedBy?: string;
+		/** `inline`: plain text with a dotted line on hover, for `InlineEdit`. */
+		look?: 'field' | 'inline';
+		/** The words on the button instead of the full date. */
+		text?: string;
 		onValueChange?: (value: string) => void;
 	} = $props();
 
@@ -94,9 +100,9 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger {id} {disabled} class="ui-field" aria-label="{label}, {value ? formatDay(value) : 'no date chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
-		<span class:ui-placeholder={!value}>{value ? formatDay(value) : placeholder}</span>
-		<span class="ui-chevron"><Icon path={CALENDAR} /></span>
+	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {value ? formatDay(value) : 'no date chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
+		<span class:ui-placeholder={!value}>{shown || (value ? formatDay(value) : placeholder)}</span>
+		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
 	</Popover.Trigger>
 	{#if name}<input type="hidden" {name} {value} />{/if}
 	<Popover.Portal>

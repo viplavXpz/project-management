@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardLine, firstName, homeLayout, nowLine, projectTag, splitNeeds, stepLabel } from './home';
+import { cardLine, firstName, nowLine, projectTag, splitNeeds, stepLabel } from './home';
 import type { NeedItem, ProgressStep } from './types';
 
 const step = (name: string, status: ProgressStep['status'], current = false): ProgressStep => ({ name, status, current });
@@ -7,17 +7,6 @@ const step = (name: string, status: ProgressStep['status'], current = false): Pr
 function need(extra: Partial<NeedItem>): NeedItem {
 	return { key: 'k', kind: 'review', project_id: 'p1', can_act: true, can_finish: true, ...extra } as NeedItem;
 }
-
-describe('homeLayout', () => {
-	it('one project and nothing waiting is just the card', () => {
-		expect(homeLayout([{}], [])).toBe('single');
-	});
-	it('anything waiting, or more projects, is the full home', () => {
-		expect(homeLayout([{}], [{}])).toBe('full');
-		expect(homeLayout([{}, {}], [])).toBe('full');
-		expect(homeLayout([], [])).toBe('full');
-	});
-});
 
 describe('firstName', () => {
 	it('takes the first word', () => {

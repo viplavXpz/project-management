@@ -12,6 +12,17 @@ export function formatDay(day: string | null | undefined): string {
 	});
 }
 
+/** "Tue 22 Dec": the year only when it is not the studio's current one. For rows and sentences. */
+export function rowDay(day: string | null | undefined, today: string = istToday()): string {
+	if (!day) return '';
+	const [y, m, d] = day.split('-').map(Number);
+	if (!y || !m || !d) return day;
+	const text = new Date(Date.UTC(y, m - 1, d))
+		.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+		.replace(',', '');
+	return today.startsWith(`${y}-`) ? text : `${text} ${y}`;
+}
+
 /** The studio's zone: every instant and every "today" in the studio UI is read in it. */
 export const STUDIO_ZONE = 'Asia/Kolkata';
 

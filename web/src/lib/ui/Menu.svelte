@@ -66,6 +66,8 @@
 			{#each items as entry, i (i)}
 				{#if entry.type === 'separator'}
 					<DropdownMenu.Separator class="ui-sep" />
+				{:else if entry.type === 'label'}
+					<p class="ui-menu__label">{entry.label}</p>
 				{:else if entry.href}
 					<DropdownMenu.Item class="ui-item {entry.danger ? 'danger' : ''}" disabled={entry.disabled} onSelect={entry.onselect}>
 						{#snippet child({ props })}

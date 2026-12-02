@@ -8,6 +8,8 @@
 	import { onMount, tick } from 'svelte';
 	import { api, sendJson } from '$lib/api/client';
 	import { onLive } from '$lib/live/connection.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { BELL } from '$lib/ui/icons';
 	import Popover from '$lib/ui/Popover.svelte';
 	import { toast } from '$lib/ui/toast.svelte';
 	import NoticeList from './NoticeList.svelte';
@@ -89,10 +91,7 @@
 <Popover bind:open label="Notifications" side="bottom" align="end" class="flush bell-panel">
 	{#snippet trigger({ props })}
 		<button type="button" class="bell" {...props} aria-label={bellLabel(unread)} data-testid="notice-bell">
-			<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-				<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7z" />
-				<path d="M10 20a2 2 0 0 0 4 0" />
-			</svg>
+			<Icon path={BELL} size={22} />
 			{#if unread > 0}
 				<span class="badge" aria-hidden="true" data-testid="notice-count">{bellCount(unread)}</span>
 			{/if}
@@ -132,12 +131,12 @@
 		background: transparent;
 		color: var(--text-2);
 		border: 1px solid transparent;
-		border-radius: 50%;
+		border-radius: var(--radius-input);
 		cursor: pointer;
 	}
 	.bell:hover {
 		color: var(--text-strong);
-		background: var(--surface-3);
+		background: var(--surface-2);
 	}
 	.badge {
 		position: absolute;

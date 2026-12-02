@@ -1,0 +1,92 @@
+<script lang="ts">
+	/**
+	 * Field: label, control, and one line under it (the hint, replaced by the error). It wires
+	 * `for`, `aria-describedby` and `aria-invalid`, so no page does it by hand.
+	 *
+	 * ```svelte
+	 * <Field label="Project name" error={nameError}>
+	 *   {#snippet children(a)}<input class="input" bind:value={name} {...a.input} />{/snippet}
+	 * </Field>
+	 * <Field label="Role" hint="They can change it later">
+	 *   {#snippet children(a)}<Select bind:value={role} options={roles} {...a.kit} />{/snippet}
+	 * </Field>
+	 * ```
+	 *
+	 * `a.input` is for a native input, select or textarea; `a.kit` for Select, Combobox, DatePicker
+	 * and DateRangePicker (the date pickers still want their own `label`).
+	 */
+	import type { Snippet } from 'svelte';
+
+	interface Wiring {
+		input: { id: string; 'aria-describedby'?: string; 'aria-invalid'?: 'true' };
+		kit: { id: string; describedBy?: string; invalid: boolean };
+	}
+
+	let { label, hint, error, optional = false, width = 'text', id: ownId, children }: {
+		label: string;
+		/** Only a consequence the person cannot see. Not how to use the field. */
+		hint?: string;
+		/** Replaces the hint; what is wrong and what to do. */
+		error?: string | null;
+		/** Adds "(optional)"; required is the default and is not marked. */
+		optional?: boolean;
+		/** `text` 360 px, `date` 200 px, `full` the whole column. */
+		width?: 'text' | 'date' | 'full';
+		/** The control's id, when something else needs to know it. */
+		id?: string;
+		children: Snippet<[Wiring]>;
+	} = $props();
+
+	const uid = $props.id();
+	const id = $derived(ownId ?? `${uid}-f`);
+	const note = $derived(error || hint ? `${id}-note` : undefined);
+	const wiring: Wiring = $derived({
+		input: { id, 'aria-describedby': note, 'aria-invalid': error ? 'true' : undefined },
+		kit: { id, describedBy: note, invalid: !!error }
+	});
+</script>
+
+<div class="fld {width}">
+	<label for={id}>{label}{#if optional}{' '}<span class="opt">(optional)</span>{/if}</label>
+	{@render children(wiring)}
+	{#if error}
+		<p id={note} class="err" role="alert">{error}</p>
+	{:else if hint}
+		<p id={note}>{hint}</p>
+	{/if}
+</div>
+
+<style>
+	.fld {
+		display: grid;
+		gap: var(--space-1);
+		max-width: 360px;
+		min-width: 0;
+	}
+	.fld + :global(.fld) {
+		margin-top: var(--space-3);
+	}
+	.date {
+		max-width: 200px;
+	}
+	.full {
+		max-width: none;
+	}
+	label,
+	p {
+		font: var(--t-label);
+		color: var(--text-2);
+		margin: 0;
+	}
+	.err {
+		color: var(--danger);
+	}
+	.opt {
+		font-weight: 400;
+	}
+	@media (max-width: 767px) {
+		.fld {
+			max-width: none;
+		}
+	}
+</style>

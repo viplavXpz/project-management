@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addYears, formatInstant, istToday } from './format';
+import { addYears, formatInstant, istToday, rowDay } from './format';
 
 describe('istToday', () => {
 	it('reads the day in India whatever the machine zone is', () => {
@@ -7,6 +7,14 @@ describe('istToday', () => {
 		expect(istToday(new Date('2026-11-30T18:29:00Z'))).toBe('2026-11-30');
 		expect(istToday(new Date('2026-11-30T18:30:00Z'))).toBe('2026-12-01');
 		expect(istToday(new Date('2026-12-31T20:00:00Z'))).toBe('2027-01-01');
+	});
+});
+
+describe('rowDay', () => {
+	it('names the year only when it is not this one', () => {
+		expect(rowDay('2026-12-22', '2026-12-02')).toBe('Tue 22 Dec');
+		expect(rowDay('2027-01-05', '2026-12-02')).toBe('Tue 5 Jan 2027');
+		expect(rowDay('')).toBe('');
 	});
 });
 

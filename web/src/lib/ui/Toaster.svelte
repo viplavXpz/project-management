@@ -1,9 +1,12 @@
 <script lang="ts">
-	import { dismiss, toasts } from './toast.svelte';
+	import { onNavigate } from '$app/navigation';
+	import Icon from './Icon.svelte';
+	import { CHECK, CLOSE, INFO } from './icons';
+	import { dismiss, hold, release, toasts, undoToast } from './toast.svelte';
 	import { toastLift, toastText } from './toast-rules';
 
-	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`: the review page's item bar
-	// and action bar on a phone) must stay usable, so the stack sits above them.
+	// QA-5: bars fixed to the bottom of the screen (`data-bottom-bar`) must stay usable, so the
+	// stack sits above them.
 	let lift = $state(0);
 	function measure() {
 		const bars = [...document.querySelectorAll<HTMLElement>('[data-bottom-bar]')]
@@ -15,20 +18,43 @@
 		void toasts.length;
 		measure();
 	});
+	onNavigate(() => {
+		requestAnimationFrame(measure);
+	});
+
+	function keys(event: KeyboardEvent) {
+		if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+		// In a text field Ctrl+Z is the field's own.
+		if ((event.target as Element | null)?.closest?.('input:not([type="checkbox"], [type="radio"]), textarea, select, [contenteditable]')) return;
+		if (undoToast()) event.preventDefault();
+	}
 </script>
 
-<svelte:window onresize={measure} onscroll={measure} />
+<svelte:window onresize={measure} onscroll={measure} onkeydown={keys} />
 
-<!-- One live region for the whole app; it exists from the start so screen readers announce changes. -->
-<div class="toaster" role="status" aria-live="polite" style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
-	{#each toasts as t (t.id)}
-		<p class="toast {t.tone}" data-testid="toast">
-			<span aria-hidden="true">{t.tone === 'ok' ? '✓' : '!'}</span>
-			<span class="text">{toastText(t)}</span>
-			{#if t.sticky}
-				<button type="button" class="dismiss" onclick={() => dismiss(t.id)}>Dismiss</button>
+<!-- Two fixed places. Each keeps its own live region from the start, so screen readers announce a
+     change; the buttons are outside the live text. -->
+<div class="toaster" style:--toast-lift={lift > 0 ? `${lift}px` : undefined}>
+	{#each [0, 1] as slot (slot)}
+		{@const t = toasts.find((x) => x.slot === slot)}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class={t ? `toast ${t.tone}` : 'off'}
+			data-testid={t ? 'toast' : undefined}
+			onpointerenter={() => t && hold(t.id)}
+			onpointerleave={() => t && release(t.id)}
+			onfocusin={() => t && hold(t.id)}
+			onfocusout={() => t && release(t.id)}
+		>
+			{#if t}<span class="mark"><Icon path={t.tone === 'ok' ? CHECK : INFO} size={18} /></span>{/if}
+			<p class="text" role="status" aria-live="polite">{t ? toastText(t) : ''}</p>
+			{#if t?.undo}
+				<button type="button" class="btn text" onclick={() => undoToast(t.id)}>Undo</button>
 			{/if}
-		</p>
+			{#if t?.sticky}
+				<button type="button" class="btn icon" aria-label="Dismiss" onclick={() => dismiss(t.id)}><Icon path={CLOSE} size={18} /></button>
+			{/if}
+		</div>
 	{/each}
 </div>
 
@@ -38,54 +64,58 @@
 		left: 50%;
 		bottom: var(--toast-lift, var(--space-5));
 		transform: translateX(-50%);
-		display: grid;
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-2);
-		z-index: 50;
-		width: min(28rem, calc(100vw - 2 * var(--space-4)));
+		z-index: var(--z-toast);
+		width: min(400px, calc(100vw - 2 * var(--space-4)));
+		/* The stack never blocks the page; only its buttons take the pointer. */
 		pointer-events: none;
 	}
-	.toast {
-		margin: 0;
-		display: flex;
-		gap: var(--space-3);
-		align-items: center;
-		padding: var(--space-3) var(--space-4);
-		border-radius: var(--radius-input);
-		background: var(--surface-3);
-		color: var(--text-strong);
-		border: 1px solid var(--border);
-		box-shadow: 0 6px 24px rgb(0 0 0 / 0.45);
-		overflow-wrap: anywhere;
+	.off {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
 	}
-	.toast.ok > span:first-child {
+	.toast {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+		min-height: 52px;
+		padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+		border: 1px solid transparent; /* shows in forced colours */
+		border-radius: var(--radius-card);
+		background: var(--surface-2);
+		color: var(--text-strong);
+		box-shadow: var(--shadow-float);
+		overflow-wrap: anywhere;
+		animation: ui-pop-in var(--fast);
+	}
+	.toast:has(button) {
+		pointer-events: auto;
+	}
+	.mark {
+		display: flex;
+		flex: none;
+	}
+	.ok .mark {
 		color: var(--success);
 	}
-	.toast.error {
-		border-color: var(--danger);
-	}
-	.toast.error > span:first-child {
+	.error .mark {
 		color: var(--danger);
 	}
-	.toast.warning {
-		border-color: var(--warning);
-	}
-	.toast.warning > span:first-child {
+	.warning .mark {
 		color: var(--warning);
 	}
 	.text {
 		flex: 1;
+		min-width: 0;
+		margin: 0;
+		padding: var(--space-2) var(--space-2) var(--space-2) 0;
 	}
-	.dismiss {
+	.toast .btn.text {
 		flex: none;
-		min-height: 44px;
-		padding: 0 var(--space-3);
-		border: 1px solid var(--border);
-		border-radius: var(--radius-input);
-		background: transparent;
-		color: inherit;
-		font: inherit;
-		cursor: pointer;
-		/* The stack ignores the pointer so it never blocks the page; the button does not. */
-		pointer-events: auto;
+		margin: 0 var(--space-2);
 	}
 </style>

@@ -1,0 +1,113 @@
+<script lang="ts">
+	/**
+	 * SidePanel: one thing of a list, read and edited beside the list. From 1024 px it is not
+	 * modal: the page moves over and stays usable, and pressing another row swaps the content.
+	 * Below that it is a full-screen sheet. One per page, with `usePanel()` for its state.
+	 *
+	 * ```svelte
+	 * <SidePanel key={milestone ? panel.id : null} title={milestone?.name ?? ''} onclose={panel.close}>
+	 *   ...
+	 *   {#snippet footer()}<button class="btn" type="submit" form="m">Save milestone</button>{/snippet}
+	 * </SidePanel>
+	 * ```
+	 *
+	 * Focus goes to the title on open and back to the row on close; Escape closes.
+	 */
+	import { Dialog } from 'bits-ui';
+	import { tick, type Snippet } from 'svelte';
+	import Icon from './Icon.svelte';
+	import { CLOSE } from './icons';
+
+	let { key, title, onclose, children, footer, testid = 'side-panel' }: {
+		/** What is open (its id); null is closed. Another key swaps the content. */
+		key: string | null;
+		title: string;
+		onclose: () => void;
+		children: Snippet;
+		/** Stays at the foot: the panel's one main button. */
+		footer?: Snippet;
+		testid?: string;
+	} = $props();
+
+	const id = $props.id();
+	const open = $derived(key !== null);
+	// Decided when it opens and kept, so turning a tablet never rebuilds a half-filled form.
+	let mode = $state<'beside' | 'sheet' | null>(null);
+	let heading = $state<HTMLElement>();
+	let returnTo: HTMLElement | null = null;
+
+	$effect(() => {
+		if (open && mode === null) {
+			returnTo = document.activeElement as HTMLElement | null;
+			mode = window.matchMedia('(min-width: 1024px)').matches ? 'beside' : 'sheet';
+		} else if (!open && mode !== null) {
+			mode = null;
+			void tick().then(() => {
+				if (document.activeElement === document.body || !document.activeElement) returnTo?.focus();
+			});
+		}
+	});
+
+	// Another row swaps the content: the new title gets the focus.
+	$effect(() => {
+		void key;
+		if (mode === 'beside') heading?.focus({ preventScroll: true });
+	});
+
+	// The page moves over (see the `.content` rule in ui-kit.css).
+	$effect(() => {
+		if (mode !== 'beside') return;
+		document.documentElement.dataset.panel = 'open';
+		return () => {
+			delete document.documentElement.dataset.panel;
+		};
+	});
+
+	function escape(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || event.defaultPrevented || mode !== 'beside') return;
+		// A menu, list, popover or dialog that is open takes the key for itself.
+		if (document.querySelector('[data-state="open"]:is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"])')) return;
+		if ((event.target as Element | null)?.closest?.('[data-inline-open]')) return;
+		onclose();
+	}
+</script>
+
+<svelte:window onkeydown={escape} />
+
+{#snippet body()}
+	<div class="ui-side__head">
+		<h2 id="{id}-t" tabindex="-1" bind:this={heading}>{title}</h2>
+		<button type="button" class="btn icon" aria-label="Close {title}" onclick={onclose}><Icon path={CLOSE} /></button>
+	</div>
+	<div class="ui-side__body">{@render children()}</div>
+	{#if footer}<div class="ui-side__foot">{@render footer()}</div>{/if}
+{/snippet}
+
+{#if open && mode === 'beside'}
+	<aside class="ui-side" aria-labelledby="{id}-t" data-testid={testid}>{@render body()}</aside>
+{:else if open && mode === 'sheet'}
+	<Dialog.Root open onOpenChange={(o) => !o && onclose()}>
+		<Dialog.Portal>
+			<Dialog.Content
+				class="ui-side sheet"
+				aria-labelledby="{id}-t"
+				data-testid={testid}
+				interactOutsideBehavior="ignore"
+				onOpenAutoFocus={(e) => {
+					e.preventDefault();
+					heading?.focus();
+				}}
+				onEscapeKeydown={(e) => {
+					e.preventDefault();
+					onclose();
+				}}
+				onCloseAutoFocus={(e) => {
+					e.preventDefault();
+					returnTo?.focus();
+				}}
+			>
+				{@render body()}
+			</Dialog.Content>
+		</Dialog.Portal>
+	</Dialog.Root>
+{/if}

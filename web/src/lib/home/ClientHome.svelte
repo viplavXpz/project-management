@@ -2,7 +2,7 @@
 	/**
 	 * The client home (Plan 6 D15, mockup A): "Hi {name}", what needs the person, what waits on
 	 * their client lead, a card per project with its progress line, and the newest decisions
-	 * across projects. One project and nothing waiting is just that project's card.
+	 * across projects. Someone with one project never gets here: `/` opens the project.
 	 */
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
@@ -10,12 +10,11 @@
 	import type { ClientProject, HistoryEntryClient } from '$lib/project/types';
 	import NeedsList from './NeedsList.svelte';
 	import ProjectCard from './ProjectCard.svelte';
-	import { homeLayout, projectTag, viewOf } from './home';
+	import { projectTag, viewOf } from './home';
 	import type { ClientHome } from './types';
 
 	let { home, projects }: { home: ClientHome; projects: ClientProject[] } = $props();
 
-	const layout = $derived(homeLayout(home.projects, home.needs_you));
 	const entries = $derived(home.recent.map((r) => r.entry as HistoryEntryClient));
 	/** Each recent entry's project: the prefix, and the link to its place in that history. */
 	const where = $derived(
@@ -41,12 +40,6 @@
 
 {#if projects.length === 0}
 	<p class="muted">You don't have any projects yet.</p>
-{:else if layout === 'single'}
-	<ul class="cards">
-		{#each projects as project (project.id)}
-			<ProjectCard {project} view={viewOf(home, project.id)} tag={null} />
-		{/each}
-	</ul>
 {:else}
 	{#if home.needs_you.length > 0}
 		<a class="skip sr-only" href="#projects-h">Skip to your projects</a>

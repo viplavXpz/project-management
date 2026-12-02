@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeat, staleOkIds, toastLift, toastText } from './toast-rules';
+import { findRepeat, placeToast, staleOkIds, toastLift, toastMs, toastText } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -34,5 +34,20 @@ describe('stale_done_toasts', () => {
 			{ id: 3, text: 'Heads up', tone: 'warning' as const }
 		];
 		expect(staleOkIds(list)).toEqual([1]);
+	});
+});
+
+describe('toast_places', () => {
+	const t = (id: number, slot: number, sticky = false) => ({ id, slot, sticky, text: `t${id}`, tone: 'ok' as const });
+	it('two_places_and_a_third_takes_the_oldest_that_would_go_by_itself', () => {
+		expect(placeToast([])).toEqual({ slot: 0, drop: null });
+		expect(placeToast([t(1, 1)])).toEqual({ slot: 0, drop: null });
+		expect(placeToast([t(1, 1, true), t(2, 0)])).toEqual({ slot: 0, drop: 2 });
+		expect(placeToast([t(1, 1, true), t(2, 0, true)])).toEqual({ slot: 1, drop: 1 });
+	});
+	it('undo_has_8_seconds_and_an_error_waits_to_be_closed', () => {
+		expect(toastMs('ok', true)).toBe(8000);
+		expect(toastMs('ok', false)).toBe(4000);
+		expect(toastMs('error', false)).toBe(0);
 	});
 });

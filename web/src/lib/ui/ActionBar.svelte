@@ -1,0 +1,137 @@
+<script lang="ts">
+	/**
+	 * ActionBar: the foot of a view where something is decided (the review's comment column, a plan
+	 * table). One line of state, one main button chosen by that state, at most one quiet button,
+	 * the rest in "...". On a desktop it sticks to the bottom of its own column; on a phone it is
+	 * fixed to the screen's edge, at most 72 px plus the safe area.
+	 *
+	 * ```svelte
+	 * <ActionBar label="Review" note="Uses round 1 of 3"
+	 *   main={{ label: 'Send 3 comments', onclick: send, busy: m.busy, busyLabel: 'Sending' }}
+	 *   menu={[{ label: 'General comment', onselect: general }]} />
+	 * ```
+	 *
+	 * It reserves its height at the end of the page and for the browser's scrolling, so the
+	 * focused control is never under it (WCAG 2.4.11), lifts the toasts (`data-bottom-bar`), and
+	 * hides while a phone's keyboard is up.
+	 */
+	import ActionButton from './ActionButton.svelte';
+	import OverflowMenu from './OverflowMenu.svelte';
+	import type { Action, MenuEntry } from './types';
+
+	let { label, note, main, second, menu, testid = 'action-bar' }: {
+		/** The group's name: "Review", "Plan". */
+		label: string;
+		/** One line: whose comments, which round, by when. */
+		note?: string;
+		main?: Action;
+		second?: Action;
+		menu?: MenuEntry[];
+		testid?: string;
+	} = $props();
+
+	let height = $state(0);
+	let keyboard = $state(false);
+
+	// A phone's keyboard shrinks the visual viewport, not the layout one.
+	$effect(() => {
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const check = () => {
+			keyboard = vv.scale < 1.1 && window.innerHeight - vv.height > 150;
+		};
+		vv.addEventListener('resize', check);
+		return () => vv.removeEventListener('resize', check);
+	});
+	$effect(() => {
+		const root = document.documentElement;
+		root.style.scrollPaddingBottom = `${height + 8}px`;
+		return () => {
+			root.style.scrollPaddingBottom = '';
+		};
+	});
+</script>
+
+<div class="space" aria-hidden="true" style:height="{height}px"></div>
+<div class="bar" class:hidden={keyboard} role="group" aria-label={label} data-bottom-bar data-testid={testid} bind:offsetHeight={height}>
+	{#if note}<p>{note}</p>{/if}
+	<div class="buttons">
+		{#if main}<ActionButton action={main} />{/if}
+		{#if second}<ActionButton action={second} look="quiet" />{/if}
+		{#if menu?.length}<OverflowMenu label="More for {label}" items={menu} />{/if}
+	</div>
+</div>
+
+<style>
+	.space {
+		display: none;
+	}
+	.bar {
+		position: sticky;
+		bottom: 0;
+		z-index: var(--z-sticky);
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3) var(--space-4);
+		background: var(--bg);
+		border-top: 1px solid var(--border);
+	}
+	p {
+		margin: 0;
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.buttons {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	@media (max-width: 767px) {
+		.space {
+			display: block;
+		}
+		.bar {
+			position: fixed;
+			inset: auto 0 0;
+			display: flex;
+			align-items: center;
+			min-height: 60px;
+			max-height: calc(72px + env(safe-area-inset-bottom));
+			padding: var(--space-2) var(--space-4) calc(var(--space-2) + env(safe-area-inset-bottom));
+		}
+		p {
+			flex: 1 1 0;
+			min-width: 0;
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+		}
+		.buttons {
+			flex: none;
+			max-width: 70%;
+		}
+		/* Without a note the main button takes the width. */
+		.buttons:first-child {
+			flex: 1;
+			max-width: none;
+		}
+		.buttons:first-child > :global(.btn:not(.icon)) {
+			flex: 1;
+		}
+		.hidden {
+			display: none;
+		}
+	}
+	/* 400% zoom or a phone on its side: a stuck bar would eat the page. */
+	@media (max-height: 479px) {
+		.space {
+			display: none;
+		}
+		.bar {
+			position: static;
+			max-height: none;
+		}
+	}
+</style>

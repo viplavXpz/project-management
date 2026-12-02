@@ -1,0 +1,158 @@
+<script lang="ts">
+	/**
+	 * TopBar: the one header row, at every width. The app layout draws it on every page; a page
+	 * never does. A page that needs the room (the review) returns `topBar` from its load and gets
+	 * the 48 px form with Back and its own name instead of the menu:
+	 *
+	 * ```ts
+	 * return { topBar: { title: 'Hero film', back: { label: 'Alpha', href: `/projects/${id}` } } };
+	 * ```
+	 */
+	import type { Snippet } from 'svelte';
+	import Icon from './Icon.svelte';
+	import Menu from './Menu.svelte';
+	import { BACK } from './icons';
+	import type { MenuEntry } from './types';
+
+	let { links = [], person, account, bell, focused }: {
+		/** At most 4; the current one is light with a white line. */
+		links?: { label: string; href: string; current: boolean }[];
+		/** The signed-in person's name. */
+		person: string;
+		/** The account menu's items. */
+		account: MenuEntry[];
+		bell?: Snippet;
+		/** The page's own head instead of the menu. */
+		focused?: { title: string; back: { label: string; href: string } };
+	} = $props();
+
+	const initials = $derived(
+		person
+			.trim()
+			.split(/\s+/)
+			.filter((_, i, all) => i === 0 || i === all.length - 1)
+			.map((w) => [...w][0] ?? '')
+			.join('')
+			.toUpperCase()
+	);
+</script>
+
+<header class="top" class:focused data-testid="top-bar">
+	{#if focused}
+		<a class="back" href={focused.back.href} aria-label="Back to {focused.back.label}"><Icon path={BACK} /></a>
+		<p class="title">{focused.title}</p>
+	{:else}
+		<a class="brand" href="/">Xperienz</a>
+		{#if links.length}
+			<nav aria-label="Main">
+				{#each links as l (l.href)}
+					<a href={l.href} aria-current={l.current ? 'page' : undefined}>{l.label}</a>
+				{/each}
+			</nav>
+		{/if}
+	{/if}
+	<div class="end">
+		{@render bell?.()}
+		<Menu label="Account, {person}" items={account} align="end">
+			{#snippet trigger({ props })}
+				<button {...props} type="button" class="btn icon" data-testid="account"><span class="initials" aria-hidden="true">{initials}</span></button>
+			{/snippet}
+		</Menu>
+	</div>
+</header>
+
+<style>
+	.top {
+		display: flex;
+		align-items: center;
+		gap: var(--space-5);
+		height: var(--top);
+		padding: 0 var(--space-5);
+		border-bottom: 1px solid var(--border);
+	}
+	.focused {
+		height: 48px;
+		gap: var(--space-2);
+		padding-left: var(--space-2);
+	}
+	a {
+		display: inline-flex;
+		align-items: center;
+		height: 100%;
+		min-width: var(--hit);
+		color: var(--text-2);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	a:hover,
+	nav a[aria-current] {
+		color: var(--text-strong);
+	}
+	.brand {
+		font: var(--t-strong);
+		color: var(--text-strong);
+	}
+	nav {
+		display: flex;
+		gap: var(--space-5);
+		height: 100%;
+		min-width: 0;
+	}
+	nav a {
+		justify-content: center;
+	}
+	nav a[aria-current] {
+		box-shadow: inset 0 -2px var(--text-strong);
+	}
+	nav a:focus-visible,
+	.brand:focus-visible {
+		outline-offset: -2px;
+	}
+	.back {
+		justify-content: center;
+		flex: none;
+	}
+	.title {
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+		font: var(--t-strong);
+		color: var(--text-strong);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.end {
+		display: flex;
+		align-items: center;
+		flex: none;
+		margin-left: auto;
+	}
+	.initials {
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+		background: var(--surface-3);
+		color: var(--text-strong);
+		font: var(--t-tiny);
+	}
+	/* One row on a phone: the menu's first entry is already the way home, so the name goes. */
+	@media (max-width: 767px) {
+		.top {
+			gap: var(--space-4);
+			padding: 0 var(--space-2) 0 var(--space-4);
+		}
+		.focused {
+			padding-left: 0;
+			gap: 0;
+		}
+		nav {
+			gap: var(--space-4);
+		}
+		.brand:has(+ nav) {
+			display: none;
+		}
+	}
+</style>
