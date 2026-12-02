@@ -60,7 +60,7 @@ export function healthProblems({ system, jobs, notify }: HealthInput): Problem[]
 			out.push({
 				id: `check-${c.kind}`,
 				title: `${checkLabel(c.kind)} has a problem`,
-				sentence: `${c.detail || 'It is not working.'} Since ${formatInstant(c.since)}.`
+				sentence: `${(c.detail || 'It is not working').replace(/[.\s]+$/, '')}. Since ${formatInstant(c.since)}.`
 			});
 		}
 		const failing = new Set(system.checks.filter((c) => !c.ok).map((c) => c.kind));
@@ -138,5 +138,5 @@ export function adminMenuLabel(problems: number | null): string {
 /** How many problems the system's own report shows: the cheap read behind the dot on the initials
  *  (`GET /api/admin/system` is one query per table, the page's own first read). */
 export function systemProblemCount(system: System): number {
-	return (system.watchdog.alive ? 0 : 1) + system.checks.filter((c) => !c.ok && c.kind !== 'watchdog').length;
+	return healthProblems({ system, jobs: [], notify: null }).length;
 }

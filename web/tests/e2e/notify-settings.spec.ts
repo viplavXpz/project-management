@@ -3,6 +3,7 @@
  * notice and the time zone. Notices are seeded through `POST /api/test/notify/notice` (no
  * engine involved); the engine's own behaviour is covered by notify-review.spec.ts.
  */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
@@ -92,15 +93,20 @@ test('mute_email_for_reviews', async ({ page, request }) => {
 	const f = await setup(request);
 	await signInAs(page, f.client_lead!.email);
 	await open(page, '/settings/notifications');
+	// Topics are one click away ("Choose topics"); the page starts with the two ways of reaching you.
+	await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Choose topics' }).click();
 
 	const email = page.getByRole('switch', { name: 'Email for Reviews' });
 	await expect(email).toBeChecked();
 	await email.click();
 	await expect(email).not.toBeChecked();
-	await expect(page.getByText('Saved').first()).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Saved' }).first()).toBeVisible();
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByRole('button', { name: 'Choose topics' }).click();
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).not.toBeChecked();
 	// Muting one channel leaves the others.
 	await expect(page.getByRole('switch', { name: 'Email for Review rounds' })).toBeChecked();
@@ -116,6 +122,7 @@ test('cannot_turn_off_last_channel_for_recorded', async ({ page, request }) => {
 	expect(phone.ok()).toBeTruthy();
 	await signInAs(page, client.email);
 	await open(page, '/settings/notifications');
+	await page.getByRole('button', { name: 'Choose topics' }).click();
 
 	const wa = page.getByRole('switch', { name: 'WhatsApp for Decisions recorded for you' });
 	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
@@ -181,6 +188,7 @@ test('settings_at_375_has_no_horizontal_scroll', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await page.setViewportSize({ width: 375, height: 812 });
 	await open(page, '/settings/notifications');
+	await page.getByRole('button', { name: 'Choose topics' }).click();
 	await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toBeVisible();
 	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 	expect(overflow).toBeLessThanOrEqual(0);
@@ -201,4 +209,81 @@ test('forwarded_notice_link_asks_to_sign_in', async ({ page, request }) => {
 	await signInAs(page, client.email);
 	await open(page, `/n/${id}`);
 	await expect(page).toHaveURL(new RegExp(`/projects/${f.project_id}$`));
+});
+
+// The redesign: Settings, Notifications, the bell and the unsubscribe page, at 1440 and 390 px.
+for (const [name, size] of [
+	['desktop', { width: 1440, height: 900 }],
+	['phone', { width: 390, height: 844 }]
+] as const) {
+	test.describe(name, () => {
+		test.use({ viewport: size });
+
+		async function clean(page: Page, what: string, within = 'html') {
+			const axe = await new AxeBuilder({ page }).include(within).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+			expect(axe.violations, `${what}: ${JSON.stringify(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]))}`).toEqual([]);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${what} fits`).toBeLessThanOrEqual(0);
+		}
+
+		test(`${name}: settings_and_its_topics_pass_axe_and_fit`, async ({ page, request }) => {
+			const f = await setup(request);
+			await signInAs(page, f.client_lead!.email);
+			await open(page, '/settings/notifications');
+			await expect(page.getByRole('switch', { name: 'WhatsApp', exact: true })).toHaveCount(1);
+			await clean(page, 'settings');
+			await page.getByRole('button', { name: 'Choose topics' }).click();
+			await expect(page.getByRole('switch', { name: 'Email for Reviews' })).toBeVisible();
+			await clean(page, 'settings with topics');
+		});
+
+		test(`${name}: notifications_and_the_bell_pass_axe_and_fit`, async ({ page, request }) => {
+			const f = await setup(request);
+			const client = f.client_lead!;
+			for (const title of ['First', 'Second']) {
+				await notice(request, client.email, title, { project_id: f.project_id, target: `/projects/${f.project_id}` });
+			}
+			await signInAs(page, client.email);
+			await open(page, '/notifications');
+			await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeVisible();
+			await expect(page.getByRole('link', { name: /Second/ })).toBeVisible();
+			await clean(page, 'notifications');
+			// The bell is a dot, its name has the count, and the panel passes axe.
+			await expect(page.getByTestId('notice-count')).toBeVisible();
+			await page.getByRole('button', { name: 'Notifications, 2 unread' }).click();
+			await expect(page.getByRole('dialog', { name: 'Notifications' })).toBeVisible();
+			await clean(page, 'bell panel', '[role="dialog"]');
+		});
+
+		test(`${name}: unsubscribe_passes_axe_and_fits`, async ({ page, request }) => {
+			const f = await setup(request);
+			const link = await request.get(
+				`${API}/api/test/notify/unsubscribe-link?email=${encodeURIComponent(f.client_lead!.email)}&category=reviews`
+			);
+			const { path } = (await link.json()) as { path: string };
+			await page.goto(path);
+			await page.locator('html[data-hydrated]').waitFor();
+			await expect(page.getByRole('heading', { name: 'Stop review emails?' })).toBeVisible();
+			await clean(page, 'unsubscribe');
+			await page.getByTestId('unsub-button').click();
+			await expect(page.getByTestId('unsub-done')).toBeVisible();
+			await clean(page, 'unsubscribe done');
+		});
+	});
+}
+
+test('notifications_are_a_plain_list_and_mark_all_read_keeps_the_page', async ({ page, request }) => {
+	const f = await setup(request);
+	const client = f.client_lead!;
+	await notice(request, client.email, 'Version 1 is ready', { project_id: f.project_id, target: `/projects/${f.project_id}` });
+	await signInAs(page, client.email);
+	await open(page, '/notifications');
+	const list = page.getByRole('list').filter({ hasText: 'Version 1 is ready' });
+	await expect(list.getByRole('link', { name: /Version 1 is ready/ })).toContainText('Unread');
+	// No box round the list, and no chain of middle dots in a notice's line.
+	await expect(page.locator('.card')).toHaveCount(0);
+	await expect(list).not.toContainText('·');
+	await page.getByRole('button', { name: 'Mark all as read' }).click();
+	await expect(page.getByTestId('toast').filter({ hasText: 'All marked as read' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Notifications', level: 1 })).toBeFocused();
+	await expect(list).not.toContainText('Unread');
 });

@@ -95,7 +95,11 @@
 						'That email is not on the company domain, so this person can only join as a freelancer. The role is now Freelancer: choose when their access ends.'
 				},
 				onSettled: (r) => {
-					if (r.status === 'error' && r.code === 'workspace_email_required') mustFreelance = true;
+					if (r.status === 'error' && r.code === 'workspace_email_required') {
+						mustFreelance = true;
+						const free = studioRoles.find((x) => x.builtin_key === 'freelancer');
+						if (free) roleId = free.id;
+					}
 				},
 				onOk: () => {
 					try {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api } from '$lib/api/client';
 	import { formatInstant } from '$lib/format';
-	import { healthDot } from '$lib/admin/health-dot.svelte';
+	import { setHealthDot } from '$lib/admin/health-dot.svelte';
 	import { healthProblems, jobSentence, verdict, type Problem } from '$lib/admin/health';
 	import { splitJobError, jobKindLabel } from '$lib/project/files';
 	import {
@@ -43,7 +43,7 @@
 	const problems = $derived(healthProblems({ system: s, jobs: data.jobs, notify: n }));
 	// The page and the dot on the initials say the same number: the page is the fresh read.
 	$effect(() => {
-		if (s) healthDot.count = problems.length;
+		if (s) setHealthDot(problems.length);
 	});
 
 	async function replay(job: (typeof data.jobs)[number]) {
@@ -299,6 +299,10 @@
 	}
 	.more {
 		margin-top: var(--space-5);
+	}
+	/* A text button keeps its padding for the hit area; its words line up with the list. */
+	.more :global(.btn.text) {
+		margin-left: calc(var(--space-2) * -1);
 	}
 	.details {
 		display: grid;

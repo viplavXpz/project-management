@@ -75,10 +75,13 @@ test('admin_filters_recorded_for_client @ci', async ({ page, browser }) => {
 
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/audit');
-	await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Audit', level: 1 })).toBeVisible();
 	const all = page.getByTestId('audit-row');
 	expect(await all.count()).toBeGreaterThan(1);
 
+	// The rarer filters are one click away.
+	await expect(page.getByLabel('Recorded for the client')).toHaveCount(0);
+	await page.getByRole('button', { name: 'More filters' }).click();
 	await page.getByLabel('Recorded for the client').check();
 	await expect(page).toHaveURL(/recorded=1/);
 	const rows = page.getByTestId('audit-row');
@@ -114,6 +117,17 @@ test('alert_link_opens_prefiltered', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Review', exact: true })).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByLabel('Project')).toHaveValue(seed.project_visible);
 	await expect(page.getByLabel('Source')).toHaveValue('schedule');
+});
+
+// Plain words: the project is its name, never its code.
+test('audit_rows_name_the_project_not_its_code', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	const res = await page.request.patch(projectApi(), { data: { name: 'Alpha 2' } });
+	expect(res.ok()).toBeTruthy();
+	await open(page, '/admin/audit');
+	await expect(page.getByTestId('audit-row').first()).toBeVisible();
+	await expect(page.getByTestId('audit-row').first()).toContainText('Alpha 2');
+	await expect(page.getByTestId('audit-row').filter({ hasText: 'KES-1' })).toHaveCount(0);
 });
 
 test('lead_gets_not_found', async ({ page }) => {
@@ -184,9 +198,10 @@ test('load_more_then_filter_keeps_the_page', async ({ page }) => {
 	await expect(rows).not.toHaveCount(50);
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
+	await page.getByRole('button', { name: 'More filters' }).click();
 	await page.getByRole('button', { name: 'Plans' }).click();
 	await expect(page).toHaveURL(/group=plans/);
-	await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Audit', level: 1 })).toBeVisible();
 	await expect(page.getByText('Something went wrong')).toHaveCount(0);
 	await expect(rows.first()).toBeVisible();
 	expect(await rows.count()).toBeLessThanOrEqual(50);

@@ -97,7 +97,7 @@
 			<li>
 				<div class="what">
 					<label for="wa-switch" class="name">WhatsApp</label>
-					<span class="detail">{settings.whatsapp.phone ? `ends in ${settings.whatsapp.phone.slice(-4)}` : 'No phone number on your account'}</span>
+					<span class="detail">{settings.whatsapp.phone ? `ends in ${settings.whatsapp.phone.slice(-4)}` : ''}</span>
 				</div>
 				<input
 					id="wa-switch"
@@ -107,11 +107,14 @@
 					checked={settings.whatsapp.on && settings.whatsapp.available}
 					disabled={!settings.whatsapp.available || readOnly}
 					onchange={(e) => setWhatsapp(e.currentTarget)}
-					aria-describedby="wa-status"
+					aria-describedby={!settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply ? 'wa-status' : undefined}
 				/>
 			</li>
 		</ul>
-		<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
+		<!-- Only when something is off: the sentence says what, and why. -->
+		{#if !settings.whatsapp.available || !settings.whatsapp.on || settings.whatsapp.unreachable || settings.whatsapp.opted_out_by_reply}
+			<p id="wa-status" class="note">{whatsappStatus(settings)}</p>
+		{/if}
 		{#if settings.email.suppressed}<p class="note warn">{emailStatus(settings)}</p>{/if}
 		{#if outsideSentence(settings)}
 			<p class="note" role="status" data-testid="sending-off">{outsideSentence(settings)}</p>

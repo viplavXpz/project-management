@@ -149,10 +149,15 @@
 	async function deactivate(u: User) {
 		if (mutator.busy) return;
 		const after = beforeSentence(u);
-		if (after) {
+		// Someone who never signed in cannot be reactivated (the API refuses it), so Undo would
+		// fail: that one asks first, like the rule that leaves a project without a decider.
+		const reversible = !!u.last_active_at;
+		if (after || !reversible) {
 			const ok = await confirmAction({
 				title: `Deactivate ${u.display_name}?`,
-				body: "They are signed out straight away and can't sign in until you reactivate them. Their history stays.",
+				body: reversible
+					? "They are signed out straight away and can't sign in until you reactivate them. Their history stays."
+					: "They have not signed in yet, so they cannot be reactivated. Their history stays.",
 				after,
 				confirmLabel: 'Deactivate',
 				danger: true
@@ -341,7 +346,9 @@
 	</List>
 {/if}
 
-<p class="roles"><a href="/admin/roles">What each role can do</a></p>
+{#if data.canInvite}
+	<p class="roles"><a href="/admin/roles">What each role can do</a></p>
+{/if}
 
 {#if data.canInvite}
 	<InviteDialog bind:open={inviting} roles={data.roles} />
