@@ -4,7 +4,7 @@
 -- Permanent users: scripts/check-invariants.sh (CI, after the browser tests; known open findings
 -- are listed in scripts/invariants.allow) and the opt-in teardown db::testing::TestDb::assert_invariants.
 -- Every check is read-only; the RLS section runs as xp_app inside a rolled-back transaction.
-\set ON_ERROR_STOP 0
+\set ON_ERROR_STOP 1
 begin;
 set local statement_timeout = '120s';
 create temp table inv (code text, detail text) on commit drop;
