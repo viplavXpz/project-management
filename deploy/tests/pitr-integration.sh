@@ -150,8 +150,7 @@ compose=("$dk" compose -p "$project" -f "$d/docker-compose.yml" --env-file "$d/.
 sql() { "${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -tAq -c "$1" </dev/null; }
 rows() { sql "select string_agg(v, ',' order by id) from t" | tr -d '[:space:]'; }
 wait_pg() {
-	local i
-	for i in $(seq 1 90); do
+	for _ in $(seq 1 90); do
 		[[ "$("${compose[@]}" ps --format '{{.Health}}' postgres 2>/dev/null | head -n1)" == healthy ]] && return 0
 		sleep 2
 	done

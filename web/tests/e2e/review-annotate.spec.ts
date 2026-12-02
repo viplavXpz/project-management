@@ -150,6 +150,7 @@ test('markers_show_only_on_their_frame', async ({ page, request }) => {
 	await page.keyboard.press('Home');
 	await expect(page.getByTestId('mark')).toHaveCount(0);
 	for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowRight');
+	await expect(player).toHaveAttribute('data-frame', '12');
 	await expect(page.getByTestId('mark')).toHaveCount(1);
 	await page.keyboard.press('ArrowRight');
 	await expect(page.getByTestId('mark')).toHaveCount(0);
