@@ -75,6 +75,8 @@ pub struct SchedulePerson {
     pub is_freelancer: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_ends_on: Option<NaiveDate>,
+    /// Their role gives out work (an Admin or a Lead): the web offers artists before them.
+    pub manages: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -279,6 +281,7 @@ fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView 
                 name: names.then_some(person.name),
                 is_freelancer: person.is_freelancer,
                 access_ends_on: person.access_ends_on,
+                manages: person.manages,
             })
             .collect(),
         projects: w
