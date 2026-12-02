@@ -98,8 +98,9 @@ test('by_project_shows_health_and_turn', async ({ page }) => {
 	// A split milestone shows as a band with its tasks beneath it.
 	const a = page.getByRole('group', { name: 'SCH-A · Lumen film' });
 	await expect(a.getByRole('button', { name: /^Lighting, task of Lumen film/ })).toBeVisible();
-	// SCH-A has a change waiting for the client and SCH-B a sent plan; SCH-C is the studio's.
-	await expect(page.getByText(/^2 waiting on client/)).toBeVisible();
+	// The "waiting on client" count is the studio home's (Waiting on clients), not repeated here: the title
+	// says Schedule and, when there is one, who is double-booked.
+	await expect(page.getByText(/waiting on client/)).toHaveCount(0);
 });
 
 test('agreed_tooltip_says_recorded_on_a_call', async ({ page }) => {
@@ -131,6 +132,7 @@ test('holiday_is_shaded_and_named', async ({ page }) => {
 	await expect(head).toHaveAttribute('aria-label', `Holiday: Studio holiday, ${short(fx.holiday)}`);
 	await head.hover();
 	await expect(page.getByRole('tooltip')).toContainText('Studio holiday');
+	await page.getByRole('button', { name: 'Legend' }).click();
 	await expect(page.getByRole('note', { name: 'Legend' })).toContainText(`${short(fx.holiday)} Studio holiday`);
 });
 

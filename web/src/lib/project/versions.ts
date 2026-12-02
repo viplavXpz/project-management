@@ -252,7 +252,7 @@ export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCa
 		for (const item of o.items) {
 			if (have.has(item.slot_id)) continue;
 			have.add(item.slot_id);
-			out.push({ slotId: item.slot_id, slotName: item.slot_name, fromVersionId: o.id, fromTitle: studioTitle(o) });
+			out.push({ slotId: item.slot_id, slotName: item.slot_name, fromVersionId: o.id, fromTitle: listTitle(o) });
 		}
 	}
 	return out;
@@ -262,7 +262,7 @@ export function carryCandidates(v: VersionStudio, all: VersionStudio[]): CarryCa
 export function shareQuestion(v: VersionStudio): { title: string; body: string; items: string[] } {
 	const asClient = v.client_number ? `Version ${v.client_number}` : 'the next client version number';
 	return {
-		title: `Share ${studioTitle(v)} with the client?`,
+		title: `Share ${listTitle(v)} with the client?`,
 		body: `They will see ${plural(v.items.length, 'item')}, as ${asClient}, with item names only (never file names):`,
 		items: v.items.map((i) => i.slot_name)
 	};
@@ -320,4 +320,13 @@ export function versionStanding(
 	if (preparing > 0) return { kind: 'in_progress', text: preparing === 1 ? 'Preparing a file' : `Preparing ${preparing} files` };
 	if (v.visibility === 'shared') return { kind: 'with_client', text: 'With the client' };
 	return { kind: 'not_started', text: 'Draft' };
+}
+
+/** An artist sees the milestones they work on first (their own, whole or by task), the rest after, each in plan order. */
+export function mineFirst<
+	G extends { milestone: { assignees?: { user_id: string }[] | null; tasks?: { assignee?: { user_id: string } | null }[] | null } }
+>(groups: G[], me: string): G[] {
+	const mine = (g: G) =>
+		(g.milestone.assignees ?? []).some((p) => p.user_id === me) || (g.milestone.tasks ?? []).some((t) => t.assignee?.user_id === me);
+	return [...groups.filter(mine), ...groups.filter((g) => !mine(g))];
 }

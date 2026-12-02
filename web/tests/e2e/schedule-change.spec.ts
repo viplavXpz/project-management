@@ -244,6 +244,9 @@ test('legend_has_the_keyboard_hint_and_narrow_bars_have_a_tooltip', async ({ pag
 	await signIn(page);
 	await page.goto(`/schedule?view=project&zoom=year&from=${addDays(fx.today, -3)}`);
 	await page.locator('html[data-hydrated]').waitFor();
+	// The legend is behind "?" (the Legend button).
+	await expect(page.getByText('Use arrow keys to move between bars; Enter to change.')).toHaveCount(0);
+	await page.getByRole('button', { name: 'Legend' }).click();
 	await expect(page.getByText('Use arrow keys to move between bars; Enter to change.')).toBeVisible();
 	// At the year zoom a bar is only a few pixels wide: its name is in its tooltip.
 	const narrow = page.locator('[data-timeline] [data-bar][title]').first();
@@ -325,4 +328,52 @@ test('phone_list_change_dialog', async ({ page }) => {
 	await expect(dialog).toBeHidden();
 	await expect(page.getByRole('button', { name: /^Storyboard · SCH-C/ })).toContainText(`${Number(addDays(fx.today, 1).slice(8))}`);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('a_double_booking_is_one_row_and_fixed_by_picking_someone_free_in_two_clicks', async ({ page }) => {
+	const fx = (await fixture(page)) as Small & { double_booked: { person: string; start: string; end: string } };
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	// The title says it, and there is one row for the person and period.
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Schedule');
+	await expect(page.getByTestId('clash-row')).toHaveCount(1);
+	await expect(page.getByTestId('clash-row')).toContainText('Meera');
+	// Click 1: the clash row. Click 2: a free person under one of its jobs.
+	await page.getByTestId('clash-row').click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByTestId('clash-jobs').locator('li')).toHaveCount(2);
+	await dialog.getByTestId('give-job').first().click();
+	// Kavya's only work may end her access, which is asked first (the third click).
+	await endAccessIfAsked(page);
+	await expect(page.getByTestId('toast').first()).toBeVisible();
+	await expect(page.getByTestId('clash-row')).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('tray_above_the_rows_shows_four_then_more', async ({ page }) => {
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	const tray = page.getByRole('region', { name: /Unassigned/ });
+	// The tray comes before the timeline on the page.
+	const trayY = (await tray.boundingBox())!.y;
+	const timelineY = (await page.locator('[data-timeline]').boundingBox())!.y;
+	expect(trayY).toBeLessThan(timelineY);
+	await expect(tray.locator('[data-tray-item]').first()).toBeVisible();
+});
+
+test('back_forward_and_today_move_the_timeline_and_the_legend_hides_behind_a_button', async ({ page }) => {
+	const fx = await fixture(page);
+	await signIn(page);
+	await open(page, fx.today, 'person');
+	const scroller = page.locator('[data-timeline]');
+	const before = await scroller.evaluate((el) => el.scrollLeft);
+	await page.getByRole('button', { name: 'Later' }).click();
+	await expect.poll(() => scroller.evaluate((el) => el.scrollLeft)).toBeGreaterThan(before);
+	const later = await scroller.evaluate((el) => el.scrollLeft);
+	await page.getByRole('button', { name: 'Earlier' }).click();
+	await expect.poll(() => scroller.evaluate((el) => el.scrollLeft)).toBeLessThan(later);
+	await page.getByRole('button', { name: 'Today' }).click();
+	await expect(page.getByRole('note', { name: 'Legend' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Legend' }).click();
+	await expect(page.getByRole('note', { name: 'Legend' })).toBeVisible();
 });

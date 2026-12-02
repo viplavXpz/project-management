@@ -14,7 +14,7 @@
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { messageOf, useMutator, type MutateResult } from '$lib/ui/mutate.svelte';
 	import { uploadActivity } from '$lib/upload/activity.svelte';
-import { shareQuestion, studioTitle, type VersionActions } from './versions';
+import { listTitle, shareQuestion, type VersionActions } from './versions';
 
 	let {
 		projectId,
@@ -94,7 +94,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		const url = discardDrafts ? `${base}/share?discard_drafts=true` : `${base}/share`;
 		const result = await mutator.run<{ client_number: number }>(() => sendJson(fetch, 'POST', url), {
 			done: (d) =>
-				`${d ? `${studioTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.'} ${NOT_NOTIFIED}`
+				`${d ? `${listTitle(version)} is shared with the client as Version ${d.client_number}.` : 'Shared with the client.'} ${NOT_NOTIFIED}`
 		});
 		// RACE-3: the client is writing feedback on the version they have now; sharing this one
 		// discards what they have not sent, so the Lead decides.
@@ -141,7 +141,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 	async function unshare() {
 		message = '';
 		const ok = await confirmAction({
-			title: `Take ${studioTitle(version)} back from the client?`,
+			title: `Take ${listTitle(version)} back from the client?`,
 			body: 'The client stops seeing it straight away. It keeps its client number, and its files stay as they are: a version that was shown to the client can’t be changed or deleted, only shared again.',
 			confirmLabel: 'Unshare',
 			cancelLabel: 'Keep it shared',
@@ -149,7 +149,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		});
 		if (!ok) return;
 		const result = await mutator.run(() => sendJson(fetch, 'POST', `${base}/unshare`), {
-			done: `${studioTitle(version)} is no longer shown to the client.`
+			done: `${listTitle(version)} is no longer shown to the client.`
 		});
 		await settle(result, true);
 	}
@@ -159,7 +159,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		const select = e.currentTarget as HTMLSelectElement;
 		const mode = select.value as WatermarkMode;
 		const result = await mutator.run(() => sendJson(fetch, 'PUT', `${base}/watermark`, { mode }), {
-			done: mode === 'off' ? `Watermark off for ${studioTitle(version)}.` : `${studioTitle(version)} follows the project’s watermark setting.`,
+			done: mode === 'off' ? `Watermark off for ${listTitle(version)}.` : `${listTitle(version)} follows the project’s watermark setting.`,
 			trigger: select
 		});
 		if (result.status !== 'ok') select.value = version.watermark_mode;
@@ -169,7 +169,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 	async function remove() {
 		message = '';
 		const ok = await confirmAction({
-			title: `Delete ${studioTitle(version)}?`,
+			title: `Delete ${listTitle(version)}?`,
 			body: `It has ${version.items.length === 1 ? '1 item' : `${version.items.length} items`} and was never shown to the client. The version is removed from this list; its record stays in the history.`,
 			confirmLabel: 'Delete version',
 			cancelLabel: 'Keep it',
@@ -177,7 +177,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		});
 		if (!ok) return;
 		const result = await mutator.run(() => sendJson(fetch, 'DELETE', base), {
-			done: `${studioTitle(version)} deleted.`
+			done: `${listTitle(version)} deleted.`
 		});
 		await settle(result, true);
 	}
@@ -198,12 +198,12 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 				onclick={share}
 				data-testid="share-button"
 			>
-				Share with client<span class="sr-only"> ({studioTitle(version)})</span>
+				Share with client<span class="sr-only"> ({listTitle(version)})</span>
 			</button>
 		{/if}
 		{#if actions.unshare}
 			<button type="button" class="btn secondary" aria-disabled={waiting} onclick={unshare} data-testid="unshare-button">
-				Unshare<span class="sr-only"> {studioTitle(version)}</span>
+				Unshare<span class="sr-only"> {listTitle(version)}</span>
 			</button>
 		{/if}
 		{#if actions.watermark && version.kind === 'review'}
@@ -217,7 +217,7 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		{/if}
 		{#if actions.remove}
 			<button type="button" class="link-button danger-link" aria-disabled={waiting} onclick={remove} data-testid="delete-version">
-				Delete<span class="sr-only"> {studioTitle(version)}</span>
+				Delete<span class="sr-only"> {listTitle(version)}</span>
 			</button>
 		{/if}
 	</div>
@@ -225,10 +225,10 @@ import { shareQuestion, studioTitle, type VersionActions } from './versions';
 		<div class="send-link" data-testid="send-link">
 			<p class="hint">{NOT_NOTIFIED}</p>
 			<div class="link-row">
-				<label class="sr-only" for="{uid}-link">Link for the client to {studioTitle(version)}</label>
+				<label class="sr-only" for="{uid}-link">Link for the client to {listTitle(version)}</label>
 				<input id="{uid}-link" class="input" type="text" readonly value={clientLink} bind:this={linkField} onfocus={(e) => e.currentTarget.select()} />
 				<button type="button" class="btn secondary" onclick={copyLink} data-testid="copy-link">
-					Copy link<span class="sr-only">{' '}for the client to {studioTitle(version)}</span>
+					Copy link<span class="sr-only">{' '}for the client to {listTitle(version)}</span>
 				</button>
 			</div>
 			<p class="sr-only" role="status" aria-live="polite">{copyStatus}</p>

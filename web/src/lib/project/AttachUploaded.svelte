@@ -13,7 +13,7 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import { itemNameProblem, MAX_ITEM_NAME } from '$lib/upload/plan';
 	import { kindLabel } from './files';
-	import { studioTitle } from './versions';
+	import { listTitle } from './versions';
 
 	/**
 	 * One entry of `GET /api/projects/{id}/files/unattached?purpose=` (fix contract 4). NOTE: the
@@ -129,7 +129,7 @@
 				});
 			},
 			{
-				done: `The file is now ${label} in ${studioTitle(version)}.`,
+				done: `The file is now ${label} in ${listTitle(version)}.`,
 				onSettled: (r) => {
 					if (r.status === 'ok') {
 						open = false;
@@ -144,7 +144,7 @@
 
 <div class="attach">
 	<button type="button" class="btn secondary" aria-expanded={open ? 'true' : 'false'} aria-controls="{uid}-panel" onclick={toggle} data-testid="attach-uploaded">
-		{open ? 'Close' : 'Add an uploaded file'}<span class="sr-only">{' '}to {studioTitle(version)}</span>
+		{open ? 'Close' : 'Add an uploaded file'}<span class="sr-only">{' '}to {listTitle(version)}</span>
 	</button>
 	<FormMessage {message} />
 	{#if open}
@@ -194,7 +194,7 @@
 							<FormMessage message={nameError} id="{uid}-name-error" />
 						</div>
 					{/if}
-					<button type="submit" class="btn" aria-disabled={waiting}>Add to {studioTitle(version)}</button>
+					<button type="submit" class="btn" aria-disabled={waiting}>Add to {listTitle(version)}</button>
 				</form>
 			{/if}
 		</div>

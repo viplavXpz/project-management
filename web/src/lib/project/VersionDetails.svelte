@@ -25,7 +25,7 @@
 		EXR_VIEWS,
 		fileStatus,
 		isExr,
-		studioTitle,
+		listTitle,
 		type MilestoneKind,
 		type VersionActions
 	} from './versions';
@@ -72,13 +72,13 @@
 	function seenIn(slotId: string): string[] {
 		return (holders().get(slotId) ?? [])
 			.filter((v) => v.ever_shared || !!v.released_at)
-			.map((v) => (v.kind === 'final' ? `Final version ${v.number}` : studioTitle(v)));
+			.map((v) => (v.kind === 'final' ? `Final version ${v.number}` : listTitle(v)));
 	}
 
 	async function removeItem(item: ItemStudio) {
 		messages[item.id] = '';
 		const ok = await confirmAction({
-			title: `Remove ${item.slot_name} from ${studioTitle(version)}?`,
+			title: `Remove ${item.slot_name} from ${listTitle(version)}?`,
 			body: 'The item is taken out of this version only. Its file stays in the project’s history, and earlier versions keep it.',
 			confirmLabel: 'Remove item',
 			cancelLabel: 'Keep it',
@@ -87,7 +87,7 @@
 		if (!ok) return;
 		const result = await mutator.run(
 			() => sendJson(fetch, 'DELETE', `/api/projects/${projectId}/versions/${version.id}/items/${item.slot_id}`),
-			{ done: `${item.slot_name} removed from ${studioTitle(version)}.` }
+			{ done: `${item.slot_name} removed from ${listTitle(version)}.` }
 		);
 		messages[item.id] = messageOf(result, { confirmed: true });
 	}
@@ -109,7 +109,7 @@
 				sendJson(fetch, 'PUT', `/api/projects/${projectId}/versions/${version.id}/items/${c.slotId}`, {
 					carry_from_version_id: c.fromVersionId
 				}),
-			{ done: `${c.slotName} carried over from ${c.fromTitle} into ${studioTitle(version)}.` }
+			{ done: `${c.slotName} carried over from ${c.fromTitle} into ${listTitle(version)}.` }
 		);
 		carryMessage = messageOf(result);
 	}
@@ -171,7 +171,7 @@
 							<strong>{item.slot_name}</strong>
 							{#if item.carried_from_version_id}
 								{@const from = allVersions.find((o) => o.id === item.carried_from_version_id)}
-								<span class="muted" data-testid="carried-badge">Carried over{from ? ` from ${studioTitle(from)}` : ''}</span>
+								<span class="muted" data-testid="carried-badge">Carried over{from ? ` from ${listTitle(from)}` : ''}</span>
 							{/if}
 						</p>
 						<p class="muted file-line">{item.file.original_name} · {formatBytes(item.file.size_bytes)}</p>
@@ -189,7 +189,7 @@
 									Replace file<span class="sr-only"> of {item.slot_name}</span>
 								</button>
 								<button type="button" class="btn text danger-link" aria-disabled={waiting} onclick={() => removeItem(item)}>
-									Remove<span class="sr-only"> {item.slot_name} from {studioTitle(version)}</span>
+									Remove<span class="sr-only"> {item.slot_name} from {listTitle(version)}</span>
 								</button>
 							{/if}
 							{#if canManageSlots}

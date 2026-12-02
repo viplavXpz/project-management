@@ -12,10 +12,11 @@
 		clientTitle,
 		groupByMilestone,
 		isSettled,
+		mineFirst,
 		latestShared,
 		plural,
 		shortDay,
-		studioTitle,
+		listTitle,
 		type MilestoneKind
 	} from '$lib/project/versions';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
@@ -44,10 +45,7 @@ import PageHeader from '$lib/ui/PageHeader.svelte';
 		if (data.side !== 'studio') return [];
 		const groups = groupByMilestone(data.milestones, data.versions as VersionStudio[], (a, b) => b.number - a.number);
 		if (caps.has('version.share')) return groups;
-		const me = data.me.user_id;
-		const mine = (m: (typeof groups)[number]['milestone']) =>
-			(m.assignees ?? []).some((p) => p.user_id === me) || (m.tasks ?? []).some((t) => t.assignee?.user_id === me);
-		return [...groups.filter((g) => mine(g.milestone)), ...groups.filter((g) => !mine(g.milestone))];
+		return mineFirst(groups, data.me.user_id);
 	});
 	// Clients: review versions only. Released finals are on Final delivery ("Final 1"), never
 	// listed here as a "Version" (QA3-1; the API leaves them out too).
@@ -79,7 +77,7 @@ import PageHeader from '$lib/ui/PageHeader.svelte';
 		if (data.side !== 'studio' || !u.versionId) return null;
 		const v = (data.versions as VersionStudio[]).find((x) => x.id === u.versionId);
 		if (!v) return null;
-		const title = v.kind === 'final' ? `final version ${v.number}` : studioTitle(v);
+		const title = v.kind === 'final' ? `final version ${v.number}` : listTitle(v);
 		const slotName =
 			v.items.find((i) => i.slot_id === u.slotId)?.slot_name ??
 			(data.slots[v.milestone_id] ?? []).find((s) => s.id === u.slotId)?.name ??

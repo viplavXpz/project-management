@@ -83,7 +83,6 @@ async function open(page: Page, path: string) {
 }
 
 const versionsPage = () => `/projects/${seed.project_visible}/versions`;
-const row = (page: Page, number: number) => page.locator(`[data-testid="version-row"][data-version="${number}"]`);
 
 /** A small file on disk with an MP4 header. */
 function mp4OnDisk(info: TestInfo, name: string, size = 2 * MIB): string {
@@ -95,92 +94,98 @@ function mp4OnDisk(info: TestInfo, name: string, size = 2 * MIB): string {
 	return path;
 }
 
-/** Add a new named item to the version row and upload a file into it through the page. */
-async function uploadIntoNewItem(page: Page, number: number, itemName: string, file: string) {
-	const r = row(page, number);
-	await r.getByTestId('item-choice').selectOption({ label: 'A new item…' });
-	await r.getByTestId('new-item-name').fill(itemName);
-	await r.getByTestId('choose-item').click();
-	// Every item chosen gets its own uploader (F-3): use the one for this item.
-	const up = r.getByTestId('item-uploader').filter({ has: page.getByRole('heading', { name: `Upload into ${itemName}` }) });
-	await up.getByTestId('upload-input').setInputFiles(file);
-	await expect(up.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready/, { timeout: 90_000 });
+/** The side panel of one version ("Files and sharing"), opened by its address like a link. */
+async function openDetails(page: Page, versionId: string) {
+	await open(page, `${versionsPage()}?open=${versionId}`);
+	await expect(page.getByTestId('version-detail')).toBeVisible();
+	return page.getByTestId('version-detail');
+}
+const listRow = (page: Page, title: string) => page.getByTestId('version-row').filter({ hasText: title });
+
+/** Add files to Layout review through the page: chooser first, then the one sheet. */
+async function addFilesThroughPage(page: Page, files: string[], milestoneName = 'Layout review') {
+	const section = page.getByTestId('milestone-versions').filter({ hasText: milestoneName });
+	await section.getByTestId('add-files-input').setInputFiles(files);
+	const sheet = page.getByTestId('add-files-sheet');
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByTestId('add-files-start')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+	return sheet;
 }
 
-test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info) => {
+test('lead_adds_files_the_draft_is_made_and_shared_once_every_file_arrived', async ({ page }, info) => {
 	test.skip(!garage, 'real uploads need the API on Garage (E2E_STORAGE=garage)');
 	await signInAs(page, seed.lead_email);
 	await open(page, versionsPage());
-	const review = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' });
-	await review.getByTestId('new-version').click();
-	await expect(row(page, 1)).toBeVisible();
-
-	await uploadIntoNewItem(page, 1, 'Hero 16:9', mp4OnDisk(info, 'hero_by_arjun.mp4'));
-	await uploadIntoNewItem(page, 1, 'Cutdown 9:16', mp4OnDisk(info, 'cutdown_by_arjun.mp4'));
-	// Both attached: neither upload dropped the other's item.
-	await expect(row(page, 1).getByTestId('version-item')).toHaveCount(2);
-
-	// Not ready: Share is blocked, with the reason as text. Without a worker the files stay
-	// processing; with one (E2E_WORKER=1) these made-up MP4s fail and must be replaced.
-	await expect(row(page, 1).getByTestId('share-blocked')).toContainText(
-		process.env.E2E_WORKER === '1' ? /still processing|could not be prepared/ : /still processing/
-	);
+	// Nothing was made yet: no draft, and the empty state says so.
+	await expect(listRow(page, 'Draft')).toHaveCount(0);
+	// The chooser comes first; names are neutral, never the file's name (it carries an artist's).
+	const sheet = await addFilesThroughPage(page, [mp4OnDisk(info, 'hero_by_arjun.mp4'), mp4OnDisk(info, 'cutdown_by_arjun.mp4')]);
+	const names = sheet.getByTestId('item-name-input');
+	await expect(names).toHaveCount(2);
+	await expect(names.nth(0)).toHaveValue('Item 1');
+	await expect(names.nth(1)).toHaveValue('Item 2');
+	// The button names the result.
+	await expect(sheet.getByTestId('add-files-start')).toHaveText('Add Draft 1');
+	await names.nth(0).fill('Hero 16:9');
+	await names.nth(1).fill('Cutdown 9:16');
+	await sheet.getByTestId('add-files-start').click();
+	await expect(page.getByTestId('add-files-sheet')).toHaveCount(0);
+	// The draft exists at once and its row says it is uploading, not shareable.
+	await expect(listRow(page, 'Draft 1')).toBeVisible();
+	const v = (await (await page.request.get(`${projectApi()}/versions`)).json())[0];
+	await expect.poll(async () => ((await (await page.request.get(`${projectApi()}/versions/${v.id}`)).json()).items ?? []).length, { timeout: 90_000 }).toBe(2);
+	const detail = await openDetails(page, v.id);
+	await expect(detail.getByTestId('version-item')).toHaveCount(2);
+	await expect(detail).not.toContainText('hero_by_arjun_does_not_show_as_name');
+	await expect(detail.getByTestId('share-blocked')).toContainText(/still processing|could not be prepared|is uploading/);
 
 	// The fixture endpoint gives ready files; put them into the same items, one at a time.
-	const versions = await (await page.request.get(`${projectApi()}/versions`)).json();
-	const v = versions.find((x: { number: number }) => x.number === 1);
-	for (const item of v.items as { slot_id: string }[]) {
+	const full = await (await page.request.get(`${projectApi()}/versions/${v.id}`)).json();
+	for (const item of full.items as { slot_id: string }[]) {
 		const ready = await (
 			await page.request.post('/api/test/media-fixture', {
 				data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
 			})
 		).json();
-		const put = await page.request.put(`${projectApi()}/versions/${v.id}/items/${item.slot_id}`, {
-			data: { file_id: ready.file_id }
-		});
+		const put = await page.request.put(`${projectApi()}/versions/${v.id}/items/${item.slot_id}`, { data: { file_id: ready.file_id } });
 		expect(put.ok()).toBeTruthy();
 	}
-	await page.reload();
-	await page.locator('html[data-hydrated]').waitFor();
-	await expect(row(page, 1).getByTestId('share-blocked')).toHaveCount(0);
-
-	await row(page, 1).getByTestId('share-button').click();
+	const ready = await openDetails(page, v.id);
+	await expect(ready.getByTestId('share-blocked')).toHaveCount(0);
+	await ready.getByTestId('share-button').click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Share V1 with the client?');
+	await expect(dialog).toContainText('Share Draft 1 with the client?');
 	await expect(dialog).toContainText('2 items');
 	await expect(dialog).toContainText('Hero 16:9');
 	await expect(dialog).not.toContainText('hero_by_arjun');
-	// P-6: the dialog lists what the client will see, and says how the client is told (STUDIO-3: the e2e stack sends email and WhatsApp).
+	// P-6: the dialog lists what the client will see, and says how the client is told.
 	await expect(dialog).toContainText('What the client will see:');
 	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
 	await dialog.getByRole('button', { name: 'Share with client' }).click();
-	await expect(row(page, 1).getByTestId('version-visibility')).toContainText('Shared');
-	await expect(row(page, 1).getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
-	await expect(row(page, 1).locator('h3')).toContainText('V1 (client: Version 1)');
-	// Frozen now: no more editing, no Delete; Unshare instead.
-	await expect(row(page, 1).getByTestId('version-editor')).toHaveCount(0);
-	await expect(row(page, 1).getByTestId('delete-version')).toHaveCount(0);
-	await row(page, 1).getByTestId('unshare-button').click();
+	await expect(listRow(page, 'Version 1')).toContainText('With the client');
+	await expect(ready.getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
+	// Frozen now: no Delete or Replace; Unshare instead.
+	await expect(ready.getByTestId('delete-version')).toHaveCount(0);
+	await expect(ready.getByTestId('replace-file')).toHaveCount(0);
+	await ready.getByTestId('unshare-button').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Unshare' }).click();
-	await expect(row(page, 1).getByTestId('version-visibility')).toContainText('Internal (was shared');
+	await expect(listRow(page, 'Version 1')).not.toContainText('With the client');
 });
 
 test('share_disabled_until_ready_with_reason_text', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	const v = await newVersion(page.request);
-	await open(page, versionsPage());
-	const share = row(page, v.number).getByTestId('share-button');
+	const detail = await openDetails(page, v.id);
+	const share = detail.getByTestId('share-button');
 	await expect(share).toHaveAttribute('aria-disabled', 'true');
-	const why = row(page, v.number).getByTestId('share-blocked');
+	const why = detail.getByTestId('share-blocked');
 	await expect(why).toHaveText('Add at least one file before sharing.');
 	// The reason is the button's description, and pressing it opens no dialog.
-	const describedBy = await share.getAttribute('aria-describedby');
-	expect(describedBy).toBe(await why.getAttribute('id'));
-	// Playwright treats aria-disabled as disabled and would wait for it to enable: force the click.
+	expect(await share.getAttribute('aria-describedby')).toBe(await why.getAttribute('id'));
 	await share.click({ force: true });
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	// The API agrees.
-	const res = await page.request.post(`${projectApi()}/versions/${(v as { id: string }).id}/share`);
+	const res = await page.request.post(`${projectApi()}/versions/${v.id}/share`);
 	expect(res.status()).toBe(422);
 	expect((await res.json()).error).toBe('empty_version');
 });
@@ -189,15 +194,13 @@ test('artist_uploads_internal_version_cannot_share', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	const v = await newVersion(page.request);
 	await fixtureItem(page.request, v.id, 'image', 'Still 07');
-	await open(page, versionsPage());
-	const r = row(page, v.number);
-	await expect(r).toBeVisible();
-	await expect(r.getByTestId('version-editor')).toBeVisible();
-	await expect(r.getByTestId('share-button')).toHaveCount(0);
-	await expect(r.getByTestId('unshare-button')).toHaveCount(0);
+	const detail = await openDetails(page, v.id);
+	await expect(detail.getByTestId('replace-file')).toBeVisible();
+	await expect(detail.getByTestId('share-button')).toHaveCount(0);
+	await expect(detail.getByTestId('unshare-button')).toHaveCount(0);
 	// P-7: the artist made this version, so they may delete it while it was never shared.
-	await expect(r.getByTestId('delete-version')).toHaveCount(1);
-	await expect(r.getByTestId('version-watermark')).toHaveCount(0);
+	await expect(detail.getByTestId('delete-version')).toHaveCount(1);
+	await expect(detail.getByTestId('version-watermark')).toHaveCount(0);
 	await expect(page.getByTestId('project-watermark')).toHaveCount(0);
 	// The API refuses too (uniform 404 without version.share).
 	const res = await page.request.post(`${projectApi()}/versions/${v.id}/share`);
@@ -209,13 +212,12 @@ test('carry_over_item_shows_carried_badge', async ({ page }) => {
 	const v1 = await newVersion(page.request);
 	await fixtureItem(page.request, v1.id, 'image', 'Hero 16:9');
 	const v2 = await newVersion(page.request);
-	await open(page, versionsPage());
-	const r2 = row(page, v2.number);
-	await r2.getByTestId('carry-over').filter({ hasText: 'Carry over Hero 16:9 from V1' }).click();
-	await expect(r2.getByTestId('version-item')).toHaveCount(1);
-	await expect(r2.getByTestId('carried-badge')).toHaveText('Carried over from V1');
-	// Nothing left to carry over into V2.
-	await expect(r2.getByTestId('carry-over')).toHaveCount(0);
+	const detail = await openDetails(page, v2.id);
+	await detail.getByTestId('carry-over').filter({ hasText: 'Same as Draft 1: Hero 16:9' }).click();
+	await expect(detail.getByTestId('version-item')).toHaveCount(1);
+	await expect(detail.getByTestId('carried-badge')).toHaveText('Carried over from Draft 1');
+	// Nothing left to carry over into this one.
+	await expect(detail.getByTestId('carry-over')).toHaveCount(0);
 });
 
 test('client_sees_version_1_not_v3_and_no_filenames_or_artist_names', async ({ page, browser }) => {
@@ -278,16 +280,15 @@ test('failed_file_shows_reason_and_reprocess', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	const v = await newVersion(page.request);
 	await open(page, versionsPage());
-	const r = row(page, v.number);
-	await r.getByTestId('item-choice').selectOption({ label: 'A new item…' });
-	await r.getByTestId('new-item-name').fill('Product 3D');
-	await r.getByTestId('choose-item').click();
-	await r.getByTestId('upload-input').setInputFiles('tests/fixtures/media/model_invalid.glb');
-	const item = r.getByTestId('version-item');
+	const sheet = await addFilesThroughPage(page, ['tests/fixtures/media/model_invalid.glb']);
+	await sheet.getByTestId('item-name-input').fill('Product 3D');
+	await sheet.getByTestId('add-files-start').click();
+	const detail = await openDetails(page, v.id);
+	const item = detail.getByTestId('version-item');
 	await expect(item).toHaveAttribute('data-status', 'failed', { timeout: 120_000 });
 	await expect(item.getByTestId('item-status')).toContainText('Failed: This 3D model has errors.');
 	await expect(item.getByTestId('reprocess')).toBeVisible();
-	await expect(r.getByTestId('share-blocked')).toContainText('could not be prepared (Product 3D)');
+	await expect(detail.getByTestId('share-blocked')).toContainText('could not be prepared (Product 3D)');
 });
 
 test('review_page_phone_layout_at_375px', async ({ page }) => {
@@ -332,24 +333,30 @@ test('review_page_phone_layout_at_375px', async ({ page }) => {
 	}
 	// QA3-6: the colour-view label is not squeezed either (EXR files only; none here, so the
 	// version row's actions simply fit).
-	const overflowRow = await row(page, v.number).evaluate((el) => el.scrollWidth - el.clientWidth);
+	const overflowRow = await listRow(page, `Draft ${v.number}`).evaluate((el) => el.scrollWidth - el.clientWidth);
 	expect(overflowRow).toBeLessThanOrEqual(0);
 });
 
-test('new_version_from_v1_starts_with_all_its_items', async ({ page }) => {
-	// P-5: a new round of 100 stills is one click, not 100 carry-overs.
+test('a_new_draft_starts_with_all_the_items_of_the_version_before_it', async ({ page }, info) => {
+	test.skip(!garage, 'real uploads need the API on Garage (E2E_STORAGE=garage)');
+	// P-5: a new round of 100 stills is one upload of what changed, not 100 carry-overs.
 	await signInAs(page, seed.lead_email);
 	const v1 = await newVersion(page.request);
 	await fixtureItem(page.request, v1.id, 'image', 'Still 01');
 	await fixtureItem(page.request, v1.id, 'image', 'Still 02');
+	expect((await page.request.post(`${projectApi()}/versions/${v1.id}/share`)).ok()).toBeTruthy();
 	await open(page, versionsPage());
-	const review = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' });
-	await review.getByTestId('new-version-from').click();
-	const r2 = row(page, 2);
-	await expect(r2.getByTestId('version-item')).toHaveCount(2);
-	await expect(r2.getByTestId('carried-badge').first()).toHaveText('Carried over from V1');
-	await expect(r2).toContainText('Still 01');
-	await expect(r2).toContainText('Still 02');
+	// One file, named after nothing: it becomes a new item next to the two that came along.
+	const sheet = await addFilesThroughPage(page, [mp4OnDisk(info, 'extra.mp4')]);
+	await expect(sheet.getByTestId('add-files-start')).toHaveText('Add Draft 2');
+	await sheet.getByTestId('add-files-start').click();
+	await expect(listRow(page, 'Draft 2')).toBeVisible();
+	const versions = await (await page.request.get(`${projectApi()}/versions`)).json();
+	const v2 = versions.find((x: { number: number }) => x.number === 2);
+	const names = (v2.items as { slot_name: string }[]).map((i) => i.slot_name);
+	expect(names).toEqual(expect.arrayContaining(['Still 01', 'Still 02']));
+	const detail = await openDetails(page, v2.id);
+	await expect(detail.getByTestId('carried-badge').first()).toHaveText('Carried over from Version 1');
 });
 
 test('items_are_renamed_and_unused_ones_removed', async ({ page }) => {
@@ -360,14 +367,14 @@ test('items_are_renamed_and_unused_ones_removed', async ({ page }) => {
 	const ms = await milestone(page.request, 'Layout review');
 	const leftover = await page.request.post(`${projectApi()}/milestones/${ms}/slots`, { data: { name: 'Leftover' } });
 	expect(leftover.status()).toBe(201);
-	await open(page, versionsPage());
-	const item = row(page, v1.number).getByTestId('version-item');
+	const detail = await openDetails(page, v1.id);
+	const item = detail.getByTestId('version-item');
 	await item.getByTestId('rename-item-button').click();
 	const form = item.getByTestId('rename-item');
 	await form.getByLabel(/New name for/).fill('Hero still');
 	await form.getByRole('button', { name: 'Save name' }).click();
 	await expect(item.locator('.item-name')).toContainText('Hero still');
-	// The milestone's items: the unused one can be removed, the one V1 holds cannot.
+	// The milestone's items: the unused one can be removed, the one the draft holds cannot.
 	const items = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' }).getByTestId('milestone-items');
 	await items.locator('summary').click();
 	const left = items.getByTestId('milestone-item').filter({ hasText: 'Leftover' });
@@ -388,49 +395,47 @@ test('an_uploaded_file_is_added_from_the_version (P-3)', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	const v = await newVersion(page.request);
 	const loose = await page.request.post('/api/test/media-fixture', {
-		// The fixture is the lead's own upload (without a version it would be the first studio user's).
 		data: { project_id: seed.project_visible, fixture: 'video', kind: 'review', uploaded_by: seed.lead_user_id }
 	});
 	expect(loose.ok()).toBeTruthy();
-	await open(page, versionsPage());
-	const r = row(page, v.number);
-	await r.getByTestId('attach-uploaded').click();
-	await expect(r.getByRole('group', { name: 'Your uploaded files that no version holds' })).toBeVisible();
-	// The version's own "add an item" form beside it has a new-item name field too.
-	const panel = r.getByTestId('attach-panel');
+	const detail = await openDetails(page, v.id);
+	await detail.getByTestId('attach-uploaded').click();
+	await expect(detail.getByRole('group', { name: 'Your uploaded files that no version holds' })).toBeVisible();
+	const panel = detail.getByTestId('attach-panel');
 	await panel.getByLabel('Into the item').selectOption({ label: 'A new item…' });
 	await panel.getByLabel('Name of the new item').fill('Hero 16:9');
-	await panel.getByRole('button', { name: `Add to V${v.number}` }).click();
-	await expect(r.getByTestId('version-item')).toHaveCount(1);
-	await expect(r.getByTestId('version-item')).toContainText('Hero 16:9');
+	await panel.getByRole('button', { name: `Add to Draft ${v.number}` }).click();
+	await expect(detail.getByTestId('version-item')).toHaveCount(1);
+	await expect(detail.getByTestId('version-item')).toContainText('Hero 16:9');
 });
 
-test('replace_file_opens_its_uploader_and_closes', async ({ page }) => {
-	// The uploader's bound `busy` once started as undefined, which Svelte refuses: opening
-	// Replace (or choosing an item) crashed the page to "Something went wrong".
+test('replace_file_opens_the_chooser_and_names_the_item_it_replaces', async ({ page }, info) => {
+	test.skip(!garage, 'real uploads need the API on Garage (E2E_STORAGE=garage)');
 	const errors: string[] = [];
 	page.on('pageerror', (e) => errors.push(e.message));
 	await signInAs(page, seed.lead_email);
 	const v = await newVersion(page.request);
 	await fixtureItem(page.request, v.id, 'image', 'Still 07');
-	await open(page, versionsPage());
-	const item = row(page, v.number).getByTestId('version-item');
-	await item.getByRole('button', { name: 'Replace file of Still 07' }).click();
-	await expect(item.getByTestId('upload-input')).toBeAttached();
-	await item.getByRole('button', { name: 'Close of Still 07' }).click();
-	await expect(item.getByTestId('upload-input')).toHaveCount(0);
+	const detail = await openDetails(page, v.id);
+	// Replace opens the file chooser at once (no name to pick again): choose, and the sheet says what it replaces.
+	const chooser = page.waitForEvent('filechooser');
+	await detail.getByRole('button', { name: 'Replace file of Still 07' }).click();
+	await (await chooser).setFiles(mp4OnDisk(info, 'new_cut.mp4'));
+	const sheet = page.getByTestId('add-files-sheet');
+	await expect(sheet).toContainText('Replaces Still 07');
+	await sheet.getByRole('button', { name: 'Cancel' }).click();
 	await expect(page.getByRole('heading', { name: 'Something went wrong' })).toHaveCount(0);
 	expect(errors).toEqual([]);
 });
 
-test('creator_deletes_own_unshared_version_and_nothing_on_archived (P-7, F-5)', async ({ page }) => {
+test('creator_deletes_own_unshared_version', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	const mine = await newVersion(page.request);
-	await open(page, versionsPage());
+	const detail = await openDetails(page, mine.id);
 	// The artist cannot delete just any version, but this one is theirs (`created_by_me`).
-	await row(page, mine.number).getByTestId('delete-version').click();
+	await detail.getByTestId('delete-version').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete version' }).click();
-	await expect(row(page, mine.number)).toHaveCount(0);
+	await expect(listRow(page, `Draft ${mine.number}`)).toHaveCount(0);
 });
 
 test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, browser }) => {
@@ -456,39 +461,30 @@ test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, b
 	await client.close();
 });
 
-test('versions_page_keyboard_only_journey', async ({ page }) => {
+test('versions_page_keyboard_only_journey', async ({ page }, info) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, versionsPage());
-	// Tab to "New version" on Layout review and press Enter.
-	const create = page
-		.getByTestId('milestone-versions')
-		.filter({ hasText: 'Layout review' })
-		.getByTestId('new-version');
-	for (let i = 0; i < 40 && !(await create.evaluate((el) => el === document.activeElement)); i++) {
+	// Tab to "Add files" on Layout review: a real button that opens the chooser.
+	const add = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' }).getByTestId('add-files');
+	for (let i = 0; i < 60 && !(await add.evaluate((el) => el === document.activeElement)); i++) {
 		await page.keyboard.press('Tab');
 	}
-	await expect(create).toBeFocused();
+	await expect(add).toBeFocused();
+	const chooser = page.waitForEvent('filechooser');
 	await page.keyboard.press('Enter');
-	await expect(row(page, 1)).toBeVisible();
-	// Focus stays on the button (no jump to the top of the page).
-	await expect(create).toBeFocused();
-	// On to the new version's item form: choose "A new item…", name it, submit with Enter.
-	const choice = row(page, 1).getByTestId('item-choice');
-	for (let i = 0; i < 40 && !(await choice.evaluate((el) => el === document.activeElement)); i++) {
-		await page.keyboard.press('Tab');
-	}
-	await expect(choice).toBeFocused();
-	await page.keyboard.press('Tab');
-	await expect(row(page, 1).getByTestId('new-item-name')).toBeFocused();
-	await page.keyboard.type('Hero 16:9');
-	await page.keyboard.press('Enter');
-	// Straight to the item's file chooser.
-	await expect(row(page, 1).getByRole('button', { name: 'Choose a file' })).toBeFocused();
-	await expect(row(page, 1).getByRole('heading', { name: 'Upload into Hero 16:9' })).toBeVisible();
-	// An empty name is refused with a sentence linked to the field.
-	await row(page, 1).getByTestId('new-item-name').fill('');
-	await row(page, 1).getByTestId('new-item-name').press('Enter');
-	await expect(row(page, 1).getByTestId('new-item-name')).toHaveAttribute('aria-invalid', 'true');
+	await (await chooser).setFiles(mp4OnDisk(info, 'hero.mp4'));
+	// The sheet is a dialog: focus is inside it, Escape closes it and focus comes back to the button.
+	const sheet = page.getByTestId('add-files-sheet');
+	await expect(sheet).toBeVisible();
+	await expect(sheet.getByTestId('add-files-start')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+	// An empty item name is refused with a sentence linked to the field.
+	const name = sheet.getByTestId('item-name-input');
+	await name.fill('');
+	await name.press('Enter');
+	await expect(name).toHaveAttribute('aria-invalid', 'true');
+	await page.keyboard.press('Escape');
+	await expect(sheet).toHaveCount(0);
+	await expect(add).toBeFocused();
 });
 
 test('versions_axe_clean', async ({ page, browser }) => {
@@ -497,7 +493,7 @@ test('versions_axe_clean', async ({ page, browser }) => {
 	await fixtureItem(page.request, v.id, 'image', 'Still 07');
 	await fixtureItem(page.request, v.id, 'video', 'Hero 16:9');
 	await page.request.post(`${projectApi()}/versions/${v.id}/share`);
-	await newVersion(page.request);
+	const draft = await newVersion(page.request);
 	const scan = async (p: Page, path: string) => {
 		await open(p, path);
 		const result = await new AxeBuilder({ page: p })
@@ -507,6 +503,7 @@ test('versions_axe_clean', async ({ page, browser }) => {
 		expect(result.violations, `${path}: ${JSON.stringify(result.violations.map((x) => x.id))}`).toEqual([]);
 	};
 	await scan(page, versionsPage());
+	await scan(page, `${versionsPage()}?open=${draft.id}`);
 	await scan(page, `${versionsPage()}/${v.id}`);
 	// axe needs a page from a context it can open its own frames in (not browser.newPage()).
 	const ctx = await browser.newContext();

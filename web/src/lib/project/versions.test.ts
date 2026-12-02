@@ -175,7 +175,7 @@ describe('shareBlockReason', () => {
 describe('shareQuestion', () => {
 	it('lists_item_names_never_file_names', () => {
 		const q = shareQuestion(version({ number: 2, items: [item('a'), item('b'), item('c')] }));
-		expect(q.title).toBe('Share V2 with the client?');
+		expect(q.title).toBe('Share Draft 2 with the client?');
 		expect(q.body).toMatch(/3 items/);
 		expect(q.items).toEqual(['Slot a', 'Slot b', 'Slot c']);
 		expect(JSON.stringify(q)).not.toMatch(/_by_arun/);
@@ -189,8 +189,8 @@ describe('carryCandidates', () => {
 		const v3 = version({ id: 'v3', number: 3, items: [] });
 		const other = version({ id: 'x', milestone_id: 'm2', number: 1, items: [item('z')] });
 		expect(carryCandidates(v3, [v1, v2, v3, other])).toEqual([
-			{ slotId: 'a', slotName: 'Slot a', fromVersionId: 'v2', fromTitle: 'V2' },
-			{ slotId: 'b', slotName: 'Slot b', fromVersionId: 'v1', fromTitle: 'V1' }
+			{ slotId: 'a', slotName: 'Slot a', fromVersionId: 'v2', fromTitle: 'Draft 2' },
+			{ slotId: 'b', slotName: 'Slot b', fromVersionId: 'v1', fromTitle: 'Draft 1' }
 		]);
 		expect(carryCandidates(v1, [v1, v2, v3])).toEqual([]);
 	});
@@ -240,5 +240,35 @@ describe('what a waiting or failed file says (MEDIA-2, 4, 5, 19)', () => {
 	it('says when it was the system, not the file', () => {
 		const r = fileStatus({ status: 'failed', failure_code: 'storage_unavailable' }).reason;
 		expect(r).toMatch(/our side/);
+	});
+});
+
+import { listTitle, versionStanding } from './versions';
+describe('listTitle and versionStanding', () => {
+	const base = { number: 3, client_number: null, kind: 'review', ever_shared: false, released_at: null } as never;
+	it('a draft is Draft N until shared, then the number the client reads', () => {
+		expect(listTitle(base)).toBe('Draft 3');
+		expect(listTitle({ ...(base as object), client_number: 1 } as never)).toBe('Version 1');
+		expect(listTitle({ ...(base as object), kind: 'final' } as never)).toBe('Final 3');
+	});
+	it('says what it waits for, in words', () => {
+		const file = (status: string) => ({ file: { status } });
+		const v = (visibility: string, ...items: string[]) => ({ visibility, released_at: null, kind: 'review', items: items.map(file) }) as never;
+		expect(versionStanding(v('internal', 'ready'))).toEqual({ kind: 'not_started', text: 'Draft' });
+		expect(versionStanding(v('shared', 'ready'))).toEqual({ kind: 'with_client', text: 'With the client' });
+		expect(versionStanding(v('internal', 'ready', 'processing', 'uploading'))).toEqual({ kind: 'in_progress', text: 'Preparing 2 files' });
+		expect(versionStanding(v('internal', 'failed', 'ready'))).toEqual({ kind: 'at_risk', text: 'A file failed' });
+	});
+});
+
+import { mineFirst } from './versions';
+describe('mineFirst', () => {
+	it('puts the milestones an artist works on first, keeping plan order inside each part', () => {
+		const g = (id: string, assignees: string[] = [], tasks: string[] = []) => ({
+			id,
+			milestone: { assignees: assignees.map((user_id) => ({ user_id })), tasks: tasks.map((u) => ({ assignee: { user_id: u } })) }
+		});
+		const out = mineFirst([g('a'), g('b', ['me']), g('c'), g('d', [], ['me'])], 'me');
+		expect(out.map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
 	});
 });
