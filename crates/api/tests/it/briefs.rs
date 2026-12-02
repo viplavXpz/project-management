@@ -339,11 +339,22 @@ async fn note_edit_needs_the_field(pool: PgPool) {
         }
     };
     let res = w
-        .call(Method::PATCH, &uri, &w.lead_s, Some(json!({"note": "Keep me"})))
+        .call(
+            Method::PATCH,
+            &uri,
+            &w.lead_s,
+            Some(json!({"note": "Keep me"})),
+        )
         .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    for body in [json!({}), json!({"nte": "typo"}), json!({"note": "ok", "extra": 1})] {
-        let res = w.call(Method::PATCH, &uri, &w.lead_s, Some(body.clone())).await;
+    for body in [
+        json!({}),
+        json!({"nte": "typo"}),
+        json!({"note": "ok", "extra": 1}),
+    ] {
+        let res = w
+            .call(Method::PATCH, &uri, &w.lead_s, Some(body.clone()))
+            .await;
         assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(note(&w).await.as_deref(), Some("Keep me"), "{body}");
     }

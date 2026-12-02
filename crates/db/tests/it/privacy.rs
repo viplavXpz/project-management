@@ -1509,10 +1509,7 @@ async fn erasure_covers_other_letter_case_and_national_phone_forms(pool: PgPool)
     assert_eq!(title, "Former client member confirmed");
     // "program" and "Programs" keep their letters; no other "ram" is left.
     assert!(
-        !body
-            .to_lowercase()
-            .replace("program", "")
-            .contains("ram"),
+        !body.to_lowercase().replace("program", "").contains("ram"),
         "{body}"
     );
     assert!(

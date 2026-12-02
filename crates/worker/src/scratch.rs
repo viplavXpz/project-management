@@ -726,8 +726,11 @@ mod tests {
             tmp.path()
                 .join(".reservations")
                 .join(format!("old_video_container-{odd_job}")),
-            format!("100
-{}", other.display()),
+            format!(
+                "100
+{}",
+                other.display()
+            ),
         )
         .unwrap();
         std::mem::forget(dead);
@@ -736,7 +739,8 @@ mod tests {
 
         let entries = reservation_entries(&general).unwrap();
         let alive: std::collections::HashSet<Uuid> = [live_job.as_uuid()].into();
-        let removed = reclaim_orphans(&general, &entries, &alive, std::time::Duration::ZERO).unwrap();
+        let removed =
+            reclaim_orphans(&general, &entries, &alive, std::time::Duration::ZERO).unwrap();
         assert_eq!(removed, 2);
         assert!(
             !video

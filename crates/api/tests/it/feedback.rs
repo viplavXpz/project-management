@@ -505,11 +505,13 @@ async fn assignee_needs_the_field(pool: PgPool) {
             )
             .await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
-        let n: i64 = sqlx::query_scalar("select count(*) from app.comment_assignments where comment_id = $1")
-            .bind(c)
-            .fetch_one(&w.h.db.admin)
-            .await
-            .unwrap();
+        let n: i64 = sqlx::query_scalar(
+            "select count(*) from app.comment_assignments where comment_id = $1",
+        )
+        .bind(c)
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
         assert_eq!(n, 1, "{body}");
     }
     let (st, _) = w.assign(&w.lena_s, c, None).await;

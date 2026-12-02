@@ -1855,8 +1855,7 @@ async fn otp_verify_enforces_binding_expiry_and_attempts(pool: PgPool) {
     let other_browser = vec![3u8; 32];
     let create =
         "select app.auth_create_otp_challenge($1, 'riya@kestrel.com', 'email', $2, $3, $4)";
-    let verify =
-        "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, 5, 1000, interval '1 day', null, 1000, 1000, null, null) \n         where outcome = 'ok'";
+    let verify = "select studio_id, identifier, channel from app.auth_verify_otp($1, $2, $3, $4, 5, 1000, interval '1 day', null, 1000, 1000, null, null) \n         where outcome = 'ok'";
     let new_challenge = async || -> Uuid {
         sqlx::query_scalar(create)
             .bind(w.s.id.as_uuid())

@@ -790,7 +790,10 @@ async fn lookup_columns_are_indexed(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn task_writes_complete_the_milestone_after_the_lock(pool: PgPool) {
     let w = world(pool).await;
-    let later = Utc.with_ymd_and_hms(2026, 12, 20, 9, 0, 0).single().unwrap();
+    let later = Utc
+        .with_ymd_and_hms(2026, 12, 20, 9, 0, 0)
+        .single()
+        .unwrap();
     for which in ["status", "delete"] {
         let a =
             w.s.task(w.review, 0, "Blocking", d(12, 6), d(12, 8), None)
@@ -800,11 +803,13 @@ async fn task_writes_complete_the_milestone_after_the_lock(pool: PgPool) {
             w.s.task(w.review, 1, "Lighting", d(12, 8), d(12, 10), None)
                 .await
                 .unwrap();
-        sqlx::query("update app.milestones set status = 'not_started', completed_at = null where id = $1")
-            .bind(w.review.as_uuid())
-            .execute(&w.db.admin)
-            .await
-            .unwrap();
+        sqlx::query(
+            "update app.milestones set status = 'not_started', completed_at = null where id = $1",
+        )
+        .bind(w.review.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
         sqlx::query("update app.tasks set status = 'done' where id = $1")
             .bind(a.as_uuid())
             .execute(&w.db.admin)

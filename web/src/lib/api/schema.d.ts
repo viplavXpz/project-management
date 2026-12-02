@@ -2643,9 +2643,9 @@ export interface components {
         AssigneeBody: {
             /**
              * Format: uuid
-             * @description The studio person to give the comment to; `null` takes it back.
+             * @description The studio person to give the comment to; `null` takes it back. The key is required.
              */
-            user_id?: string | null;
+            user_id: string | null;
         };
         AssigneesBody: {
             /**
@@ -2775,8 +2775,11 @@ export interface components {
             uploaded_by_name: string;
         };
         BriefNoteBody: {
-            /** @description Up to 300 characters; empty clears it. */
-            note?: string | null;
+            /**
+             * @description Up to 300 characters; empty or `null` clears it. The key is required: `{}` no longer
+             *     clears the note.
+             */
+            note: string | null;
         };
         BriefStudio: {
             files: components["schemas"]["BriefFileStudio"][];
