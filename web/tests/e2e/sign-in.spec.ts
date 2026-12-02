@@ -239,3 +239,25 @@ test('admin clears a sign-in lock from People', async ({ page, browser, request 
 	await page.getByLabel('6-digit code').fill(code);
 	await expect(page).not.toHaveURL(/\/sign-in/);
 });
+
+// FX1 (SEC-1): many wrong codes across browsers slow a new browser down; the page says how long
+// to wait and keeps the code, which was not checked.
+test('a slowed-down sign-in says how long to wait and keeps the code', async ({ page }) => {
+	await page.route('**/api/auth/code/verify', (route) =>
+		route.fulfill({
+			status: 429,
+			headers: { 'content-type': 'application/json', 'retry-after': '30' },
+			body: JSON.stringify({ error: 'rate_limited', limit: 'signin', retry_after: 30 })
+		})
+	);
+	await open(page, '/sign-in');
+	await page.getByLabel('Email or WhatsApp number').fill('nobody@example.com');
+	await page.getByRole('button', { name: 'Send me a code' }).click();
+	await expect(page).toHaveURL(/\/sign-in\/code/);
+	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByLabel('6-digit code').fill('123456');
+	await expect(page.getByRole('alert')).toHaveText(
+		'Several wrong codes have been entered for this account. Wait 30 seconds, then enter your code again.'
+	);
+	await expect(page.getByLabel('6-digit code')).toHaveValue('123456');
+});

@@ -245,11 +245,15 @@ None of these block the build; all block launch.
 
 ## Clear sign-in lock
 
-After 20 wrong sign-in codes, sign-in from that browser is paused for a day (another browser, or
-the person's other email or WhatsApp number, still works). To lift it at once: Admin → People →
+After 20 wrong sign-in codes from one browser, sign-in from that browser is paused for a day.
+Across browsers, from 10 wrong codes for one email or phone a browser the person never signed in
+with must wait between tries, and from 30 such browsers are paused for the day; a browser the
+person signed in with before (90-day known-device cookie), or their other email or WhatsApp
+number, still works. Code requests are limited to 3 per 15 minutes per browser and 10 per hour
+per email or phone across browsers (a known device is not limited). To lift it at once: Admin → People →
 the person → **Clear sign-in lock** (also a button on the People list; needs `users.manage`). It
-resets the wrong-code count on their email and phone challenges and is audited
-(`user.sign_in_lock_cleared`). Admins get one alert a day when a person reaches 20 failures: if
+resets the wrong-code count and the code requests on their email and phone and is audited
+(`user.sign_in_lock_cleared`). Admins get one alert a day when a person reaches 30 failures across browsers (or the hourly ceiling of code requests): if
 you did not expect it, someone may be guessing codes for that person.
 
 The correction guide for decisions recorded by mistake is in the portal at

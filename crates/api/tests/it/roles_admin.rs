@@ -493,6 +493,60 @@ async fn last_admin_cannot_be_downgraded_or_deactivated(pool: PgPool) {
     expect_422(res, "last_admin").await;
 }
 
+/// FX1 (DATA-2): taking one's own `users.manage` and deactivating oneself in one request must not
+/// report a deactivation the database refused; and one may drop `roles.manage` from one's own
+/// role (another Admin remains).
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn changes_to_ones_own_capabilities_are_whole_or_refused(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let bela = h
+        .studio
+        .staff("Bela", "bela@xperie.nz", h.roles.admin)
+        .await
+        .unwrap();
+    let res = patch(
+        h,
+        &format!("/api/admin/users/{}", w.asha),
+        &w.asha_s,
+        json!({"role_id": h.roles.lead, "status": "deactivated"}),
+    )
+    .await;
+    expect_422(res, "change_role_and_status_separately").await;
+    assert_eq!(h.me(&w.asha_s).await.status(), StatusCode::OK);
+    assert_eq!(admin_count(h).await, 2);
+
+    let ops = h
+        .studio
+        .role(
+            Side::Studio,
+            "Ops",
+            Some(ProjectScope::All),
+            &studio_offerable_caps(),
+        )
+        .await
+        .unwrap();
+    sqlx::query("update app.studio_memberships set role_id = $2 where user_id = $1")
+        .bind(bela.as_uuid())
+        .bind(ops.as_uuid())
+        .execute(&h.db.admin)
+        .await
+        .unwrap();
+    let bela_s = h.session_for(bela).await;
+    let res = patch(
+        h,
+        &format!("/api/admin/roles/{ops}"),
+        &bela_s,
+        json!({"caps": ["project.view", "users.manage", "milestone.edit"]}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        caps_in_db(h, ops).await,
+        set(&[Cap::ProjectView, Cap::UsersManage, Cap::MilestoneEdit])
+    );
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn copy_builtin_then_edit(pool: PgPool) {
     let w = world(pool).await;
@@ -854,10 +908,10 @@ async fn lead_without_roles_manage_gets_404_on_roles_routes(pool: PgPool) {
     );
 }
 
-/// Second lock: a studio role that RLS lets read and write roles/users still gets the uniform
-/// 404 without the matching capability, because the route checks `can()` first.
+/// Two locks: without the matching capability the route answers the uniform 404 (`can()`), and
+/// the database refuses the write itself (FX1, DATA-2).
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn admin_role_without_roles_manage_cap_gets_404_even_though_rls_allows(pool: PgPool) {
+async fn admin_role_without_roles_manage_cap_gets_404_and_rls_refuses_too(pool: PgPool) {
     let w = world(pool).await;
     let h = &w.h;
     // "Almost admin": every studio capability except roles.manage.
@@ -881,7 +935,7 @@ async fn admin_role_without_roles_manage_cap_gets_404_even_though_rls_allows(poo
         .await
         .unwrap();
     let amy_s = h.session_for(amy).await;
-    // RLS alone would let her: as xp_app she reads every role and may even write one.
+    // As xp_app she reads every role but may not write one.
     let (visible, inserted) = with_user(&h.db.app, amy, async |c| {
         let visible: i64 = sqlx::query_scalar("select count(*) from app.roles")
             .fetch_one(&mut *c)
@@ -901,7 +955,7 @@ async fn admin_role_without_roles_manage_cap_gets_404_even_though_rls_allows(poo
     })
     .await
     .unwrap();
-    assert!(visible >= 6 && inserted, "RLS permits this user");
+    assert!(visible >= 6 && !inserted, "RLS lets her read, not write");
     for (method, uri, body) in admin_routes(h.roles.lead, w.arun)
         .into_iter()
         .filter(|(_, uri, _)| uri.contains("/roles") || uri.contains("capabilities"))
@@ -1828,12 +1882,11 @@ async fn queued_downgrades_of_the_last_two_admins_are_serialised(pool: PgPool) {
         .unwrap();
     let mut statuses = vec![a.status(), b.status()];
     statuses.sort();
-    assert_eq!(
-        statuses,
-        vec![StatusCode::OK, StatusCode::UNPROCESSABLE_ENTITY]
-    );
+    // The second actor lost `users.manage` to the first change while waiting: the database no
+    // longer lets them write (FX1, DATA-2), which is the uniform 404.
+    assert_eq!(statuses, vec![StatusCode::OK, StatusCode::NOT_FOUND]);
     let loser = if a.status() == StatusCode::OK { b } else { a };
-    assert_eq!(body_json(loser).await, err("last_admin"));
+    assert_eq!(body_json(loser).await, not_found_body());
     assert_eq!(admin_count(h).await, 1);
 }
 

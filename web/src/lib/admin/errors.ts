@@ -25,6 +25,8 @@ const MESSAGES: Record<string, string> = {
 	access_end_invalid: 'Choose an access end date that is today or later.',
 	never_accepted: "This person hasn't accepted their invitation yet, so they can't be reactivated.",
 	unknown_role: "That role doesn't exist.",
+	change_role_and_status_separately:
+		'Change your own role and deactivate your account in two separate steps.',
 	role_exceeds_inviter: "You can't give someone more access than you have.",
 	role_exceeds_actor:
 		"You can't manage someone whose role has more access than yours, or give anyone a role with more access than yours.",
@@ -440,7 +442,14 @@ Object.assign(MESSAGES, {
 /** Too many wrong sign-in codes from this browser (gate P-2, P-6): for how long, and the three
  *  ways out (an Admin's "Clear sign-in lock" is the third). */
 export const TOO_MANY_CODES_TEXT =
-	'Too many wrong codes from this browser, so sign-in here is paused for the next day. Try again tomorrow, sign in with your other email or WhatsApp number, or ask the studio to clear it.';
+	'Too many wrong codes have been entered for this account, so sign-in from this browser is paused for the next day. Try again tomorrow, sign in from a device you have used before or with your other email or WhatsApp number, or ask the studio to clear it.';
+/** The slowdown after many wrong codes across browsers (SEC-1): `429 rate_limited`, `limit`
+ *  `signin`, with how long to wait. */
+export function signInWaitText(retryAfterSeconds: number): string {
+	const s = Math.max(1, Math.ceil(retryAfterSeconds));
+	const wait = s < 60 ? `${s} second${s === 1 ? '' : 's'}` : `${Math.ceil(s / 60)} minute${Math.ceil(s / 60) === 1 ? '' : 's'}`;
+	return `Several wrong codes have been entered for this account. Wait ${wait}, then enter your code again.`;
+}
 /** The record limit (gate P-6); screens add the link to the correction document (P-1). */
 export const RECORD_LIMIT_TEXT =
 	"You've recorded 30 client decisions in the last hour, the most allowed. Spread a catch-up over a few hours.";
@@ -456,7 +465,8 @@ Object.assign(MESSAGES, {
 	rate_limited_export:
 		"You've exported 20 decision histories in the last hour. Wait a little and try again.",
 	rate_limited_privacy:
-		"You've made 10 personal-data exports or erasures in the last hour. Wait a little and try again."
+		"You've made 10 personal-data exports or erasures in the last hour. Wait a little and try again.",
+	rate_limited_signin: 'Several wrong codes have been entered for this account. Wait a little, then enter your code again.'
 });
 
 /** `rate_limited_{limit}` for a 429 that says which limit refused it; otherwise the code itself. */

@@ -3,16 +3,28 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use db::auth_hygiene::{
-    FAILED_GUESSES_PER_DAY, PurgeCounts, failure_window, failures_today, purge,
+    CROSS_BROWSER_SLOWDOWN_AFTER, CROSS_BROWSER_STOP_AFTER, FAILED_GUESSES_PER_DAY, PurgeCounts,
+    failure_cap, failure_window, failures_today, purge,
 };
-use db::otp::{FailureCap, VerifyOutcome, verify};
+use db::otp::{FailureCap, SendLimits, VerifyOutcome, reserve_send, verify};
 use db::roles::seed_builtin_roles;
 use db::testing::{StudioFixture, TestDb};
+use domain::ids::UserId;
 use sqlx::PgPool;
 use uuid::Uuid;
 
 fn t0() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 12, 2, 6, 0, 0).single().unwrap()
+}
+
+/// Only the per-browser ceiling of 0030 (the cross-browser throttles out of reach).
+fn per_browser_only() -> FailureCap {
+    FailureCap {
+        max: FAILED_GUESSES_PER_DAY,
+        window: failure_window(),
+        slow_after: 1_000,
+        stop_after: 1_000,
+    }
 }
 
 async fn setup(pool: PgPool) -> (TestDb, StudioFixture) {
@@ -131,14 +143,13 @@ async fn purge_respects_retention(pool: PgPool) {
 async fn failures_today_counts_across_codes(pool: PgPool) {
     let (db, s) = setup(pool).await;
     let now = t0();
-    let cap = FailureCap {
-        max: FAILED_GUESSES_PER_DAY,
-        window: failure_window(),
-    };
+    let cap = per_browser_only();
     let wrong = vec![9u8; 32];
     let bind = vec![2u8; 32];
     let attempt = async |id: Uuid, code: &[u8], at: DateTime<Utc>| {
-        verify(&db.app, id, code, &bind, at, 5, cap).await.unwrap()
+        verify(&db.app, id, code, &bind, None, at, 5, cap)
+            .await
+            .unwrap()
     };
 
     // An old challenge (outside the window) with 4 wrong codes does not count.
@@ -237,18 +248,21 @@ async fn challenge_from(
         .unwrap()
 }
 
-/// Gate S-1/C-5: the ceiling counts per identifier AND browser. Twenty failures from one
-/// browser cap that browser only; another browser with no failures signs in with the right
-/// code. The identifier's failures across browsers reach the alert threshold once per day.
+/// Gate S-1/C-5 with the SEC-1 ruling: the ceiling counts per identifier AND browser, so the
+/// guessing browser is capped; the failures across browsers stop every browser that is not a
+/// known device and raise the alert once per day; the person's known device still signs in.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn ceiling_is_per_browser(pool: PgPool) {
     let (db, s) = setup(pool).await;
     let company = s.client_company("Kestrel").await.unwrap();
     let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let ana = s.client(company, "Ana", "ana@kestrel.com").await.unwrap();
     let now = t0();
+    // The per-browser ceiling and the stop at the same count; no slowdown.
     let cap = FailureCap {
-        max: FAILED_GUESSES_PER_DAY,
-        window: failure_window(),
+        slow_after: 1_000,
+        stop_after: FAILED_GUESSES_PER_DAY,
+        ..per_browser_only()
     };
     let wrong = vec![9u8; 32];
     let mut alerted = Vec::new();
@@ -260,6 +274,7 @@ async fn ceiling_is_per_browser(pool: PgPool) {
                 id,
                 &wrong,
                 &[7u8; 32],
+                None,
                 now + Duration::minutes(i),
                 5,
                 cap,
@@ -282,31 +297,274 @@ async fn ceiling_is_per_browser(pool: PgPool) {
             .unwrap(),
         20
     );
-    assert_eq!(
-        failures_today(&mut conn, s.id, "riya@kestrel.com", now, Some(&[8u8; 32]))
-            .await
-            .unwrap(),
-        0
-    );
-    // The guessing browser is capped, even with the right code.
+    // The guessing browser is capped, even with the right code, even claiming to be known.
     let fresh = challenge_from(&db, &s, "riya@kestrel.com", 7, now + Duration::minutes(10)).await;
     assert_eq!(
-        verify(&db.app, fresh, &[1u8; 32], &[7u8; 32], now, 5, cap)
+        verify(
+            &db.app,
+            fresh,
+            &[1u8; 32],
+            &[7u8; 32],
+            Some(riya),
+            now,
+            5,
+            cap
+        )
+        .await
+        .unwrap(),
+        VerifyOutcome::TooManyAttempts
+    );
+    // A browser that never signed in is stopped too; another person's known device is no key.
+    let own = challenge_from(&db, &s, "riya@kestrel.com", 8, now + Duration::minutes(10)).await;
+    for known in [None, Some(ana)] {
+        assert_eq!(
+            verify(&db.app, own, &[1u8; 32], &[8u8; 32], known, now, 5, cap)
+                .await
+                .unwrap(),
+            VerifyOutcome::TooManyAttempts,
+            "{known:?}"
+        );
+    }
+    // Riya's own known device signs in.
+    assert!(matches!(
+        verify(
+            &db.app,
+            own,
+            &[1u8; 32],
+            &[8u8; 32],
+            Some(riya),
+            now,
+            5,
+            cap
+        )
+        .await
+        .unwrap(),
+        VerifyOutcome::Verified(_)
+    ));
+    let rows: Vec<(UserId, String)> =
+        sqlx::query_as("select user_id, kind from app.ops_sign_in_alerts")
+            .fetch_all(&db.admin)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(u, k): (Uuid, String)| (UserId(u), k))
+            .collect();
+    assert_eq!(rows, vec![(riya, "wrong_codes".to_string())]);
+}
+
+/// SEC-1 ruling: guessing from fresh browsers (one wrong code each) is slowed from the 10th
+/// failure across browsers (15 s, doubling) and stopped at the 30th, for unknown identifiers
+/// alike; refused attempts count nothing; the person's known device is not slowed or stopped.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn fresh_browsers_are_slowed_then_stopped(pool: PgPool) {
+    let (db, s) = setup(pool).await;
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let cap = failure_cap();
+    assert_eq!((cap.slow_after, cap.stop_after), (10, 30));
+    let wrong = vec![9u8; 32];
+    let mut now = t0();
+    let mut browser: u8 = 10;
+    // One wrong code from each new browser.
+    let guess = async |identifier: &str, b: u8, at: DateTime<Utc>| {
+        let id = challenge_from(&db, &s, identifier, b, at + Duration::minutes(10)).await;
+        (
+            id,
+            verify(&db.app, id, &wrong, &[b; 32], None, at, 5, cap)
+                .await
+                .unwrap(),
+        )
+    };
+    for _ in 0..CROSS_BROWSER_SLOWDOWN_AFTER {
+        browser += 1;
+        assert_eq!(
+            guess("riya@kestrel.com", browser, now).await.1,
+            VerifyOutcome::Failed
+        );
+    }
+    // The 11th attempt, from yet another browser, at once: wait 15 s, nothing counted.
+    browser += 1;
+    let (id, outcome) = guess("riya@kestrel.com", browser, now).await;
+    assert_eq!(
+        outcome,
+        VerifyOutcome::Wait {
+            retry_after_secs: 15
+        }
+    );
+    // Even with the right code.
+    assert_eq!(
+        verify(&db.app, id, &[1u8; 32], &[browser; 32], None, now, 5, cap)
+            .await
+            .unwrap(),
+        VerifyOutcome::Wait {
+            retry_after_secs: 15
+        }
+    );
+    let mut conn = db.admin.acquire().await.unwrap();
+    assert_eq!(
+        failures_today(&mut conn, s.id, "riya@kestrel.com", now, None)
+            .await
+            .unwrap(),
+        CROSS_BROWSER_SLOWDOWN_AFTER
+    );
+    // Riya's known device is not slowed.
+    let mine = challenge_from(&db, &s, "riya@kestrel.com", 1, now + Duration::minutes(10)).await;
+    assert!(matches!(
+        verify(
+            &db.app,
+            mine,
+            &[1u8; 32],
+            &[1u8; 32],
+            Some(riya),
+            now,
+            5,
+            cap
+        )
+        .await
+        .unwrap(),
+        VerifyOutcome::Verified(_)
+    ));
+    // After the wait the next guess counts, and the wait doubles.
+    now += Duration::seconds(15);
+    assert_eq!(
+        guess("riya@kestrel.com", browser, now).await.1,
+        VerifyOutcome::Failed
+    );
+    browser += 1;
+    assert_eq!(
+        guess("riya@kestrel.com", browser, now + Duration::seconds(29))
+            .await
+            .1,
+        VerifyOutcome::Wait {
+            retry_after_secs: 1
+        }
+    );
+    // Keep guessing, each time after the (capped) wait: the 30th failure alerts, once.
+    let mut alerts = Vec::new();
+    for _ in (CROSS_BROWSER_SLOWDOWN_AFTER + 1)..CROSS_BROWSER_STOP_AFTER {
+        now += Duration::minutes(15);
+        browser += 1;
+        match guess("riya@kestrel.com", browser, now).await.1 {
+            VerifyOutcome::Failed => {}
+            VerifyOutcome::FailedAlert { user, failures } => alerts.push((user, failures)),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(alerts, vec![(riya, CROSS_BROWSER_STOP_AFTER)]);
+    // Stopped for new browsers for the rest of the day, right code or not ...
+    now += Duration::hours(1);
+    let late = challenge_from(&db, &s, "riya@kestrel.com", 99, now + Duration::minutes(10)).await;
+    assert_eq!(
+        verify(&db.app, late, &[1u8; 32], &[99u8; 32], None, now, 5, cap)
             .await
             .unwrap(),
         VerifyOutcome::TooManyAttempts
     );
-    // Riya's own browser is not.
-    let own = challenge_from(&db, &s, "riya@kestrel.com", 8, now + Duration::minutes(10)).await;
+    // ... but not for Riya's known device.
     assert!(matches!(
-        verify(&db.app, own, &[1u8; 32], &[8u8; 32], now, 5, cap)
-            .await
-            .unwrap(),
+        verify(
+            &db.app,
+            late,
+            &[1u8; 32],
+            &[99u8; 32],
+            Some(riya),
+            now,
+            5,
+            cap
+        )
+        .await
+        .unwrap(),
         VerifyOutcome::Verified(_)
     ));
-    let rows: i64 = sqlx::query_scalar("select count(*) from app.ops_sign_in_alerts")
+
+    // An identifier with no account is slowed the same way (nothing reveals who has one).
+    for b in 0..CROSS_BROWSER_SLOWDOWN_AFTER {
+        assert_eq!(
+            guess("ghost@kestrel.com", 150 + b as u8, now).await.1,
+            VerifyOutcome::Failed
+        );
+    }
+    assert_eq!(
+        guess("ghost@kestrel.com", 200, now).await.1,
+        VerifyOutcome::Wait {
+            retry_after_secs: 15
+        }
+    );
+}
+
+fn limits() -> SendLimits {
+    SendLimits {
+        browser_window: Duration::minutes(15),
+        browser_max: 3,
+        global_window: Duration::hours(1),
+        global_max: 10,
+        ip_window: Duration::hours(1),
+        ip_max: 60,
+    }
+}
+
+/// SEC-2 ruling: code requests count per (identifier, browser) under a looser per-identifier
+/// ceiling; reaching the ceiling alerts once per day; a known device is not limited.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn send_limits_count_per_browser_under_a_ceiling(pool: PgPool) {
+    let (db, s) = setup(pool).await;
+    let company = s.client_company("Kestrel").await.unwrap();
+    let riya = s.client(company, "Riya", "riya@kestrel.com").await.unwrap();
+    let ana = s.client(company, "Ana", "ana@kestrel.com").await.unwrap();
+    let now = t0();
+    let send = async |b: u8, known: Option<UserId>| {
+        reserve_send(
+            &db.app,
+            s.id,
+            "riya@kestrel.com",
+            Some("203.0.113.9"),
+            &[b; 32],
+            known,
+            now,
+            limits(),
+        )
+        .await
+        .unwrap()
+    };
+    // One browser: 3 codes, then refused; that is no alert (it is this browser's own limit).
+    for _ in 0..3 {
+        assert!(send(1, None).await.allowed);
+    }
+    let refused = send(1, None).await;
+    assert!(!refused.allowed);
+    assert_eq!(refused.alert, None);
+    // Another browser still gets codes (someone else's requests do not use up the person's).
+    for b in 2..=4 {
+        for _ in 0..(if b == 4 { 1 } else { 3 }) {
+            assert!(send(b, None).await.allowed, "browser {b}");
+        }
+    }
+    // 10 sends: the ceiling refuses new browsers and alerts once.
+    let first = send(5, None).await;
+    assert!(!first.allowed);
+    assert_eq!(first.alert, Some(riya));
+    let again = send(6, None).await;
+    assert_eq!((again.allowed, again.alert), (false, None));
+    // Riya's known device is not limited; Ana's cookie is no key to Riya's codes.
+    assert!(send(7, Some(riya)).await.allowed);
+    assert!(!send(7, Some(ana)).await.allowed);
+    let kind: String = sqlx::query_scalar("select kind from app.ops_sign_in_alerts")
         .fetch_one(&db.admin)
         .await
         .unwrap();
-    assert_eq!(rows, 1);
+    assert_eq!(kind, "code_requests");
+    // An hour later new browsers get codes again.
+    let later = reserve_send(
+        &db.app,
+        s.id,
+        "riya@kestrel.com",
+        None,
+        &[8u8; 32],
+        None,
+        now + Duration::minutes(61),
+        limits(),
+    )
+    .await
+    .unwrap();
+    assert!(later.allowed);
 }

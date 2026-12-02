@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { TOO_MANY_CODES_TEXT } from '$lib/admin/errors';
+	import { TOO_MANY_CODES_TEXT, signInWaitText } from '$lib/admin/errors';
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
@@ -58,9 +58,16 @@
 				await invalidateAll();
 				return;
 			}
-			const error = res.status === 422 ? (await res.json().catch(() => null))?.error : null;
+			const body =
+				res.status === 422 || res.status === 429 ? await res.json().catch(() => null) : null;
+			if (res.status === 429 && body?.error === 'rate_limited' && body?.limit === 'signin') {
+				// The code was not checked: keep it, so it can be sent again after the wait.
+				message = signInWaitText(Number(body.retry_after) || 15);
+				input?.focus();
+				return;
+			}
 			message =
-				error === 'too_many_attempts'
+				body?.error === 'too_many_attempts'
 					? TOO_MANY_CODES_TEXT
 					: "That code didn't work. Check it and try again, or ask for a new one.";
 			code = '';

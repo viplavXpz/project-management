@@ -514,7 +514,11 @@ async fn update(
         if deactivating {
             // Writes its own `user.deactivated` audit entry, ends the user's sessions and
             // removes their assignments.
-            users::deactivate(conn, target, now).await?;
+            // `false`: the database refused it, because this same request took `users.manage`
+            // from the actor (FX1, DATA-2). Roll everything back rather than claim success.
+            if !users::deactivate(conn, target, now).await? {
+                return Err(unprocessable("change_role_and_status_separately"));
+            }
             after.status = AccountStatus::Deactivated;
         }
         Ok::<_, ApiError>(AdminUserView {

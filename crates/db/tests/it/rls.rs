@@ -1012,11 +1012,15 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_find_user_by_google_sub",
         "auth_find_user_by_identifier",
         "auth_otp_reserve_send",
+        // FX1 (SEC-2): the per-browser send limits (12 arguments).
+        "auth_otp_reserve_send",
         "auth_purge",
         "auth_single_studio_id",
         "auth_touch_session",
         "auth_verify_otp",
         // Plan 8 H6: the capped overload (7 arguments).
+        "auth_verify_otp",
+        // FX1 (SEC-1): with the cross-browser throttles (10 arguments).
         "auth_verify_otp",
         "can_create_projects",
         "client_draft_marks",
@@ -1028,6 +1032,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "create_default_calendar",
         "current_side",
         "current_studio_id",
+        // FX1 (DATA-2): the capability checks of the write policies.
+        "current_user_has_project_cap",
         "current_user_has_studio_cap",
         "delivery_attempt",
         "delivery_start",
@@ -1049,6 +1055,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "live_session_gone",
         "live_version_audience",
         "lock_media_project",
+        "may_write_project_member",
         "media_delete_project",
         "media_restore_project",
         "milestone_people",
@@ -1090,6 +1097,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "ops_system_checks",
         "ops_system_disk",
         "otp_failures_today",
+        // FX1 (SEC-1/SEC-2): internal to the sign-in definer functions.
+        "otp_identifier_is_user",
+        "otp_record_alert",
         "privacy_drop_exports",
         "privacy_erase_core",
         "privacy_erase_user",
@@ -1152,6 +1162,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 8 H6: the worker's purge and the ceiling count (used inside verification).
             "auth_purge",
             "otp_failures_today",
+            // FX1: internal to the sign-in definer functions.
+            "otp_identifier_is_user",
+            "otp_record_alert",
+            "otp_slowdown_seconds",
             // Plan 8 H4: the burst query is for the watchdog (xp_ops), never xp_app.
             "ops_record_bursts",
             // Plan 8 H7: the watchdog's functions (xp_ops; the worker also reports disks).
@@ -1241,13 +1255,16 @@ async fn policies_wrap_function_calls_in_subselects(pool: PgPool) {
         let roles: Vec<String> = r.get(2);
         let name: String = r.get(1);
         let permissive: String = r.get(3);
-        // The only restrictive policies are the built-in role guards (ruling R17).
+        // The only restrictive policies are the built-in role guards (ruling R17) and FX1's
+        // capability guards on people and roles (DATA-2) and client role reads (DATA-5).
         let expected = if [
             ("roles", "app_builtin_not_deletable"),
             ("role_capabilities", "app_admin_caps_fixed_insert"),
             ("role_capabilities", "app_admin_caps_fixed_delete"),
         ]
         .contains(&(table.as_str(), name.as_str()))
+            || name.starts_with("app_cap_")
+            || name == "app_client_roles_only"
         {
             assert_eq!(
                 roles,
@@ -2190,11 +2207,21 @@ async fn builtin_roles_cannot_be_deleted_or_rescoped_by_app(pool: PgPool) {
             );
         }
         let before = role_row(&w.db.admin, b.artist).await;
+        // Refused: by the built-in guard, or (a client, FX1 DATA-2) by roles.manage, which hides
+        // the row from the update.
         let res = exec_role(app, Some(user), SET_SCOPE, b.artist, sid, Some("all")).await;
-        assert_permission_denied(res, "rescope built-in Artist to all");
+        if user == w.riya {
+            assert!(matches!(res, Ok(0)), "rescope by a client: {res:?}");
+        } else {
+            assert_permission_denied(res, "rescope built-in Artist to all");
+        }
         assert_eq!(role_row(&w.db.admin, b.artist).await, before);
         let res = exec_role(app, Some(user), SET_SCOPE, b.admin, sid, Some("assigned")).await;
-        assert_permission_denied(res, "rescope built-in Admin to assigned");
+        if user == w.riya {
+            assert!(matches!(res, Ok(0)), "rescope by a client: {res:?}");
+        } else {
+            assert_permission_denied(res, "rescope built-in Admin to assigned");
+        }
         assert_eq!(
             role_row(&w.db.admin, b.admin).await.unwrap().1.as_deref(),
             Some("all")

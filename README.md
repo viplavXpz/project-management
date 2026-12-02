@@ -219,16 +219,31 @@ guarantees, and the accepted residual risk).
 
 The final review judged these safe to merge but not safe to expose:
 
-- ~~**Unbounded sign-in records.**~~ Closed by Plan 8 H6 (migration 0030): every code request,
-  malformed ones included, counts toward the per-address (per /64 for IPv6) and per-identifier
-  limits, and a request over them stores and sends nothing. The worker purges expired
-  `otp_challenges` after 24 hours, `otp_send_log` after 48 hours, ended `sessions` after 30 days
-  and `invite_throttle_log` after 7 days.
-- ~~**No cap on failed guesses per person across codes.**~~ Closed by Plan 8 H6: after 20 wrong
-  codes for one email or phone number within 24 hours, every further attempt answers "Too many
-  wrong codes today" (`422 too_many_attempts`), even with a fresh code, and unknown identifiers
-  answer the same. The trade-off stands: someone who keeps guessing can lock a person out of
-  code sign-in for up to a day (Admins and Leads sign in with Google and are not affected).
+- ~~**Unbounded sign-in records.**~~ Closed by Plan 8 H6 (migration 0030) and the E2E fix round
+  (0032): every code request, malformed ones included, counts toward the per-address (per /64
+  for IPv6) limit and the per-identifier limits: 3 codes per 15 minutes from one browser, and at
+  most 10 per hour for one email or phone number across browsers. A request over them stores and
+  sends nothing (the answer is the same `202`); reaching the hourly ceiling for a real person
+  sends the Admins one alert a day. The worker purges expired `otp_challenges` after 24 hours,
+  `otp_send_log` after 48 hours, ended `sessions` after 30 days and `invite_throttle_log` after
+  7 days.
+- ~~**No cap on failed guesses per person across codes.**~~ Closed by Plan 8 H6 and the E2E fix
+  round (0032). Codes stay 6 digits; wrong codes for one email or phone number are counted
+  within 24 hours, per browser and across browsers:
+  - from one browser, 20 wrong codes stop that browser ("Too many wrong codes",
+    `422 too_many_attempts`), even with a fresh code;
+  - across browsers, from 10 wrong codes a browser that never signed in must wait after each
+    failure (15 s, doubling, at most 15 minutes: `429 rate_limited`, `limit: signin`, with
+    `Retry-After`), and from 30 such browsers are stopped for the day and the Admins get one
+    alert ("Many wrong sign-in codes for one person");
+  - a browser that signed in successfully before carries a signed known-device cookie
+    (`xp_known_device`, 90 days) and skips the cross-browser slowdown, the stop and the
+    per-identifier send ceiling, so someone guessing elsewhere cannot lock the person out of
+    their own browser.
+  Unknown identifiers are throttled exactly alike, so the answers reveal nothing about who has
+  an account. At most about 30 guesses a day reach one person's codes from new browsers. An
+  Admin's "Clear sign-in lock" on the person's page forgets the wrong codes and code requests.
+  Admins and Leads sign in with Google and are not affected.
 - ~~Row-level security covered projects only.~~ Closed by Plan 2 (migrations 0006, 0007 and 0009):
   a client context can no longer read staff users, studio members, other companies, other
   companies' people, invitations, the audit log, or the studio-only planning tables (tasks,

@@ -411,9 +411,10 @@ impl RaiseAlert for Plan7Alerts {
 }
 
 /// The Admin alert for a person whose email or phone got `failures` wrong sign-in codes today,
-/// across browsers (gate S-1/P-2). Their own browser can still sign in; the link opens their
-/// page, where "Clear sign-in lock" is. One per person and IST day (`sign_in_failures:{user}:{day}`);
-/// no name, no contact (the Admin opens the person from the link).
+/// across browsers (SEC-1): browsers they never signed in with are stopped for the rest of the
+/// day. A browser they signed in with before still can; the link opens their page, where "Clear
+/// sign-in lock" is. One per person and IST day (`sign_in_failures:{user}:{day}`, shared with
+/// [`sign_in_send_alert`]); no name, no contact (the Admin opens the person from the link).
 pub fn sign_in_alert(
     user: UserId,
     failures: i64,
@@ -427,9 +428,29 @@ pub fn sign_in_alert(
         count: failures,
         title: "Many wrong sign-in codes for one person".to_string(),
         detail: format!(
-            "Someone entered {failures} wrong sign-in codes for one person's email or phone today. \
-             Their own browser can still sign in. If they are locked out, use \"Clear sign-in \
-             lock\" on their page: {}/admin/people/{user}/data",
+            "Someone entered {failures} wrong sign-in codes for one person's email or phone today,              so new browsers cannot sign in with it until tomorrow. A browser they signed in with              before still can. If they are locked out, use \"Clear sign-in lock\" on their page:              {}/admin/people/{user}/data",
+            app_origin.trim_end_matches('/')
+        ),
+    }
+}
+
+/// The Admin alert for a person whose email or phone reached the hourly ceiling of sign-in code
+/// requests across browsers (SEC-2): new browsers get no code for up to an hour. Same dedupe key
+/// and kind as [`sign_in_alert`] (one alert per person and IST day).
+pub fn sign_in_send_alert(
+    user: UserId,
+    requests: i64,
+    app_origin: &str,
+    now: DateTime<Utc>,
+) -> AdminAlertDraft {
+    let day = now.with_timezone(&domain::clock::studio_tz()).date_naive();
+    AdminAlertDraft {
+        kind: MANY_SIGN_IN_FAILURES,
+        dedupe_key: format!("sign_in_failures:{user}:{}", day.format("%Y-%m-%d")),
+        count: requests,
+        title: "Sign-in codes held back for one person".to_string(),
+        detail: format!(
+            "Sign-in codes were asked for one person's email or phone {requests} times within an              hour, from several browsers, so new browsers get no code for now. A browser they              signed in with before still gets one. If they cannot sign in, use \"Clear sign-in              lock\" on their page: {}/admin/people/{user}/data",
             app_origin.trim_end_matches('/')
         ),
     }

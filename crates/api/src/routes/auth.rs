@@ -12,11 +12,17 @@
 //!   throttled alike, and delivery runs off the request path so provider latency does not
 //!   reveal eligibility.
 //! - `POST /api/auth/code/verify` gives one failure (`400 {"error":"invalid_code"}`) for every
-//!   reason, except the daily ceiling on wrong codes per identifier and browser
-//!   (`422 too_many_attempts`), which applies to unknown identifiers alike.
-//! - Over the send limits a code request stores and sends nothing (Plan 8 H6).
+//!   reason, except the wrong-code throttles, which apply to unknown identifiers alike: the
+//!   daily ceiling per identifier and browser, and (for a browser that is not a known device)
+//!   the stop across browsers (`422 too_many_attempts`) and the slowdown before it
+//!   (`429 {"error":"rate_limited","limit":"signin","retry_after":<s>}` with `Retry-After`).
+//! - Over the send limits a code request stores and sends nothing (Plan 8 H6). The limits count
+//!   per identifier and browser under a looser per-identifier ceiling (SEC-2).
+//! - A successful code sign-in sets the known-device cookie (`auth::known_device`, 90 days),
+//!   which lets that browser skip the cross-browser throttles later (SEC-1/SEC-2 ruling).
 //! - Codes, bind tokens and session tokens are never logged.
 
+use auth::known_device;
 use auth::otp::{
     BIND_COOKIE, BIND_COOKIE_MAX_AGE_SECS, BindToken, MAX_VERIFY_ATTEMPTS, OtpCode, code_hash,
     code_ttl, decoy_code_hash, generate_code, is_well_formed,
@@ -35,7 +41,7 @@ use db::otp::{Channel, SendLimits};
 use db::users::{AccountStatus, PendingInvitation, UserLookup};
 use domain::clock::end_of_day_ist;
 use domain::identifier::{Identifier, normalise_identifier};
-use domain::ids::StudioId;
+use domain::ids::{StudioId, UserId};
 use domain::principal::Side;
 use providers::EmailMessage;
 use serde::Deserialize;
@@ -61,10 +67,34 @@ pub fn router() -> Router<AppState> {
 
 fn send_limits() -> SendLimits {
     SendLimits {
-        identifier_window: rate_limit::identifier_window(),
-        identifier_max: rate_limit::PER_IDENTIFIER_MAX,
+        browser_window: rate_limit::browser_window(),
+        browser_max: rate_limit::PER_BROWSER_MAX,
+        global_window: rate_limit::global_window(),
+        global_max: rate_limit::PER_IDENTIFIER_MAX,
         ip_window: rate_limit::ip_window(),
         ip_max: rate_limit::PER_IP_MAX,
+    }
+}
+
+/// The user this browser's known-device cookie names, when it checks out at `now`.
+fn known_device(state: &AppState, headers: &HeaderMap, now: DateTime<Utc>) -> Option<UserId> {
+    let value = cookies::get(headers, known_device::COOKIE)?;
+    let user = known_device::verify(state.config.otp_hmac_secret.as_bytes(), &value, now)?;
+    user.parse::<Uuid>().ok().map(UserId)
+}
+
+/// Raise the Admin alert for a person who stays limited at sign-in. Never blocks the request;
+/// when the alert cannot be raised, its key and count reach the log.
+async fn raise_sign_in_alert(state: &AppState, alert: crate::abuse::AdminAlertDraft) {
+    use crate::abuse::RaiseAlert as _;
+    let now = state.clock.now();
+    if let Ok(mut conn) = state.db.acquire().await
+        && let Err(e) = crate::abuse::Plan7Alerts
+            .raise(&mut conn, &alert, now)
+            .await
+    {
+        tracing::warn!(error = %e, "sign-in alert not raised");
+        let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
     }
 }
 
@@ -157,6 +187,7 @@ async fn plan_send(
     ip: Option<&str>,
     now: DateTime<Utc>,
     bind: &BindToken,
+    known_user: Option<UserId>,
 ) -> Result<(Uuid, Option<Delivery>), ApiError> {
     let studio = db::users::single_studio_id(&state.db).await?;
     let binding = bind.binding_hash();
@@ -184,9 +215,28 @@ async fn plan_send(
         Some((identifier, channel)) => (identifier, Some(channel)),
         None => (MALFORMED_IDENTIFIER.to_string(), None),
     };
-    let within_limits =
-        db::otp::reserve_send(&state.db, studio, &identifier, ip, now, send_limits()).await?;
-    if !within_limits {
+    let reservation = db::otp::reserve_send(
+        &state.db,
+        studio,
+        &identifier,
+        ip,
+        &binding,
+        known_user,
+        now,
+        send_limits(),
+    )
+    .await?;
+    if let Some(user) = reservation.alert {
+        // The per-identifier ceiling refused a real person (SEC-2): tell the Admins, once a day.
+        let alert = crate::abuse::sign_in_send_alert(
+            user,
+            i64::from(rate_limit::PER_IDENTIFIER_MAX),
+            &state.config.app_origin,
+            now,
+        );
+        raise_sign_in_alert(state, alert).await;
+    }
+    if !reservation.allowed {
         // Over the limits nothing is stored or sent, so a flood cannot grow the tables; the id
         // comes from the same generator as a stored one and matches nothing.
         let id = db::otp::unstored_challenge_id(&state.db).await?;
@@ -308,7 +358,9 @@ async fn request_code(
         .map(|ip| rate_limit::limit_key(ip).to_string());
 
     // Every request gets a database-generated challenge id; only eligible ones are delivered.
-    let (challenge_id, delivery) = plan_send(&state, &req, ip.as_deref(), now, &bind).await?;
+    let known_user = known_device(&state, &headers, now);
+    let (challenge_id, delivery) =
+        plan_send(&state, &req, ip.as_deref(), now, &bind, known_user).await?;
     if let Some(delivery) = delivery {
         deliver(&state, delivery);
     }
@@ -347,7 +399,8 @@ pub(super) fn user_agent(headers: &HeaderMap) -> Option<String> {
     responses(
         (status = 204, description = "Signed in; session cookie set"),
         (status = 400, description = "invalid_code"),
-        (status = 422, description = "too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours")
+        (status = 422, description = "too_many_attempts: 20 wrong codes for this identifier from this browser within 24 hours, or (a browser that never signed in) 30 from every browser"),
+        (status = 429, description = "rate_limited (limit signin): past 10 wrong codes for this identifier from every browser, a browser that never signed in waits retry_after seconds")
     )
 )]
 async fn verify_code(
@@ -371,43 +424,36 @@ async fn verify_code(
         code_hash(state.config.otp_hmac_secret.as_bytes(), &binding, &req.code).map_err(bad_key)?;
 
     // Autocommit on the pool: the attempt count must persist even when verification fails.
-    let cap = db::otp::FailureCap {
-        max: db::auth_hygiene::FAILED_GUESSES_PER_DAY,
-        window: db::auth_hygiene::failure_window(),
-    };
+    let known_user = known_device(&state, &headers, now);
     let verified = match db::otp::verify(
         &state.db,
         req.challenge_id,
         &hash,
         &binding,
+        known_user,
         now,
         MAX_VERIFY_ATTEMPTS,
-        cap,
+        db::auth_hygiene::failure_cap(),
     )
     .await?
     {
         db::otp::VerifyOutcome::Verified(v) => v,
         db::otp::VerifyOutcome::Failed => return Err(ApiError::InvalidCode),
-        // The person's identifier reached the daily number of wrong codes across browsers:
-        // tell the Admins (once per person and day), answer as for any wrong code.
+        // The person's identifier reached the number of wrong codes across browsers that stops
+        // new browsers for the day: tell the Admins (once per person and day), answer as for any
+        // wrong code.
         db::otp::VerifyOutcome::FailedAlert { user, failures } => {
-            use crate::abuse::RaiseAlert as _;
             let alert = crate::abuse::sign_in_alert(user, failures, &state.config.app_origin, now);
-            // Never block sign-in on the alert; if it cannot be raised, the key and count
-            // reach the log.
-            if let Ok(mut conn) = state.db.acquire().await
-                && let Err(e) = crate::abuse::Plan7Alerts
-                    .raise(&mut conn, &alert, now)
-                    .await
-            {
-                tracing::warn!(error = %e, "sign-in alert not raised");
-                let _ = crate::abuse::LogOnly.raise(&mut conn, &alert, now).await;
-            }
+            raise_sign_in_alert(&state, alert).await;
             return Err(ApiError::InvalidCode);
         }
-        // The daily ceiling (H6): the same answer for any identifier, known or not.
+        // The ceilings (H6, SEC-1): the same answer for any identifier, known or not.
         db::otp::VerifyOutcome::TooManyAttempts => {
             return Err(ApiError::Unprocessable("too_many_attempts"));
+        }
+        // The slowdown across browsers (SEC-1): wait, then try again.
+        db::otp::VerifyOutcome::Wait { retry_after_secs } => {
+            return Ok(slow_down(retry_after_secs));
         }
     };
 
@@ -449,10 +495,36 @@ async fn verify_code(
         secure,
     )?;
     let clear_bind = cookies::set(BIND_COOKIE, "", BIND_COOKIE_PATH, 0, secure)?;
+    // This browser is now a known device for the person (SEC-1/SEC-2 ruling).
+    let device = known_device::issue(
+        state.config.otp_hmac_secret.as_bytes(),
+        &user.user_id.as_uuid().to_string(),
+        now,
+    )
+    .map_err(bad_key)?;
+    let device_cookie = cookies::set(
+        known_device::COOKIE,
+        &device,
+        BIND_COOKIE_PATH,
+        known_device::MAX_AGE_SECS,
+        secure,
+    )?;
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut().append(header::SET_COOKIE, session_cookie);
     res.headers_mut().append(header::SET_COOKIE, clear_bind);
+    res.headers_mut().append(header::SET_COOKIE, device_cookie);
     Ok(res)
+}
+
+/// `429 {"error":"rate_limited","limit":"signin","retry_after":<s>}` with `Retry-After`.
+fn slow_down(retry_after_secs: i64) -> Response {
+    let secs = retry_after_secs.max(1);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, secs.to_string())],
+        Json(json!({ "error": "rate_limited", "limit": "signin", "retry_after": secs })),
+    )
+        .into_response()
 }
 
 /// Delete the session (if any) and clear the cookie. Always `204`.

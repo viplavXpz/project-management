@@ -21,7 +21,8 @@
 	encode @compressible zstd gzip
 
 	# One JSON line per request (method, uri, status, duration...). Cookies, the Authorization
-	# header and the OAuth callback's one-time code and state are not logged.
+	# header, the OAuth callback's one-time code and state, and the unsubscribe links' signed
+	# token and person (`t`, `u`; SEC-9) are not logged.
 	log {
 		output stdout
 		format filter {
@@ -33,6 +34,8 @@
 				request>uri query {
 					delete code
 					delete state
+					delete t
+					delete u
 				}
 			}
 		}

@@ -10,13 +10,33 @@ use sqlx::{PgConnection, PgPool};
 
 /// Wrong codes allowed per identifier and browser per [`failure_window`], across codes. The next
 /// attempt from that browser is refused (`422 too_many_attempts`), even with a fresh, right
-/// code; another browser is not (gate S-1/C-5). The same number across every browser raises
-/// one Admin alert per person and IST day (`app.ops_sign_in_alerts`).
+/// code (gate S-1/C-5). Applies to known devices too.
 pub const FAILED_GUESSES_PER_DAY: i64 = 20;
 
-/// The rolling window of [`FAILED_GUESSES_PER_DAY`].
+/// Wrong codes per identifier across every browser within [`failure_window`] after which a
+/// browser that is not a known device must wait after each failure (SEC-1 ruling: 15 s doubling,
+/// at most 15 minutes; `429 rate_limited` with `Retry-After`).
+pub const CROSS_BROWSER_SLOWDOWN_AFTER: i64 = 10;
+
+/// Wrong codes per identifier across every browser within [`failure_window`] after which
+/// browsers that are not known devices are refused for the rest of the window
+/// (`422 too_many_attempts`), and the person's Admins are alerted once per IST day
+/// (`app.ops_sign_in_alerts`). A browser the person signed in with before still signs in.
+pub const CROSS_BROWSER_STOP_AFTER: i64 = 30;
+
+/// The rolling window of the wrong-code throttles.
 pub fn failure_window() -> Duration {
     Duration::hours(24)
+}
+
+/// Every wrong-code throttle, as the API applies them.
+pub fn failure_cap() -> crate::otp::FailureCap {
+    crate::otp::FailureCap {
+        max: FAILED_GUESSES_PER_DAY,
+        window: failure_window(),
+        slow_after: CROSS_BROWSER_SLOWDOWN_AFTER,
+        stop_after: CROSS_BROWSER_STOP_AFTER,
+    }
 }
 
 /// How many rows each purge deleted.
