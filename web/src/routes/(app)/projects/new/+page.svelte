@@ -10,7 +10,7 @@
 
 	// The form starts from what the page loaded; later changes are the person's own.
 	let companies = $state(untrack(() => [...data.companies]));
-	let companyId = $state(untrack(() => data.companies[0]?.id ?? ''));
+	let companyId = $state('');
 	let newCompany = $state('');
 	let addingCompany = $state(untrack(() => data.companies.length === 0));
 	let companyMessage = $state('');
@@ -152,6 +152,7 @@
 			bind:value={companyId}
 			aria-invalid={tried && companyProblem ? 'true' : undefined}
 		>
+			<option value="" disabled>Choose a client company</option>
 			{#each companies as c (c.id)}
 				<option value={c.id}>{c.name}</option>
 			{/each}
