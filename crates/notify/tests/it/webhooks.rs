@@ -411,10 +411,12 @@ fn meta_bodies_parse() {
         "Unsubscribe",
         "stop all",
         "STOP ALL",
+        "please stop",
+        "stop it",
     ] {
         assert!(meta::is_stop(stop), "{stop}");
     }
-    for other in ["stopping", "please stop", "stop it", "", "yes"] {
+    for other in ["stopping", "please stop the render", "", "yes"] {
         assert!(!meta::is_stop(other), "{other}");
     }
 }

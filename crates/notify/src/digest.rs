@@ -5,7 +5,7 @@
 //! summary), and for people who edit the schedule the clashes still open (P-4). Skipped, with
 //! no row at all, when every section is empty.
 //!
-//! Health, turn and overdue come from `domain::planning` over `db::projects::facts`, the facts
+//! Health, turn and overdue come from `domain::planning` over `db::projects::facts_all`, the facts
 //! the Projects home uses; nothing here decides them differently. The "waiting" and review due
 //! days come from [`crate::waiting::client_waiting`], the same source as the reminders.
 
@@ -13,13 +13,13 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use db::notify_side::{reaches, studio_principals};
+use db::projects::PlanFacts;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{ProjectId, StudioId, UserId};
 use domain::notify::wording::{DIGEST_HEADINGS, EventFacts, day, decision_phrase};
 use domain::planning::{
-    ClientReview, Health, MilestoneFacts, MilestoneKind, PlanStatus, ProjectFacts, WorkStatus,
-    health, today_ist,
+    Health, MilestoneFacts, ProjectFacts, WorkStatus, health, today_ist, turn_due_with,
 };
 use domain::principal::Principal;
 use serde_json::{Value, json};
@@ -53,6 +53,8 @@ pub struct DigestSections {
     pub waiting: Vec<DigestLine>,
     pub overdue: Vec<DigestLine>,
     pub at_risk: Vec<DigestLine>,
+    /// Some line of `at_risk` is a late project.
+    pub late: bool,
     pub due_this_week: Vec<DigestLine>,
     /// Decisions the studio recorded for clients since the person's last summary (P-2; the
     /// name is kept for the renderer).
@@ -60,6 +62,30 @@ pub struct DigestSections {
     /// People booked on two things at once, today and the next 30 days (P-4): one line each,
     /// for people who edit the schedule. They link to `/schedule`.
     pub clashes: Vec<String>,
+}
+
+/// The page the summary's button opens (NOTIFY-8): the Projects home showing the projects of its
+/// most pressing section (the counters above it lead to the others), the schedule for clashes
+/// alone, the project of a recorded decision alone.
+pub fn landing(s: &DigestSections) -> String {
+    if s.late {
+        "/?filter=late".into()
+    } else if !s.at_risk.is_empty() {
+        "/?filter=at_risk".into()
+    } else if !s.waiting.is_empty() {
+        "/?filter=waiting".into()
+    } else if !s.due_this_week.is_empty() {
+        "/?filter=due_week".into()
+    } else if !s.clashes.is_empty() {
+        "/schedule".into()
+    } else {
+        match s.recorded_yesterday.as_slice() {
+            [first, rest @ ..] if rest.iter().all(|l| l.project == first.project) => {
+                crate::links::project_page(first.project)
+            }
+            _ => "/".into(),
+        }
+    }
 }
 
 pub fn is_empty(s: &DigestSections) -> bool {
@@ -132,69 +158,15 @@ fn what(w: &Waiting) -> String {
     }
 }
 
-/// The planning facts of a project, as `db::projects::facts` reads them for the Projects home.
-/// That function asks `app.review_complete`, which only the application role may run, so the
-/// notifier reads the same tables itself; the reviews the client holds come from
-/// [`client_waiting`] (the same rule as `review_state::client_reviews`).
-struct Facts {
-    plan: PlanStatus,
-    milestones: Vec<MilestoneFacts>,
-    pending_date_change: bool,
-    ever_sent: bool,
-    ever_confirmed: bool,
-    client_reviews: Vec<ClientReview>,
-}
-
-async fn plan_facts(
-    conn: &mut PgConnection,
-    project: ProjectId,
-    client_reviews: Vec<ClientReview>,
-) -> Result<Facts, sqlx::Error> {
-    let (plan, ever_sent, ever_confirmed, pending): (String, bool, bool, bool) = sqlx::query_as(
-        "select p.plan_status,                 p.plan_status <> 'draft'                     or exists (select 1 from app.plan_snapshots s where s.project_id = p.id),                 p.plan_status = 'confirmed'                     or exists (select 1 from app.plan_snapshots s                                where s.project_id = p.id and s.confirmed_at is not null),                 exists (select 1 from app.date_change_requests r                         where r.project_id = p.id and r.status = 'pending')          from app.projects p where p.id = $1",
-    )
-    .bind(project.as_uuid())
-    .fetch_one(&mut *conn)
-    .await?;
-    type Row = (
-        i32,
-        String,
-        String,
-        NaiveDate,
-        NaiveDate,
-        Option<NaiveDate>,
-        bool,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
-        "select position, kind, status, planned_start, planned_end, agreed_date, dates_placeholder          from app.milestones where project_id = $1 order by position",
-    )
-    .bind(project.as_uuid())
-    .fetch_all(&mut *conn)
-    .await?;
-    let milestones = rows
-        .into_iter()
-        .filter_map(
-            |(position, kind, status, start, end, agreed, placeholder)| {
-                Some(MilestoneFacts {
-                    position,
-                    kind: MilestoneKind::parse(&kind)?,
-                    status: WorkStatus::parse(&status)?,
-                    planned_start: start,
-                    planned_end: end,
-                    agreed_date: agreed,
-                    dates_placeholder: placeholder,
-                })
-            },
-        )
-        .collect();
-    Ok(Facts {
-        plan: PlanStatus::parse(&plan).unwrap_or(PlanStatus::Draft),
-        milestones,
-        pending_date_change: pending,
-        ever_sent,
-        ever_confirmed,
-        client_reviews,
-    })
+fn planning(facts: &PlanFacts) -> ProjectFacts<'_> {
+    ProjectFacts {
+        plan: facts.plan,
+        milestones: &facts.milestones,
+        pending_date_change: facts.pending_date_change,
+        client_reviews: &facts.client_reviews,
+        ever_sent: facts.ever_sent,
+        ever_confirmed: facts.ever_confirmed,
+    }
 }
 
 /// The digest's five sections for `user` (over the projects they can see) on IST day `today`.
@@ -221,18 +193,25 @@ pub async fn sections_for(
     let mut s = DigestSections::default();
 
     // Waiting on the client, and the review due days of this week.
-    let waiting = client_waiting(conn, studio, &calendar.cal(), ist_start(today)).await?;
-    let mut reviews: HashMap<ProjectId, Vec<ClientReview>> = HashMap::new();
-    for w in &waiting {
-        if let (WaitingKind::Review, Some(position), Some(feedback_due)) =
-            (w.kind, w.milestone_position, w.feedback_due)
-        {
-            reviews.entry(w.project).or_default().push(ClientReview {
-                position,
-                feedback_due,
-            });
-        }
-    }
+    let mut waiting = client_waiting(conn, studio, &calendar.cal(), ist_start(today)).await?;
+    // The Projects home's facts (SPEC-4): every studio's for the notifier, read through the
+    // caller's visible projects of this studio only.
+    let all_facts = db::projects::facts_all(conn).await?;
+    // The project whose turn is due first leads, each with its own items by due day.
+    let turn_due: HashMap<ProjectId, NaiveDate> = visible
+        .iter()
+        .filter_map(|(p, _)| {
+            let facts = all_facts.get(&p.as_uuid())?;
+            Some((*p, turn_due_with(&planning(facts), &facts.waiting_due)?))
+        })
+        .collect();
+    waiting.sort_by_key(|w| {
+        (
+            turn_due.get(&w.project).copied(),
+            w.project.as_uuid(),
+            w.due,
+        )
+    });
     for w in waiting {
         let Some(code) = codes.get(&w.project) else {
             continue;
@@ -267,15 +246,10 @@ pub async fn sections_for(
     let name_of: HashMap<(Uuid, i32), String> =
         names.into_iter().map(|(p, pos, n)| ((p, pos), n)).collect();
     for (project, code) in &visible {
-        let facts = plan_facts(conn, *project, reviews.remove(project).unwrap_or_default()).await?;
-        let f = ProjectFacts {
-            plan: facts.plan,
-            milestones: &facts.milestones,
-            pending_date_change: facts.pending_date_change,
-            client_reviews: &facts.client_reviews,
-            ever_sent: facts.ever_sent,
-            ever_confirmed: facts.ever_confirmed,
+        let Some(facts) = all_facts.get(&project.as_uuid()) else {
+            continue;
         };
+        let f = planning(facts);
         let the_name = |position: i32| {
             name_of
                 .get(&(project.as_uuid(), position))
@@ -320,6 +294,7 @@ pub async fn sections_for(
                     })
             };
             let label = if h == Health::Late { "late" } else { "at risk" };
+            s.late |= h == Health::Late;
             s.at_risk.push(DigestLine {
                 project: *project,
                 text: match reason {
@@ -488,6 +463,7 @@ pub async fn scan(db: &PgPool, origin: &str, now: DateTime<Utc>) -> Result<u32, 
                 "user": p.user_id,
                 "date": today,
                 "text": render(&sections, origin),
+                "open": landing(&sections),
             }))
             .bind(now)
             .bind(format!("digest:{}:{today}", p.user_id))
@@ -517,7 +493,11 @@ pub fn load(row: &OutboxRow) -> Option<Loaded> {
         who: vec![Who::User(user)],
         else_client_all: false,
         exclude: vec![],
-        target: "/".to_string(),
+        target: d
+            .get("open")
+            .and_then(Value::as_str)
+            .unwrap_or("/")
+            .to_string(),
         dedupe_by_subject: false,
         inbox: false,
         batch_item: None,

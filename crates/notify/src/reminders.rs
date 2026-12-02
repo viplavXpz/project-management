@@ -132,6 +132,10 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         }
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
         for w in client_waiting(&mut conn, studio, &cal, now).await? {
+            // Nobody at the client can sign in to the project: nobody to remind.
+            if w.to.is_empty() {
+                continue;
+            }
             // Today's step, else the latest step of a day the scan missed (C-11).
             let Some(step) = std::iter::once(today)
                 .chain(missed.iter().copied())

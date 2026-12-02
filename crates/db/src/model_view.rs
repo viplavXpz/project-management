@@ -66,6 +66,7 @@ pub async fn set(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let found: Option<(String, String, f32)> = sqlx::query_as(
         "select media_kind, model_lighting, model_exposure from app.files \
          where id = $1 and project_id = $2 and deleted_at is null and purpose = 'review'",

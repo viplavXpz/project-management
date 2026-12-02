@@ -104,6 +104,7 @@ pub async fn reopen(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let (version, slot) = match addressed(conn, project, original).await? {
         Outcome::Done(v) => v,
         Outcome::Refused(c) => return Ok(Outcome::Refused(c)),

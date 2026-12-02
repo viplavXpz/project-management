@@ -3,7 +3,8 @@
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { fieldCopy, messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
+	import { fieldCopy, messageOf, useMutator, type MutateOptions, type MutateResult } from '$lib/ui/mutate.svelte';
+	import { askAccessEnds, withConsent } from './access-ends';
 	import type { Person, StudioMilestone, Task, WorkStatus } from './types';
 
 	let {
@@ -55,17 +56,30 @@
 		return result;
 	}
 
+	/** Ask before someone's access ends (STUDIO-2); the question replaces the refusal's message. */
+	async function askEnds(result: MutateResult): Promise<boolean | null> {
+		const asking = askAccessEnds(result);
+		if (result.status === 'error' && result.code === 'access_ends') message = '';
+		return asking;
+	}
+
 	async function save(event?: SubmitEvent) {
 		event?.preventDefault();
+		await saveNow(false);
+	}
+
+	async function saveNow(accept: boolean) {
 		// Only what changed here: a field someone else changed meanwhile is never sent back stale.
 		const changed = fields.changed();
-		const body: Record<string, string | null> = {};
+		const body: Record<string, string | boolean | null> = {};
 		if ('name' in changed) body.name = f.name.trim();
 		if ('start' in changed) body.planned_start = f.start;
 		if ('end' in changed) body.planned_end = f.end;
 		if (canAssign && 'person' in changed) body.assignee_user_id = f.person || null;
 		if (Object.keys(body).length === 0) return;
-		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Task saved.' });
+		if (accept) body.accept_access_ends = true;
+		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Task saved.' }, accept);
+		if (!accept && (await askEnds(result))) return saveNow(true);
 		if (result.status === 'ok') fields.reset(Object.keys(changed) as (keyof typeof changed)[]);
 	}
 
@@ -79,12 +93,13 @@
 		});
 		// The row goes with the task: focus goes to its milestone's title.
 		const card = row?.closest('article');
-		if (ok)
-			await act(
-				() => sendJson(fetch, 'DELETE', base),
+		const removeNow = (accept: boolean) =>
+			act(
+				() => sendJson(fetch, 'DELETE', withConsent(base, accept)),
 				{ done: 'Task removed.', fallback: () => card?.querySelector<HTMLElement>('[data-focus-title]') },
 				true
 			);
+		if (ok && (await askEnds(await removeNow(false)))) await removeNow(true);
 	}
 
 	async function applyStatus() {

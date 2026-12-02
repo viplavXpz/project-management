@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::can::can;
 use crate::capability::Cap;
 use crate::ids::{DateChangeId, MilestoneId, ProjectId, VersionId};
-use crate::notify::remind::default_due;
+use crate::notify::remind::{default_due, effective_due};
 use crate::planning::{ChangeKind, PlanStatus, today_ist};
 use crate::principal::{Principal, Side};
 use crate::review::{ReviewState, SendMode, client_powers};
@@ -346,7 +346,8 @@ pub fn needs(f: &NeedsFacts, powers: NeedPowers) -> Vec<Need> {
 /// A review is due on its feedback day (`versions.feedback_due_on`, D20); a sent plan and a
 /// date-change request (and a review without a feedback day) are due
 /// [`crate::notify::remind::DEFAULT_DUE_WORKING_DAYS`] working days after the IST day they
-/// started waiting, on the studio's live calendar.
+/// started waiting, on the studio's live calendar. A feedback day that is not a working day is
+/// the next working day for every reader (NOTIFY-11).
 pub fn client_due_on(
     kind: NeedKind,
     since_on: NaiveDate,
@@ -354,8 +355,28 @@ pub fn client_due_on(
     cal: &Calendar,
 ) -> NaiveDate {
     match (kind, feedback_due) {
-        (NeedKind::Review, Some(due)) => due,
+        (NeedKind::Review, Some(due)) => effective_due(due, cal),
         _ => default_due(since_on, cal),
+    }
+}
+
+/// When a review the client holds is due: [`client_due_on`], counting a reopen. A review a Lead
+/// reopened (`reopened_at`, only when after the version was put in front of the client, gate
+/// C-1) waits since the reopen day and an older feedback day is dropped.
+pub fn review_due_on(
+    opened_on: NaiveDate,
+    feedback_due: Option<NaiveDate>,
+    reopened_at: Option<DateTime<Utc>>,
+    cal: &Calendar,
+) -> NaiveDate {
+    match reopened_at.map(today_ist) {
+        Some(day) => client_due_on(
+            NeedKind::Review,
+            day,
+            feedback_due.filter(|due| *due >= day),
+            cal,
+        ),
+        None => client_due_on(NeedKind::Review, opened_on, feedback_due, cal),
     }
 }
 
@@ -954,6 +975,18 @@ mod tests {
             client_due_on(NeedKind::Review, d(12, 1), None, &cal),
             d(12, 4)
         );
+        // A feedback day on a day off is the next working day, as the reminders count it.
+        assert_eq!(
+            client_due_on(NeedKind::Review, d(12, 1), Some(d(12, 5)), &cal),
+            d(12, 7)
+        );
+        // Reopened Mon 7 Dec: the older feedback day is dropped, a later one stays.
+        for (due, want) in [(d(12, 4), d(12, 9)), (d(12, 11), d(12, 11))] {
+            assert_eq!(
+                review_due_on(d(12, 1), Some(due), Some(at(12, 7, 5)), &cal),
+                want
+            );
+        }
 
         let mut f = facts("Kestrel");
         f.plan = Some(plan());

@@ -1265,6 +1265,20 @@ async fn late_send_flags_delay_once(pool: PgPool) {
     assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 2);
 }
 
+/// SPEC-3: a feedback day on a day off is the next working day on every screen, so feedback on
+/// that day is not late.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn feedback_on_the_shown_due_day_is_not_late(pool: PgPool) {
+    let w = w(pool).await;
+    // Sunday 6 Dec; the client read "Mon 7 Dec".
+    w.s.set_feedback_due(w.v1.as_uuid(), d(12, 6))
+        .await
+        .unwrap();
+    w.draft(w.items[0], w.rv).await;
+    sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(7)).await);
+    assert_eq!(w.n("select count(*) from app.client_delay_flags").await, 0);
+}
+
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn recorded_round_counts_and_numbers(pool: PgPool) {
     let w = w(pool).await;

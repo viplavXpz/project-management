@@ -711,6 +711,13 @@ async fn fan_event(
             ),
             _ => payload(&composed, &first, project_json.as_ref()),
         };
+        // No notice to follow (the digest): the message carries the page its button opens.
+        let mut body = body;
+        if !spec.in_app
+            && let Some(o) = body.as_object_mut()
+        {
+            o.insert("open".into(), json!(loaded.target));
+        }
         let batch_items = loaded
             .batch_item
             .as_ref()

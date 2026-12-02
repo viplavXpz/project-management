@@ -36,6 +36,15 @@ export function switchState(row: CategoryRow, channel: ChannelKey, s: NotifySett
 			};
 		}
 	}
+	// Muted, but nothing else can reach the person: the server sends it here all the same (D5,
+	// spec §9: a WhatsApp opt-out is always honoured, a recorded decision always arrives).
+	if (!value && row.keeps_one && channelWorks(channel, s) && !(row.channels[other] === true && channelWorks(other, s))) {
+		return {
+			on: false,
+			disabled: false,
+			reason: `Nothing else can reach you, so these still come by ${channel === 'email' ? 'email' : 'WhatsApp'}.`
+		};
+	}
 	if (channel === 'whatsapp' && !s.whatsapp.available) {
 		return { on: false, disabled: true, reason: 'WhatsApp needs a phone number on your account.' };
 	}
@@ -108,7 +117,10 @@ export function whatsappStatus(s: NotifySettings): string {
 	if (s.whatsapp.opted_out_by_reply) {
 		return `You replied STOP on WhatsApp, so nothing is sent to ${s.whatsapp.phone ?? 'your number'}. Turn WhatsApp on here to get messages again.`;
 	}
-	if (!s.whatsapp.on) return `WhatsApp is off. Nothing is sent to ${s.whatsapp.phone ?? 'your number'}.`;
+	if (!s.whatsapp.on) {
+		const still = s.categories.some((r) => r.keeps_one) && channelWorks('email', s);
+		return `WhatsApp is off. Nothing is sent to ${s.whatsapp.phone ?? 'your number'}.${still ? ' Decisions the studio records for you still come by email.' : ''}`;
+	}
 	if (s.whatsapp.unreachable) {
 		return `${s.whatsapp.phone ?? 'Your number'} is not on WhatsApp, so messages go by email for now.`;
 	}

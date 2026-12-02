@@ -174,6 +174,7 @@ pub async fn set_status(
     {
         return Ok(StatusOutcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     if is_assignee(conn, item, me).await? != Some(project) {
         return Ok(StatusOutcome::NotFound);
     }

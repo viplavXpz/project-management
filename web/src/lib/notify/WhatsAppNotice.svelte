@@ -19,12 +19,6 @@
 		message = '';
 		try {
 			const res = await sendJson(fetch, 'POST', '/api/me/notify/informed', { whatsapp_on: whatsappOn });
-			if (res.status === 422 && !whatsappOn) {
-				// Decisions recorded for you would reach you nowhere else (SPEC-2): it stays on.
-				toast('WhatsApp stays on: it is the only way left to reach you about decisions the studio records for you. Turn email on in Notification settings to switch it off.');
-				ondone();
-				return;
-			}
 			if (!res.ok) throw new Error('informed');
 			if (!whatsappOn) toast('WhatsApp is off. You can turn it back on in Notification settings.');
 			ondone();

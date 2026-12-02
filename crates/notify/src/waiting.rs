@@ -14,11 +14,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, Utc, Weekday};
-use db::client_progress::needs_facts_all;
+use db::client_progress::{needs_facts_all, needs_facts_many};
 use domain::capability::Cap;
 use domain::ids::{ProjectId, StudioId, UserId, VersionId};
-use domain::needs_you::{Need, NeedDetail, NeedsFacts, needs, powers_of};
-use domain::notify::remind::default_due;
+use domain::needs_you::{
+    Need, NeedDetail, NeedKind, NeedPowers, NeedsFacts, client_due_on, needs, powers_of,
+};
 use domain::principal::Side;
 use domain::schedule::Calendar;
 use sqlx::PgConnection;
@@ -57,7 +58,8 @@ pub struct Waiting {
     pub reopen_epoch: Option<i64>,
     /// The client's version number (reviews) or the plan version (plans).
     pub version_number: Option<i32>,
-    /// Who is reminded: the client people who can finish it, else everyone who sees it.
+    /// Who is reminded: the client people who can finish it, else everyone who sees it. Empty
+    /// when nobody at the client can sign in to the project.
     pub to: Vec<UserId>,
     /// Nobody at the client can finish it (no client lead on the project): `to` is everyone who
     /// sees it, and the reminder says a client lead or the studio has to act (owner answer).
@@ -108,57 +110,28 @@ impl StudioCalendar {
     }
 }
 
-fn weekday(n: i16) -> Option<Weekday> {
-    Some(match n {
-        1 => Weekday::Mon,
-        2 => Weekday::Tue,
-        3 => Weekday::Wed,
-        4 => Weekday::Thu,
-        5 => Weekday::Fri,
-        6 => Weekday::Sat,
-        7 => Weekday::Sun,
-        _ => return None,
-    })
-}
-
 /// The studio's working weekdays and holidays.
 pub async fn studio_calendar(
     conn: &mut PgConnection,
     studio: StudioId,
 ) -> Result<StudioCalendar, sqlx::Error> {
-    let days: Option<Vec<i16>> = sqlx::query_scalar(
-        "select working_weekdays from app.working_calendar where studio_id = $1",
-    )
-    .bind(studio.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await?;
-    let holidays: Vec<NaiveDate> =
-        sqlx::query_scalar("select on_date from app.holidays where studio_id = $1")
-            .bind(studio.as_uuid())
-            .fetch_all(&mut *conn)
-            .await?;
-    Ok(StudioCalendar {
-        weekdays: days
-            .unwrap_or_else(|| vec![1, 2, 3, 4, 5, 6])
-            .into_iter()
-            .filter_map(weekday)
-            .collect(),
-        holidays,
-    })
+    let (weekdays, holidays) = db::calendar::working_days(conn, studio.as_uuid()).await?;
+    Ok(StudioCalendar { weekdays, holidays })
 }
 
-/// The due day: a review's feedback day when it has one; a sent plan or a date-change
-/// request is due two working days after it was sent (owner answer Q1).
+/// The due day, by the one rule every screen uses (`domain::needs_you::client_due_on`, SPEC-3).
 pub fn due_for(
     kind: WaitingKind,
     since: NaiveDate,
     feedback_due: Option<NaiveDate>,
     cal: &Calendar,
 ) -> NaiveDate {
-    match (kind, feedback_due) {
-        (WaitingKind::Review, Some(due)) => due,
-        _ => default_due(since, cal),
-    }
+    let kind = match kind {
+        WaitingKind::Review => NeedKind::Review,
+        WaitingKind::Plan => NeedKind::ConfirmPlan,
+        WaitingKind::DateChange => NeedKind::DecideDateChange,
+    };
+    client_due_on(kind, since, feedback_due, cal)
 }
 
 /// An item before its due day is worked out.
@@ -232,8 +205,11 @@ async fn client_people(
 /// Every open item of `studio` (of `project` when given), from Plan 6's Needs-you: for each
 /// active client person, `db::client_progress::needs_facts_all` with that person's loaded
 /// principal (gate S-1: only projects the person may view) and `domain::needs_you::needs` with
-/// the person's powers. The items of all people are merged by key. A project nobody at the
-/// client can sign in to has no people, so it never waits.
+/// the person's powers. The items of all people are merged by key.
+///
+/// The items come from every live project, also one nobody at the client can sign in to (SPEC-4:
+/// Projects home says it is the client's turn, so the digest does): nobody sees those, so `to` is
+/// empty and no reminder goes.
 ///
 /// The notifier has no RLS user context (its `notifier_select` policies show every row), so the
 /// person's principal is the whole filter, exactly as `needs_facts_all` applies it for the API.
@@ -245,7 +221,21 @@ async fn raw_waiting(
 ) -> Result<Vec<Raw>, sqlx::Error> {
     let people = client_people(conn, studio, project).await?;
     let principals = db::notify_side::load_principals(conn, &people, now).await?;
+    let live: Vec<Uuid> = sqlx::query_scalar(
+        "select id from app.projects where studio_id = $1 and archived_at is null \
+           and ($2::uuid is null or id = $2) order by id",
+    )
+    .bind(studio.as_uuid())
+    .bind(project.map(|p| p.as_uuid()))
+    .fetch_all(&mut *conn)
+    .await?;
+    let live: Vec<ProjectId> = live.into_iter().map(ProjectId).collect();
     let mut items: BTreeMap<String, Raw> = BTreeMap::new();
+    for f in needs_facts_many(conn, &live).await? {
+        for n in needs(&f, NeedPowers::default()) {
+            items.insert(n.key.clone(), raw_of(&f, &n));
+        }
+    }
     for p in principals.iter().filter(|p| p.side == Side::Client) {
         for f in needs_facts_all(conn, p).await? {
             if project.is_some_and(|only| only != f.project) {

@@ -235,6 +235,29 @@ pub async fn lock(conn: &mut PgConnection, project: ProjectId) -> Result<bool, s
     Ok(lock_project(conn, project).await?.is_some())
 }
 
+/// SQL: the member `pm` reaches every project through their role (a Lead), so no assignment gives
+/// or ends their access. Used by the questions asked before someone's access ends (STUDIO-2).
+pub(crate) const REACHES_ALL: &str = "exists (select 1 from app.studio_memberships sm \
+     join app.roles r on r.id = sm.role_id \
+     where sm.user_id = pm.user_id and r.project_scope = 'all')";
+
+/// The studio people whose access to the project comes from their assignments on it. The caller
+/// holds the project lock ([`lock`]): comparing the list before and after a write tells whose
+/// access the write ended (STUDIO-2).
+pub async fn assigned_members(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "select pm.user_id from app.project_members pm \
+         where pm.project_id = $1 and pm.role_id is null and pm.status = 'active' \
+         and not {REACHES_ALL} order by pm.user_id",
+    ))
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await
+}
+
 /// Whether someone at the client can confirm the plan (`plan.confirm`), counting only active
 /// members and invited members with a live, unexpired invitation.
 pub async fn has_confirmer(
@@ -394,6 +417,7 @@ pub async fn remove(
     if lock_project(conn, project).await?.is_none() {
         return Ok(PersonChange::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let changed = sqlx::query(
         "update app.project_members set status = 'removed' \
          where project_id = $1 and user_id = $2 and role_id is not null and status <> 'removed'",
@@ -446,6 +470,7 @@ pub async fn set_role(
     if lock_project(conn, project).await?.is_none() {
         return Ok(PersonChange::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let before: Option<(Uuid, String)> = sqlx::query_as(
         "select r.id, r.name from app.project_members pm \
          join app.roles r on r.id = pm.role_id \
@@ -559,6 +584,7 @@ pub async fn remove_studio_member(
     if lock_project(conn, project).await?.is_none() {
         return Ok(false);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let changed = sqlx::query(
         "update app.project_members set status = 'removed' \
          where project_id = $1 and user_id = $2 and role_id is null and status = 'active'",

@@ -998,6 +998,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "admin_delete_invitee",
         // Plan 8 H2: the audit project derivation (trigger and its map), the owner's alone.
         "audit_backfill_projects",
+        "audit_commit_order",
         "audit_derive_project",
         "audit_project_of",
         "auth_accept_invitation",
@@ -1115,6 +1116,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "privacy_redact_core",
         "privacy_redact_note",
         "privacy_session_summary",
+        "project_clock",
         "project_contact",
         // FX2 (FUZZ-1): whether a project is archived, whatever the caller's view.
         "project_is_archived",

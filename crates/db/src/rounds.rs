@@ -33,8 +33,8 @@ use domain::on_behalf::{Agreement, SubjectKind};
 use domain::planning::today_ist;
 use domain::principal::Side;
 use domain::review::{
-    ClientPowers, ReviewEvent, SendKind, SendMode, client_may_comment, may_send, next_send,
-    validate_note,
+    ClientPowers, ReviewEvent, ReviewState, SendKind, SendMode, client_may_comment, may_send,
+    next_send, validate_note,
 };
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -168,12 +168,26 @@ pub(crate) async fn lock_target(
         .bind(project.as_uuid())
         .fetch_optional(&mut *conn)
         .await?;
-    Ok(row.map(|(m, name, client_number, due)| Target {
+    let Some((m, name, client_number, stamped)) = row else {
+        return Ok(None);
+    };
+    // Late is late against the day the client was shown (SPEC-3), not the day stamped at the
+    // share: a reopen or a day off moves it.
+    let shown = if stamped.is_some() {
+        crate::review_state::for_project(conn, project, Side::Client)
+            .await?
+            .into_iter()
+            .find(|r| r.state == ReviewState::WithClient && r.current_version == Some(version))
+            .and_then(|r| r.feedback_due_on)
+    } else {
+        None
+    };
+    Ok(Some(Target {
         studio: locked.studio,
         milestone: MilestoneId(m),
         milestone_name: name,
         client_number,
-        feedback_due_on: due,
+        feedback_due_on: shown.or(stamped),
     }))
 }
 
@@ -934,6 +948,7 @@ pub async fn send(
     let Some(t) = lock_target(conn, project, version, false).await? else {
         return Ok(SendOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(facts) = review_facts(conn, version).await? else {
         return Ok(SendOutcome::NotFound);
     };
@@ -1028,6 +1043,7 @@ pub async fn record_feedback(
     let Some(t) = lock_target(conn, project, version, true).await? else {
         return Ok(SendOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(facts) = review_facts(conn, version).await? else {
         return Ok(SendOutcome::NotFound);
     };
@@ -1117,6 +1133,7 @@ pub async fn record_approval(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok((ApproveOutcome::NotFound, false));
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let before = client_started(conn, version).await?;
     let o = approve_inner(conn, project, recorder, version, Some(agreement), now).await?;
     let started = matches!(o, ApproveOutcome::Approved { .. }) && before;
@@ -1148,6 +1165,7 @@ async fn approve_inner(
     let Some(t) = lock_target(conn, project, version, agreement.is_some()).await? else {
         return Ok(ApproveOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(facts) = review_facts(conn, version).await? else {
         return Ok(ApproveOutcome::NotFound);
     };
@@ -1298,6 +1316,7 @@ pub async fn mark_not_counted(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(Outcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let row: Option<(bool, i32)> = sqlx::query_as(
         "select counted, number from app.rounds where id = $1 and project_id = $2 for update",
     )

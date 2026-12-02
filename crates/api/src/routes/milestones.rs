@@ -19,7 +19,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -523,16 +523,75 @@ async fn update(
     Ok(Json(EditResult { plan_status }))
 }
 
+/// The consent of a delete, which has no body.
+#[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct AccessConsent {
+    /// The person agreed that this ends the people's access named by `409 access_ends`.
+    #[serde(default)]
+    #[param(required = false)]
+    pub accept_access_ends: bool,
+}
+
+/// Who has access through assignments before a write, under the project lock ([`ask_first`]).
+pub(crate) async fn before_access(
+    c: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<Uuid>, ApiError> {
+    if !db::project_people::lock(c, project).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok(db::project_people::assigned_members(c, project).await?)
+}
+
+/// STUDIO-2: the write (already made in this transaction) ended the access of someone in
+/// `before` and nobody agreed: refuse it with their names, which rolls it back.
+pub(crate) async fn ask_first(
+    c: &mut PgConnection,
+    project: ProjectId,
+    before: &[Uuid],
+    accepted: bool,
+) -> Result<(), ApiError> {
+    if accepted {
+        return Ok(());
+    }
+    let after = db::project_people::assigned_members(c, project).await?;
+    let gone: Vec<Uuid> = before
+        .iter()
+        .copied()
+        .filter(|u| !after.contains(u))
+        .collect();
+    if gone.is_empty() {
+        return Ok(());
+    }
+    Err(ApiError::AccessEnds(people_named(c, &gone).await?))
+}
+
+async fn people_named(c: &mut PgConnection, ids: &[Uuid]) -> Result<Vec<PersonRef>, ApiError> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "select id, display_name from app.users where id = any($1) order by display_name, id",
+    )
+    .bind(ids)
+    .fetch_all(c)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(user_id, name)| PersonRef { user_id, name })
+        .collect())
+}
+
 #[utoipa::path(
     delete, path = "/api/projects/{id}/milestones/{mid}", tag = "planning",
     security(("session" = [])),
-    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
-    responses((status = 200, body = EditResult), (status = 404), (status = 422))
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id"), AccessConsent),
+    responses((status = 200, body = EditResult), (status = 404), (status = 409, body = AccessEnds), (status = 422))
 )]
 async fn remove(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_milestone)): Path<(String, String)>,
+    Query(consent): Query<AccessConsent>,
 ) -> Result<Json<EditResult>, ApiError> {
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::MilestoneEdit, project)?;
@@ -540,8 +599,10 @@ async fn remove(
     let now = state.clock.now();
     let plan_status = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
+        let before = before_access(c, project).await?;
         let (out, gone) = db::milestones::delete_returning(c, id, now).await?;
         let plan_status = edit_result(out)?;
+        ask_first(c, project, &before, consent.accept_access_ends).await?;
         let data = gone.map_or(json!({}), |m| json!({ "before": values(&m) }));
         record(
             c,
@@ -657,7 +718,7 @@ async fn assign(
     let users: Vec<UserId> = distinct.into_iter().map(UserId).collect();
     let now = state.clock.now();
     let accept = body.accept_access_ends;
-    let asked = with_user(&state.db, p.user_id, async |c| {
+    with_user(&state.db, p.user_id, async |c| {
         owned(c, project, id).await?;
         let today = now.with_timezone(&domain::clock::studio_tz()).date_naive();
         let before: Vec<uuid::Uuid> = sqlx::query_scalar(
@@ -672,20 +733,7 @@ async fn assign(
             AssignOutcome::Applied => {}
             AssignOutcome::AccessEnds(people) => {
                 let ids: Vec<Uuid> = people.iter().map(|u| u.as_uuid()).collect();
-                let rows: Vec<(Uuid, String)> = sqlx::query_as(
-                    "select id, display_name from app.users where id = any($1) \
-                     order by display_name, id",
-                )
-                .bind(&ids)
-                .fetch_all(&mut *c)
-                .await?;
-                return Ok(Some(AccessEnds {
-                    error: "access_ends".into(),
-                    people: rows
-                        .into_iter()
-                        .map(|(user_id, name)| PersonRef { user_id, name })
-                        .collect(),
-                }));
+                return Err(ApiError::AccessEnds(people_named(c, &ids).await?));
             }
             AssignOutcome::NotFound => return Err(ApiError::NotFound),
             AssignOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
@@ -750,13 +798,10 @@ async fn assign(
             )
             .await?;
         }
-        Ok::<_, ApiError>(None)
+        Ok::<_, ApiError>(())
     })
     .await?;
-    Ok(match asked {
-        Some(ask) => (StatusCode::CONFLICT, Json(ask)).into_response(),
-        None => StatusCode::NO_CONTENT.into_response(),
-    })
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

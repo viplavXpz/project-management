@@ -975,7 +975,10 @@ impl StudioFixture {
             subject,
             happened_on,
             facts,
-            Utc::now(),
+            // Never after the day it happened (the order CHECKs and RACE-1 compare them).
+            Utc::now().min(
+                happened_on.and_time(chrono::NaiveTime::MIN).and_utc() + chrono::Duration::hours(6),
+            ),
         )
         .await
     }
@@ -1255,7 +1258,14 @@ impl StudioFixture {
     /// leaves a state no writer can reach (invariants D8, T5, H3). A no-op when the plan is
     /// already confirmed. `by` must be a studio user of this studio. Written by the owner.
     pub async fn confirm_plan(&self, project: ProjectId, by: UserId) -> sqlx::Result<()> {
-        self.confirm_plan_at(project, by, Utc::now()).await
+        // Before every fixed clock the tests use (late 2026): later project writes never carry an
+        // earlier time than this event (RACE-1).
+        let before_fixed_clocks = NaiveDate::from_ymd_opt(2026, 11, 30)
+            .unwrap_or_default()
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc();
+        self.confirm_plan_at(project, by, Utc::now().min(before_fixed_clocks))
+            .await
     }
 
     /// [`Self::confirm_plan`] stamped at `at` (see [`Self::history_row_at`]).

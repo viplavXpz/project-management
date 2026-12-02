@@ -8,11 +8,12 @@
 //! - `PUT  /api/me/notify/prefs {category, channel, on}`: `204`; `422 unknown_category |
 //!   channel_not_offered | last_channel` (the last working channel of a category that keeps one
 //!   cannot be turned off).
-//! - `PUT  /api/me/notify/whatsapp {on}`: the master switch, appends consent. `422 no_phone |
-//!   last_channel` (off is refused while it would leave "recorded for you" with no other way).
+//! - `PUT  /api/me/notify/whatsapp {on}`: the master switch, appends consent. `422 no_phone`.
+//!   Off is always accepted (spec §9: a WhatsApp opt-out is always honoured). With email muted for
+//!   "recorded for you", those then go by email despite the mute (the notifier's send-time rule,
+//!   `notify::fanout::last_channel_overrides_mute`).
 //! - `POST /api/me/notify/informed {whatsapp_on}`: the first-sign-in notice was seen; off also
-//!   opts out (`422 last_channel` when that would leave "recorded for you" with no way; the
-//!   notice still counts as answered).
+//!   opts out, always.
 //! - `PUT  /api/me/time-zone {tz, source}`: `422 invalid_time_zone`. A browser-detected zone
 //!   never replaces one the person chose by hand.
 //! - `POST /api/me/notify/test`: `202`; three per hour, then `429 too_many_tests`.
@@ -209,21 +210,6 @@ fn email_usable(email: &Option<String>, profile: &db::notices::Profile) -> bool 
     }
 }
 
-/// Whether, with WhatsApp off, every category the person is offered that keeps one channel
-/// still has email on and working (SPEC-2): the settings page's rule, applied to the WhatsApp
-/// switch too.
-fn email_keeps_every_last_channel(
-    p: &Principal,
-    prefs: &[(Category, Channel, bool)],
-    email: &Option<String>,
-    profile: &db::notices::Profile,
-) -> bool {
-    Category::iter()
-        .filter(|c| offered(p, *c) && c.keeps_one_channel())
-        .filter(|c| c.channels().contains(&Channel::Email))
-        .all(|c| is_on(prefs, c, Channel::Email) && email_usable(email, profile))
-}
-
 /// The caller's notification settings.
 #[utoipa::path(
     get, path = "/api/me/notify", tag = "notify", security(("session" = [])),
@@ -369,7 +355,7 @@ async fn set_pref(
     put, path = "/api/me/notify/whatsapp", tag = "notify", security(("session" = [])),
     request_body = OnBody,
     responses((status = 204), (status = 403, description = "preview_read_only"),
-              (status = 422, description = "no_phone | last_channel"))
+              (status = 422, description = "no_phone"))
 )]
 async fn set_whatsapp(
     State(state): State<AppState>,
@@ -378,16 +364,9 @@ async fn set_whatsapp(
 ) -> Result<StatusCode, ApiError> {
     let now = state.clock.now();
     let outcome = with_user(&state.db, p.user_id, async |c| {
-        let (email, phone) = db::notices::contact(c).await?;
+        let (_, phone) = db::notices::contact(c).await?;
         if phone.is_none() {
             return Ok(Err("no_phone"));
-        }
-        if !body.on {
-            let prefs = db::notices::prefs(c).await?;
-            let profile = db::notices::profile(c).await?;
-            if !email_keeps_every_last_channel(&p, &prefs, &email, &profile) {
-                return Ok(Err("last_channel"));
-            }
         }
         db::notices::set_whatsapp(c, body.on, ConsentSource::Portal, now).await?;
         Ok::<_, sqlx::Error>(Ok(()))
@@ -403,8 +382,7 @@ async fn set_whatsapp(
 #[utoipa::path(
     post, path = "/api/me/notify/informed", tag = "notify", security(("session" = [])),
     request_body = InformedBody,
-    responses((status = 204), (status = 403, description = "preview_read_only"),
-              (status = 422, description = "last_channel"))
+    responses((status = 204), (status = 403, description = "preview_read_only"))
 )]
 async fn informed(
     State(state): State<AppState>,
@@ -412,30 +390,19 @@ async fn informed(
     Json(body): Json<InformedBody>,
 ) -> Result<StatusCode, ApiError> {
     let now = state.clock.now();
-    let kept = with_user(&state.db, p.user_id, async |c| {
+    with_user(&state.db, p.user_id, async |c| {
         let first = db::notices::mark_informed(c, now).await?;
         // Only the answer to the notice itself turns WhatsApp off; a repeat call never does.
         if first && !body.whatsapp_on {
-            let (email, phone) = db::notices::contact(c).await?;
+            let (_, phone) = db::notices::contact(c).await?;
             if phone.is_some() {
-                // Not when it would leave a decision recorded for the person with no way to
-                // reach them (SPEC-2): the notice is answered, WhatsApp stays on.
-                let prefs = db::notices::prefs(c).await?;
-                let profile = db::notices::profile(c).await?;
-                if !email_keeps_every_last_channel(&p, &prefs, &email, &profile) {
-                    return Ok(false);
-                }
                 db::notices::set_whatsapp(c, false, ConsentSource::Portal, now).await?;
             }
         }
-        Ok::<_, sqlx::Error>(true)
+        Ok::<_, sqlx::Error>(())
     })
     .await?;
-    if kept {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(ApiError::Unprocessable("last_channel"))
-    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Store the person's time zone.
