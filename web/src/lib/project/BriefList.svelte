@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
 	import { api, sendJson } from '$lib/api/client';
-	import { DOWNLOAD_UNAVAILABLE, openHiddenFrame, saveFromUrl } from '$lib/media/download';
+	import { DOWNLOAD_UNAVAILABLE, clickDownload, saveFromUrl } from '$lib/media/download';
 	import { flagSentences } from '$lib/admin/errors';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
@@ -142,8 +142,8 @@
 			{
 				invalidate: false,
 				onOk: async (link) => {
-					// CLIENT-10: probed first, saved in a hidden frame; the page never navigates away.
-					if (link?.url && (await saveFromUrl(link.url, { fetch, open: openHiddenFrame })) === 'unavailable')
+					// CLIENT-10: probed first, then saved as an attachment; the page never navigates away.
+					if (link?.url && (await saveFromUrl(link.url, { fetch, open: clickDownload })) === 'unavailable')
 						unavailable = true;
 				}
 			}

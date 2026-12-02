@@ -278,16 +278,18 @@
 	/** QA-1: text typed in a composer that was hidden (Escape, a click outside) comes back instead of vanishing. */
 	let draftText = $state('');
 	// CLIENT-6: the text also survives a sign-in (the session may end while someone types): it is
-	// kept in this tab per version and comes back, prefilled, when the composer opens again.
+	// kept in this tab per person (XSEC-11) and version and comes back, prefilled, when the composer opens again.
 	// svelte-ignore state_referenced_locally
 	const draftVersion = data.version.id;
+	// svelte-ignore state_referenced_locally
+	const draftPerson = data.viewer;
 	let draftKept = $state(false);
 	onMount(() => {
-		draftText = readDraft(draftVersion);
+		draftText = readDraft(draftPerson, draftVersion);
 		draftKept = true;
 	});
 	$effect(() => {
-		if (draftKept) keepDraft(draftVersion, draftText);
+		if (draftKept) keepDraft(draftPerson, draftVersion, draftText);
 	});
 	/** QA-6 and P-15: a phone-sized screen and a touch pointer (read in the browser). */
 	let phone = $state(false);

@@ -463,7 +463,7 @@ async fn known_device_signs_in_while_strangers_are_stopped(pool: PgPool) {
     );
     // A forged known-device cookie is no key.
     let forged = Requested {
-        device: Some(device.replace("v1.", "v1.0")),
+        device: Some(device.replace("v2.", "v2.0")),
         ..request(&h, "riya@kestrel.com", "203.0.113.71").await
     };
     assert_eq!(
@@ -536,6 +536,13 @@ async fn identifier_threshold_alerts_admins(pool: PgPool) {
             .unwrap()
         }
     };
+    // (Raised off the request path, XSEC-12.)
+    for _ in 0..200 {
+        if !raised(&h).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert_eq!(raised(&h).await, vec!["many_sign_in_failures".to_string()]);
 
     // An unknown identifier never alerts.
@@ -623,4 +630,61 @@ async fn admin_clears_sign_in_lock(pool: PgPool) {
     let r = request(&h, "riya@kestrel.com", "203.0.113.91").await;
     let code = code_in(&emails(&h, before + 1).await.last().unwrap().text);
     assert_eq!(verify(&h, &r, &code).await.0, StatusCode::NO_CONTENT);
+}
+
+/// XSEC-5: a known-device cookie ends with a cleared sign-in lock, with ended sessions and with
+/// a changed contact, and signing out forgets the device.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn known_device_can_be_taken_back(pool: PgPool) {
+    let h = trusted(pool).await;
+    riya(&h).await;
+    let device = sign_in_once(&h, "riya@kestrel.com", "203.0.113.90").await;
+    let user: uuid::Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'riya@kestrel.com'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let admin = h.admin_user().await;
+    let known = async || -> bool {
+        let generation: i32 = device.split('.').nth(3).unwrap().parse().unwrap();
+        sqlx::query_scalar("select app.otp_identifier_is_user(studio_id, email::text, id, $2) from app.users where id = $1")
+            .bind(user)
+            .bind(generation)
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap()
+    };
+    let reset = async || {
+        sqlx::query("update app.users set known_device_gen = 0 where id = $1")
+            .bind(user)
+            .execute(&h.db.admin)
+            .await
+            .unwrap();
+    };
+    assert!(known().await);
+    for sql in [
+        "select app.auth_clear_sign_in_lock($1)::text",
+        "select app.revoke_user_sessions($1)::text",
+        "with u as (update app.users set phone = '+919812345678' where id = $1 returning 1) select count(*)::text from u",
+    ] {
+        db::tx::with_user(&h.db.app, admin, async |c| {
+            sqlx::query_scalar::<_, String>(sql)
+                .bind(user)
+                .fetch_one(c)
+                .await
+        })
+        .await
+        .unwrap();
+        assert!(!known().await, "{sql}");
+        reset().await;
+    }
+    let res = h
+        .call(axum::http::Method::POST, "/api/auth/sign-out", None, None)
+        .await;
+    let cookies = set_cookies(&res);
+    let line = cookie_line(&cookies, "xp_known_device");
+    assert!(
+        line.contains("Max-Age=0") && line.contains("Path=/api/auth"),
+        "{line}"
+    );
 }

@@ -1011,6 +1011,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_find_session",
         "auth_find_user_by_google_sub",
         "auth_find_user_by_identifier",
+        "auth_known_device_gen",
         "auth_otp_reserve_send",
         // FX1 (SEC-2): the per-browser send limits (12 arguments).
         "auth_otp_reserve_send",
@@ -1204,6 +1205,12 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // E2E FX3 (0033): asked by definer functions only.
             "review_complete_unscoped",
             "session_is_notifier",
+            // XSEC-4 (0038): internal to the erasure.
+            "privacy_clip",
+            "privacy_html",
+            "privacy_projects_of",
+            "privacy_rules",
+            "privacy_word_chars",
         ];
         assert_eq!(
             app_exec,

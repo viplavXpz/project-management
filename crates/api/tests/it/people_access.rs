@@ -78,14 +78,14 @@ fn invite(name: &str, email: &str, role: RoleId) -> Value {
     json!({"display_name": name, "email": email, "role_id": role})
 }
 
-async fn scalar_i64(h: &Harness, sql: &str) -> i64 {
+pub async fn scalar_i64(h: &Harness, sql: &str) -> i64 {
     sqlx::query_scalar(sql)
         .fetch_one(&h.db.admin)
         .await
         .unwrap()
 }
 
-async fn member_status(h: &Harness, project: ProjectId, user: UserId) -> Option<String> {
+pub async fn member_status(h: &Harness, project: ProjectId, user: UserId) -> Option<String> {
     sqlx::query_scalar(
         "select status from app.project_members where project_id = $1 and user_id = $2",
     )
@@ -541,7 +541,7 @@ async fn client_contact_details_need_view_client_contacts(pool: PgPool) {
 // Task 17: who can confirm
 // ---------------------------------------------------------------------------------------------
 
-async fn invited_member(
+pub async fn invited_member(
     w: &World,
     name: &str,
     email: &str,
@@ -868,15 +868,15 @@ async fn the_studio_can_change_a_client_persons_project_role(pool: PgPool) {
 // Task 19: studio people on a project; Task 15: deactivation; Task 16: access end
 // ---------------------------------------------------------------------------------------------
 
-struct Work {
-    arjun: UserId,
-    arjun_s: String,
-    review: MilestoneId,
-    other: MilestoneId,
+pub struct Work {
+    pub arjun: UserId,
+    pub arjun_s: String,
+    pub review: MilestoneId,
+    pub other: MilestoneId,
 }
 
 /// Artist Arjun (assigned scope) is a member of P1 through one milestone and one task.
-async fn work(w: &World) -> Work {
+pub async fn work(w: &World) -> Work {
     let h = &w.h;
     let arjun = h
         .studio
@@ -936,7 +936,7 @@ async fn work(w: &World) -> Work {
     }
 }
 
-async fn assignments(h: &Harness, user: UserId) -> (i64, i64) {
+pub async fn assignments(h: &Harness, user: UserId) -> (i64, i64) {
     (
         scalar_i64(
             h,

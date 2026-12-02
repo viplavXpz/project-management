@@ -31,7 +31,14 @@ begin
     where s.id = p_session
       and s.created_by = app.current_user_id()
       and s.studio_id = app.current_studio_id()
-      and s.created_slot_id is null;
+      and s.created_slot_id is null
+      and s.status = 'active'
+      -- XSEC-10: only an empty slot the same person made on the same project.
+      and exists (select 1 from app.slots sl
+                  where sl.id = p_slot and sl.project_id = s.project_id
+                    and sl.studio_id = s.studio_id and sl.created_by = s.created_by
+                    and sl.deleted_at is null
+                    and not exists (select 1 from app.version_items vi where vi.slot_id = sl.id));
 end
 $$;
 
@@ -45,7 +52,18 @@ declare
 begin
     select s.created_slot_id, s.created_by into v_slot, v_by
     from app.upload_sessions s
-    where s.id = p_session;
+    where s.id = p_session
+      -- XSEC-10: only once the upload ended without a file; for its own person or whoever may
+      -- upload there, or the worker's expiry job (no user context).
+      and s.status in ('aborted', 'expired')
+      and case when app.current_user_id() is null
+               then session_user in ('xp_worker', 'xp_migrator')
+                    or coalesce(current_setting('role', true), '') = 'xp_worker'
+               else s.studio_id = app.current_studio_id()
+                    and (s.created_by = app.current_user_id()
+                         or app.current_user_has_project_cap(s.project_id, 'version.upload')
+                         or app.current_user_has_project_cap(s.project_id, 'final.upload'))
+          end;
     if v_slot is null then
         return false;
     end if;

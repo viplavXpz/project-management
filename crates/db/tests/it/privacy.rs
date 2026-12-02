@@ -1082,3 +1082,354 @@ async fn reapply_replays_notification_forgetting(pool: PgPool) {
         assert!(leaks.is_empty(), "still there: {leaks:?}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// XSEC-4: an erasure takes out the person's own name and contacts, and nothing else
+// ---------------------------------------------------------------------------------------------
+
+/// Text and links that hold the letters of "Ram", "Ani", "Dev", "Al", ... but not the person.
+const BYSTANDERS: &str = "frame Program animation development Also Final +9198123456101 \
+     https://portal.test/n/Ram/Ani/Dev/Al?t=xRam-Ani.Dev-Al \
+     Ram@other.test Ani@other.test Dev.Al@other.test zz-mail10@other.test.in tok_Ram_Ani_Dev_Al_9 \
+     Ramona Ram-Lal Anil";
+
+/// One client of p1 called `name`, with a mail address, a phone, and text about them in other
+/// people's notices, sends and outbox rows. Every text also holds [`BYSTANDERS`].
+async fn named_client(w: &World, name: &str, n: usize) -> UserId {
+    let company: Uuid =
+        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
+            .bind(w.p1.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    let email = format!("mail{n}@other.test");
+    let phone = format!("+9198123456{n:02}");
+    let user =
+        w.s.user(NewUser {
+            side: Side::Client,
+            display_name: name,
+            email: Some(&email),
+            phone: Some(&phone),
+            google_sub: None,
+            status: UserStatus::Active,
+        })
+        .await
+        .unwrap();
+    w.s.link_client(user, domain::ids::ClientCompanyId(company))
+        .await
+        .unwrap();
+    w.s.member(w.p1, user, Some(w.roles.client_lead), MemberStatus::Active)
+        .await
+        .unwrap();
+    user
+}
+
+/// The rows about the person (a fresh copy each call): a notice, a queued email with its HTML,
+/// a batch, and an audit outbox row.
+async fn copies_about(w: &World, user: UserId, name: &str, n: usize) {
+    let html_name = domain::notify::wording::escape_html(name);
+    let email = format!("mail{n}@other.test");
+    let digits = format!("98123456{n:02}");
+    let spaced = format!("+91 {} {}", &digits[..5], &digits[5..]);
+    let text = format!(
+        "{name} confirmed. {name}'s note ({name}) to {}, {spaced}, +91{digits}. {BYSTANDERS}",
+        email.to_uppercase()
+    );
+    let outbox: Uuid = sqlx::query_scalar(
+        "insert into app.notify_outbox (studio_id, source, action, project_id, actor_id, data, at) \
+         values ($1, 'audit', 'plan.confirmed', $2, $3, $4, now()) returning id",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(user.as_uuid())
+    .bind(json!({"note": text, "kind": name, "actor_name": name, "deep": [{"reason": text}]}))
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notifications (studio_id, outbox_id, user_id, event, category, project_id, title, body, target, created_at) \
+         values ($1, $2, $3, 'client_decision', 'client_answers', $4, $5, $6, '/projects/Ram/Ani/Dev', now())",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(outbox)
+    .bind(w.lead.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(format!("{name} confirmed the plan"))
+    .bind(&text)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notify_sends (studio_id, outbox_id, event, user_id, channel, project_id, \
+            idempotency_key, status, send_after, payload, batch_items) \
+         values ($1, $2, 'client_decision', $3, 'email', $4, $5, 'queued', now(), $6, $7)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(outbox)
+    .bind(w.lead.as_uuid())
+    .bind(w.p1.as_uuid())
+    .bind(format!("k:{}", Uuid::now_v7()))
+    .bind(json!({
+        "title": text, "body": text, "email_subject": text, "email_text": text,
+        "email_html": format!(
+            "<p>{html_name} confirmed</p><a href=\"https://portal.test/n/Ram\">Ram@other.test</a> {}",
+            domain::notify::wording::escape_html(&text)
+        ),
+        "whatsapp": {"template": "xp_Ram", "params": [name, text]},
+        "first_name": "Lena",
+    }))
+    .bind(json!([{"key": "task:Ram", "kind": "Ram", "id": "Ram", "item": text}]))
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+}
+
+/// Every stored string of the notification tables, decoded (no JSON escapes).
+async fn notification_strings(w: &World) -> Vec<(String, String)> {
+    fn walk(path: &str, v: &Value, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::String(s) => out.push((path.to_string(), s.clone())),
+            Value::Array(a) => a.iter().for_each(|x| walk(path, x, out)),
+            Value::Object(o) => o.iter().for_each(|(k, x)| walk(k, x, out)),
+            _ => {}
+        }
+    }
+    let rows: Vec<Value> = sqlx::query_scalar(
+        "select jsonb_build_object('data', data) from app.notify_outbox \
+         union all select jsonb_build_object('title', title, 'body', body, 'target', target) from app.notifications \
+         union all select jsonb_build_object('payload', payload, 'batch', batch_items) from app.notify_sends",
+    )
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap();
+    let mut out = Vec::new();
+    rows.iter().for_each(|r| walk("", r, &mut out));
+    out
+}
+
+async fn assert_only_they_are_gone(w: &World, name: &str, n: usize) {
+    const TECHNICAL: [&str; 5] = ["kind", "key", "id", "template", "target"];
+    let html_name = domain::notify::wording::escape_html(name);
+    let html_by = domain::notify::wording::escape_html(BYSTANDERS);
+    let strings = notification_strings(w).await;
+    assert!(strings.len() > 12, "the other people's rows stay");
+    for (key, s) in &strings {
+        if TECHNICAL.contains(&key.as_str()) {
+            assert!(!s.contains("Former"), "{name}: {key} changed: {s}");
+            continue;
+        }
+        if s.contains("frame") {
+            assert!(
+                s.contains(BYSTANDERS) || s.contains(&html_by),
+                "{name}: {key} lost something that is not theirs: {s}"
+            );
+        }
+        let rest = s
+            .replace(BYSTANDERS, "")
+            .replace(&html_by, "")
+            .replace("https://portal.test/n/Ram\">Ram@other.test", "");
+        for mine in [
+            name.to_string(),
+            html_name.clone(),
+            format!("98123456{n:02}"),
+            format!("98123 456{n:02}"),
+        ] {
+            assert!(
+                !rest.contains(&mine),
+                "{name}: {key} still says {mine}: {s}"
+            );
+        }
+        assert!(
+            !rest.to_lowercase().contains(&format!("mail{n}@other.test")),
+            "{name}: {key}: {s}"
+        );
+    }
+    assert!(
+        strings
+            .iter()
+            .any(|(k, s)| k == "title" && s == "Former client member confirmed the plan"),
+        "{name}: {strings:?}"
+    );
+}
+
+const NAMES: [&str; 11] = [
+    "Ram",
+    "Ani",
+    "Dev",
+    "Al",
+    "D'Ani",
+    "Kit \"Ani\" O'Brien",
+    "José Ñandú",
+    "प्रिया",
+    "Ram & Co <x>",
+    "Ravi (R.) \\ Rao*",
+    "Zoë",
+];
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_replaces_whole_names_and_contacts_only(pool: PgPool) {
+    let w = world(pool).await;
+    for (n, name) in NAMES.iter().enumerate() {
+        let user = named_client(&w, name, n + 10).await;
+        copies_about(&w, user, name, n + 10).await;
+        let i = EraseInput {
+            user,
+            confirm_name: name.to_string(),
+            reason: "Asked by email".into(),
+            redact: vec![],
+        };
+        assert_eq!(
+            erase_as(&w, w.admin, i).await.unwrap(),
+            EraseOutcome::Erased { redacted: 0 },
+            "{name}"
+        );
+        assert_only_they_are_gone(&w, name, n + 10).await;
+        for t in ["notify_sends", "notifications", "notify_outbox"] {
+            sqlx::query(&format!("delete from app.{t}"))
+                .execute(&w.db.admin)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// Erase, restore an older dump (the values and the copies are back), reapply, twice.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reapply_replaces_whole_names_and_contacts_only(pool: PgPool) {
+    let w = world(pool).await;
+    for (n, name) in NAMES.iter().enumerate() {
+        let user = named_client(&w, name, n + 10).await;
+        copies_about(&w, user, name, n + 10).await;
+        let mut tx = w.db.app.begin().await.unwrap();
+        db::tx::set_local_user(&mut tx, w.admin).await.unwrap();
+        let i = EraseInput {
+            user,
+            confirm_name: name.to_string(),
+            reason: "Asked by email".into(),
+            redact: vec![],
+        };
+        erase(&mut tx, w.admin, &i, t0()).await.unwrap();
+        tx.rollback().await.unwrap();
+        // The ledger restore.sh carries over the restore.
+        sqlx::query(
+            "insert into app.privacy_requests (studio_id, kind, subject_user, record_ids, at, by_user, reason) \
+             values ($1, 'erasure', $2, '{}', $3, $4, 'Asked by email')",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(user.as_uuid())
+        .bind(t0())
+        .bind(w.admin.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+        for _ in 0..2 {
+            sqlx::query("select app.privacy_reapply()")
+                .execute(&w.db.admin)
+                .await
+                .unwrap();
+            assert_only_they_are_gone(&w, name, n + 10).await;
+        }
+        for t in ["notify_sends", "notifications", "notify_outbox"] {
+            sqlx::query(&format!("delete from app.{t}"))
+                .execute(&w.db.admin)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// The replacement is longer than the name: text near the column limits is clipped, not refused.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_survives_text_at_the_column_limits(pool: PgPool) {
+    let w = world(pool).await;
+    let user = named_client(&w, "Ram", 10).await;
+    for (title, body) in [
+        ("Ram ".repeat(125), "Ram ".repeat(1000)),
+        (
+            format!("{}Ram", "x ".repeat(248)),
+            format!("{} Ram", "é".repeat(3996)),
+        ),
+    ] {
+        sqlx::query(
+            "insert into app.notifications (studio_id, user_id, event, category, project_id, title, body, created_at) \
+             values ($1, $2, 'client_decision', 'client_answers', $3, $4, $5, now())",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(w.lead.as_uuid())
+        .bind(w.p1.as_uuid())
+        .bind(title)
+        .bind(body)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let i = EraseInput {
+        user,
+        confirm_name: "Ram".into(),
+        reason: "Asked by email".into(),
+        redact: vec![],
+    };
+    assert_eq!(
+        erase_as(&w, w.admin, i).await.unwrap(),
+        EraseOutcome::Erased { redacted: 0 }
+    );
+    let (left, longest, longest_body): (i64, i32, i32) = sqlx::query_as(
+        "select count(*) filter (where title ~ 'Ram' or body ~ 'Ram'), max(char_length(title)), \
+                max(char_length(body)) from app.notifications",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!((left, longest, longest_body), (0, 500, 4000));
+}
+
+/// A one-word name is common: it is taken out only of rows linked to the person, and never out
+/// of somebody else's longer name or a project's name. Contacts are theirs alone: anywhere.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasure_leaves_other_people_and_projects_alone(pool: PgPool) {
+    let w = world(pool).await;
+    let user = named_client(&w, "Ram", 10).await;
+    w.s.staff("Ram Kumar", "ram.kumar@xperie.nz", w.roles.artist)
+        .await
+        .unwrap();
+    sqlx::query("update app.projects set name = 'Ram Mandir film' where id = $1")
+        .bind(w.p1.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    for (p, title) in [
+        (w.p1, "Ram Mandir film: Ram Kumar answered Ram"),
+        (w.p2, "Ram confirmed the plan, mail10@other.test"),
+    ] {
+        sqlx::query(
+            "insert into app.notifications (studio_id, user_id, event, category, project_id, title, created_at) \
+             values ($1, $2, 'client_decision', 'client_answers', $3, $4, now())",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(w.lead.as_uuid())
+        .bind(p.as_uuid())
+        .bind(title)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let i = EraseInput {
+        user,
+        confirm_name: "Ram".into(),
+        reason: "Asked by email".into(),
+        redact: vec![],
+    };
+    erase_as(&w, w.admin, i).await.unwrap();
+    let titles: Vec<String> =
+        sqlx::query_scalar("select title from app.notifications order by title")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(
+        titles,
+        [
+            "Ram confirmed the plan, [erased]",
+            "Ram Mandir film: Ram Kumar answered Former client member",
+        ]
+    );
+}

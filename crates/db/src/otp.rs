@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 /// Send limits checked atomically by [`reserve_send`] (SEC-2 ruling): per identifier and
 /// browser, under a looser ceiling per identifier across browsers, and per client IP. A known
-/// device (a browser the person signed in with before) skips both identifier limits; the IP
-/// limit applies to everyone.
+/// device (a browser the person signed in with before) skips both identifier limits and has the
+/// ceiling to itself (`global_max` per device); the IP limit applies to everyone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SendLimits {
     pub browser_window: Duration,
@@ -18,6 +18,27 @@ pub struct SendLimits {
     pub global_max: i32,
     pub ip_window: Duration,
     pub ip_max: i32,
+}
+
+/// What a verified known-device cookie names (XSEC-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KnownDevice {
+    pub user: UserId,
+    /// Random per sign-in: throttles of the device count against it.
+    pub device: Uuid,
+    /// The person's `known_device_gen` when the cookie was made; an older one is unknown.
+    pub generation: i32,
+}
+
+/// The generation a new known-device cookie of `user` carries.
+pub async fn known_device_generation<'e>(
+    ex: impl PgExecutor<'e>,
+    user: UserId,
+) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar("select coalesce(app.auth_known_device_gen($1), 0)")
+        .bind(user.as_uuid())
+        .fetch_one(ex)
+        .await
 }
 
 /// What [`reserve_send`] decided.
@@ -31,8 +52,8 @@ pub struct SendReservation {
 }
 
 /// Check the send limits at `now` and, when within them, record a send from the browser
-/// `binding` (the hash of its bind cookie). `known_user` is the user a verified known-device
-/// cookie names; when `identifier` is theirs the identifier limits do not apply. `ip` is a
+/// `binding` (the hash of its bind cookie). `known` is what a verified known-device cookie
+/// names; when `identifier` is theirs only the device's own ceiling applies. `ip` is a
 /// textual IP address; `None` skips the per-IP limit.
 #[allow(clippy::too_many_arguments)]
 pub async fn reserve_send<'e>(
@@ -41,19 +62,21 @@ pub async fn reserve_send<'e>(
     identifier: &str,
     ip: Option<&str>,
     binding: &[u8],
-    known_user: Option<UserId>,
+    known: Option<KnownDevice>,
     now: DateTime<Utc>,
     limits: SendLimits,
 ) -> Result<SendReservation, sqlx::Error> {
     let (allowed, alert): (bool, Option<Uuid>) = sqlx::query_as(
-        "select allowed, alert_user from app.auth_otp_reserve_send(         $1, $2, $3::inet, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        "select allowed, alert_user from app.auth_otp_reserve_send(         $1, $2, $3::inet, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
     )
     .bind(studio.as_uuid())
     .bind(identifier)
     .bind(ip)
     .bind(now)
     .bind(binding)
-    .bind(known_user.map(|u| u.as_uuid()))
+    .bind(known.map(|k| k.user.as_uuid()))
+    .bind(known.map(|k| k.device))
+    .bind(known.map(|k| k.generation))
     .bind(limits.browser_window)
     .bind(limits.browser_max)
     .bind(limits.global_window)
@@ -179,8 +202,9 @@ fn as_i32(n: i64) -> i32 {
 /// One verification attempt at `now`. `Verified` (and the challenge consumed) only when the code
 /// hash and the browser binding both match an unexpired, unconsumed challenge and no throttle of
 /// `cap` refuses. Every counted attempt on a live challenge counts; the `max_attempts`-th
-/// failure burns it. `known_user` is the user a verified known-device cookie names: when the
-/// challenge's identifier is theirs, the cross-browser throttles do not apply.
+/// failure burns it. `known` is what a verified known-device cookie names: when the
+/// challenge's identifier is theirs, the cross-browser throttles do not apply and `cap.max` also
+/// counts per device.
 ///
 /// Run it on the pool (autocommit), never inside a transaction that may roll back, or the
 /// attempt count is lost.
@@ -190,13 +214,13 @@ pub async fn verify<'e>(
     challenge_id: Uuid,
     code_hash: &[u8],
     browser_binding: &[u8],
-    known_user: Option<UserId>,
+    known: Option<KnownDevice>,
     now: DateTime<Utc>,
     max_attempts: i32,
     cap: FailureCap,
 ) -> Result<VerifyOutcome, sqlx::Error> {
     let row: Option<VerifyRow> = sqlx::query_as(
-        "select outcome, studio_id, identifier, channel, alert_user, retry_after          from app.auth_verify_otp($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        "select outcome, studio_id, identifier, channel, alert_user, retry_after          from app.auth_verify_otp($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
     )
     .bind(challenge_id)
     .bind(code_hash)
@@ -205,9 +229,11 @@ pub async fn verify<'e>(
     .bind(max_attempts)
     .bind(as_i32(cap.max))
     .bind(cap.window)
-    .bind(known_user.map(|u| u.as_uuid()))
+    .bind(known.map(|k| k.user.as_uuid()))
     .bind(as_i32(cap.slow_after))
     .bind(as_i32(cap.stop_after))
+    .bind(known.map(|k| k.device))
+    .bind(known.map(|k| k.generation))
     .fetch_optional(ex)
     .await?;
     Ok(match row {

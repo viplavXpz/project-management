@@ -7,6 +7,11 @@
 -- `project_archived`, which the API answers `422 project_archived`. The worker, the notifier
 -- and the migrator are not the request path and are not held back. Un-archiving is the one
 -- project update that is allowed.
+--
+-- Taking access away is always allowed (XSEC-1, XSEC-2): a person is marked removed, an
+-- invitation is revoked, and (only while a person's access is being ended, which
+-- db::review_core::allow_access_removal marks) their assignments go. Exactly those changes: adding
+-- someone, bringing them back, changing a role or extending an invitation stays refused.
 
 -- Whether a project is archived, whatever the caller's row-level view.
 create function app.project_is_archived(p_id uuid) returns boolean
@@ -24,6 +29,8 @@ language plpgsql
 as $$
 declare
     pid uuid;
+    v_old jsonb;
+    v_new jsonb;
 begin
     -- The request path only; and not while taking something back, which is always allowed on an
     -- archived project (withdrawing a final, withdrawing a request): those db functions set
@@ -36,6 +43,30 @@ begin
             raise exception 'project_archived' using errcode = 'P0001';
         end if;
         return new;
+    end if;
+    -- A removal of access changes the named column and nothing else (and the touch time).
+    if tg_op = 'UPDATE' then
+        v_old := to_jsonb(old) - 'updated_at';
+        v_new := to_jsonb(new) - 'updated_at';
+        if tg_table_name = 'project_members' and v_new ->> 'status' = 'removed'
+           and v_new - 'status' = v_old - 'status' then
+            return new;
+        end if;
+        if tg_table_name = 'invitations' and v_old ->> 'revoked_at' is null
+           and v_new ->> 'revoked_at' is not null
+           and v_new - 'revoked_at' = v_old - 'revoked_at' then
+            return new;
+        end if;
+    end if;
+    if coalesce(current_setting('app.archived_ok', true), '') = 'remove_access' then
+        if tg_table_name = 'milestone_assignees' and tg_op = 'DELETE' then
+            return old;
+        end if;
+        if tg_table_name = 'tasks' and tg_op = 'UPDATE'
+           and v_new ->> 'assignee_user_id' is null
+           and v_new - 'assignee_user_id' = v_old - 'assignee_user_id' then
+            return new;
+        end if;
     end if;
     pid := (to_jsonb(coalesce(new, old)) ->> tg_argv[0])::uuid;
     if pid is not null and app.project_is_archived(pid) then

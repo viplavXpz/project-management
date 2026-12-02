@@ -789,3 +789,76 @@ async fn preview_as_a_role_refuses_client_roles_and_non_admins(pool: PgPool) {
         .await;
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
+
+/// XSEC-7: a role preview ends when the role becomes stronger than the previewer, and its
+/// entries name the role, not the Admin.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn role_preview_ends_when_the_role_gets_stronger(pool: PgPool) {
+    let w = world(pool).await;
+    let s = &w.h.studio;
+    let all = Some(ProjectScope::All);
+    let previewer = s
+        .role(
+            Side::Studio,
+            "Previewer",
+            all,
+            &[Cap::PreviewAsUse, Cap::ProjectView],
+        )
+        .await
+        .unwrap();
+    let weak = s
+        .role(Side::Studio, "Weak", all, &[Cap::ProjectView])
+        .await
+        .unwrap();
+    let pat = s.staff("Pat", "pat@xperie.nz", previewer).await.unwrap();
+    let pat_token = w.h.session_for(pat).await;
+    let uri = format!("/api/admin/preview/role/{weak}");
+    let start = async || {
+        let res = w
+            .send(
+                Method::POST,
+                &uri,
+                Some(&cookie_header(&pat_token, None)),
+                None,
+            )
+            .await;
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let cookies = set_cookies(&res);
+        (
+            cookie_value(&cookies, "xp_session").unwrap(),
+            cookie_value(&cookies, "xp_session_admin").unwrap(),
+        )
+    };
+    let (token, admin) = start().await;
+    assert_eq!(w.me(&token).await.status(), StatusCode::OK);
+    let cookie = cookie_header(&token, Some(&admin));
+    let res = w
+        .send(Method::POST, "/api/admin/preview/exit", Some(&cookie), None)
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let about: Vec<(String, String, Option<uuid::Uuid>)> = sqlx::query_as(
+        "select action, target_type, target_id from app.audit_events \
+         where action in ('preview.viewed', 'preview.ended') order by id",
+    )
+    .fetch_all(&w.h.db.admin)
+    .await
+    .unwrap();
+    let role = Some(weak.as_uuid());
+    assert_eq!(
+        about,
+        [
+            ("preview.viewed".into(), "role".into(), role),
+            ("preview.ended".into(), "role".into(), role)
+        ]
+    );
+
+    let (token, _) = start().await;
+    s.set_role_caps(weak, &[Cap::ProjectView, Cap::AuditView])
+        .await
+        .unwrap();
+    assert_eq!(
+        w.me(&token).await.status(),
+        StatusCode::UNAUTHORIZED,
+        "the very next request"
+    );
+}

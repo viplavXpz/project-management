@@ -145,8 +145,10 @@ Contract C7-3. Plan 8 owns `crates/db/src/privacy.rs`; Plan 7 adds one line to e
   still in `app.users` for the opt-out tombstone. It must not log it. Since migration 0038 its data side is `app.notify_forget_core`,
   which `app.privacy_reapply()` also replays after a restore (before the erasure core, while the
   restored row still holds the name, email and phone). Besides the person's own notification
-  rows it scrubs their name, email and phone (text matches, case-insensitive; phone with or
-  without spaces and dashes) from `notify_outbox.data`, other people's in-app notices
+  rows it scrubs their email and phone (whole tokens; phone with or without spaces and dashes)
+  everywhere, and their name (whole word, as written; never inside links, addresses, longer names
+  or project names) in rows linked to them (their projects, their actions, or about them), from
+  `notify_outbox.data`, other people's in-app notices
   (title and body) and queued message payloads, and blanks the forwarded text of their WhatsApp
   replies (their notice body becomes the removal text; unsent emails of it are cancelled).
 

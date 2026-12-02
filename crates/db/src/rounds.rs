@@ -708,7 +708,8 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     })
 }
 
-/// The decision note of an extra round closed by the version's approval (CLIENT-9).
+/// The decision note of an extra round closed by the version's approval (CLIENT-9), as the
+/// database writes it (`app.extra_round_approved_note`).
 pub const APPROVED_NOTE: &str = "the version was approved";
 
 /// CLIENT-9 (coordinator ruling): once the review is complete, a pending extra-round request of
@@ -722,9 +723,8 @@ async fn close_extra_on_approval(
     now: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
     let closed: Vec<(Uuid, Uuid, i32, Vec<Uuid>)> =
-        sqlx::query_as("select * from app.close_extra_on_approval($1, $2, $3)")
+        sqlx::query_as("select * from app.close_extra_on_approval($1, $2)")
             .bind(milestone.as_uuid())
-            .bind(APPROVED_NOTE)
             .bind(now)
             .fetch_all(&mut *c)
             .await?;

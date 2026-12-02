@@ -1455,7 +1455,7 @@
           "auth"
         ],
         "summary": "Delete the session (if any) and clear the cookie. Always `204`.",
-        "description": "During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and\nboth cookies are cleared: signing out signs the person out, not just the preview.",
+        "description": "During a preview the Admin's own session (saved in `xp_session_admin`) is deleted too and\nboth cookies are cleared: signing out signs the person out, not just the preview. The browser\nalso stops being a known device (XSEC-5: the next person on it is a stranger).",
         "operationId": "sign_out",
         "responses": {
           "204": {

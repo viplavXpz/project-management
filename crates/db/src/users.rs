@@ -234,6 +234,8 @@ pub async fn deactivate(
     }
     crate::sessions::revoke_for_user(&mut *conn, user).await?;
     if newly.is_some() {
+        // Also on archived projects (XSEC-1): a person's access can always be ended.
+        crate::review_core::allow_access_removal(conn).await?;
         remove_assignments(conn, user, now).await?;
         end_studio_memberships(conn, user).await?;
     }

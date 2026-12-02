@@ -31,7 +31,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			get<CommentsStudio>(`/versions/${vid}/comments`).then((x) => x ?? null)
 		]);
 		const milestone = milestones.find((m) => m.id === version.milestone_id) ?? null;
-		return { side: 'studio' as const, id: params.id, project, version, siblings, milestone, comments, can: [...caps], me: locals.me.user_id, previewing: !!locals.me.preview_of };
+		return { viewer: locals.me?.user_id ?? '', side: 'studio' as const, id: params.id, project, version, siblings, milestone, comments, can: [...caps], me: locals.me.user_id, previewing: !!locals.me.preview_of };
 	}
 
 	const [project, version] = await Promise.all([
@@ -44,5 +44,5 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		get<CommentsClient>(`/versions/${vid}/comments`).then((x) => x ?? null)
 	]);
 	const milestone = milestones.find((m) => m.id === version.milestone_id) ?? null;
-	return { side: 'client' as const, id: params.id, project, version, siblings, milestone, comments, can: [...caps] };
+	return { viewer: locals.me?.user_id ?? '', side: 'client' as const, id: params.id, project, version, siblings, milestone, comments, can: [...caps] };
 };

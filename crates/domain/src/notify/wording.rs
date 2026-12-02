@@ -415,42 +415,90 @@ pub fn reminder_line(
     (format!("{project}: {what} {verb}{when}"), when)
 }
 
-/// A client's WhatsApp text forwarded to the studio, with its links made inert (SEC-10): the
-/// scheme reads `hxxp`, and the dots of the address are bracketed, so no mail client or chat
-/// turns it into a link a studio person might click without thinking.
-pub fn defang_links(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut first = true;
-    for line in text.split('\n') {
-        if !first {
-            out.push('\n');
+/// Whether a mail client or chat may turn `word` into a link: a scheme (`https://x`,
+/// `mailto:x`), `www.`, a bare domain or an address (`evil.com`, `a@b.io`), or an IPv4 address.
+fn linkable(word: &str) -> bool {
+    let chars: Vec<char> = word.chars().collect();
+    let dot = |c: char| matches!(c, '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}');
+    if word.contains("://") || word.contains('@') {
+        return true;
+    }
+    // `mailto:`, `tel:`, `javascript:`, ... directly followed by something.
+    if let Some((scheme, rest)) = word.split_once(':')
+        && scheme
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .len()
+            >= 3
+        && scheme
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .chars()
+            .all(|c| c.is_ascii_alphabetic())
+        && !rest.is_empty()
+    {
+        return true;
+    }
+    let mut numeric_dots = 0;
+    for (i, &c) in chars.iter().enumerate() {
+        if !dot(c) || i == 0 || !chars[i - 1].is_alphanumeric() {
+            continue;
         }
-        first = false;
-        let mut words = line.split(' ').peekable();
-        while let Some(word) = words.next() {
-            let lower = word.to_ascii_lowercase();
-            if lower.contains("://") || lower.starts_with("www.") {
-                let mut w = word.replace('.', "[.]");
-                for (from, to) in [
-                    ("https", "hxxps"),
-                    ("http", "hxxp"),
-                    ("HTTPS", "hxxps"),
-                    ("HTTP", "hxxp"),
-                ] {
-                    if w.starts_with(from) {
-                        w = format!("{to}{}", &w[from.len()..]);
-                        break;
-                    }
-                }
-                out.push_str(&w);
-            } else {
-                out.push_str(word);
-            }
-            if words.peek().is_some() {
-                out.push(' ');
-            }
+        let after: Vec<char> = chars[i + 1..]
+            .iter()
+            .copied()
+            .take_while(|c| c.is_alphanumeric() || *c == '-')
+            .collect();
+        if after.len() >= 2 && after.iter().any(|c| c.is_alphabetic()) {
+            return true;
+        }
+        if !after.is_empty() && after.iter().all(char::is_ascii_digit) {
+            numeric_dots += 1;
         }
     }
+    numeric_dots >= 3
+}
+
+/// A client's WhatsApp text forwarded to the studio, with its links made inert (SEC-10,
+/// XSEC-13): `http` reads `hxxp`, and the dots, `@` and `scheme:` of anything a mail client or
+/// chat could make clickable are bracketed, so no studio person follows one without thinking.
+pub fn defang_links(text: &str) -> String {
+    let defang = |word: &str| -> String {
+        if !linkable(word) {
+            return word.to_string();
+        }
+        let mut w = String::with_capacity(word.len() + 8);
+        for c in word.chars() {
+            match c {
+                '.' | '\u{3002}' | '\u{FF0E}' | '\u{FF61}' => w.push_str("[.]"),
+                '@' => w.push_str("[@]"),
+                c => w.push(c),
+            }
+        }
+        // ASCII case folding keeps every byte position.
+        let lower = w.to_ascii_lowercase();
+        if let Some(at) = lower.find("http")
+            && lower[at..].contains("://")
+        {
+            w.replace_range(at..at + 4, "hxxp");
+            if lower[at..].starts_with("https") {
+                w.replace_range(at + 4..at + 5, "s");
+            }
+        } else if let Some(at) = w.find(':') {
+            w.replace_range(at..=at, "[:]");
+        }
+        w
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    for c in text.chars() {
+        if c.is_whitespace() {
+            out.push_str(&defang(&word));
+            word.clear();
+            out.push(c);
+        } else {
+            word.push(c);
+        }
+    }
+    out.push_str(&defang(&word));
     out
 }
 
@@ -1567,6 +1615,27 @@ mod tests {
             "no links, just 3.5 days"
         );
         assert_eq!(defang_links("a\nHTTP://X.IO"), "a\nhxxp://X[.]IO");
+        // XSEC-13: what a mail client links on its own, and lookalike dots.
+        for (text, inert) in [
+            ("go to evil.com, now", "go to evil[.]com, now"),
+            ("(https://evil.io)", "(hxxps://evil[.]io)"),
+            ("mail a.b@evil.io", "mail a[.]b[@]evil[.]io"),
+            ("mailto:a@evil.io", "mailto[:]a[@]evil[.]io"),
+            ("tel:+919812345678", "tel[:]+919812345678"),
+            ("evil\u{3002}com/x", "evil[.]com/x"),
+            ("10.0.0.7/login\tevil.co", "10[.]0[.]0[.]7/login\tevil[.]co"),
+            ("ftp://evil.io", "ftp[:]//evil[.]io"),
+        ] {
+            assert_eq!(defang_links(text), inert, "{text}");
+        }
+        for plain in [
+            "Call at 14:30. Thanks.",
+            "V1.2 is 3.5 s long",
+            "e.g. the lobby",
+            "Note: ok",
+        ] {
+            assert_eq!(defang_links(plain), plain);
+        }
     }
 
     #[test]

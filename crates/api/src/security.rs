@@ -183,7 +183,8 @@ pub fn has_bad_strings(v: &Value) -> bool {
 /// Every error of the API is JSON (PERM-6, FUZZ-6): the extractors of axum (`Query`, `Path`,
 /// `Json` without the handler's own mapping) answer plain text, which the web client cannot read
 /// as an error code. A plain-text `4xx` becomes `400 {"error":"invalid_request"}` (naming the
-/// field when serde does), `413` becomes `too_large` and `415` `unsupported_media_type`.
+/// field when serde does); `401`, `403`, `404`, `405`, `408`, `413`, `415` and `429` keep their
+/// status (XSEC-13), each with its code, and their headers (`Allow`, `Retry-After`).
 pub async fn json_errors(req: Request, next: Next) -> Response {
     let res = next.run(req).await;
     let status = res.status();
@@ -195,18 +196,31 @@ pub async fn json_errors(req: Request, next: Next) -> Response {
     if !plain || !(status.is_client_error()) {
         return res;
     }
-    let (_, body) = res.into_parts();
+    let (parts, body) = res.into_parts();
     let text = to_bytes(body, 8 * 1024)
         .await
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    match status {
-        StatusCode::PAYLOAD_TOO_LARGE => refuse(StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
-        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
-            refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
+    let code = match status {
+        StatusCode::UNAUTHORIZED => "signed_out",
+        StatusCode::FORBIDDEN => "forbidden",
+        StatusCode::NOT_FOUND => "not_found",
+        StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+        StatusCode::REQUEST_TIMEOUT => "timeout",
+        StatusCode::PAYLOAD_TOO_LARGE => "too_large",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported_media_type",
+        StatusCode::TOO_MANY_REQUESTS => "rate_limited",
+        _ => {
+            return crate::error::ApiError::from_serde_message(&text).into_response();
         }
-        _ => crate::error::ApiError::from_serde_message(&text).into_response(),
+    };
+    let mut out = refuse(status, code);
+    for (name, value) in &parts.headers {
+        if *name != header::CONTENT_TYPE && *name != header::CONTENT_LENGTH {
+            out.headers_mut().append(name.clone(), value.clone());
+        }
     }
+    out
 }
 
 /// Refuse JSON bodies with control characters in any string. See the module documentation.
@@ -317,5 +331,41 @@ mod tests {
         assert!(!has_bad_strings(
             &json!({"a": "line\nnext\ttab\r\n", "n": 1, "z": null})
         ));
+    }
+
+    /// XSEC-13: a plain-text refusal keeps its status and headers; only the rest is a bad request.
+    #[tokio::test]
+    async fn plain_text_refusals_keep_their_status() {
+        use tower::ServiceExt;
+        for (status, want, code) in [
+            (401, 401, "signed_out"),
+            (403, 403, "forbidden"),
+            (404, 404, "not_found"),
+            (405, 405, "method_not_allowed"),
+            (408, 408, "timeout"),
+            (413, 413, "too_large"),
+            (415, 415, "unsupported_media_type"),
+            (429, 429, "rate_limited"),
+            (422, 400, "invalid_request"),
+        ] {
+            let app = axum::Router::new()
+                .route(
+                    "/",
+                    axum::routing::get(move || async move {
+                        let status = StatusCode::from_u16(status).unwrap();
+                        (status, [(header::RETRY_AFTER, "7")], "plain words")
+                    }),
+                )
+                .layer(axum::middleware::from_fn(json_errors));
+            let req = Request::get("/").body(axum::body::Body::empty()).unwrap();
+            let res = app.oneshot(req).await.unwrap();
+            assert_eq!(res.status().as_u16(), want, "{status}");
+            if want == status {
+                assert_eq!(res.headers()[header::RETRY_AFTER], "7");
+            }
+            let body = to_bytes(res.into_body(), 1024).await.unwrap();
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(v["error"], code);
+        }
     }
 }
