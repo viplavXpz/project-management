@@ -1926,3 +1926,48 @@ async fn admin_can_deactivate_themselves_when_another_admin_remains(pool: PgPool
     .await;
     expect_422(res, "last_admin").await;
 }
+
+/// Final review: a role counts people, not their project memberships.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_role_counts_each_person_once(pool: PgPool) {
+    let w = world(pool).await;
+    let h = &w.h;
+    let people = async || -> i64 {
+        let res = h
+            .call(Method::GET, "/api/admin/roles", Some(&w.asha_s), None)
+            .await;
+        let body = body_json(res).await;
+        let list = body.as_array().unwrap_or_else(|| panic!("{body}"));
+        list.iter()
+            .find(|r| r["id"] == json!(h.roles.client_lead))
+            .unwrap()["member_count"]
+            .as_i64()
+            .unwrap()
+    };
+    let before = people().await;
+    assert!(before > 0);
+    let riya: Uuid =
+        sqlx::query_scalar("select id from app.users where email = 'riya@kestrel.com'")
+            .fetch_one(&h.db.admin)
+            .await
+            .unwrap();
+    let kestrel: Uuid = sqlx::query_scalar("select client_company_id from app.projects limit 1")
+        .fetch_one(&h.db.admin)
+        .await
+        .unwrap();
+    let second = h
+        .studio
+        .project(kestrel.into(), "P9", "Second film")
+        .await
+        .unwrap();
+    h.studio
+        .member(
+            second,
+            riya.into(),
+            Some(h.roles.client_lead),
+            MemberStatus::Active,
+        )
+        .await
+        .unwrap();
+    assert_eq!(people().await, before);
+}
