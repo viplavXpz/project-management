@@ -371,6 +371,19 @@ async fn xp_notifier_cannot_read_sessions_or_drafts(pool: PgPool) {
             "{table}: {err}"
         );
     }
+    // It may ask who has a live invitation (the daily summary's "not signed in yet", 0044), never
+    // where one was sent.
+    let columns: String = sqlx::query_scalar(
+        "select pg_get_function_result('app.live_client_invitations(uuid[])'::regprocedure)",
+    )
+    .fetch_one(&notifier)
+    .await
+    .unwrap();
+    assert!(!columns.contains("identifier"), "{columns}");
+    sqlx::query("select * from app.live_client_invitations('{}'::uuid[])")
+        .execute(&notifier)
+        .await
+        .unwrap();
     // Business tables are read-only for it.
     let err = sqlx::query("update app.projects set name = 'x'")
         .execute(&notifier)

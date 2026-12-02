@@ -234,7 +234,7 @@
 <div class="head">
 	<h1>{project.name}</h1>
 	<div class="badges">
-		<HealthBadge health={project.health} />
+		<HealthBadge health={project.late ? 'late' : 'on_track'} />
 		<span>{project.delivery_date ? `Delivery ${formatDay(project.delivery_date)}` : 'Delivery date to be agreed'}</span>
 	</div>
 </div>

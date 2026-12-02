@@ -252,11 +252,7 @@ fn studio_entry(
     extra_request_id: Option<Uuid>,
     today: NaiveDate,
 ) -> MilestoneReviewStudio {
-    let overdue = (r.state == ReviewState::WithClient)
-        .then_some(r.feedback_due_on)
-        .flatten()
-        .map(|due| (today - due).num_days())
-        .filter(|d| *d > 0);
+    let overdue = r.client_overdue_days(today);
     MilestoneReviewStudio {
         milestone_id: r.milestone_id.as_uuid(),
         milestone_name: r.milestone_name,

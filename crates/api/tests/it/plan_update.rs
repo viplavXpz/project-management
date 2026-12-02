@@ -467,7 +467,11 @@ async fn client_health_ignores_internal_overruns_and_drafts_are_never_late(pool:
         "at_risk",
         "studio-only signal"
     );
-    assert_eq!(project(&w, w.p1, &w.riya_s).await["health"], "on_track");
+    let client = project(&w, w.p1, &w.riya_s).await;
+    assert!(
+        client.get("health").is_none() && client.get("late").is_none(),
+        "{client}"
+    );
 
     // P2: a never-sent draft whose delivery's planned end has passed.
     w.h.studio

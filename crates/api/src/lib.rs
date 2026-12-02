@@ -115,6 +115,7 @@ pub fn build_app(state: AppState) -> axum::Router {
         // Plan 6 client home and progress.
         .merge(routes::client_progress::router())
         .merge(routes::client_home::router())
+        .merge(routes::studio_home::router())
         .merge(openapi::router());
     #[cfg(feature = "test-endpoints")]
     let app = app

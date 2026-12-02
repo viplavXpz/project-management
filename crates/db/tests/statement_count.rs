@@ -1,5 +1,5 @@
-//! Plan 6 verification: the client home makes a fixed number of statements, however many
-//! projects the person has. Its own test binary: the statement counter is a `tracing`
+//! Plan 6 verification and UX redesign S2: the client home, the studio home and the project page
+//! make a fixed number of statements, however many projects and milestones there are. Its own test binary: the statement counter is a `tracing`
 //! subscriber, and other tests' callsites would otherwise race with it.
 
 use chrono::{DateTime, TimeZone, Utc};
@@ -24,7 +24,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StatementCount {
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
-async fn home_projects_runs_a_fixed_number_of_statements(pool: PgPool) {
+async fn homes_run_a_fixed_number_of_statements(pool: PgPool) {
     use tracing_subscriber::layer::SubscriberExt;
     let db = TestDb::new(pool).await.unwrap();
     let s = db.studio("Xperienz").await.unwrap();
@@ -59,4 +59,49 @@ async fn home_projects_runs_a_fixed_number_of_statements(pool: PgPool) {
         "one detailed project and 21 must cost the same statements (counted {counts:?})"
     );
     assert!(counts[1] <= 20, "{counts:?} statements for the home");
+
+    // UX redesign S2: the studio home (21 projects) costs what one project's lists cost, and a
+    // project page with 40 milestones what one with 8 does. In this test, not its own: two
+    // counters at once race for the callsites.
+    let lena = {
+        let clock = domain::clock::FixedClock::new(now());
+        let mut c = db.admin.acquire().await.unwrap();
+        let id: uuid::Uuid = sqlx::query_scalar(
+            "select m.user_id from app.studio_memberships m \
+             join app.roles r on r.id = m.role_id where r.builtin_key = 'lead' limit 1",
+        )
+        .fetch_one(&mut *c)
+        .await
+        .unwrap();
+        db::principal_loader::load_principal(&mut c, domain::ids::UserId(id), &clock)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let count = || counter.0.load(std::sync::atomic::Ordering::SeqCst);
+    let mut counts = Vec::new();
+    for only in [Some(big.projects[0]), Some(big.long_run), None] {
+        let before = count();
+        let home = with_user_read_only(&db.app, lena.user_id, async |c| {
+            let home = db::studio_home::load(c, &lena, only, now()).await?;
+            if let Some(p) = only {
+                db::studio_home::milestone_extras(c, p).await?;
+            }
+            Ok::<_, sqlx::Error>(home)
+        })
+        .await
+        .unwrap();
+        assert_eq!(home.running.len(), if only.is_some() { 1 } else { 21 });
+        assert!(!home.waiting.is_empty());
+        counts.push(count() - before);
+    }
+    println!("studio: one project, 40 milestones, the home: {counts:?}");
+    // The first project has a date change waiting, which reads the studio's calendar once more.
+    assert!(counts[1] <= counts[0], "8 and 40 milestones: {counts:?}");
+    assert_eq!(
+        counts[2] + 3,
+        counts[0],
+        "21 projects cost what one does (a page has three more): {counts:?}"
+    );
+    assert!(counts[2] <= 40, "{counts:?} statements for the studio home");
 }

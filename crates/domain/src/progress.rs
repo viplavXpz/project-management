@@ -8,7 +8,7 @@
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::ids::VersionId;
+use crate::ids::{MilestoneId, VersionId};
 use crate::on_behalf::Channel;
 use crate::planning::{MilestoneKind, WorkStatus};
 use crate::review::ReviewState;
@@ -16,6 +16,7 @@ use crate::review::ReviewState;
 /// One milestone as the client reads the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MilestoneLine {
+    pub id: MilestoneId,
     pub name: String,
     pub kind: MilestoneKind,
     pub status: WorkStatus,
@@ -54,6 +55,7 @@ pub fn next_from_us(lines: &[MilestoneLine]) -> Option<NextFromUs> {
 /// A review milestone's current shared version (D12).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenCandidate {
+    pub milestone: MilestoneId,
     pub milestone_name: String,
     pub position: i32,
     pub version: VersionId,
@@ -69,6 +71,40 @@ pub struct SeenCandidate {
 /// The candidate shared most recently; ties go to the later position.
 pub fn latest_seen(c: &[SeenCandidate]) -> Option<&SeenCandidate> {
     c.iter().max_by_key(|s| (s.shared_on, s.position))
+}
+
+/// Where one step stands for the client, in the client's words. Worked out from the review when
+/// there is one ("With you" rather than "In progress").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineState {
+    NotStarted,
+    InProgress,
+    /// A version waits for the client's feedback or approval.
+    WithYou,
+    /// The client sent feedback; the studio works on it or answers an extra round.
+    WithStudio,
+    Approved,
+    Done,
+}
+
+/// The state of a step from its milestone and the review of its latest shared version.
+pub fn timeline_state(
+    kind: MilestoneKind,
+    status: WorkStatus,
+    review: Option<ReviewState>,
+) -> TimelineState {
+    match (review, status) {
+        (Some(ReviewState::Approved), _) if kind == MilestoneKind::Review => {
+            TimelineState::Approved
+        }
+        (_, WorkStatus::Done) => TimelineState::Done,
+        (Some(ReviewState::WithClient), _) => TimelineState::WithYou,
+        (Some(ReviewState::WithStudio | ReviewState::ExtraPending), _) => TimelineState::WithStudio,
+        // The delivery's own last look was approved: the files are still to come.
+        (Some(ReviewState::Approved), _) | (_, WorkStatus::InProgress) => TimelineState::InProgress,
+        (_, WorkStatus::NotStarted) => TimelineState::NotStarted,
+    }
 }
 
 /// One milestone on the progress line. `current` marks the first milestone that is not done;
@@ -110,6 +146,7 @@ mod tests {
 
     fn line(name: &str, kind: MilestoneKind, status: WorkStatus, position: i32) -> MilestoneLine {
         MilestoneLine {
+            id: MilestoneId::new(),
             name: name.to_string(),
             kind,
             status,
@@ -222,6 +259,7 @@ mod tests {
 
     fn seen(name: &str, position: i32, shared: u32) -> SeenCandidate {
         SeenCandidate {
+            milestone: MilestoneId::new(),
             milestone_name: name.to_string(),
             position,
             version: VersionId::new(),
@@ -243,6 +281,30 @@ mod tests {
     }
 
     use WorkStatus::{Done, InProgress, NotStarted};
+
+    #[test]
+    fn a_step_says_what_its_review_says() {
+        use MilestoneKind::{Delivery, Internal, Review};
+        use ReviewState as R;
+        use TimelineState as T;
+        for (kind, status, review, want) in [
+            (Review, NotStarted, None, T::NotStarted),
+            (Review, NotStarted, Some(R::WithClient), T::WithYou),
+            (Review, InProgress, Some(R::WithStudio), T::WithStudio),
+            (Review, InProgress, Some(R::ExtraPending), T::WithStudio),
+            (Review, Done, Some(R::Approved), T::Approved),
+            (Review, Done, None, T::Done),
+            (Internal, InProgress, None, T::InProgress),
+            (Delivery, InProgress, Some(R::Approved), T::InProgress),
+            (Delivery, Done, Some(R::Approved), T::Done),
+        ] {
+            assert_eq!(
+                timeline_state(kind, status, review),
+                want,
+                "{kind:?} {status:?} {review:?}"
+            );
+        }
+    }
 
     #[test]
     fn steps_mark_first_not_done() {

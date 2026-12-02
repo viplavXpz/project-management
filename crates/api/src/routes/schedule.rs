@@ -24,7 +24,7 @@ use db::schedule_change::{
     AssigneeChange, ChangeInput, ChangeOutcome, CrossingChoice, Expected, Item, Warning,
 };
 use db::tx::{with_user, with_user_read_only};
-use domain::can::can;
+use domain::can::{can, sees_artist_names};
 use domain::capability::Cap;
 use domain::ids::{DateChangeId, MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Channel;
@@ -232,16 +232,6 @@ fn parse_day(raw: Option<&str>) -> Result<NaiveDate, ApiError> {
     NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| ApiError::Unprocessable("bad_window"))
 }
 
-/// Whether the caller may see studio people's names. The people of the schedule are
-/// studio-wide, so the capability held on any project the caller reaches is enough: a role
-/// reaching every project holds it for any id; an Assigned-scope role on one of its projects.
-fn names_visible(p: &Principal) -> bool {
-    can(p, Cap::PeopleViewArtistNames, Some(ProjectId(Uuid::nil())))
-        || p.memberships
-            .keys()
-            .any(|id| can(p, Cap::PeopleViewArtistNames, Some(*id)))
-}
-
 /// Every booking in the window (D8); the rule lives in [`db::schedule::bookings`], which the
 /// schedule's change path uses for its warnings too.
 pub fn bookings(w: &Window) -> Vec<Booking> {
@@ -250,7 +240,7 @@ pub fn bookings(w: &Window) -> Vec<Booking> {
 
 fn view(p: &Principal, span: Span, today: NaiveDate, w: Window) -> ScheduleView {
     let can_edit = can(p, Cap::ScheduleEdit, None);
-    let names = names_visible(p);
+    let names = sees_artist_names(p);
     let holiday_days: Vec<NaiveDate> = w.holidays.iter().map(|(d, _)| *d).collect();
     let cal = Calendar {
         weekdays: &w.weekdays,
@@ -693,7 +683,7 @@ async fn change(
     };
     let now = state.clock.now();
     let today = today_ist(now);
-    let see_names = names_visible(&p);
+    let see_names = sees_artist_names(&p);
     let (outcome, names) = with_user(&state.db, p.user_id, async |c| {
         // The agreement is validated inside the transaction (it needs the project's creation
         // day), before anything is written.

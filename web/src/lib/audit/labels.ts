@@ -52,6 +52,7 @@ export const LABELS: Record<string, string> = {
 	'date_change.declined': 'Declined a date change',
 	'date_change.withdrawn': 'Withdrew a date change request',
 	'delay_flag.created': 'The client flagged a delay',
+	'delay_flag.settled': 'Kept the dates after a client delay',
 	'calendar.updated': 'Changed the working calendar',
 	'milestone.updated': 'Changed a milestone',
 	'milestone.assigned': 'Changed who is assigned to a milestone',

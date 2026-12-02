@@ -109,8 +109,12 @@ async fn record(w: &World, at: DateTime<Utc>, kind: &str, subject_kind: &str) {
         .unwrap();
 }
 
-/// Take everything away: nothing waits, nothing is late, nothing was recorded.
+/// Take everything away: nothing waits, nothing is late, nothing was recorded, the plan is out.
 async fn quiet_world(w: &World) {
+    sqlx::query("update app.projects set plan_status = 'confirmed'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
     sqlx::query("update app.milestones set status = 'done', completed_at = now()")
         .execute(&w.db.admin)
         .await
@@ -148,28 +152,38 @@ async fn digest_sections_on_fixture(pool: PgPool) {
     assert_eq!(
         texts(&s.waiting),
         vec![
-            "KES: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, overdue by 4 days"
+            "Kestrel film: feedback on Lighting V3, with the client 7 days (since Tue 1 Dec), due Fri 4 Dec, overdue by 4 days"
         ]
     );
     assert_eq!(
         texts(&s.overdue),
-        vec!["KES: Delivery was due Mon 7 Dec (1 day ago)"]
+        vec!["Kestrel film: Delivery was due Mon 7 Dec (1 day ago)"]
     );
     assert_eq!(
         texts(&s.at_risk),
-        vec!["KES: late, Delivery was due Mon 7 Dec"]
+        vec!["Kestrel film: late, Delivery was due Mon 7 Dec"]
     );
     // The Projects home's definition (SPEC-11): the project whose delivery falls in the week.
-    assert_eq!(texts(&s.due_this_week), vec!["KES: delivery due Mon 7 Dec"]);
+    assert_eq!(
+        texts(&s.due_this_week),
+        vec!["Kestrel film: delivery due Mon 7 Dec"]
+    );
     assert_eq!(
         texts(&s.recorded_yesterday),
-        vec!["KES: confirmation of the plan for Kestrel film, recorded by Lena Lead"]
+        vec!["Kestrel film: confirmation of the plan for Kestrel film, recorded by Lena Lead"]
     );
     assert!(!is_empty(&s));
 
     // One email text, one heading per section, a link on every row.
     let text = digest::render(&s, ORIGIN);
-    assert!(text.starts_with("Waiting on the client\n- KES: feedback on Lighting V3"));
+    assert!(
+        text.starts_with(
+            "Needs you\n- Kestrel film: Delivery is late by 1 day, agreed Mon 7 Dec, \
+             the client has not been told why"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\nWaiting on the client\n- Kestrel film: feedback on Lighting V3"));
     for heading in [
         "Overdue",
         "At risk",
@@ -182,10 +196,142 @@ async fn digest_sections_on_fixture(pool: PgPool) {
 
     // The HTML part: a heading and a list per section, each project a link.
     let html = domain::notify::wording::email_html("Studio summary", &text, "", ORIGIN, "");
-    assert_eq!(html.matches("<h2").count(), 5, "{html}");
-    assert_eq!(html.matches("<ul").count(), 5, "{html}");
+    assert_eq!(html.matches("<h2").count(), 6, "{html}");
+    assert_eq!(html.matches("<ul").count(), 6, "{html}");
     assert!(html.contains(&format!("<a href=\"{ORIGIN}/projects/{}\"", w.project)));
     assert!(!html.contains("(http"), "{html}");
+}
+
+/// UX redesign S2: the email and the studio home are one list. The notifier reads, for a person,
+/// exactly the rows the portal shows that person, though its database role sees everything.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn digest_is_the_studio_home_by_email(pool: PgPool) {
+    use db::testing::{MemberStatus, NewComment, NewInvitation, NewVersion};
+    let w = world(pool).await;
+    let now = ist(8, 9, 0);
+    // A second review with feedback nobody has, while the first is with the client.
+    let grade =
+        w.s.milestone(
+            w.project,
+            1,
+            "Grade",
+            MilestoneKind::Review,
+            d(12, 2),
+            d(12, 9),
+        )
+        .await
+        .unwrap();
+    let file: Uuid = sqlx::query_scalar("select file_id from app.version_items where id = $1")
+        .bind(w.item)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    let slot = w.s.slot(grade, 1, "Grade", w.lead).await.unwrap();
+    let v =
+        w.s.version(NewVersion {
+            shared_as: Some(1),
+            items: &[(slot, file)],
+            ..NewVersion::internal(grade, 2, w.lead)
+        })
+        .await
+        .unwrap();
+    let round = w.s.round(v, 1, w.riya, false, None).await.unwrap();
+    let item: Uuid = sqlx::query_scalar("select id from app.version_items where version_id = $1")
+        .bind(v)
+        .fetch_one(&w.db.admin)
+        .await
+        .unwrap();
+    w.s.comment(NewComment::sent(item, w.riya, round, 1))
+        .await
+        .unwrap();
+    // Drafts and logged feedback are in neither.
+    w.s.comment(NewComment::draft(w.item, w.riya))
+        .await
+        .unwrap();
+    w.s.logged_comment(w.item, w.lead, "Not recorded yet")
+        .await
+        .unwrap();
+    // Only Lou could answer, and has not signed in.
+    w.s.set_member_status(w.project, w.riya, MemberStatus::Removed)
+        .await
+        .unwrap();
+    w.s.set_member_status(w.project, w.lou, MemberStatus::Invited)
+        .await
+        .unwrap();
+    w.s.invitation(NewInvitation {
+        side: domain::principal::Side::Client,
+        identifier: "lou@kestrel.com",
+        user_id: w.lou,
+        role_id: w.client_lead_role,
+        project_id: Some(w.project),
+        invited_by: w.lead,
+        expires_at: now + Duration::days(3),
+    })
+    .await
+    .unwrap();
+    for (n, name) in ["Lighting pass", "Look dev"].into_iter().enumerate() {
+        w.s.task(
+            w.milestone,
+            i32::try_from(n).unwrap() + 1,
+            name,
+            d(12, 8),
+            d(12, 10),
+            Some(w.artist),
+        )
+        .await
+        .unwrap();
+    }
+
+    for who in [w.lead, w.admin, w.artist] {
+        let mut conn = w.notifier.acquire().await.unwrap();
+        let p = studio_principals(&mut conn, w.s.id, now)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|p| p.user_id == who)
+            .unwrap();
+        let mail = db::studio_home::load(&mut conn, &p, None, now)
+            .await
+            .unwrap();
+        let portal = db::tx::with_user(&w.db.app, who, async |c| {
+            db::studio_home::load(c, &p, None, now).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(mail.needs_you, portal.needs_you);
+        assert_eq!(mail.waiting, portal.waiting);
+        assert_eq!(mail.running, portal.running);
+        if who == w.artist {
+            assert!(mail.needs_you.is_empty(), "{:?}", mail.needs_you);
+        }
+    }
+
+    let s = sections(&w, w.lead, d(12, 8)).await;
+    let texts: Vec<&str> = s.needs_you.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts.len(), 3, "{texts:?}");
+    // What costs most first: the review nobody can answer is overdue, Grade is due tomorrow.
+    for (text, start) in texts.iter().zip([
+        "Kestrel film: not signed in yet: Lou Lane",
+        "Kestrel film: assign 1 comment on Grade V2",
+        "Kestrel film: the plan is not sent",
+    ]) {
+        assert!(text.starts_with(start), "{texts:?}");
+    }
+    assert_eq!(
+        s.clashes,
+        [
+            "Arjun Artist is double-booked 8–10 Dec: Kestrel film: Lighting pass, Kestrel film: Look dev"
+        ]
+    );
+    let text = digest::render(&s, ORIGIN);
+    assert!(
+        text.starts_with(
+            "Needs you
+- Kestrel film: not signed in yet"
+        ),
+        "{text}"
+    );
+    assert_eq!(digest::landing(&s), "/");
 }
 
 #[test]

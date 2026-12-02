@@ -1357,6 +1357,10 @@ async fn client_texts_carry_no_studio_data(pool: PgPool) {
             "Internal",
             "internal",
             "hero.mp4",
+            // Owner answer 5: "At risk" is the studio's word.
+            "At risk",
+            "at risk",
+            "at_risk",
         ] {
             assert!(!t.contains(bad), "client text names {bad}: {t}");
         }

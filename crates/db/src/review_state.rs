@@ -72,6 +72,17 @@ impl MilestoneReview {
     }
 }
 
+impl MilestoneReview {
+    /// How many days the client's feedback is overdue while they hold the review (studio only).
+    pub fn client_overdue_days(&self, today: NaiveDate) -> Option<i64> {
+        (self.state == ReviewState::WithClient)
+            .then_some(self.feedback_due_on)
+            .flatten()
+            .map(|due| (today - due).num_days())
+            .filter(|d| *d > 0)
+    }
+}
+
 fn count(n: i64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -283,35 +294,44 @@ pub async fn client_reviews(
     conn: &mut PgConnection,
     projects: &[ProjectId],
 ) -> Result<HashMap<Uuid, Vec<ClientReview>>, sqlx::Error> {
+    Ok(held_by_client(
+        &for_projects(conn, projects, Side::Studio).await?,
+    ))
+}
+
+/// [`client_reviews`] from loaded review states.
+pub fn held_by_client(
+    states: &HashMap<Uuid, Vec<MilestoneReview>>,
+) -> HashMap<Uuid, Vec<ClientReview>> {
     let mut out: HashMap<Uuid, Vec<ClientReview>> = HashMap::new();
-    for (project, reviews) in for_projects(conn, projects, Side::Studio).await? {
+    for (project, reviews) in states {
         for r in reviews {
             if let (Some(_), Some(feedback_due)) =
                 (review_waits(r.state, r.current_version), r.feedback_due_on)
             {
-                out.entry(project).or_default().push(ClientReview {
+                out.entry(*project).or_default().push(ClientReview {
                     position: r.position,
                     feedback_due,
                 });
             }
         }
     }
-    Ok(out)
+    out
 }
 
 /// `(rounds used, approved extra rounds)` per project (D4), for every project the caller sees
-/// or only `project`.
+/// or only `projects`.
 pub async fn round_counts(
     conn: &mut PgConnection,
-    project: Option<ProjectId>,
+    projects: Option<&[Uuid]>,
 ) -> Result<HashMap<Uuid, (u32, u32)>, sqlx::Error> {
     let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
         "select r.project_id, count(*) filter (where r.counted), \
                 count(*) filter (where r.counted and r.extra and q.status = 'approved') \
          from app.rounds r left join app.approval_requests q on q.round_id = r.id \
-         where ($1::uuid is null or r.project_id = $1) group by r.project_id",
+         where ($1::uuid[] is null or r.project_id = any($1)) group by r.project_id",
     )
-    .bind(project.map(|p| p.as_uuid()))
+    .bind(projects)
     .fetch_all(conn)
     .await?;
     Ok(rows

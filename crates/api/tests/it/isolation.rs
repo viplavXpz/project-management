@@ -163,11 +163,11 @@ impl World {
     }
 }
 
-/// What a client sees of a project (no delivery date or note before there is one).
-const CLIENT_PROJECT_KEYS: [&str; 10] = [
+/// What a client sees of a project (no delivery date or note before there is one). No health:
+/// clients read `late` with the missed agreed date, or nothing (owner answer 5).
+const CLIENT_PROJECT_KEYS: [&str; 9] = [
     "archived",
     "extra_rounds",
-    "health",
     "id",
     "name",
     "plan_status",

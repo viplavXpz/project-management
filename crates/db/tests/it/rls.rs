@@ -1065,6 +1065,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "job_enqueue",
         "joinable_round",
         "live_capture",
+        // 0044: who has a live invitation (no address), for the daily summary and the studio home.
+        "live_client_invitations",
         "live_file_audience",
         "live_prune",
         "live_read",

@@ -20,7 +20,7 @@
 <li class="card" data-testid="project-card">
 	<div class="head">
 		<h3><a href={`/projects/${project.id}`}>{project.name}</a></h3>
-		<HealthBadge health={project.health} />
+		<HealthBadge health={project.late ? 'late' : 'on_track'} />
 	</div>
 	{#if view?.detailed && view.steps.length === 0}
 		<p class="muted" data-testid="still-planning">The studio is still planning this project.</p>
