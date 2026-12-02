@@ -28,6 +28,11 @@
 //!   studio-only until a recorded round sends it. `422` as drafts, plus `not_logged` and
 //!   `not_addressed` (a `reopens` that is not an addressed comment of the milestone).
 //!
+//! - `POST /api/projects/{id}/versions/{vid}/logged-comments/bulk {items: [{body, item_id?}]}`
+//!   (`client_decision.record`, studio only, UX redesign S1): a pasted message, 1-50 lines in
+//!   order, all or nothing. Without `item_id` a line is about the whole version
+//!   (`whole_version`). `201 {ids}`; `422` as above, plus `nothing_to_log | too_many_items`.
+//!
 //! The anchor is `{kind: whole|point|rect|pin, x?, y?, w?, h?, frame?, range?: [in, out],
 //! pin?}`; the frame rate is never taken from the browser: answers add `fps` from the file.
 //! Client authors are named to both sides; studio authors only to the studio, as "Studio"
@@ -43,7 +48,8 @@ use axum::{
 };
 use chrono::{DateTime, Duration, Utc};
 use db::comments::{
-    AuthorView, ClientPage, CommentClientRow, CommentStudioRow, Cursor, NewComment, StudioFilter,
+    AuthorView, ClientPage, CommentClientRow, CommentStudioRow, Cursor, LoggedLine, NewComment,
+    StudioFilter,
 };
 use db::review_core::{current_review_version, review_facts};
 use db::tx::{with_user, with_user_read_only};
@@ -88,6 +94,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/projects/{id}/versions/{vid}/logged-comments",
             post(create_logged),
+        )
+        .route(
+            "/api/projects/{id}/versions/{vid}/logged-comments/bulk",
+            post(create_logged_bulk),
         )
         .route(
             "/api/projects/{id}/versions/{vid}/logged-comments/{cid}",
@@ -208,6 +218,13 @@ pub struct CommentAuthor {
     pub who: ActorRef,
 }
 
+/// "Done, waiting for the next version" (studio only).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CommentDone {
+    pub by: ActorRef,
+    pub at: String,
+}
+
 /// A comment as studio users read it (never a client draft).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct CommentStudio {
@@ -245,6 +262,11 @@ pub struct CommentStudio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_changing_reason: Option<String>,
     pub has_snapshot: bool,
+    /// Logged feedback about the whole version (`item_id` is then only its first item).
+    pub whole_version: bool,
+    /// Marked done by the studio: made, waiting for the next version. Never sent to a client.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<CommentDone>,
     /// Whether the caller wrote it (they may edit it while open).
     pub mine: bool,
     pub created_at: String,
@@ -284,6 +306,8 @@ pub struct CommentClient {
     pub pending_verdict: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logged: Option<OnBehalfClient>,
+    /// About the whole version, not one item.
+    pub whole_version: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -415,6 +439,7 @@ fn client_view(r: CommentClientRow) -> CommentClient {
             agreed_on: l.agreed_on,
             note: l.note,
         }),
+        whole_version: r.whole_version,
         created_at: instant(r.created_at),
         updated_at: instant(r.updated_at),
     }
@@ -474,6 +499,11 @@ pub(crate) fn studio_view(r: CommentStudioRow, names: &StudioNames, me: UserId) 
         reopens: r.reopens.map(|c| c.as_uuid()),
         not_changing_reason: r.not_changing_reason,
         has_snapshot: r.has_snapshot,
+        whole_version: r.whole_version,
+        done: r.done.map(|(by, at)| CommentDone {
+            by: names.person(by),
+            at: instant(at),
+        }),
         mine: r.author.id == me,
         created_at: instant(r.created_at),
         updated_at: instant(r.updated_at),
@@ -491,6 +521,7 @@ async fn studio_names(
             Some(r.author.id),
             r.logged_by.as_ref().map(|a| a.id),
             r.assignee,
+            r.done.map(|(by, _)| by),
         ]
         .into_iter()
         .flatten()
@@ -802,6 +833,32 @@ pub struct HeldBackBody {
     pub held: bool,
 }
 
+/// The most lines of one pasted message.
+pub const MAX_BULK_ITEMS: usize = 50;
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkLoggedItem {
+    /// 1–4000 characters after trimming.
+    pub body: String,
+    /// The item it is about; absent: the whole version.
+    #[serde(default)]
+    pub item_id: Option<Uuid>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkLoggedBody {
+    /// 1–50 comments, in the order the client wrote them.
+    pub items: Vec<BulkLoggedItem>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct BulkLoggedCreated {
+    /// The new comments, in the order of `items`.
+    pub ids: Vec<Uuid>,
+}
+
 fn created(id: CommentId) -> Response {
     (
         StatusCode::CREATED,
@@ -838,6 +895,7 @@ async fn create(
             body: &body.body,
             anchor,
             reopens: None,
+            whole_version: false,
         };
         let out = match p.side {
             Side::Client => db::comments::create_draft(c, project, p.user_id, &new, now).await?,
@@ -1001,11 +1059,62 @@ async fn create_logged(
             body: &body.body,
             anchor,
             reopens: body.reopens.map(CommentId),
+            whole_version: false,
         };
         outcome_of(db::comments::create_logged(c, project, p.user_id, &new, now).await?)
     })
     .await?;
     Ok(created(id))
+}
+
+#[utoipa::path(
+    post, path = "/api/projects/{id}/versions/{vid}/logged-comments/bulk", tag = "review",
+    security(("session" = [])),
+    params(("id" = uuid::Uuid, Path, description = "Project id"),
+           ("vid" = uuid::Uuid, Path, description = "Version id")),
+    request_body = BulkLoggedBody,
+    responses((status = 201, body = BulkLoggedCreated), (status = 400), (status = 404), (status = 422))
+)]
+async fn create_logged_bulk(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version)): Path<(String, String)>,
+    body: Result<Json<BulkLoggedBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let project = parse_project_id(&raw_project)?;
+    require_record(&p, project)?;
+    let version: VersionId = parse_id(&raw_version)?;
+    let Json(body) = body.map_err(ApiError::bad_json)?;
+    if body.items.is_empty() {
+        return Err(ApiError::Unprocessable("nothing_to_log"));
+    }
+    if body.items.len() > MAX_BULK_ITEMS {
+        return Err(ApiError::Unprocessable("too_many_items"));
+    }
+    let lines: Vec<LoggedLine> = body
+        .items
+        .into_iter()
+        .map(|i| LoggedLine {
+            body: i.body,
+            item: i.item_id.map(VersionItemId),
+        })
+        .collect();
+    let now = state.clock.now();
+    // A refusal is an error here, so the transaction (every line before it) rolls back.
+    let ids = with_user(&state.db, p.user_id, async |c| {
+        visible_version(c, &p, project, version).await?;
+        outcome_of(
+            db::comments::create_logged_many(c, project, version, p.user_id, &lines, now).await?,
+        )
+    })
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(BulkLoggedCreated {
+            ids: ids.into_iter().map(|i| i.as_uuid()).collect(),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -1078,6 +1187,7 @@ async fn remove_logged(
         remove,
         held_back,
         create_logged,
+        create_logged_bulk,
         edit_logged,
         remove_logged
     ),
@@ -1085,8 +1195,12 @@ async fn remove_logged(
         AnchorBody,
         AnchorView,
         CommentAuthor,
+        CommentDone,
         CommentStudio,
         CommentClient,
+        BulkLoggedItem,
+        BulkLoggedBody,
+        BulkLoggedCreated,
         Composer,
         CurrentVersion,
         CommentsClient,

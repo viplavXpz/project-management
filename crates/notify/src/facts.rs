@@ -336,15 +336,19 @@ pub async fn load(
             let (Some(p), Some(label), Some(round)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
+            // Comments that joined the round (owner answer 1): each addition is its own news.
+            let added = row.action == "round.added";
+            let sender_id: Option<Uuid> = row.actor.map(|a| a.as_uuid()).filter(|_| added);
             type R = (i32, bool, i32, Uuid, Uuid, String, Option<i32>, String);
             let r: Option<R> = sqlx::query_as(
                 "select r.number, r.extra, r.comment_count, r.milestone_id, r.version_id, \
                         m.name, v.client_number, u.display_name \
                  from app.rounds r join app.milestones m on m.id = r.milestone_id \
                  join app.versions v on v.id = r.version_id \
-                 join app.users u on u.id = r.sent_by where r.id = $1",
+                 join app.users u on u.id = coalesce($2, r.sent_by) where r.id = $1",
             )
             .bind(round)
+            .bind(sender_id)
             .fetch_optional(&mut *conn)
             .await?;
             let Some((
@@ -369,8 +373,9 @@ pub async fn load(
             let recorded_by = recorded.as_ref().map(|(_, n)| n.clone());
             // QA-8: an over-limit round also asks for an extra round; the people who decide
             // that hear it once, as the request (`ExtraRoundRequested`), not twice.
+            let over_limit = extra && !added;
             let mut exclude = exclude.clone();
-            if extra {
+            if over_limit {
                 exclude.extend(
                     recipients::resolve(
                         conn,
@@ -384,7 +389,7 @@ pub async fn load(
                 );
             }
             Some(Loaded {
-                dedupe_by_subject: true,
+                dedupe_by_subject: !added,
                 exclude,
                 ..base(
                     EventFacts::FeedbackArrived {
@@ -399,7 +404,8 @@ pub async fn load(
                             sender
                         },
                         recorded_by,
-                        over_limit: extra,
+                        over_limit,
+                        added,
                     },
                     vec![
                         Who::StudioHolders(Cap::CommentAssign),
@@ -721,6 +727,40 @@ pub async fn load(
                     links::version_page(p, version),
                 )
             })
+        }
+        EventKey::ClientReady => {
+            let (Some(p), Some(label), Some(version), Some(actor)) =
+                (project, label, row.subject_id, row.actor)
+            else {
+                return Ok(None);
+            };
+            let r: Option<(String, Option<i32>, String)> = sqlx::query_as(
+                "select m.name, v.client_number, u.display_name from app.versions v \
+                 join app.milestones m on m.id = v.milestone_id \
+                 join app.users u on u.id = $2 \
+                 where v.id = $1 and v.deleted_at is null and v.visibility = 'shared'",
+            )
+            .bind(version)
+            .bind(actor.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((milestone, Some(number), who)) = r else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::ClientReady {
+                    project: label,
+                    milestone,
+                    version: number,
+                    who,
+                },
+                // The client leads (`app.client_leads` names the same people to the sender).
+                vec![
+                    Who::ClientHolders(Cap::FeedbackSend),
+                    Who::ClientHolders(Cap::VersionApprove),
+                ],
+                links::version_page(p, version),
+            ))
         }
         EventKey::ReviewReopened => {
             let (Some(p), Some(label), Some(milestone)) = (project, label, row.subject_id) else {

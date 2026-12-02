@@ -4,6 +4,10 @@
 //! comments, Resolve. The move itself is `domain::review::studio_transition`; this adds the
 //! project lock, the archive and extra-round refusals, the assignee check for
 //! `comment.resolve_own`, and an audit entry with before and after.
+//!
+//! [`set_done`] (UX redesign S1, owner answer 6): the fix is made and waits for the next version.
+//! It is a mark in a studio-only table, never a status: the client's view does not change until a
+//! version that addresses the comment is shared.
 
 use chrono::{DateTime, Utc};
 use domain::ids::{CommentId, ProjectId, UserId};
@@ -111,4 +115,85 @@ pub async fn studio_action(
     )
     .await?;
     Ok(Outcome::Done(to))
+}
+
+/// Mark a sent client comment as made, waiting for the next version, or take the mark back.
+/// `may_any` as in [`studio_action`]. Idempotent. Refusals: `project_archived`,
+/// `extra_round_pending`, `bad_transition` (a studio comment, or one not open, in progress or
+/// reopened). Audited `comment.done` with before and after. The comment row is not touched.
+pub async fn set_done(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: CommentId,
+    by: UserId,
+    done: bool,
+    may_any: bool,
+    now: DateTime<Utc>,
+) -> Result<Outcome<()>, sqlx::Error> {
+    let Some(locked) = lock_media_project(conn, project).await? else {
+        return Ok(Outcome::NotFound);
+    };
+    let now = crate::history::after_lock(conn, project, now).await?;
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "select c.side, c.status, \
+                exists (select 1 from app.comment_done d where d.comment_id = c.id) \
+         from app.comments c where c.id = $1 and c.project_id = $2 and c.deleted_at is null",
+    )
+    .bind(id.as_uuid())
+    .bind(project.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((side, status, before)) = row else {
+        return Ok(Outcome::NotFound);
+    };
+    if status == "pending" || (!may_any && assignee_of(conn, id).await? != Some(by)) {
+        return Ok(Outcome::NotFound);
+    }
+    if locked.archived {
+        return Ok(Outcome::Refused("project_archived"));
+    }
+    if side != "client" || !matches!(status.as_str(), "open" | "in_progress" | "reopened") {
+        return Ok(Outcome::Refused("bad_transition"));
+    }
+    if pending_for_comment(conn, id).await? {
+        return Ok(Outcome::Refused("extra_round_pending"));
+    }
+    if before == done {
+        return Ok(Outcome::Done(()));
+    }
+    if done {
+        sqlx::query(
+            "insert into app.comment_done (comment_id, studio_id, project_id, done_by, done_at) \
+             values ($1, $2, $3, $4, $5)",
+        )
+        .bind(id.as_uuid())
+        .bind(locked.studio.as_uuid())
+        .bind(project.as_uuid())
+        .bind(by.as_uuid())
+        .bind(now)
+        .execute(&mut *conn)
+        .await?;
+    } else {
+        sqlx::query("delete from app.comment_done where comment_id = $1")
+            .bind(id.as_uuid())
+            .execute(&mut *conn)
+            .await?;
+    }
+    record(
+        conn,
+        audit_entry(
+            by,
+            "comment.done",
+            "comment",
+            id.as_uuid(),
+            json!({
+                "project": project,
+                "before": { "done": before },
+                "after": { "done": done },
+            }),
+            now,
+        ),
+    )
+    .await?;
+    Ok(Outcome::Done(()))
 }

@@ -6,6 +6,10 @@
 //!   while the client has unsent comments or checks on another shared version of the milestone
 //!   (RACE-3), unless `?discard_drafts=true` (the Lead confirmed it). The first share of a
 //!   review version opens the review: feedback due date (D20), milestone In progress (D18).
+//! - `GET …/versions/{vid}/share-check` (`version.share`, UX redesign S1): what to check before the
+//!   share ([`ShareCheck`]): the items whose file the client already has, and the comments this
+//!   version may address, done ones apart. Reads only: a comment is addressed by the ticks
+//!   (`PUT …/addresses/{cid}`), which the share applies.
 //! - `POST …/versions/{vid}/unshare` (`version.share`): `204`; `422 not_shared |
 //!   client_reviewing | logged_feedback_pending` (Plan 4 D24). Allowed on archived projects.
 //! - `POST …/versions/{vid}/release` (`version.share`, finals only): `204`;
@@ -35,9 +39,9 @@ use axum::{
     extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{post, put},
+    routing::{get, post, put},
 };
-use db::tx::with_user;
+use db::tx::{with_user, with_user_read_only};
 use db::versions::Outcome;
 use domain::capability::Cap;
 use domain::ids::{MilestoneId, ProjectId, VersionId};
@@ -49,6 +53,7 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
+    routes::addresses::AddressCandidate,
     routes::media::outcome,
     scope::{parse_id, parse_project_id, require_in},
 };
@@ -56,6 +61,10 @@ use crate::{
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{id}/versions/{vid}/share", post(share))
+        .route(
+            "/api/projects/{id}/versions/{vid}/share-check",
+            get(share_check),
+        )
         .route("/api/projects/{id}/versions/{vid}/unshare", post(unshare))
         .route("/api/projects/{id}/versions/{vid}/release", post(release))
         .route("/api/projects/{id}/versions/{vid}/withdraw", post(withdraw))
@@ -74,6 +83,82 @@ fn ids(raw_project: &str, raw_version: &str) -> Result<(ProjectId, VersionId), A
 pub struct Shared {
     /// The number the client knows this version by (kept across unshare and share).
     pub client_number: i32,
+}
+
+/// An item whose file is the same as in the version the client has now.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UnchangedFile {
+    pub item_id: Uuid,
+    pub slot_id: Uuid,
+    /// The item's name (never the file's).
+    pub slot_name: String,
+}
+
+/// What to check before sharing a version.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ShareCheck {
+    pub items_total: u32,
+    /// "Version N" the client has now, which `unchanged_files` compares with; absent when the
+    /// client has none on this milestone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<i32>,
+    pub unchanged_files: Vec<UnchangedFile>,
+    /// Comments marked done and not ticked otherwise: pre-tick them, then `PUT` a tick for each
+    /// one kept before sharing.
+    pub done_comments: Vec<AddressCandidate>,
+    /// The other comments still to make. `ticked` ones are addressed by the share already.
+    pub open_comments: Vec<AddressCandidate>,
+}
+
+#[utoipa::path(
+    get, path = "/api/projects/{id}/versions/{vid}/share-check", tag = "media",
+    security(("session" = [])),
+    params(
+        ("id" = uuid::Uuid, Path, description = "Project id"),
+        ("vid" = uuid::Uuid, Path, description = "Version id"),
+    ),
+    responses((status = 200, body = ShareCheck), (status = 404),
+              (status = 422, description = "final_not_shareable"))
+)]
+async fn share_check(
+    State(state): State<AppState>,
+    Authed(p): Authed,
+    Path((raw_project, raw_version)): Path<(String, String)>,
+) -> Result<Json<ShareCheck>, ApiError> {
+    let (project, version) = ids(&raw_project, &raw_version)?;
+    require_in(&p, Cap::VersionShare, project)?;
+    let check = with_user_read_only(&state.db, p.user_id, async |c| {
+        let v = db::versions::get_studio(c, project, version)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+        if v.kind != domain::media::VersionKind::Review {
+            return Err(ApiError::Unprocessable("final_not_shareable"));
+        }
+        let compared = db::share_check::compare(c, version).await?;
+        let (done, open): (Vec<_>, Vec<_>) = db::addresses::candidates(c, version, p.user_id)
+            .await?
+            .into_iter()
+            .map(|x| AddressCandidate::of(x, p.user_id))
+            .partition(|x| x.done && !x.waiting);
+        Ok::<_, ApiError>(ShareCheck {
+            items_total: u32::try_from(v.items.len()).unwrap_or(u32::MAX),
+            compared_with: compared.as_ref().map(|x| x.client_number),
+            unchanged_files: compared
+                .map(|x| x.unchanged)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|u| UnchangedFile {
+                    item_id: u.item.as_uuid(),
+                    slot_id: u.slot.as_uuid(),
+                    slot_name: u.slot_name,
+                })
+                .collect(),
+            done_comments: done,
+            open_comments: open,
+        })
+    })
+    .await?;
+    Ok(Json(check))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -312,6 +397,7 @@ async fn version_watermark(
 #[openapi(
     paths(
         share,
+        share_check,
         unshare,
         release,
         withdraw,
@@ -320,6 +406,8 @@ async fn version_watermark(
     ),
     components(schemas(
         Shared,
+        UnchangedFile,
+        ShareCheck,
         WithdrawBody,
         ProjectWatermarkBody,
         VersionWatermarkBody,

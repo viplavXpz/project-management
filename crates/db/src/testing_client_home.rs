@@ -582,6 +582,7 @@ pub async fn step(
                             range: None,
                         },
                         reopens: None,
+                        whole_version: false,
                     },
                     now,
                 )

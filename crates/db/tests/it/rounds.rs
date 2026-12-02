@@ -254,6 +254,7 @@ impl W {
                 expected_drafts: drafts,
                 expected_verdicts: verdicts,
                 approve_items: approve.to_vec(),
+                expected_join: None,
             },
             now,
         )
@@ -391,6 +392,7 @@ fn sent(o: &SendOutcome) -> (RoundId, i32, bool, bool) {
             number: Some(n),
             extra,
             milestone_done,
+            ..
         } => (*r, *n, *extra, *milestone_done),
         other => panic!("expected a round, got {other:?}"),
     }
@@ -460,6 +462,7 @@ async fn send_refuses_when_batch_changed(pool: PgPool) {
                 expected_drafts: drafts,
                 expected_verdicts: verdicts,
                 approve_items: vec![],
+                expected_join: None,
             },
             t(1),
         )
@@ -494,6 +497,7 @@ async fn concurrent_sends_make_one_round(pool: PgPool) {
         expected_drafts: drafts,
         expected_verdicts: verdicts,
         approve_items: vec![],
+        expected_join: None,
     };
     let (a, b) = tokio::join!(
         w.send_raw(w.cl, LEAD, input.clone(), t(1)),
@@ -547,6 +551,7 @@ async fn race_send_unshare(pool: PgPool, send_first: bool) {
             expected_drafts: vec![],
             expected_verdicts: vec![],
             approve_items: vec![w.items[0]],
+            expected_join: None,
         };
         let waiting = || async {
             w.n("select count(*) from pg_stat_activity \
@@ -632,6 +637,7 @@ async fn send_vs_approve_race(pool: PgPool) {
         expected_drafts: drafts,
         expected_verdicts: verdicts,
         approve_items: vec![],
+        expected_join: None,
     };
     let approve = async {
         with_user(&w.db.app, w.cl, async |c| {
@@ -934,7 +940,8 @@ async fn carry_over_keeps_approval(pool: PgPool) {
             round: None,
             number: None,
             extra: false,
-            milestone_done: false
+            milestone_done: false,
+            joined: false,
         }
     );
     assert_eq!(w.n("select count(*) from app.rounds").await, 0);
@@ -1884,6 +1891,7 @@ async fn recorded_reopen_only_of_changes_addressed_here(pool: PgPool) {
                     range: None,
                 },
                 reopens: Some(c),
+                whole_version: false,
             },
             t(3),
         )

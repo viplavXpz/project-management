@@ -59,6 +59,7 @@ async fn write(
         body,
         anchor: a,
         reopens: None,
+        whole_version: false,
     };
     with_user(&ctx.state.db, who, async |c| {
         let out = if logged {

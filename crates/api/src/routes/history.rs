@@ -291,6 +291,9 @@ pub struct ReviewEventFacts {
     pub items_approved: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra: Option<bool>,
+    /// `feedback_sent`: the comments were added to a round sent before (owner answer 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<bool>,
     /// `changes_checked`: how many changes the answer checked "looks good".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<i32>,

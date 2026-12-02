@@ -225,6 +225,7 @@ fn new<'a>(
         body,
         anchor,
         reopens: None,
+        whole_version: false,
     }
 }
 
@@ -1224,6 +1225,7 @@ async fn concurrent_draft_and_studio_writes_do_not_deadlock(pool: PgPool) {
                         whole(None)
                     },
                     reopens: None,
+                    whole_version: false,
                 };
                 match n % 4 {
                     0 | 1 => comments::create_draft(c, p1, who, &c_new, t(0)).await,

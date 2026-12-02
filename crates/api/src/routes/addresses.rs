@@ -18,7 +18,7 @@ use axum::{
 use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
-use domain::ids::{CommentId, ProjectId, VersionId};
+use domain::ids::{CommentId, ProjectId, UserId, VersionId};
 use domain::media::can_edit_items;
 use domain::principal::{Principal, Side};
 use serde::Serialize;
@@ -54,6 +54,28 @@ pub struct AddressCandidate {
     pub slot_name: String,
     pub assigned_to_me: bool,
     pub ticked: bool,
+    /// Marked done (made, waiting for the next version): the picker pre-ticks it.
+    pub done: bool,
+    /// Its extra round still waits for the studio's answer: ticking it is refused
+    /// `extra_round_pending`.
+    pub waiting: bool,
+}
+
+impl AddressCandidate {
+    pub(crate) fn of(c: db::addresses::Candidate, me: UserId) -> Self {
+        AddressCandidate {
+            comment_id: c.id.as_uuid(),
+            number: c.number,
+            status: c.status,
+            body: c.body,
+            version_number: c.version_number,
+            slot_name: c.slot_name,
+            assigned_to_me: c.assignee == Some(me),
+            ticked: c.ticked,
+            done: c.done,
+            waiting: c.waiting,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -99,16 +121,7 @@ async fn list(
             reason,
             candidates: candidates
                 .into_iter()
-                .map(|c| AddressCandidate {
-                    comment_id: c.id.as_uuid(),
-                    number: c.number,
-                    status: c.status,
-                    body: c.body,
-                    version_number: c.version_number,
-                    slot_name: c.slot_name,
-                    assigned_to_me: c.assignee == Some(p.user_id),
-                    ticked: c.ticked,
-                })
+                .map(|c| AddressCandidate::of(c, p.user_id))
                 .collect(),
         })
     })

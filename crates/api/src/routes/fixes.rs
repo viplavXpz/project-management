@@ -40,6 +40,8 @@ pub struct Fix {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<chrono::NaiveDate>,
     pub assigned_at: String,
+    /// Marked done: made, waiting for the next version.
+    pub done: bool,
     /// `/projects/{p}/versions/{v}?item={file}&comment={id}`.
     pub link: String,
 }
@@ -65,6 +67,7 @@ fn view(r: FixRow) -> Fix {
         frame: r.frame,
         due: r.due,
         assigned_at: instant(r.assigned_at),
+        done: r.done,
     }
 }
 

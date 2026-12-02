@@ -18,6 +18,14 @@
 //! - A recorded round needs at least one logged comment (`nothing_to_record` otherwise): an
 //!   approval recorded without comments goes through `record_approval`, which owns the one
 //!   `approval` record of a version.
+//! - Late comments (UX redesign S1, owner answer 1): a client's send of comments joins the
+//!   version's latest counted round while the studio has not started on it
+//!   ([`joinable_round`]), decided under the project lock. No new round, no extra-round request,
+//!   no delay flag (the round arrived already): a `round_additions` row says who added what, the
+//!   history row is `feedback_sent` with `added`, the audit action `round.added`. The round row
+//!   itself never changes. A round recorded for the client is always a round of its own (its
+//!   record belongs to it), and while an extra round waits for the studio nothing joins it
+//!   (CLIENT-8 stands).
 //! - A send that completes the review verifies every addressed comment still unchecked, like
 //!   approving the whole version (D16).
 
@@ -60,6 +68,9 @@ pub struct SendInput {
     pub expected_drafts: Vec<CommentId>,
     pub expected_verdicts: Vec<CommentId>,
     pub approve_items: Vec<VersionItemId>,
+    /// The round the dialog said the comments would join. When the send would make a new round
+    /// instead (the studio started meanwhile), nothing is written ([`SendOutcome::RoundChanged`]).
+    pub expected_join: Option<i32>,
 }
 
 /// What a recorder sends on the client's behalf (D38): the logged comments it showed, the
@@ -77,11 +88,18 @@ pub struct RecordInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SendOutcome {
     /// Sent. `round` and `number` are `None` for a send without comments (not a round, D4).
+    /// `joined`: the comments were added to that round, no new one was made.
     Sent {
         round: Option<RoundId>,
         number: Option<i32>,
         extra: bool,
+        joined: bool,
         milestone_done: bool,
+    },
+    /// The comments no longer join the round the dialog named: the round they would join now,
+    /// if any. Nothing written.
+    RoundChanged {
+        joins: Option<i32>,
     },
     /// The sendable set differs from what was shown (D9): the current lists; nothing written.
     /// For a recorded round, `drafts` holds the logged comments and `verdicts` the checkable
@@ -350,9 +368,47 @@ struct SendPlan<'a> {
     comments: Vec<(CommentId, Option<CommentId>)>,
     verdicts: Vec<CommentId>,
     approvals: Vec<(VersionItemId, SlotId, FileId)>,
-    /// `Some(extra)` when the send is a round.
-    round: Option<bool>,
+    round: RoundPlan,
     now: DateTime<Utc>,
+}
+
+/// What the comments of a send do (decided under the project lock).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoundPlan {
+    /// No comments: not a round (D4).
+    None,
+    New {
+        extra: bool,
+    },
+    Join(OpenRound),
+}
+
+/// A round that still takes comments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenRound {
+    pub id: RoundId,
+    pub number: i32,
+    pub extra: bool,
+}
+
+/// The round a send of comments on `version` joins now (`app.joinable_round`, migration 0043):
+/// its latest counted round, while no comment of it was assigned, moved by the studio or marked
+/// done, no newer version of the milestone was started, it is no extra round still waiting and
+/// the review was not reopened since. Decisive only under the project lock.
+pub async fn joinable_round(
+    conn: &mut PgConnection,
+    version: VersionId,
+) -> Result<Option<OpenRound>, sqlx::Error> {
+    let row: Option<(Uuid, i32, bool)> =
+        sqlx::query_as("select round_id, number, extra from app.joinable_round($1)")
+            .bind(version.as_uuid())
+            .fetch_optional(conn)
+            .await?;
+    Ok(row.map(|(id, number, extra)| OpenRound {
+        id: RoundId(id),
+        number,
+        extra,
+    }))
 }
 
 /// Write a decided send (inside the review window for a client).
@@ -368,7 +424,24 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     // The round, after its record (D38: the record precedes the row it links).
     let mut record_id: Option<OnBehalfId> = None;
     let mut round: Option<(RoundId, i32)> = None;
-    if let Some(extra) = p.round {
+    let joined = matches!(p.round, RoundPlan::Join(_));
+    if let RoundPlan::Join(open) = p.round {
+        sqlx::query(
+            "insert into app.round_additions (id, studio_id, project_id, round_id, added_by, \
+             added_at, comment_count, approved_count) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(p.t.studio.as_uuid())
+        .bind(p.project.as_uuid())
+        .bind(open.id.as_uuid())
+        .bind(p.by.as_uuid())
+        .bind(now)
+        .bind(i32::try_from(p.comments.len()).unwrap_or(i32::MAX))
+        .bind(i32::try_from(p.approvals.len()).unwrap_or(i32::MAX))
+        .execute(&mut *c)
+        .await?;
+        round = Some((open.id, open.number));
+    } else if let RoundPlan::New { extra } = p.round {
         let id = RoundId::new();
         if let Some(a) = agreement {
             record_id = Some(
@@ -495,7 +568,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
 
     // The extra-round request (D6), with the round's record when the client asked for it
     // outside the portal.
-    let extra = p.round == Some(true);
+    let extra = p.round == RoundPlan::New { extra: true };
     let mut request: Option<ApprovalRequestId> = None;
     if let (true, Some((round_id, _))) = (extra, round) {
         let id = ApprovalRequestId::new();
@@ -518,7 +591,8 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
 
     // D22: a late answer flags the client delay once per version (the day agreed, for a
     // recorded one).
-    if let Some(due) = p.t.feedback_due_on {
+    // Comments added to a round are not an answer of their own: the round arrived already.
+    if let Some(due) = p.t.feedback_due_on.filter(|_| !joined) {
         crate::delay_flags::create_auto(
             c,
             p.project,
@@ -579,10 +653,17 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
                 c,
                 HistoryKind::FeedbackSent,
                 round_id.as_uuid(),
-                with(json!({
-                    "round": number, "comments": comments_n,
-                    "items_approved": approved_n, "extra": extra,
-                })),
+                if joined {
+                    with(json!({
+                        "round": number, "comments": comments_n,
+                        "items_approved": approved_n, "added": true,
+                    }))
+                } else {
+                    with(json!({
+                        "round": number, "comments": comments_n,
+                        "items_approved": approved_n, "extra": extra,
+                    }))
+                },
             )
             .await?;
             if approved_n > 0 {
@@ -657,7 +738,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
     if let Some((round_id, number)) = round {
         audit(
             c,
-            "round.sent",
+            if joined { "round.added" } else { "round.sent" },
             "round",
             round_id.as_uuid(),
             json!({
@@ -718,6 +799,7 @@ async fn write_send(c: &mut PgConnection, p: &SendPlan<'_>) -> Result<SendOutcom
         round: round.map(|(r, _)| r),
         number: round.map(|(_, n)| n),
         extra,
+        joined,
         milestone_done,
     })
 }
@@ -986,10 +1068,20 @@ pub async fn send(
             Err(code) => return Ok(SendOutcome::Refused(code)),
         };
     let round = if drafts.is_empty() {
-        None
+        RoundPlan::None
     } else {
-        let (used, limit) = used_and_limit(conn, project).await?;
-        let kind = next_send(used, limit);
+        // Owner answer 1: decided here, under the project lock every assignment, status action,
+        // done mark and new version takes too.
+        let open = joinable_round(conn, version).await?;
+        // Adding to an extra round needs what asking for one needed (D6).
+        let kind = match open {
+            Some(o) if o.extra => SendKind::Extra,
+            Some(_) => SendKind::Included,
+            None => {
+                let (used, limit) = used_and_limit(conn, project).await?;
+                next_send(used, limit)
+            }
+        };
         if let Err(code) = may_send(&powers, kind) {
             return Ok(SendOutcome::Refused(code));
         }
@@ -998,12 +1090,21 @@ pub async fn send(
         if let Err(code) = domain::review::may_send_round(&facts) {
             return Ok(SendOutcome::Refused(code));
         }
-        Some(kind == SendKind::Extra)
+        let joins = open.map(|o| o.number);
+        if input.expected_join.is_some() && input.expected_join != joins {
+            return Ok(SendOutcome::RoundChanged { joins });
+        }
+        match open {
+            Some(o) => RoundPlan::Join(o),
+            None => RoundPlan::New {
+                extra: kind == SendKind::Extra,
+            },
+        }
     };
     // C-5 (coordinator ruling): one send may not both send comments and complete the review
     // (the comments would be left open on an approved review). The comments go first, or the
     // approval waits for the studio's answer.
-    if round.is_some()
+    if round != RoundPlan::None
         && !approvals.is_empty()
         && would_complete(conn, t.milestone, version, &approvals).await?
     {
@@ -1080,10 +1181,12 @@ pub async fn record_feedback(
         return Ok(SendOutcome::Refused("nothing_to_record"));
     }
     let round = if logged.is_empty() {
-        None
+        RoundPlan::None
     } else {
         let (used, limit) = used_and_limit(conn, project).await?;
-        Some(next_send(used, limit) == SendKind::Extra)
+        RoundPlan::New {
+            extra: next_send(used, limit) == SendKind::Extra,
+        }
     };
     let plan = SendPlan {
         project,
@@ -1373,7 +1476,11 @@ pub async fn list(
         "select r.id, r.number, r.milestone_id, m.name as milestone_name, r.version_id, \
          v.number as version_number, v.client_number, r.extra, q.status as q_status, \
          q.id as q_id, r.counted, r.not_counted_reason, r.sent_by, u.display_name, \
-         r.sent_at, r.feedback_due_on, r.arrived_on, r.comment_count, r.approved_count, \
+         r.sent_at, r.feedback_due_on, r.arrived_on, \
+         r.comment_count + coalesce((select sum(x.comment_count) from app.round_additions x \
+             where x.round_id = r.id), 0)::int as comment_count, \
+         r.approved_count + coalesce((select sum(x.approved_count) from app.round_additions x \
+             where x.round_id = r.id), 0)::int as approved_count, \
          r.on_behalf_id \
          from app.rounds r \
          join app.milestones m on m.id = r.milestone_id \

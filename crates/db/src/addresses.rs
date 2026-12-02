@@ -190,6 +190,10 @@ pub struct Candidate {
     pub slot_name: String,
     pub assignee: Option<UserId>,
     pub ticked: bool,
+    /// Marked done by the studio, waiting for this version: the picker pre-ticks it.
+    pub done: bool,
+    /// Its extra round still waits for the studio: it cannot be ticked (C-4).
+    pub waiting: bool,
 }
 
 /// The comments of the version's milestone that it may address (sent on an earlier version,
@@ -208,11 +212,16 @@ pub async fn candidates(
         String,
         Option<Uuid>,
         bool,
+        bool,
+        bool,
     );
     let rows: Vec<Raw> = sqlx::query_as(
         "select c.id, c.number, c.status, c.body, cv.number, s.name, a.assignee_id, \
                 exists (select 1 from app.comment_addresses x \
-                        where x.comment_id = c.id and x.version_id = v.id) \
+                        where x.comment_id = c.id and x.version_id = v.id), \
+                exists (select 1 from app.comment_done d where d.comment_id = c.id), \
+                exists (select 1 from app.approval_requests q \
+                        where q.round_id = c.round_id and q.status = 'pending') \
          from app.versions v \
          join app.comments c on c.milestone_id = v.milestone_id \
          join app.versions cv on cv.id = c.version_id \
@@ -229,7 +238,18 @@ pub async fn candidates(
     Ok(rows
         .into_iter()
         .map(
-            |(id, number, status, body, version_number, slot_name, assignee, ticked)| Candidate {
+            |(
+                id,
+                number,
+                status,
+                body,
+                version_number,
+                slot_name,
+                assignee,
+                ticked,
+                done,
+                waiting,
+            )| Candidate {
                 id: CommentId(id),
                 number,
                 status,
@@ -238,6 +258,8 @@ pub async fn candidates(
                 slot_name,
                 assignee: assignee.map(UserId),
                 ticked,
+                done,
+                waiting,
             },
         )
         .collect())

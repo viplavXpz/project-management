@@ -136,6 +136,13 @@ pub enum EventFacts {
         today: NaiveDate,
         local_today: NaiveDate,
     },
+    /// A client colleague is done commenting; only the client leads read it.
+    ClientReady {
+        project: ProjectLabel,
+        milestone: String,
+        version: i32,
+        who: String,
+    },
     FeedbackArrived {
         project: ProjectLabel,
         milestone: String,
@@ -146,6 +153,8 @@ pub enum EventFacts {
         /// The studio person who recorded the round for the client.
         recorded_by: Option<String>,
         over_limit: bool,
+        /// The comments joined a round that had arrived already (owner answer 1).
+        added: bool,
     },
     ClientApproved {
         project: ProjectLabel,
@@ -248,6 +257,7 @@ impl EventFacts {
             F::RecordedForYou { .. } => E::RecordedForYou,
             F::StudioNote { .. } => E::StudioNote,
             F::Reminder { .. } => E::Reminder,
+            F::ClientReady { .. } => E::ClientReady,
             F::FeedbackArrived { .. } => E::FeedbackArrived,
             F::ClientApproved { .. } => E::ClientApproved,
             F::ExtraRoundRequested { .. } => E::ExtraRoundRequested,
@@ -283,6 +293,7 @@ impl EventFacts {
             | F::RecordedForYou { project, .. }
             | F::StudioNote { project, .. }
             | F::Reminder { project, .. }
+            | F::ClientReady { project, .. }
             | F::FeedbackArrived { project, .. }
             | F::ClientApproved { project, .. }
             | F::ExtraRoundRequested { project, .. }
@@ -985,6 +996,27 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 ),
             )
         }
+        F::ClientReady {
+            project,
+            milestone,
+            version,
+            who,
+        } => (
+            format!(
+                "{}: {who} is done commenting on {milestone} V{version}",
+                project.name
+            ),
+            "Read the comments and send them to the studio when you are ready.".to_string(),
+            wa(
+                "xp_client_ready",
+                vec![
+                    first,
+                    who.clone(),
+                    format!("{milestone} V{version}"),
+                    project.name.clone(),
+                ],
+            ),
+        ),
         F::FeedbackArrived {
             project,
             milestone,
@@ -994,25 +1026,32 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             client_name,
             recorded_by,
             over_limit,
+            added,
         } => {
+            let changes = if *added {
+                plural(i64::from(*changes), "more change", "more changes")
+            } else {
+                plural(i64::from(*changes), "change", "changes")
+            };
             let mut body = match recorded_by {
-                Some(name) => format!(
-                    "{} recorded for the client by {name}.",
-                    plural(i64::from(*changes), "change", "changes")
-                ),
-                None => format!(
-                    "{} from {client_name}.",
-                    plural(i64::from(*changes), "change", "changes")
-                ),
+                Some(name) => format!("{changes} recorded for the client by {name}."),
+                None => format!("{changes} from {client_name}."),
             };
             if *over_limit {
                 body.push_str(" Over the limit: the client asks for an extra round.");
             }
             (
-                format!(
-                    "{}: round {round} arrived on {milestone} V{version}",
-                    project.code
-                ),
+                if *added {
+                    format!(
+                        "{}: comments were added to round {round} on {milestone} V{version}",
+                        project.code
+                    )
+                } else {
+                    format!(
+                        "{}: round {round} arrived on {milestone} V{version}",
+                        project.code
+                    )
+                },
                 body,
                 wa(
                     "xp_feedback_arrived",
@@ -1020,7 +1059,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                         format!("{} {}", project.code, project.name),
                         round.to_string(),
                         format!("{milestone} V{version}"),
-                        plural(i64::from(*changes), "change", "changes"),
+                        changes,
                     ],
                 ),
             )
@@ -1487,6 +1526,7 @@ mod tests {
                 client_name: "Asha".into(),
                 recorded_by: None,
                 over_limit: false,
+                added: false,
             },
             Side::Studio,
             "Lena",
@@ -1494,6 +1534,38 @@ mod tests {
         );
         assert_eq!(c.body, "1 change from Asha.");
         assert_eq!(c.whatsapp.unwrap().params[3], "1 change");
+        let c = compose(
+            &EventFacts::FeedbackArrived {
+                project: lumen(),
+                milestone: "Lighting".into(),
+                version: 3,
+                round: 1,
+                changes: 2,
+                client_name: "Asha".into(),
+                recorded_by: None,
+                over_limit: false,
+                added: true,
+            },
+            Side::Studio,
+            "Lena",
+            1,
+        );
+        assert_eq!(
+            c.title,
+            "LUM: comments were added to round 1 on Lighting V3"
+        );
+        assert_eq!(c.body, "2 more changes from Asha.");
+        let c = compose_client(&EventFacts::ClientReady {
+            project: lumen(),
+            milestone: "Lighting".into(),
+            version: 3,
+            who: "Dev".into(),
+        });
+        assert_eq!(c.title, "Lumen film: Dev is done commenting on Lighting V3");
+        assert_eq!(
+            c.whatsapp.unwrap().params,
+            vec!["Asha", "Dev", "Lighting V3", "Lumen film"]
+        );
         let c = compose_client(&EventFacts::RoundNotCounted {
             project: lumen(),
             round: 2,
@@ -1794,6 +1866,7 @@ mod tests {
                 client_name: "Asha".into(),
                 recorded_by: None,
                 over_limit: false,
+                added: false,
             },
             Side::Studio,
             "Lena",
