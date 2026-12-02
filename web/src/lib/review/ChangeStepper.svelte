@@ -8,10 +8,10 @@
 	import { untrack } from 'svelte';
 	import Icon from '$lib/ui/Icon.svelte';
 	import { CHEVRON_LEFT, CHEVRON_RIGHT } from '$lib/ui/icons';
-	import type { Change } from './room-rules';
+	import { notMadeText, type Change } from './room-rules';
 	import VerdictButtons from './VerdictButtons.svelte';
 
-	let { changes, at = $bindable(0), projectId, mayAnswer, onshow, onnotyet, onfine, allGoodFor, onallgood, onanswered, onall }: {
+	let { changes, at = $bindable(0), projectId, mayAnswer, onshow, onnotyet, onfine, onchangeanswer, allGoodFor, onallgood, onanswered, onall }: {
 		changes: Change[];
 		at?: number;
 		projectId: string;
@@ -20,6 +20,7 @@
 		onshow: (c: Change) => void;
 		onnotyet: (id: string) => void;
 		onfine: (id: string, on: boolean) => void;
+		onchangeanswer?: (c: Change) => Promise<string>;
 		/** The unanswered changes of an item that may be answered together (S8). */
 		allGoodFor: (item: string) => string[];
 		onallgood: (ids: string[]) => Promise<void>;
@@ -60,10 +61,10 @@
 			</p>
 		{/if}
 		<p class="words" aria-live="polite">{c.body}</p>
-		<p class="meta" class:warn={!c.made}>{c.item}{c.made ? '' : '. Not made yet'}</p>
-		{#if mayAnswer}
+		<p class="meta" class:warn={!c.made}>{c.item}{c.made ? (c.back ? '. Sent back' : '') : `. ${notMadeText(c)}`}</p>
+		{#if mayAnswer && !c.back}
 			{#key c.id}
-				<VerdictButtons {projectId} change={c} {onnotyet} {onfine} onanswered={answered} />
+				<VerdictButtons {projectId} change={c} {onnotyet} {onfine} {onchangeanswer} onanswered={answered} />
 			{/key}
 		{/if}
 		{#if together.length > 0}

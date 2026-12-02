@@ -2,7 +2,7 @@
 	The client's answer to one change (D16, M5, M10), two buttons of equal weight. Made in this version:
 	**Looks good** (kept with the team until the next send or approval; press again to take it back) and
 	**Not yet**, which opens the comment box on the old mark. Not made yet: **Fine without it** (only
-	remembered here) and **Still want it**, which adds a comment. Each answer calls `onanswered`.
+	remembered here) and **Still want it**, which adds a comment. A declined change has the same two. Each answer calls `onanswered`.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
@@ -15,6 +15,7 @@
 		change,
 		onnotyet,
 		onfine,
+		onchangeanswer,
 		onanswered
 	}: {
 		projectId: string;
@@ -22,6 +23,8 @@
 		/** "Not yet" and "Still want it": the page opens the comment box. */
 		onnotyet: (id: string) => void;
 		onfine: (id: string, on: boolean) => void;
+		/** Looks good after Not yet: take the unsent comment back. Answers why not, or ''. */
+		onchangeanswer?: (change: Change) => Promise<string>;
 		onanswered?: () => void;
 	} = $props();
 
@@ -31,6 +34,11 @@
 
 	async function good() {
 		message = '';
+		if (change.answer === 'not_yet' && onchangeanswer) {
+			message = await onchangeanswer(change);
+			if (!message) onanswered?.();
+			return;
+		}
 		if (!change.made) {
 			onfine(change.id, change.answer !== 'fine');
 			return onanswered?.();
