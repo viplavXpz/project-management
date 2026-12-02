@@ -128,3 +128,12 @@ jobs:
         continue-on-error: true
         working-directory: web
         run: npm audit --omit=dev --audit-level=high
+      # SEC-8: the render service and the worker's GLB tools ship their own node packages.
+      - name: npm audit (render service)
+        continue-on-error: true
+        working-directory: deploy/render
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit (worker tools)
+        continue-on-error: true
+        working-directory: deploy/worker-tools
+        run: npm audit --omit=dev --audit-level=high

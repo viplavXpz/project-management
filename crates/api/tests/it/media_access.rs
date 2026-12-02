@@ -65,11 +65,12 @@ impl ObjectStore for RecordingStore {
         key: &str,
         upload_id: &str,
         part: u32,
+        content_length: u64,
         ttl: Duration,
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {
         self.inner
-            .presign_part(key, upload_id, part, ttl, now)
+            .presign_part(key, upload_id, part, content_length, ttl, now)
             .await
     }
     async fn list_parts(&self, key: &str, upload_id: &str) -> Result<Vec<PartInfo>, StorageError> {

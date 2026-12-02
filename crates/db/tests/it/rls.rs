@@ -1112,6 +1112,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_file",
         "soft_delete_slot",
         "soft_delete_version",
+        // FX5 (MEDIA-7): a cancelled upload takes the slot its begin created away again.
+        "upload_release_slot",
+        "upload_set_created_slot",
         "visible_project_ids",
         // Plan 8 H3: the render worker's checked entry points (xp_worker only).
         "worker_export_done",

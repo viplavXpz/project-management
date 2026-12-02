@@ -365,6 +365,7 @@ impl ObjectStore for S3Store {
         key: &str,
         upload_id: &str,
         part: u32,
+        content_length: u64,
         ttl: Duration,
         now: DateTime<Utc>,
     ) -> Result<Presigned, StorageError> {
@@ -376,6 +377,9 @@ impl ObjectStore for S3Store {
             .key(key)
             .upload_id(upload_id)
             .part_number(part_number(part)?)
+            .content_length(i64::try_from(content_length).map_err(|_| {
+                StorageError::Rejected("part length out of range".into())
+            })?)
             .presigned(presigning(ttl, now)?)
             .await
             .map_err(|e| map_err("presign UploadPart", e))?;

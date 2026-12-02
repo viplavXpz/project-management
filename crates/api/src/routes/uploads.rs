@@ -383,12 +383,19 @@ async fn sign_parts(
     }
     let mut parts = Vec::with_capacity(body.parts.len());
     for number in body.parts {
+        // SEC-6: the part's exact length is part of the signature.
+        let length = if number < row.plan.parts {
+            row.plan.part_bytes
+        } else {
+            row.size - u64::from(row.plan.parts - 1) * row.plan.part_bytes
+        };
         let signed = state
             .storage
             .presign_part(
                 &row.object_key,
                 &row.s3_upload_id,
                 number,
+                length,
                 PART_URL_TTL,
                 now,
             )

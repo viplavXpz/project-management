@@ -219,6 +219,9 @@ async fn maintenance_loop(
         if let Err(e) = maintenance::tick(&db, clock.now()).await {
             tracing::warn!(error = %e, "maintenance tick failed");
         }
+        if let Err(e) = maintenance::reclaim_scratch(&db, &scratch_root, clock.now()).await {
+            tracing::warn!(error = %e, "could not reclaim scratch reservations");
+        }
         if let Err(e) = maintenance::report_scratch(&db, pool, &scratch_root).await {
             tracing::warn!(error = %e, "could not report the scratch disk");
         }

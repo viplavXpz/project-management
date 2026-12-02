@@ -232,6 +232,31 @@ pub async fn report_scratch(
     Ok(())
 }
 
+/// A reservation younger than this is never judged: its job may be between claim and start.
+const RESERVATION_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Free the scratch reservations and job directories whose job holds no live lease (RACE-4: a
+/// worker killed with a container id that is never used again). Returns how many were removed.
+pub async fn reclaim_scratch(
+    db: &PgPool,
+    root: &std::path::Path,
+    now: DateTime<Utc>,
+) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+    // List first, ask the database second: a reservation that exists was made after its job
+    // was claimed, so a job missing from the answer really has no lease.
+    let entries = crate::scratch::reservation_entries(root)?;
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let ids: Vec<Uuid> = entries.iter().map(|e| e.job).collect();
+    let live = jobs::live_leases(db, &ids, now).await?;
+    let removed = crate::scratch::reclaim_orphans(root, &entries, &live, RESERVATION_MIN_AGE)?;
+    if removed > 0 {
+        tracing::warn!(removed, "freed scratch reservations of jobs nobody runs");
+    }
+    Ok(removed)
+}
+
 /// Requeue expired leases and fail the files of dead jobs.
 pub async fn tick(db: &PgPool, now: DateTime<Utc>) -> Result<(), sqlx::Error> {
     let reaped = jobs::reap_expired(db, now).await?;

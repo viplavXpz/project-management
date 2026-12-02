@@ -29,12 +29,12 @@ COPY web ./
 RUN node scripts/build-viewer-core.mjs /out
 
 FROM ${NODE_IMAGE} AS browser
-ARG CHROME_VERSION=138.0.7204.94
+ARG CHROME_VERSION=158.0.8127.91
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates unzip \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /browser
-RUN npx --yes @puppeteer/browsers@2.10.5 install chrome-headless-shell@${CHROME_VERSION} --path /browser \
+RUN npx --yes @puppeteer/browsers@2.13.2 install chrome-headless-shell@${CHROME_VERSION} --path /browser \
     && ln -s /browser/chrome-headless-shell/linux-${CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell /browser/chrome-headless-shell-bin
 
 FROM ${NODE_IMAGE} AS runtime
@@ -46,8 +46,9 @@ RUN apt-get update \
         libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv/render
-COPY deploy/render/package.json ./package.json
-RUN npm install --omit=dev --no-audit --no-fund
+# SEC-8: from the lockfile (npm ci), so a build never picks up a newer transitive dependency.
+COPY deploy/render/package.json deploy/render/package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 COPY deploy/render/render.mjs ./render.mjs
 COPY --from=viewer /out ./dist
 COPY --from=browser /browser /browser

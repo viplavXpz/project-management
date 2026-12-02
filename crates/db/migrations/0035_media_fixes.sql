@@ -8,7 +8,7 @@
 -- 2. MEDIA-20: deleting a file cancels its queued and running processing jobs
 --    (app.soft_delete_file), so a deleted video no longer waits in the queue or keeps the
 --    video worker busy; a running job loses its lease at the next heartbeat.
--- 3. MEDIA-5: a new processing run of a file supersedes the dead or failed runs before it
+-- 3. MEDIA-5 (0030's enqueue, kinds kept): a new processing run of a file supersedes the dead or failed runs before it
 --    (app.job_enqueue): after an outage a dead job no longer lingers in the Admin list once the
 --    file was processed again.
 
@@ -128,7 +128,7 @@ begin
     if p_studio is null
        or p_studio is distinct from app.current_studio_id()
        or p_kind not in ('process_video', 'process_image', 'process_model', 'process_final',
-                         'process_brief') then
+                         'process_brief', 'comment_snapshot', 'decision_export_pdf') then
         raise exception 'job_enqueue refused' using errcode = '42501';
     end if;
     insert into app.jobs
@@ -146,7 +146,7 @@ begin
     else
         v_inserted := true;
     end if;
-    if v_inserted and p_payload ? 'file_id' then
+    if v_inserted and p_kind like 'process%' and p_payload ? 'file_id' then
         -- MEDIA-5: the earlier runs of this file that stopped (dead or failed) are history now.
         update app.jobs j
         set status = 'cancelled', finished_at = coalesce(j.finished_at, p_now), updated_at = p_now

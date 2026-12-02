@@ -677,4 +677,29 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
             .unwrap();
     assert_eq!(prios[0].0, small.file_id.to_string(), "{prios:?}");
     assert!(prios[0].1 < prios[1].1);
+
+    // The big one waits behind the small one; the small one has nobody in front of it.
+    let p1 = w.p1;
+    let ahead = |file: FileId| {
+        let w = &w;
+        async move {
+            run(w, lead, async |c| db::files::get_for_media(c, p1, file).await)
+                .await
+                .map(|(f, _, _)| f.queue_ahead)
+        }
+    };
+    assert_eq!(ahead(small.file_id).await, Some(Some(0)));
+    assert_eq!(ahead(big.file_id).await, Some(Some(1)));
+
+    // A ready file whose re-process is queued says so (MEDIA-19).
+    sqlx::query("update app.files set status = 'ready' where id = $1")
+        .bind(big.file_id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let (summary, _, _) = run(&w, lead, async |c| db::files::get_for_media(c, p1, big.file_id).await)
+        .await
+        .unwrap();
+    assert!(summary.reprocessing);
+    assert_eq!(summary.queue_ahead, None);
 }

@@ -10,6 +10,7 @@
 -->
 <script lang="ts">
 	import { api, postJson, sendJson } from '$lib/api/client';
+	import { DOWNLOAD_UNAVAILABLE, openHiddenFrame, saveFromUrl } from '$lib/media/download';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import { codeText } from '$lib/admin/errors';
@@ -77,14 +78,18 @@
 	/** Ask for a logged download link, then let the browser save the attachment. */
 	async function download(fileId: string, key: string) {
 		messages[key] = '';
+		let unavailable: string | null = null;
 		const result = await mutator.run<DownloadLink>(() => api(fetch, downloadPath(props.project, fileId), { method: 'POST' }), {
 			// The studio's download log changes with every link issued; the client's page does not.
 			invalidate: props.side === 'studio',
-			onOk: (link) => {
-				if (link?.url) window.location.assign(link.url);
+			onOk: async (link) => {
+				// CLIENT-10: probed first, saved in a hidden frame; the page never navigates away.
+				if (link?.url && (await saveFromUrl(link.url, { fetch, open: openHiddenFrame })) === 'unavailable')
+					unavailable = key;
 			}
 		});
-		messages[key] = messageOf(result);
+		messages[key] = unavailable === key ? DOWNLOAD_UNAVAILABLE : messageOf(result);
+		unavailable = null;
 	}
 
 	// P-6: releasing does not message anyone yet.

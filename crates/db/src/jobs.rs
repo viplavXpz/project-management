@@ -353,6 +353,26 @@ pub async fn fail(
     Ok(outcome)
 }
 
+/// Which of `ids` are running with a lease that has not expired (RACE-4: a scratch
+/// reservation whose job is not among them has no owner any more).
+pub async fn live_leases(
+    pool: &PgPool,
+    ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<std::collections::HashSet<Uuid>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let live: Vec<Uuid> = sqlx::query_scalar(
+        "select id from app.jobs          where id = any($1) and status = 'running' and lease_expires_at > $2",
+    )
+    .bind(ids)
+    .bind(now)
+    .fetch_all(pool)
+    .await?;
+    Ok(live.into_iter().collect())
+}
+
 /// Graceful shutdown: give the job back (`queued`, due now) without counting the attempt.
 /// A stale token changes nothing.
 pub async fn release(

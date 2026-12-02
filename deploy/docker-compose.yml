@@ -269,6 +269,9 @@ services:
     environment:
       <<: *worker-env
       WORKER_POOL: video
+      # RACE-4: one name per service, not the container id, so a restart finds and sweeps its
+      # own scratch reservations (and the worker reclaims any left by another name).
+      WORKER_ID: worker-video
       WORKER_CONCURRENCY: "1"
       SCRATCH_DIR: /scratch/video
       TOOL_THREADS: ${WORKER_VIDEO_CPUS:-4}
@@ -293,6 +296,7 @@ services:
     environment:
       <<: *worker-env
       WORKER_POOL: general
+      WORKER_ID: worker-general
       WORKER_CONCURRENCY: "2"
       SCRATCH_DIR: /scratch/general
       TOOL_THREADS: ${WORKER_GENERAL_TOOL_THREADS:-1}
