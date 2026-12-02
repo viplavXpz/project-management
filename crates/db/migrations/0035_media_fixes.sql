@@ -85,7 +85,14 @@ begin
       and f.studio_id = app.current_studio_id()
       and f.project_id in (select app.visible_project_ids())
       and f.deleted_at is null
-      and (v_side = 'studio' or (f.purpose = 'brief' and f.uploaded_by = v_user))
+      -- The capability check is 0032's (SEC-11): this later definition must keep it.
+      and ((v_side = 'studio'
+            and (f.uploaded_by = v_user
+                 or app.current_user_has_project_cap(f.project_id, 'version.upload')
+                 or app.current_user_has_project_cap(f.project_id, 'final.upload')
+                 or app.current_user_has_project_cap(f.project_id, 'brief.upload')
+                 or app.current_user_has_project_cap(f.project_id, 'project.edit')))
+           or (v_side = 'client' and f.purpose = 'brief' and f.uploaded_by = v_user))
       and not exists (
           select 1
           from app.version_items vi
