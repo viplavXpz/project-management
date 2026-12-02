@@ -138,7 +138,10 @@ from app.tasks t join app.milestones m on m.id = t.milestone_id where t.planned_
 
 -- ===== Storage objects ========================================================================
 insert into inv select 'O1 GC queue entry for a live file original', g.object_key
-from app.gc_queue g join app.files f on f.object_key = g.object_key where f.deleted_at is null;
+from app.gc_queue g join app.files f on f.object_key = g.object_key
+-- A rejected (refused, aborted or expired) upload keeps its row and is queued for collection on
+-- purpose; the collector (take_gc_batch) protects only live files that are not rejected.
+where f.deleted_at is null and f.status <> 'rejected';
 insert into inv select 'O1 GC queue entry for a current rendition of a live file', g.object_key
 from app.gc_queue g join app.renditions r on r.object_key = g.object_key join app.files f on f.id = r.file_id
 where r.superseded_at is null and f.deleted_at is null;
@@ -310,7 +313,9 @@ begin
       if n > 0 then insert into inv values ('S7 sees other people''s notices', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.users x where x.side = ''client'' and x.id <> current_setting(''app.user_id'')::uuid and not exists (select 1 from app.project_members pm where pm.user_id = x.id and pm.project_id = any (string_to_array(current_setting(''dv.allowed''), '','')::uuid[]))' into n;
       if n > 0 then insert into inv values ('S8 client sees client people outside their projects', u.id::text || ' n=' || n); end if;
-      execute 'select count(*) from app.client_users cu where cu.user_id <> current_setting(''app.user_id'')::uuid and not exists (select 1 from app.project_members pm where pm.user_id = cu.user_id and pm.project_id = any (string_to_array(current_setting(''dv.allowed''), '','')::uuid[]))' into n;
+      -- DATA-5 (0032): a client reads the company links of their own companies, no others.
+      execute 'select count(*) from app.client_users cu where cu.client_company_id not in (select app.my_company_ids())' into n;
+      if n > 0 then insert into inv values ('S9 client sees company links of companies that are not theirs (client_users)', u.id::text || ' n=' || n); end if;
       if n > 0 then insert into inv values ('S9 client sees company links of clients outside their projects (client_users)', u.id::text || ' n=' || n); end if;
       execute 'select count(*) from app.project_members where role_id is null' into n;
       if n > 0 then insert into inv values ('S10 client sees studio assignees (project_members)', u.id::text || ' n=' || n); end if;
