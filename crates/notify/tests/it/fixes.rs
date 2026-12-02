@@ -450,14 +450,14 @@ async fn c8_an_old_sent_batch_does_not_cover_a_new_failure(pool: PgPool) {
     let c1 = sent_comment(&w, round, 1).await;
     let c2 = sent_comment(&w, round, 2).await;
     assign(&w, c1, w.artist, t0()).await;
-    fanout(&w, t0()).await;
+    fanout(&w, settled(t0())).await;
     deliver(&w, mins(10)).await;
     assert_eq!(w.email.sent().len(), 1, "the first batch went");
     // The artist then mutes My work email; the next WhatsApp is rejected by Meta.
     mute(&w, w.artist, "my_work", "email").await;
     w.senders.whatsapp = Arc::new(Rejecting::default());
     assign(&w, c2, w.artist, mins(20)).await;
-    fanout(&w, mins(20)).await;
+    fanout(&w, settled(mins(20))).await;
     let r = deliver(&w, mins(30)).await;
     assert_eq!(r.fell_back, 1, "{r:?}");
     deliver(&w, mins(30)).await;
@@ -676,7 +676,7 @@ async fn c12_the_same_item_twice_counts_once(pool: PgPool) {
     let sent = w.email.sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(
-        sent[0].subject, "KES: Grade now runs 3–7 Dec",
+        sent[0].subject, "Kestrel film: Grade now runs 3–7 Dec",
         "the latest dates"
     );
 }
@@ -1118,7 +1118,7 @@ async fn qa6_a_task_created_with_an_assignee_is_announced(pool: PgPool) {
         t0(),
     )
     .await;
-    fanout(&w, t0()).await;
+    fanout(&w, settled(t0())).await;
     let mine = notices_of(&notices(&w).await, w.artist);
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].2, "assigned_to_you");

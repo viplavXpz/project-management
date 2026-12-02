@@ -14,6 +14,7 @@
 //! S2 completes the catalogue, S3 the webhooks, S4 the reminder, digest and double-booking
 //! scans.
 
+pub mod access;
 pub mod alerts;
 pub mod clashes;
 pub mod config;

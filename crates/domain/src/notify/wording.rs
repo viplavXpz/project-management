@@ -36,7 +36,8 @@ pub struct WaMessage {
     pub params: Vec<String>,
 }
 
-/// A project as messages name it: clients read the name, the studio the code.
+/// A project as messages name it: by its name, for everyone (the code is made by the portal and
+/// hidden since the redesign; owner answer 7, 2 Dec 2026).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectLabel {
     pub code: String,
@@ -70,6 +71,9 @@ pub enum EventFacts {
         updated: bool,
         /// When the client is asked to confirm by (QA-10: two working days after sending).
         due_on: Option<NaiveDate>,
+        /// The client-facing milestones of the sent plan and their dates, in plan order (the
+        /// email says them, so "fine" is said knowingly). Never an internal milestone.
+        dates: Vec<(String, NaiveDate)>,
     },
     DateChangeRequested {
         project: ProjectLabel,
@@ -77,6 +81,8 @@ pub enum EventFacts {
         from: NaiveDate,
         to: NaiveDate,
         reason: String,
+        /// When an answer is wanted by.
+        due_on: Option<NaiveDate>,
     },
     ExtraRoundDecided {
         project: ProjectLabel,
@@ -194,6 +200,10 @@ pub enum EventFacts {
         project: ProjectLabel,
         item: String,
     },
+    /// A freelancer's access ends at the end of `ends_on` (IST).
+    AccessEnding {
+        ends_on: NaiveDate,
+    },
     ClientLate {
         project: ProjectLabel,
         days: i64,
@@ -256,6 +266,7 @@ impl EventFacts {
             F::AssignedToYou { .. } => E::AssignedToYou,
             F::DatesChanged { .. } => E::DatesChanged,
             F::NoLongerYours { .. } => E::NoLongerYours,
+            F::AccessEnding { .. } => E::AccessEnding,
             F::ClientLate { .. } => E::ClientLate,
             F::RecordedByColleague { .. } => E::RecordedByColleague,
             F::WhatsAppReply { .. } => E::WhatsAppReply,
@@ -294,6 +305,7 @@ impl EventFacts {
             | F::ClientLate { project, .. }
             | F::RecordedByColleague { project, .. } => Some(project),
             F::WhatsAppReply { .. }
+            | F::AccessEnding { .. }
             | F::DoubleBooked { .. }
             | F::Digest { .. }
             | F::AdminAlert { .. }
@@ -573,6 +585,11 @@ pub fn recorded_sentence(decision: &str, via: Via, agreed_on: NaiveDate, note: &
     )
 }
 
+/// "by Fri 4 Dec", or "in the portal" when no day is asked.
+fn answer_by(due: Option<NaiveDate>) -> String {
+    due.map_or_else(|| "in the portal".to_string(), |d| format!("by {}", day(d)))
+}
+
 fn wa(template: &'static str, params: Vec<String>) -> Option<WaMessage> {
     Some(WaMessage {
         template,
@@ -812,6 +829,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             project,
             updated,
             due_on,
+            dates,
         } => (
             if *updated {
                 format!(
@@ -821,11 +839,24 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             } else {
                 format!("{}: the plan is ready for you to confirm", project.name)
             },
-            due_on.map_or_else(
-                || "Check the dates and confirm the plan.".to_string(),
-                |d| format!("Check the dates and confirm the plan by {}.", day(d)),
+            {
+                let mut body = due_on.map_or_else(
+                    || "Check the dates and confirm the plan.".to_string(),
+                    |d| format!("Check the dates and confirm the plan by {}.", day(d)),
+                );
+                if !dates.is_empty() {
+                    let lines: Vec<String> = dates
+                        .iter()
+                        .map(|(name, d)| format!("{name}: {}", day(*d)))
+                        .collect();
+                    body.push_str(&format!(" The plan: {}.", lines.join("; ")));
+                }
+                body
+            },
+            wa(
+                "xp_plan_ready",
+                vec![first, project.name.clone(), answer_by(*due_on)],
             ),
-            wa("xp_plan_ready", vec![first, project.name.clone()]),
         ),
         F::DateChangeRequested {
             project,
@@ -833,6 +864,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             from,
             to: new,
             reason,
+            due_on,
         } => (
             format!(
                 "{}: the studio asks to move {milestone} to {}",
@@ -840,9 +872,10 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 day(*new)
             ),
             format!(
-                "Currently planned for {}. Reason: \"{}\". Approve or decline it in the portal.",
+                "Currently planned for {}. Reason: \"{}\". Approve or decline it {}.",
                 day(*from),
-                sentence(reason)
+                sentence(reason),
+                answer_by(*due_on)
             ),
             wa(
                 "xp_date_change_request",
@@ -853,6 +886,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     day(*from),
                     day(*new),
                     reason.clone(),
+                    answer_by(*due_on),
                 ],
             ),
         ),
@@ -1011,13 +1045,13 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             (
                 format!(
                     "{}: round {round} arrived on {milestone} V{version}",
-                    project.code
+                    project.name
                 ),
                 body,
                 wa(
                     "xp_feedback_arrived",
                     vec![
-                        format!("{} {}", project.code, project.name),
+                        project.name.clone(),
                         round.to_string(),
                         format!("{milestone} V{version}"),
                         plural(i64::from(*changes), "change", "changes"),
@@ -1035,11 +1069,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             let mut title = match items {
                 None => format!(
                     "{}: the client approved {milestone} V{version}",
-                    project.code
+                    project.name
                 ),
                 Some((k, total)) => format!(
                     "{}: the client approved {k} of {total} files in {milestone} V{version}",
-                    project.code
+                    project.name
                 ),
             };
             if let Some(name) = recorded_by {
@@ -1051,7 +1085,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     vec![
                         first,
                         format!("{milestone} V{version}"),
-                        format!("{} {}", project.code, project.name),
+                        project.name.clone(),
                     ],
                 )
             } else {
@@ -1067,13 +1101,13 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         } => (
             format!(
                 "{}: the client asks for an extra round on {milestone}",
-                project.code
+                project.name
             ),
             format!("Round {round} is over the limit of {limit}. Approve or decline it."),
             wa(
                 "xp_extra_round_requested",
                 vec![
-                    format!("{} {}", project.code, project.name),
+                    project.name.clone(),
                     round.to_string(),
                     milestone.clone(),
                     limit.to_string(),
@@ -1089,15 +1123,15 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             match recorded_by {
                 Some(name) => format!(
                     "{}: the client's confirmation was recorded by {name}",
-                    project.code
+                    project.name
                 ),
-                None => format!("{}: {client_name} confirmed the plan", project.code),
+                None => format!("{}: {client_name} confirmed the plan", project.name),
             },
             String::new(),
             wa(
                 "xp_plan_confirmed",
                 vec![
-                    format!("{} {}", project.code, project.name),
+                    project.name.clone(),
                     // QA-10: a confirmation recorded for the client says so.
                     match recorded_by {
                         Some(name) => format!("the client (recorded by {name})"),
@@ -1118,7 +1152,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             (
                 format!(
                     "{}: the client {verb} moving {milestone} to {}",
-                    project.code,
+                    project.name,
                     day(*date)
                 ),
                 note.as_deref()
@@ -1132,7 +1166,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                         "xp_date_change_declined"
                     },
                     vec![
-                        format!("{} {}", project.code, project.name),
+                        project.name.clone(),
                         milestone.clone(),
                         day(*date),
                     ],
@@ -1145,11 +1179,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             span,
         } => {
             let title = if batch_count > 1 {
-                format!("{}: {batch_count} changes are yours", project.code)
+                format!("{}: {batch_count} changes are yours", project.name)
             } else if let Some((from, to)) = span {
-                format!("{}: {item} is yours ({})", project.code, range(*from, *to))
+                format!("{}: {item} is yours ({})", project.name, range(*from, *to))
             } else {
-                format!("{}: {item} is yours", project.code)
+                format!("{}: {item} is yours", project.name)
             };
             let what = if batch_count > 1 {
                 format!("{batch_count} items")
@@ -1161,7 +1195,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                 String::new(),
                 wa(
                     "xp_assigned",
-                    vec![format!("{} {}", project.code, project.name), what],
+                    vec![project.name.clone(), what],
                 ),
             )
         }
@@ -1175,10 +1209,10 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             let mut title = if batch_count > 1 {
                 format!(
                     "{}: {batch_count} of your items have new dates",
-                    project.code
+                    project.name
                 )
             } else {
-                format!("{}: {name} now runs {}", project.code, range(*start, *end))
+                format!("{}: {name} now runs {}", project.name, range(*start, *end))
             };
             if *client_approval {
                 title.push_str(" (the client agreed the new date)");
@@ -1186,8 +1220,14 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             (title, String::new(), None)
         }
         F::NoLongerYours { project, item } => (
-            format!("{}: {item} is no longer yours", project.code),
+            format!("{}: {item} is no longer yours", project.name),
             "It was given to someone else, so you can leave it.".to_string(),
+            None,
+        ),
+        F::AccessEnding { ends_on } => (
+            format!("Your access to the portal ends on {}", day(*ends_on)),
+            "You can sign in until the end of that day, India time. If you need longer, ask the person at the studio you work with."
+                .to_string(),
             None,
         ),
         F::ClientLate {
@@ -1197,7 +1237,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         } => (
             format!(
                 "{}: client feedback arrived {} late",
-                project.code,
+                project.name,
                 plural(*days, "day", "days")
             ),
             evidence.clone(),
@@ -1212,7 +1252,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             note,
             ..
         } => (
-            format!("{}: {recorder} recorded {decision}", project.code),
+            format!("{}: {recorder} recorded {decision}", project.name),
             format!(
                 "Agreed {}, {}. Note: \"{note}\"",
                 via_phrase(*via),
@@ -1404,7 +1444,7 @@ mod tests {
         );
         assert_eq!(
             c.title,
-            "LUM: Lena recorded confirmation of the plan for Lumen film"
+            "Lumen film: Lena recorded confirmation of the plan for Lumen film"
         );
         assert_eq!(
             c.body,
@@ -1457,7 +1497,7 @@ mod tests {
             "Arjun",
             1,
         );
-        assert_eq!(c.title, "LUM: Hero shot is yours (2–5 Dec)");
+        assert_eq!(c.title, "Lumen film: Hero shot is yours (2–5 Dec)");
         let c = compose(
             &EventFacts::AssignedToYou {
                 project: lumen(),
@@ -1468,7 +1508,7 @@ mod tests {
             "Arjun",
             3,
         );
-        assert_eq!(c.title, "LUM: 3 changes are yours");
+        assert_eq!(c.title, "Lumen film: 3 changes are yours");
     }
 
     fn compose_client(f: &EventFacts) -> Composed {
@@ -1515,7 +1555,7 @@ mod tests {
             "Lena",
             1,
         );
-        assert_eq!(c.title, "LUM: client feedback arrived 1 day late");
+        assert_eq!(c.title, "Lumen film: client feedback arrived 1 day late");
         assert_eq!(c.body, "Due Mon 1 Dec.");
         let c = compose_client(&EventFacts::FinalsWithdrawn {
             project: lumen(),
@@ -1558,6 +1598,7 @@ mod tests {
             from: d(12, 12),
             to: d(12, 15),
             reason: "Late pack shots.".into(),
+            due_on: None,
         });
         assert_eq!(
             c.body,
@@ -1596,7 +1637,7 @@ mod tests {
         );
         assert_eq!(
             c.title,
-            "LUM: Lena recorded confirmation of the plan for Lumen film"
+            "Lumen film: Lena recorded confirmation of the plan for Lumen film"
         );
         assert_eq!(
             c.body,
@@ -1799,7 +1840,7 @@ mod tests {
             "Lena",
             1,
         );
-        assert_eq!(c.title, "LUM: round 2 arrived on Lighting V3");
+        assert_eq!(c.title, "Lumen film: round 2 arrived on Lighting V3");
         assert_eq!(c.whatsapp.unwrap().params.len(), 4);
         let c = compose(
             &EventFacts::AdminAlert {

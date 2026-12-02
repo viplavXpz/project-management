@@ -1029,6 +1029,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "contact_eligible",
         "contact_eligible_raw",
         "contact_reaches_raw",
+        "hold_project_company",
+        "project_company_fixed",
+        "project_company_fixed_raw",
+        "projects_company_guard",
         "create_default_calendar",
         "current_side",
         "current_studio_id",
@@ -1196,6 +1200,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             // Plan 6 S2: internal to the other definer functions; a client session may not ask.
             "contact_eligible_raw",
             "contact_reaches_raw",
+            // UX S3 (0045): asked by `project_company_fixed` and the guard only.
+            "project_company_fixed_raw",
             // Plan 7: pruning live hints is the notifier's maintenance, never the API's.
             "live_prune",
             // Plan 6 x 7: the notifier's read of the project contact (xp_notifier only).

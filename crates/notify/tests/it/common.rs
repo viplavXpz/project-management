@@ -351,6 +351,11 @@ pub async fn share(w: &World, at: DateTime<Utc>) {
     .await;
 }
 
+/// When a change of who does what, made at `at`, is told: it waits 30 seconds for an Undo.
+pub fn settled(at: DateTime<Utc>) -> DateTime<Utc> {
+    at + Duration::seconds(domain::notify::undo::HOLD_SECS)
+}
+
 pub async fn fanout(w: &World, now: DateTime<Utc>) -> FanoutReport {
     fanout_once(&w.notifier, &w.cfg, now, 50).await.unwrap()
 }

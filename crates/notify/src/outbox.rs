@@ -3,6 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use domain::ids::{ProjectId, StudioId, UserId};
+use domain::notify::undo;
 use domain::principal::Side;
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
@@ -98,7 +99,68 @@ fn row(r: Raw) -> OutboxRow {
     }
 }
 
+/// The outbox rows that give work to someone or take it away ([`undo`]): they wait
+/// [`undo::HOLD_SECS`] before anyone hears of them, so an Undo in that time tells nobody. A
+/// change of a task's dates alone does not wait.
+const CHANGES_ASSIGNEE: &str = "(action in ('comment.assigned', 'milestone.assigned', 'task.created') \
+     or (action = 'task.updated' \
+         and data #>> '{before,assignee}' is distinct from data #>> '{after,assignee}'))";
+
+/// Whether a change of who does `row`'s thing concerns `user`: given (`true`) or taken.
+fn step_for(action: &str, data: &Value, user: UserId) -> Option<bool> {
+    let user = user.to_string();
+    let is = |path: &str| data.pointer(path).and_then(Value::as_str) == Some(user.as_str());
+    let (given, taken) = if action == "milestone.assigned" {
+        (is("/to"), is("/from"))
+    } else {
+        (is("/after/assignee"), is("/before/assignee"))
+    };
+    match (given, taken) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the change of `row` for `user` was undone, or undoes one, within
+/// [`undo::HOLD_SECS`]: then nobody is told of either.
+pub async fn undone(
+    conn: &mut PgConnection,
+    row: &OutboxRow,
+    user: UserId,
+) -> Result<bool, sqlx::Error> {
+    let Some(subject) = row.subject_id else {
+        return Ok(false);
+    };
+    let rows: Vec<(Uuid, String, Value, DateTime<Utc>)> = sqlx::query_as(
+        "select id, action, data, at from app.notify_outbox \
+         where subject_id = $1 and studio_id = $2 and source = 'audit' \
+           and action in ('comment.assigned', 'milestone.assigned', 'task.created', 'task.updated') \
+           and at >= $3 and at <= $4 order by at, created_at, id",
+    )
+    .bind(subject)
+    .bind(row.studio.as_uuid())
+    .bind(row.at - Duration::minutes(undo::LOOK_BACK_MINUTES))
+    .bind(row.at + Duration::seconds(undo::HOLD_SECS))
+    .fetch_all(conn)
+    .await?;
+    let mut ids = Vec::with_capacity(rows.len());
+    let mut steps = Vec::with_capacity(rows.len());
+    for (id, action, data, at) in rows {
+        if let Some(given) = step_for(&action, &data, user) {
+            ids.push(id);
+            steps.push(undo::Step { at, given });
+        }
+    }
+    let stands = undo::standing(&steps);
+    Ok(ids
+        .iter()
+        .position(|id| *id == row.id)
+        .is_some_and(|i| !stands[i]))
+}
+
 /// Claim up to `limit` rows: pending ones and leased ones whose lease expired, oldest first.
+/// Rows about who does what are claimed once they are [`undo::HOLD_SECS`] old.
 /// Commits the lease before returning, so the caller processes outside this transaction.
 pub async fn claim(
     db: &PgPool,
@@ -110,8 +172,9 @@ pub async fn claim(
         "update app.notify_outbox set status = 'leased', lease_token = $1, \
            lease_expires_at = $2 + make_interval(secs => $4), attempts = attempts + 1 \
          where id in (select id from app.notify_outbox \
-                      where (status = 'pending' and (retry_after is null or retry_after <= $2)) \
-                         or (status = 'leased' and lease_expires_at < $2) \
+                      where ((status = 'pending' and (retry_after is null or retry_after <= $2)) \
+                             or (status = 'leased' and lease_expires_at < $2)) \
+                        and not (at > $2 - make_interval(secs => $5) and {CHANGES_ASSIGNEE}) \
                       order by created_at, id limit $3 for update skip locked) \
          returning {COLUMNS}"
     ))
@@ -119,6 +182,7 @@ pub async fn claim(
     .bind(now)
     .bind(limit)
     .bind(LEASE_SECS as f64)
+    .bind(undo::HOLD_SECS as f64)
     .fetch_all(db)
     .await?;
     let mut out: Vec<OutboxRow> = rows.into_iter().map(row).collect();

@@ -7,8 +7,11 @@
 //! Rules:
 //! - Anything the caller may not do or see is the uniform `404` (checked before the body is
 //!   looked at, so validation errors never reveal what exists).
-//! - There is no token: the message links to `{APP_ORIGIN}/sign-in` and nothing else. The
-//!   invitee proves the identifier by a normal sign-in, which accepts the invitation.
+//! - There is no token. A studio invitation links to `{APP_ORIGIN}/sign-in`. A client invitation
+//!   names the inviter, the project and what is wanted first by when, and links straight to that
+//!   page (owner answer 3, `domain::notify::invite`); a signed-out visitor is sent to sign in
+//!   first and comes back (`return_to`, same origin only). The link signs nobody in: the invitee
+//!   proves the identifier by a normal sign-in, which accepts the invitation.
 //! - Delivery runs off the request path (like sign-in codes), after the transaction commits.
 //! - Per-audience responses: the studio route returns `{id, expires_at}`; the project route
 //!   returns `{"status":"invited","expires_at"}` for EVERY outcome and never an id (ruling R21a).
@@ -45,8 +48,10 @@ use domain::capability::Cap;
 use domain::clock::studio_tz;
 use domain::identifier::{Identifier, normalise_identifier};
 use domain::ids::{InvitationId, ProjectId, RoleId};
-use domain::principal::{Principal, ProjectScope, Side};
-use providers::EmailMessage;
+use domain::needs_you::{NeedDetail, needs, powers_of};
+use domain::notify::invite::{First, Invite};
+use domain::principal::{Principal, ProjectScope, RoleGrant, Side};
+use providers::{EmailMessage, TemplateMessage};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -108,7 +113,7 @@ fn unprocessable(code: &'static str) -> ApiError {
 
 /// A name other people read, also in emails: one line, no invisible or bidirectional controls,
 /// no links (review S-10).
-fn display_name(raw: &str) -> Result<String, ApiError> {
+pub(super) fn display_name(raw: &str) -> Result<String, ApiError> {
     domain::text::clean_display_name(raw).ok_or_else(|| unprocessable("invalid_display_name"))
 }
 
@@ -130,7 +135,7 @@ fn identifier(email: Option<&str>, phone: Option<&str>) -> Result<Identifier, Ap
     }
 }
 
-fn actor_of(p: &Principal) -> Actor {
+pub(super) fn actor_of(p: &Principal) -> Actor {
     Actor {
         user: p.user_id,
         preview_of: p.preview_of,
@@ -139,7 +144,7 @@ fn actor_of(p: &Principal) -> Actor {
 
 /// The domain part of a normalised email is one of the studio's Workspace domains
 /// (`GOOGLE_WORKSPACE_DOMAIN` may list several, comma-separated; case-insensitive, exact).
-fn in_workspace_domain(email: &str, workspace_domain: &str) -> bool {
+pub(super) fn in_workspace_domain(email: &str, workspace_domain: &str) -> bool {
     email
         .rsplit_once('@')
         .is_some_and(|(_, d)| auth::google::domain_listed(workspace_domain, d))
@@ -153,8 +158,19 @@ fn sign_in_link(state: &AppState) -> String {
     format!("{}/sign-in", state.config.app_origin.trim_end_matches('/'))
 }
 
-/// The invitation email. Contains only a link to the sign-in page: no token, no query string.
-fn invitation_email(state: &AppState, d: &Delivery) -> EmailMessage {
+/// The invitation email. Contains only a link to the portal: no token, no query string.
+fn invitation_email(state: &AppState, d: &Delivery, invite: Option<&Invite>) -> EmailMessage {
+    if let Some(invite) = invite {
+        let m = invite.email(&state.config.app_origin);
+        return EmailMessage {
+            to: d.identifier.clone(),
+            subject: m.subject,
+            text: m.text,
+            html: Some(m.html),
+            configuration_set: None,
+            ..Default::default()
+        };
+    }
     let link = sign_in_link(state);
     let inviter = &d.inviter_name;
     let how = match d.kind {
@@ -176,34 +192,214 @@ fn invitation_email(state: &AppState, d: &Delivery) -> EmailMessage {
     }
 }
 
+/// The invitation as a WhatsApp template. A client invitation uses the template that names the
+/// project when one is configured (Meta must approve it first); otherwise the two-parameter
+/// template, with the same direct link.
+fn invitation_whatsapp(
+    state: &AppState,
+    d: &Delivery,
+    invite: Option<&Invite>,
+) -> (String, Vec<String>, Option<String>) {
+    let cfg = &state.config;
+    match invite {
+        Some(i) if !cfg.whatsapp_project_invite_template.is_empty() => (
+            cfg.whatsapp_project_invite_template.clone(),
+            i.whatsapp_params(),
+            Some(i.suffix()),
+        ),
+        _ => {
+            let link = invite.map_or_else(|| sign_in_link(state), |i| i.link(&cfg.app_origin));
+            (
+                cfg.whatsapp_invite_template.clone(),
+                vec![d.inviter_name.clone(), link],
+                None,
+            )
+        }
+    }
+}
+
 /// Send the invitation off the request path, with a delivery record (shown to staff as
 /// "Delivery failed" when the last one failed) and bounded retries (`crate::delivery`).
 /// Failures are logged and recorded without the recipient.
-fn deliver(state: &AppState, invitation: InvitationId, d: Delivery) {
+pub(super) fn deliver(
+    state: &AppState,
+    invitation: InvitationId,
+    d: Delivery,
+    invite: Option<Invite>,
+) {
     let email = state.email.clone();
     let whatsapp = state.whatsapp.clone();
-    let message = d.is_email().then(|| invitation_email(state, &d));
-    let template = state.config.whatsapp_invite_template.clone();
-    let link = sign_in_link(state);
+    let message = d
+        .is_email()
+        .then(|| invitation_email(state, &d, invite.as_ref()));
+    let (template, params, suffix) = invitation_whatsapp(state, &d, invite.as_ref());
+    let language = state.config.whatsapp_invite_template_language.clone();
     let channel = if message.is_some() {
         "email"
     } else {
         "whatsapp"
     };
+    let to = d.identifier;
     let send = move || {
         let (email, whatsapp, message) = (email.clone(), whatsapp.clone(), message.clone());
-        let (to, template) = (d.identifier.clone(), template.clone());
-        let params = vec![d.inviter_name.clone(), link.clone()];
+        let (to, template, params) = (to.clone(), template.clone(), params.clone());
+        let (suffix, language) = (suffix.clone(), language.clone());
         async move {
-            match message {
-                Some(m) => email.send(m).await,
-                None => whatsapp.send_template(&to, &template, params).await,
+            match (message, suffix) {
+                (Some(m), _) => email.send(m).await,
+                (None, None) => whatsapp.send_template(&to, &template, params).await,
+                (None, suffix) => {
+                    let m = TemplateMessage {
+                        to_e164: to,
+                        template,
+                        language,
+                        body: params,
+                        url_suffix: suffix,
+                    };
+                    whatsapp.send_message(&m).await
+                }
             }
         }
     };
     let purpose = db::deliveries::Purpose::Invitation(invitation);
     let plan = crate::delivery::Plan::for_channel(&state.config, channel);
     crate::delivery::spawn(state.db.clone(), purpose, plan, send);
+}
+
+/// What waits for someone about to join `project` with a role holding `caps`: the Needs-you rule
+/// (`domain::needs_you`) asked for that person. Only what a client may see; read under the
+/// caller's own row-level view.
+pub(super) struct Waiting {
+    project: ProjectId,
+    project_name: String,
+    first: First,
+}
+
+impl Waiting {
+    /// The invitation of one person.
+    pub(super) fn invite(self, d: &Delivery, typed_name: Option<&str>) -> Invite {
+        // A client-side inviter cannot read the invitee's row: the name they typed is used.
+        let invitee = if d.invitee_name.is_empty() {
+            typed_name.unwrap_or_default().to_string()
+        } else {
+            d.invitee_name.clone()
+        };
+        Invite {
+            project: self.project,
+            project_name: self.project_name,
+            inviter: d.inviter_name.clone(),
+            invitee,
+            first: self.first,
+        }
+    }
+}
+
+pub(super) async fn waiting_for(
+    conn: &mut sqlx::PgConnection,
+    inviter: &Principal,
+    project: ProjectId,
+    role: RoleId,
+    caps: &[String],
+) -> Result<Waiting, sqlx::Error> {
+    let facts = db::client_progress::needs_facts(conn, project).await?;
+    let Some(facts) = facts else {
+        return Err(sqlx::Error::RowNotFound);
+    };
+    // The person as they will be once they accept.
+    let grant = RoleGrant {
+        role_id: role,
+        caps: caps.iter().filter_map(|k| Cap::from_key(k)).collect(),
+        scope: ProjectScope::Assigned,
+    };
+    let person = Principal {
+        user_id: domain::ids::UserId(Uuid::nil()),
+        studio_id: inviter.studio_id,
+        side: Side::Client,
+        studio_role: None,
+        memberships: [(project, grant)].into_iter().collect(),
+        preview_of: None,
+    };
+    let items = needs(&facts, powers_of(&person, project, facts.send_mode));
+    let first = match items.iter().find(|n| n.can_act && n.can_open) {
+        Some(n) => match &n.detail {
+            NeedDetail::Plan { .. } => First::Plan {
+                can_confirm: true,
+                due_on: n.due_on.unwrap_or(n.since_on),
+                dates: db::plans::client_dates(conn, project).await?,
+            },
+            NeedDetail::Change {
+                milestone_name, to, ..
+            } => First::DateChange {
+                request: n.subject,
+                milestone: milestone_name.clone(),
+                to: *to,
+                due_on: n.due_on.unwrap_or(n.since_on),
+            },
+            NeedDetail::Review {
+                milestone_name,
+                version,
+                client_number,
+            } => First::Review {
+                version: version.as_uuid(),
+                milestone: milestone_name.clone(),
+                number: *client_number,
+                due_on: n.due_on,
+            },
+        },
+        // Nothing they can act on, but there is a plan to see.
+        None => match &facts.plan {
+            Some(plan) if !facts.archived => First::Plan {
+                can_confirm: false,
+                due_on: plan.due_on,
+                dates: db::plans::client_dates(conn, project).await?,
+            },
+            _ => First::Nothing,
+        },
+    };
+    Ok(Waiting {
+        project,
+        project_name: facts.project_name,
+        first,
+    })
+}
+
+/// Someone the studio sent the plan to who has not signed in yet.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct InvitedWithPlan {
+    pub name: String,
+    /// The invitation went out again, with the plan in it. `false`: this person already got the
+    /// most invitation messages a day allows.
+    pub sent: bool,
+}
+
+/// An invitation to send once the transaction is committed.
+pub(super) type ToDeliver = (InvitationId, Delivery, Invite);
+
+/// The plan was sent: the people invited to the project who never signed in are no notification
+/// recipients, so their invitation goes again, now with the plan in it (and runs 7 days from
+/// now). The same limits as any resend: the caller holds `client.invite`, and at most
+/// `MAX_DELIVERIES_PER_DAY` messages go to one address.
+pub(super) async fn renew_for_plan(
+    conn: &mut sqlx::PgConnection,
+    principal: &Principal,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<(Vec<InvitedWithPlan>, Vec<ToDeliver>), sqlx::Error> {
+    let (mut told, mut out) = (Vec::new(), Vec::new());
+    for (inv, name) in invitations::unaccepted(conn, project).await? {
+        let role = inv.role_id;
+        let issued = invitations::resend(conn, actor_of(principal), inv, now).await?;
+        let sent = invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?;
+        if sent {
+            let caps = invitations::role_caps(conn, role).await?;
+            let invite = waiting_for(conn, principal, project, role, &caps)
+                .await?
+                .invite(&issued.delivery, Some(&name));
+            out.push((issued.id, issued.delivery, invite));
+        }
+        told.push(InvitedWithPlan { name, sent });
+    }
+    Ok((told, out))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -312,7 +508,7 @@ async fn invite_studio(
         StudioResult::Done(StudioOutcome::Created(issued), send) => {
             let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
             if send {
-                deliver(&state, issued.id, issued.delivery);
+                deliver(&state, issued.id, issued.delivery, None);
             }
             Ok((StatusCode::CREATED, Json(body)).into_response())
         }
@@ -325,8 +521,8 @@ async fn invite_studio(
 
 enum ProjectResult {
     Rejected(ApiError),
-    /// The outcome, and whether the per-target delivery cap allows sending.
-    Done(ProjectOutcome, bool),
+    /// The outcome, and what to send when the per-target delivery cap allows it.
+    Done(ProjectOutcome, Option<Invite>),
 }
 
 /// The same body for every outcome and every inviter: no id of any kind (R21a).
@@ -353,7 +549,7 @@ fn role_within_inviter(principal: &Principal, project: ProjectId, role_caps: &[S
 
 /// The `409` a studio inviter gets when a project invitation wrote nothing. A lost race means
 /// a concurrent request created the invitation: that is success.
-fn studio_conflict(reason: Concealed) -> Option<&'static str> {
+pub(super) fn studio_conflict(reason: Concealed) -> Option<&'static str> {
     match reason {
         Concealed::IsStaff => Some("is_staff"),
         Concealed::OtherCompany => Some("belongs_to_other_company"),
@@ -429,6 +625,8 @@ async fn invite_to_project(
                     "role_exceeds_inviter",
                 ))));
             }
+            // Read whatever the outcome, so a concealed one does the same work.
+            let waiting = waiting_for(conn, &principal, project, body.role_id, &caps).await?;
             let outcome = invitations::create_project(
                 conn,
                 actor_of(&principal),
@@ -448,9 +646,11 @@ async fn invite_to_project(
             .await?;
             let send = match &outcome {
                 ProjectOutcome::Created(issued) => {
-                    invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?
+                    invitations::reserve_delivery(conn, &issued.delivery.identifier, now)
+                        .await?
+                        .then(|| waiting.invite(&issued.delivery, Some(&name)))
                 }
-                ProjectOutcome::Concealed(_) => false,
+                ProjectOutcome::Concealed(_) => None,
             };
             Ok(Some(ProjectResult::Done(outcome, send)))
         },
@@ -467,8 +667,8 @@ async fn invite_to_project(
                 return Err(ApiError::Conflict(code));
             }
         }
-        ProjectResult::Done(ProjectOutcome::Created(issued), true) => {
-            deliver(&state, issued.id, issued.delivery);
+        ProjectResult::Done(ProjectOutcome::Created(issued), Some(invite)) => {
+            deliver(&state, issued.id, issued.delivery, Some(invite));
         }
         // Over the per-target delivery cap, or nothing was created: no message.
         ProjectResult::Done(..) => {}
@@ -585,17 +785,25 @@ async fn resend(
             return Err(ApiError::RateLimited);
         }
         let issued = invitations::resend(conn, actor_of(&principal), inv, now).await?;
+        let invite = match inv.project_id {
+            Some(project) => {
+                let caps = invitations::role_caps(conn, inv.role_id).await?;
+                let waiting = waiting_for(conn, &principal, project, inv.role_id, &caps).await?;
+                Some(waiting.invite(&issued.delivery, None))
+            }
+            None => None,
+        };
         // Resends count against the per-target delivery cap; over it the answer is the same
         // and only the send is skipped.
         let send = invitations::reserve_delivery(conn, &issued.delivery.identifier, now).await?;
-        Ok(Some((issued, send)))
+        Ok(Some((issued, send, invite)))
     })
     .await?
     .ok_or(ApiError::NotFound)?;
-    let (issued, send) = issued;
+    let (issued, send, invite) = issued;
     let body = InvitationResponse::new(issued.id.as_uuid(), issued.expires_at);
     if send {
-        deliver(&state, issued.id, issued.delivery);
+        deliver(&state, issued.id, issued.delivery, invite);
     }
     Ok((StatusCode::OK, Json(body)).into_response())
 }
@@ -604,7 +812,13 @@ async fn resend(
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(invite_studio, invite_to_project, revoke, resend),
-    components(schemas(StudioBody, ProjectBody, InvitationResponse, ProjectInvitedResponse))
+    components(schemas(
+        StudioBody,
+        ProjectBody,
+        InvitationResponse,
+        ProjectInvitedResponse,
+        InvitedWithPlan
+    ))
 )]
 pub struct Doc;
 

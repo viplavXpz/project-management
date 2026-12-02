@@ -4,7 +4,9 @@
 //!   Warnings are dates on a non-working day or holiday: shown to the lead, never blocking.
 //!   `notices: ["no_client_confirmer"]` when nobody at the client can confirm in the portal: the
 //!   studio records their confirmation when they agree (Plan 3B D8; information, never a
-//!   refusal). Refusals are `422`: `empty_plan`, `delivery_required`, `dates_out_of_order`,
+//!   refusal). `invited`: the client people who have not signed in yet; their invitation goes
+//!   again with the plan in it (needs `client.invite` too; without it the list is empty and
+//!   nothing is sent to them). Refusals are `422`: `empty_plan`, `delivery_required`, `dates_out_of_order`,
 //!   `dates_not_set`, `already_confirmed`.
 //! - `GET /api/projects/{id}/plan` (`project.view`): the studio sees the plan state and who
 //!   confirmed; the client sees only what was sent to them (names, kinds, statuses, and dates for
@@ -75,6 +77,9 @@ pub struct SendResult {
     /// Information for the lead, never blocking: `no_client_confirmer` when nobody at the
     /// client can confirm in the portal (record their confirmation when they agree).
     pub notices: Vec<String>,
+    /// Client people who have not signed in yet: no notification reaches them, so their
+    /// invitation went again with the plan in it.
+    pub invited: Vec<crate::routes::invitations::InvitedWithPlan>,
 }
 
 #[utoipa::path(
@@ -91,52 +96,63 @@ async fn send(
     let project = parse_project_id(&raw)?;
     require_in(&p, Cap::PlanSend, project)?;
     let now = state.clock.now();
-    let (version, warnings, notices) = with_user(&state.db, p.user_id, async |c| {
-        let (version, no_confirmer) = match db::plans::send(c, project, p.user_id, now).await? {
-            SendOutcome::Sent {
-                version,
-                no_confirmer,
-                ..
-            } => (version, no_confirmer),
-            SendOutcome::NotFound => return Err(ApiError::NotFound),
-            SendOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
-        };
-        let calendar = db::calendar::get(c).await?;
-        let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
-        let milestones = db::milestones::list_studio(c, project).await?;
-        let warnings = milestones
-            .into_iter()
-            .filter(|m| m.kind.client_facing())
-            .filter_map(|m| {
-                let date = m.agreed_date.unwrap_or(m.planned_end);
-                if is_working_day(date, &calendar.weekdays, &holidays) {
-                    return None;
-                }
-                let reason = if holidays.contains(&date) {
-                    "holiday"
-                } else {
-                    "non_working_day"
-                };
-                Some(DateWarning {
-                    milestone_id: m.id.as_uuid(),
-                    name: m.name,
-                    date,
-                    reason,
+    let (version, warnings, notices, invited, deliveries) =
+        with_user(&state.db, p.user_id, async |c| {
+            let (version, no_confirmer) = match db::plans::send(c, project, p.user_id, now).await? {
+                SendOutcome::Sent {
+                    version,
+                    no_confirmer,
+                    ..
+                } => (version, no_confirmer),
+                SendOutcome::NotFound => return Err(ApiError::NotFound),
+                SendOutcome::Refused(code) => return Err(ApiError::Unprocessable(code)),
+            };
+            let calendar = db::calendar::get(c).await?;
+            let holidays: Vec<NaiveDate> = calendar.holidays.iter().map(|(d, _)| *d).collect();
+            let milestones = db::milestones::list_studio(c, project).await?;
+            let warnings = milestones
+                .into_iter()
+                .filter(|m| m.kind.client_facing())
+                .filter_map(|m| {
+                    let date = m.agreed_date.unwrap_or(m.planned_end);
+                    if is_working_day(date, &calendar.weekdays, &holidays) {
+                        return None;
+                    }
+                    let reason = if holidays.contains(&date) {
+                        "holiday"
+                    } else {
+                        "non_working_day"
+                    };
+                    Some(DateWarning {
+                        milestone_id: m.id.as_uuid(),
+                        name: m.name,
+                        date,
+                        reason,
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        let notices = if no_confirmer {
-            vec!["no_client_confirmer".to_string()]
-        } else {
-            Vec::new()
-        };
-        Ok::<_, ApiError>((version, warnings, notices))
-    })
-    .await?;
+                .collect::<Vec<_>>();
+            let notices = if no_confirmer {
+                vec!["no_client_confirmer".to_string()]
+            } else {
+                Vec::new()
+            };
+            let (invited, deliveries) = if domain::can::can(&p, Cap::ClientInvite, Some(project)) {
+                crate::routes::invitations::renew_for_plan(c, &p, project, now).await?
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            Ok::<_, ApiError>((version, warnings, notices, invited, deliveries))
+        })
+        .await?;
+    // After the commit: the plan the message names is really there.
+    for (id, delivery, invite) in deliveries {
+        crate::routes::invitations::deliver(&state, id, delivery, Some(invite));
+    }
     Ok(Json(SendResult {
         version,
         warnings,
         notices,
+        invited,
     }))
 }
 

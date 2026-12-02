@@ -70,14 +70,17 @@ fn items() -> Vec<TemplateItem> {
         TemplateItem {
             name: "Layout".into(),
             kind: MilestoneKind::Review,
+            length_days: None,
         },
         TemplateItem {
             name: "Lighting".into(),
             kind: MilestoneKind::Internal,
+            length_days: None,
         },
         TemplateItem {
             name: "Final delivery".into(),
             kind: MilestoneKind::Delivery,
+            length_days: None,
         },
     ]
 }
@@ -227,6 +230,7 @@ async fn template_applies_in_order_with_one_delivery(pool: PgPool) {
             &[TemplateItem {
                 name: "Only".into(),
                 kind: MilestoneKind::Review,
+                length_days: None,
             }],
             t0(),
         )

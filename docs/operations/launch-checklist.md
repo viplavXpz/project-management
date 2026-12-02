@@ -54,11 +54,10 @@ command still matches.
 - [ ] **Plan 7 email settings:** `SES_NOTIFY_FROM` (own subdomain with DKIM),
   `SES_NOTIFY_CONFIGURATION_SET` (separate from the OTP set), `NOTIFY_REPLY_TO` (studio inbox).
   (verify after merge)
-- [ ] **Meta WhatsApp:** 17 notification templates submitted after the domain is chosen (the
-  "Open" button needs the final address) and approved: Plan 7's 16 plus `xp_test`. Also the Admin
-  alert template `xp_admin_alert` (Plan 7's template, cross-plan ruling 4; confirm the
-  final count when both plans are merged). Then set `WHATSAPP_APPROVED_TEMPLATES` with
-  every approved name. (verify after merge)
+- [ ] **Meta WhatsApp:** every template of `docs/operations/whatsapp-templates.md` submitted after the
+  domain is chosen (the "Open" button needs the final address) and approved: the 18 notification
+  templates and `xp_project_invitation`. Then set `WHATSAPP_APPROVED_TEMPLATES` with the 18
+  notification names and `WHATSAPP_PROJECT_INVITE_TEMPLATE=xp_project_invitation`. (verify after merge)
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique
   users per 24 h). Done on: ____________

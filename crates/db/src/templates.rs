@@ -1,5 +1,6 @@
 //! Saved milestone lists ("3D product video", "Stills set") a project can start from.
-//! A template holds names and kinds only, never dates or people.
+//! A template holds names, kinds and (when known) lengths in working days, never dates or
+//! people.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{ProjectId, TemplateId};
@@ -11,6 +12,8 @@ use uuid::Uuid;
 pub struct TemplateItem {
     pub name: String,
     pub kind: MilestoneKind,
+    /// How many working days it usually takes (1 to [`domain::spread::LENGTH_MAX`]).
+    pub length_days: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +21,8 @@ pub struct Template {
     pub id: TemplateId,
     pub name: String,
     pub items: Vec<TemplateItem>,
+    /// When a project was last started from it.
+    pub last_used_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,48 +42,60 @@ pub enum ApplyOutcome {
 }
 
 async fn items_of(conn: &mut PgConnection, id: Uuid) -> Result<Vec<TemplateItem>, sqlx::Error> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "select name, kind from app.template_milestones where template_id = $1 order by position",
+    let rows: Vec<(String, String, Option<i32>)> = sqlx::query_as(
+        "select name, kind, length_days from app.template_milestones \
+         where template_id = $1 order by position",
     )
     .bind(id)
     .fetch_all(conn)
     .await?;
     Ok(rows
         .into_iter()
-        .filter_map(|(name, kind)| {
-            MilestoneKind::parse(&kind).map(|kind| TemplateItem { name, kind })
+        .filter_map(|(name, kind, length_days)| {
+            MilestoneKind::parse(&kind).map(|kind| TemplateItem {
+                name,
+                kind,
+                length_days,
+            })
         })
         .collect())
 }
 
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<Template>, sqlx::Error> {
-    let heads: Vec<(Uuid, String)> =
-        sqlx::query_as("select id, name from app.milestone_templates order by lower(name), id")
-            .fetch_all(&mut *conn)
-            .await?;
+    let heads: Vec<(Uuid, String, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "select id, name, last_used_at from app.milestone_templates order by lower(name), id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let mut out = Vec::with_capacity(heads.len());
-    for (id, name) in heads {
+    for (id, name, last_used_at) in heads {
         let items = items_of(conn, id).await?;
         out.push(Template {
             id: TemplateId(id),
             name,
             items,
+            last_used_at,
         });
     }
     Ok(out)
 }
 
 pub async fn get(conn: &mut PgConnection, id: TemplateId) -> Result<Option<Template>, sqlx::Error> {
-    let head: Option<(Uuid, String)> =
-        sqlx::query_as("select id, name from app.milestone_templates where id = $1")
+    let head: Option<(Uuid, String, Option<DateTime<Utc>>)> =
+        sqlx::query_as("select id, name, last_used_at from app.milestone_templates where id = $1")
             .bind(id.as_uuid())
             .fetch_optional(&mut *conn)
             .await?;
-    let Some((uuid, name)) = head else {
+    let Some((uuid, name, last_used_at)) = head else {
         return Ok(None);
     };
     let items = items_of(conn, uuid).await?;
-    Ok(Some(Template { id, name, items }))
+    Ok(Some(Template {
+        id,
+        name,
+        items,
+        last_used_at,
+    }))
 }
 
 pub async fn create(
@@ -114,13 +131,14 @@ pub async fn create(
     }
     for (position, item) in (0_i32..).zip(items) {
         sqlx::query(
-            "insert into app.template_milestones (template_id, studio_id, position, name, kind) \
-             values ($1, app.current_studio_id(), $2, $3, $4)",
+            "insert into app.template_milestones (template_id, studio_id, position, name, kind, length_days) \
+             values ($1, app.current_studio_id(), $2, $3, $4, $5)",
         )
         .bind(id.as_uuid())
         .bind(position)
         .bind(&item.name)
         .bind(item.kind.as_str())
+        .bind(item.length_days)
         .execute(&mut *conn)
         .await?;
     }
@@ -136,6 +154,20 @@ pub async fn delete(conn: &mut PgConnection, id: TemplateId) -> Result<bool, sql
             .rows_affected()
             > 0,
     )
+}
+
+/// Remember that a project was started from the template ("last used template").
+pub async fn mark_used(
+    conn: &mut PgConnection,
+    id: TemplateId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("update app.milestone_templates set last_used_at = $2 where id = $1")
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Create the template's milestones on an empty project, in order, each dated `start..=start`

@@ -664,6 +664,13 @@ async fn fan_event(
         if dedupe && already_announced(conn, row, event, c.user).await? {
             continue;
         }
+        // Given or taken back within 30 seconds (Undo): neither "is yours" nor "is no longer
+        // yours" is said.
+        if matches!(event, EventKey::AssignedToYou | EventKey::NoLongerYours)
+            && outbox::undone(conn, row, c.user).await?
+        {
+            continue;
+        }
         let side = spec.audience.unwrap_or(c.side);
         let first = c.first_name().to_string();
         let composed = compose(&loaded.facts, side, &first, 1);

@@ -37,6 +37,15 @@ pub struct CreateCompany {
     pub name: String,
 }
 
+/// The trimmed company name (`invalid_name`).
+pub(super) fn clean_name(raw: &str) -> Result<&str, ApiError> {
+    let name = raw.trim();
+    if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
+        return Err(ApiError::Unprocessable("invalid_name"));
+    }
+    Ok(name)
+}
+
 #[utoipa::path(
     get, path = "/api/companies", tag = "planning",
     security(("session" = [])),
@@ -71,10 +80,7 @@ async fn create(
 ) -> Result<Response, ApiError> {
     require(&p, Cap::ProjectCreate)?;
     let Json(body) = body.map_err(ApiError::bad_json)?;
-    let name = body.name.trim();
-    if name.is_empty() || crate::scope::has_control(name) || name.chars().count() > NAME_MAX_CHARS {
-        return Err(ApiError::Unprocessable("invalid_name"));
-    }
+    let name = clean_name(&body.name)?;
     let now = state.clock.now();
     let created = with_user(&state.db, p.user_id, async |c| {
         let Some(company) = db::companies::create(c, name, now).await? else {

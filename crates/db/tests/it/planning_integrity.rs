@@ -422,10 +422,12 @@ async fn double_apply_template_is_refused_not_a_failure(pool: PgPool) {
                 TemplateItem {
                     name: "Layout".into(),
                     kind: MilestoneKind::Review,
+                    length_days: None,
                 },
                 TemplateItem {
                     name: "Final".into(),
                     kind: MilestoneKind::Delivery,
+                    length_days: None,
                 },
             ],
             t0(),

@@ -561,6 +561,20 @@ pub async fn load(
                 "/my-work".into(),
             ))
         }
+        EventKey::AccessEnding => {
+            let (Some(user), Some(ends_on)) = (row.subject_id, date_at(&row.data, &["ends_on"]))
+            else {
+                return Ok(None);
+            };
+            Some(Loaded {
+                project: None,
+                ..base(
+                    EventFacts::AccessEnding { ends_on },
+                    vec![Who::User(UserId(user))],
+                    "/my-work".into(),
+                )
+            })
+        }
         EventKey::PlanSent => {
             let (Some(p), Some(label)) = (project, label) else {
                 return Ok(None);
@@ -581,6 +595,7 @@ pub async fn load(
                         project: label,
                         updated: version > 1,
                         due_on: Some(plan_due),
+                        dates: db::plans::client_dates(conn, p).await?,
                     },
                     vec![Who::ClientHolders(Cap::PlanConfirm)],
                     links::plan_section(p),
@@ -591,9 +606,15 @@ pub async fn load(
             let (Some(p), Some(label), Some(request)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            type R = (String, chrono::NaiveDate, chrono::NaiveDate, String);
+            type R = (
+                String,
+                chrono::NaiveDate,
+                chrono::NaiveDate,
+                String,
+                chrono::DateTime<chrono::Utc>,
+            );
             let r: Option<R> = sqlx::query_as(
-                "select m.name, d.from_date, d.to_date, d.reason from app.date_change_requests d \
+                "select m.name, d.from_date, d.to_date, d.reason, d.requested_at from app.date_change_requests d \
                  join app.milestones m on m.id = d.milestone_id \
                  where d.id = $1 and d.status = 'pending'",
             )
@@ -602,9 +623,16 @@ pub async fn load(
             .await?;
             // Decided in the same transaction (recorded on the client's behalf): the client
             // hears about the recorded decision instead (D11).
-            let Some((milestone, from, to, reason)) = r else {
+            let Some((milestone, from, to, reason, asked)) = r else {
                 return Ok(None);
             };
+            let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
+            let due_on = domain::needs_you::client_due_on(
+                domain::needs_you::NeedKind::DecideDateChange,
+                domain::planning::today_ist(asked),
+                None,
+                &calendar.cal(),
+            );
             Some(Loaded {
                 else_client_all: true,
                 ..base(
@@ -614,6 +642,7 @@ pub async fn load(
                         from,
                         to,
                         reason,
+                        due_on: Some(due_on),
                     },
                     vec![Who::ClientHolders(Cap::DateChangeDecide)],
                     links::date_change_section(p, request),

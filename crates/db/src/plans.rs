@@ -739,6 +739,21 @@ pub async fn last_sent(
     Ok(row.map(|(content, at)| (content_of(content), at)))
 }
 
+/// The names and dates of the client-facing milestones in the newest plan the client was sent,
+/// in plan order: what a message about the plan may say. Internal milestones are never in it.
+pub async fn client_dates(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<(String, NaiveDate)>, sqlx::Error> {
+    Ok(last_sent_content(conn, project)
+        .await?
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| m.kind.client_facing())
+        .filter_map(|m| m.due.map(|d| (m.name, d)))
+        .collect())
+}
+
 /// The content of the newest snapshot the client was sent, whatever became of it since
 /// (superseded, withdrawn or confirmed): what the client keeps seeing while the plan changes.
 pub async fn last_sent_content(

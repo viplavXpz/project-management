@@ -79,6 +79,8 @@ pub struct Delivery {
     pub identifier: String,
     pub kind: SignInKind,
     pub inviter_name: String,
+    /// The invitee's name.
+    pub invitee_name: String,
 }
 
 impl Delivery {
@@ -236,18 +238,20 @@ pub async fn delivery(
     conn: &mut PgConnection,
     invitation: InvitationId,
 ) -> Result<Option<Delivery>, sqlx::Error> {
-    let row: Option<(String, String, bool, String)> = sqlx::query_as(
-        "select i.identifier, i.side, coalesce(m.is_freelancer, false), inviter.display_name \
+    let row: Option<(String, String, bool, String, String)> = sqlx::query_as(
+        "select i.identifier, i.side, coalesce(m.is_freelancer, false), inviter.display_name, \
+                coalesce(invitee.display_name, '') \
          from app.invitations i \
          left join app.studio_memberships m on m.user_id = i.user_id \
          join app.users inviter on inviter.id = i.invited_by \
+         left join app.users invitee on invitee.id = i.user_id \
          where i.id = $1",
     )
     .bind(invitation.as_uuid())
     .fetch_optional(conn)
     .await?;
-    Ok(
-        row.map(|(identifier, side, is_freelancer, inviter_name)| Delivery {
+    Ok(row.map(
+        |(identifier, side, is_freelancer, inviter_name, invitee_name)| Delivery {
             identifier,
             kind: if side == "studio" && !is_freelancer {
                 SignInKind::Google
@@ -255,8 +259,9 @@ pub async fn delivery(
                 SignInKind::Code
             },
             inviter_name,
-        }),
-    )
+            invitee_name,
+        },
+    ))
 }
 
 async fn issued(
@@ -440,16 +445,17 @@ pub enum InviterSide {
     Client,
 }
 
-/// The company that owns `project`, if the project is visible to the connection's user.
+/// The company that owns `project`, if the project is visible to the connection's user. Held
+/// until the transaction ends, so the project cannot move to another company while a person is
+/// being invited into this one.
 pub async fn project_company(
     conn: &mut PgConnection,
     project: ProjectId,
 ) -> Result<Option<ClientCompanyId>, sqlx::Error> {
-    let id: Option<Uuid> =
-        sqlx::query_scalar("select client_company_id from app.projects where id = $1")
-            .bind(project.as_uuid())
-            .fetch_optional(conn)
-            .await?;
+    let id: Option<Uuid> = sqlx::query_scalar("select app.hold_project_company($1)")
+        .bind(project.as_uuid())
+        .fetch_one(conn)
+        .await?;
     Ok(id.map(ClientCompanyId))
 }
 
@@ -656,6 +662,52 @@ pub async fn find_pending(
             role_id: RoleId(role),
         })
     }))
+}
+
+/// The client invitations of `project` nobody has accepted yet (expired ones included), oldest
+/// first: the people a message about the project does not reach.
+pub async fn unaccepted(
+    conn: &mut PgConnection,
+    project: ProjectId,
+) -> Result<Vec<(Managed, String)>, sqlx::Error> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "select i.id, i.role_id, u.display_name from app.invitations i \
+         join app.users u on u.id = i.user_id and u.status <> 'deactivated' \
+         join app.project_members pm on pm.project_id = i.project_id and pm.user_id = i.user_id \
+              and pm.status = 'invited' \
+         where i.project_id = $1 and i.side = 'client' \
+           and i.accepted_at is null and i.revoked_at is null \
+         order by i.created_at, i.id for update of i",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, role, name)| {
+            (
+                Managed {
+                    id: InvitationId(id),
+                    side: Side::Client,
+                    project_id: Some(project),
+                    role_id: RoleId(role),
+                },
+                name,
+            )
+        })
+        .collect())
+}
+
+/// The built-in "Client lead" role (who can confirm the plan): the role of a project's first
+/// client person unless the studio says otherwise.
+pub async fn client_lead_role(conn: &mut PgConnection) -> Result<Option<RoleId>, sqlx::Error> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "select id from app.roles where studio_id = app.current_studio_id() \
+           and builtin_key = 'client_lead'",
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(id.map(RoleId))
 }
 
 /// Revoke: the invitation is ignored at sign-in from now on.

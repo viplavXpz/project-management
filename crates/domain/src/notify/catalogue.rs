@@ -199,6 +199,8 @@ pub enum EventKey {
     DatesChanged,
     /// The previous assignee: in the app only.
     NoLongerYours,
+    /// A freelancer's access to the portal ends soon.
+    AccessEnding,
     ClientLate,
     RecordedByColleague,
     #[serde(rename = "whatsapp_reply")]
@@ -233,6 +235,7 @@ impl EventKey {
             EventKey::AssignedToYou => "assigned_to_you",
             EventKey::DatesChanged => "dates_changed",
             EventKey::NoLongerYours => "no_longer_yours",
+            EventKey::AccessEnding => "access_ending",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
             EventKey::WhatsAppReply => "whatsapp_reply",
@@ -334,6 +337,11 @@ pub fn spec(k: EventKey) -> EventSpec {
         },
         // The previous assignee hears it in the app only (owner answer, 2 Dec 2026).
         E::NoLongerYours => row(studio, C::MyWork, false, None),
+        // About the person's own access: told once, in the app and by email, whatever they muted.
+        E::AccessEnding => EventSpec {
+            ignores_mutes: true,
+            ..row(studio, C::MyWork, true, None)
+        },
         E::ClientLate => row(studio, C::ClientDelays, true, None),
         E::RecordedByColleague => row(studio, C::TeamRecorded, true, None),
         // A client's reply is a conversation, not a notification: a Lead's mute of client

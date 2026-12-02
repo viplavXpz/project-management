@@ -157,7 +157,7 @@ async fn date_change_request_to_deciders_with_reason(pool: PgPool) {
     );
     assert_eq!(
         n.4,
-        "Currently planned for Thu 10 Dec. Reason: \"The pack shots arrived late\". Approve or decline it in the portal."
+        "Currently planned for Thu 10 Dec. Reason: \"The pack shots arrived late\". Approve or decline it by Thu 3 Dec."
     );
 }
 
@@ -802,7 +802,7 @@ async fn recorded_by_colleague_to_other_leads_only(pool: PgPool) {
     let n = of_event(&all, w.admin, "recorded_by_colleague")[0];
     assert_eq!(
         n.3,
-        "KES: Lena Lead recorded confirmation of the plan for Kestrel film"
+        "Kestrel film: Lena Lead recorded confirmation of the plan for Kestrel film"
     );
     assert_eq!(
         n.4,
@@ -884,8 +884,8 @@ async fn client_approved_version_and_items(pool: PgPool) {
     );
     let mine = of_event(&all, w.lead, "client_approved");
     let titles: BTreeSet<&str> = mine.iter().map(|n| n.3.as_str()).collect();
-    assert!(titles.contains("KES: the client approved Lighting V3"));
-    assert!(titles.contains("KES: the client approved 1 of 1 files in Lighting V3"));
+    assert!(titles.contains("Kestrel film: the client approved Lighting V3"));
+    assert!(titles.contains("Kestrel film: the client approved 1 of 1 files in Lighting V3"));
     assert_eq!(
         mine[0].5,
         format!("/projects/{}/versions/{}", w.project, w.version)
@@ -916,7 +916,10 @@ async fn extra_round_requested_to_deciders(pool: PgPool) {
     // Whoever can decide extra rounds (Admin and Lead); the artist cannot.
     assert_eq!(ids(&all, "extra_round_requested"), set(&[w.admin, w.lead]));
     let n = of_event(&all, w.lead, "extra_round_requested")[0];
-    assert_eq!(n.3, "KES: the client asks for an extra round on Lighting");
+    assert_eq!(
+        n.3,
+        "Kestrel film: the client asks for an extra round on Lighting"
+    );
     assert_eq!(
         n.4,
         "Round 4 is over the limit of 3. Approve or decline it."
@@ -958,7 +961,7 @@ async fn plan_confirmed_client_and_recorded_wording(pool: PgPool) {
     );
     assert_eq!(
         of_event(&all, w.lead, "plan_confirmed")[0].3,
-        "KES: Riya Rao confirmed the plan"
+        "Kestrel film: Riya Rao confirmed the plan"
     );
 
     // Recorded: the record holders hear it as RecordedByColleague; the rest, as the plan
@@ -981,7 +984,7 @@ async fn plan_confirmed_client_and_recorded_wording(pool: PgPool) {
     let p = of_event(&all, planner, "plan_confirmed");
     assert!(
         p.iter()
-            .any(|n| n.3 == "KES: the client's confirmation was recorded by Lena Lead"),
+            .any(|n| n.3 == "Kestrel film: the client's confirmation was recorded by Lena Lead"),
         "{p:?}"
     );
     assert_eq!(
@@ -1036,7 +1039,7 @@ async fn date_change_answered_skips_client_approval_source(pool: PgPool) {
     assert_eq!(ids(&all, "date_change_answered"), set(&[w.admin, w.lead]));
     assert_eq!(
         of_event(&all, w.lead, "date_change_answered")[0].3,
-        "KES: the client approved moving Lighting to Mon 14 Dec"
+        "Kestrel film: the client approved moving Lighting to Mon 14 Dec"
     );
 }
 
@@ -1081,7 +1084,7 @@ async fn assigned_to_you_comment_milestone_task(pool: PgPool) {
         t0(),
     )
     .await;
-    // A milestone assigned to nobody (a removal) says nothing.
+    // A milestone assigned to nobody, later than an Undo, is no assignment.
     audit(
         &w,
         w.lead,
@@ -1089,17 +1092,17 @@ async fn assigned_to_you_comment_milestone_task(pool: PgPool) {
         "milestone",
         w.milestone.as_uuid(),
         json!({"project": w.project, "source": "schedule", "from": w.artist, "to": null}),
-        t0(),
+        mins(1),
     )
     .await;
-    fanout(&w, t0()).await;
+    fanout(&w, settled(mins(1))).await;
     let all = notices(&w).await;
     let mine = of_event(&all, w.artist, "assigned_to_you");
     let titles: BTreeSet<&str> = mine.iter().map(|n| n.3.as_str()).collect();
     assert_eq!(mine.len(), 3, "{titles:?}");
-    assert!(titles.contains("KES: change #4 on Lighting is yours"));
-    assert!(titles.contains("KES: Lighting is yours (1–10 Dec)"));
-    assert!(titles.contains("KES: Grade is yours (3–5 Dec)"));
+    assert!(titles.contains("Kestrel film: change #4 on Lighting is yours"));
+    assert!(titles.contains("Kestrel film: Lighting is yours (1–10 Dec)"));
+    assert!(titles.contains("Kestrel film: Grade is yours (3–5 Dec)"));
     // SPEC-9: each lands on its own item of My work.
     assert!(
         mine.iter().all(|n| n.5.starts_with("/my-work#item-")),
@@ -1163,8 +1166,8 @@ async fn dates_changed_batched_and_client_approval_wording(pool: PgPool) {
     let mine = of_event(&all, w.artist, "dates_changed");
     let titles: BTreeSet<&str> = mine.iter().map(|n| n.3.as_str()).collect();
     assert_eq!(mine.len(), 2, "{titles:?}");
-    assert!(titles.contains("KES: Lighting now runs 2–11 Dec"));
-    assert!(titles.contains("KES: Grade now runs 4–8 Dec"));
+    assert!(titles.contains("Kestrel film: Lighting now runs 2–11 Dec"));
+    assert!(titles.contains("Kestrel film: Grade now runs 4–8 Dec"));
     // Email only, one batched message ("2 of your items have new dates").
     let s = sends(&w).await;
     assert_eq!(of(&s, w.artist, "whatsapp").len(), 0);
@@ -1189,9 +1192,9 @@ async fn dates_changed_batched_and_client_approval_wording(pool: PgPool) {
     fanout(&w, mins(30)).await;
     let all = notices(&w).await;
     assert!(
-        of_event(&all, w.artist, "dates_changed")
-            .iter()
-            .any(|n| n.3 == "KES: Grade now runs 4–12 Dec (the client agreed the new date)")
+        of_event(&all, w.artist, "dates_changed").iter().any(
+            |n| n.3 == "Kestrel film: Grade now runs 4–12 Dec (the client agreed the new date)"
+        )
     );
 }
 
@@ -1227,7 +1230,7 @@ async fn client_late_to_requesters(pool: PgPool) {
     // Whoever can request date changes, minus the one who flagged it.
     assert_eq!(ids(&all, "client_late"), set(&[w.admin]));
     let n = of_event(&all, w.admin, "client_late")[0];
-    assert_eq!(n.3, "KES: client feedback arrived 5 days late");
+    assert_eq!(n.3, "Kestrel film: client feedback arrived 5 days late");
     assert_eq!(
         n.4,
         "Feedback was due Fri 4 Dec and arrived Wed 9 Dec, 5 days late. Note: \"Client was travelling\""

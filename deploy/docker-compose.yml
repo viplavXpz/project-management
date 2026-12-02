@@ -105,6 +105,8 @@ x-api-env: &api-env
   WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
   WHATSAPP_OTP_TEMPLATE: ${WHATSAPP_OTP_TEMPLATE:-}
   WHATSAPP_INVITE_TEMPLATE: ${WHATSAPP_INVITE_TEMPLATE:-xp_invitation}
+  # Empty until Meta approved xp_project_invitation: client invitations use the template above.
+  WHATSAPP_PROJECT_INVITE_TEMPLATE: ${WHATSAPP_PROJECT_INVITE_TEMPLATE:-}
   WHATSAPP_OTP_TEMPLATE_LANGUAGE: ${WHATSAPP_OTP_TEMPLATE_LANGUAGE:-en}
   # Empty: the invitation template uses the OTP template's language.
   WHATSAPP_INVITE_LANGUAGE: ${WHATSAPP_INVITE_LANGUAGE:-}
