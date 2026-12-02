@@ -1,7 +1,7 @@
 <!--
 	The comments of the room, beside the picture (under it on a phone).
 	- Client: "Not sent yet (3)", on a second review "What you asked for: 7 of 8 made" with the answers,
-	  then what is with the studio.
+	  then what was sent.
 	- Studio: what the client said and is not recorded yet, then the comments and the team's own notes.
 	Up to nine comments are one flat list. From ten (S7, S8) the shown item's come first and the other
 	items fold with their counts, All / Open / Mine appear, the studio gets the filters the feedback board
@@ -414,7 +414,7 @@
 
 	{#if sent.length > 0}
 		<section aria-labelledby="sent-title" data-testid="sent-section">
-			<h2 id="sent-title">{side === 'client' ? 'With the studio' : 'Comments'} ({sent.length})</h2>
+			<h2 id="sent-title">{side === 'client' ? 'Sent to the studio' : 'Comments'} ({sent.length})</h2>
 			{@render rowsOf(sent)}
 		</section>
 	{/if}

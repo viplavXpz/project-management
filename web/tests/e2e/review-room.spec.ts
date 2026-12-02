@@ -477,3 +477,38 @@ test('the_lead_shares_a_draft_from_the_room_with_only_done_comments_ticked', asy
 	await roomMenu(page, 'About this file');
 	await expect(page.getByTestId('file-details')).not.toContainText('File size');
 });
+
+test('eight_changes_on_a_laptop_and_switching_versions_in_the_room', async ({ page, request }) => {
+	const f = await reviewFixture(request, { state: 'addressed', kind: 'image' });
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	page.on('console', (m) => m.type() === 'error' && /ReferenceError|TypeError/.test(m.text()) && errors.push(m.text()));
+	await signInAs(page, f.client_lead!.email);
+	await openReview(page, { ...f, version_id: f.next_version_id! });
+	// Another version in the same room, and back: the bar is that version's, nothing of the other stays.
+	await page.getByTestId('version-menu').click();
+	await page.getByRole('menuitem', { name: /^Version 1/ }).click();
+	await expect(page.getByTestId('earlier-version')).toBeVisible();
+	await expect(actions(page)).toContainText('This is an earlier version.');
+	await expect(page.getByTestId('changes-section')).toHaveCount(0);
+	await page.getByTestId('earlier-version').getByRole('link').click();
+	await expect(page.getByTestId('changes-section')).toContainText('8 of 9 made');
+	// S8: the still was shown, so the eight that are made can be answered together (and taken back).
+	await page.getByTestId('all-good').click();
+	await expect(page.getByTestId('toast').first()).toContainText('8 changes look good');
+	await expect(actions(page)).toContainText('8 of 9 looked at');
+	await expect(page.getByTestId('approve')).toHaveText('Approve');
+	// "Still want it" asks for the one that was not made again, in a comment of its own.
+	await page.getByTestId('not-made').getByRole('button', { name: 'Still want it' }).click();
+	await expect(page.getByTestId('composer')).toContainText('What do you still want?');
+	await page.getByTestId('composer').getByRole('textbox').fill('Please do this one');
+	await page.getByTestId('composer-save').click();
+	await expect(page.getByTestId('send-feedback')).toHaveText('Send 1 comment');
+	await expect(page.getByTestId('not-made').getByRole('button', { name: 'Still want it' })).toHaveAttribute('aria-pressed', 'true');
+	// Deleted again, with Undo: "fine without it", and the button says what it does.
+	await page.getByRole('button', { name: /^More for comment 1\d$/ }).click();
+	await page.getByRole('menuitem', { name: 'Delete' }).click();
+	await page.getByTestId('not-made').getByRole('button', { name: 'Fine without it' }).click();
+	await expect(page.getByTestId('approve')).toHaveText('Approve without 1 change');
+	expect(errors).toEqual([]);
+});

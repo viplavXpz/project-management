@@ -324,12 +324,6 @@
 		if (typeof sessionStorage === 'undefined') return;
 		untrack(() => {
 			memory = readRoom(data.viewer, key);
-			// Another version in the same room: nothing of the last one stands while this one's is read.
-			panel = null;
-			requests = [];
-			stepAt = 0;
-			seeAll = choosing = false;
-			if (composing) hide();
 			remembered = true;
 		});
 	});
@@ -373,7 +367,8 @@
 		})
 	);
 	const changes = $derived<Change[]>(
-		studio || clientPanel?.approved
+		// Only on the version that is with the client now: on an earlier one they are its own sent comments.
+		studio || !clientPanel?.is_current || clientPanel.approved
 			? []
 			: changesOf(
 					rows.map((c) => (isUnsent(c) && memory.wanted[c.id] ? { ...c, reopens: memory.wanted[c.id] } : c)),
@@ -686,10 +681,11 @@
 		const id = store.selected;
 		if (id) untrack(() => changes.some((c) => c.id === id) && looked(id));
 	});
-	/** S8: many changes on one item: once it was opened, all that are unanswered on it at once. */
+	/** S8: many changes on one still: once it was shown, all that are unanswered on it at once. Not for a
+	 *  film or a model: opening one does not show every frame or side. */
 	const allGoodFor = (item: string) => {
 		const it = items.find((i) => i.slot_name === item);
-		if (!mayAnswer || !it || !memory.opened.includes(it.id)) return [];
+		if (!mayAnswer || it?.file.media_kind !== 'image' || !memory.opened.includes(it.id)) return [];
 		const open = changes.filter((c) => c.item === item && c.made && c.answer === null);
 		return open.length >= 3 ? open.map((c) => c.id) : [];
 	};
@@ -871,6 +867,21 @@
 	let seeAll = $state(false);
 	let stepAt = $state(0);
 	let lift = $state(0);
+	// Another version in the same room: nothing of the last one stands while this one's is read.
+	// svelte-ignore state_referenced_locally
+	let roomOf = data.version.id;
+	$effect.pre(() => {
+		const id = data.version.id;
+		if (id === roomOf) return;
+		roomOf = id;
+		untrack(() => {
+			panel = null;
+			requests = [];
+			stepAt = 0;
+			seeAll = choosing = false;
+			if (composing) hide();
+		});
+	});
 	const stepping = $derived(phone && mayAnswer && changes.length > 0 && !seeAll);
 
 	const studioItem = $derived(studio && shown ? (shown as ItemStudio) : null);
@@ -1064,7 +1075,7 @@
 					}} />
 				{/each}
 				{#if sv && sv.kind === 'review' && sv.visibility !== 'shared' && !board}
-					<AddressesPicker projectId={data.id} versionId={data.version.id} readOnly={!writable || !can.has('version.upload')} onview={(v) => (fixedCount = v)} />
+					<AddressesPicker projectId={data.id} versionId={data.version.id} readOnly onview={(v) => (fixedCount = v)} />
 				{/if}
 				{#if stepping}
 					<ChangeStepper
@@ -1513,6 +1524,12 @@
 			padding: 0;
 			background: none;
 			border: 0;
+		}
+		/* A film's and a model's own controls are at the foot. */
+		.left:has(:global([data-kind='video'])) .under,
+		.left:has(:global([data-kind='model'])) .under {
+			top: var(--space-2);
+			bottom: auto;
 		}
 		.under :global([data-testid='item-strip'] ul) {
 			max-width: 260px;

@@ -14,7 +14,7 @@
 	let { projectId, versionId, readOnly = false, onview }: {
 		projectId: string;
 		versionId: string;
-		/** Only to read (the caller may not change this version). */
+		/** Only to read: the review room (the ticks are set on the share, or on the versions page). */
 		readOnly?: boolean;
 		/** How many are ticked, for the room's bar. */
 		onview?: (v: { made: number; total: number }) => void;
@@ -50,7 +50,7 @@
 </script>
 
 <section class="addresses" aria-labelledby="addresses-{versionId}" data-testid="addresses-picker">
-	<h3 id="addresses-{versionId}">This version addresses</h3>
+	<h3 id="addresses-{versionId}">{readOnly ? 'What the client asked for' : 'This version addresses'}</h3>
 	{#if loadError}
 		<p class="muted">{loadError}</p>
 	{:else if view}
@@ -67,11 +67,17 @@
 			<ul class="list">
 				{#each view.candidates as c (c.comment_id)}
 					<li>
+						{#if readOnly}
+							<p class="row">
+								{c.number ? `${c.number}. ` : ''}{c.body}
+								<span class:fixed={c.ticked || c.done}>{c.slot_name}. {c.ticked ? 'Fixed in this draft' : c.done ? 'Done' : 'Not made yet'}</span>
+							</p>
+						{:else}
 						<label>
 							<input
 								type="checkbox"
 								checked={c.ticked}
-								disabled={!view.editable || readOnly}
+								disabled={!view.editable}
 								onchange={(e) => toggle(c.comment_id, (e.currentTarget as HTMLInputElement).checked)}
 							/>
 							<span>
@@ -79,6 +85,7 @@
 								{#if c.assigned_to_me}<span class="mine"> · assigned to you</span>{/if}
 							</span>
 						</label>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -106,6 +113,20 @@
 		padding: 0;
 		display: grid;
 		gap: 0.25rem;
+	}
+	.row {
+		padding: var(--space-2) 0;
+		border-top: 1px solid var(--border);
+		color: var(--text-strong);
+	}
+	.row span {
+		display: block;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+	.row .fixed {
+		color: var(--success);
 	}
 	.list label {
 		display: flex;
