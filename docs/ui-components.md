@@ -197,3 +197,20 @@ Only when it cannot be undone, the client is told, or access ends. Two sentences
 ## Saving
 
 One `provideMutator()` per page for forms and buttons (it ignores a second press while one save runs); InlineEdit brings its own. See `mutate.svelte.ts`.
+
+## 15. AddFiles (`lib/upload`)
+
+The one way to put files into a milestone's next draft, from My work, the versions page and the project page.
+
+```svelte
+<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} main />
+<AddFiles project={id} fromVersionId={vid} milestoneName="Hero film" fixes={fixes} />
+<AddFiles project={id} milestoneId={m.id} milestoneName={m.name} replace={{ id: slot.id, name: slot.name }} label="Replace" />
+```
+
+- The button opens the file chooser first (a drop on it works too). One sheet follows: each file becomes a new item with a neutral name ("Item 1", never the file's name, which can carry artists' names) or replaces an item the milestone has (the sheet guesses; the person can change it).
+- `fixes` (`FixOption[]`: `id`, `number`, `body`, `done`, `waiting`) adds "Which comments does this fix?". **Only comments marked Done start ticked**; "Tick all" ticks the rest. Without `fixes` there is no such question. The button names its result: "Add Draft 2, 1 of 8 fixed".
+- Confirming closes the sheet and uploads in the background. The draft is the milestone's never-shared one or a new one that starts with the items of the version before it. Progress, Pause/Resume, Cancel and a failed file show under the button ("Draft 2 is uploading, 34%"), so put it where the card has room.
+- `uploadActivity.get(versionId)` (`activity.svelte.ts`) says whether files of a draft are still arriving. ShareBar uses it: **a draft is not offered for sharing before every file has arrived.**
+- `main` makes it the orange button: only one per view. Give `milestoneId` or `fromVersionId` (any version of that milestone). The page needs `provideMutator()`.
+- Logic (names, ticks, labels) is in `add-files.ts` and tested in `add-files.test.ts`. The older `Uploader.svelte` stays for the brief and final delivery.
