@@ -74,6 +74,8 @@ const made = async (by, p, ids) => { for (const id of ids) await by.put(`/api/pr
 const address = async (p, v, ids) => { for (const id of ids) await lena.put(`/api/projects/${p.id}/versions/${p.v[v]}/addresses/${id}`, {}); };
 const approve = (by, p, v) => by.post(`/api/projects/${p.id}/versions/${p.v[v]}/approve`, {});
 const verify = async (by, p, ids) => { for (const id of ids) await by.put(`/api/projects/${p.id}/comments/${id}/verdict`, { verified: true }); };
+/** They gave a number and saw the notice about WhatsApp, as at a first sign-in. */
+const phone = (who, number) => asha.post('/api/test/notify/informed', { email: who.email, phone: number });
 const note = (p, body, client) => lena.put(`/api/projects/${p.id}/note`, { body, send_to_client: !!client });
 
 // ---- The studio
@@ -86,6 +88,7 @@ on(-46, '10:00', async (c) => {
 		await asha.post('/api/admin/invitations/studio', { display_name: who.name, email: who.email, role_id: pr.roles[role] ?? pr.roles.artist, is_freelancer: who === kavya, ...(who === kavya ? { access_ends_on: c.D(8) } : {}) });
 	for (const who of [lena, arjun, meera]) await who.google();
 	await kavya.code();
+	await phone(meera, '+447700900103');
 	for (const [name, items] of [['Film', [['Look stills', 'review', 5], ['Modelling', 'internal', 5], ['Film', 'review', 8], ['Final delivery', 'delivery', 3]]], ['Stills', [['Stills', 'review', 6], ['Final delivery', 'delivery', 3]]]])
 		await lena.post('/api/templates', { name, items: items.map(([name, kind, length_days]) => ({ name, kind, length_days })) });
 });
@@ -121,7 +124,7 @@ on(-38, '10:30', async (c) => {
 	const p = await project('cedar', 'Cedar soap film', 'Kestrel', { client: { name: riya.name, contact: riya.email, send_now: true } });
 	await plan(c, p, [['film', 'Film', 'review', -30, -10, [arjun]], ['final', 'Final delivery', 'delivery', -9, -3, [arjun]]]);
 	await send(p);
-	await riya.code(); await confirm(riya, p);
+	await riya.code(); await phone(riya, '+447700900101'); await confirm(riya, p);
 });
 on(-12, '16:30', async () => { const p = pr.cedar; await version(arjun, p, 'film', 'v1', { Film: 'cedar-film-final.mp4' }); await share(p, 'v1'); });
 on(-11, '12:00', async () => { await approve(riya, pr.cedar, 'v1'); });
@@ -149,7 +152,7 @@ on(-1, '16:00', async (c) => {
 	await send(p);
 });
 on(0, 52, async () => {
-	await comments(dev, pr.juniper, 'h1', [['Hero still', 'The logo gets lost on the glass. Could it be bigger?', [.43, .56, .13, .12]], ['Hero film', 'The black cap feels heavy here. Can we try a lighter metal?', [.60, .06, .14, .28], 26]]);
+	await comments(dev, pr.juniper, 'h1', [['Hero still', 'The logo gets lost on the glass. Could it be bigger?', [.41, .555, .155, .125]], ['Hero film', 'The black cap feels heavy here. Can we try a lighter metal?', [.60, .06, .14, .28], 26]]);
 });
 on(0, 47, async () => { await dev.post(`/api/projects/${pr.juniper.id}/plan/question`, { text: 'Our social team needs the cut-downs a day earlier. Is that possible?' }); });
 
@@ -221,7 +224,7 @@ on(-17, '12:00', async (c) => {
 	const p = await project('travel', 'Winter travel set', 'Orrin', { client: { name: sam.name, contact: sam.email, send_now: true } });
 	await plan(c, p, [['layout', 'Layout', 'review', -15, -9, [meera]], ['stills', 'Set stills', 'review', -8, 2, [meera]], ['final', 'Final delivery', 'delivery', 3, 10]]);
 	await send(p);
-	await sam.code(); await confirm(sam, p);
+	await sam.code(); await phone(sam, '+447700900102'); await confirm(sam, p);
 });
 on(-11, '15:30', async () => { const p = pr.travel; await version(meera, p, 'layout', 'l1', { Layout: 'travel-layout-v1.png' }); await share(p, 'l1'); });
 on(-9, '17:00', async (c) => { await lena.post(`/api/projects/${pr.travel.id}/versions/${pr.travel.v.l1}/record-approval`, { agreed: { via: 'call', agreed_on: c.D(-9), note: 'Sam approved the layout on our call and asked us to go on.' } }); });
@@ -270,8 +273,6 @@ on(-2, '12:40', async (c) => {
 
 // ---- Last touches
 on(0, 20, async () => {
-	// Riya and Sam gave their numbers and were told about WhatsApp, as at a first sign-in.
-	for (const [who, phone] of [[riya, '+447700900101'], [sam, '+447700900102'], [lena, '+447700900103']]) await asha.post('/api/test/notify/informed', { email: who.email, phone });
 	// An Admin looking around leaves an audit entry or two.
 	const role = await asha.post('/api/admin/roles', { name: 'Producer', side: 'studio', project_scope: 'all', caps: ['project.view'] }, { ok: false });
 	if (role._status >= 400) console.log('  (no extra role: ' + role.error + ')');
@@ -285,7 +286,7 @@ export function door() {
 	return {
 		people: [
 			person(lena, 'Xperienz, the studio', 'Lead', 'Everything that needs her, on one page.'),
-			person(meera, 'Xperienz, the studio', 'Artist', 'Her work: fixes, dates, uploads.'),
+			person(meera, 'Xperienz, the studio', 'Artist', 'Her work: fixes, dates, uploads.', '/', { phone: '+447700900103' }),
 			person(arjun, 'Xperienz, the studio', 'Artist', 'The films and the 3D.'),
 			person(kavya, 'Xperienz, the studio', 'Freelancer', 'Sees only her project. Her access ends soon.'),
 			person(asha, 'Xperienz, the studio', 'Admin', 'People, roles, calendar, audit and health.'),
@@ -297,14 +298,14 @@ export function door() {
 			person(ines, 'Clients', 'Client lead at Halden, not signed in yet', 'Her invitation goes out when Lena sends the plan. See her messages.', '/', { message: ines.email })
 		],
 		projects: [
-			{ name: 'Juniper launch', client: 'Kestrel', shows: 'The client’s side: review a still, a film and a 3D bottle, confirm the updated plan, answer a new date.', links: [as(riya, 'Riya', u('juniper')), as(dev, 'Dev', v('juniper', 'h1')), as(lena, 'Lena', u('juniper'))] },
-			{ name: 'Orrin One film', client: 'Orrin', shows: 'Eight comments just came in. Lena gives them out; one is disputed.', links: [as(lena, 'Lena', v('orrin', 'f1')), as(sam, 'Sam', v('orrin', 'f1'))] },
-			{ name: 'Fig candle stills', client: 'Kestrel', shows: 'Second review: before and after, seven changes made, one not. Late, with the reason.', links: [as(riya, 'Riya', v('fig', 'v2')), as(lena, 'Lena', u('fig'))] },
-			{ name: 'Tove tea jar stills', client: 'Tove', shows: 'An extra round to decide; the client answered two days late.', links: [as(lena, 'Lena', u('tove')), as(nils, 'Nils', v('tove', 'v3'))] },
-			{ name: 'Halden soundbar film', client: 'Halden', shows: 'Send the plan, then look at the invitation under Messages.', links: [as(lena, 'Lena', u('halden') + '#plan')] },
-			{ name: 'Cedar soap film', client: 'Kestrel', shows: 'Delivered: the final files to download.', links: [as(riya, 'Riya', u('cedar')), as(lena, 'Lena', u('cedar'))] },
-			{ name: 'Winter travel set', client: 'Orrin', shows: 'A draft ready to share, every fix done by Meera. One approval came from a call.', links: [as(lena, 'Lena', v('travel', 's2')), as(meera, 'Meera', v('travel', 's2')), as(sam, 'Sam', u('travel'))] },
-			{ name: 'Spring pilot', client: 'Tove', shows: 'Archived, with its whole history.', links: [as(lena, 'Lena', u('spring') + '/history'), as(nils, 'Nils', u('spring'))] }
+			{ name: 'Juniper launch', client: 'Kestrel', try: 'As Riya, say yes to the new date, confirm, then open Review and turn the 3D bottle.', shows: 'The client’s side: review a still, a film and a 3D bottle, confirm the updated plan, answer a new date.', links: [as(riya, 'Riya', u('juniper')), as(dev, 'Dev', v('juniper', 'h1')), as(lena, 'Lena', u('juniper'))] },
+			{ name: 'Orrin One film', client: 'Orrin', try: 'As Lena, press Give 7 to and choose Arjun. The disputed one stays.', shows: 'Eight comments just came in. Lena gives them out; one is disputed.', links: [as(lena, 'Lena', v('orrin', 'f1')), as(sam, 'Sam', v('orrin', 'f1'))] },
+			{ name: 'Fig candle stills', client: 'Kestrel', try: 'As Riya, press Before, then Looks good on a change.', shows: 'Second review: before and after, seven changes made, one not. Late, with the reason.', links: [as(riya, 'Riya', v('fig', 'v2')), as(lena, 'Lena', u('fig'))] },
+			{ name: 'Tove tea jar stills', client: 'Tove', try: 'As Lena, press Answer on the extra round.', shows: 'An extra round to decide; the client answered two days late.', links: [as(lena, 'Lena', u('tove')), as(nils, 'Nils', v('tove', 'v3'))] },
+			{ name: 'Halden soundbar film', client: 'Halden', try: 'As Lena, press Send plan, then open Messages, choose Ines and follow her link.', shows: 'Send the plan, then look at the invitation under Messages.', links: [as(lena, 'Lena', u('halden') + '#plan')] },
+			{ name: 'Cedar soap film', client: 'Kestrel', try: 'As Riya, download the film master.', shows: 'Delivered: the final files to download.', links: [as(riya, 'Riya', u('cedar')), as(lena, 'Lena', u('cedar'))] },
+			{ name: 'Winter travel set', client: 'Orrin', try: 'As Lena, press Share with client: the five fixes are already ticked.', shows: 'A draft ready to share, every fix done by Meera. One approval came from a call.', links: [as(lena, 'Lena', v('travel', 's2')), as(meera, 'Meera', v('travel', 's2')), as(sam, 'Sam', u('travel'))] },
+			{ name: 'Spring pilot', client: 'Tove', try: 'As Lena, open the history and export it.', shows: 'Archived, with its whole history.', links: [as(lena, 'Lena', u('spring') + '/history'), as(nils, 'Nils', u('spring'))] }
 		]
 	};
 }

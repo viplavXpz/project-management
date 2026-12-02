@@ -22,6 +22,7 @@ use domain::clock::{Clock, SystemClock};
 use notify::config::NotifierConfig;
 use notify::senders::{Pacer, Senders};
 use providers::{EmailMessage, EmailSender, ProviderError, ProviderMessageId, TemplateMessage, WhatsAppSender};
+use axum::{Json, Router, http::StatusCode, routing::{get, post}};
 use serde_json::{Value, json};
 use storage::{ObjectStore, S3Store};
 
@@ -56,8 +57,15 @@ impl EmailSender for Capture {
 
 /// The message as the person would read it: the approved template's text with its parameters.
 fn whatsapp_text(template: &str, body: &[String]) -> Option<String> {
-    let t = domain::notify::templates::ALL.iter().find(|t| t.name == template)?;
-    let mut s = t.body.to_string();
+    use domain::notify::templates::{PROJECT_INVITATION, get};
+    let mut s = match template {
+        // Not notifications: the bodies of docs/operations/whatsapp-templates.md and Meta's own.
+        "xp_sign_in_code" => "{{1}} is your verification code.",
+        "xp_invitation" => "{{1}} invited you to the Xperienz studio portal. Open {{2}} and sign in with this phone number.",
+        t if t == PROJECT_INVITATION.name => PROJECT_INVITATION.body,
+        t => get(t)?.body,
+    }
+    .to_string();
     for (i, v) in body.iter().enumerate() {
         s = s.replace(&format!("{{{{{}}}}}", i + 1), v);
     }
@@ -72,7 +80,9 @@ impl WhatsAppSender for Capture {
     }
     async fn send_message(&self, m: &TemplateMessage) -> Result<ProviderMessageId, ProviderError> {
         keep(json!({ "at": SystemClock.now(), "kind": "whatsapp", "to": m.to_e164, "template": m.template,
-            "text": whatsapp_text(&m.template, &m.body), "params": m.body, "url_suffix": m.url_suffix }))
+            "text": whatsapp_text(&m.template, &m.body), "params": m.body,
+            // The template's "Open" button.
+            "link": m.url_suffix.as_ref().map(|s| if m.template == domain::notify::templates::PROJECT_INVITATION.name { format!("/projects/{s}") } else { format!("/n/{s}") }) }))
     }
 }
 
@@ -109,6 +119,61 @@ fn bind_addr() -> String {
     std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into())
 }
 
+/// The notices that wait for an Undo, for the end of quiet hours, or for the notifier's next pass.
+const WAITING: &str = "select (select count(*) from app.notify_outbox where status <> 'done') \
+     + (select count(*) from app.notify_sends where status in ('held', 'queued', 'sending'))";
+
+fn oops(e: impl std::fmt::Display) -> StatusCode {
+    tracing::error!("deliver now: {e}");
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+async fn waiting() -> Result<Json<Value>, StatusCode> {
+    let db = owner().await.map_err(oops)?;
+    let n: i64 = sqlx::query_scalar(WAITING).fetch_one(&db).await.map_err(oops)?;
+    db.close().await;
+    Ok(Json(json!({ "waiting": n })))
+}
+
+/// `POST /api/demo/deliver`: at night everybody is briefly in a time zone where it is day, so the
+/// real notifier sends what its quiet hours hold; then the people's own time zones come back.
+async fn deliver() -> Result<Json<Value>, StatusCode> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let db = owner().await.map_err(oops)?;
+    let before: i64 = sqlx::query_scalar(WAITING).fetch_one(&db).await.map_err(oops)?;
+    let mut left = before;
+    if before > 0 {
+        let minute = (SystemClock.now().timestamp() / 60 + 330) % 1440;
+        let zone = match minute {
+            540..1260 => "Asia/Kolkata",
+            1260.. | ..31 => "UTC",
+            _ => "Pacific/Kiritimati",
+        };
+        let own: Vec<(sqlx::types::Uuid, Option<String>, Option<String>)> = sqlx::query_as("select user_id, time_zone, time_zone_source from app.notify_profiles")
+            .fetch_all(&db).await.map_err(oops)?;
+        sqlx::query("insert into app.notify_profiles (user_id, studio_id, time_zone, time_zone_source) select id, studio_id, $1, 'browser' from app.users \
+             on conflict (user_id) do update set time_zone = excluded.time_zone, time_zone_source = excluded.time_zone_source")
+            .bind(zone).execute(&db).await.map_err(oops)?;
+        for _ in 0..50 {
+            for q in ["update app.notify_outbox set at = at - interval '31 seconds' where status = 'pending' and at > now() - interval '31 seconds'",
+                "update app.notify_sends set send_after = now() where status in ('held', 'queued') and send_after > now()"] {
+                let _ = sqlx::query(q).execute(&db).await;
+            }
+            left = sqlx::query_scalar(WAITING).fetch_one(&db).await.unwrap_or(left);
+            if left == 0 { break; }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        sqlx::query("update app.notify_profiles set time_zone = null, time_zone_source = null").execute(&db).await.map_err(oops)?;
+        for (user, tz, source) in own {
+            sqlx::query("update app.notify_profiles set time_zone = $2, time_zone_source = $3 where user_id = $1")
+                .bind(user).bind(tz).bind(source).execute(&db).await.map_err(oops)?;
+        }
+    }
+    db.close().await;
+    Ok(Json(json!({ "delivered": before - left, "waiting": left })))
+}
+
 async fn run_api() -> Res<()> {
     let config = Config::from_env()?;
     local_only(&config.app_origin)?;
@@ -137,7 +202,11 @@ async fn run_api() -> Res<()> {
         ops::shutdown_signal().await;
         live.stop();
     };
-    ops::serve(listener, build_app(state), shutdown).await?;
+    // Outside the product's request time limit; only this page's own requests (a custom door, localhost).
+    let app = build_app(state).merge(
+        Router::new().route("/api/demo/waiting", get(waiting)).route("/api/demo/deliver", post(deliver)),
+    );
+    ops::serve(listener, app, shutdown).await?;
     ops::background().drain(Duration::from_secs(5)).await;
     db.close().await;
     Ok(())

@@ -45,11 +45,11 @@ export async function dockerReady(secs = 180) {
 	throw new Error('Docker Desktop is not running. Start it, wait until it says "running", then try again.');
 }
 export const SERVICES = ['postgres', 'garage', 'api', 'notifier', 'watchdog', 'web', 'worker-general', 'worker-video', 'render', 'caddy'];
-export async function healthy(secs = 150) {
+export async function healthy(secs = 150, names = SERVICES) {
 	const end = Date.now() + secs * 1000;
 	for (;;) {
-		const out = run('docker', ['inspect', '--format', '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}', ...SERVICES.map((s) => `xperienz-demo-${s}`)], { ok: true }).stdout;
-		const bad = SERVICES.filter((s) => !out.includes(`/xperienz-demo-${s} running healthy`));
+		const out = run('docker', ['inspect', '--format', '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}', ...names.map((s) => `xperienz-demo-${s}`)], { ok: true }).stdout;
+		const bad = names.filter((s) => !out.includes(`/xperienz-demo-${s} running healthy`));
 		if (!bad.length) { const r = await fetch(ORIGIN + '/sign-in').catch(() => null); if (r?.ok) return; }
 		if (Date.now() > end) throw new Error(`Not ready: ${bad.join(', ') || 'the site'}. See: docker logs xperienz-demo-${bad[0] ?? 'caddy'}`);
 		await sleep(1500);

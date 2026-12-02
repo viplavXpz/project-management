@@ -1,6 +1,6 @@
 // Back to the opening state: the golden copy of the world, moved to today. It deletes only the
 // demo's own database content and bucket.
-import { run, compose, sql, putCapture, mirror, healthy, today, say, quote } from './lib.mjs';
+import { run, compose, sql, putCapture, mirror, healthy, today, say, quote, SERVICES } from './lib.mjs';
 import { up } from './up.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -13,9 +13,15 @@ export async function reset() {
 	sql('drop database if exists xperienz with (force)', 'postgres');
 	sql('create database xperienz template demo_golden owner xp_migrator', 'postgres');
 	sql(`select demo.shift(built_on, '${today()}', first_today, null, now() - built_at) from demo.meta; delete from app.sessions;`);
+	// Sample reports for the Health page, written with the function the real backup scripts use.
+	sql(`select app.ops_record_backup('base', true, 412 * 1048576::bigint, 'demo sample data'), app.ops_record_backup('dump', true, 38 * 1048576::bigint, 'demo sample data'), app.ops_record_backup('drill', true, null, 'demo sample data');
+		update app.ops_backup_runs set at = now() - case kind when 'dump' then interval '5 hours' when 'base' then interval '6 hours' else interval '4 days' end; delete from app.ops_checks where not ok; select pg_switch_wal();`);
 	const lines = sql("select line from demo.messages order by (line::jsonb ->> 'at')::timestamptz, n");
 	const door = JSON.parse(sql('select door from demo.meta'));
 	const files = mirror('demo-golden', 'demo-media');
+	// The watchdog last: its first look must find everything up, or Health starts with a problem.
+	compose(['up', '-d', '--no-build', ...SERVICES.filter((s) => s !== 'watchdog')]);
+	await healthy(150, SERVICES.filter((s) => s !== 'watchdog'));
 	compose(['up', '-d', '--no-build']);
 	await files;
 	await healthy();

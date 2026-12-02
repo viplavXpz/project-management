@@ -24,12 +24,18 @@ h2 { font-size: 17px; line-height: 24px; color: var(--strong); margin: 36px 0 12
 .card span { display: block; font-size: 13px; line-height: 18px; color: var(--dim); }
 .card .say { color: var(--text); margin-top: 6px; }
 .projects { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-.projects li { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr) auto; gap: 6px 20px; padding: 12px 0; border-bottom: 1px solid var(--line); align-items: center; }
+.projects li { display: grid; grid-template-columns: 200px minmax(0, 1fr) 250px; gap: 6px 20px; padding: 12px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.try { display: block; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--dim); }
 .projects b { color: var(--strong); display: block; }
 .projects small { color: var(--dim); font-size: 13px; }
 .links { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .links button { background: none; border: 1px solid var(--control); border-radius: 8px; min-height: 44px; padding: 0 14px; cursor: pointer; color: var(--strong); }
 .links button:hover { background: var(--s2); }
+.code { background: var(--s2); border: 1px solid var(--control); border-radius: 12px; padding: 12px 16px; margin: 16px 0 0; display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; }
+.code b, .big { font-size: 26px; line-height: 32px; letter-spacing: 4px; color: var(--strong); font-weight: 600; }
+.big { margin: 4px 0 14px; }
+.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wait { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; margin: 0 0 16px; font-size: 13px; color: var(--dim); }
 .filter { margin: 16px 0 12px; display: flex; gap: 10px; align-items: center; }
 select { background: var(--s2); border: 1px solid var(--control); border-radius: 8px; min-height: 44px; padding: 0 12px; color: var(--strong); max-width: 100%; }
 .mail { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 20px; align-items: start; }

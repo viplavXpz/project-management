@@ -28,7 +28,9 @@
 	<section id="messages" hidden>
 		<h1>Messages</h1>
 		<p class="lead">The emails and WhatsApp messages the product would have sent, newest first. New ones appear by themselves.</p>
+		<p id="code" class="code" role="status" hidden></p>
 		<div class="filter"><label for="who">To</label> <select id="who"><option value="">Everyone</option></select></div>
+		<div class="wait" id="wait" hidden><button type="button" id="deliver" class="open">Deliver waiting messages now</button> <span>Demo only. The real product sends notices at once by day and holds them from 9 pm to 9 am; they go out at 9 am. <b id="delivered" role="status"></b></span></div>
 		<div class="mail">
 			<ul id="list" aria-label="Messages"></ul>
 			<article id="one" aria-live="polite"><p class="quiet">Choose a message to read it.</p></article>

@@ -56,6 +56,7 @@ x-server-env: &server-env
   WHATSAPP_OTP_TEMPLATE: xp_sign_in_code
   WHATSAPP_INVITE_TEMPLATE: xp_invitation
   WHATSAPP_PROJECT_INVITE_TEMPLATE: xp_project_invitation
+  WHATSAPP_APPROVED_TEMPLATES: xp_review_ready,xp_plan_ready,xp_date_change_request,xp_extra_round_decided,xp_finals_ready,xp_finals_withdrawn,xp_recorded_for_you,xp_studio_note,xp_reminder,xp_feedback_arrived,xp_client_approved,xp_extra_round_requested,xp_plan_confirmed,xp_date_change_approved,xp_date_change_declined,xp_assigned,xp_admin_alert,xp_client_ready,xp_test
   NOTIFY_EMAIL: "on"
   NOTIFY_WHATSAPP: "on"
   TRUST_PROXY: "true"
@@ -66,8 +67,9 @@ services:
     <<: *common
     image: xperienz-demo-postgres
     container_name: xperienz-demo-postgres
-    # The product's image without its backup archive: there is nothing here worth a backup.
-    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "archive_mode=off", "-c", "max_wal_size=256MB"]
+    # The product's image without a backup bucket: the archive command only says yes, because sample data needs no
+    # backup. (It is on so that the Health page can show what a healthy system looks like.)
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "archive_mode=on", "-c", "archive_command=/bin/true", "-c", "max_wal_size=256MB"]
     stop_grace_period: 30s
     mem_limit: 512m
     shm_size: 128m
