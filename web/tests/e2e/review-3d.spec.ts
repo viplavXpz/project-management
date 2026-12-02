@@ -226,6 +226,13 @@ test('snapshot_shows_after_worker @pipeline', async ({ page, request }) => {
 	const f = await reviewFixture(request, { state: 'model_pinned', kind: 'model' });
 	await signInAs(page, f.lead.email);
 	const id = (f as ReviewFixture & { pin_comment: string }).pin_comment;
+	// The worker has drawn it once the endpoint has a picture (a card starts without its fallback).
+	await expect
+		.poll(async () => (await page.request.get(`/api/projects/${f.project_id}/comments/${id}/snapshot`)).status(), {
+			timeout: 100_000,
+			intervals: [2_000]
+		})
+		.toBe(200);
 	await expect
 		.poll(
 			async () => {

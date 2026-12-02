@@ -150,8 +150,7 @@ compose=("$dk" compose -p "$project" -f "$d/docker-compose.yml" --env-file "$d/.
 sql() { "${compose[@]}" exec -T postgres psql -U postgres -d xperienz -v ON_ERROR_STOP=1 -tAq -c "$1" </dev/null; }
 rows() { sql "select string_agg(v, ',' order by id) from t" | tr -d '[:space:]'; }
 wait_pg() {
-	local i
-	for i in $(seq 1 90); do
+	for _ in $(seq 1 90); do
 		[[ "$("${compose[@]}" ps --format '{{.Health}}' postgres 2>/dev/null | head -n1)" == healthy ]] && return 0
 		sleep 2
 	done
@@ -163,9 +162,9 @@ leftovers() {
 	sql "select count(*) from pg_file_settings where sourcefile like '%postgresql.auto.conf' and (name like 'recovery\_%' or name = 'restore_command')" | tr -d '[:space:]'
 }
 archiver_wait() { # until the archiver has shipped everything switched so far
-	local want last i
+	local want last
 	want="$(sql 'select pg_walfile_name(pg_switch_wal())' | tr -d '[:space:]')"
-	for i in $(seq 1 60); do
+	for _ in $(seq 1 60); do
 		last="$(sql "select coalesce(last_archived_wal,'') from pg_stat_archiver" | tr -d '[:space:]')"
 		[[ "${last:0:24}" > "$want" || "${last:0:24}" == "$want" ]] && return 0
 		sleep 2

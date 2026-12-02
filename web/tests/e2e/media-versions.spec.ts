@@ -317,6 +317,8 @@ test('failed_file_shows_reason_and_reprocess', async ({ page }) => {
 	const sheet = await addFilesThroughPage(page, ['tests/fixtures/media/model_invalid.glb']);
 	await sheet.getByTestId('item-name-input').fill('Product 3D');
 	await sheet.getByTestId('add-files-start').click();
+	// The upload runs in this page: leave it only once the file has arrived.
+	await expect(page.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready|failed/, { timeout: 60_000 });
 	const detail = await openDetails(page, v.id);
 	const item = detail.getByTestId('version-item');
 	await expect(item).toHaveAttribute('data-status', 'failed', { timeout: 120_000 });

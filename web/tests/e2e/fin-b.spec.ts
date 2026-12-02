@@ -88,11 +88,15 @@ test('a_failed_file_is_processed_again_from_the_versions_page', async ({ page, r
 	).json();
 	await page.goto(`/projects/${s.project_visible}/versions`);
 	await page.locator('html[data-hydrated]').waitFor();
-	const row = page.locator(`[data-testid="version-row"][data-version="${v.number}"]`);
-	await row.getByTestId('item-choice').selectOption({ label: 'A new item…' });
-	await row.getByTestId('new-item-name').fill('Product 3D');
-	await row.getByTestId('choose-item').click();
-	await row.getByTestId('upload-input').setInputFiles('tests/fixtures/media/model_invalid.glb');
+	const add = page.getByTestId('milestone-versions').filter({ hasText: 'Layout review' });
+	await add.getByTestId('add-files-input').setInputFiles('tests/fixtures/media/model_invalid.glb');
+	const sheet = page.getByTestId('add-files-sheet');
+	await expect(sheet.getByTestId('add-files-start')).not.toHaveAttribute('aria-disabled', 'true', { timeout: 15_000 });
+	await sheet.getByTestId('item-name-input').fill('Product 3D');
+	await sheet.getByTestId('add-files-start').click();
+	await expect(add.getByTestId('upload-row').first()).toHaveAttribute('data-state', /processing|ready|failed/, { timeout: 60_000 });
+	await page.goto(`/projects/${s.project_visible}/versions?open=${v.id}`);
+	const row = page.getByTestId('version-detail');
 	const item = row.getByTestId('version-item');
 	await expect(item).toHaveAttribute('data-status', 'failed', { timeout: 120_000 });
 	// Process again: the button queues another run (a second job for the file), which fails the
