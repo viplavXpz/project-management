@@ -18,8 +18,10 @@ Architectures: $(dpkg --print-architecture)
 Signed-By: $docker_key
 SRC
 
-# The functions under test, cut out of the real script.
+# The functions under test, cut out of the real script (they read these through eval).
+# shellcheck disable=SC2034
 docker_major=28
+# shellcheck disable=SC2034
 docker_pkgs=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
 eval "$(sed -n '/^apt_updated=false/,/^# --- Packages/p' /vps/provision.sh | sed '$d')"
 eval "$(sed -n '/^docker_apply() {/,/^}/p' /vps/provision.sh)"
@@ -42,6 +44,7 @@ fi
 
 # Case 2: apt-get update fails: loud, non-zero.
 rm -f /tmp/installed
+# shellcheck disable=SC2034
 apt_updated=false
 fakebin="$(mktemp -d)"
 printf '#!/bin/sh\nexit 100\n' >"$fakebin/apt-get"
