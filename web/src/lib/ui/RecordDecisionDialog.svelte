@@ -165,7 +165,7 @@
 				{/if}
 			</fieldset>
 
-			<label class="field" for="record-agreed-on">When?</label>
+			<label class="form-label" for="record-agreed-on">When?</label>
 			<input
 				id="record-agreed-on"
 				type="date"
@@ -180,7 +180,7 @@
 				<p id="record-date-error" class="error">{codeText(problems.agreed_on)}</p>
 			{/if}
 
-			<label class="field" for="record-note">Note for the record</label>
+			<label class="form-label" for="record-note">Note for the record</label>
 			<textarea
 				id="record-note"
 				rows="3"
@@ -233,13 +233,13 @@
 		margin: var(--space-4) 0 0;
 	}
 	legend,
-	.field {
+	.form-label {
 		display: block;
 		font-weight: 600;
 		color: var(--text-strong);
 		margin-bottom: var(--space-1);
 	}
-	.field {
+	.form-label {
 		margin-top: var(--space-4);
 	}
 	.channels {
