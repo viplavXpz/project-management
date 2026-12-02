@@ -90,8 +90,8 @@ async fn rls_requester_only(pool: PgPool) {
         .unwrap()
         .expect("the requester reads it");
     assert_eq!(
-        (mine.status.as_str(), mine.rows, mine.project_code.as_str()),
-        ("queued", 3, "KES-1")
+        (mine.status.as_str(), mine.rows, mine.project_name.as_str()),
+        ("queued", 3, "Alpha")
     );
     assert_eq!(mine.expires_at, t0() + Duration::hours(24));
     // Another studio user (an Admin) and a client member read nothing.
