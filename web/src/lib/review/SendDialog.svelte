@@ -6,6 +6,7 @@
 	`round_changed` it says what it would use now, and the next press sends that.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { NETWORK_ERROR, messageOf, useMutator } from '$lib/ui/mutate.svelte';
@@ -55,8 +56,12 @@
 	let note = $state('');
 
 	$effect.pre(() => {
-		if (open && !shown) show(panel, {});
-		if (!open) shown = null;
+		// Only an opening takes the panel: one read again behind the open dialog changes nothing here.
+		const now = open;
+		untrack(() => {
+			if (now && !shown) show(panel, {});
+			if (!now) shown = null;
+		});
 	});
 
 	function show(p: RoundPanelClient, keep: Record<string, boolean>) {

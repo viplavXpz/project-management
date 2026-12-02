@@ -8,6 +8,7 @@
 	like the client's own send of that shape.
 -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Dialog from '$lib/ui/Dialog.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { useMutator } from '$lib/ui/mutate.svelte';
@@ -53,14 +54,22 @@
 	let message = $state('');
 	let changedNote = $state('');
 
+	// Each opening starts from what the panel says now; a panel read again behind an open dialog (a live
+	// update) never takes the ticks away: the server answers `batch_changed` when the list moved.
+	let reopened = false;
 	$effect.pre(() => {
-		if (open) {
+		if (!open) return;
+		untrack(() => {
+			if (reopened) {
+				reopened = false;
+				return;
+			}
 			shown = { comments: [...panel.logged], verdicts: [...panel.checkable] };
 			checks = {};
 			approve = {};
 			message = '';
 			changedNote = '';
-		}
+		});
 	});
 
 	const byId = $derived(new Map(comments.map((c) => [c.id, c])));
@@ -115,6 +124,7 @@
 		} else if (box.changed) {
 			shown = box.changed;
 			changedNote = 'The logged feedback changed meanwhile; check the list again.';
+			reopened = true;
 			open = true;
 		}
 	}
