@@ -57,7 +57,8 @@ command still matches.
 - [ ] **Meta WhatsApp:** 17 notification templates submitted after the domain is chosen (the
   "Open" button needs the final address) and approved: Plan 7's 16 plus `xp_test`. Also the Admin
   alert template `xp_admin_alert` (Plan 7's template, cross-plan ruling 4; confirm the
-  final count when both plans are merged). Then set `WHATSAPP_APPROVED_TEMPLATES` with
+  final count when both plans are merged) and `xp_client_ready` (UX redesign S1: a client person
+  tells their lead they are done commenting). Then set `WHATSAPP_APPROVED_TEMPLATES` with
   every approved name. (verify after merge)
 - [ ] **WhatsApp INR billing** switched on **before 31 Dec 2026** (spec §16; messages stop
   delivering from Jan 2027 otherwise). Also check the messaging-limit tier (starts at 250 unique

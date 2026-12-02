@@ -461,8 +461,8 @@ async fn xp_app_sees_only_own_notices_and_prefs(pool: PgPool) {
     let theirs = notice(&w, w.lena, "Theirs", t0()).await;
 
     let (page, unread) = with_user(&w.db.app, w.lead, async |c| {
-        let page = notices::page(c, None, 10, None).await?;
-        let unread = notices::unread_count(c).await?;
+        let page = notices::page(c, None, 10, None, false).await?;
+        let unread = notices::unread_count(c, false).await?;
         Ok::<_, sqlx::Error>((page, unread))
     })
     .await
@@ -474,7 +474,7 @@ async fn xp_app_sees_only_own_notices_and_prefs(pool: PgPool) {
     assert_eq!(unread, 2);
     // Keyset paging.
     let next = with_user(&w.db.app, w.lead, async |c| {
-        notices::page(c, Some(NoticeId(mine2)), 10, Some(Category::Reviews)).await
+        notices::page(c, Some(NoticeId(mine2)), 10, Some(Category::Reviews), false).await
     })
     .await
     .unwrap();

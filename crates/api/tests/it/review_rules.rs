@@ -284,6 +284,30 @@ async fn ready_tells_the_leads_and_nobody_else(pool: PgPool) {
     assert!(w.panel(&w.lena_s).await.get("ready").is_none());
     assert_eq!(w.n("select count(*) from app.audit_events").await, audits);
 
+    // An Admin previewing the client lead does not read the notice she got; she does.
+    sqlx::query(
+        "insert into app.notifications (studio_id, user_id, event, category, title, created_at)          select studio_id, id, 'client_ready', 'reviews', 'Kiran is done', now()          from app.users where id = $1",
+    )
+    .bind(w.riya.as_uuid())
+    .execute(&w.h.db.admin)
+    .await
+    .unwrap();
+    let res =
+        w.h.call(
+            Method::POST,
+            &format!("/api/admin/preview/{}", w.riya),
+            Some(&w.asha_s),
+            None,
+        )
+        .await;
+    let preview = cookie_value(&set_cookies(&res), "xp_session").unwrap();
+    for (s, n) in [(&w.riya_s, 1), (&preview, 0)] {
+        let (_, page) = w.call(Method::GET, "/api/me/notices", s, None).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), n);
+        let (_, unread) = w.call(Method::GET, "/api/me/notices/unread", s, None).await;
+        assert_eq!(unread["count"], n);
+    }
+
     // An Admin previewing Kiran reads neither the press nor the drafts, and cannot press.
     w.draft(w.items[0], w.kiran).await;
     let res =
@@ -360,6 +384,18 @@ async fn one_recording_runs_every_part_or_none(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{logged}");
+    // A new client milestone takes the plan back to Draft; sent again, it waits for a yes.
+    let milestones = format!("/api/projects/{}/milestones", w.p1);
+    let (status, added) = rd::call(
+        &w,
+        Method::POST,
+        &milestones,
+        &w.lena_s,
+        Some(json!({ "name": "Colour review", "kind": "review",
+                     "planned_start": "2026-12-14", "planned_end": "2026-12-15" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
     let (status, sent) = rd::call(
         &w,
         Method::POST,
@@ -370,9 +406,20 @@ async fn one_recording_runs_every_part_or_none(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
     let (_, plan) = rd::call(&w, Method::GET, &rd::plan_uri(w.p1, ""), &w.lena_s, None).await;
+    let (_, list) = rd::call(&w, Method::GET, &milestones, &w.lena_s, None).await;
+    let dates: Vec<Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["kind"] != "internal")
+        .map(|m| {
+            let due = m.get("agreed_date").filter(|d| !d.is_null());
+            json!({ "milestone_id": m["id"], "due_date": due.unwrap_or(&m["planned_end"]) })
+        })
+        .collect();
     let body = json!({
         "agreed": rd::agreed("Told me on WhatsApp"),
-        "plan": { "version": plan["snapshot"]["version"], "dates": rd::p1_dates(&w) },
+        "plan": { "version": plan["snapshot"]["version"], "dates": dates },
         "date_changes": [{ "id": move_id, "approve": true }],
         "feedback_version": { "version_id": v1, "logged": logged["ids"] },
     });
@@ -381,6 +428,18 @@ async fn one_recording_runs_every_part_or_none(pool: PgPool) {
         b[key] = value;
         b
     };
+
+    let mut date_only = body.clone();
+    for key in ["plan", "feedback_version"] {
+        date_only.as_object_mut().unwrap().remove(key);
+    }
+    assert_eq!(
+        post(&w.lena_s, date_only).await,
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "plan_sent", "part": "date_change", "id": move_id })
+        )
+    );
 
     // Who may: the uniform 404 for everyone else. What may be sent: nothing more.
     for s in [&w.riya_s, &w.arun_s] {

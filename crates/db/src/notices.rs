@@ -51,19 +51,21 @@ fn notice(row: NoticeRow) -> Option<Notice> {
 }
 
 /// The context user's notices, newest first, after the notice `before` (keyset paging), at
-/// most `limit`, optionally one category.
+/// most `limit`, optionally one category. In a `preview` an Admin reads as the person: what
+/// client people told each other ("I'm done", S1) is left out.
 pub async fn page(
     conn: &mut PgConnection,
     before: Option<NoticeId>,
     limit: i64,
     category: Option<Category>,
+    preview: bool,
 ) -> Result<Vec<Notice>, sqlx::Error> {
     let rows: Vec<NoticeRow> = sqlx::query_as(
         "select n.id, n.event, n.category, n.project_id, n.title, n.body, n.batch_key, \
                 n.created_at, n.read_at \
          from app.notifications n \
          where n.user_id = app.current_user_id() \
-           and ($2::text is null or n.category = $2) \
+           and ($2::text is null or n.category = $2)            and not ($4 and n.event = 'client_ready') \
            and ($1::uuid is null or (n.created_at, n.id) < \
                 (select b.created_at, b.id from app.notifications b where b.id = $1)) \
          order by n.created_at desc, n.id desc \
@@ -72,17 +74,19 @@ pub async fn page(
     .bind(before.map(|b| b.as_uuid()))
     .bind(category.map(Category::as_str))
     .bind(limit.clamp(0, 200))
+    .bind(preview)
     .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().filter_map(notice).collect())
 }
 
-/// How many of the context user's notices are unread.
-pub async fn unread_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+/// How many of the context user's notices are unread (as [`page`] shows them).
+pub async fn unread_count(conn: &mut PgConnection, preview: bool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "select count(*) from app.notifications \
-         where user_id = app.current_user_id() and read_at is null",
+         where user_id = app.current_user_id() and read_at is null            and not ($1 and event = 'client_ready')",
     )
+    .bind(preview)
     .fetch_one(conn)
     .await
 }
