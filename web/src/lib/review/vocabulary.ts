@@ -28,17 +28,17 @@ export function clientStatusText(
 ): string {
 	switch (status) {
 		case 'draft':
-			return 'Draft';
+			return 'Not sent yet';
 		case 'with_studio':
 			return 'With the studio';
 		case 'being_changed':
 			return 'Being worked on';
 		case 'changed':
-			return addressedIn ? `Changed in Version ${addressedIn}` : 'Changed in a newer version';
+			return addressedIn ? `Fixed in Version ${addressedIn}` : 'Fixed in a newer version';
 		case 'confirmed':
-			return 'You confirmed';
+			return 'Looks good';
 		case 'reopened':
-			return 'Reopened';
+			return 'Sent back';
 		case 'not_changing':
 			return reason?.trim() ? `Not changing: ${reason.trim()}` : 'Not changing';
 	}
@@ -48,19 +48,19 @@ export function clientStatusText(
 export function studioStatusText(status: CommentStatus): string {
 	switch (status) {
 		case 'pending':
-			return 'Draft';
+			return 'Not sent yet';
 		case 'logged':
-			return 'Logged · not recorded yet';
+			return 'From the client, not recorded yet';
 		case 'open':
-			return 'Open';
+			return 'Not started';
 		case 'in_progress':
 			return 'In progress';
 		case 'addressed':
-			return 'Addressed';
+			return 'Fixed';
 		case 'verified':
-			return 'Verified';
+			return 'Client: looks good';
 		case 'reopened':
-			return 'Reopened';
+			return 'Client: not yet';
 		case 'not_changing':
 			return 'Not changing';
 		case 'resolved':
@@ -76,10 +76,10 @@ const VIA_NOUN: Record<string, string> = {
 	other: 'conversation'
 };
 
-/** "Logged by the studio from your call, 2 Dec": how the client agreed it, never who typed it. */
+/** "Added by the studio from your call, 2 Dec": how the client agreed it, never who typed it. */
 export function loggedLine(onBehalf: { via: string; agreed_on: string; note?: string }, today?: string): string {
 	const noun = VIA_NOUN[onBehalf.via] ?? 'conversation';
-	return `Logged by the studio from your ${noun}, ${dayText(onBehalf.agreed_on, today)}`;
+	return `Added by the studio from your ${noun}, ${dayText(onBehalf.agreed_on, today)}`;
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

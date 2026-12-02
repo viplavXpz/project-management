@@ -1,75 +1,87 @@
 <!--
-	The comment composer on a phone (QA-6): a bottom sheet instead of a popover hanging off the
-	mark, which opened at the top of the screen and covered the picture. The sheet is fixed to the
-	bottom (above the page's bottom bars), is not modal (the player's controls stay usable while a
-	range is set) and scrolls the page just enough that the marked point stays visible above it.
+	The comment box on a phone (QA-6): a sheet at the foot of the screen, never over the marked spot.
+	The picture is pinned at the top of the room, so the sheet takes the room below it; with the
+	keyboard up it rides on the keyboard (`visualViewport`), and the page is moved just enough that the
+	mark stays visible above it. Not modal: the player and the picture stay usable.
 -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
-	import { tick } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { CLOSE } from '$lib/ui/icons';
 	import { scrollToRevealPoint } from './review-rules';
 
 	let {
 		label,
-		/** Where the mark is on screen (viewport pixels), or the element a whole-item comment hangs off. */
 		at = null,
 		onclose,
+		onlift,
 		children
 	}: {
 		label: string;
+		/** Where the mark is on screen (viewport pixels), or the element a general comment hangs off. */
 		at?: { x: number; y: number } | HTMLElement | null;
 		onclose: () => void;
+		/** How far the picture must move up for the mark to stay visible (pixels, 0 for not at all). */
+		onlift?: (px: number) => void;
 		children: Snippet;
 	} = $props();
 
 	let sheet: HTMLElement | undefined = $state();
+	/** What the keyboard covers at the bottom. */
+	let covered = $state(0);
 
-	function pointY(): number | null {
-		if (!at) return null;
-		if (at instanceof HTMLElement) return null;
-		return at.y;
-	}
-
-	// Keep the marked point above the sheet: scroll the page, never move the picture.
 	$effect(() => {
-		if (!sheet) return;
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const read = () => (covered = Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+		read();
+		vv.addEventListener('resize', read);
+		vv.addEventListener('scroll', read);
+		return () => {
+			vv.removeEventListener('resize', read);
+			vv.removeEventListener('scroll', read);
+		};
+	});
+
+	$effect(() => {
 		const node = sheet;
-		const y = pointY();
-		void tick().then(() => {
-			const by = scrollToRevealPoint(y, node.getBoundingClientRect().top);
-			if (by > 0) window.scrollBy({ top: by, behavior: 'instant' });
-		});
+		void covered;
+		const y = at && !(at instanceof HTMLElement) ? at.y : null;
+		if (!node) return;
+		void tick().then(() => onlift?.(Math.max(0, scrollToRevealPoint(y, node.getBoundingClientRect().top))));
+		return () => onlift?.(0);
 	});
 </script>
 
-<div class="sheet" role="dialog" aria-label={label} bind:this={sheet} data-testid="composer-sheet" data-bottom-bar>
-	<div class="bar">
-		<button type="button" class="btn secondary small" aria-label="Close" onclick={onclose}>Close</button>
-	</div>
+<div class="sheet" role="dialog" aria-label={label} bind:this={sheet} style:bottom="{covered}px" data-testid="composer-sheet" data-bottom-bar>
+	<button type="button" class="btn icon close" aria-label="Close" onclick={onclose}><Icon path={CLOSE} /></button>
 	{@render children()}
 </div>
 
 <style>
 	.sheet {
 		position: fixed;
-		left: 0;
-		right: 0;
-		/* Above the item bar when the page has one (about 64 px), else at the screen's edge. */
-		bottom: 0;
+		inset: auto 0 0;
 		z-index: 60;
-		max-height: 55vh;
+		max-height: 60dvh;
 		overflow-y: auto;
 		padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));
 		background: var(--surface-1);
-		border-top: 2px solid var(--text-strong);
-		box-shadow: 0 -8px 24px rgb(0 0 0 / 0.45);
+		border-radius: var(--radius-card) var(--radius-card) 0 0;
+		box-shadow: var(--shadow-float);
 	}
-	.bar {
-		display: flex;
-		justify-content: flex-end;
-		margin-bottom: var(--space-1);
+	.close {
+		position: absolute;
+		top: 0;
+		right: var(--space-1);
 	}
-	.btn.small {
-		min-height: 44px;
+	/* A phone on its side: beside the picture, not over it. */
+	@media (max-height: 479px) {
+		.sheet {
+			left: auto;
+			width: min(22rem, 50vw);
+			max-height: 100dvh;
+			border-radius: 0;
+		}
 	}
 </style>

@@ -185,7 +185,7 @@
 		height: 10px;
 		margin-left: -1px;
 		border-radius: 1px;
-		background: var(--warning);
+		background: var(--text-strong);
 		pointer-events: none;
 	}
 	.thumb {

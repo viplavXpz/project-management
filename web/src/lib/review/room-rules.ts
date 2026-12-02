@@ -1,0 +1,446 @@
+/**
+ * What the review room says and offers (redesign W1). Every sentence and every choice of main
+ * button is decided here, from data, so it can be tested without a browser. The rules of truth:
+ * never say a person did something they did not (M1), never "all look good" unless that is so (M5),
+ * one main button by state, names instead of roles.
+ */
+import { dayText, viaPhrase } from '$lib/project/history';
+import { firstName } from '$lib/project/contact';
+import type { components } from '$lib/api/schema';
+import type { RoundPanelClient, RoundPanelStudio } from './dialogs';
+import { isStudioComment, isUnsent, type Comment } from './types';
+
+type ApprovalHow = components['schemas']['ApprovalHow'];
+type Fps = { num: number; den: number };
+
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "Riya", "Riya and Dev", "Riya, Dev and Asha". First names. */
+export function nameList(names: string[]): string {
+	const all = names.map(firstName);
+	if (all.length <= 1) return all[0] ?? '';
+	return `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`;
+}
+
+// ---- The number shown on a comment ----------------------------------------------------------
+
+/**
+ * Every comment has a number from the start. A sent one has its own; an unsent one shows the
+ * number it gets when all are sent: the next after the highest known, in the order written.
+ */
+export function shownNumbers(comments: Comment[], known: number[] = []): Map<string, number> {
+	const out = new Map<string, number>();
+	let top = 0;
+	for (const n of [...known, ...comments.map((c) => c.number ?? 0)]) top = Math.max(top, n);
+	for (const c of comments) if (c.number != null) out.set(c.id, c.number);
+	const unsent = comments
+		.filter((c) => c.number == null && isUnsent(c))
+		.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+	for (const c of unsent) out.set(c.id, ++top);
+	return out;
+}
+
+// ---- The second review ----------------------------------------------------------------------
+
+export type Answer = 'good' | 'not_yet' | 'fine' | null;
+
+/** One thing the client asked for earlier, to check on this version. */
+export interface Change {
+	id: string;
+	number: number | null;
+	body: string;
+	item: string;
+	/** The studio says it is made in this version. */
+	made: boolean;
+	answer: Answer;
+	/** It was answered, or it was displayed. Never a scroll past (M5). */
+	looked: boolean;
+}
+
+/** A comment of an earlier version the studio has not made yet, with its words. */
+export interface NotMade {
+	comment_id: string;
+	number?: number | null;
+	body: string;
+	item: string;
+}
+
+/** The changes of a version: what it says it fixed, and what is still open from before. */
+export function changesOf(
+	comments: Comment[],
+	notMade: NotMade[],
+	looked: ReadonlySet<string>,
+	fine: ReadonlySet<string>
+): Change[] {
+	const again = new Set(comments.filter((c) => isUnsent(c) && c.reopens).map((c) => c.reopens!));
+	const made: Change[] = [];
+	for (const c of comments) {
+		if (isStudioComment(c) || (c.status !== 'changed' && c.status !== 'confirmed')) continue;
+		const answer: Answer = again.has(c.id) ? 'not_yet' : c.pending_verdict || c.status === 'confirmed' ? 'good' : null;
+		made.push({
+			id: c.id,
+			number: c.number ?? null,
+			body: c.body,
+			item: c.slot_name,
+			made: true,
+			answer,
+			looked: answer !== null || looked.has(c.id)
+		});
+	}
+	const open = notMade.map<Change>((c) => ({
+		id: c.comment_id,
+		number: c.number ?? null,
+		body: c.body,
+		item: c.item,
+		made: false,
+		answer: again.has(c.comment_id) ? 'not_yet' : fine.has(c.comment_id) ? 'fine' : null,
+		looked: fine.has(c.comment_id) || looked.has(c.comment_id)
+	}));
+	return [...made, ...open].sort((a, b) => (a.number ?? 1e9) - (b.number ?? 1e9));
+}
+
+/** M5: "Approve", "All 8 look good, approve" (only when literally so), "Approve without 1 change". */
+export function approveLabel(changes: Change[]): string {
+	if (changes.length === 0 || changes.some((c) => !c.looked)) return 'Approve';
+	if (changes.some((c) => c.made && c.answer !== 'good')) return 'Approve';
+	const missing = changes.filter((c) => !c.made).length;
+	if (missing > 0) return `Approve without ${count(missing, 'change')}`;
+	return changes.length === 1 ? 'It looks good, approve' : `All ${changes.length} look good, approve`;
+}
+
+/** "What you asked for: 7 of 8 made". */
+export function madeLine(changes: Change[]): string {
+	return `What you asked for: ${changes.filter((c) => c.made).length} of ${changes.length} made`;
+}
+
+// ---- The bar --------------------------------------------------------------------------------
+
+export type BarKey =
+	| 'send'
+	| 'approve'
+	| 'ready'
+	| 'add'
+	| 'email'
+	| 'current'
+	| 'share'
+	| 'give_all'
+	| 'choose'
+	| 'said'
+	| 'record'
+	| 'upload'
+	| 'delivery';
+
+export interface BarButton {
+	key: BarKey;
+	label: string;
+	/** The full name, where the label is short. */
+	name?: string;
+}
+
+export interface Bar {
+	/** Lines of the note, the first one the state itself. */
+	note: string[];
+	/** The one orange button. */
+	main?: BarButton;
+	second?: BarButton;
+	menu: BarButton[];
+}
+
+export interface ClientBarInput {
+	panel: RoundPanelClient;
+	/** The studio's contact, when the project has one. */
+	contact: { name: string; email?: string | null } | null;
+	/** Unsent comments ticked when the dialog opens, and how many of them send a change back. */
+	ticked: number;
+	tickedBack: number;
+	/** Comments of this version that are with the studio, and whether the studio wrote some down. */
+	withStudio: number;
+	recorded: boolean;
+	changes: Change[];
+	/** Every item was opened. */
+	opened: boolean;
+	/** Items ticked "Approve this one", not sent yet; `itemsLeft` are neither approved nor ticked. */
+	itemTicks: number;
+	itemsLeft: number;
+	currentNumber: number | null;
+	/** "Feedback due Fri 4 Dec", when it waits for the client. */
+	due: string;
+	today?: string;
+}
+
+const quote = (note: string) => (note.trim() ? [`“${note.trim()}”`] : []);
+
+/** M1: how it was approved, in words that are true for this reader. */
+export function approvedLines(how: ApprovalHow | null | undefined, on: string, today?: string): string[] {
+	if (!how) return [`Approved, ${dayText(on, today)}`];
+	if (how.how === 'portal') return [`Approved by ${how.by_you ? 'you' : how.name}, ${dayText(on, today)}`];
+	return [
+		`Approved ${viaPhrase(how.via)}, ${dayText(how.agreed_on, today)}. Added by ${how.added_by ?? 'the studio'}`,
+		...quote(how.note)
+	];
+}
+
+/** "2 by Dev, 1 by you". */
+export function unsentBy(unsent: { name: string; mine: boolean; count: number }[]): string {
+	return [...unsent]
+		.sort((a, b) => Number(a.mine) - Number(b.mine))
+		.map((u) => `${u.count} by ${u.mine ? 'you' : firstName(u.name)}`)
+		.join(', ');
+}
+
+type Cost = { joins_round?: number | null; round_next: { number: number; limit: number; extra: boolean } };
+
+/** What a send costs, in one line. */
+export function roundCost(p: Cost, studio = 'the studio'): string {
+	if (p.joins_round != null) return `Joins round ${p.joins_round}`;
+	if (p.round_next.extra) return `Extra round: ${studio} has to say yes first`;
+	return `Uses round ${p.round_next.number} of ${p.round_next.limit}`;
+}
+
+export function clientBar(i: ClientBarInput): Bar {
+	const p = i.panel;
+	const studio = i.contact ? firstName(i.contact.name) : 'the studio';
+	const Studio = i.contact ? studio : 'The studio';
+	const email: BarButton | undefined = i.contact?.email ? { key: 'email', label: `Email ${studio}` } : undefined;
+	const leads = p.ready.leads;
+	const knows = `${nameList(leads)} ${leads.length === 1 ? 'knows' : 'know'} you are done`;
+
+	if (p.approved) {
+		const mine = p.approved.how?.how === 'portal' && p.approved.how.by_you;
+		return {
+			note: approvedLines(p.approved.how, p.approved.on, i.today),
+			second: email ? { key: 'email', label: `${mine ? 'By mistake?' : 'Not right?'} ${email.label}` } : undefined,
+			menu: []
+		};
+	}
+	if (p.archived) return { note: ['This project is archived: comments can be read, not added.'], menu: [] };
+	if (!p.is_current) {
+		return {
+			note: ['This is an earlier version.'],
+			second: i.currentNumber ? { key: 'current', label: `Go to Version ${i.currentNumber}` } : undefined,
+			menu: []
+		};
+	}
+
+	const approve: BarButton | undefined = p.powers.approve ? { key: 'approve', label: approveLabel(i.changes) } : undefined;
+	const tell: BarButton | undefined =
+		p.ready.may_tell && !p.ready.done ? { key: 'ready', label: `I'm done, tell ${nameList(leads)}` } : undefined;
+
+	// No further round while the extra one waits (CLIENT-8).
+	if (p.extra_pending) {
+		return { note: ['Sent to the studio.', `${Studio} has to say yes to the extra round first.`], second: approve, menu: [] };
+	}
+
+	if (p.drafts.length > 0) {
+		const others = p.unsent.filter((u) => !u.mine);
+		const who = [unsentBy(p.unsent)];
+		const done = others.filter((u) => u.done).map((u) => u.name);
+		const writing = others.filter((u) => !u.done).map((u) => u.name);
+		if (p.powers.approve && done.length) who.push(`${nameList(done)} ${done.length === 1 ? 'is' : 'are'} done`);
+		if (p.powers.approve && writing.length) who.push(`${nameList(writing)} ${writing.length === 1 ? 'is' : 'are'} still writing`);
+		const first = who.join('. ');
+		if (!p.powers.send) {
+			const line = p.ready.done
+				? knows
+				: leads.length
+					? `${nameList(leads)} can send`
+					: `No one on your side can send yet. Ask ${studio}.`;
+			return { note: [first, line], main: tell, second: leads.length ? undefined : email, menu: [] };
+		}
+		const n = i.ticked || p.drafts.length;
+		const send: BarButton = {
+			key: 'send',
+			label: i.tickedBack === n ? `Send ${count(n, 'change')} back` : `Send ${count(n, 'comment')}`
+		};
+		const cost = roundCost(p, studio);
+		// A reviewer's own thing is "I'm done"; Send is beside it (owner: any member may send).
+		if (!p.powers.approve && tell) {
+			return { note: [first, `${nameList(leads)} or you can send. ${cost}`], main: tell, second: { ...send, label: `Send ${n}`, name: send.label }, menu: [] };
+		}
+		// S3: not the loudest thing while only a colleague wrote and not everything was opened.
+		const loud = i.ticked > 0 && (p.unsent.some((u) => u.mine) || i.opened);
+		return { note: [first, cost], main: loud ? send : undefined, second: loud ? undefined : send, menu: [] };
+	}
+
+	if (i.itemTicks > 0 && i.itemsLeft > 0 && p.powers.send) {
+		return {
+			note: [`${count(i.itemTicks, 'item')} ticked to approve`, i.due].filter(Boolean),
+			main: { key: 'send', label: `Approve ${i.itemTicks} of ${i.itemTicks + i.itemsLeft}` },
+			menu: approve ? [{ key: 'approve', label: 'Approve the whole version' }] : []
+		};
+	}
+
+	if (i.withStudio > 0 && i.changes.every((c) => c.answer === 'good' || !c.made)) {
+		return {
+			note: [
+				i.recorded ? `${count(i.withStudio, 'comment')} with the studio.` : `Sent to the studio, ${count(i.withStudio, 'comment')}.`,
+				i.contact ? `${studio}'s team is on it.` : 'The studio is on it.'
+			],
+			second: p.powers.comment ? { key: 'add', label: 'Add something?' } : undefined,
+			menu: approve ? [{ key: 'approve', label: 'Approve this version' }] : []
+		};
+	}
+
+	// The checks alone can go to the studio too (that is not a round).
+	const checks: BarButton | undefined =
+		p.powers.send && p.verdicts.length > 0 ? { key: 'send', label: `Send ${count(p.verdicts.length, 'check')}` } : undefined;
+
+	if (i.changes.length > 0) {
+		const seen = i.changes.filter((c) => c.looked).length;
+		const missing = i.changes.filter((c) => !c.made).length;
+		const all = seen === i.changes.length;
+		const note = [
+			all ? 'You looked at every change' : `${seen} of ${i.changes.length} looked at`,
+			missing ? `${count(missing, 'change')} not made yet` : i.due
+		].filter(Boolean);
+		if (!approve) return { note, main: tell, second: checks, menu: [] };
+		const menu = checks ? [checks] : [];
+		// 5a: the approval is the main button only once every change was looked at.
+		return all ? { note, main: approve, menu } : { note, second: approve, menu };
+	}
+
+	const invite = p.powers.comment ? 'Want changes? Tap the picture.' : '';
+	if (!approve) {
+		const line = p.ready.done
+			? knows
+			: leads.length
+				? `${nameList(leads)} can approve`
+				: `No one on your side can approve yet. Ask ${studio}.`;
+		return { note: [invite, line].filter(Boolean), main: tell, second: leads.length ? undefined : email, menu: [] };
+	}
+	if (!i.opened) return { note: ['You have not opened every item yet', i.due].filter(Boolean), second: approve, menu: [] };
+	return { note: [invite, i.due].filter(Boolean), main: approve, menu: [] };
+}
+
+// ---- The studio's bar -----------------------------------------------------------------------
+
+export interface StudioBarInput {
+	panel: RoundPanelStudio;
+	final: boolean;
+	shared: boolean;
+	currentNumber: number | null;
+	company: string;
+	/** Who made this version ("Studio" when the reader may not know), and the day. */
+	madeBy: string;
+	madeOn: string;
+	mayShare: boolean;
+	/** Why it cannot be shared now ("2 files are still being prepared"). */
+	shareBlocked: string;
+	fixed: { made: number; total: number } | null;
+	mayAssign: boolean;
+	mayUpload: boolean;
+	/** The client's sent comments still to make. */
+	open: number;
+	unassigned: number;
+	disputed: number;
+	done: number;
+	mine: number;
+	mineDone: number;
+	/** The one person the milestone is with. */
+	person: string | null;
+	givenOn: string;
+	due: string;
+	today?: string;
+}
+
+export function studioBar(i: StudioBarInput): Bar {
+	const p = i.panel;
+	const said: BarButton | undefined = p.may_record ? { key: 'said', label: 'Client said…' } : undefined;
+	const menu = said ? [said] : [];
+	if (i.final) return { note: ['Final files'], second: { key: 'delivery', label: 'Open final delivery' }, menu: [] };
+	if (p.approved) {
+		const b = p.approved.on_behalf;
+		const note = b
+			? [`Approved ${viaPhrase(b.via)}, ${dayText(b.agreed_on, i.today)}. Added by ${b.recorded_by.name}`, ...quote(b.note)]
+			: [`Approved by the client, ${dayText(p.approved.on, i.today)}`];
+		return { note, menu: [] };
+	}
+	if (p.archived) return { note: ['This project is archived: comments can be read, not added.'], menu: [] };
+	if (!i.shared) {
+		const note = [`From ${i.madeBy}, ${i.madeOn}`];
+		if (i.shareBlocked) note.push(i.shareBlocked);
+		else if (i.fixed && i.fixed.total > 0) note.push(`${i.fixed.made} of ${count(i.fixed.total, 'comment')} fixed`);
+		return { note, main: i.mayShare ? { key: 'share', label: 'Share with client' } : undefined, menu: [] };
+	}
+	if (!p.is_current) {
+		return {
+			note: ['This is an earlier version.'],
+			second: i.currentNumber ? { key: 'current', label: `Go to Version ${i.currentNumber}` } : undefined,
+			menu: []
+		};
+	}
+	if (p.may_record && p.logged.length > 0) {
+		return {
+			note: [`${count(p.logged.length, 'comment')} from the client, not recorded yet`],
+			main: { key: 'record', label: `Record ${count(p.logged.length, 'comment')}` },
+			menu
+		};
+	}
+	if (p.extra_pending) return { note: ['The client asked for an extra round.', 'Work waits for an answer.'], second: said, menu: [] };
+	if (i.unassigned > 0 && i.mayAssign) {
+		const give = i.unassigned - i.disputed;
+		const note = [`${count(i.unassigned, 'comment')} to give out`];
+		if (i.disputed) note.push(`${i.disputed} disputed, ask the client first`);
+		const what = i.disputed ? String(give) : 'all';
+		const main: BarButton | undefined =
+			give <= 0
+				? undefined
+				: i.unassigned < 10
+					? { key: 'give_all', label: i.person ? `Give ${what} to ${firstName(i.person)}` : `Give ${what} to…` }
+					: { key: 'choose', label: 'Choose who gets them' };
+		return { note, main, second: said, menu: [] };
+	}
+	if (i.mine > 0 && i.mayUpload) {
+		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, menu };
+	}
+	if (i.open > 0) {
+		const all = i.done === i.open;
+		return {
+			note: [all ? 'Every comment is done' : `${i.done} of ${count(i.open, 'comment')} done`],
+			main: all && i.mayUpload ? { key: 'upload', label: 'New version' } : undefined,
+			second: said,
+			menu: []
+		};
+	}
+	const note = [`With ${i.company}${i.givenOn ? ` since ${i.givenOn}` : ''}`];
+	if (p.nobody_can_send || p.nobody_can_approve) {
+		note.push(`No one at ${i.company} can ${p.nobody_can_send ? 'send feedback' : 'approve'} here`);
+	} else if (i.due) note.push(i.due);
+	return { note, second: said, menu: [] };
+}
+
+// ---- Small ones -----------------------------------------------------------------------------
+
+/** "0:06" for a frame: what people read instead of a timecode. The frame itself stays exact. */
+export function atTime(frame: number, fps: Fps | null | undefined): string {
+	if (!fps?.num) return '';
+	const s = Math.floor((frame * fps.den) / fps.num + 1e-6);
+	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export interface WhereInput {
+	slot_name: string;
+	whole_version?: boolean;
+	anchor: { kind: string; frame?: number | null; range?: number[] | null; fps?: Fps | null };
+}
+
+/** Where a comment points, under its words: "Hero film, at 0:06", "Bottle, on the model". */
+export function whereText(c: WhereInput, fps?: Fps | null): string {
+	if (c.whole_version) return 'Whole version';
+	const a = c.anchor;
+	const f = a.fps ?? fps;
+	const parts = [c.slot_name];
+	if (a.range?.length === 2 && f) parts.push(`${atTime(a.range[0], f)} to ${atTime(a.range[1], f)}`);
+	else if (a.frame != null && f) parts.push(`at ${atTime(a.frame, f)}`);
+	if (a.kind === 'pin') parts.push('on the model');
+	else if (a.kind === 'whole' && a.frame == null) parts.push('general');
+	return parts.join(', ');
+}
+
+/** Which unsent comments start ticked (M3, M4): one's own and those of people who are done, never a disputed one. */
+export function startTicked(
+	unsent: { mine: boolean; done: boolean; drafts: string[] }[],
+	disputed: ReadonlySet<string>
+): string[] {
+	return unsent.filter((u) => u.mine || u.done).flatMap((u) => u.drafts.filter((id) => u.mine || !disputed.has(id)));
+}

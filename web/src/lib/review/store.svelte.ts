@@ -19,7 +19,8 @@ import type {
 	CommentsClient,
 	CommentsStudio,
 	Composer,
-	ConflictFlag
+	ConflictFlag,
+	Dispute
 } from './types';
 
 type Answer = CommentsClient | CommentsStudio;
@@ -47,6 +48,8 @@ export class CommentStore {
 	readonly side: 'client' | 'studio';
 	comments = $state<Row[]>([]);
 	conflicts = $state<ConflictFlag[]>([]);
+	/** Client: who disagrees with what, whole on every answer. */
+	disputes = $state<Dispute[]>([]);
 	composer = $state<Composer>({ allowed: false });
 	/** Client: may leave drafts out of the send. */
 	mayHoldBack = $state(false);
@@ -101,6 +104,7 @@ export class CommentStore {
 		});
 		this.cursor = a.cursor;
 		this.conflicts = a.conflicts;
+		if ('disputes' in a) this.disputes = a.disputes;
 		this.composer = a.composer;
 		this.currentVersion = a.current_version ?? null;
 		if ('may_hold_back' in a) this.mayHoldBack = a.may_hold_back;
@@ -168,9 +172,20 @@ export class CommentStore {
 	private async write<T>(
 		m: Mutator,
 		call: () => Promise<Response>,
-		done: string
+		done?: string,
+		undo?: () => Promise<Response>
 	): Promise<MutateResult<T>> {
-		const result = await m.run<T>(call, { done, invalidate: false });
+		const result = await m.run<T>(call, {
+			done,
+			invalidate: false,
+			undo: undo
+				? async () => {
+						const res = await undo();
+						void this.refresh();
+						return res;
+					}
+				: undefined
+		});
 		if (result.status === 'ok' || result.status === 'error') await this.refresh();
 		return result;
 	}
@@ -179,8 +194,8 @@ export class CommentStore {
 		const p = encodeURIComponent(this.project);
 		const v = encodeURIComponent(this.version);
 		const url = log ? `/api/projects/${p}/versions/${v}/logged-comments` : `/api/projects/${p}/versions/${v}/comments`;
-		const done = log ? 'Logged for the client.' : this.side === 'client' ? 'Draft saved. Only your team sees it.' : 'Comment added.';
-		return this.write<{ id: string }>(m, () => sendJson(this.fetcher, 'POST', url, input), done);
+		// No toast (S14): the comment itself appears in the list and on the picture.
+		return this.write<{ id: string }>(m, () => sendJson(this.fetcher, 'POST', url, input));
 	}
 
 	edit(m: Mutator, c: Row, patch: { body?: string; anchor?: AnchorBody }) {
@@ -189,7 +204,7 @@ export class CommentStore {
 		const url = logged
 			? `/api/projects/${p}/versions/${encodeURIComponent(c.version_id)}/logged-comments/${encodeURIComponent(c.id)}`
 			: `/api/projects/${p}/comments/${encodeURIComponent(c.id)}`;
-		return this.write(m, () => sendJson(this.fetcher, 'PATCH', url, patch), 'Saved.');
+		return this.write(m, () => sendJson(this.fetcher, 'PATCH', url, patch));
 	}
 
 	remove(m: Mutator, c: Row) {
@@ -198,16 +213,29 @@ export class CommentStore {
 		const url = logged
 			? `/api/projects/${p}/versions/${encodeURIComponent(c.version_id)}/logged-comments/${encodeURIComponent(c.id)}`
 			: `/api/projects/${p}/comments/${encodeURIComponent(c.id)}`;
-		return this.write(m, () => sendJson(this.fetcher, 'DELETE', url), logged ? 'Logged comment deleted.' : 'Draft deleted.');
+		// Undo writes it again as it was (same words, same spot).
+		const a = c.anchor;
+		const anchor = { kind: a.kind, x: a.x, y: a.y, w: a.w, h: a.h, frame: a.frame, range: a.range, pin: a.pin };
+		const again = { item_id: c.item_id, body: c.body, anchor };
+		const v = `/api/projects/${p}/versions/${encodeURIComponent(c.version_id)}`;
+		const undo = () =>
+			logged
+				? sendJson(this.fetcher, 'POST', `${v}/logged-comments`, { ...again, reopens: c.reopens ?? null })
+				: c.reopens
+					? sendJson(this.fetcher, 'POST', `/api/projects/${p}/comments/${encodeURIComponent(c.reopens)}/reopen`, again)
+					: sendJson(this.fetcher, 'POST', `${v}/comments`, again);
+		return this.write(m, () => sendJson(this.fetcher, 'DELETE', url), 'Comment deleted', undo);
 	}
 
 	holdBack(m: Mutator, c: Row, held: boolean) {
 		const url = `/api/projects/${encodeURIComponent(this.project)}/comments/${encodeURIComponent(c.id)}/held-back`;
-		return this.write(
-			m,
-			() => sendJson(this.fetcher, 'PUT', url, { held }),
-			held ? 'Left out of the next send.' : 'Back in the next send.'
-		);
+		return this.write(m, () => sendJson(this.fetcher, 'PUT', url, { held }));
+	}
+
+	/** Flag a colleague's comment, sent or not (M3: the flag stays through the send). */
+	disagree(m: Mutator, c: Row, disagree: boolean) {
+		const url = `/api/projects/${encodeURIComponent(this.project)}/comments/${encodeURIComponent(c.id)}/disagree`;
+		return this.write(m, () => sendJson(this.fetcher, 'PUT', url, { disagree }));
 	}
 
 	flag(m: Mutator, a: string, b: string, note?: string) {

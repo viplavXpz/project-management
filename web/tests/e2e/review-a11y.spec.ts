@@ -28,29 +28,23 @@ test('review_keyboard_only_journey', async ({ page, request }) => {
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowRight');
-	// Tab to "Mark on the picture", Space, then into the layer.
+	// Tab on to the picture itself: no button has to be pressed first.
 	for (let i = 0; i < 40; i++) {
 		await page.keyboard.press('Tab');
-		if (await page.getByTestId('mark-mode').evaluate((el) => el === document.activeElement)) break;
-	}
-	await page.keyboard.press('Space');
-	await page.keyboard.press('Shift+Tab');
-	for (let i = 0; i < 40 && !(await page.getByTestId('annotation-layer').evaluate((el) => el === document.activeElement)); i++) {
-		await page.keyboard.press('Shift+Tab');
+		if (await page.getByTestId('annotation-layer').evaluate((el) => el === document.activeElement)) break;
 	}
 	await page.keyboard.press('Enter');
 	await page.keyboard.press('ArrowUp');
 	await page.keyboard.press('Enter');
 	await expect(page.getByTestId('annotation-status')).toContainText('Point placed at 50 % across, 49 % down, frame 4');
-	// The composer has focus; I and O are typed text there, so set the range with its buttons.
+	// The composer has focus; I and O are typed text there, so the stretch is set with its buttons.
 	await page.keyboard.type('Keyboard only');
-	await page.keyboard.press('Tab'); // Set in
+	await page.keyboard.press('Tab'); // Make it a stretch of time
 	await page.keyboard.press('Enter');
 	await page.getByTestId('composer-save').focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByTestId('drafts-section')).toContainText('Your drafts (1)');
+	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (1)');
 	// J / K reach it in the list.
-	await page.getByTestId('comment-panel').getByRole('heading', { name: 'Comments' }).click();
 	await page.keyboard.press('j');
 	await expect(page.getByTestId('comment-card').first()).toHaveAttribute('aria-current', 'true');
 });
@@ -72,8 +66,7 @@ test('marks_have_names_and_live_region_announces', async ({ page, request }) => 
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await expect(page.getByRole('button', { name: /^Draft · .*: "Make the cap darker"$/ })).toBeVisible();
-	await page.getByTestId('mark-mode').click();
+	await expect(page.getByRole('button', { name: /^1, not sent yet · .*: "Make the cap darker"$/ })).toBeVisible();
 	await page.getByTestId('annotation-layer').focus();
 	await page.keyboard.press('Enter');
 	await page.keyboard.press('Enter');

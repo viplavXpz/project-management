@@ -48,6 +48,37 @@ export function keepDraft(
 	}
 }
 
+/** What one person did on one version that the server does not keep: which items they opened, which
+ *  changes they looked at or found fine without, what they still want, which items they ticked. */
+export interface RoomMemory {
+	opened: string[];
+	looked: string[];
+	fine: string[];
+	/** A new comment's id, and the change not made yet it asks for again. */
+	wanted: Record<string, string>;
+	approve: string[];
+}
+
+const roomKey = (userId: string, versionId: string) => `${PREFIX}room:${userId}:${versionId}`;
+
+export function readRoom(userId: string, versionId: string, store: Store | null = defaultStore()): RoomMemory {
+	const empty: RoomMemory = { opened: [], looked: [], fine: [], wanted: {}, approve: [] };
+	try {
+		const raw = store?.getItem(roomKey(userId, versionId));
+		return raw ? { ...empty, ...(JSON.parse(raw) as Partial<RoomMemory>) } : empty;
+	} catch {
+		return empty;
+	}
+}
+
+export function keepRoom(userId: string, versionId: string, m: RoomMemory, store: Store | null = defaultStore()): void {
+	try {
+		store?.setItem(roomKey(userId, versionId), JSON.stringify(m));
+	} catch {
+		// Storage full or blocked: it lasts as long as the page.
+	}
+}
+
 /** Forget every kept text of this tab (signing out). */
 export function clearDrafts(store: Store | null = defaultStore()): void {
 	try {

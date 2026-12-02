@@ -1,9 +1,8 @@
 <!--
-	Compare (key `C`): switch the stage between this version's file and the slot's file in the
-	version a comment was made on (or the previous version of the item), at the same frame or
-	camera. The page owns the stage; this control says which version to show and the frame to
-	keep (`compareFrame`): clamped to the other file's length, with "Frames differ: the video
-	length changed" when it had to clamp.
+	**Before**: hold it (or press it, or the key `C`) to see the same item in the version before, at the same
+	frame, camera or zoom; let go and this version is back. A short press keeps it on until the next one, so
+	it also works without holding. The page owns the stage; `compareFrame` clamps the frame to the other
+	file's length and says so.
 -->
 <script module lang="ts">
 	/** The frame to show on the other file: the same one, clamped to its length. */
@@ -20,20 +19,35 @@
 <script lang="ts">
 	let {
 		comparing = $bindable(false),
-		otherLabel,
-		disabled = false
+		otherLabel
 	}: {
 		comparing?: boolean;
 		/** "Version 2", the version compared with. */
 		otherLabel: string;
-		disabled?: boolean;
 	} = $props();
 
+	/** A press shorter than this is a switch, a longer one lasts while it is held. */
+	const HOLD_MS = 350;
+	let pressed: { at: number; was: boolean } | null = null;
+
 	function onkey(e: KeyboardEvent) {
-		if (disabled || e.key.toLowerCase() !== 'c' || e.ctrlKey || e.metaKey || e.altKey) return;
+		if (e.key.toLowerCase() !== 'c' || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 		const t = e.target as HTMLElement | null;
 		if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+		if (document.querySelector('[role="dialog"]')) return;
 		comparing = !comparing;
+	}
+	function down(e: PointerEvent) {
+		if (e.button !== 0) return;
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		pressed = { at: e.timeStamp, was: comparing };
+		comparing = true;
+	}
+	function up(e: PointerEvent) {
+		const p = pressed;
+		pressed = null;
+		if (!p) return;
+		comparing = e.timeStamp - p.at < HOLD_MS ? !p.was : false;
 	}
 </script>
 
@@ -41,18 +55,36 @@
 
 <button
 	type="button"
-	class="btn secondary compare"
+	class="btn quiet compare"
 	aria-pressed={comparing}
 	aria-keyshortcuts="C"
-	{disabled}
-	onclick={() => (comparing = !comparing)}
+	title="Hold to see {otherLabel}"
+	onpointerdown={down}
+	onpointerup={up}
+	onpointercancel={() => {
+		pressed = null;
+		comparing = false;
+	}}
+	oncontextmenu={(e) => e.preventDefault()}
+	onkeydown={(e) => {
+		if (e.key !== 'Enter' && e.key !== ' ') return;
+		e.preventDefault();
+		if (!e.repeat) comparing = !comparing;
+	}}
 	data-testid="compare-toggle"
 >
-	{comparing ? `Showing ${otherLabel}` : `Compare with ${otherLabel}`}
+	Before<span class="sr-only">: {comparing ? `showing ${otherLabel}` : `show ${otherLabel}`}</span>
 </button>
 
 <style>
 	.compare {
-		min-height: 44px;
+		touch-action: none;
+		user-select: none;
+		-webkit-user-select: none;
+		-webkit-touch-callout: none;
+	}
+	.compare[aria-pressed='true'] {
+		background: var(--text-strong);
+		color: var(--bg);
 	}
 </style>

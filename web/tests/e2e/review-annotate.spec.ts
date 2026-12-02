@@ -57,7 +57,6 @@ test('place_point_on_video_frame', async ({ page, request }) => {
 	await needsRealStorage(page, f, test.skip);
 	await page.getByTestId('video-player').focus();
 	for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
-	await page.getByTestId('mark-mode').click();
 	const p = await screenPoint(page, 0.25, 0.75);
 	await page.mouse.click(p.x, p.y);
 	await save(page, 'Darker here');
@@ -73,7 +72,7 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	// Marks stay tappable while marking (P-15), so the second drag starts away from the first mark.
+	// Marks stay pressable (P-15), so the second drag starts away from the first mark.
 	const drag = async (body: string, top = 0.4) => {
 		await markOn(page);
 		const a = await screenPoint(page, 0.4, top);
@@ -85,7 +84,7 @@ test('drag_rect_on_still_zoomed', async ({ page, request }) => {
 		await save(page, body);
 	};
 	await drag('At fit');
-	await page.getByRole('button', { name: 'Actual size' }).click();
+	await page.getByRole('button', { name: '100%', exact: true }).click();
 	await drag('At 100 %', 0.55);
 	const rects = (await comments(page, f)).map((c) => c.anchor);
 	expect(rects).toHaveLength(2);
@@ -101,7 +100,6 @@ test('place_rect_by_keyboard', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await page.getByTestId('mark-mode').click();
 	await page.getByTestId('annotation-layer').focus();
 	await page.keyboard.press('Enter');
 	await page.keyboard.press('r');
@@ -129,7 +127,7 @@ test('range_in_out_by_keys', async ({ page, request }) => {
 	for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
 	await expect(player).toHaveAttribute('data-frame', '5'); // seeking is asynchronous
 	await page.getByTestId('comment-whole').click();
-	await page.getByRole('button', { name: /Set in/ }).click();
+	await page.getByRole('button', { name: 'Make it a stretch of time' }).click();
 	await player.focus();
 	for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
 	await expect(player).toHaveAttribute('data-frame', '15');
@@ -162,8 +160,11 @@ test('touch_drag_draws_rect_without_scrolling', async ({ browser, request }) => 
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await page.getByTestId('mark-mode').click();
-	await expect(page.getByTestId('annotation-layer')).toHaveCSS('touch-action', 'none');
+	// On a touch screen a tap marks a point; "Make it an area" then lets one finger draw.
+	const tap = await screenPoint(page, 0.5, 0.2);
+	await page.touchscreen.tap(tap.x, tap.y);
+	await page.getByTestId('make-area').click();
+	await expect(page.getByTestId('image-viewer').locator('.box')).toHaveCSS('touch-action', 'none');
 	const before = await page.evaluate(() => window.scrollY);
 	const a = await screenPoint(page, 0.3, 0.3);
 	const b = await screenPoint(page, 0.7, 0.6);
@@ -189,7 +190,6 @@ test('annotation_axe_clean', async ({ page, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await page.getByTestId('mark-mode').click();
 	const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 	expect((await new AxeBuilder({ page }).include('main').exclude('[data-testid="watermark"]').withTags(tags).analyze()).violations).toEqual([]);
 });

@@ -2,8 +2,8 @@
 	The annotation layer (D11): placing a point or a rectangle on the picture, over its content
 	box (the letterbox and the still viewer's zoom and pan are taken out by `anchors.ts`).
 
-	- Pointer: a click places a point; a drag of more than 6 px draws a rectangle. On touch, a tap
-	  places a point and a drag draws a rectangle; `touch-action: none` applies only while marking.
+	- Pointer: the viewer under it reads the gestures (`media/gestures.ts`) and calls `tap`, `rect`
+	  and `cancel` here, in the overlay's own pixels; the letterbox takes no mark. This layer only draws.
 	- Keyboard: Enter on the focused layer starts a crosshair at the centre; the arrows move it
 	  by 1 % (Shift 10 %); R switches to sizing a rectangle (the arrows then change its size, R
 	  again moves it); Enter places; Escape cancels.
@@ -12,7 +12,6 @@
 -->
 <script lang="ts">
 	import {
-		DRAG_THRESHOLD_PX,
 		nudge,
 		percent,
 		rectFromDrag,
@@ -43,7 +42,6 @@
 	} = $props();
 
 	let layer: HTMLDivElement | undefined = $state();
-	let start: { px: number; py: number; n: Norm } | null = null;
 	let drag = $state<NormRect | null>(null);
 	/** The keyboard crosshair (a point, or a rectangle while sizing). */
 	let cross = $state<Norm | NormRect | null>(null);
@@ -51,11 +49,6 @@
 	let said = $state('');
 
 	const on = $derived(mode !== 'off');
-
-	function local(e: PointerEvent): { px: number; py: number } {
-		const r = layer!.getBoundingClientRect();
-		return { px: e.clientX - r.left, py: e.clientY - r.top };
-	}
 
 	function describe(m: PlacedMark): string {
 		if (m.kind === 'point') return `Point placed at ${percent(m.x)} % across, ${percent(m.y)} % down${where}`;
@@ -67,44 +60,32 @@
 		cross = null;
 		sizing = false;
 		drag = null;
+		onplace(m, at(m));
+	}
+
+	/** Where a mark is on screen now (viewport pixels). */
+	export function at(m: { x: number; y: number }): { x: number; y: number } {
 		const r = layer?.getBoundingClientRect();
-		const ox = r?.left ?? 0;
-		const oy = r?.top ?? 0;
-		onplace(m, { x: ox + box.left + m.x * box.width, y: oy + box.top + m.y * box.height });
+		return { x: (r?.left ?? 0) + box.left + m.x * box.width, y: (r?.top ?? 0) + box.top + m.y * box.height };
 	}
 
-	function onpointerdown(e: PointerEvent) {
-		if (!on || e.button !== 0) return;
-		e.stopPropagation();
-		const { px, py } = local(e);
-		const n = toNorm(px, py, box);
-		if (!n) return; // the letterbox: not on the picture
-		e.preventDefault();
-		layer!.setPointerCapture(e.pointerId);
-		start = { px, py, n };
+	/** A click or a tap on the picture. */
+	export function tap(p: { x: number; y: number }) {
+		const n = on ? toNorm(p.x, p.y, box) : null;
+		if (n) place({ kind: 'point', x: n.x, y: n.y });
 	}
 
-	function onpointermove(e: PointerEvent) {
-		if (!start) return;
-		e.stopPropagation();
-		const { px, py } = local(e);
-		if (Math.hypot(px - start.px, py - start.py) > DRAG_THRESHOLD_PX) {
-			drag = rectFromDrag(start.n, toNormClamped(px, py, box));
-		}
+	/** A drag on the picture: the rectangle as it grows, then placed. */
+	export function rect(from: { x: number; y: number }, to: { x: number; y: number }, done: boolean) {
+		const n = on ? toNorm(from.x, from.y, box) : null;
+		if (!n) return;
+		const r = rectFromDrag(n, toNormClamped(to.x, to.y, box));
+		if (done) place({ kind: 'rect', ...r });
+		else drag = r;
 	}
 
-	function onpointerup(e: PointerEvent) {
-		if (!start) return;
-		e.stopPropagation();
-		if (layer?.hasPointerCapture(e.pointerId)) layer.releasePointerCapture(e.pointerId);
-		const s = start;
-		start = null;
-		if (drag) {
-			const r = drag;
-			place({ kind: 'rect', ...r });
-		} else {
-			place({ kind: 'point', x: s.n.x, y: s.n.y });
-		}
+	export function cancel() {
+		drag = null;
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -158,7 +139,6 @@
 		if (!on) {
 			cross = null;
 			drag = null;
-			start = null;
 			sizing = false;
 		}
 	});
@@ -176,16 +156,9 @@
 	role="application"
 	tabindex={on ? 0 : -1}
 	aria-hidden={on ? undefined : 'true'}
-	aria-label="Mark the picture. Click to place a point, drag for a rectangle. With the keyboard: Enter starts a crosshair, arrows move it, R makes a rectangle, Enter places, Escape cancels."
+	aria-label="Comment on the picture. Enter starts a crosshair, arrows move it, R makes a rectangle, Enter places, Escape cancels."
 	data-testid="annotation-layer"
 	data-mode={mode}
-	{onpointerdown}
-	{onpointermove}
-	{onpointerup}
-	onpointercancel={() => {
-		start = null;
-		drag = null;
-	}}
 	{onkeydown}
 >
 	{#if shown}
@@ -212,12 +185,6 @@
 		inset: 0;
 		pointer-events: none;
 		z-index: 1;
-	}
-	.annotate.on {
-		pointer-events: auto;
-		cursor: crosshair;
-		/* Only while marking: a drag draws instead of scrolling the page. */
-		touch-action: none;
 	}
 	.annotate.on:focus-visible {
 		outline: 3px solid var(--focus);

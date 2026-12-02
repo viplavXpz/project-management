@@ -21,6 +21,7 @@ export type ClientStatus = Schemas['ClientStatus'];
 export type CommentSide = Schemas['CommentSide'];
 export type Composer = Schemas['Composer'];
 export type ConflictFlag = Schemas['ConflictFlag'];
+export type Dispute = Schemas['Dispute'];
 export type OnBehalfClient = Schemas['OnBehalfClient'];
 export type Comment = CommentClient | CommentStudio;
 

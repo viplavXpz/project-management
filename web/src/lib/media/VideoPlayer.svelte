@@ -10,6 +10,10 @@
 	(`data-exact` tells which one shows). `overlay` draws over the picture's content box (the
 	annotation and marker layers); `ticks` and `range` mark comments on the scrubber; I and O set
 	a range's in and out (`onrangekey`) while composing.
+
+	Redesign W1 (`marking`, `room`): a tap while playing pauses, a tap while paused marks; play has its
+	own button. The wheel, two fingers or a double tap zoom the picture; the exact canvas and the marks
+	are in the same transform, so they stay on the pixel.
 -->
 <script lang="ts">
 	import { onMount, tick, type Snippet } from 'svelte';
@@ -24,6 +28,7 @@
 		qualityLabel,
 		VIDEO_SHORTCUTS
 	} from './player';
+	import { attachGestures, type Marking } from './gestures';
 	import Scrubber from './Scrubber.svelte';
 	import type { MediaSource, MediaSprite } from './types';
 
@@ -43,7 +48,9 @@
 		overlay,
 		ticks = [],
 		range = null,
-		onrangekey
+		onrangekey,
+		marking,
+		room = false
 	}: {
 		sources: MediaSource[];
 		fps: Fps;
@@ -68,6 +75,8 @@
 		range?: [number, number] | null;
 		/** I (in) or O (out) pressed while the player or scrubber has focus. */
 		onrangekey?: (which: 'in' | 'out') => void;
+		marking?: Marking;
+		room?: boolean;
 	} = $props();
 
 	let video: HTMLVideoElement | undefined = $state();
@@ -113,7 +122,57 @@
 		const sized = current?.width && current?.height ? current : sources.find((s) => s.width && s.height);
 		const w = natural?.w ?? sized?.width ?? 16;
 		const h = natural?.h ?? sized?.height ?? 9;
-		return containBox(screenW, screenH, w, h);
+		const b = containBox(screenW, screenH, w, h);
+		const z = look.zoom;
+		return { left: look.x + b.left * z, top: look.y + b.top * z, width: b.width * z, height: b.height * z };
+	});
+
+	// Zoom and pan of the picture (the screen is the window on it).
+	let look = $state({ zoom: 1, x: 0, y: 0 });
+	const actualZoom = $derived(box.width > 0 && natural ? (natural.w * look.zoom) / box.width : 1);
+	const MAX_ZOOM = 8;
+	const within = (v: number, size: number, z: number) => Math.min(0, Math.max(size - size * z, v));
+	function setZoom(next: number, px = screenW / 2, py = screenH / 2) {
+		const z = Math.min(Math.max(MAX_ZOOM, actualZoom), Math.max(1, next));
+		const ix = (px - look.x) / look.zoom;
+		const iy = (py - look.y) / look.zoom;
+		look = { zoom: z, x: within(px - ix * z, screenW, z), y: within(py - iy * z, screenH, z) };
+		status = `Zoom ${Math.round(z * 100)} %`;
+	}
+	function panBy(dx: number, dy: number) {
+		look = { ...look, x: within(look.x + dx, screenW, look.zoom), y: within(look.y + dy, screenH, look.zoom) };
+	}
+	let screen: HTMLDivElement | undefined = $state();
+	let alt = false;
+	let pinchZoom = 1;
+	let touching = $state(false);
+	$effect(() => {
+		const el = screen;
+		if (!el || !room) return;
+		return attachGestures(
+			el,
+			{
+				// While it plays nothing is marked: the tap pauses.
+				mode: () => (playing ? 'off' : (marking?.mode ?? 'off')),
+				zoomed: () => look.zoom > 1,
+				panning: () => alt,
+				tap: (p) => {
+					if (playing) pause();
+					else if (marking && marking.mode !== 'off') marking.tap(p);
+					else void play();
+				},
+				rect: (a, b, done) => marking?.rect(a, b, done),
+				cancel: () => marking?.cancel(),
+				pan: panBy,
+				pinch: (f, at, start) => {
+					if (start) pinchZoom = look.zoom;
+					else setZoom(pinchZoom * f, at.x, at.y);
+				},
+				doubleTap: (p) => setZoom(look.zoom > 1 ? 1 : 2, p.x, p.y),
+				touching: (on) => (touching = on)
+			},
+			(e, at) => setZoom(look.zoom * Math.exp(-e.deltaY * 0.002), at.x, at.y)
+		);
 	});
 
 	// Exact paused frames (D29).
@@ -345,6 +404,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={(e) => (alt = e.altKey)} onkeyup={(e) => (alt = e.altKey)} onblur={() => (alt = false)} />
+
 <!-- The player takes its shortcuts while it (or a control in it) has focus, as players do. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
@@ -355,11 +416,21 @@
 	data-testid="video-player"
 	data-frame={frame}
 	data-exact={exact ? 'true' : 'false'}
-	class:shaped={!!aspect && !fullscreen}
+	class:shaped={!!aspect && !fullscreen && !room}
+	class:room
+	data-zoom={look.zoom.toFixed(2)}
 	style:--video-aspect={aspect}
 	{onkeydown}
 >
-	<div class="screen" bind:clientWidth={screenW} bind:clientHeight={screenH}>
+	<div
+		class="screen"
+		class:marks={room && !playing && marking && marking.mode !== 'off'}
+		bind:this={screen}
+		bind:clientWidth={screenW}
+		bind:clientHeight={screenH}
+		data-touching={touching ? '' : undefined}
+	>
+		<div class="picture" style:transform={look.zoom === 1 ? undefined : `translate(${look.x}px, ${look.y}px) scale(${look.zoom})`}>
 		<!-- svelte-ignore a11y_media_has_caption (review proxies carry no caption tracks) -->
 		<video
 			bind:this={video}
@@ -384,7 +455,7 @@
 			{onloadedmetadata}
 			{ontimeupdate}
 			{onerror}
-			onclick={toggle}
+			onclick={room ? undefined : toggle}
 		></video>
 		<canvas
 			bind:this={canvas}
@@ -393,6 +464,7 @@
 			aria-hidden="true"
 			data-testid="exact-frame"
 		></canvas>
+		</div>
 		{#if overlay}
 			<div class="overlay" data-testid="stage-overlay">{@render overlay(box)}</div>
 		{/if}
@@ -425,6 +497,15 @@
 			<!-- Not a live region: it changes on every frame while playing (the status below speaks). -->
 			<span class="frame" data-testid="frame-display">{frameLabel(frame, frameCount, fps)}</span>
 			<div class="group">
+				{#if room}
+					<button type="button" class="btn quiet fit" aria-pressed={look.zoom === 1} onclick={() => setZoom(1)}>Fit</button>
+					<button
+						type="button"
+						class="btn quiet fit"
+						aria-pressed={look.zoom !== 1 && Math.abs(look.zoom - actualZoom) < 0.01}
+						onclick={() => setZoom(actualZoom)}>100%</button
+					>
+				{/if}
 				{#if options.length > 1}
 					<label class="quality">
 						<span>Quality</span>
@@ -450,6 +531,7 @@
 				{/if}
 			</div>
 		</div>
+		{#if !room}
 		<details class="keys">
 			<summary>Keyboard shortcuts</summary>
 			<dl>
@@ -458,6 +540,7 @@
 				{/each}
 			</dl>
 		</details>
+		{/if}
 	</div>
 	<p class="sr-only" role="status" aria-live="polite">{status}</p>
 </div>
@@ -517,6 +600,11 @@
 		inset: 0;
 		z-index: 2;
 		pointer-events: none;
+	}
+	.picture {
+		position: absolute;
+		inset: 0;
+		transform-origin: 0 0;
 	}
 	.failed {
 		position: absolute;
@@ -614,9 +702,52 @@
 		margin: 0;
 	}
 	@media (max-width: 767px) {
-		.frame {
+		.player:not(.room) .frame {
 			order: -1;
 			width: 100%;
+		}
+	}
+	.room .screen {
+		overflow: hidden;
+		touch-action: none;
+		user-select: none;
+	}
+	.room .screen.marks {
+		cursor: crosshair;
+	}
+	.room .controls {
+		padding: 0;
+		background: var(--stage);
+	}
+	.room .ctl,
+	.room .fit {
+		border-color: transparent;
+	}
+	.room .fit {
+		padding: 0 var(--space-3);
+	}
+	.room .fit[aria-pressed='true'] {
+		border-color: var(--control-line);
+	}
+	@media (max-width: 767px), (max-height: 479px) {
+		.room .controls {
+			padding: 0 var(--space-2);
+		}
+		.room .bar {
+			flex-wrap: nowrap;
+			gap: var(--space-1);
+		}
+		.room .group {
+			gap: 0;
+		}
+		.room .quality,
+		.room .fit[aria-pressed='true'],
+		.room .fit:nth-child(2) {
+			display: none;
+		}
+		.room .frame {
+			font: var(--t-tiny);
+			text-align: center;
 		}
 	}
 </style>

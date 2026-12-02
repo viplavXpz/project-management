@@ -1,51 +1,76 @@
 <!--
-	The comment composer: the body (a counter from 3 500 characters), what is marked, and the
-	save button whose words say what happens: "Save draft" (client: only their team sees it),
-	"Add comment" (studio, internal), "Log for the client" (the studio's Log mode, D38). On video it
-	also sets an in–out range (I and O, or the buttons) at the current frame.
+	The comment box: what it is about ("Hero film, at 0:06"), the words, and one button "Add". On video
+	"Make it a stretch of time" opens the in and out (I and O, or the buttons) at the shown frame; on a
+	phone "Make it an area" lets one finger draw on the picture. The frame itself is stored exactly.
 
-	Typed text is never discarded silently (QA-1): Escape, the Close button and a click outside
-	only hide the composer, and the page keeps the text (`onbody`) as an unsaved local draft that
-	comes back, prefilled, the next time the composer opens (`restored`). Only the explicit
-	"Discard" button (or a successful save) clears it.
+	Typed text is never discarded silently (QA-1): Escape, the Close button and a click outside only
+	hide the box, and the page keeps the text (`onbody`) as an unsaved local draft that comes back,
+	prefilled, the next time (`restored`). Only "Discard" (or a successful save) clears it.
+
+	The studio writes internal notes, and with `mayLog` picks "The client said this": the words are then
+	the client's feedback, kept until they are recorded (D38).
 -->
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { SESSION_ENDED } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { NETWORK_ERROR } from '$lib/ui/mutate.svelte';
 	import { MAX_BODY, COUNTER_FROM } from './composer-rules';
 
 	let {
 		mode,
-		summary,
+		title,
+		where,
+		cost = '',
+		placeholder = '',
 		video = false,
 		frame = 0,
 		range = $bindable(null),
+		area = $bindable(false),
+		mayArea = false,
+		mayLog = false,
+		onmode,
 		busy = false,
 		error = '',
 		initial = '',
 		restored = false,
+		optional = false,
+		saveLabel = 'Add',
 		onsave,
 		onbody,
 		onhide,
 		oncancel
 	}: {
 		mode: 'draft' | 'studio' | 'log';
-		/** What is marked ("Point · frame 121 · 00:00:05:00"). */
-		summary: string;
+		/** Says what is asked when it is not a new comment ("What is still missing?"). */
+		title?: string;
+		/** What it is about: "Hero film, at 0:06". */
+		where: string;
+		/** What adding costs after a send: "Joins round 1", "Uses round 2 of 3". */
+		cost?: string;
+		placeholder?: string;
 		video?: boolean;
-		/** The shown frame, for In / Out. */
+		/** The shown frame, for In and Out. */
 		frame?: number;
 		range?: [number, number] | null;
+		/** One finger draws the area on the picture. */
+		area?: boolean;
+		mayArea?: boolean;
+		/** Studio: the words can be the client's. */
+		mayLog?: boolean;
+		onmode?: (log: boolean) => void;
 		busy?: boolean;
 		error?: string;
 		initial?: string;
-		/** `initial` is unsaved text from an earlier, hidden composer: say so. */
+		/** `initial` is unsaved text from before. */
 		restored?: boolean;
+		/** The text may stay empty ("Not yet" without words). */
+		optional?: boolean;
+		saveLabel?: string;
 		onsave: (body: string) => void;
-		/** Every change of the text, so the page can keep it if the composer is hidden. */
+		/** Every change of the text, so the page can keep it when the box is hidden. */
 		onbody?: (body: string) => void;
-		/** Escape: hide the composer, keeping the text. */
+		/** Escape: hide the box, keeping the text. */
 		onhide?: () => void;
 		/** Discard: close and forget the text. */
 		oncancel: () => void;
@@ -53,14 +78,11 @@
 
 	let body = $state(untrack(() => initial));
 	let textarea: HTMLTextAreaElement | undefined = $state();
+	let stretch = $state(false);
+	let missing = $state(false);
 	const length = $derived(body.trim().length);
-	const label = $derived(mode === 'draft' ? 'Save draft' : mode === 'log' ? 'Log for the client' : 'Add comment');
-	const hint = $derived(
-		mode === 'draft'
-			? 'Only your team sees drafts until they are sent to the studio.'
-			: mode === 'log'
-				? 'Feedback the client gave outside the portal. The client sees it once you record the round.'
-				: 'Studio comments are internal: the client never sees them.'
+	const problem = $derived(
+		error === NETWORK_ERROR ? 'Not saved. Your text is kept on this device. Try again.' : error
 	);
 
 	$effect(() => {
@@ -81,15 +103,27 @@
 
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
-		if (busy || length === 0 || length > MAX_BODY) return;
+		if (busy || length > MAX_BODY) return;
+		if (length === 0 && !optional) {
+			missing = true;
+			textarea?.focus();
+			return;
+		}
 		onsave(body);
 	}
 </script>
 
-<form class="composer" onsubmit={submit} data-testid="composer" aria-label="New comment">
-	<p class="summary" data-testid="composer-summary">{summary}</p>
+<form class="composer" onsubmit={submit} data-testid="composer" aria-label={title ?? 'New comment'}>
+	{#if title}<p class="title">{title}</p>{/if}
+	<p class="where" data-testid="composer-summary">{where}</p>
+	{#if mayLog}
+		<div class="from" role="radiogroup" aria-label="Whose words" data-testid="log-toggle">
+			<label><input type="radio" name="whose" checked={mode !== 'log'} onchange={() => onmode?.(false)} /> Team note</label>
+			<label><input type="radio" name="whose" checked={mode === 'log'} onchange={() => onmode?.(true)} /> The client said this</label>
+		</div>
+	{/if}
 	{#if restored && body.trim() !== ''}
-		<p class="muted hint" role="status" data-testid="composer-restored">Your unsaved text from before is back. Discard it if you do not want it.</p>
+		<p class="hint" role="status" data-testid="composer-restored">Your text from before.</p>
 	{/if}
 	<label class="sr-only" for="composer-body">Comment</label>
 	<textarea
@@ -97,42 +131,59 @@
 		class="input"
 		bind:this={textarea}
 		bind:value={body}
-		rows="4"
+		rows="3"
 		maxlength={MAX_BODY + 200}
-		placeholder="What should change?"
+		{placeholder}
+		aria-invalid={missing && length === 0 ? 'true' : undefined}
 		aria-describedby="composer-hint"
+		oninput={() => (missing = false)}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
 				e.stopPropagation();
 				(onhide ?? oncancel)();
+			} else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+				e.preventDefault();
+				(e.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
 			}
 		}}
 	></textarea>
 	{#if length >= COUNTER_FROM}
 		<p class="counter" class:over={length > MAX_BODY} aria-live="polite">{length} / {MAX_BODY}</p>
 	{/if}
-	{#if video}
-		<div class="range">
-			<button type="button" class="btn secondary small" onclick={setIn}>Set in<span class="sr-only"> at this frame</span> (I)</button>
-			<button type="button" class="btn secondary small" onclick={setOut}>Set out<span class="sr-only"> at this frame</span> (O)</button>
-			{#if range}
-				<button type="button" class="btn secondary small" onclick={() => (range = null)}>Clear range</button>
-			{/if}
+	{#if missing && length === 0}<p class="error-text hint" role="alert">Write something first.</p>{/if}
+	{#if video && (stretch || range)}
+		<div class="row">
+			<button type="button" class="btn quiet" onclick={setIn}>Set start<span class="sr-only"> at this frame</span></button>
+			<button type="button" class="btn quiet" onclick={setOut}>Set end<span class="sr-only"> at this frame</span></button>
+			<button type="button" class="btn text" onclick={() => ((range = null), (stretch = false))}>One frame</button>
 		</div>
+	{:else if video}
+		<button type="button" class="btn text start" onclick={() => ((stretch = true), setIn())}>Make it a stretch of time</button>
 	{/if}
-	<p id="composer-hint" class="muted hint">{hint}</p>
-	{#if error}
-		<FormMessage message={error} />
+	{#if mayArea}
+		<button type="button" class="btn text start" aria-pressed={area} data-testid="make-area" onclick={() => (area = !area)}>
+			{area ? 'Draw it on the picture' : 'Make it an area'}
+		</button>
+	{/if}
+	<p id="composer-hint" class="hint">
+		{mode === 'log'
+			? 'The client sees it once it is recorded.'
+			: mode === 'studio'
+				? 'The client never sees it.'
+				: cost
+					? `${cost}. Not sent yet.`
+					: 'Your team sees it. The studio sees it when it is sent.'}
+	</p>
+	{#if problem}
+		<FormMessage message={problem} />
 		{#if error === SESSION_ENDED}
-			<p class="muted hint" data-testid="composer-kept">Your text is kept: it will be here when you come back.</p>
+			<p class="hint" data-testid="composer-kept">Your text is kept: it will be here when you come back.</p>
 		{/if}
 	{/if}
-	<div class="actions">
-		<button type="submit" class="btn" aria-disabled={busy || length === 0 || length > MAX_BODY ? 'true' : undefined} data-testid="composer-save">
-			{label}
-		</button>
-		<button type="button" class="btn secondary" onclick={oncancel} data-testid="composer-discard">
-			{length > 0 ? 'Discard' : 'Cancel'}
+	<div class="row end">
+		<button type="button" class="btn quiet" onclick={oncancel} data-testid="composer-discard">{length > 0 ? 'Discard' : 'Cancel'}</button>
+		<button type="submit" class="btn" aria-disabled={busy || length > MAX_BODY ? 'true' : undefined} data-testid="composer-save">
+			{busy ? 'Adding' : optional && length === 0 ? 'Next without words' : saveLabel}
 		</button>
 	</div>
 </form>
@@ -141,37 +192,53 @@
 	.composer {
 		display: grid;
 		gap: var(--space-2);
-		min-width: min(22rem, 80vw);
+		min-width: min(19rem, 80vw);
 	}
-	.summary {
+	.title {
 		margin: 0;
-		font-weight: 600;
+		font: var(--t-strong);
 		color: var(--text-strong);
 	}
-	textarea {
-		width: 100%;
-		resize: vertical;
-	}
+	.where,
+	.hint,
 	.counter {
 		margin: 0;
-		font-size: 13px;
+		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
+	}
+	.counter {
 		text-align: right;
 	}
-	.counter.over {
+	.over,
+	.error-text {
 		color: var(--danger);
 	}
-	.range,
-	.actions {
+	textarea {
+		resize: vertical;
+	}
+	.from {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 var(--space-4);
+	}
+	.from label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--hit);
+		color: var(--text-strong);
+	}
+	.row {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	.btn.small {
-		min-height: 44px;
+	.end {
+		justify-content: flex-end;
 	}
-	.hint {
-		margin: 0;
-		font-size: 13px;
+	.start {
+		justify-self: start;
+		padding-left: 0;
 	}
 </style>

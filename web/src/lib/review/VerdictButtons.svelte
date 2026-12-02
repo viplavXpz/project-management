@@ -1,79 +1,81 @@
 <!--
-	The client's check of an addressed comment (D16): **Looks good** (a draft mark, sent with the
-	next send or approval; press again to take it back) and **Still needs work**, which opens the
-	page's composer prefilled with the old anchor (`onreopen`; Slice A's Composer posts it to
-	`…/comments/{cid}/reopen`). In the studio's Log mode, "Still needs work" logs a reopening
-	comment instead (`onlog`).
+	The client's answer to one change (D16, M5, M10), two buttons of equal weight. Made in this version:
+	**Looks good** (kept with the team until the next send or approval; press again to take it back) and
+	**Not yet**, which opens the comment box on the old mark. Not made yet: **Fine without it** (only
+	remembered here) and **Still want it**, which adds a comment. Each answer calls `onanswered`.
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import type { Change } from './room-rules';
 
 	let {
 		projectId,
-		commentId,
-		label,
-		checked = false,
-		mode = 'client',
-		onreopen,
-		onlog,
-		onchanged
+		change,
+		onnotyet,
+		onfine,
+		onanswered
 	}: {
 		projectId: string;
-		commentId: string;
-		/** "#4" (names the buttons for screen readers). */
-		label: string;
-		/** Already checked "looks good" (unsent). */
-		checked?: boolean;
-		/** `client` in the portal; `log` in the studio's Log client feedback mode. */
-		mode?: 'client' | 'log';
-		onreopen?: (commentId: string) => void;
-		onlog?: (commentId: string) => void;
-		onchanged?: () => void;
+		change: Change;
+		/** "Not yet" and "Still want it": the page opens the comment box. */
+		onnotyet: (id: string) => void;
+		onfine: (id: string, on: boolean) => void;
+		onanswered?: () => void;
 	} = $props();
 
 	const mutator = useMutator();
 	let message = $state('');
+	const name = $derived(`change ${change.number ?? ''}`.trim());
 
-	async function looksGood() {
+	async function good() {
 		message = '';
+		if (!change.made) {
+			onfine(change.id, change.answer !== 'fine');
+			return onanswered?.();
+		}
 		const result = await mutator.run(
-			() => sendJson(fetch, 'PUT', `/api/projects/${projectId}/comments/${commentId}/verdict`, { verified: !checked }),
+			() => sendJson(fetch, 'PUT', `/api/projects/${projectId}/comments/${change.id}/verdict`, { verified: change.answer !== 'good' }),
 			{ invalidate: false }
 		);
-		if (result.status === 'ok') onchanged?.();
+		if (result.status === 'ok') onanswered?.();
 		else if (result.status === 'error') message = messageOf(result);
 	}
 </script>
 
-<div class="verdicts" role="group" aria-label="Check the change for {label}">
-	{#if mode === 'client'}
-		<button
-			type="button"
-			class="btn secondary"
-			aria-pressed={checked}
-			aria-disabled={mutator.busy}
-			onclick={() => !mutator.busy && looksGood()}
-		>
-			{checked ? 'Looks good ✓' : 'Looks good'}
-		</button>
-		<button type="button" class="btn secondary" onclick={() => onreopen?.(commentId)}>Still needs work</button>
-	{:else}
-		<button type="button" class="btn secondary" onclick={() => onlog?.(commentId)}>
-			Log "still needs work"
-		</button>
-	{/if}
-	<FormMessage {message} />
+<div class="verdicts" role="group" aria-label="Answer {name}">
+	<button
+		type="button"
+		class="btn quiet"
+		aria-pressed={change.answer === 'good' || change.answer === 'fine'}
+		aria-disabled={mutator.busy ? 'true' : undefined}
+		onclick={() => !mutator.busy && good()}>{change.made ? 'Looks good' : 'Fine without it'}</button
+	>
+	<button
+		type="button"
+		class="btn quiet"
+		aria-pressed={change.answer === 'not_yet'}
+		aria-disabled={mutator.busy ? 'true' : undefined}
+		onclick={() => !mutator.busy && change.answer !== 'not_yet' && onnotyet(change.id)}>{change.made ? 'Not yet' : 'Still want it'}</button
+	>
 </div>
+<FormMessage {message} />
 
 <style>
 	.verdicts {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-2);
+		max-width: 24rem;
 	}
-	.verdicts .btn {
-		min-height: 44px;
+	.btn {
+		padding: 0 var(--space-2);
+	}
+	.btn[aria-pressed='true'],
+	.btn[aria-pressed='true']:hover {
+		background: var(--text-strong);
+		color: var(--bg);
+		border-color: var(--text-strong);
 	}
 </style>

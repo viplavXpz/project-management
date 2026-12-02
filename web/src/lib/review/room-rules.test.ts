@@ -1,0 +1,269 @@
+import { describe, expect, it } from 'vitest';
+import {
+	approvedLines,
+	approveLabel,
+	atTime,
+	changesOf,
+	clientBar,
+	nameList,
+	shownNumbers,
+	startTicked,
+	studioBar,
+	whereText,
+	type Change,
+	type ClientBarInput,
+	type StudioBarInput
+} from './room-rules';
+import type { Comment } from './types';
+
+const change = (o: Partial<Change> = {}): Change => ({
+	id: 'c',
+	number: 1,
+	body: 'b',
+	item: 'Hero',
+	made: true,
+	answer: 'good',
+	looked: true,
+	...o
+});
+
+const panel = (o: Record<string, unknown> = {}) =>
+	({
+		approved: null,
+		archived: false,
+		drafts: [],
+		extra_pending: false,
+		is_current: true,
+		joins_round: null,
+		powers: { approve: true, comment: true, request_extra: false, send: true },
+		ready: { done: false, done_people: [], leads: [], may_tell: false },
+		round_next: { number: 1, limit: 3, extra: false },
+		unsent: [],
+		verdicts: [],
+		...o
+	}) as unknown as ClientBarInput['panel'];
+
+const bar = (o: Partial<ClientBarInput> = {}) =>
+	clientBar({
+		panel: panel(),
+		contact: { name: 'Lena Lead', email: 'l@x' },
+		ticked: 0,
+		tickedBack: 0,
+		withStudio: 0,
+		recorded: false,
+		changes: [],
+		opened: true,
+		itemTicks: 0,
+		itemsLeft: 1,
+		currentNumber: 2,
+		due: 'Feedback due Fri 4 Dec',
+		today: '2026-12-03',
+		...o
+	});
+
+const mine = { name: 'Riya K', mine: true, count: 1, done: false, drafts: ['a'] };
+const dev = { name: 'Dev P', mine: false, count: 2, done: false, drafts: ['b', 'c'] };
+const recorded = { how: 'recorded' as const, via: 'call' as const, agreed_on: '2026-12-02', note: 'Told me' };
+const reviewer = { approve: false, comment: true, request_extra: false, send: true };
+const toRiya = { done: false, done_people: [], leads: ['Riya K'], may_tell: true };
+
+describe('the approval is never put in the wrong mouth (M1)', () => {
+	it('words every case', () => {
+		const now = '2026-12-03';
+		expect(approvedLines({ how: 'portal', name: 'Riya K', by_you: true }, '2026-12-02', now)).toEqual(['Approved by you, 2 Dec']);
+		expect(approvedLines({ how: 'portal', name: 'Riya K', by_you: false }, '2026-12-02', now)).toEqual(['Approved by Riya K, 2 Dec']);
+		expect(approvedLines({ ...recorded, added_by: 'Lena' }, '2026-12-02', now)).toEqual([
+			'Approved on a call, 2 Dec. Added by Lena',
+			'“Told me”'
+		]);
+		expect(approvedLines(recorded, '2026-12-02', now)[0]).toContain('Added by the studio');
+	});
+	it('offers the way back by email and nothing that acts', () => {
+		const b = bar({ panel: panel({ approved: { on: '2026-12-02', by_you: false, how: { ...recorded, added_by: 'Lena' } } }) });
+		expect(b.main).toBeUndefined();
+		expect(b.second?.label).toBe('Not right? Email Lena');
+		const own = bar({ panel: panel({ approved: { on: '2026-12-02', by_you: true, how: { how: 'portal', name: 'R', by_you: true } } }) });
+		expect(own.second?.label).toBe('By mistake? Email Lena');
+	});
+});
+
+describe('the approve button says only what is so (M5)', () => {
+	it('words', () => {
+		expect(approveLabel([])).toBe('Approve');
+		expect(approveLabel([change(), change({ looked: false, answer: null })])).toBe('Approve');
+		expect(approveLabel([change(), change({ answer: null })])).toBe('Approve');
+		expect(approveLabel(Array.from({ length: 8 }, () => change()))).toBe('All 8 look good, approve');
+		expect(approveLabel([change(), change({ made: false, answer: null })])).toBe('Approve without 1 change');
+		expect(approveLabel([change(), change({ made: false, answer: 'fine' }), change({ made: false })])).toBe('Approve without 2 changes');
+	});
+	it('is quiet until every change was looked at (5a)', () => {
+		const half = bar({ changes: [change(), change({ looked: false, answer: null })] });
+		expect(half.main).toBeUndefined();
+		expect(half.second?.key).toBe('approve');
+		expect(half.note[0]).toBe('1 of 2 looked at');
+		expect(bar({ changes: [change(), change()] }).main?.label).toBe('All 2 look good, approve');
+	});
+});
+
+describe('client bar by state', () => {
+	it('nothing written: approve, once every item was opened', () => {
+		expect(bar().main).toEqual({ key: 'approve', label: 'Approve' });
+		expect(bar({ opened: false }).main).toBeUndefined();
+	});
+	it('comments waiting: who wrote them and what it costs', () => {
+		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, { ...dev, done: true }] }), ticked: 3 });
+		expect(b.main).toEqual({ key: 'send', label: 'Send 3 comments' });
+		expect(b.note).toEqual(['2 by Dev, 1 by you. Dev is done', 'Uses round 1 of 3']);
+	});
+	it('counts only what starts ticked (M4)', () => {
+		const b = bar({ panel: panel({ drafts: ['a', 'b', 'c'], unsent: [mine, dev] }), ticked: 1 });
+		expect(b.main?.label).toBe('Send 1 comment');
+		expect(b.note[0]).toContain('Dev is still writing');
+	});
+	it('only a colleague wrote and not everything was opened: quiet (S3)', () => {
+		const b = bar({ panel: panel({ drafts: ['b', 'c'], unsent: [{ ...dev, done: true }] }), ticked: 2, opened: false });
+		expect(b.main).toBeUndefined();
+		expect(b.second?.key).toBe('send');
+	});
+	it('only "Not yet" answers (M10)', () => {
+		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine] }), ticked: 1, tickedBack: 1 });
+		expect(b.main?.label).toBe('Send 1 change back');
+	});
+	it('a reviewer tells the lead, and may send too', () => {
+		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: reviewer, ready: toRiya }), ticked: 1 });
+		expect(b.main?.label).toBe("I'm done, tell Riya");
+		expect(b.second).toEqual({ key: 'send', label: 'Send 1', name: 'Send 1 comment' });
+		expect(b.note[1]).toBe('Riya or you can send. Uses round 1 of 3');
+	});
+	it('a reviewer who may not send reads who can', () => {
+		const b = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: { ...reviewer, send: false }, ready: toRiya }) });
+		expect(b.note[1]).toBe('Riya can send');
+		expect(b.second).toBeUndefined();
+		const nobody = { ...toRiya, leads: [], may_tell: false };
+		const alone = bar({ panel: panel({ drafts: ['a'], unsent: [mine], powers: { ...reviewer, send: false }, ready: nobody }) });
+		expect(alone.note[1]).toBe('No one on your side can send yet. Ask Lena.');
+		expect(alone.second?.key).toBe('email');
+	});
+	it('after a send', () => {
+		const b = bar({ withStudio: 9 });
+		expect(b.note).toEqual(['Sent to the studio, 9 comments.', "Lena's team is on it."]);
+		expect(b.main).toBeUndefined();
+		expect(b.second?.label).toBe('Add something?');
+		expect(b.menu.map((m) => m.key)).toEqual(['approve']);
+		// Written down by the studio: not "sent".
+		expect(bar({ withStudio: 1, recorded: true }).note[0]).toBe('1 comment with the studio.');
+	});
+	it('joining a round, an extra round, and one that waits', () => {
+		const one = { drafts: ['a'], unsent: [mine] };
+		expect(bar({ panel: panel({ ...one, joins_round: 1 }), ticked: 1 }).note[1]).toBe('Joins round 1');
+		expect(bar({ panel: panel({ ...one, round_next: { number: 4, limit: 3, extra: true } }), ticked: 1 }).note[1]).toBe(
+			'Extra round: Lena has to say yes first'
+		);
+		expect(bar({ panel: panel({ ...one, extra_pending: true }) }).main).toBeUndefined();
+	});
+	it('an earlier version leads to the current one', () => {
+		expect(bar({ panel: panel({ is_current: false }) }).second).toEqual({ key: 'current', label: 'Go to Version 2' });
+	});
+	it('some items ticked', () => {
+		expect(bar({ itemTicks: 1, itemsLeft: 2 }).main).toEqual({ key: 'send', label: 'Approve 1 of 3' });
+	});
+});
+
+describe('studio bar by state', () => {
+	const sp = (o: Record<string, unknown> = {}) =>
+		({
+			approved: null,
+			archived: false,
+			extra_pending: false,
+			is_current: true,
+			logged: [],
+			may_record: true,
+			nobody_can_approve: false,
+			nobody_can_send: false,
+			...o
+		}) as unknown as StudioBarInput['panel'];
+	const s = (o: Partial<StudioBarInput> = {}) =>
+		studioBar({
+			panel: sp(),
+			final: false,
+			shared: true,
+			currentNumber: 2,
+			company: 'Kestrel',
+			madeBy: 'Meera',
+			madeOn: 'today',
+			mayShare: true,
+			shareBlocked: '',
+			fixed: null,
+			mayAssign: true,
+			mayUpload: true,
+			open: 0,
+			unassigned: 0,
+			disputed: 0,
+			done: 0,
+			mine: 0,
+			mineDone: 0,
+			person: 'Meera R',
+			givenOn: 'Tue 1 Dec',
+			due: 'Feedback due Fri 4 Dec',
+			...o
+		});
+	it('follows the version', () => {
+		expect(s({ shared: false, fixed: { made: 7, total: 8 } })).toMatchObject({
+			note: ['From Meera, today', '7 of 8 comments fixed'],
+			main: { key: 'share' }
+		});
+		expect(s()).toMatchObject({ note: ['With Kestrel since Tue 1 Dec', 'Feedback due Fri 4 Dec'], second: { label: 'Client said…' } });
+		expect(s().main).toBeUndefined();
+		expect(s({ open: 8, unassigned: 8 }).main?.label).toBe('Give all to Meera');
+		expect(s({ open: 12, unassigned: 12 }).main?.key).toBe('choose');
+		expect(s({ open: 8, done: 8 }).main?.label).toBe('New version');
+		expect(s({ open: 2, mine: 2, mayAssign: false }).main?.label).toBe('Upload');
+		expect(s({ panel: sp({ logged: ['a', 'b'] }) }).main?.label).toBe('Record 2 comments');
+		expect(s({ panel: sp({ nobody_can_send: true }) }).note[1]).toBe('No one at Kestrel can send feedback here');
+	});
+	it('leaves disputed comments out and says so (M3)', () => {
+		const b = s({ open: 3, unassigned: 3, disputed: 1 });
+		expect(b.main?.label).toBe('Give 2 to Meera');
+		expect(b.note[1]).toBe('1 disputed, ask the client first');
+		expect(s({ open: 1, unassigned: 1, disputed: 1 }).main).toBeUndefined();
+	});
+});
+
+describe('small rules', () => {
+	const c = (o: Record<string, unknown>) =>
+		({ id: 'x', status: 'draft', author_name: 'Riya', created_at: '2026-12-01T10:00:00Z', number: null, ...o }) as unknown as Comment;
+	it('numbers unsent comments from the start', () => {
+		const rows = [c({ id: 'b', created_at: '2026-12-01T11:00:00Z' }), c({ id: 'a' }), c({ id: 's', status: 'with_studio', number: 4 })];
+		const m = shownNumbers(rows, [6]);
+		expect([m.get('s'), m.get('a'), m.get('b')]).toEqual([4, 7, 8]);
+	});
+	it('lists what was made and what was not, in order, with the answers', () => {
+		const list = changesOf(
+			[
+				c({ id: '2', number: 2, status: 'changed', body: 'two', slot_name: 'Hero', pending_verdict: false }),
+				c({ id: '1', number: 1, status: 'changed', body: 'one', slot_name: 'Hero', pending_verdict: true }),
+				c({ id: 'd', reopens: '2' })
+			],
+			[{ comment_id: '3', number: 3, body: 'three', item: 'Film' }],
+			new Set(),
+			new Set()
+		);
+		expect(list.map((x) => [x.id, x.made, x.answer, x.looked])).toEqual([
+			['1', true, 'good', true],
+			['2', true, 'not_yet', true],
+			['3', false, null, false]
+		]);
+	});
+	it('ticks own and done, never disputed', () => {
+		expect(startTicked([mine, dev], new Set())).toEqual(['a']);
+		expect(startTicked([mine, { ...dev, done: true }], new Set(['b']))).toEqual(['a', 'c']);
+	});
+	it('says where', () => {
+		expect(atTime(150, { num: 24000, den: 1001 })).toBe('0:06');
+		expect(whereText({ slot_name: 'Hero film', anchor: { kind: 'point', frame: 150 } }, { num: 24, den: 1 })).toBe('Hero film, at 0:06');
+		expect(whereText({ slot_name: 'Bottle', anchor: { kind: 'pin' } })).toBe('Bottle, on the model');
+		expect(whereText({ slot_name: 'Hero', whole_version: true, anchor: { kind: 'whole' } })).toBe('Whole version');
+		expect(whereText({ slot_name: 'Hero', anchor: { kind: 'whole' } })).toBe('Hero, general');
+	});
+	it('joins names', () => expect(nameList(['Riya K', 'Dev P', 'Asha R'])).toBe('Riya, Dev and Asha'));
+});

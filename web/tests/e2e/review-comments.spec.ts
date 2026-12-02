@@ -24,19 +24,19 @@ test('reviewer_and_lead_share_the_draft_batch', async ({ page, browser, request 
 	const f = await reviewFixture(request, { state: 'drafts', kind: 'image' });
 	await signInAs(page, f.reviewer!.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('drafts-section')).toContainText('Your drafts (3)');
+	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (3)');
 	const lead = await browser.newPage({ baseURL: WEB });
 	await signInAs(lead, f.client_lead!.email);
 	await openReview(lead, f);
-	await expect(lead.getByTestId('drafts-section')).toContainText('Your drafts (3)');
+	await expect(lead.getByTestId('drafts-section')).toContainText('Not sent yet (3)');
 	await expect(lead.getByTestId('held-back')).toHaveCount(1);
 	// The reviewer's new draft reaches the lead on the next poll (or focus).
 	await page.getByTestId('comment-whole').click();
 	await page.getByTestId('composer').getByRole('textbox').fill('One more');
 	await page.getByTestId('composer-save').click();
-	await expect(page.getByTestId('drafts-section')).toContainText('Your drafts (4)');
+	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (4)');
 	await lead.evaluate(() => window.dispatchEvent(new Event('focus')));
-	await expect(lead.getByTestId('drafts-section')).toContainText('Your drafts (4)');
+	await expect(lead.getByTestId('drafts-section')).toContainText('Not sent yet (4)');
 });
 
 test('studio_sees_no_drafts_in_browser', async ({ page, request }) => {
@@ -46,7 +46,7 @@ test('studio_sees_no_drafts_in_browser', async ({ page, request }) => {
 	await expect(page.getByTestId('comment-card')).toHaveCount(0);
 	const text = await page.locator('body').innerText();
 	expect(text).not.toContain('Make the cap darker');
-	expect(text).not.toContain('Your drafts');
+	expect(text).not.toContain('Not sent yet');
 });
 
 test('lead_logs_call_feedback', async ({ page, request }) => {
@@ -54,7 +54,6 @@ test('lead_logs_call_feedback', async ({ page, request }) => {
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await page.getByTestId('log-toggle').getByRole('checkbox').check();
 	for (const [x, body] of [
 		[0.3, 'From the call: brighter label'],
 		[0.6, 'From the call: tighter crop']
@@ -62,16 +61,19 @@ test('lead_logs_call_feedback', async ({ page, request }) => {
 		await markOn(page);
 		const img = (await page.locator('[data-testid="image-viewer"] img').boundingBox())!;
 		await page.mouse.click(img.x + x * img.width, img.y + 0.5 * img.height);
+		// Whose words is asked in the comment box, and what the client will read is said there.
+		await page.getByTestId('log-toggle').getByRole('radio', { name: 'The client said this' }).check();
 		await page.getByTestId('composer').getByRole('textbox').fill(body);
-		await expect(page.getByTestId('composer-save')).toHaveText('Log for the client');
+		await expect(page.getByTestId('composer')).toContainText('The client sees it once it is recorded.');
 		await page.getByTestId('composer-save').click();
 		await expect(page.getByTestId('composer')).toHaveCount(0);
 	}
 	const logged = page.getByTestId('logged-section');
 	await expect(logged.getByTestId('comment-card')).toHaveCount(2);
-	await expect(logged).toContainText('Logged · not recorded yet');
+	await expect(logged).toContainText('From the client, not recorded yet');
 	// Delete one.
-	await logged.getByTestId('comment-card').first().getByRole('button', { name: /Delete/ }).click();
+	await logged.getByRole('button', { name: 'More for comment 1' }).click();
+	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await expect(logged.getByTestId('comment-card')).toHaveCount(1);
 });
 
@@ -102,9 +104,14 @@ test('older_version_and_archived_are_read_only', async ({ page, request }) => {
 	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share?discard_drafts=true`)).ok()).toBeTruthy();
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
-	await expect(page.getByTestId('composer-closed')).toContainText('This is an earlier version.');
-	await expect(page.getByTestId('composer-closed').getByRole('link')).toHaveText('Comment on Version 2');
-	await expect(page.getByTestId('comment-bar')).toHaveCount(0);
+	await expect(page.getByTestId('earlier-version')).toContainText('Earlier version.');
+	await expect(page.getByTestId('earlier-version').getByRole('link')).toHaveText('Go to Version 2');
+	await expect(page.getByTestId('comment-whole')).toHaveCount(0);
+	// The picture takes no comment, and the bar offers neither Send nor Approve.
+	await expect(page.getByTestId('annotation-layer')).toHaveAttribute('data-mode', 'off');
+	await expect(page.getByTestId('review-actions')).toContainText('This is an earlier version.');
+	await expect(page.getByTestId('send-feedback')).toHaveCount(0);
+	await expect(page.getByTestId('approve')).toHaveCount(0);
 	await expect(page.getByTestId('comment-card')).toHaveCount(0);
 });
 
@@ -115,12 +122,12 @@ test('phone_draft_at_375px', async ({ browser, request }) => {
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await needsRealStorage(page, f, test.skip);
-	await page.getByTestId('mark-mode').click();
+	await markOn(page);
 	const img = (await page.locator('[data-testid="image-viewer"] img').boundingBox())!;
 	await page.touchscreen.tap(img.x + img.width / 2, img.y + img.height / 2);
 	await page.getByTestId('composer').getByRole('textbox').fill('From my phone');
 	await page.getByTestId('composer-save').click();
-	await expect(page.getByTestId('drafts-section')).toContainText('Your drafts (1)');
+	await expect(page.getByTestId('drafts-section')).toContainText('Not sent yet (1)');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	await context.close();
 });

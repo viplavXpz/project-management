@@ -11,7 +11,14 @@
 	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
 	import type { AddressesView } from './dialogs';
 
-	let { projectId, versionId }: { projectId: string; versionId: string } = $props();
+	let { projectId, versionId, readOnly = false, onview }: {
+		projectId: string;
+		versionId: string;
+		/** Only to read (the caller may not change this version). */
+		readOnly?: boolean;
+		/** How many are ticked, for the room's bar. */
+		onview?: (v: { made: number; total: number }) => void;
+	} = $props();
 
 	const mutator = useMutator();
 	let view = $state<AddressesView | null>(null);
@@ -24,6 +31,7 @@
 		if (res.ok) {
 			view = (await res.json()) as AddressesView;
 			loadError = '';
+			onview?.({ made: view.candidates.filter((c) => c.ticked || c.done).length, total: view.candidates.length });
 		} else {
 			loadError = 'The comments could not be loaded.';
 		}
@@ -63,7 +71,7 @@
 							<input
 								type="checkbox"
 								checked={c.ticked}
-								disabled={!view.editable}
+								disabled={!view.editable || readOnly}
 								onchange={(e) => toggle(c.comment_id, (e.currentTarget as HTMLInputElement).checked)}
 							/>
 							<span>

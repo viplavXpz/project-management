@@ -13,6 +13,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import type { ContentBox } from '$lib/review/anchors';
 	import { failureSentence } from '$lib/admin/errors';
+	import type { Marking } from './gestures';
 	import ImageViewer from './ImageViewer.svelte';
 	import ModelViewer from './ModelViewer.svelte';
 	import VideoPlayer from './VideoPlayer.svelte';
@@ -38,7 +39,10 @@
 		onselectpin,
 		selectedPin = null,
 		studioTools = false,
-		onsavelook
+		onsavelook,
+		marking,
+		room = false,
+		kept
 	}: {
 		manifest: MediaManifest;
 		/** Fetch a fresh manifest (the parent then passes it in); used when a URL has expired. */
@@ -58,11 +62,17 @@
 		onrangekey?: (which: 'in' | 'out') => void;
 		pins?: PinMarker[];
 		pinMode?: boolean;
-		onpin?: (pin: PinData) => void;
+		onpin?: (pin: PinData, at?: { x: number; y: number }) => void;
 		onselectpin?: (id: string) => void;
 		selectedPin?: string | null;
 		studioTools?: boolean;
 		onsavelook?: (look: { lighting: LookSetting['lighting']; exposure: number }) => Promise<unknown> | unknown;
+		/** Redesign W1: taps and drags on a still or a paused frame mark it. */
+		marking?: Marking;
+		/** The review room's look: the picture fills the stage, quiet controls. */
+		room?: boolean;
+		/** The still's zoom, kept by the page across versions. */
+		kept?: { zoom: number; cx: number; cy: number };
 	} = $props();
 
 	let player: VideoPlayer | undefined = $state();
@@ -71,6 +81,12 @@
 	export function seek(n: number) {
 		player?.pause();
 		player?.seekFrame(n);
+	}
+
+	/** Back to the page, where the comment is written. */
+	export function leaveFullscreen(): Promise<void> {
+		pseudo = false;
+		return document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : Promise.resolve();
 	}
 
 	let nativeFullscreen = $state(false);
@@ -85,7 +101,7 @@
 				? failureSentence(manifest.status === 'corrupt' ? 'corrupt' : manifest.failure_code)
 				: manifest.status === 'rejected'
 					? 'This upload never finished. Upload the file again.'
-					: 'This file is still being processed.'
+					: 'This file is being prepared. It appears here when it is ready.'
 			: manifest.sources.length === 0
 				? 'There is no preview for this file yet.'
 				: ''
@@ -154,6 +170,7 @@
 	class="stage"
 	class:fullscreen
 	class:pseudo
+	class:room
 	bind:this={stage}
 	data-testid="media-stage"
 	data-kind={manifest.media_kind}
@@ -167,6 +184,8 @@
 	{:else if manifest.media_kind === 'video' && manifest.fps && manifest.frame_count}
 		<VideoPlayer
 			bind:this={player}
+			{marking}
+			{room}
 			bind:exact
 			{exactFrames}
 			{overlay}
@@ -186,6 +205,9 @@
 		/>
 	{:else if manifest.media_kind === 'image'}
 		<ImageViewer
+			{marking}
+			{room}
+			{kept}
 			{overlay}
 			sources={manifest.sources}
 			width={manifest.width}
@@ -198,6 +220,7 @@
 		/>
 	{:else if manifest.media_kind === 'model'}
 		<ModelViewer
+			{room}
 			sources={manifest.sources}
 			poster={posterUrl}
 			{refresh}
@@ -228,7 +251,7 @@
 <style>
 	.stage {
 		position: relative;
-		height: var(--stage-height, min(70vh, 40rem));
+		height: min(70vh, 40rem);
 		min-height: 16rem;
 		overflow: hidden;
 		border-radius: 2px;
@@ -241,6 +264,12 @@
 			height: auto;
 			min-height: 0;
 		}
+	}
+	/* The review room gives the stage its size. */
+	.stage.room:not(.fullscreen) {
+		height: 100%;
+		min-height: 0;
+		border-radius: 0;
 	}
 	.stage.fullscreen {
 		border-radius: 0;

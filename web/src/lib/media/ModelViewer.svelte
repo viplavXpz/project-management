@@ -33,7 +33,8 @@
 		selected = null,
 		look = null,
 		studioTools = false,
-		onsavelook
+		onsavelook,
+		room = false
 	}: {
 		sources: MediaSource[];
 		poster?: string | null;
@@ -44,7 +45,7 @@
 		pins?: PinMarker[];
 		/** The next click (or Enter) places a pin. */
 		pinMode?: boolean;
-		onpin?: (pin: PinData) => void;
+		onpin?: (pin: PinData, at?: { x: number; y: number }) => void;
 		onselectpin?: (id: string) => void;
 		/** The id of the pin to fly to. */
 		selected?: string | null;
@@ -54,6 +55,7 @@
 		studioTools?: boolean;
 		/** Save the lighting and exposure as what clients see. */
 		onsavelook?: (look: { lighting: LookSetting['lighting']; exposure: number }) => Promise<unknown> | unknown;
+		room?: boolean;
 	} = $props();
 
 	let canvas: HTMLCanvasElement | undefined = $state();
@@ -251,7 +253,8 @@
 			return;
 		}
 		status = approximate ? 'Pin placed (approximate on this device).' : 'Pin placed.';
-		onpin?.(pin);
+		const r = canvas?.getBoundingClientRect();
+		onpin?.(pin, centre ? { x: (r?.left ?? 0) + (r?.width ?? 0) / 2, y: (r?.top ?? 0) + (r?.height ?? 0) / 2 } : { x: clientX, y: clientY });
 	}
 
 	let down: { x: number; y: number } | null = null;
@@ -327,6 +330,7 @@
 
 <div
 	class="viewer"
+	class:room
 	data-testid="model-viewer"
 	data-state={phase}
 	data-camera={camera}
@@ -552,6 +556,30 @@
 	.ctl:disabled {
 		opacity: 0.45;
 		cursor: not-allowed;
+	}
+	.room .bar {
+		padding: 0;
+		background: var(--stage);
+		justify-content: flex-start;
+	}
+	.room .bar > .ctl:last-child {
+		margin-left: auto;
+	}
+	.room .ctl,
+	.room .bar .secondary:not([aria-pressed='true']) {
+		border-color: transparent;
+	}
+	@media (max-width: 767px), (max-height: 479px) {
+		.room .bar {
+			padding: 0 var(--space-2);
+			flex-wrap: nowrap;
+			overflow-x: auto;
+		}
+		.room .group,
+		.room .tools {
+			flex: none;
+			flex-wrap: nowrap;
+		}
 	}
 	.ctl svg {
 		width: 22px;

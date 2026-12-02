@@ -10,7 +10,12 @@ declare global {
 		}
 		interface PageData {
 			/** A page's own narrow head instead of the menu (TopBar.svelte; the review room). */
-			topBar?: { title: string; back: { label: string; href: string } };
+			topBar?: {
+				title: string;
+				back: { label: string; href: string };
+				/** The version shown, and the others to switch to. */
+				version?: { label: string; others: { label: string; href: string; note?: string }[] };
+			};
 		}
 	}
 }
