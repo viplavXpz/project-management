@@ -70,6 +70,8 @@
 			shareTried = true;
 			return;
 		}
+		// The question says how the client is told: never before that is known.
+		await loadTold();
 		const q = shareQuestion(version);
 		const ok = await confirmAction({
 			title: q.title,
@@ -110,10 +112,11 @@
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
 	let sending = $state<Sending | null>(null);
 	let reach = $state<Reach | null>(null);
-	onMount(async () => {
+	async function loadTold() {
 		sending = await loadSending();
 		reach = await loadReach(projectId);
-	});
+	}
+	onMount(loadTold);
 	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
 	let copyStatus = $state('');
 	const clientLink = $derived(

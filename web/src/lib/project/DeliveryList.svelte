@@ -97,15 +97,18 @@
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
 	let sending = $state<Sending | null>(null);
 	let reach = $state<Reach | null>(null);
-	onMount(async () => {
+	async function loadTold() {
 		sending = await loadSending();
 		if (props.side === 'studio') reach = await loadReach(props.project);
-	});
+	}
+	onMount(loadTold);
 	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
 
 	async function release(v: FinalVersionStudio, key: string) {
 		messages[key] = '';
 		const again = !!v.withdrawn_at;
+		// The question says how the client is told: never before that is known.
+		await loadTold();
 		const ok = await confirmAction({
 			title: again ? 'Release these masters to the client again?' : 'Release these masters to the client?',
 			body: `The client can then download the unwatermarked originals of ${v.items.length === 1 ? 'this file' : `these ${v.items.length} files`}, under these names (never the files’ own names):`,
