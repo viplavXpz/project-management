@@ -23,6 +23,8 @@ export interface Problem {
 	/** One sentence: what happened and what it means. */
 	sentence: string;
 	action?: ProblemAction;
+	/** Nothing broke: it was never set up. Said calmly, and without the mark on the initials. */
+	setup?: boolean;
 }
 
 export interface HealthInput {
@@ -78,6 +80,8 @@ export function healthProblems({ system, jobs, notify }: HealthInput): Problem[]
 		}
 	}
 
+	if (system?.backups_expected) out.push(...missingSafety(system));
+
 	if (notify?.email.paused) {
 		const p = notify.email.paused;
 		out.push({
@@ -123,8 +127,39 @@ export function healthProblems({ system, jobs, notify }: HealthInput): Problem[]
 	return out;
 }
 
+/** Never made, never switched on: no alarm, but not "All fine" either. */
+function missingSafety(system: System): Problem[] {
+	const out: Problem[] = [];
+	const failing = new Set(system.checks.filter((c) => !c.ok).map((c) => c.kind));
+	const never = (kind: string) => !system.backups.some((b) => b.kind === kind && b.last_at);
+	const dump = never('dump');
+	const base = never('base');
+	if ((dump || base) && !failing.has('backups')) {
+		const what = dump && base ? 'nightly dump or base backup' : dump ? 'nightly dump' : 'base backup';
+		out.push({
+			id: 'backups-never',
+			title: dump && base ? 'No backup was made yet' : `No ${what} was made yet`,
+			sentence: `There is no ${what} on record. Everything works; set up the backups before you rely on this system.`,
+			setup: true
+		});
+	}
+	if (system.archive && !system.archive.enabled && !failing.has('archive')) {
+		out.push({
+			id: 'archive-off',
+			title: 'Point-in-time recovery is off',
+			sentence: 'WAL archiving is switched off, so a restore can only go back to the last backup.',
+			setup: true
+		});
+	}
+	return out;
+}
+
+/** The problems that are faults, not things never set up: what the mark on the initials counts. */
+export const faults = (problems: Problem[]): number => problems.filter((p) => !p.setup).length;
+
 /** The verdict that is the page's title. */
-export function verdict(problems: number): string {
+export function verdict(problems: number, setup = 0): string {
+	if (problems > 0 && problems === setup) return `Working, ${count(setup, 'thing', 'things')} to set up`;
 	if (problems === 0) return 'All fine';
 	return problems === 1 ? '1 thing needs you' : `${problems} things need you`;
 }
@@ -138,5 +173,5 @@ export function adminMenuLabel(problems: number | null): string {
 /** How many problems the system's own report shows: the cheap read behind the dot on the initials
  *  (`GET /api/admin/system` is one query per table, the page's own first read). */
 export function systemProblemCount(system: System): number {
-	return healthProblems({ system, jobs: [], notify: null }).length;
+	return faults(healthProblems({ system, jobs: [], notify: null }));
 }

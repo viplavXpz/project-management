@@ -102,6 +102,9 @@ pub struct SystemView {
     pub disks: Vec<DiskView>,
     pub backups: Vec<BackupView>,
     pub archive: Option<ArchiveView>,
+    /// This is a production build: missing backups and archiving that is off are worth saying.
+    /// A test or development build (feature `test-endpoints`) never has either.
+    pub backups_expected: bool,
     /// The 20 latest Admin alerts, newest first.
     pub recent_alerts: Vec<RecentAlertView>,
     /// Test alerts left this hour for the person asking.
@@ -180,6 +183,7 @@ async fn overview(
             last_archived_at: a.last_archived_at.map(instant),
             last_failed_at: a.last_failed_at.map(instant),
         }),
+        backups_expected: !cfg!(feature = "test-endpoints"),
         recent_alerts: alerts
             .into_iter()
             .map(|(kind, title, detail, at)| RecentAlertView {
