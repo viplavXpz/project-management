@@ -15,24 +15,76 @@ export function formatDay(day: string | null | undefined): string {
 /** The studio's zone: every instant and every "today" in the studio UI is read in it. */
 export const STUDIO_ZONE = 'Asia/Kolkata';
 
-const INSTANT = new Intl.DateTimeFormat('en-GB', {
-	day: 'numeric',
-	month: 'short',
-	year: 'numeric',
-	hour: '2-digit',
-	minute: '2-digit',
-	hour12: false,
-	timeZone: STUDIO_ZONE
-});
+/** The zone the viewer reads times in: their stored zone, else the browser's. Set once on the client. */
+let viewerZone: string | null = null;
+let zoneSource: () => string | null = () => viewerZone;
+
+/** Set the viewer's zone (an unknown zone name is ignored). */
+export function setViewerZone(zone: string | null | undefined): void {
+	if (zone && validZone(zone)) viewerZone = zone;
+}
+
+/** Let a reactive store supply the zone, so screens redraw when it becomes known after hydration. */
+export function useZoneSource(source: () => string | null): void {
+	zoneSource = source;
+}
+
+function validZone(zone: string): boolean {
+	try {
+		new Intl.DateTimeFormat('en-GB', { timeZone: zone });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The zone times are shown in right now (IST until the viewer's own is known, e.g. on the server). */
+export function currentZone(): string {
+	return zoneSource() ?? STUDIO_ZONE;
+}
+
+const FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+function formatterFor(zone: string): Intl.DateTimeFormat {
+	let f = FORMATTERS.get(zone);
+	if (!f) {
+		f = new Intl.DateTimeFormat('en-GB', {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric',
+			hour: '2-digit',
+			minute: '2-digit',
+			hourCycle: 'h23',
+			timeZoneName: 'short',
+			timeZone: zone
+		});
+		FORMATTERS.set(zone, f);
+	}
+	return f;
+}
+
+/** The short zone name ("IST", "PST"; "GMT+1" where there is no common abbreviation). */
+function zoneName(at: Date, zone: string): string {
+	if (zone === STUDIO_ZONE) return 'IST';
+	const name = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: zone })
+		.formatToParts(at)
+		.find((p) => p.type === 'timeZoneName')?.value;
+	return name ?? zone;
+}
+
+/** The deadline every client turn ends at, written once so every screen says it the same way. */
+export const IST_DEADLINE = '18:00 IST';
 
 /**
- * The one formatter for an instant (QA3B-2): en-GB in IST, "30 Nov 2026, 16:37", for every
- * person on every screen, whatever their browser's zone or language.
+ * The one formatter for an instant (SPEC-5): the viewer's own zone with its label,
+ * "30 Nov 2026, 16:37 IST" or "30 Nov 2026, 03:07 PST".
  */
-export function formatInstant(instant: string | null | undefined): string {
+export function formatInstant(instant: string | null | undefined, zone: string = currentZone()): string {
 	if (!instant) return '';
 	const at = new Date(instant);
-	return Number.isNaN(at.getTime()) ? instant : INSTANT.format(at);
+	if (Number.isNaN(at.getTime())) return instant;
+	const parts = formatterFor(zone).formatToParts(at);
+	const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+	return `${get('day')} ${get('month')} ${get('year')}, ${get('hour')}:${get('minute')} ${zoneName(at, zone)}`;
 }
 
 const IST_PARTS = new Intl.DateTimeFormat('en-CA', {

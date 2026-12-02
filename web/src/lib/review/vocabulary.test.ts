@@ -46,8 +46,8 @@ describe('vocabulary_table', () => {
 	});
 
 	it('words the feedback due date before and after it', () => {
-		expect(dueLine('2026-12-02', '2026-12-01')).toBe('Feedback due Wed 2 Dec');
-		expect(dueLine('2026-12-02', '2026-12-02')).toBe('Feedback due today');
+		expect(dueLine('2026-12-02', '2026-12-01')).toBe('Feedback due Wed 2 Dec (18:00 IST)');
+		expect(dueLine('2026-12-02', '2026-12-02')).toBe('Feedback due today (18:00 IST)');
 		expect(dueLine('2026-12-02', '2026-12-04')).toBe('Feedback was due Wed 2 Dec');
 		expect(dueLine(null, '2026-12-04')).toBe('');
 	});

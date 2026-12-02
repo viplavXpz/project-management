@@ -300,14 +300,14 @@ describe('watermark text', () => {
 			'Lena',
 			'lena@xperie.nz',
 			'Kestrel Films: Alpha',
-			'30 Nov 2026, 14:05'
+			'30 Nov 2026, 14:05 UTC'
 		]);
 		expect(watermarkLines({ ...view, previewing_as: 'Riya' }, when, 'UTC')).toEqual([
 			'Lena',
 			'lena@xperie.nz',
 			'Kestrel Films: Alpha',
 			'(previewing as Riya)',
-			'30 Nov 2026, 14:05'
+			'30 Nov 2026, 14:05 UTC'
 		]);
 	});
 });

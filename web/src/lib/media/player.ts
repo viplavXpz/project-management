@@ -3,6 +3,7 @@
  * frame labels, keyboard maps, quality choice, sprite tiles, image zoom and pan, watermark
  * text and movement, filmstrip focus and the 3D model choice. No DOM, no `$app/*`.
  */
+import { currentZone, formatInstant } from '$lib/format';
 import { timecode, type Fps } from './frames';
 import type { MediaSource, MediaSprite, WatermarkView } from './types';
 
@@ -287,19 +288,9 @@ export function msUntilNextMinute(now: number): number {
 	return 60_000 - rest;
 }
 
-/** The viewing time as the watermark shows it: "30 Nov 2026, 14:05". */
+/** The viewing time as the watermark shows it, in the viewer's zone with its label: "30 Nov 2026, 14:05 IST". */
 export function formatViewingTime(when: Date, timeZone?: string): string {
-	const parts = new Intl.DateTimeFormat('en-GB', {
-		day: 'numeric',
-		month: 'short',
-		year: 'numeric',
-		hour: '2-digit',
-		minute: '2-digit',
-		hourCycle: 'h23',
-		timeZone
-	}).formatToParts(when);
-	const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-	return `${get('day')} ${get('month')} ${get('year')}, ${get('hour')}:${get('minute')}`;
+	return formatInstant(when.toISOString(), timeZone ?? currentZone());
 }
 
 /** The server's lines (name, email or phone, "Company: Project"), the preview note, and the time. */

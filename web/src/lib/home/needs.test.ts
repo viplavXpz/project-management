@@ -39,10 +39,10 @@ const move = item({
 
 describe('needs_item_lines', () => {
 	it('a review reads the version, the milestone and when feedback is due', () => {
-		expect(needLine(review, TODAY)).toBe('Review Version 2 of Hero film · feedback due Wed 2 Dec');
+		expect(needLine(review, TODAY)).toBe('Review Version 2 of Hero film · feedback due Wed 2 Dec (18:00 IST)');
 		expect(needLine(review, '2026-12-03')).toBe('Review Version 2 of Hero film · feedback was due Wed 2 Dec');
 		expect(needLine({ ...review, due_on: '2026-12-01' }, TODAY)).toBe(
-			'Review Version 2 of Hero film · feedback due Tue 1 Dec'
+			'Review Version 2 of Hero film · feedback due Tue 1 Dec (18:00 IST)'
 		);
 		expect(needLine({ ...review, due_on: undefined }, TODAY)).toBe('Review Version 2 of Hero film');
 		expect(needLine({ ...review, client_number: undefined, due_on: undefined }, TODAY)).toBe(

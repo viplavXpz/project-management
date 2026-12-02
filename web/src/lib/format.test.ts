@@ -11,11 +11,16 @@ describe('istToday', () => {
 });
 
 describe('formatInstant', () => {
-	it('is en-GB in IST for every viewer', () => {
-		expect(formatInstant('2026-11-30T11:07:00Z')).toBe('30 Nov 2026, 16:37');
-		expect(formatInstant('2026-11-30T18:30:00Z')).toBe('1 Dec 2026, 00:00');
+	it('reads in IST, labelled, until the viewer zone is known', () => {
+		expect(formatInstant('2026-11-30T11:07:00Z')).toBe('30 Nov 2026, 16:37 IST');
+		expect(formatInstant('2026-11-30T18:30:00Z')).toBe('1 Dec 2026, 00:00 IST');
 		expect(formatInstant(null)).toBe('');
 		expect(formatInstant('not a date')).toBe('not a date');
+	});
+	it('reads in the zone given, with its label', () => {
+		expect(formatInstant('2026-12-02T22:25:00Z', 'America/Los_Angeles')).toBe('2 Dec 2026, 14:25 PST');
+		expect(formatInstant('2026-12-02T22:25:00Z', 'UTC')).toBe('2 Dec 2026, 22:25 UTC');
+		expect(formatInstant('2026-07-02T22:25:00Z', 'America/New_York')).toBe('2 Jul 2026, 18:25 EDT');
 	});
 });
 
