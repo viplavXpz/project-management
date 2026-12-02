@@ -79,3 +79,15 @@ pub fn app_pool_options(max_connections: u32) -> PgPoolOptions {
             })
         })
 }
+
+/// Pool options for the other runtime roles (`xp_worker`, `xp_notifier`, `xp_ops`): the same
+/// release guard as [`app_pool_options`], so a connection that comes back inside a transaction is
+/// closed rather than reused (STUDIO-1 on every pool). No session settings: a worker job may
+/// legitimately run a statement longer than the request path's 20 s, and these roles keep their
+/// own server-side limits.
+pub fn guarded_pool_options(max_connections: u32, acquire_timeout: Duration) -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(acquire_timeout)
+        .after_release(|conn, _meta| Box::pin(async move { Ok(release_check(conn).await) }))
+}

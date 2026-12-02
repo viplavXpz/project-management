@@ -85,7 +85,7 @@ async fn a_request_cancelled_while_beginning_leaves_no_open_transaction(pool: Pg
     let db = TestDb::new(pool).await.unwrap();
     let runtime = runtime_pool(&db).await;
     let mut cancelled = 0;
-    for _ in 0..10 {
+    for _ in 0..60 {
         let mut conn = runtime.acquire().await.unwrap();
         // Polls `begin` exactly once, then drops it.
         if tokio::time::timeout(Duration::ZERO, conn.begin())
@@ -168,4 +168,59 @@ async fn the_idle_transaction_guard_ends_a_stuck_transaction(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(one, 1);
+}
+
+/// STUDIO-1 on the other runtime pools: the notifier, the worker and the watchdog build theirs
+/// with `guarded_pool_options`; a connection that comes back inside a transaction is closed.
+/// The control (plain options, what those pools used before) reuses the stuck connection, so
+/// the test can tell the guard from its absence.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn every_runtime_pool_closes_a_connection_returned_in_a_transaction(pool: PgPool) {
+    use sqlx::postgres::PgPoolOptions;
+    let db = TestDb::new(pool).await.unwrap();
+    for role in ["xp_worker", "xp_notifier", "xp_ops"] {
+        for guarded in [false, true] {
+            let options = if guarded {
+                db::pool::guarded_pool_options(1, Duration::from_secs(5))
+            } else {
+                PgPoolOptions::new().max_connections(1)
+            };
+            let pool = options
+                .after_connect(move |conn, _meta| {
+                    Box::pin(async move {
+                        sqlx::query(&format!("set role {role}"))
+                            .execute(conn)
+                            .await?;
+                        Ok(())
+                    })
+                })
+                .connect_with((*db.admin.connect_options()).clone())
+                .await
+                .unwrap();
+            let mut conn = pool.acquire().await.unwrap();
+            let leaked: i32 = sqlx::query_scalar("select pg_backend_pid()")
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            conn.execute("begin").await.unwrap();
+            drop(conn);
+            // Give the release task time to run, then take the connection again.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut next = pool.acquire().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("select pg_backend_pid()")
+                .fetch_one(&mut *next)
+                .await
+                .unwrap();
+            let idle = db::pool::is_idle(&mut next).await.unwrap();
+            if guarded {
+                assert_ne!(pid, leaked, "{role}: the stuck connection was reused");
+                assert!(idle, "{role}: a connection came back inside a transaction");
+            } else {
+                assert_eq!(pid, leaked, "{role}: control: plain options reuse it");
+                assert!(!idle, "{role}: control: still inside the transaction");
+            }
+            drop(next);
+            pool.close().await;
+        }
+    }
 }

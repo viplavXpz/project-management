@@ -62,9 +62,7 @@ async fn main() -> ExitCode {
 }
 
 async fn connect(config: &Config, max: u32) -> Result<sqlx::PgPool, String> {
-    let pool = PgPoolOptions::new()
-        .max_connections(max)
-        .acquire_timeout(Duration::from_secs(10))
+    let pool = db::pool::guarded_pool_options(max, Duration::from_secs(10))
         .connect(&config.database_url)
         .await
         .map_err(|e| format!("database: {e}"))?;

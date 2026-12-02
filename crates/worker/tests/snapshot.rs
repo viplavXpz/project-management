@@ -151,6 +151,9 @@ mod tools {
             .output()
             .unwrap();
         let w: u32 = String::from_utf8_lossy(&w.stdout).trim().parse().unwrap();
-        assert!((SNAPSHOT_WIDTH - 2..=SNAPSHOT_WIDTH).contains(&w), "width {w}");
+        assert!(
+            (SNAPSHOT_WIDTH - 2..=SNAPSHOT_WIDTH).contains(&w),
+            "width {w}"
+        );
     }
 }

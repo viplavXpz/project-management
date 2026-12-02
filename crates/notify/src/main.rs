@@ -101,9 +101,7 @@ async fn alert(cfg: &NotifierConfig, args: &[String]) -> Result<(), String> {
     let detail = flag(args, "--detail").unwrap_or_default();
     let dedupe = flag(args, "--dedupe").map_or_else(|| kind.as_str().to_string(), str::to_string);
     // Lazy: a database that is down is the fallback's case, not a start-up error.
-    let db = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .acquire_timeout(Duration::from_secs(10))
+    let db = db::pool::guarded_pool_options(1, Duration::from_secs(10))
         .connect_lazy(&cfg.database_url)
         .map_err(|e| format!("database: {e}"))?;
     let email: Arc<dyn providers::EmailSender> = match cfg.email_provider {
