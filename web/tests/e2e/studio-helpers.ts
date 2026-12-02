@@ -17,9 +17,10 @@ export async function openMilestone(page: Page, name: string): Promise<Locator> 
 	return panel;
 }
 
-/** "…" of the project ("Project details") or of one of its things ("Remove" of "Modelling"). */
-export async function chooseFrom(page: Page, menu: string, item: string | RegExp) {
-	await page.getByRole('button', { name: `More for ${menu}`, exact: true }).click();
+/** "…" of the project ("Project details") or of one of its things ("Remove" of "Modelling"). `where` narrows it when two have the same name. */
+export async function chooseFrom(where: Page | Locator, menu: string, item: string | RegExp) {
+	const page = 'page' in where ? where.page() : where;
+	await where.getByRole('button', { name: `More for ${menu}`, exact: true }).click();
 	await page.getByRole('menuitem', { name: item }).click();
 }
 

@@ -87,7 +87,7 @@ test('lead_withdraws_a_release_and_the_client_loses_the_download', async ({ page
 	await expect(version.getByTestId('upload-input')).toHaveCount(0);
 	await expect(version.getByTestId('delete-final')).toHaveCount(0);
 	// Another final version can be started beside the withdrawn one.
-	await expect(page.getByRole('button', { name: 'Start another final version' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Add other final files' })).toBeVisible();
 
 	await signInAs(page, seed.client_email);
 	await open(page, delivery());

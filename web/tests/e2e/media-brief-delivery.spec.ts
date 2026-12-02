@@ -70,7 +70,7 @@ async function needsRealStorage(page: Page, file: string) {
 async function finalWithMaster(page: Page): Promise<{ version: string; file: string }> {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);
-	await page.getByRole('button', { name: 'Start the final version' }).click();
+	await page.getByRole('button', { name: 'Add final files' }).click();
 	const version = page.getByTestId('final-version').first();
 	await expect(version.getByRole('heading', { name: /Final version 1/ })).toBeVisible();
 	// A release needs the confirmed plan and the approved final review (Plan 4 D23, no override).
@@ -240,14 +240,14 @@ test('unreleased_master_is_renamed_removed_and_final_deleted (P-1, P-2)', async 
 	await version.getByTestId('delete-final').click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete final version' }).click();
 	await expect(page.getByTestId('no-finals')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Start the final version' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Add final files' })).toBeVisible();
 });
 
 test('delivery_upload_asks_for_item_names_and_defaults_to_master_n (P-1, S-1)', async ({ page }, info) => {
 	test.skip(process.env.E2E_STORAGE !== 'garage', 'a real upload needs the API on Garage');
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);
-	await page.getByRole('button', { name: 'Start the final version' }).click();
+	await page.getByRole('button', { name: 'Add final files' }).click();
 	const version = page.getByTestId('final-version').first();
 	const path = info.outputPath('hero_by_arjun_v0042.jpg');
 	writeFileSync(path, readFileSync(FIXTURE_ORIGINAL));

@@ -76,7 +76,7 @@ test('brief_file_is_saved_under_the_production_csp', async ({ page }) => {
 test('released_master_is_saved_under_the_production_csp', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);
-	await page.getByRole('button', { name: 'Start the final version' }).click();
+	await page.getByRole('button', { name: 'Add final files' }).click();
 	const version = page.getByTestId('final-version').first();
 	await expect(version.getByRole('heading', { name: /Final version 1/ })).toBeVisible();
 	expect(

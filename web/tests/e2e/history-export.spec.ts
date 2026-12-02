@@ -68,17 +68,24 @@ async function recordedApproval(req: APIRequestContext, note: string) {
 	expect(rec.status(), `record decision: ${await rec.text()}`).toBe(204);
 }
 
+/** The export is in the page's "…". */
+async function openExport(page: Page) {
+	await page.locator('html[data-hydrated]').waitFor();
+	await page.getByRole('button', { name: 'More for History' }).click();
+	await page.getByRole('menuitem', { name: 'Export the history' }).click();
+	await expect(page.getByRole('dialog', { name: 'Export the history' })).toBeVisible();
+}
+
 test('lead_downloads_csv_with_recorded_row @ci', async ({ browser }) => {
 	const lead = await signedIn(browser, seed.lead_email);
 	await recordedApproval(lead.request, '=SUM(A1) Riya agreed on the call');
 
 	await open(lead, projectPage());
-	await lead.getByTestId('decision-history-link').click();
+	await lead.getByRole('navigation', { name: 'Project pages' }).getByRole('link', { name: 'History' }).click();
 	await expect(lead).toHaveURL(new RegExp(`${historyPage()}$`));
-	// The shared history page (Plan 6's, with H3's export block for studio users who may export).
 	await expect(lead.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
-	await expect(lead.getByRole('region', { name: 'Export' })).toBeVisible();
 	await expect(lead.locator('main')).toContainText('Recorded for the client');
+	await openExport(lead);
 
 	const [download] = await Promise.all([
 		lead.waitForEvent('download'),
@@ -104,6 +111,7 @@ test('pdf_becomes_ready_and_downloads @pipeline', async ({ browser }) => {
 	const lead = await signedIn(browser, seed.lead_email);
 	await recordedApproval(lead.request, 'Riya agreed on the call');
 	await open(lead, historyPage());
+	await openExport(lead);
 	await lead.getByRole('button', { name: 'Make PDF' }).click();
 	await expect(lead.getByRole('button', { name: 'Preparing PDF…' })).toBeVisible();
 	const link = lead.getByTestId('download-pdf');
@@ -117,11 +125,11 @@ test('pdf_becomes_ready_and_downloads @pipeline', async ({ browser }) => {
 test('artist_has_no_link_and_gets_404 @ci', async ({ browser }) => {
 	const artist = await signedIn(browser, seed.artist_email);
 	await open(artist, projectPage());
-	await expect(artist.getByRole('region', { name: 'History' })).toBeVisible();
-	await expect(artist.getByTestId('decision-history-link')).toHaveCount(0);
+	await expect(artist.getByRole('link', { name: 'History' })).toBeVisible();
 	// The full history may be read (Plan 6 opens it to every audience); the export is not offered,
 	// and the export itself is the identical 404.
 	await open(artist, historyPage());
+	await expect(artist.getByRole('button', { name: 'More for History' })).toHaveCount(0);
 	await expect(artist.getByRole('button', { name: 'Download CSV' })).toHaveCount(0);
 	await expect(artist.getByRole('button', { name: 'Make PDF' })).toHaveCount(0);
 	for (const r of [
@@ -140,6 +148,7 @@ test('client_gets_404 @ci', async ({ page }) => {
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Export' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'More for History' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Download CSV' })).toHaveCount(0);
 	for (const r of [
 		await page.request.get(`/api/projects/${seed.project_visible}/history/export.csv`),

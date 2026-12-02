@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 import { reviewFixture, seed, signInAs, type ReviewFixture } from './review-helpers';
+import { chooseFrom, openMilestone, pickPeople, rowOf } from './studio-helpers';
 
 // FIN-A: the questions asked before something is lost: someone's access to a project (STUDIO-2),
 // the client's unsent drafts (RACE-3), comments the studio has not made (CLIENT-9). Also the
@@ -48,58 +49,55 @@ test('access_ends_is_asked_on_the_project_page', async ({ page, request }) => {
 	await give();
 	expect(await members()).toBe(true);
 	await open(page, `/projects/${project}`);
-	const card = page.getByRole('article', { name: 'Modelling' });
+	const row = rowOf(page, 'Modelling');
 
-	// Save people.
-	await card.getByRole('checkbox', { name: /Arjun/ }).uncheck();
-	await card.getByRole('button', { name: 'Save people' }).click();
+	// Taking him off in the row.
+	await pickPeople(page, row, 'Modelling', [/Arjun/]);
 	await expect(dialog(page, ACCESS)).toContainText('Arjun');
 	await cancel(page);
 	expect(await members()).toBe(true);
+	await expect(row).toContainText('Arjun');
 
-	// The first task, for nobody, takes the milestone off him.
-	await page.reload();
-	await page.locator('html[data-hydrated]').waitFor();
-	await card.getByRole('button', { name: 'Split into tasks' }).click();
-	await card.getByRole('textbox', { name: 'Task name' }).last().fill('Blocking');
-	await card.getByLabel('Task artist').last().selectOption({ label: people.find((p) => p.name.startsWith('Lena'))!.name });
-	await card.getByRole('button', { name: 'Add task' }).click();
-	await expect(dialog(page, ACCESS)).toContainText('Arjun');
-	await cancel(page);
-	await card.getByLabel('Task artist').last().selectOption({ label: arjun.name });
-	await card.getByRole('button', { name: 'Add task' }).click();
+	// The first task goes to the milestone's person: nobody loses anything.
+	const panel = await openMilestone(page, 'Modelling');
+	await panel.getByRole('textbox', { name: 'New task' }).fill('Blocking');
+	await panel.getByRole('button', { name: 'Add task' }).click();
 	await expect(toast(page, 'Task added.')).toBeVisible();
+	expect(await members()).toBe(true);
 
-	// Reassigning the task: asked, cancelled (nothing saved), then agreed.
-	const task = card.getByTestId('task');
-	await task.getByLabel('Task artist').selectOption('');
-	await task.getByRole('button', { name: 'Save task' }).click();
+	// Taking the task from him: asked, cancelled (nothing saved), then agreed.
+	const task = panel.getByTestId('task');
+	const pick = async (name: RegExp) => {
+		await task.getByRole('button', { name: /change Person on Blocking$/ }).click();
+		await page.getByRole('dialog', { name: 'Person on Blocking' }).getByRole('button', { name }).click();
+	};
+	await expect(task).toContainText('Arjun');
+	await pick(/Arjun/); // the same person again: nobody
 	await expect(dialog(page, ACCESS)).toContainText('Arjun');
 	await cancel(page);
 	expect(await members()).toBe(true);
-	await task.getByRole('button', { name: 'Save task' }).click();
+	await expect(task).toContainText('Arjun');
+	await pick(/Arjun/);
 	await dialog(page, ACCESS).getByRole('button', { name: 'Confirm and end access' }).click();
-	await expect(toast(page, 'Task saved.')).toBeVisible();
-	expect(await members()).toBe(false);
+	await expect.poll(members).toBe(false);
 
 	// Deleting the task.
-	await task.getByLabel('Task artist').selectOption({ label: arjun.name });
-	await task.getByRole('button', { name: 'Save task' }).click();
+	await pick(/Arjun/);
 	await expect.poll(members).toBe(true);
-	await task.getByRole('button', { name: 'Remove task Blocking' }).click();
+	await chooseFrom(page, 'Blocking', 'Remove task');
 	await dialog(page, /Remove the task/).getByRole('button', { name: 'Remove task' }).click();
 	await expect(dialog(page, ACCESS)).toContainText('Arjun');
 	await cancel(page);
 	await expect(task).toHaveCount(1);
 
 	// Deleting the milestone with it.
-	await card.getByRole('button', { name: 'Remove', exact: true }).click();
+	await panel.getByRole('button', { name: 'Remove', exact: true }).click();
 	await dialog(page, /Remove “Modelling”/).getByRole('button', { name: 'Remove milestone' }).click();
 	await expect(dialog(page, ACCESS)).toContainText('Arjun');
 	expect(await members()).toBe(true);
 	await dialog(page, ACCESS).getByRole('button', { name: 'Confirm and end access' }).click();
 	await expect(toast(page, 'Milestone removed.')).toBeVisible();
-	await expect(card).toHaveCount(0);
+	await expect(row).toHaveCount(0);
 	expect(await members()).toBe(false);
 });
 
