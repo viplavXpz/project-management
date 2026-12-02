@@ -137,11 +137,9 @@
 			body.planned_start || body.planned_end
 				? { ...body, expected: { planned_start: milestone.planned_start, planned_end: milestone.planned_end } }
 				: body;
-		const result = await act(() => sendJson(fetch, 'PATCH', base, payload), { done: 'Milestone saved.' }, confirmed);
+		const result = await act(() => sendJson(fetch, 'PATCH', base, payload), { done: 'Milestone saved.', onOk: () => fields.saved(changed) }, confirmed);
 		if (result.status === 'ok') {
 			datesTouched = false;
-			// What was saved is now the server's value (a trimmed name shows trimmed).
-			fields.saved(changed);
 		}
 	}
 

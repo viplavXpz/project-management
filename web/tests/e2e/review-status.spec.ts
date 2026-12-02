@@ -202,6 +202,8 @@ test('project_pages_axe_clean', async ({ page }) => {
 	for (const who of [f.lead.email, f.client_lead!.email]) {
 		await signInAs(page, who);
 		await open(page, `/projects/${f.project_id}`);
+		// Buttons fade from disabled to their colour when the page wakes: measure the end of it.
+		await page.evaluate(() => Promise.allSettled(document.getAnimations().map((x) => x.finished)));
 		const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze();
 		expect(results.violations).toEqual([]);
 	}

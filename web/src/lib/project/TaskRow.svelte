@@ -78,9 +78,8 @@
 		if (canAssign && 'person' in changed) body.assignee_user_id = f.person || null;
 		if (Object.keys(body).length === 0) return;
 		if (accept) body.accept_access_ends = true;
-		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Task saved.' }, accept);
+		const result = await act(() => sendJson(fetch, 'PATCH', base, body), { done: 'Task saved.', onOk: () => fields.saved(changed) }, accept);
 		if (!accept && (await askEnds(result))) return saveNow(true);
-		if (result.status === 'ok') fields.saved(changed);
 	}
 
 	async function remove() {
