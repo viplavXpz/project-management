@@ -422,3 +422,42 @@ async fn bulk_delete_cancels_jobs_and_restore_requeues(pool: PgPool) {
             .unwrap();
     assert_eq!(n, 0);
 }
+
+/// Retest NEW-4: the count and bytes the Admin confirms (`media_status`, which leaves rejected
+/// uploads out) equal what the delete reports and what the batch stores.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn delete_reports_exactly_what_the_status_showed(pool: PgPool) {
+    let w = world(pool).await;
+    for name in ["bad1.mp4", "bad2.mp4"] {
+        w.s.file(NewFile {
+            status: "rejected",
+            size_bytes: 777,
+            ..NewFile::ready(w.project, "review", name, w.lead)
+        })
+        .await
+        .unwrap();
+    }
+    archive(&w, w.project).await;
+    let shown = with_user(&w.db.app, w.admin, async |c| {
+        media_status(c, w.project).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let outcome = del(&w, w.admin, w.project, t0()).await;
+    assert_eq!(
+        outcome,
+        MediaOutcome::Deleted {
+            files: i32::try_from(shown.live_files).unwrap(),
+            bytes: shown.live_bytes
+        }
+    );
+    let after = with_user(&w.db.app, w.admin, async |c| {
+        media_status(c, w.project).await
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let batch = after.deleted.unwrap();
+    assert_eq!((i64::from(batch.files), batch.bytes), (shown.live_files, shown.live_bytes));
+}
