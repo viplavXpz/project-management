@@ -59,7 +59,7 @@ pub fn csv_bytes(h: &ExportHeader, rows: &[ExportRow]) -> Vec<u8> {
     out.extend_from_slice("\u{feff}".as_bytes());
     let kv = |k: &str, v: String| vec![k.to_string(), v];
     line(&mut out, &kv("Decision history", String::new()));
-    line(&mut out, &kv("Project", format!("{} · {}", h.code, h.name)));
+    line(&mut out, &kv("Project", h.name.clone()));
     line(&mut out, &kv("Client", h.company.clone()));
     line(
         &mut out,
