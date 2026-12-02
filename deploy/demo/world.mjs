@@ -47,13 +47,13 @@ async function invite(who, p, role) { await lena.post(`/api/projects/${p.id}/inv
 const done = (p, k, by = lena, status = 'done') => by.put(`/api/projects/${p.id}/milestones/${p.m[k]}/status`, { status });
 /** files: {slot name: file}. Makes a version, uploads through the real pipeline, waits until it is ready. */
 async function version(by, p, k, v, files, { kind = 'review', note } = {}) {
-	const m = p.m[k], r = await lena.post(`/api/projects/${p.id}/versions`, { milestone_id: m, kind });
+	const m = p.m[k], r = await by.post(`/api/projects/${p.id}/versions`, { milestone_id: m, kind });
 	p.v[v] = r.id;
 	const slots = await lena.get(`/api/projects/${p.id}/milestones/${m}/slots`);
 	const list = Array.isArray(slots) ? slots : slots.slots ?? slots.items ?? [];
 	const ups = [];
 	for (const [slot_name, f] of Object.entries(files)) ups.push(await upload(by, p.id, f, { version: r.id, slot: list.find((s) => s.name === slot_name)?.id, slot_name, purpose: kind === 'final' ? 'final' : 'review' }));
-	if (note) await lena.patch(`/api/projects/${p.id}/versions/${r.id}`, { note });
+	if (note) await by.patch(`/api/projects/${p.id}/versions/${r.id}`, { note });
 	await ready(ups);
 }
 async function items(by, p, v) { return (await by.get(`/api/projects/${p.id}/versions/${p.v[v]}`)).items; }
@@ -145,7 +145,7 @@ on(-1, '15:10', async () => { const p = pr.juniper; await version(arjun, p, 'her
 on(-1, '16:00', async (c) => {
 	const p = pr.juniper;
 	await lena.post(`/api/projects/${p.id}/date-changes`, { milestone_id: p.m.final, kind: 'move', to_date: c.D(14), reason: 'You asked for three social cut-downs. They need two more days.' });
-	await plan(c, p, [['look'], ['model'], ['hero'], ['social', 'Social cut-downs', 'review', 4, 9, [meera]], ['final']]);
+	await plan(c, p, [['look'], ['model'], ['hero'], ['social', 'Social cut-downs', 'review', 4, 9], ['final']]);
 	await send(p);
 });
 on(0, 52, async () => {
@@ -190,26 +190,26 @@ on(-1, '11:00', async () => { const p = pr.fig; await note(p, 'The stills are on
 on(-23, '10:45', async (c) => {
 	const p = await project('tove', 'Tove tea jar stills', 'Tove', { limit: 2 });
 	await invite(nils, p, 'client_lead');
-	await plan(c, p, [['stills', 'Jar stills', 'review', -20, -12, [meera]], ['final', 'Final delivery', 'delivery', -11, 8, [meera]]]);
+	await plan(c, p, [['stills', 'Jar stills', 'review', -20, -3, [meera]], ['final', 'Final delivery', 'delivery', -2, 8]]);
 	await send(p);
 	await upload(lena, p.id, 'tove-jar-model.glb', { purpose: 'brief', note: 'The jar from the packaging team' });
 });
 on(-22, '13:00', async () => { await confirm(nils, pr.tove); });
 on(-15, '16:20', async () => { const p = pr.tove; await version(meera, p, 'stills', 'v1', { Jar: 'tove-jar-v1.png' }); await share(p, 'v1'); });
-on(-10, '10:30', async () => {
+on(-13, '10:30', async () => {
 	const p = pr.tove;
 	p.c = await comments(nils, p, 'v1', [['Jar', 'The label is hard to read. Bigger, please.', [.45, .40, .16, .26]], ['Jar', 'The lid should be the darker walnut.', [.40, .13, .19, .2]]]);
 	await feedback(nils, p, 'v1', p.c);
 });
-on(-10, '11:10', async () => { await give(pr.tove, pr.tove.c, meera); });
-on(-7, '15:50', async () => { const p = pr.tove; await made(meera, p, p.c); await version(meera, p, 'stills', 'v2', { Jar: 'tove-jar-v2.png' }); await address(p, 'v2', p.c); await share(p, 'v2'); });
-on(-6, '14:00', async () => {
+on(-13, '11:10', async () => { await give(pr.tove, pr.tove.c, meera); });
+on(-10, '15:50', async () => { const p = pr.tove; await made(meera, p, p.c); await version(meera, p, 'stills', 'v2', { Jar: 'tove-jar-v2.png' }); await address(p, 'v2', p.c); await share(p, 'v2'); });
+on(-8, '14:00', async () => {
 	const p = pr.tove; await verify(nils, p, p.c); const v = p.c;
 	p.c2 = await comments(nils, p, 'v2', [['Jar', 'Better. The green could be deeper, like the tin.', null], ['Jar', 'Let us add a cup of tea on the right.', [.76, .7]]]);
 	await feedback(nils, p, 'v2', p.c2, { verdicts: v });
 });
-on(-6, '14:40', async () => { await give(pr.tove, pr.tove.c2, meera); });
-on(-3, '17:00', async () => { const p = pr.tove; await made(meera, p, p.c2); await version(meera, p, 'stills', 'v3', { Jar: 'tove-jar-v3.png' }); await address(p, 'v3', p.c2); await share(p, 'v3'); });
+on(-8, '14:40', async () => { await give(pr.tove, pr.tove.c2, meera); });
+on(-5, '17:00', async () => { const p = pr.tove; await made(meera, p, p.c2); await version(meera, p, 'stills', 'v3', { Jar: 'tove-jar-v3.png' }); await address(p, 'v3', p.c2); await share(p, 'v3'); });
 on(-1, '17:20', async () => {
 	const p = pr.tove; await verify(nils, p, p.c2);
 	p.c3 = await comments(nils, p, 'v3', [['Jar', 'One last thing: could the cup be the same green as the jar?', [.68, .62, .17, .2]], ['Jar', 'And a little steam over the tea, if it is quick.', [.76, .55]]]);
@@ -219,7 +219,7 @@ on(-1, '17:20', async () => {
 // ---- 7. Winter travel set (Orrin): Draft 2 ready to share, every fix marked Done by Meera
 on(-17, '12:00', async (c) => {
 	const p = await project('travel', 'Winter travel set', 'Orrin', { client: { name: sam.name, contact: sam.email, send_now: true } });
-	await plan(c, p, [['layout', 'Layout', 'review', -15, -9, [meera]], ['stills', 'Set stills', 'review', -8, 2, [meera]], ['final', 'Final delivery', 'delivery', 3, 10, [meera]]]);
+	await plan(c, p, [['layout', 'Layout', 'review', -15, -9, [meera]], ['stills', 'Set stills', 'review', -8, 2, [meera]], ['final', 'Final delivery', 'delivery', 3, 10]]);
 	await send(p);
 	await sam.code(); await confirm(sam, p);
 });
@@ -238,7 +238,7 @@ on(-1, '13:20', async () => { const p = pr.travel; await version(meera, p, 'stil
 on(-18, '14:10', async (c) => {
 	const p = await project('orrin', 'Orrin One film', 'Orrin');
 	await invite(sam, p, 'client_lead'); await invite(theo, p, 'client_reviewer');
-	await plan(c, p, [['dial', 'Dial still', 'review', -15, -7, [meera]], ['film', 'Film', 'review', -6, 1, [meera, arjun]], ['grade', 'Grade and sound', 'internal', 2, 5, [meera]], ['final', 'Final delivery', 'delivery', 6, 11, [arjun]]]);
+	await plan(c, p, [['dial', 'Dial still', 'review', -15, -7, [meera]], ['film', 'Film', 'review', -6, 1, [meera, arjun]], ['grade', 'Grade and sound', 'internal', 2, 5, [meera]], ['final', 'Final delivery', 'delivery', 6, 11]]);
 	await send(p);
 });
 on(-17, '16:00', async () => { await confirm(sam, pr.orrin); await theo.code(); });
@@ -263,7 +263,7 @@ on(0, 26, async () => { await feedback(sam, pr.orrin, 'f1', pr.orrin.c); });
 // ---- 5. Halden soundbar film: the plan is a draft, Ines is invited but has not heard from us
 on(-2, '12:40', async (c) => {
 	const p = await project('halden', 'Halden soundbar film', 'Halden', { client: { name: ines.name, contact: ines.email } });
-	await plan(c, p, [['look', 'Look still', 'review', 1, 5, [arjun]], ['model', 'Modelling', 'internal', 3, 9, [meera]], ['film', 'Film', 'review', 10, 16, [meera, arjun]], ['final', 'Final delivery', 'delivery', 18, 21, [arjun]]]);
+	await plan(c, p, [['look', 'Look still', 'review', 1, 5], ['model', 'Modelling', 'internal', 3, 9, [meera]], ['film', 'Film', 'review', 13, 17, [meera, arjun]], ['final', 'Final delivery', 'delivery', 18, 21, [arjun]]]);
 	await upload(lena, p.id, 'halden-brief.pdf', { purpose: 'brief', note: 'Brief from the first call' });
 	await upload(lena, p.id, 'halden-reference.png', { purpose: 'brief', note: 'Reference: our proposal for the set' });
 });

@@ -148,6 +148,29 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
 
+  watchdog:
+    <<: *common
+    image: xperienz-demo-api
+    container_name: xperienz-demo-watchdog
+    command: ["xp-demo", "watchdog"]
+    init: true
+    mem_limit: 96m
+    environment:
+      WATCHDOG_DATABASE_URL: postgres://xp_ops:${WATCHDOG_DB_PASSWORD}@postgres:5432/xperienz
+      APP_ORIGIN: http://localhost:8088
+      WATCHDOG_API_URL: http://api:8080
+      WATCHDOG_WEB_URL: http://web:3000
+      WATCHDOG_EXPECT_BACKUPS: "off"
+      RUST_LOG: info
+    healthcheck:
+      test: ["CMD", "xp-demo", "watchdog-healthcheck"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 90s
+    depends_on:
+      postgres: { condition: service_healthy }
+
   web:
     <<: *common
     image: xperienz-demo-web

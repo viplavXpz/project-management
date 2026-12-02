@@ -143,6 +143,19 @@ async fn run_api() -> Res<()> {
     Ok(())
 }
 
+/// The product's watchdog, with the capture instead of its fallback email.
+async fn run_watchdog() -> Res<()> {
+    let cfg = api::watchdog::WatchdogConfig::from_env()?;
+    let stop = tokio_util::sync::CancellationToken::new();
+    let s = stop.clone();
+    tokio::spawn(async move {
+        ops::shutdown_signal().await;
+        s.cancel();
+    });
+    api::watchdog::run(cfg, Arc::new(Capture), stop).await?;
+    Ok(())
+}
+
 async fn run_notifier() -> Res<()> {
     let cfg = NotifierConfig::from_env()?;
     local_only(&cfg.app_origin)?;
@@ -225,6 +238,8 @@ async fn main() -> ExitCode {
         ["api"] => run_api().await,
         ["healthcheck"] => ops::healthcheck(&ops::local_addr_for(&bind_addr())).await.map_err(Into::into),
         ["notifier"] => run_notifier().await,
+        ["watchdog"] => run_watchdog().await,
+        ["watchdog-healthcheck"] => api::watchdog::healthcheck().map_err(Into::into),
         ["notifier-healthcheck"] => notifier_health(),
         ["migrate"] => async { Ok(db::migrate(&owner().await?).await?) }.await,
         ["bucket", origin] => bucket(origin).await,

@@ -9,7 +9,7 @@ import { here } from './lib.mjs';
 export async function build() {
 	const t0 = Date.now();
 	say('Building the sample world (about five minutes).');
-	compose(['stop', 'api', 'notifier', 'worker-general', 'worker-video']);
+	compose(['stop', 'api', 'notifier', 'watchdog', 'worker-general', 'worker-video']);
 	sql('drop database if exists demo_golden with (force)', 'postgres');
 	sql('drop database if exists xperienz with (force)', 'postgres');
 	sql('create database xperienz owner xp_migrator', 'postgres');
@@ -25,7 +25,7 @@ export async function build() {
 	await clock.run(steps);
 	ownTimeZones();
 	sql('delete from app.sessions; delete from app.otp_challenges; delete from app.otp_send_log; delete from app.invite_throttle_log');
-	compose(['stop', 'api', 'notifier', 'worker-general', 'worker-video']);
+	compose(['stop', 'api', 'notifier', 'watchdog', 'worker-general', 'worker-video']);
 	// Sign-in codes of the past are noise.
 	sql(`delete from demo.messages where line ~* '(verification|sign-in) code|xp_sign_in_code';
 		create table demo.meta (door jsonb, built_on date, built_at timestamptz, first_today timestamptz);

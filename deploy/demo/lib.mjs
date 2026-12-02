@@ -44,7 +44,7 @@ export async function dockerReady(secs = 180) {
 	}
 	throw new Error('Docker Desktop is not running. Start it, wait until it says "running", then try again.');
 }
-export const SERVICES = ['postgres', 'garage', 'api', 'notifier', 'web', 'worker-general', 'worker-video', 'render', 'caddy'];
+export const SERVICES = ['postgres', 'garage', 'api', 'notifier', 'watchdog', 'web', 'worker-general', 'worker-video', 'render', 'caddy'];
 export async function healthy(secs = 150) {
 	const end = Date.now() + secs * 1000;
 	for (;;) {
