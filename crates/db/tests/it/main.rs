@@ -32,6 +32,7 @@ mod rounds;
 mod schedule_change;
 mod schedule_crossing;
 mod schedule_read;
+mod sec11_refusals;
 mod uploads;
 mod versions;
 mod worker_gate;
