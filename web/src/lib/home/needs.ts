@@ -18,15 +18,20 @@ export const CANNOT_FINISH: Record<NeedItem['kind'], string> = {
 /** What the item asks, in one line. `today` is the IST day (`YYYY-MM-DD`). */
 export function needLine(n: NeedItem, today: string): string {
 	const name = n.milestone_name ?? '';
+	// SPEC-3: a plan or date change is due two working days after it was sent (the server's one
+	// rule); "was due", never "late" (D21).
+	const due = n.due_on ? ` · ${n.due_on < today ? 'was due' : 'due'} ${shortDay(n.due_on)}` : '';
 	switch (n.kind) {
 		case 'confirm_plan':
-			return n.plan_update ? 'Please confirm the updated plan' : 'Please confirm the plan';
+			return (n.plan_update ? 'Please confirm the updated plan' : 'Please confirm the plan') + due;
 		case 'decide_date_change':
-			if (n.change_kind === 'remove') return `The studio asks to remove ${name}`;
-			if (n.change_kind === 'make_internal') return `The studio asks to make ${name} internal`;
-			return n.from && n.to
-				? `The studio asks to move ${name} from ${shortDay(n.from)} to ${shortDay(n.to)}`
-				: `The studio asks to move ${name}`;
+			if (n.change_kind === 'remove') return `The studio asks to remove ${name}${due}`;
+			if (n.change_kind === 'make_internal') return `The studio asks to make ${name} internal${due}`;
+			return (
+				(n.from && n.to
+					? `The studio asks to move ${name} from ${shortDay(n.from)} to ${shortDay(n.to)}`
+					: `The studio asks to move ${name}`) + due
+			);
 		case 'review': {
 			const what = n.client_number
 				? `Review Version ${n.client_number} of ${name}`

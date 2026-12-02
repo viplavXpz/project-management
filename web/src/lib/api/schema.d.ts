@@ -2448,6 +2448,15 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * @description `409 access_ends`: the change takes away these people's last assignment on the project, so
+         *     their access ends. Nothing was saved; send it again with `accept_access_ends: true`.
+         */
+        AccessEnds: {
+            /** @description Always `access_ends`. */
+            error: string;
+            people: components["schemas"]["PersonRef"][];
+        };
+        /**
          * @description Someone who acted on a client decision, as studio users read them: a client person by id and
          *     name; a studio person by id and name with `people.view_artist_names`, otherwise only as
          *     "Studio" with no id (gate S-5: an id would tell studio people apart all the same).
@@ -2598,6 +2607,13 @@ export interface components {
         };
         /** @description The approval of the version's review, when complete. */
         ApprovedClient: {
+            /** @description The client person who approved it, when it was not the reader and not recorded. */
+            by_name?: string | null;
+            /**
+             * @description CLIENT-2: the reader approved it themselves (not another client person, not the
+             *     studio on their behalf).
+             */
+            by_you: boolean;
             /** Format: date */
             on: string;
             on_behalf?: null | components["schemas"]["OnBehalfClient"];
@@ -2631,6 +2647,11 @@ export interface components {
             user_id?: string | null;
         };
         AssigneesBody: {
+            /**
+             * @description STUDIO-2: the Lead agreed that this change ends the named people's access to the
+             *     project (asked through `409 access_ends`, like the schedule's `removes_access`).
+             */
+            accept_access_ends?: boolean;
             user_ids: string[];
         };
         /** @description A decision recorded for the client (Plan 3B). The recorder is the row's `actor`. */
@@ -2784,6 +2805,23 @@ export interface components {
         CapabilitiesResponse: {
             client: components["schemas"]["CapGroup"][];
             studio: components["schemas"]["CapGroup"][];
+        };
+        /** @description A sent comment of an earlier version the studio has not addressed yet (CLIENT-3). */
+        CarriedOpen: {
+            /** Format: uuid */
+            comment_id: string;
+            /**
+             * Format: int32
+             * @description The comment's number on its milestone.
+             */
+            number?: number | null;
+            /** Format: int32 */
+            version_client_number?: number | null;
+            /**
+             * Format: uuid
+             * @description The version it was written on (the client's number) and its id, for a link.
+             */
+            version_id: string;
         };
         /**
          * @description A category people can mute per channel (D5).
@@ -3543,6 +3581,13 @@ export interface components {
          * @enum {string}
          */
         EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        /** @description The planned dates as the page showed them. */
+        ExpectedDates: {
+            /** Format: date */
+            planned_end: string;
+            /** Format: date */
+            planned_start: string;
+        };
         /** @description A queued export. */
         ExportQueued: {
             /** Format: uuid */
@@ -4271,7 +4316,8 @@ export interface components {
             drafts?: number | null;
             /**
              * Format: date
-             * @description Reviews only: when feedback is due. Never a lateness count.
+             * @description When it is due (SPEC-3: a review's feedback day; a plan or date change two working days
+             *     after it was sent). Never a lateness count.
              */
             due_on?: string | null;
             /** Format: date */
@@ -4702,8 +4748,9 @@ export interface components {
             turn: components["schemas"]["Turn"];
             /**
              * Format: date
-             * @description When it is the client's turn and they hold a review: the earliest feedback due day
-             *     ("Feedback was due Tue 2 Dec": no health penalty, D21).
+             * @description When it is the client's turn: the earliest due day of what waits on them (a review's
+             *     feedback day, "Feedback was due Tue 2 Dec": no health penalty, D21; a sent plan or a
+             *     date-change request two working days after it was sent, SPEC-3).
              */
             turn_due_on?: string | null;
         };
@@ -4750,7 +4797,9 @@ export interface components {
             turn: components["schemas"]["Turn"];
             /**
              * Format: date
-             * @description When it is the client's turn and they hold a review: the earliest feedback due day.
+             * @description When it is the client's turn: the earliest due day of what waits on them (reviews'
+             *     feedback days; a sent plan or a date-change request two working days after it was sent,
+             *     SPEC-3).
              */
             turn_due_on?: string | null;
         };
@@ -5098,6 +5147,11 @@ export interface components {
              *     `in_progress`): "8 of 9 changes made" is `addressed_total` of `addressed_total + carried_open`.
              */
             carried_open: number;
+            /**
+             * @description CLIENT-3: those comments, so the reader sees which change is not made yet (and on which
+             *     version it was written).
+             */
+            carried_open_comments: components["schemas"]["CarriedOpen"][];
             /** @description The sendable drafts of the batch (held-back ones excluded), in creation order. */
             drafts: string[];
             extra_pending: boolean;
@@ -5106,6 +5160,12 @@ export interface components {
             powers: components["schemas"]["ClientPowers"];
             round_next: components["schemas"]["RoundNext"];
             state: components["schemas"]["ReviewState"];
+            /**
+             * Format: int32
+             * @description CLIENT-9: sent comments of this milestone the studio has not addressed (open or in
+             *     progress, this version's included). Approving leaves them unmade: the dialog warns.
+             */
+            unaddressed_sent: number;
             /** @description Addressed comments checked "looks good" (unsent). */
             verdicts: string[];
         };
@@ -5575,6 +5635,7 @@ export interface components {
              *     (`422 date_locked`). Sending the date it already has is a no-op.
              */
             agreed_date?: string | null;
+            expected?: null | components["schemas"]["ExpectedDates"];
             kind?: null | components["schemas"]["MilestoneKind"];
             name?: string | null;
             /** Format: date */
@@ -9962,6 +10023,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description milestone_changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9999,6 +10067,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
             };
             422: {
                 headers: {
@@ -12012,7 +12088,10 @@ export interface operations {
     };
     share: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Share although the client has unsent comments on the version they have now (they can no longer be sent) */
+                discard_drafts?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Project id */

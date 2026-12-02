@@ -218,7 +218,10 @@ pub fn reservation_entries(scratch_root: &Path) -> io::Result<Vec<ReservationEnt
         if name == LOCK_FILE || name.len() < 36 {
             continue;
         }
-        let Some(job) = name.get(name.len() - 36..).and_then(|t| Uuid::parse_str(t).ok()) else {
+        let Some(job) = name
+            .get(name.len() - 36..)
+            .and_then(|t| Uuid::parse_str(t).ok())
+        else {
             continue;
         };
         let age = entry
@@ -645,16 +648,29 @@ mod tests {
         let alive: std::collections::HashSet<Uuid> = [live_job.as_uuid()].into();
         // Too young to judge: nothing is removed.
         assert_eq!(
-            reclaim_orphans(&root, &entries, &alive, std::time::Duration::from_secs(3600)).unwrap(),
+            reclaim_orphans(
+                &root,
+                &entries,
+                &alive,
+                std::time::Duration::from_secs(3600)
+            )
+            .unwrap(),
             0
         );
-        let removed =
-            reclaim_orphans(&root, &entries, &alive, std::time::Duration::ZERO).unwrap();
+        let removed = reclaim_orphans(&root, &entries, &alive, std::time::Duration::ZERO).unwrap();
         assert_eq!(removed, 1);
-        assert!(live_owner.available().unwrap() >= before, "capacity did not shrink");
-        assert!(!root.join("jobs").join("old_container_id").join(dead_job.to_string()).exists());
+        assert!(
+            live_owner.available().unwrap() >= before,
+            "capacity did not shrink"
+        );
+        assert!(
+            !root
+                .join("jobs")
+                .join("old_container_id")
+                .join(dead_job.to_string())
+                .exists()
+        );
         assert_eq!(reservation_entries(&root).unwrap().len(), 1);
         drop(live);
     }
-
 }

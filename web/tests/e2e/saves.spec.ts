@@ -413,13 +413,18 @@ test('after saving project details, focus goes to the button that opens them', a
 test('a refused status change puts focus on the status select, not the top of the page', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
-	// The delivery cannot be done before the client confirmed a plan (plan_not_confirmed).
 	const card = page.getByRole('article', { name: 'Final delivery' });
-	await card.getByLabel('Status').selectOption('done');
+	// SPEC-1: only a release finishes the delivery, so Done is not offered.
+	await expect(card.getByLabel('Status').locator('option', { hasText: 'Done' })).toHaveCount(0);
+	// Any refusal will do: the server's answer is replaced.
+	await page.route('**/milestones/*/status', (route) =>
+		route.fulfill({ status: 422, json: { error: 'delivery_by_release' } })
+	);
+	await card.getByLabel('Status').selectOption('in_progress');
 	const set = card.getByRole('button', { name: 'Set status' });
 	await set.focus();
 	await page.keyboard.press('Enter');
-	await expect(card.getByRole('alert')).toContainText('has not confirmed a plan');
+	await expect(card.getByRole('alert')).toContainText('done when the masters are released');
 	await expect(card.getByRole('button', { name: 'Set status' })).toHaveCount(0);
 	await expect(card.getByLabel('Status')).toBeFocused();
 });

@@ -12,7 +12,7 @@
 import { api, sendJson } from '$lib/api/client';
 import type { Mutator, MutateResult } from '$lib/ui/mutate.svelte';
 import { isLiveHealthy, onLive } from '$lib/live/connection.svelte';
-import { createPoller, mergePage, type Row } from './store-core';
+import { createPoller, createReadOrder, mergePage, type Row } from './store-core';
 import type {
 	AnchorBody,
 	Comment,
@@ -61,6 +61,7 @@ export class CommentStore {
 	private cursor: string | null = null;
 	private fetcher: typeof fetch;
 	private polling: Promise<void> | null = null;
+	private order = createReadOrder();
 
 	constructor(o: StoreOptions) {
 		this.project = o.project;
@@ -118,13 +119,15 @@ export class CommentStore {
 	}
 
 	private async load(since: string | null): Promise<void> {
+		const read = this.order.start();
 		try {
 			const res = await api(this.fetcher, this.url(since), { headers: { accept: 'application/json' } });
 			if (!res.ok) {
 				this.failed = true;
 				return;
 			}
-			this.apply((await res.json()) as Answer);
+			const answer = (await res.json()) as Answer;
+			if (this.order.accept(read)) this.apply(answer);
 		} catch {
 			this.failed = true;
 		}

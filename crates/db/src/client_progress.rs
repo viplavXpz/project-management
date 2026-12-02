@@ -23,12 +23,14 @@ use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::ProjectId;
 use domain::needs_you::{
-    ChangeWaiting, NeedsFacts, PlanWaiting, ReviewWaiting, change_waits, plan_waits, review_waits,
+    ChangeWaiting, NeedKind, NeedsFacts, PlanWaiting, ReviewWaiting, change_waits, client_due_on,
+    plan_waits, review_waits,
 };
 use domain::planning::{PlanStatus, today_ist};
 use domain::principal::{Principal, Side};
 use domain::progress::{MilestoneLine, SeenCandidate};
 use domain::review::ReviewState;
+use domain::schedule::Calendar;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -72,6 +74,24 @@ async fn needs_facts_loaded(
         .filter(|p| visible.contains_key(&p.as_uuid()))
         .collect();
     let mut send_modes = rounds::send_modes(conn, &visible_ids).await?;
+    // SPEC-3: due days on the studio's live calendar (one studio per caller).
+    let studio: Option<Uuid> = match visible_ids.first() {
+        Some(first) => {
+            sqlx::query_scalar("select studio_id from app.projects where id = $1")
+                .bind(first.as_uuid())
+                .fetch_optional(&mut *conn)
+                .await?
+        }
+        None => None,
+    };
+    let (weekdays, holidays) = match studio {
+        Some(studio) => crate::calendar::working_days(conn, studio).await?,
+        None => (Vec::new(), Vec::new()),
+    };
+    let cal = Calendar {
+        weekdays: &weekdays,
+        holidays: &holidays,
+    };
     let mut snapshots = plans::current_for_client_many(conn, &visible_ids).await?;
     let confirmed = plans::ever_confirmed_many(conn, &visible_ids).await?;
     let mut changes: HashMap<Uuid, Vec<ChangeWaiting>> = HashMap::new();
@@ -85,6 +105,12 @@ async fn needs_facts_loaded(
                 to: c.to_date,
                 requested_at: c.requested_at,
                 requested_on: today_ist(c.requested_at),
+                due_on: client_due_on(
+                    NeedKind::DecideDateChange,
+                    today_ist(c.requested_at),
+                    None,
+                    &cal,
+                ),
             });
         }
     }
@@ -105,6 +131,7 @@ async fn needs_facts_loaded(
             Some(s) if plan_waits(project_plan, &s.status) => Some(PlanWaiting {
                 version: s.version,
                 sent_on: today_ist(s.sent_at),
+                due_on: client_due_on(NeedKind::ConfirmPlan, today_ist(s.sent_at), None, &cal),
                 update: confirmed.contains(&key),
             }),
             _ => None,

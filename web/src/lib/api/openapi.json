@@ -5058,6 +5058,9 @@
           "404": {
             "description": ""
           },
+          "409": {
+            "description": "milestone_changed"
+          },
           "422": {
             "description": ""
           }
@@ -5113,6 +5116,16 @@
           },
           "404": {
             "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessEnds"
+                }
+              }
+            }
           },
           "422": {
             "description": ""
@@ -8017,6 +8030,15 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "discard_drafts",
+            "in": "query",
+            "description": "Share although the client has unsent comments on the version they have now (they can no longer be sent)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -8618,6 +8640,26 @@
   },
   "components": {
     "schemas": {
+      "AccessEnds": {
+        "type": "object",
+        "description": "`409 access_ends`: the change takes away these people's last assignment on the project, so\ntheir access ends. Nothing was saved; send it again with `accept_access_ends: true`.",
+        "required": [
+          "error",
+          "people"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Always `access_ends`."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonRef"
+            }
+          }
+        }
+      },
       "ActorRef": {
         "type": "object",
         "description": "Someone who acted on a client decision, as studio users read them: a client person by id and\nname; a studio person by id and name with `people.view_artist_names`, otherwise only as\n\"Studio\" with no id (gate S-5: an id would tell studio people apart all the same).",
@@ -9074,9 +9116,21 @@
         "type": "object",
         "description": "The approval of the version's review, when complete.",
         "required": [
-          "on"
+          "on",
+          "by_you"
         ],
         "properties": {
+          "by_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client person who approved it, when it was not the reader and not recorded."
+          },
+          "by_you": {
+            "type": "boolean",
+            "description": "CLIENT-2: the reader approved it themselves (not another client person, not the\nstudio on their behalf)."
+          },
           "on": {
             "type": "string",
             "format": "date"
@@ -9187,6 +9241,10 @@
           "user_ids"
         ],
         "properties": {
+          "accept_access_ends": {
+            "type": "boolean",
+            "description": "STUDIO-2: the Lead agreed that this change ends the named people's access to the\nproject (asked through `409 access_ends`, like the schedule's `removes_access`)."
+          },
           "user_ids": {
             "type": "array",
             "items": {
@@ -9756,6 +9814,40 @@
             "items": {
               "$ref": "#/components/schemas/CapGroup"
             }
+          }
+        }
+      },
+      "CarriedOpen": {
+        "type": "object",
+        "description": "A sent comment of an earlier version the studio has not addressed yet (CLIENT-3).",
+        "required": [
+          "comment_id",
+          "version_id"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The comment's number on its milestone."
+          },
+          "version_client_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The version it was written on (the client's number) and its id, for a link."
           }
         }
       },
@@ -12185,6 +12277,24 @@
           "test"
         ]
       },
+      "ExpectedDates": {
+        "type": "object",
+        "description": "The planned dates as the page showed them.",
+        "required": [
+          "planned_start",
+          "planned_end"
+        ],
+        "properties": {
+          "planned_end": {
+            "type": "string",
+            "format": "date"
+          },
+          "planned_start": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "ExportQueued": {
         "type": "object",
         "description": "A queued export.",
@@ -14456,7 +14566,7 @@
               "null"
             ],
             "format": "date",
-            "description": "Reviews only: when feedback is due. Never a lateness count."
+            "description": "When it is due (SPEC-3: a review's feedback day; a plan or date change two working days\nafter it was sent). Never a lateness count."
           },
           "from": {
             "type": [
@@ -15789,7 +15899,7 @@
               "null"
             ],
             "format": "date",
-            "description": "When it is the client's turn and they hold a review: the earliest feedback due day\n(\"Feedback was due Tue 2 Dec\": no health penalty, D21)."
+            "description": "When it is the client's turn: the earliest due day of what waits on them (a review's\nfeedback day, \"Feedback was due Tue 2 Dec\": no health penalty, D21; a sent plan or a\ndate-change request two working days after it was sent, SPEC-3)."
           }
         }
       },
@@ -15911,7 +16021,7 @@
               "null"
             ],
             "format": "date",
-            "description": "When it is the client's turn and they hold a review: the earliest feedback due day."
+            "description": "When it is the client's turn: the earliest due day of what waits on them (reviews'\nfeedback days; a sent plan or a date-change request two working days after it was sent,\nSPEC-3)."
           }
         }
       },
@@ -16957,6 +17067,8 @@
           "verdicts",
           "addressed_total",
           "carried_open",
+          "carried_open_comments",
+          "unaddressed_sent",
           "approved_items",
           "extra_pending"
         ],
@@ -16994,6 +17106,13 @@
             "description": "Earlier comments of this milestone the studio has not addressed yet (still `open` or\n`in_progress`): \"8 of 9 changes made\" is `addressed_total` of `addressed_total + carried_open`.",
             "minimum": 0
           },
+          "carried_open_comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CarriedOpen"
+            },
+            "description": "CLIENT-3: those comments, so the reader sees which change is not made yet (and on which\nversion it was written)."
+          },
           "drafts": {
             "type": "array",
             "items": {
@@ -17017,6 +17136,12 @@
           },
           "state": {
             "$ref": "#/components/schemas/ReviewState"
+          },
+          "unaddressed_sent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CLIENT-9: sent comments of this milestone the studio has not addressed (open or in\nprogress, this version's included). Approving leaves them unmade: the dialog warns.",
+            "minimum": 0
           },
           "verdicts": {
             "type": "array",
@@ -18540,6 +18665,17 @@
             ],
             "format": "date",
             "description": "Accepted only so it can be refused: agreed dates move through date-change requests\n(`422 date_locked`). Sending the date it already has is a no-op."
+          },
+          "expected": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExpectedDates",
+                "description": "The planned dates the editor saw (RACE-2): when the milestone's dates are no longer\nthese, nothing is saved (`409 milestone_changed`). The web sends it with new dates."
+              }
+            ]
           },
           "kind": {
             "oneOf": [

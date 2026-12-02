@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+	approvedText,
 	approveNotes,
+	carriedText,
+	recordAnswerOpen,
+	recordApprovalItems,
 	hasSnapshot,
 	leavesMarkMode,
 	markModeAfterSave,
@@ -58,5 +62,53 @@ describe('review_page_rules', () => {
 		expect(shouldRefresh(1000, 1500)).toBe(false);
 		expect(shouldRefresh(1000, 4000)).toBe(true);
 		expect(shouldRefresh(0, 10)).toBe(false);
+	});
+
+	it('the Approve dialog warns that sent comments not made yet stay unmade (CLIENT-9)', () => {
+		expect(approveNotes(0, 0, 2)).toEqual([
+			'2 comments you sent are not made yet. Approving accepts the version as it is: the studio will not make them.',
+			'If this is the final review, approving it is your sign-off for delivery.'
+		]);
+		expect(approveNotes(0, 0, 1)[0]).toBe(
+			'1 comment you sent is not made yet. Approving accepts the version as it is: the studio will not make it.'
+		);
+		expect(approveNotes(0, 0, 0)).toHaveLength(1);
+	});
+
+	it('says who approved: you, a colleague or the studio (CLIENT-2)', () => {
+		expect(approvedText({ on: '2026-12-04', by_you: true })).toBe('You approved this on 4 Dec.');
+		expect(approvedText({ on: '2026-12-04', by_you: false, by_name: 'Riya' })).toBe('Riya approved this on 4 Dec.');
+		expect(approvedText({ on: '2026-12-04', by_you: false })).toBe('Approved on 4 Dec.');
+	});
+
+	it('names the changes not made yet and where they were asked (CLIENT-3)', () => {
+		expect(carriedText([{ comment_id: 'a', number: 4, version_id: 'v1', version_client_number: 1 }])).toBe(
+			'Not made yet: comment 4 (Version 1).'
+		);
+		expect(
+			carriedText([
+				{ comment_id: 'a', number: 4, version_id: 'v1', version_client_number: 1 },
+				{ comment_id: 'b', number: 7, version_id: 'v2', version_client_number: 2 }
+			])
+		).toBe('Not made yet: comment 4 (Version 1), comment 7 (Version 2).');
+		expect(carriedText([])).toBe('');
+	});
+
+	it('offers "Record their answer" only when there is something to record (STUDIO-9)', () => {
+		expect(recordAnswerOpen({ logged: 0, checkable: 0, approvable: 0 })).toBe(false);
+		expect(recordAnswerOpen({ logged: 1, checkable: 0, approvable: 0 })).toBe(true);
+		expect(recordAnswerOpen({ logged: 0, checkable: 2, approvable: 0 })).toBe(true);
+		expect(recordAnswerOpen({ logged: 0, checkable: 0, approvable: 1 })).toBe(true);
+	});
+
+	it('warns before recording an approval over logged feedback (STUDIO-9)', () => {
+		expect(recordApprovalItems(false, 0)).toEqual([]);
+		expect(recordApprovalItems(false, 2)).toEqual([
+			'2 comments you logged for the client are not recorded yet: recording the approval leaves them unsent.'
+		]);
+		expect(recordApprovalItems(true, 1)).toEqual([
+			'The client has started this review in the portal; anything they have not sent will not be sent.',
+			'1 comment you logged for the client is not recorded yet: recording the approval leaves it unsent.'
+		]);
 	});
 });

@@ -40,6 +40,25 @@ export function mergePage(current: Row[], page: Page): Row[] {
 	return next;
 }
 
+/**
+ * The order reads were asked in (STUDIO-11): an answer overtaken by a newer read's is dropped,
+ * so a stale list never takes a comment saved meanwhile (and its selection) off the page.
+ */
+export function createReadOrder() {
+	let asked = 0;
+	let applied = 0;
+	return {
+		/** Before a request: its place in the order. */
+		start: () => ++asked,
+		/** Its answer arrived: whether it may be applied. */
+		accept(n: number): boolean {
+			if (n < applied) return false;
+			applied = n;
+			return true;
+		}
+	};
+}
+
 export interface PollerOptions {
 	tick: () => void;
 	/** Whether the tab is visible now (`document.visibilityState === 'visible'`). */

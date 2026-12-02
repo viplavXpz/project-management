@@ -2,7 +2,9 @@
 //!
 //! - `POST /api/projects/{id}/versions/{vid}/share` (`version.share`): `200 {client_number}`;
 //!   `422 project_archived | final_not_shareable | internal_milestone | already_shared |
-//!   empty_version | files_not_ready | review_approved` (Plan 4 D19). The first share of a
+//!   empty_version | files_not_ready | review_approved` (Plan 4 D19), or `422 client_drafting`
+//!   while the client has unsent comments or checks on another shared version of the milestone
+//!   (RACE-3), unless `?discard_drafts=true` (the Lead confirmed it). The first share of a
 //!   review version opens the review: feedback due date (D20), milestone In progress (D18).
 //! - `POST …/versions/{vid}/unshare` (`version.share`): `204`; `422 not_shared |
 //!   client_reviewing | logged_feedback_pending` (Plan 4 D24). Allowed on archived projects.
@@ -30,7 +32,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{post, put},
@@ -74,12 +76,19 @@ pub struct Shared {
     pub client_number: i32,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct ShareQuery {
+    /// The Lead confirmed that the client's unsent comments are discarded (RACE-3).
+    discard_drafts: Option<bool>,
+}
+
 #[utoipa::path(
     post, path = "/api/projects/{id}/versions/{vid}/share", tag = "media",
     security(("session" = [])),
     params(
         ("id" = uuid::Uuid, Path, description = "Project id"),
         ("vid" = uuid::Uuid, Path, description = "Version id"),
+        ("discard_drafts" = Option<bool>, Query, description = "Share although the client has unsent comments on the version they have now (they can no longer be sent)"),
     ),
     responses((status = 200, body = Shared), (status = 404), (status = 422))
 )]
@@ -87,12 +96,14 @@ async fn share(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_version)): Path<(String, String)>,
+    Query(query): Query<ShareQuery>,
 ) -> Result<Json<Shared>, ApiError> {
     let (project, version) = ids(&raw_project, &raw_version)?;
     require_in(&p, Cap::VersionShare, project)?;
+    let discard = query.discard_drafts.unwrap_or(false);
     let now = state.clock.now();
     let client_number = with_user(&state.db, p.user_id, async |c| {
-        outcome(db::versions::share(c, project, version, p.user_id, now).await?)
+        outcome(db::versions::share_with(c, project, version, discard, p.user_id, now).await?)
     })
     .await?;
     Ok(Json(Shared { client_number }))

@@ -732,8 +732,6 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
     w.set_limit(0, "any_member").await;
     let a = w.draft(w.items[0], w.rv).await;
     let (r1, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
-    let b = w.draft(w.items[1], w.rv).await;
-    let (r2, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
     let request = |r: RoundId| {
         let w = &w;
         async move {
@@ -757,7 +755,6 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
         }
     };
     let q1 = request(r1).await;
-    let q2 = request(r2).await;
     assert_eq!(
         decide(q1, Decision::Approve, None).await,
         DecideOutcome::Approved
@@ -766,6 +763,10 @@ async fn extra_approved_counts_extra_declined_closes_comments(pool: PgPool) {
         decide(q1, Decision::Approve, None).await,
         DecideOutcome::Refused("already_decided")
     );
+    // CLIENT-8: the next extra round only after the first was answered.
+    let b = w.draft(w.items[1], w.rv).await;
+    let (r2, ..) = sent(&w.send_all(w.cl, LEAD, w.v1, &[], t(1)).await);
+    let q2 = request(r2).await;
     assert_eq!(
         decide(q2, Decision::Decline, None).await,
         DecideOutcome::Refused("note_required")
@@ -1942,14 +1943,18 @@ async fn recorded_item_approvals_only_answers(pool: PgPool) {
         2
     );
     assert_eq!(w.n("select count(*) from app.on_behalf_records").await, 2);
-    assert_eq!(
-        w.n(
-            "select count(*) from app.project_history where kind = 'version_approved' \
-             and on_behalf_id is not null"
-        )
-        .await,
-        2
-    );
+    // CLIENT-1: one item of two is "items approved"; the second completes the version.
+    for kind in ["items_approved", "version_approved"] {
+        assert_eq!(
+            w.n(&format!(
+                "select count(*) from app.project_history where kind = '{kind}' \
+                 and on_behalf_id is not null"
+            ))
+            .await,
+            1,
+            "{kind}"
+        );
+    }
 }
 
 /// S-4: the database backstop for studio contexts: an addressed comment moves to verified or

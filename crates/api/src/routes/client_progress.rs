@@ -11,7 +11,8 @@
 //!   `withdrawn_finals` (never who withdrew), `recent_history` (the newest 5 as the history
 //!   route reads them for a client; recorded entries carry how/when/note and never the
 //!   recorder) and `history_more`.
-//! - Lateness is never a field: reviews carry `due_on` only (D21).
+//! - Lateness is never a field: items carry `due_on` only (D21; SPEC-3: a plan or date change
+//!   two working days after it was sent, a review its feedback day).
 //! - One read-only transaction per response (`statement_timeout` 5 s).
 
 use axum::{
@@ -60,7 +61,8 @@ pub struct NeedItem {
     pub subject_id: Uuid,
     /// The IST day it started waiting.
     pub since_on: NaiveDate,
-    /// Reviews only: when feedback is due. Never a lateness count.
+    /// When it is due (SPEC-3: a review's feedback day; a plan or date change two working days
+    /// after it was sent). Never a lateness count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due_on: Option<NaiveDate>,
     /// The caller can do something about it here.

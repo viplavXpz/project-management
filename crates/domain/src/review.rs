@@ -506,6 +506,16 @@ pub fn client_may_comment(f: &ReviewFacts) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// CLIENT-8 (coordinator ruling): while an extra round of the version waits for the studio,
+/// the client sends no further round (`extra_round_waiting`); checks and approvals still go.
+pub fn may_send_round(f: &ReviewFacts) -> Result<(), &'static str> {
+    if f.extra_pending {
+        Err("extra_round_waiting")
+    } else {
+        Ok(())
+    }
+}
+
 /// D38: the studio logs client feedback where the client could have written it.
 pub fn studio_may_log(f: &ReviewFacts) -> Result<(), &'static str> {
     client_may_comment(f)
@@ -558,6 +568,58 @@ pub fn manual_status_allowed(kind: MilestoneKind) -> Result<(), &'static str> {
     } else {
         Ok(())
     }
+}
+
+/// A manual status change of a milestone (Planning, My work): never on a review milestone
+/// (D18), and never into or out of Done on the Delivery milestone, which only a release
+/// finishes and only a withdrawal reopens (SPEC-1; the database refuses it too,
+/// `app.guard_delivery_milestone_status`).
+pub fn manual_status_change(
+    kind: MilestoneKind,
+    from: WorkStatus,
+    to: WorkStatus,
+) -> Result<(), &'static str> {
+    manual_status_allowed(kind)?;
+    if kind == MilestoneKind::Delivery
+        && from != to
+        && (from == WorkStatus::Done || to == WorkStatus::Done)
+    {
+        return Err("delivery_by_release");
+    }
+    Ok(())
+}
+
+/// A milestone's status from its tasks (`done`, `started` = not Not started, of `total`): all
+/// done is Done, any progress In progress, else Not started. `None` leaves it as it is: a
+/// milestone without tasks, a review milestone (D18), and a Delivery milestone that a release
+/// finished; the roll-up never finishes the Delivery milestone (SPEC-1), all its tasks done
+/// leave it In progress until the release.
+pub fn rolled_up_status(
+    kind: MilestoneKind,
+    current: WorkStatus,
+    done: u32,
+    total: u32,
+    started: u32,
+) -> Option<WorkStatus> {
+    if total == 0 || kind == MilestoneKind::Review {
+        return None;
+    }
+    let status = if done == total {
+        WorkStatus::Done
+    } else if started > 0 {
+        WorkStatus::InProgress
+    } else {
+        WorkStatus::NotStarted
+    };
+    if kind == MilestoneKind::Delivery {
+        if current == WorkStatus::Done {
+            return None;
+        }
+        if status == WorkStatus::Done {
+            return Some(WorkStatus::InProgress);
+        }
+    }
+    Some(status)
 }
 
 // ---------------------------------------------------------------------------------------------

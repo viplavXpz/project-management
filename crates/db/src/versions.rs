@@ -1167,9 +1167,26 @@ pub async fn share(
     by: UserId,
     now: DateTime<Utc>,
 ) -> Result<Outcome<i32>, sqlx::Error> {
+    share_with(conn, project, id, false, by, now).await
+}
+
+/// [`share`], with `discard_drafts` when the Lead confirmed that the client's unsent comments
+/// on the version they have now are discarded (RACE-3): without it, sharing a newer version
+/// while the client has unsent drafts or checks on another shared version of the milestone is
+/// refused with `client_drafting` (those drafts could never be sent once this one is current).
+pub async fn share_with(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    id: VersionId,
+    discard_drafts: bool,
+    by: UserId,
+    now: DateTime<Utc>,
+) -> Result<Outcome<i32>, sqlx::Error> {
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    // RACE-1: the time is taken after the lock, so it follows the commit order.
+    let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_share(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -1187,6 +1204,35 @@ pub async fn share(
         Some(n) => n,
         None => next_client_number(conn, v.milestone).await?,
     };
+    // RACE-3: the version the client has now stops being current with this share.
+    let current: Option<Uuid> = sqlx::query_scalar(
+        "select id from app.versions where milestone_id = $1 and id <> $2 and kind = 'review' \
+           and visibility = 'shared' and deleted_at is null order by client_number desc limit 1",
+    )
+    .bind(v.milestone.as_uuid())
+    .bind(id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let mut discarded = 0i32;
+    if let Some(current) = current {
+        let superseded: bool = sqlx::query_scalar(
+            "select client_number < $2 and app.client_has_drafts(id) from app.versions where id = $1",
+        )
+        .bind(current)
+        .bind(client_number)
+        .fetch_one(&mut *conn)
+        .await?;
+        if superseded && !discard_drafts {
+            return Ok(Outcome::Refused("client_drafting"));
+        }
+        if superseded {
+            discarded = sqlx::query_scalar("select app.discard_client_drafts($1, $2)")
+                .bind(current)
+                .bind(now)
+                .fetch_one(&mut *conn)
+                .await?;
+        }
+    }
     sqlx::query(
         "update app.versions set visibility = 'shared', ever_shared = true, client_number = $2, \
                 shared_at = $3, shared_by = $4, updated_at = $3 where id = $1",
@@ -1227,6 +1273,7 @@ pub async fn share(
                 "milestone": v.milestone,
                 "before": { "visibility": v.visibility, "client_number": v.client_number },
                 "after": { "visibility": "shared", "client_number": client_number },
+                "client_drafts_discarded": discarded,
             }),
             now,
         ),
@@ -1272,7 +1319,9 @@ pub async fn unshare(
         return Ok(Outcome::Refused("logged_feedback_pending"));
     }
     sqlx::query(
-        "update app.versions set visibility = 'internal', unshared_at = $2, updated_at = $2 \
+        // SPEC-7: the review is no longer open; a later share opens it afresh (a new due day).
+        "update app.versions set visibility = 'internal', unshared_at = $2, updated_at = $2, \
+                review_opened_at = null, feedback_due_on = null \
          where id = $1",
     )
     .bind(id.as_uuid())
@@ -1314,6 +1363,8 @@ pub async fn release(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    // RACE-1: the time is taken after the lock, so it follows the commit order.
+    let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_release(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -1396,6 +1447,8 @@ pub async fn withdraw(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    // RACE-1: the time is taken after the lock, so it follows the commit order.
+    let now = history::after_lock(conn, project, now).await?;
     if let Err(code) = can_withdraw(&v.facts) {
         return Ok(Outcome::Refused(code));
     }

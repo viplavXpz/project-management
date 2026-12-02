@@ -711,6 +711,12 @@ async fn change_milestone(
         });
     }
 
+    // CLIENT-13: a drag must not leave the pending request un-approvable either.
+    if let (Some(_), Some(to)) = (&date_plan, dates)
+        && crate::milestones::strands_request(conn, id, to.end).await?
+    {
+        return Ok(ChangeOutcome::Refused("request_pending"));
+    }
     // Every check passed: write.
     let mut plan_status = plan;
     let mut shifted = 0u32;
@@ -1008,6 +1014,11 @@ async fn change_task(
             recorded,
             warnings: Vec::new(),
         });
+    }
+    if let Some(span) = date_plan.as_ref().and_then(|p| p.milestone_span)
+        && crate::milestones::strands_request(conn, parent.id, span.end).await?
+    {
+        return Ok(ChangeOutcome::Refused("request_pending"));
     }
     sqlx::query(
         "update app.tasks set planned_start = $2, planned_end = $3, assignee_user_id = $4 where id = $1",

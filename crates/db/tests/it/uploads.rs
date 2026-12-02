@@ -683,9 +683,11 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     let ahead = |file: FileId| {
         let w = &w;
         async move {
-            run(w, lead, async |c| db::files::get_for_media(c, p1, file).await)
-                .await
-                .map(|(f, _, _)| f.queue_ahead)
+            run(w, lead, async |c| {
+                db::files::get_for_media(c, p1, file).await
+            })
+            .await
+            .map(|(f, _, _)| f.queue_ahead)
         }
     };
     assert_eq!(ahead(small.file_id).await, Some(Some(0)));
@@ -697,9 +699,11 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
         .execute(&w.db.admin)
         .await
         .unwrap();
-    let (summary, _, _) = run(&w, lead, async |c| db::files::get_for_media(c, p1, big.file_id).await)
-        .await
-        .unwrap();
+    let (summary, _, _) = run(&w, lead, async |c| {
+        db::files::get_for_media(c, p1, big.file_id).await
+    })
+    .await
+    .unwrap();
     assert!(summary.reprocessing);
     assert_eq!(summary.queue_ahead, None);
 }

@@ -348,13 +348,10 @@ fn probe_summary(probe: Option<Value>) -> Option<Value> {
         }
     };
     // Videos: what the worker recorded, then ffprobe's first video stream and the container.
-    let video = map
-        .get("streams")
-        .and_then(Value::as_array)
-        .and_then(|s| {
-            s.iter()
-                .find(|s| s.get("codec_type").and_then(Value::as_str) == Some("video"))
-        });
+    let video = map.get("streams").and_then(Value::as_array).and_then(|s| {
+        s.iter()
+            .find(|s| s.get("codec_type").and_then(Value::as_str) == Some("video"))
+    });
     for key in ["codec", "rotation", "source_frames_declared"] {
         take(key, root.pointer(&format!("/xp/{key}")));
     }
@@ -376,8 +373,14 @@ fn probe_summary(probe: Option<Value>) -> Option<Value> {
     take("source_vertices", root.pointer("/model/source/vertices"));
     take("source_bytes", root.pointer("/model/source/bytes"));
     take("texture_count", root.pointer("/model/source/texture_count"));
-    take("max_texture_edge", root.pointer("/model/source/max_texture_edge"));
-    take("validator_warnings", root.pointer("/model/validator/warnings"));
+    take(
+        "max_texture_edge",
+        root.pointer("/model/source/max_texture_edge"),
+    );
+    take(
+        "validator_warnings",
+        root.pointer("/model/validator/warnings"),
+    );
     take("generator", root.pointer("/model/validator/generator"));
     Some(Value::Object(kept))
 }

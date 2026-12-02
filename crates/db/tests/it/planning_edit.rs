@@ -268,19 +268,23 @@ async fn finishing_early_is_allowed(pool: PgPool) {
     let w = world(pool).await;
     w.s.agree(w.delivery, d(12, 15)).await.unwrap();
     set_plan(&w, "confirmed").await;
+    // SPEC-1: a release finishes the delivery; the status write then passes the database guard.
+    w.s.released_final(w.delivery, 1, 1, w.lead).await.unwrap();
     let out = with_user(&w.db.app, w.lead, async |c| {
         db::milestones::set_status(c, w.delivery, WorkStatus::Done, t0()).await
     })
     .await
     .unwrap();
-    assert_eq!(out, StatusOutcome::Applied);
-    let delivered: Option<DateTime<Utc>> =
-        sqlx::query_scalar("select delivered_at from app.projects where id = $1")
-            .bind(w.project.as_uuid())
-            .fetch_one(&w.db.admin)
+    assert_eq!(out, StatusOutcome::Refused("delivery_by_release"));
+    with_user(&w.db.app, w.lead, async |c| {
+        sqlx::query("update app.milestones set status = 'done', completed_at = $2 where id = $1")
+            .bind(w.delivery.as_uuid())
+            .bind(t0())
+            .execute(&mut *c)
             .await
-            .unwrap();
-    assert_eq!(delivered, Some(t0()));
+    })
+    .await
+    .unwrap();
     assert_eq!(
         agreed(&w, w.delivery).await,
         Some(d(12, 15)),

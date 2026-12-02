@@ -26,7 +26,7 @@ use domain::capability::Cap;
 use domain::ids::{ClientCompanyId, ProjectId, TemplateId};
 use domain::planning::{
     Health, PlanStatus, PlanUpdate, ProjectFacts, Stage, Turn, client_health, client_overdue_days,
-    delivery_date, health, plan_update, stage, today_ist, turn, turn_due,
+    delivery_date, health, plan_update, stage, today_ist, turn, turn_due_with,
 };
 use domain::principal::{Principal, Side};
 use serde::{Deserialize, Serialize};
@@ -88,7 +88,9 @@ pub struct ProjectSummaryStudio {
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studio_note: Option<NoteView>,
-    /// When it is the client's turn and they hold a review: the earliest feedback due day.
+    /// When it is the client's turn: the earliest due day of what waits on them (reviews'
+    /// feedback days; a sent plan or a date-change request two working days after it was sent,
+    /// SPEC-3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_due_on: Option<NaiveDate>,
     /// Studio only (D21): how many days the client's feedback is overdue, when it is.
@@ -124,8 +126,9 @@ pub struct ProjectSummaryClient {
     pub delivery_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studio_note: Option<NoteView>,
-    /// When it is the client's turn and they hold a review: the earliest feedback due day
-    /// ("Feedback was due Tue 2 Dec": no health penalty, D21).
+    /// When it is the client's turn: the earliest due day of what waits on them (a review's
+    /// feedback day, "Feedback was due Tue 2 Dec": no health penalty, D21; a sent plan or a
+    /// date-change request two working days after it was sent, SPEC-3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_due_on: Option<NaiveDate>,
 }
@@ -160,7 +163,7 @@ fn compute(facts: &PlanFacts, today: NaiveDate) -> Computed {
         turn: turn(&f),
         delivery_date: delivery_date(&f),
         plan_update: plan_update(&f),
-        turn_due_on: turn_due(&f),
+        turn_due_on: turn_due_with(&f, &facts.waiting_due),
         client_overdue_days: client_overdue_days(&f, today),
     }
 }
@@ -179,6 +182,7 @@ fn empty_facts() -> PlanFacts {
         client_reviews: Vec::new(),
         rounds_used: 0,
         extra_rounds: 0,
+        waiting_due: Vec::new(),
     }
 }
 

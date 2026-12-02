@@ -540,3 +540,15 @@ Object.assign(MESSAGES, {
 	idempotency_key_reused: 'That request was already used for something else. Reload the page and try again.',
 	request_in_progress: 'That is still being saved. Wait a moment.'
 });
+
+// E2E fix round FX3: review, planning and concurrency rules
+Object.assign(MESSAGES, {
+	delivery_by_release:
+		'The final delivery is done when the masters are released to the client, and reopens only when they are withdrawn.',
+	milestone_changed: 'Someone else just changed this milestone. The page is refreshed; check it and try again.',
+	client_drafting:
+		'The client is writing feedback on the version they have now. Sharing a newer one discards their unsent comments.',
+	access_ends: 'Saving this ends someone’s access to the project. Confirm to go ahead.',
+	extra_round_waiting:
+		'Your extra round is waiting for the studio. You can send more feedback once they answer.'
+});

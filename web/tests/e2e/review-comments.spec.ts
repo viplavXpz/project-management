@@ -96,13 +96,16 @@ test('older_version_and_archived_are_read_only', async ({ page, request }) => {
 			data: { kind: 'review', milestone_id: f.milestone_id, copy_items_from: f.version_id }
 		})
 	).json();
-	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share`)).ok()).toBeTruthy();
+	// RACE-3: the client has unsent drafts, so a plain share is refused; the Lead discards them.
+	const plain = await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share`);
+	expect(await plain.json()).toEqual({ error: 'client_drafting' });
+	expect((await page.request.post(`/api/projects/${f.project_id}/versions/${v2.id}/share?discard_drafts=true`)).ok()).toBeTruthy();
 	await signInAs(page, f.client_lead!.email);
 	await openReview(page, f);
 	await expect(page.getByTestId('composer-closed')).toContainText('This is an earlier version.');
 	await expect(page.getByTestId('composer-closed').getByRole('link')).toHaveText('Comment on Version 2');
 	await expect(page.getByTestId('comment-bar')).toHaveCount(0);
-	await expect(page.getByTestId('comment-card')).toHaveCount(3);
+	await expect(page.getByTestId('comment-card')).toHaveCount(0);
 });
 
 test('phone_draft_at_375px', async ({ browser, request }) => {

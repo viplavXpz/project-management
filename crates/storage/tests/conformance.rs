@@ -711,5 +711,8 @@ async fn presigned_part_url_fixes_the_length() {
     let parts = store.list_parts(&key, &upload_id).await.expect("list");
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].size, 8);
-    store.abort_multipart(&key, &upload_id).await.expect("abort");
+    store
+        .abort_multipart(&key, &upload_id)
+        .await
+        .expect("abort");
 }

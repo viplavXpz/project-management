@@ -76,3 +76,22 @@ pub async fn put(conn: &mut PgConnection, c: &Calendar) -> Result<(), sqlx::Erro
     }
     Ok(())
 }
+
+/// The working weekdays and holiday dates of `studio`, for anyone of that studio, clients
+/// included (`app.studio_working_days`): the one due-day rule
+/// (`domain::needs_you::client_due_on`, SPEC-3) runs on the live calendar for every audience.
+/// A studio without a calendar row works Monday to Saturday.
+pub async fn working_days(
+    conn: &mut PgConnection,
+    studio: uuid::Uuid,
+) -> Result<(Vec<Weekday>, Vec<NaiveDate>), sqlx::Error> {
+    let row: Option<(Vec<i16>, Vec<NaiveDate>)> =
+        sqlx::query_as("select weekdays, holidays from app.studio_working_days($1)")
+            .bind(studio)
+            .fetch_optional(conn)
+            .await?;
+    let (days, holidays) = row.unwrap_or_else(|| (vec![1, 2, 3, 4, 5, 6], Vec::new()));
+    let mut weekdays: Vec<Weekday> = days.into_iter().filter_map(weekday_from_iso).collect();
+    weekdays.sort_by_key(|d| d.number_from_monday());
+    Ok((weekdays, holidays))
+}

@@ -1024,8 +1024,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_verify_otp",
         "can_create_projects",
         "client_draft_marks",
+        "client_has_drafts",
         "client_mate_user_ids",
         "client_review_started",
+        "close_extra_on_approval",
         "contact_eligible",
         "contact_eligible_raw",
         "contact_reaches_raw",
@@ -1037,8 +1039,10 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "current_user_has_studio_cap",
         "delivery_attempt",
         "delivery_start",
+        "discard_client_drafts",
         "gc_rejected_original",
         "guard_comment_insert",
+        "guard_delivery_milestone_status",
         "guard_plan_confirmed",
         "guard_version_item",
         "guard_version_update",
@@ -1118,6 +1122,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "recording_decision",
         "release_unassigned",
         "review_complete",
+        "review_complete_unscoped",
         "revoke_user_sessions",
         "role_is_builtin_admin",
         "set_pending_invitation_role",
@@ -1125,6 +1130,7 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "soft_delete_file",
         "soft_delete_slot",
         "soft_delete_version",
+        "studio_working_days",
         // FX5 (MEDIA-7): a cancelled upload takes the slot its begin created away again.
         "upload_release_slot",
         "upload_set_created_slot",
@@ -1195,6 +1201,9 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
             "live_prune",
             // Plan 6 x 7: the notifier's read of the project contact (xp_notifier only).
             "notify_project_contact",
+            // E2E FX3 (0033): asked by definer functions only.
+            "review_complete_unscoped",
+            "session_is_notifier",
         ];
         assert_eq!(
             app_exec,

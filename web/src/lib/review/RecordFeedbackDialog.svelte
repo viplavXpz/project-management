@@ -69,6 +69,9 @@
 	const kind = $derived(recordKind(shown, checks, approve));
 	const ANSWER_NOTICE = 'This is not a round: it records only what the client checked or approved.';
 
+	/** STUDIO-9: why Next is inactive, and the way on. */
+	const NOTHING_NOTICE = 'Nothing to record yet: tick what the client checked or approved, or log their comments first.';
+
 	async function next() {
 		message = '';
 		changedNote = '';
@@ -155,7 +158,7 @@
 			{/each}
 		</fieldset>
 	{/if}
-	<p><strong>{kind === 'round' ? recordNotice(panel.round_next) : kind === 'answer' ? ANSWER_NOTICE : ''}</strong></p>
+	<p id="record-kind-{versionId}"><strong>{kind === 'round' ? recordNotice(panel.round_next) : kind === 'answer' ? ANSWER_NOTICE : NOTHING_NOTICE}</strong></p>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
 		<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>
@@ -163,6 +166,7 @@
 			type="button"
 			class="btn primary"
 			aria-disabled={kind === 'nothing'}
+			aria-describedby="record-kind-{versionId}"
 			onclick={() => kind !== 'nothing' && next()}
 			data-testid="record-feedback-next">Next: how they agreed</button
 		>

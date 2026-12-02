@@ -34,7 +34,7 @@
 		type RoundPanelStudio
 	} from './dialogs';
 	import { addressedLine, agreedLine, dayMonth, recordLabel } from './round-lines';
-	import { noteDetail } from './review-rules';
+	import { approvedText, carriedText, noteDetail, recordAnswerOpen, recordApprovalItems } from './review-rules';
 
 	let {
 		projectId,
@@ -42,6 +42,7 @@
 		versionLabel,
 		milestoneName,
 		comments,
+		currentVersionId = null,
 		items,
 		canDecideExtra = false,
 		recordMin,
@@ -55,6 +56,8 @@
 		milestoneName: string;
 		/** The comments the page's store knows (to name the batch's ids in the dialogs). */
 		comments: ListedComment[];
+		/** The milestone's current version as the comments poll saw it (RACE-3): when it changes, the panel is read again. */
+		currentVersionId?: string | null;
 		items: ListedItem[];
 		/** The studio caller holds `extra_round.decide`. */
 		canDecideExtra?: boolean;
@@ -111,12 +114,15 @@
 	const signature = $derived(comments.map((c) => `${c.id}:${c.label}`).join('|'));
 	$effect(() => {
 		void signature;
+		void currentVersionId;
 		// A dialog that is open keeps the lists it showed: the send answers `batch_changed` if they moved.
 		if (sendOpen || approveOpen || recordOpen) return;
 		untrack(() => void refresh());
 	});
 	async function openDialog(which: 'send' | 'approve') {
 		await refresh();
+		// RACE-3: a newer version was shared meanwhile: the bar just lost its buttons.
+		if (!writable) return;
 		if (which === 'send') sendOpen = true;
 		else approveOpen = true;
 	}
@@ -139,11 +145,13 @@
 		if (!studio) return;
 		message = '';
 		const started = studio.client_started;
+		// D24/D39: one bit (app.client_review_started): no count, no content. STUDIO-9: the
+		// studio's own logged comments not recorded yet are named too.
+		const warnings = recordApprovalItems(started, studio.logged.length);
 		await recordDecision({
 			title: "Record the client's approval",
 			summary: `Approve ${versionLabel} of ${milestoneName} for the client?`,
-			// D24/D39: one bit (app.client_review_started): no count, no content.
-			items: started ? ['The client has started this review in the portal; anything they have not sent will not be sent.'] : undefined,
+			items: warnings.length > 0 ? warnings : undefined,
 			confirmLabel: 'Record approval',
 			min: recordMin,
 			submit: async (agreed) => {
@@ -173,11 +181,26 @@
 			{/if}
 			{#if client && client.addressed_total > 0}
 				<p class="hint" data-testid="addressed-line">{addressedLine(client.addressed_total, client.addressed_total + client.carried_open)}</p>
+				{#if client.carried_open_comments.length > 0}
+					<!-- CLIENT-3: which change is not made yet, and the version it was asked on. -->
+					<p class="hint" data-testid="carried-line">
+						{carriedText(client.carried_open_comments)}
+						{#each client.carried_open_comments.filter((c, i, all) => all.findIndex((o) => o.version_id === c.version_id) === i) as c (c.version_id)}
+							<a href={`/projects/${projectId}/versions/${c.version_id}`}>Open Version {c.version_client_number ?? ''}</a>
+						{/each}
+					</p>
+				{/if}
 			{/if}
 
 			{#if client}
 				{#if writable}
-					{#if client.powers.send}
+					{#if client.powers.send && panel.extra_pending}
+						<!-- CLIENT-8 (ruling): no further round while the extra round waits for the studio. -->
+						<button type="button" class="btn primary" disabled aria-describedby="extra-wait-{versionId}" data-testid="send-feedback">
+							Send feedback to studio{#if client.drafts.length > 0}&nbsp;({client.drafts.length}){/if}
+						</button>
+						<p class="hint" id="extra-wait-{versionId}">Your extra round is waiting for the studio. You can send more feedback once they answer.</p>
+					{:else if client.powers.send}
 						<button type="button" class="btn primary" onclick={() => openDialog('send')} data-testid="send-feedback">
 							Send feedback to studio{#if client.drafts.length > 0}&nbsp;({client.drafts.length}){/if}
 						</button>
@@ -194,9 +217,25 @@
 				{/if}
 			{:else if studio}
 				{#if writable && studio.may_record}
-					<button type="button" class="btn primary" onclick={() => (recordOpen = true)} data-testid="record-round">
+					{@const canRecord = recordAnswerOpen({
+						logged: studio.logged.length,
+						checkable: studio.checkable.length,
+						approvable: listed.filter((i) => !i.approved).length
+					})}
+					<button
+						type="button"
+						class="btn primary"
+						disabled={!canRecord}
+						aria-describedby={canRecord ? undefined : `nothing-logged-${versionId}`}
+						onclick={() => (recordOpen = true)}
+						data-testid="record-round"
+					>
 						{recordLabel(studio.round_next, studio.logged.length)}
 					</button>
+					{#if !canRecord}
+						<!-- STUDIO-9: nothing logged, nothing to check or approve: no dead-end dialog. -->
+						<p class="hint" id="nothing-logged-{versionId}">Log the client's comments on the version first, then record them.</p>
+					{/if}
 					<button
 						type="button"
 						class="btn secondary"
@@ -235,7 +274,7 @@
 							The studio recorded your approval on {dayMonth(client.approved.on)}; your unsent comments were not sent.
 						{/if}
 					{:else}
-						You approved this on {dayMonth(client.approved!.on)}.
+						{approvedText(client.approved!)}
 					{/if}
 				{:else if studio?.approved?.on_behalf}
 					Approved for the client by {studio.approved.on_behalf.recorded_by.name} · {agreedLine(studio.approved.on_behalf)}.
