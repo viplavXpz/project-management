@@ -185,18 +185,36 @@ async fn prefs_roundtrip_and_last_channel(pool: PgPool) {
         (StatusCode::UNPROCESSABLE_ENTITY, json!("last_channel"))
     );
 
-    // With the master WhatsApp switch off, WhatsApp does not count as a working channel.
-    w.call(
-        w.client,
-        Method::PUT,
-        "/api/me/notify/whatsapp",
-        Some(json!({"on": false})),
-    )
-    .await;
+    // SPEC-2: the master WhatsApp switch cannot go off while email is off for "recorded for
+    // you": WhatsApp is then the only way left.
+    let (status, body) = w
+        .call(
+            w.client,
+            Method::PUT,
+            "/api/me/notify/whatsapp",
+            Some(json!({"on": false})),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("last_channel"))
+    );
+    assert_eq!(w.settings(w.client).await["whatsapp"]["on"], true);
+    // With email back on it may.
     assert_eq!(
         w.pref(w.client, "recorded_for_you", "email", true).await.0,
         StatusCode::NO_CONTENT
     );
+    let (status, _) = w
+        .call(
+            w.client,
+            Method::PUT,
+            "/api/me/notify/whatsapp",
+            Some(json!({"on": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // With the master WhatsApp switch off, WhatsApp does not count as a working channel.
     let (status, body) = w.pref(w.client, "recorded_for_you", "email", false).await;
     assert_eq!(
         (status, body["error"].clone()),
@@ -555,4 +573,41 @@ async fn live_switches_follow_the_configuration(pool: PgPool) {
         (v["email_live"].clone(), v["whatsapp_live"].clone()),
         (json!(true), json!(true))
     );
+}
+
+/// SPEC-2: answering the first-sign-in notice with "turn WhatsApp off" is refused when email is
+/// off for "recorded for you"; the notice still counts as answered and WhatsApp stays on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn informed_off_keeps_whatsapp_when_it_is_the_last_channel(pool: PgPool) {
+    let w = world(pool).await;
+    assert_eq!(
+        w.pref(w.client, "recorded_for_you", "email", false).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let (status, body) = w
+        .call(
+            w.client,
+            Method::POST,
+            "/api/me/notify/informed",
+            Some(json!({"whatsapp_on": false})),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("last_channel"))
+    );
+    let s = w.settings(w.client).await;
+    assert_eq!(s["whatsapp"]["on"], true);
+    assert_eq!(s["whatsapp"]["informed"], true);
+    // Another person with email on: off works.
+    let (status, _) = w
+        .call(
+            w.lead,
+            Method::POST,
+            "/api/me/notify/informed",
+            Some(json!({"whatsapp_on": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(w.settings(w.lead).await["whatsapp"]["on"], false);
 }

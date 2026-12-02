@@ -16,6 +16,12 @@
 		<h1 data-testid="unsub-done">Done</h1>
 		<p>You will not get {what} from the studio portal any more. Everything else stays as it was.</p>
 		<p class="muted">You can change this any time in Notification settings after you sign in.</p>
+	{:else if form?.lastChannel}
+		<h1 data-testid="unsub-last-channel">We cannot stop these emails</h1>
+		<p>
+			They are the only way we can reach you about a decision recorded on your behalf. Sign in to the portal and
+			turn on another way of reaching you (WhatsApp) in Notification settings first.
+		</p>
 	{:else if !data.valid || form?.done === false}
 		<h1 data-testid="unsub-invalid">This link does not work</h1>
 		<p>It may be old or incomplete. Sign in to the portal and use Notification settings to choose what you get.</p>

@@ -9,8 +9,10 @@
 	was taken back by the studio on 4 Dec: …" under their released finals.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { api, postJson, sendJson } from '$lib/api/client';
 	import { DOWNLOAD_UNAVAILABLE, openHiddenFrame, saveFromUrl } from '$lib/media/download';
+	import { clientNotified, loadSending, type Sending } from '$lib/notify/sending';
 	import { formatInstant } from '$lib/format';
 	import { formatBytes } from '$lib/media/format';
 	import { codeText } from '$lib/admin/errors';
@@ -92,8 +94,12 @@
 		unavailable = null;
 	}
 
-	// P-6: releasing does not message anyone yet.
-	const NOT_NOTIFIED = 'The client isn’t notified automatically yet. Send them the link.';
+	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
+	let sending = $state<Sending | null>(null);
+	onMount(async () => {
+		sending = await loadSending();
+	});
+	const NOT_NOTIFIED = $derived(clientNotified(sending));
 
 	async function release(v: FinalVersionStudio, key: string) {
 		messages[key] = '';

@@ -222,6 +222,25 @@ pub fn delivery_date(f: &ProjectFacts) -> Option<NaiveDate> {
         .map(due)
 }
 
+/// The Monday to Sunday week containing `today` (IST calendar days): "this week" on the
+/// Projects home and in the daily digest alike (SPEC-11).
+pub fn week_of(today: NaiveDate) -> (NaiveDate, NaiveDate) {
+    use chrono::Datelike;
+    let monday = today - chrono::Days::new(u64::from(today.weekday().num_days_from_monday()));
+    (monday, monday + chrono::Days::new(6))
+}
+
+/// The delivery day of a project that is "due this week": not delivered yet, and its delivery
+/// date falls in [`week_of`] `today`. One definition for the Projects home counter and the
+/// digest's "Due this week" section (SPEC-11).
+pub fn delivery_due_this_week(f: &ProjectFacts, today: NaiveDate) -> Option<NaiveDate> {
+    if stage(f) == Stage::Delivered {
+        return None;
+    }
+    let (monday, sunday) = week_of(today);
+    delivery_date(f).filter(|d| *d >= monday && *d <= sunday)
+}
+
 text_enum!(
     /// What a change request asks the client to approve: a new agreed date, removing an agreed
     /// milestone, or making it internal (which drops its agreed date).

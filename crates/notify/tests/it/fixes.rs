@@ -331,9 +331,10 @@ async fn c5_a_reopen_before_the_current_version_is_not_a_new_cycle(pool: PgPool)
     let cal = notify::waiting::studio_calendar(&mut conn, w.s.id)
         .await
         .unwrap();
-    let waiting = notify::waiting::client_waiting(&mut conn, w.s.id, &cal.cal())
-        .await
-        .unwrap();
+    let waiting =
+        notify::waiting::client_waiting(&mut conn, w.s.id, &cal.cal(), chrono::Utc::now())
+            .await
+            .unwrap();
     let review: Vec<_> = waiting
         .iter()
         .filter(|x| x.kind == notify::waiting::WaitingKind::Review)

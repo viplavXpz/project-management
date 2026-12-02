@@ -2,10 +2,10 @@
 //! that is not is cancelled with a reason; its in-app notice stays.
 
 use chrono::{DateTime, Utc};
-use db::notify_side::{load_principals, reaches};
+use db::notify_side::{contacts, load_principals, reaches};
 use db::review_core::review_facts;
 use domain::ids::VersionId;
-use domain::notify::catalogue::{Channel, EventKey, spec};
+use domain::notify::catalogue::{Category, Channel, EventKey, spec};
 use domain::review::{ReviewState, review_state};
 use serde_json::Value;
 use sqlx::PgConnection;
@@ -17,7 +17,7 @@ use crate::deliver::SendRow;
 pub enum Relevance {
     True,
     /// `version_unshared | plan_answered | request_answered | no_longer_waiting |
-    /// note_replaced | no_longer_assigned | recipient_gone | muted`.
+    /// note_replaced | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
     Cancelled(&'static str),
 }
 
@@ -71,11 +71,37 @@ pub async fn assigned_items_left(
     Ok(left)
 }
 
+/// Whether the mute of `send`'s channel is overridden: its category keeps one channel and the
+/// other one cannot reach the person now ([`crate::fanout::last_channel_overrides_mute`]).
+async fn last_channel_in_force(
+    conn: &mut PgConnection,
+    send: &SendRow,
+    category: Category,
+    live: (bool, bool),
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    if !category.keeps_one_channel() {
+        return Ok(false);
+    }
+    let Some(contact) = contacts(conn, &[send.user], now).await?.pop() else {
+        return Ok(false);
+    };
+    Ok(crate::fanout::last_channel_overrides_mute(
+        live.0,
+        live.1,
+        &contact,
+        Some(category),
+        send.channel,
+    ))
+}
+
 /// Whether `send` is still worth sending at `now`.
 pub async fn still_true(
     conn: &mut PgConnection,
     send: &SendRow,
     now: DateTime<Utc>,
+    // Whether email and WhatsApp notifications are switched on (the channels' own switches).
+    live: (bool, bool),
 ) -> Result<Relevance, sqlx::Error> {
     // The recipient: still active, and still on the project.
     let found = load_principals(conn, &[send.user], now).await?;
@@ -105,22 +131,25 @@ pub async fn still_true(
         .bind(send.channel.as_str())
         .fetch_optional(&mut *conn)
         .await?;
-        if on == Some(false) {
+        // A mute does not hold when the person has no other way of hearing it (SPEC-2).
+        if on == Some(false) && !last_channel_in_force(conn, send, category, live, now).await? {
             return Ok(Relevance::Cancelled("muted"));
         }
     }
 
     // The subject, from the outbox row (pruned rows: nothing to re-check).
-    let subject: Option<(String, Option<Uuid>, Value)> = match send.outbox_id {
+    let subject: Option<(String, Option<Uuid>, Value, DateTime<Utc>)> = match send.outbox_id {
         Some(id) => {
-            sqlx::query_as("select action, subject_id, data from app.notify_outbox where id = $1")
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await?
+            sqlx::query_as(
+                "select action, subject_id, data, at from app.notify_outbox where id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?
         }
         None => None,
     };
-    let Some((_action, subject_id, data)) = subject else {
+    let Some((_action, subject_id, data, outbox_at)) = subject else {
         return Ok(Relevance::True);
     };
     Ok(match send.event {
@@ -196,8 +225,11 @@ pub async fn still_true(
         }
         // A day's list of reminders goes while anything on it still waits (delivery then says
         // only what still does).
-        EventKey::Reminder if send.batch_count > 1 => {
-            if crate::reminders::items_left(conn, send).await?.is_empty() {
+        EventKey::Reminder if send.batch_items.as_array().is_some_and(|a| !a.is_empty()) => {
+            if crate::reminders::items_left(conn, send, now)
+                .await?
+                .is_empty()
+            {
                 Relevance::Cancelled("no_longer_waiting")
             } else {
                 Relevance::True
@@ -210,14 +242,37 @@ pub async fn still_true(
             else {
                 return Ok(Relevance::True);
             };
-            if crate::waiting::still_waiting(conn, send.studio, project, key).await? {
+            if crate::waiting::still_waiting(conn, send.studio, project, key, now).await? {
                 Relevance::True
             } else {
                 Relevance::Cancelled("no_longer_waiting")
             }
         }
-        // Decisions, releases, withdrawals, the digest, clashes, alerts and tests are always
-        // true.
+        // Released, then taken back before the message went (held for quiet hours, an email
+        // pause): saying "ready to download" now would be false (NOTIFY-4).
+        EventKey::FinalsReleased => {
+            let Some(project) = send.project else {
+                return Ok(Relevance::True);
+            };
+            let label = data.get("label").and_then(Value::as_str);
+            let number = data.get("client_number").and_then(Value::as_i64);
+            let withdrawn: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.notify_outbox o                  where o.studio_id = $1 and o.project_id = $2 and o.source = 'history'                    and o.action = 'finals_withdrawn' and o.at > $3                    and (($4::text is not null and o.data ->> 'label' = $4)                      or ($5::bigint is not null and (o.data ->> 'client_number')::bigint = $5)))",
+            )
+            .bind(send.studio.as_uuid())
+            .bind(project.as_uuid())
+            .bind(outbox_at)
+            .bind(label)
+            .bind(number)
+            .fetch_one(&mut *conn)
+            .await?;
+            if withdrawn {
+                Relevance::Cancelled("finals_withdrawn")
+            } else {
+                Relevance::True
+            }
+        }
+        // Decisions, withdrawals, the digest, clashes, alerts and tests are always true.
         _ => Relevance::True,
     })
 }

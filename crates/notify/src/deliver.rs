@@ -283,6 +283,10 @@ fn build_email(
     let to_inbox = payload.get("inbox").and_then(Value::as_bool) == Some(true);
     let open = if to_inbox {
         origin.trim_end_matches('/').to_string()
+    } else if send.event == EventKey::Reminder && send.batch_count > 1 {
+        // A day's list of reminders: the button opens the home page, where everything that
+        // waits is listed; each line of the email links to its own item (SPEC-9).
+        format!("{}/", origin.trim_end_matches('/'))
     } else {
         // A message with no notice (the digest) opens the home page (QA-7).
         send.notice_id.map_or_else(
@@ -467,7 +471,7 @@ pub async fn deliver_once(
                 decided.push((send, None, Outcome::Failed("lease_lost".into())));
                 continue;
             }
-            match still_true(&mut conn, &send, now).await? {
+            match still_true(&mut conn, &send, now, (email_live, whatsapp_live)).await? {
                 Relevance::Cancelled(reason) => {
                     decided.push((send, None, Outcome::Cancelled(reason)));
                     continue;
@@ -480,20 +484,28 @@ pub async fn deliver_once(
                     send.payload = recount(&send, &left);
                 }
             }
-            // The day's reminders: only what still waits is said.
-            if send.event == EventKey::Reminder && send.batch_count > 1 {
-                let left = crate::reminders::items_left(&mut conn, &send).await?;
-                if left.len() != usize::try_from(send.batch_count).unwrap_or(0) {
-                    let first = text(&send.payload, "first_name");
-                    let fresh = crate::reminders::compose_batch(&left, &first);
-                    let project = send.payload.get("project").cloned();
-                    send.payload = fanout::payload(&fresh, &first, project.as_ref());
-                }
-            }
             let Some(contact) = contacts(&mut conn, &[send.user], now).await?.pop() else {
                 decided.push((send, None, Outcome::Cancelled("recipient_gone")));
                 continue;
             };
+            // The day's reminders: only what still waits is said, worded for the day it goes
+            // out (a message held or caught up later never says "due today" of yesterday).
+            if send.event == EventKey::Reminder {
+                let left = crate::reminders::items_left(&mut conn, &send, now).await?;
+                if !left.is_empty() {
+                    let first = text(&send.payload, "first_name");
+                    let days = fanout::DayCtx::at(&cfg.app_origin, contact.tz.as_deref(), now);
+                    let fresh = crate::reminders::compose_batch(
+                        &left,
+                        &first,
+                        days.origin,
+                        days.today,
+                        days.local_today,
+                    );
+                    let project = send.payload.get("project").cloned();
+                    send.payload = fanout::payload(&fresh, &first, project.as_ref());
+                }
+            }
             let to_inbox = send.payload.get("inbox").and_then(Value::as_bool) == Some(true);
             // C-1: quiet hours hold every send that falls due at night (a retry, a fallback, a
             // backlog), not only the first; the studio inbox's copy is the studio's.
@@ -833,6 +845,8 @@ async fn fallback(
         return Ok(false);
     }
     let paused = email_paused(conn, wa.studio).await?;
+    // SPEC-2: a category that keeps one channel never loses its only other one to a mute.
+    let ignore_mute = ignore_mute || wa.category.is_some_and(Category::keeps_one_channel);
     let skip = email_skip(email_live, c, wa.category, ignore_mute);
     if skip == Some("muted") {
         return Ok(false);
@@ -854,6 +868,8 @@ async fn fallback(
             held: paused,
             batch_key: None,
             batch_items: wa.batch_items.clone(),
+            // The fallback of a merged batch lists the same items (NOTIFY-14).
+            batch_count: wa.batch_count,
             fallback_of: Some(wa.id),
             payload: &wa.payload,
             now,

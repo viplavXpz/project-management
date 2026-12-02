@@ -107,7 +107,8 @@ async fn plan_sent_to_confirmers(pool: PgPool) {
     assert_eq!(n.3, "Kestrel film: the plan is ready for you to confirm");
     // QA-10: due two working days after sending (Tue 1 Dec -> Thu 3 Dec).
     assert_eq!(n.4, "Check the dates and confirm the plan by Thu 3 Dec.");
-    assert_eq!(n.5, format!("/projects/{}", w.project));
+    // SPEC-9: the plan on the project page.
+    assert_eq!(n.5, format!("/projects/{}#plan", w.project));
     assert_eq!(all.len(), 2);
 }
 
@@ -1099,7 +1100,11 @@ async fn assigned_to_you_comment_milestone_task(pool: PgPool) {
     assert!(titles.contains("KES: change #4 on Lighting is yours"));
     assert!(titles.contains("KES: Lighting is yours (1–10 Dec)"));
     assert!(titles.contains("KES: Grade is yours (3–5 Dec)"));
-    assert!(mine.iter().all(|n| n.5 == "/my-work"));
+    // SPEC-9: each lands on its own item of My work.
+    assert!(
+        mine.iter().all(|n| n.5.starts_with("/my-work#item-")),
+        "{mine:?}"
+    );
     // Batched per person and project: one email and one WhatsApp for the three items.
     let s = sends(&w).await;
     let email = of(&s, w.artist, "email");

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{NaiveDate, Utc, Weekday};
+use chrono::{DateTime, NaiveDate, Utc, Weekday};
 use db::client_progress::needs_facts_all;
 use domain::capability::Cap;
 use domain::ids::{ProjectId, StudioId, UserId, VersionId};
@@ -59,6 +59,9 @@ pub struct Waiting {
     pub version_number: Option<i32>,
     /// Who is reminded: the client people who can finish it, else everyone who sees it.
     pub to: Vec<UserId>,
+    /// Nobody at the client can finish it (no client lead on the project): `to` is everyone who
+    /// sees it, and the reminder says a client lead or the studio has to act (owner answer).
+    pub nobody_can_finish: bool,
 }
 
 impl Waiting {
@@ -192,6 +195,7 @@ impl Raw {
             milestone_position: self.milestone_position,
             reopen_epoch: self.reopen_epoch,
             version_number: self.version_number,
+            nobody_can_finish: self.finishers.is_empty(),
             // Plan 6 (P-2): the people who can finish it; when nobody at the client can, every
             // active client member who sees it (D18).
             to: if self.finishers.is_empty() {
@@ -237,9 +241,10 @@ async fn raw_waiting(
     conn: &mut PgConnection,
     studio: StudioId,
     project: Option<ProjectId>,
+    now: DateTime<Utc>,
 ) -> Result<Vec<Raw>, sqlx::Error> {
     let people = client_people(conn, studio, project).await?;
-    let principals = db::notify_side::load_principals(conn, &people, Utc::now()).await?;
+    let principals = db::notify_side::load_principals(conn, &people, now).await?;
     let mut items: BTreeMap<String, Raw> = BTreeMap::new();
     for p in principals.iter().filter(|p| p.side == Side::Client) {
         for f in needs_facts_all(conn, p).await? {
@@ -308,8 +313,9 @@ pub async fn client_waiting(
     conn: &mut PgConnection,
     studio: StudioId,
     cal: &Calendar<'_>,
+    now: DateTime<Utc>,
 ) -> Result<Vec<Waiting>, sqlx::Error> {
-    let mut out: Vec<Waiting> = raw_waiting(conn, studio, None)
+    let mut out: Vec<Waiting> = raw_waiting(conn, studio, None, now)
         .await?
         .into_iter()
         .map(|r| r.waiting(due_for(r.kind, r.since, r.feedback_due, cal)))
@@ -325,7 +331,8 @@ pub async fn still_waiting(
     studio: StudioId,
     project: ProjectId,
     key: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool, sqlx::Error> {
-    let items = raw_waiting(conn, studio, Some(project)).await?;
+    let items = raw_waiting(conn, studio, Some(project), now).await?;
     Ok(items.iter().any(|r| r.key() == key))
 }

@@ -159,7 +159,8 @@ async fn digest_sections_on_fixture(pool: PgPool) {
         texts(&s.at_risk),
         vec!["KES: late, Delivery was due Mon 7 Dec"]
     );
-    assert_eq!(texts(&s.due_this_week), vec!["KES: Grade due Thu 10 Dec"]);
+    // The Projects home's definition (SPEC-11): the project whose delivery falls in the week.
+    assert_eq!(texts(&s.due_this_week), vec!["KES: delivery due Mon 7 Dec"]);
     assert_eq!(
         texts(&s.recorded_yesterday),
         vec!["KES: confirmation of the plan for Kestrel film, recorded by Lena Lead"]

@@ -7,6 +7,7 @@ mod deliver;
 mod digest;
 mod fanout;
 mod fixes;
+mod fx4;
 mod outbox;
 mod plan6;
 mod recipients;

@@ -2169,6 +2169,9 @@
           },
           "403": {
             "description": "preview_read_only"
+          },
+          "422": {
+            "description": "last_channel"
           }
         },
         "security": [
@@ -2263,7 +2266,7 @@
             "description": "preview_read_only"
           },
           "422": {
-            "description": "no_phone"
+            "description": "no_phone | last_channel"
           }
         },
         "security": [
@@ -12161,6 +12164,7 @@
           "date_change_answered",
           "assigned_to_you",
           "dates_changed",
+          "no_longer_yours",
           "client_late",
           "recorded_by_colleague",
           "whatsapp_reply",

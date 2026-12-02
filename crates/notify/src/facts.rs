@@ -306,6 +306,10 @@ pub async fn load(
             let Some((milestone, Some(number), due_on)) = v else {
                 return Ok(None);
             };
+            // The day the reminders count from: a due day that is not a working day is the
+            // next working day, so the first message and the reminders agree (NOTIFY-11).
+            let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
+            let due_on = due_on.map(|d| domain::notify::remind::effective_due(d, &calendar.cal()));
             Some(Loaded {
                 else_client_all: true,
                 dedupe_by_subject: true,
@@ -433,7 +437,7 @@ pub async fn load(
                         span: None,
                     },
                     vec![Who::User(UserId(assignee))],
-                    "/my-work".into(),
+                    links::my_work_item(comment),
                 )
             })
         }
@@ -515,8 +519,40 @@ pub async fn load(
             };
             Some(Loaded {
                 batch_item: Some(item),
-                ..base(facts, vec![people], "/my-work".into())
+                ..base(facts, vec![people], links::my_work_item(subject))
             })
+        }
+        // The previous assignee of a task or milestone, in the app only.
+        EventKey::NoLongerYours => {
+            let (Some(label), Some(subject)) = (label, row.subject_id) else {
+                return Ok(None);
+            };
+            let task = row.action == "task.updated";
+            let from = if task {
+                uuid_at(&row.data, &["before", "assignee"])
+            } else {
+                uuid_at(&row.data, &["from"])
+            };
+            let Some(from) = from else {
+                return Ok(None);
+            };
+            let table = if task { "tasks" } else { "milestones" };
+            let name: Option<String> =
+                sqlx::query_scalar(&format!("select name from app.{table} where id = $1"))
+                    .bind(subject)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            let Some(name) = name else {
+                return Ok(None);
+            };
+            Some(base(
+                EventFacts::NoLongerYours {
+                    project: label,
+                    item: name,
+                },
+                vec![Who::User(UserId(from))],
+                "/my-work".into(),
+            ))
         }
         EventKey::PlanSent => {
             let (Some(p), Some(label)) = (project, label) else {
@@ -538,7 +574,7 @@ pub async fn load(
                         due_on: Some(plan_due),
                     },
                     vec![Who::ClientHolders(Cap::PlanConfirm)],
-                    links::project_page(p),
+                    links::plan_section(p),
                 )
             })
         }
@@ -571,7 +607,7 @@ pub async fn load(
                         reason,
                     },
                     vec![Who::ClientHolders(Cap::DateChangeDecide)],
-                    links::project_page(p),
+                    links::date_change_section(p, request),
                 )
             })
         }
@@ -731,7 +767,7 @@ pub async fn load(
                         reason: str_at(&row.data, &["reason"]).unwrap_or_default(),
                     },
                     who,
-                    links::project_page(p),
+                    links::finals_withdrawn_section(p),
                 )
             })
         }
@@ -963,7 +999,9 @@ pub async fn load(
                     days,
                     evidence,
                 },
-                vec![Who::StudioHolders(Cap::DateChangeRequest)],
+                // The people who can see delay flags (the app gates them by `delay_flag.view`),
+                // so the evidence goes to those who can read it (SPEC-10).
+                vec![Who::StudioHolders(Cap::DelayFlagView)],
                 links::project_page(p),
             ))
         }
@@ -1002,11 +1040,12 @@ pub async fn load(
             // is project-scoped, so it cannot name a studio-wide audience) get the notice and
             // the studio inbox the email.
             let mut contacts: Vec<UserId> = vec![];
+            let mut without_contact = false;
             for (id, _) in &projects {
-                if let Some(c) = project_contact(conn, ProjectId(*id)).await?
-                    && !contacts.contains(&c)
-                {
-                    contacts.push(c);
+                match project_contact(conn, ProjectId(*id)).await? {
+                    Some(c) if !contacts.contains(&c) => contacts.push(c),
+                    Some(_) => {}
+                    None => without_contact = true,
                 }
             }
             let single = match projects.as_slice() {
@@ -1014,10 +1053,18 @@ pub async fn load(
                 _ => None,
             };
             let inbox = contacts.is_empty();
+            // A reply about several projects: when some of them have no contact Lead, the
+            // people who run the studio hear it too, so no project's reply goes unread
+            // (SPEC-12).
+            let some_without = !inbox && without_contact;
             let who = if inbox {
                 vec![Who::StudioGlobal(Cap::NotifyDigest)]
             } else {
-                contacts.into_iter().map(Who::User).collect()
+                let mut who: Vec<Who> = contacts.into_iter().map(Who::User).collect();
+                if some_without {
+                    who.push(Who::StudioGlobal(Cap::NotifyDigest));
+                }
+                who
             };
             Some(Loaded {
                 project: single,

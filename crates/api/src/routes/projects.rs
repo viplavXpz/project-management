@@ -18,7 +18,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use db::audit::{AuditEntry, record};
 use db::projects::{ClientProject, NewProject, PlanFacts, ProjectPatch, StudioProject};
 use db::tx::with_user;
@@ -397,8 +397,7 @@ async fn counters(
         Ok::<_, ApiError>((rows, facts))
     })
     .await?;
-    let monday = today - chrono::Days::new(u64::from(today.weekday().num_days_from_monday()));
-    let sunday = monday + chrono::Days::new(6);
+    let (monday, sunday) = domain::planning::week_of(today);
     let mut out = Counters {
         waiting_on_client: 0,
         at_risk: 0,
