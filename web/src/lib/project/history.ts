@@ -1,6 +1,6 @@
 /**
- * The project history as sentences, per audience (Plan 3B D10). The client reads "by the studio
- * on your behalf" and never a studio person's name; the studio reads "for the client" and the
+ * The project history as sentences, per audience (Plan 3B D10). The client reads "on a call. Added
+ * by the studio" (by name only for the project's contact) and no other studio person's name; the studio reads "for the client" and the
  * recorder (named by the API, "Studio" without `people.view_artist_names`). Never "override" or
  * "proxy".
  */
@@ -90,7 +90,7 @@ function reviewTarget(f: ReviewEventFacts): string {
 
 /**
  * The review events of Plan 4 (D41). `who` is the decider as this audience reads it ("by Riya",
- * "by the studio on your behalf · agreed on a call", "for the client by Lena · …"); `studioName`
+ * "on a call. Added by the studio", "for the client by Lena · …"); `studioName`
  * is who acted for the studio's own events ("the studio" for clients, the person for the studio).
  */
 function reviewLine(
@@ -183,8 +183,11 @@ Note: ${n}`;
 function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 	const ob = e.on_behalf ?? null;
 	// Who decided, as the client reads it. The day is the entry's own (the column beside it).
+	// A recorded decision says how it was given and who added it, never that the client did it here.
+	const how = e.approved_how?.how === 'recorded' ? e.approved_how : null;
+	const added = ob ? recordedText(e.at, ob.agreed_on, today).replace(' · recorded', ',') : '';
 	const who = ob
-		? `by the studio on your behalf · agreed ${viaPhrase(ob.via)}${recordedText(e.at, ob.agreed_on, today)}`
+		? `${viaPhrase(ob.via)}. Added by ${how?.added_by ?? 'the studio'}${added}`
 		: e.by.side === 'client'
 			? `by ${e.by.name}`
 			: 'by the studio';
@@ -197,10 +200,10 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 		case 'date_change_declined': {
 			const verb = e.kind === 'date_change_approved' ? 'agreed' : 'declined';
 			const f = e.facts as DateChangeFacts;
-			return line(`${changeText(f, verb, today)} · ${who}`, reasonAndNote(f.reason, ob?.note));
+			return line(`${changeText(f, verb, today).replace(' → ', ' to ')}, ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`Final files released · ${finalName(e.facts as FinalsFacts)}`);
+			return line(`Final files released: ${finalName(e.facts as FinalsFacts)}`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
 			return line(`${finalName(f)} taken back by the studio`, quoted(f.reason));

@@ -92,13 +92,15 @@ test('client_uploads_a_brief_on_phone', async ({ page }, info) => {
 	await page.setViewportSize({ width: 375, height: 812 });
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}/brief`);
-	await page.getByLabel('Note for the next files (optional)').fill('Use the blue logo');
 	const path = info.outputPath('brief.pdf');
 	const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
 	writeFileSync(path, pdf);
 	const chooser = page.waitForEvent('filechooser');
-	await page.getByRole('button', { name: 'Choose files' }).click();
+	await page.getByRole('button', { name: 'Add files' }).click();
 	await (await chooser).setFiles(path);
+	// Said per file, before it goes: a client's note cannot be changed later.
+	await page.getByLabel(/^brief\.pdf, .* What is this\?/).fill('Use the blue logo');
+	await page.getByRole('button', { name: 'Add file' }).click();
 	const row = page.getByTestId('brief-row').filter({ hasText: 'brief.pdf' });
 	await expect(row).toBeVisible({ timeout: 60_000 });
 	await expect(row).toContainText('Riya');
@@ -134,7 +136,7 @@ test('client_sees_no_finals_before_release', async ({ page }) => {
 	await finalWithMaster(page);
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);
-	await expect(page.getByTestId('finals-empty')).toContainText('Your final files will appear here');
+	await expect(page.getByTestId('finals-empty')).toContainText('They come here');
 	await expect(page.getByRole('button', { name: /Download/ })).toHaveCount(0);
 	await expect(page.locator('body')).not.toContainText('grid_3000x2000.jpg');
 });
@@ -166,6 +168,8 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await open(page, `/projects/${seed.project_visible}/delivery`);
 	const item = page.getByTestId('final-item').filter({ hasText: 'Hero still' });
 	await expect(item).toContainText('Image');
+	// The old address landed on the one Files page.
+	await expect(page).toHaveURL(new RegExp(`/projects/${seed.project_visible}/files#finals$`));
 	// Clients never see the original file name.
 	await expect(page.locator('body')).not.toContainText('grid_3000x2000.jpg');
 	await needsRealStorage(page, file);
@@ -181,6 +185,29 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	// QA3-9: "Riya (client)", with the space.
 	await expect(log).toContainText('Riya (client)');
 	await expect(log.locator('time')).toHaveCount(1);
+});
+
+test('final_files_stand_on_the_project_page_and_stay_after_the_download', async ({ page }) => {
+	const { version, file } = await finalWithMaster(page);
+	expect((await page.request.post(`/api/projects/${seed.project_visible}/versions/${version}/release`)).ok()).toBeTruthy();
+	await needsRealStorage(page, file);
+	await signInAs(page, seed.client_email);
+	// One project: the home is its page, with the files on top and one tap to each.
+	await open(page, '/');
+	const card = page.getByTestId('finals-card');
+	await expect(card.getByRole('heading')).toHaveText('Your final files are ready');
+	await expect(card).toContainText(/\d+(\.\d)? KB/);
+	await expect(page.locator('body')).not.toContainText('grid_3000x2000.jpg');
+	const download = page.waitForEvent('download');
+	await card.getByRole('button', { name: 'Download, Hero still' }).click();
+	expect(readFileSync((await (await download).path())!).equals(readFileSync(FIXTURE_ORIGINAL))).toBeTruthy();
+	await expect(card.getByRole('button', { name: 'Download again, Hero still' })).toBeVisible();
+	// The next visit: one line, and still there.
+	await page.reload();
+	await page.locator('html[data-hydrated]').waitFor();
+	await expect(card).toContainText('Download started');
+	await card.getByRole('button', { name: 'Download again' }).click();
+	await expect(card.getByRole('button', { name: 'Download again, Hero still' })).toBeVisible();
 });
 
 test('admin_replays_a_dead_job', async ({ page }) => {

@@ -90,7 +90,8 @@ async function recordApproval(req: APIRequestContext, requestId: string, via: st
 	expect(res.status(), `record decision: ${await res.text()}`).toBe(204);
 }
 
-const history = (page: Page) => page.getByRole('region', { name: 'History' });
+const historyPage = () => `${projectPage()}/history`;
+const history = (page: Page) => page.getByRole('list', { name: 'History' });
 
 test('client_sees_a_recorded_confirmation_in_history_on_a_phone', async ({ page, browser }) => {
 	const lead = await leadPage(browser);
@@ -98,21 +99,22 @@ test('client_sees_a_recorded_confirmation_in_history_on_a_phone', async ({ page,
 	await recordConfirmation(lead.request, plan_version!, 'call', 'Riya agreed the dates on the Monday call.');
 
 	await signInAs(page, seed.client_email);
-	await open(page, projectPage());
+	await open(page, historyPage());
 	const today = day(todayIst());
 	const entry = history(page).getByRole('listitem').first();
-	await expect(entry).toContainText('Plan confirmed by the studio on your behalf · agreed on a call');
+	await expect(entry).toContainText('Plan confirmed on a call. Added by the studio');
 	// The day is the entry's own column, never said twice on the line.
-	await expect(entry.locator('time')).toHaveText(today);
+	await expect(entry.locator('time')).toContainText(today);
 	await expect(entry.locator('.line')).not.toContainText(today);
 	await expect(entry).toContainText('“Riya agreed the dates on the Monday call.”');
-	await expect(entry).toContainText('On your behalf');
+	expect(await page.locator('body').innerText()).not.toContain('Lena');
+	await open(page, projectPage());
 	// The plan line says how it was confirmed, with the note.
 	const planLine = page.getByTestId('plan-confirmed');
-	await expect(planLine).toContainText(`Confirmed by the studio on your behalf · agreed on a call, ${today}`);
+	await expect(planLine).toContainText(new RegExp(`Dates agreed on a call, \\w{3} ${today}\\. Added by the studio`));
 	await expect(planLine).toContainText('Riya agreed the dates on the Monday call.');
 	// Nothing waits for the client any more.
-	await expect(page.getByRole('heading', { name: 'Nothing is waiting for you' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Nothing for you right now' })).toBeVisible();
 	await expect(page.getByTestId('action-plan')).toHaveCount(0);
 	// Never the studio person who recorded it.
 	const text = await page.locator('body').innerText();
@@ -128,20 +130,21 @@ test('client_sees_own_and_recorded_decisions_in_order @ci', async ({ page, brows
 	await recordApproval(lead.request, request_id!, 'email', 'Riya approved the new date by email.');
 
 	await signInAs(page, seed.client_email);
-	await open(page, projectPage());
+	await open(page, historyPage());
 	const today = day(todayIst());
 	const entries = history(page).getByRole('listitem');
 	await expect(entries).toHaveCount(2);
 	// Newest first: the recorded approval, then Riya's own confirmation.
 	await expect(entries.nth(0)).toContainText(
-		'New date for Final delivery agreed: 20 Mar 2030 → 27 Mar 2030 · by the studio on your behalf · agreed by email'
+		'New date for Final delivery agreed: 20 Mar 2030 to 27 Mar 2030, by email. Added by the studio'
 	);
 	await expect(entries.nth(0)).toContainText('“Riya approved the new date by email.”');
-	await expect(entries.nth(0)).toContainText('On your behalf');
 	await expect(entries.nth(1)).toContainText('Plan confirmed by Riya');
-	await expect(entries.nth(1).locator('time')).toHaveText(today);
-	await expect(entries.nth(1)).not.toContainText('On your behalf');
-	// The old "Date changes" list is gone; the decision is no longer waiting.
+	await expect(entries.nth(1).locator('time')).toContainText(today);
+	await expect(entries.nth(1)).not.toContainText('Added by');
+	expect(await page.locator('body').innerText()).not.toContain('Lena');
+	await open(page, projectPage());
+	// The decision is no longer waiting.
 	await expect(page.getByRole('region', { name: 'Date changes' })).toHaveCount(0);
 	await expect(page.getByTestId('action-date-change')).toHaveCount(0);
 	expect(await page.locator('body').innerText()).not.toContain('Lena');
@@ -175,7 +178,7 @@ test('client_sees_the_milestone_of_an_early_shared_version', async ({ page, brow
 	// The rest of the never-sent plan stays the studio's: no progress line.
 	await open(page, projectPage());
 	await expect(page.getByText('The studio is still planning this project.')).toBeVisible();
-	await expect(page.getByRole('region', { name: 'Where things stand' }).getByRole('listitem')).toHaveCount(0);
+	await expect(page.getByTestId('step')).toHaveCount(0);
 	await lead.context().close();
 });
 
@@ -194,8 +197,8 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	await signInAs(page, seed.client_email);
 	await open(page, projectPage());
 	// P-2: she was the only lead, so no active client lead remains: the studio is waiting.
-	await expect(page.getByTestId('action-plan')).toContainText('Waiting for the studio to hear from your team');
-	await expect(page.getByRole('button', { name: 'Confirm plan' })).toHaveCount(0);
+	await expect(page.getByTestId('action-plan')).toContainText('No one on your side can confirm the dates here. Ask the studio.');
+	await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0);
 
 	// The plan is agreed (recorded); then the studio asks to move a date.
 	await recordConfirmation(lead.request, plan_version!, 'meeting', 'Agreed in the kickoff meeting.');
@@ -206,8 +209,8 @@ test('reviewer_reads_who_confirms', async ({ page, browser }) => {
 	});
 	expect(asked.status()).toBe(201);
 	await open(page, projectPage());
-	await expect(page.getByTestId('action-date-change')).toContainText('Waiting for the studio to hear from your team');
-	await expect(page.getByRole('button', { name: 'Decline' })).toHaveCount(0);
+	await expect(page.getByTestId('action-date-change')).toContainText('No one on your side can answer this here. Ask the studio.');
+	await expect(page.getByRole('button', { name: /^No, / })).toHaveCount(0);
 	await lead.context().close();
 });
 
@@ -225,7 +228,7 @@ test('client_history_axe_clean', async ({ browser }) => {
 	const ctx = await browser.newContext({ baseURL: WEB, viewport: { width: 375, height: 812 } });
 	const page = await ctx.newPage();
 	await signInAs(page, seed.client_email);
-	await open(page, projectPage());
+	await open(page, historyPage());
 	await expect(history(page).getByRole('listitem')).toHaveCount(2);
 	const result = await new AxeBuilder({ page })
 		.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -241,7 +244,7 @@ test('client_history_no_horizontal_scroll_at_375px', async ({ page, browser }) =
 		`Riya approved the new date on WhatsApp after the review: ${'x'.repeat(80)} and the rest of the note runs on for a while.`
 	);
 	await signInAs(page, seed.client_email);
-	await open(page, projectPage());
+	await open(page, historyPage());
 	await expect(history(page).getByRole('listitem')).toHaveCount(2);
 	const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 	expect(fits, 'no horizontal scrolling at 375px').toBe(true);

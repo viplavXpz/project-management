@@ -8,7 +8,6 @@ import type {
 	DateChange,
 	DelayFlag,
 	HistoryEntryStudio,
-	PeopleClient,
 	PeopleStudio,
 	Person,
 	StudioMilestone,
@@ -16,6 +15,7 @@ import type {
 	StudioProject,
 	StudioProjectPerson
 } from '$lib/project/types';
+import type { PlanQuestion, ReviewStateClient } from '$lib/client/types';
 import type { ClientProgress } from '$lib/home/types';
 import type { PageServerLoad } from './$types';
 
@@ -82,11 +82,13 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 	// focus now; Plan 7's live updates later).
 	depends('app:client-progress');
 	const project = (await get<ClientProject>(''))!;
-	const [milestones, plan, dateChanges, projectPeople, progress] = await Promise.all([
+	const [milestones, plan, dateChanges, review, questions, progress] = await Promise.all([
 		get<ClientMilestone[]>('/milestones').then((x) => x ?? []),
 		get<ClientPlan>('/plan').then((x) => x!),
 		get<DateChange[]>('/date-changes').then((x) => x ?? []),
-		caps.has('client.invite') ? get<PeopleClient>('/people', true) : null,
+		// How each review was approved (in the portal, or added by the studio), and reopened ones.
+		get<ReviewStateClient>('/review', true),
+		project.plan_status === 'sent' ? get<PlanQuestion[]>('/plan/questions', true).then((x) => x ?? []) : [],
 		// What waits on the client (the server's one rule, Plan 6 D7) and where things stand: the
 		// newest five history entries come with it (D14); the full history has its own page.
 		get<ClientProgress>('/progress').then((x) => x!)
@@ -98,7 +100,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 		milestones,
 		plan,
 		dateChanges,
-		projectPeople,
+		review,
+		questions,
 		progress,
 		can
 	};

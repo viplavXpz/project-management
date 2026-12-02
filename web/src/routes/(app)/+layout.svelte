@@ -23,6 +23,7 @@
 	import { healthDot, refreshHealthDot } from '$lib/admin/health-dot.svelte';
 	import { adminMenuLabel } from '$lib/admin/health';
 	import { page } from '$app/state';
+	import Loading from '$lib/client/Loading.svelte';
 
 	let { data, children } = $props();
 
@@ -120,6 +121,7 @@
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />
+	{#if data.me.side === 'client'}<Loading />{/if}
 	{#if whatsappPhone !== null}
 		<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 	{/if}

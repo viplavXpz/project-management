@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ClientProject from '$lib/project/ClientProject.svelte';
+	import ClientProject from '$lib/client/ClientProject.svelte';
 	import StudioProject from '$lib/project/StudioProject.svelte';
 	import ProjectReview from '$lib/review/ProjectReview.svelte';
 	import StudioPeople from '$lib/project/StudioPeople.svelte';
@@ -36,18 +36,19 @@
 		{#if data.studioPeople}
 			<StudioPeople projectId={data.id} people={data.studioPeople} />
 		{/if}
+		<ProjectReview projectId={data.id} audience={data.side} can={data.can} />
 	{:else}
 		<ClientProject
 			id={data.id}
-			projectPeople={data.projectPeople}
 			project={data.project}
 			progress={data.progress}
 			milestones={data.milestones}
 			plan={data.plan}
 			dateChanges={data.dateChanges}
+			review={data.review}
+			questions={data.questions}
 			can={data.can}
 		/>
 	{/if}
-	<ProjectReview projectId={data.id} audience={data.side} can={data.can} />
 {/key}
 

@@ -93,11 +93,11 @@ test("unsubscribe_page_mutes_category", async ({ page, request }) => {
   // The same link posted by a mail client (one click) is accepted too, and a damaged one is not.
   const again = await request.post(`${API}${api_path}`);
   expect(again.status()).toBe(204);
-  const broken = await request.post(`${API}${api_path.replace(/t=./, "t=x")}`);
+  const broken = await request.post(`${API}${api_path.replace(/t=./, (m) => (m === "t=x" ? "t=y" : "t=x"))}`);
   expect(broken.status()).toBe(404);
 
   // A damaged link says so at once, with nothing to click.
-  const bad = await page.goto(path.replace(/t=./, "t=x"));
+  const bad = await page.goto(path.replace(/t=./, (m) => (m === "t=x" ? "t=y" : "t=x")));
   expect(bad?.status()).toBe(200);
   await expect(page.getByTestId("unsub-invalid")).toBeVisible();
 });

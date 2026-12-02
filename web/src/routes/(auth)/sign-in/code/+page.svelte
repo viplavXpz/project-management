@@ -13,6 +13,8 @@
 	let busy = $state(false);
 	let message = $state('');
 	let notice = $state('');
+	/** The code was not checked (no network, a wait): it is kept, so it can be sent again by hand. */
+	let again = $state(false);
 	let secondsLeft = $state(RESEND_AFTER_SECONDS);
 	// Disabled until the page is interactive, so a native submit can never put the code in the URL.
 	let ready = $state(false);
@@ -48,12 +50,19 @@
 		if (busy || code.length !== 6) return;
 		busy = true;
 		message = '';
+		notice = '';
+		again = false;
 		try {
 			const res = await postJson(fetch, '/api/auth/code/verify', {
 				challenge_id: challengeId,
 				code
 			});
 			if (res.status === 204) {
+				try {
+					sessionStorage.removeItem('xp_signin');
+				} catch {
+					// Nothing was kept then.
+				}
 				await goto(returnTo);
 				await invalidateAll();
 				return;
@@ -63,9 +72,17 @@
 			if (res.status === 429 && body?.error === 'rate_limited' && body?.limit === 'signin') {
 				// The code was not checked: keep it, so it can be sent again after the wait.
 				message = signInWaitText(Number(body.retry_after) || 15);
+				again = true;
 				input?.focus();
 				return;
 			}
+			if (res.status >= 500) {
+				message = 'Something went wrong. Please try again in a moment.';
+				again = true;
+				return;
+			}
+			// A new code is offered at once, without the usual wait.
+			secondsLeft = 0;
 			message =
 				body?.error === 'too_many_attempts'
 					? TOO_MANY_CODES_TEXT
@@ -74,6 +91,7 @@
 			input?.focus();
 		} catch {
 			message = 'We could not reach the server. Check your connection and try again.';
+			again = true;
 		} finally {
 			busy = false;
 		}
@@ -83,11 +101,12 @@
 	 *  `maxlength`: a pasted "123 456" must reach this before anything is cut off. */
 	function onInput() {
 		code = code.replace(/\D/g, '').slice(0, 6);
+		again = false;
 		if (code.length === 6) void verify();
 	}
 
 	async function resend() {
-		let saved: { identifier: string; channel: string } | null = null;
+		let saved: { identifier: string } | null = null;
 		try {
 			saved = JSON.parse(sessionStorage.getItem('xp_signin') ?? 'null');
 		} catch {
@@ -99,18 +118,21 @@
 		}
 		notice = '';
 		message = '';
-		const res = await postJson(fetch, '/api/auth/code/request', saved);
-		if (res.status === 202) {
+		try {
+			const res = await postJson(fetch, '/api/auth/code/request', { identifier: saved.identifier });
+			if (res.status !== 202) throw new Error(String(res.status));
 			challengeId = (await res.json()).challenge_id;
 			// Keep the address bar in step, so a reload checks the code against the new request.
 			await goto(
 				`/sign-in/code?challenge=${encodeURIComponent(challengeId)}&return_to=${encodeURIComponent(returnTo)}`,
 				{ replaceState: true }
 			);
-			notice = 'We sent a new code.';
+			notice = 'We sent a new code. Only the newest one works.';
+			code = '';
 			startCountdown();
-		} else {
-			message = 'Something went wrong. Please try again in a moment.';
+			input?.focus();
+		} catch {
+			message = 'The code was not sent. Check your connection and try again.';
 		}
 	}
 </script>
@@ -120,13 +142,9 @@
 </svelte:head>
 
 <h1>Enter your code</h1>
-<p class="muted">
-	We sent a 6-digit code{sentTo ? ` to ${sentTo}` : ""}. It works for 10 minutes. If it doesn't arrive, check the
-	address or number and ask for a new one.
-</p>
+<p class="to">We sent it {#if sentTo}to <strong>{sentTo}</strong>{:else}to the address you gave{/if}.</p>
 
 <form
-	class="card"
 	onsubmit={(e) => {
 		e.preventDefault();
 		void verify();
@@ -143,40 +161,60 @@
 		inputmode="numeric"
 		autocomplete="one-time-code"
 		pattern="[0-9]*"
-		aria-describedby="code-help"
+		aria-invalid={message ? 'true' : undefined}
+		aria-describedby={message ? 'code-error' : undefined}
 	/>
-	<p id="code-help" class="muted small">Paste it, type it, or tap the code your phone suggests.</p>
 	{#if message}
-		<p class="error-text" role="alert">{message}</p>
+		<p class="error-text" role="alert" id="code-error">{message}</p>
 	{/if}
-	{#if notice}
-		<p role="status">{notice}</p>
+	<p role="status">{busy ? 'Checking the code' : notice}</p>
+	<!-- Six digits send themselves; the button is only for a code that did not get there. -->
+	{#if again}
+		<button class="btn" type="submit" disabled={!ready} aria-disabled={busy ? 'true' : undefined}>Try again</button>
 	{/if}
-	<button class="btn wide" type="submit" disabled={busy || !ready || code.length !== 6}>Continue</button>
-	<button class="btn secondary wide" type="button" disabled={secondsLeft > 0} onclick={resend}>
-		{secondsLeft > 0 ? `Resend code in ${secondsLeft}s` : 'Resend code'}
+	<button class="btn text" type="button" disabled={!ready || secondsLeft > 0} onclick={resend}>
+		{secondsLeft > 0 ? `Send again in ${secondsLeft}s` : 'Send again'}
 	</button>
 </form>
 
+<p>No code after 2 minutes? Use the address your invitation came to. An invitation lasts 7 days; after that, ask the person who invited you for a new one.</p>
 <p><a href={`/sign-in?return_to=${encodeURIComponent(returnTo)}`}>Use a different email or number</a></p>
 
 <style>
-	label {
-		display: block;
-		margin-bottom: var(--space-2);
+	.to strong {
 		color: var(--text-strong);
+		overflow-wrap: anywhere;
+	}
+	form {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-1);
+		margin-top: var(--space-5);
+	}
+	label {
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.code {
-		font-size: 1.6rem;
-		letter-spacing: 0.4em;
+		min-height: 60px;
+		/* 16px or more: iOS does not zoom in. */
+		font-size: 26px !important;
+		letter-spacing: 0.3em;
 		text-align: center;
 		font-variant-numeric: tabular-nums;
 	}
-	.small {
-		font-size: 13px;
+	form p {
+		margin: 0;
 	}
-	.wide {
+	.btn:not(.text) {
 		width: 100%;
-		margin-top: var(--space-3);
+	}
+	.btn.text {
+		padding: 0;
+	}
+	p a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit);
 	}
 </style>

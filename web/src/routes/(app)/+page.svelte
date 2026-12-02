@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ClientHome from '$lib/home/ClientHome.svelte';
+	import ClientHome from '$lib/client/ClientHome.svelte';
 	import StudioProjects from '$lib/home/StudioProjects.svelte';
 
 	let { data } = $props();

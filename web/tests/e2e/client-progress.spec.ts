@@ -53,19 +53,41 @@ test.describe('small world', () => {
 		fx = await seedWith(request, { size: 'small' });
 	});
 
-	test('shows_next_from_us_and_latest_seen', async ({ page }) => {
+	test('shows_next_from_us_and_one_row_per_step', async ({ page }) => {
 		await signInAs(page, fx.client_lead_email);
 		await open(page, `/projects/${fx.projects.alpha}`);
-		const stand = page.getByTestId('where-things-stand');
 		// Hero film is with the client, so the studio's next is the extra review, placed before the
 		// delivery because the delivery's move waits for the client (CLIENT-13; dates are today-relative).
-		await expect(stand.getByTestId('next-from-us')).toHaveText(/^Next from us: Extra review · (◆ )?\w{3} \d{1,2} \w{3}$/);
-		await expect(stand.getByTestId('latest-seen')).toContainText(
-			/^Latest seen: Version 1 of Hero film, shared \d{1,2} \w{3} · waiting on you/
-		);
-		await expect(stand.getByRole('link', { name: 'Open' })).toHaveAttribute('href', /\/versions\/[0-9a-f-]{36}$/);
-		await expect(stand).not.toContainText(/overdue|\blate\b/i);
+		await expect(page.getByTestId('next-from-us')).toHaveText(/^Next from us: Extra review, \w{3} \d{1,2} \w{3}( \d{4})?$/);
+		const steps = page.getByTestId('step');
+		await expect(steps).toHaveCount(4);
+		await expect(steps.filter({ hasText: 'Extra review' })).toContainText('not agreed yet');
+		await expect(steps.filter({ hasText: 'Final delivery' })).not.toContainText('not agreed yet');
+		// An internal step has a name and a state, never a date.
+		await expect(steps.filter({ hasText: 'Modelling' })).not.toContainText(/\d/);
+		await expect(page.locator('main')).not.toContainText(/overdue|\blate\b|at risk/i);
 		expect(await noHorizontalScroll(page)).toBe(true);
+	});
+
+	test('late_has_its_one_sentence_and_never_at_risk', async ({ page, browser }) => {
+		const lead = await (await browser.newContext({ baseURL: WEB })).newPage();
+		await signInAs(lead, fx.lead_email);
+		const note = await lead.request.put(`/api/projects/${fx.projects.beta}/note`, { data: { body: 'The wax needed a second pass.' } });
+		expect(note.status()).toBe(204);
+		await lead.context().close();
+		await signInAs(page, fx.client_lead_email);
+		const html = await (await page.request.get(`/projects/${fx.projects.beta}`)).text();
+		expect(html).toContain('The wax needed a second pass.');
+		// The development server also inlines the app's own styles, which name the studio's states.
+		const sent = html.replace(/<style[\s\S]*?<\/style>/g, '');
+		expect(sent).not.toMatch(/at_risk|at risk/i);
+		await open(page, `/projects/${fx.projects.beta}`);
+		await expect(page.getByTestId('late')).toHaveText(
+			/^\s*Late\s+Look review was agreed for \w{3} \d{1,2} \w{3}\. The wax needed a second pass\.$/
+		);
+		// Said once: not again as a note from the studio.
+		await expect(page.getByTestId('studio-note')).toHaveCount(0);
+		await expect(page.getByTestId('step').filter({ hasText: 'Look review' })).toContainText('Late');
 	});
 
 	test('withdrawn_final_line_on_project_page', async ({ page }) => {
@@ -83,18 +105,19 @@ test.describe('small world', () => {
 		await expect(page.locator('#finals-withdrawn')).toHaveCount(0);
 	});
 
-	test('recorded_entry_badge_reads_on_your_behalf', async ({ page, request }) => {
+	test('recorded_approval_is_never_the_readers_own', async ({ page, request }) => {
 		fx = await seedWith(request, { size: 'small' }, 'record_approval');
 		await signInAs(page, fx.client_lead_email);
 		await open(page, `/projects/${fx.projects.alpha}`);
-		const first = page.getByRole('region', { name: 'History' }).getByRole('listitem').first();
-		await expect(first).toContainText('On your behalf');
-		await expect(first).toContainText('approved by the studio on your behalf');
+		const step = page.getByTestId('step').filter({ hasText: 'Hero film' });
+		await expect(step.getByTestId('approved-how')).toHaveText(/^Approved on a call, .+\. Added by the studio$/);
+		await expect(step).toContainText('Agreed on the review call.');
+		await expect(page.locator('body')).not.toContainText('by you');
+		await page.getByRole('link', { name: 'History' }).click();
+		const first = page.getByRole('list', { name: 'History' }).getByRole('listitem').first();
+		await expect(first).toContainText('approved on a call. Added by the studio');
 		await expect(first).toContainText('Agreed on the review call.');
-		await expect(first).not.toContainText('Lena');
-		await expect(page.getByTestId('latest-seen')).toContainText(
-			'approved by the studio on your behalf · agreed on a call'
-		);
+		await expect(page.locator('body')).not.toContainText('Lena');
 	});
 
 	test('progress_phone_axe_clean', async ({ browser }) => {
@@ -102,7 +125,7 @@ test.describe('small world', () => {
 		const page = await ctx.newPage();
 		await signInAs(page, fx.client_lead_email);
 		await open(page, `/projects/${fx.projects.beta}`);
-		await expect(page.getByTestId('where-things-stand')).toBeVisible();
+		await expect(page.getByTestId('late')).toBeVisible();
 		const result = await new AxeBuilder({ page })
 			.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
 			.analyze();
@@ -128,12 +151,10 @@ test.describe('big world', () => {
 		return [...first, ...rest].map((e) => e.id);
 	}
 
-	test('recent_five_and_see_all_history', async ({ page }) => {
+	test('the_whole_history_has_its_own_page', async ({ page }) => {
 		await signInAs(page, fx.client_lead_email);
 		await open(page, `/projects/${fx.long_run}`);
-		const recent = page.getByRole('region', { name: 'History' }).getByRole('listitem');
-		await expect(recent).toHaveCount(5);
-		await page.getByTestId('see-all-history').click();
+		await page.getByRole('link', { name: 'History' }).click();
 		await expect(page).toHaveURL(new RegExp(`/projects/${fx.long_run}/history$`));
 		await page.locator('html[data-hydrated]').waitFor();
 		const all = page.locator('ol.history > li');
@@ -175,7 +196,7 @@ test.describe('big world', () => {
 		await open(page, '/');
 		const card = page.getByTestId('project-card').filter({ hasText: 'Long run' });
 		await expect(card).toBeVisible();
-		await expect(card).toContainText(/\d+ of \d+ done/);
+		await expect(card).toContainText(/We deliver|Delivery date/);
 		expect(await noHorizontalScroll(page)).toBe(true);
 	});
 

@@ -1,0 +1,282 @@
+<script lang="ts">
+	/**
+	 * The dates to confirm, in one card with every date question that is open: each step has one
+	 * line and one date. Where the studio asks for another one, Yes and No stand in that line with
+	 * equal weight; the confirm button then sends the plan and those answers together.
+	 * "Something doesn't work" sends the studio a question; the plan stays as it was sent.
+	 */
+	import { rowDay } from '$lib/format';
+	import type { NeedItem } from '$lib/home/types';
+	import type { ClientPlan, DateChange } from '$lib/project/types';
+	import { keepDraft, readDraft } from '$lib/review/draft-store';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { onMount } from 'svelte';
+	import { changeQuestion } from './words';
+	import type { PlanQuestion } from './types';
+
+	type Row = NonNullable<ClientPlan['snapshot']>['milestones'][number];
+	type Ask = { need: NeedItem; change: DateChange };
+
+	let { id, userId, rows, newNames, asks, questions, contactName, today, ready, busy, confirming, main, onconfirm, onquestion }: {
+		id: string;
+		userId: string;
+		/** The client's own milestones of the sent plan (never an internal one). */
+		rows: Row[];
+		/** Steps that were not agreed before (an updated plan). */
+		newNames: string[];
+		/** Open date questions this person can answer. */
+		asks: Ask[];
+		questions: PlanQuestion[];
+		contactName: string;
+		today: string;
+		ready: boolean;
+		busy: boolean;
+		confirming: boolean;
+		/** The orange button may be here. */
+		main: boolean;
+		onconfirm: (answers: { id: string; approve: boolean }[]) => void;
+		onquestion: (text: string) => Promise<boolean>;
+	} = $props();
+
+	const uid = $props.id();
+	let answers = $state<Record<string, boolean>>({});
+	let missing = $state('');
+	let attempt = $state(0);
+	const askOf = (row: Row) =>
+		asks.find((a) => a.change.milestone_name === row.name && a.change.from_date === row.due_date) ??
+		asks.find((a) => a.change.milestone_name === row.name);
+	const loose = $derived(asks.filter((a) => !rows.some((r) => askOf(r) === a)));
+
+	function confirm() {
+		if (busy) return;
+		const open = asks.find((a) => answers[a.change.id] === undefined);
+		if (open) {
+			missing = `Answer first: ${changeQuestion(open.need, today)}`;
+			attempt += 1;
+			document.getElementById(`${uid}-${open.change.id}-yes`)?.focus();
+			return;
+		}
+		missing = '';
+		onconfirm(asks.map((a) => ({ id: a.change.id, approve: answers[a.change.id] })));
+	}
+
+	// "Something doesn't work": the text survives a reload and a sign-in, like a comment does.
+	const draftKey = $derived(`plan-${id}`);
+	let asking = $state(false);
+	let text = $state('');
+	let problem = $state('');
+	let area: HTMLTextAreaElement | undefined = $state();
+	onMount(() => {
+		text = readDraft(userId, draftKey);
+		if (text) asking = true;
+	});
+	function openQuestion() {
+		asking = true;
+		setTimeout(() => area?.focus());
+	}
+	async function send(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy) return;
+		if (!text.trim()) {
+			problem = "Write what doesn't work.";
+			area?.focus();
+			return;
+		}
+		problem = '';
+		if (await onquestion(text.trim())) {
+			text = '';
+			keepDraft(userId, draftKey, '');
+			asking = false;
+		}
+	}
+</script>
+
+{#snippet question(a: Ask)}
+	{@const c = a.change}
+	<div class="ask" id="change-{c.id}" data-testid="action-date-change" data-key={a.need.key} role="group" aria-labelledby="{uid}-{c.id}-q">
+		<p id="{uid}-{c.id}-q" class="q">
+			{c.kind === 'move' && c.to_date
+				? `The studio asks for ${rowDay(c.to_date, today)} instead of ${rowDay(c.from_date, today)}`
+				: `The studio asks to ${changeQuestion(a.need, today).replace(/\?$/, '')}`}
+		</p>
+		<p>“{c.reason}”</p>
+		<div class="two">
+			{#each [true, false] as yes (yes)}
+				<button
+					type="button"
+					id="{uid}-{c.id}-{yes ? 'yes' : 'no'}"
+					class="btn quiet pick"
+					aria-pressed={answers[c.id] === yes}
+					disabled={!ready}
+					onclick={() => {
+						answers[c.id] = yes;
+						missing = '';
+					}}
+					>{c.kind === 'move' ? `${yes ? 'Yes' : 'No'}, ${rowDay(yes ? c.to_date : c.from_date, today)}` : yes ? 'Yes' : 'No, keep it'}</button
+				>
+			{/each}
+		</div>
+	</div>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_redundant_roles -->
+<ul role="list" class="dates" aria-label="The dates">
+	{#each rows as row (row.position)}
+		{@const a = askOf(row)}
+		<li>
+			<div class="line">
+				<span class="name">{row.name}{#if newNames.includes(row.name)}<span class="new">New</span>{/if}</span>
+				{#if !a}<strong class="num">{rowDay(row.due_date, today)}</strong>{/if}
+			</div>
+			{#if a}{@render question(a)}{/if}
+		</li>
+	{/each}
+</ul>
+{#each loose as a (a.change.id)}
+	<div class="loose"><p class="name">{a.change.milestone_name}</p>{@render question(a)}</div>
+{/each}
+
+<div class="go">
+	<button type="button" class="btn" class:quiet={!main} disabled={!ready} aria-disabled={busy ? 'true' : undefined} data-testid="confirm-plan" onclick={confirm}
+		>{confirming ? 'Confirming' : 'Confirm these dates'}</button
+	>
+	<FormMessage message={missing} {attempt} />
+	<p>After this, we ask you before moving a date.</p>
+</div>
+
+{#each questions as q (q.id)}
+	<p class="asked" data-testid="plan-question">
+		{q.mine ? 'You' : q.asked_by} asked: “{q.text}” {contactName} will answer.
+	</p>
+{/each}
+{#if asking}
+	<form class="question" onsubmit={send}>
+		<label for="{uid}-t">What doesn't work?</label>
+		<textarea
+			id="{uid}-t"
+			class="input"
+			rows="3"
+			maxlength="500"
+			bind:this={area}
+			bind:value={text}
+			oninput={() => keepDraft(userId, draftKey, text)}
+			aria-describedby={problem ? `${uid}-p` : undefined}
+			aria-invalid={problem ? 'true' : undefined}
+		></textarea>
+		<FormMessage message={problem} id="{uid}-p" />
+		<div class="row">
+			<button type="submit" class="btn quiet" aria-disabled={busy ? 'true' : undefined}>Send to {contactName}</button>
+			<button
+				type="button"
+				class="btn text"
+				onclick={() => {
+					asking = false;
+					problem = '';
+				}}>Cancel</button
+			>
+		</div>
+	</form>
+{:else}
+	<button type="button" class="btn text other" disabled={!ready} onclick={openQuestion}>Something doesn't work</button>
+{/if}
+
+<style>
+	p {
+		margin: 0;
+	}
+	.dates {
+		list-style: none;
+		margin: var(--space-3) 0 var(--space-4);
+		padding: 0;
+	}
+	.dates li,
+	.loose {
+		padding: var(--space-3) 0;
+		border-top: 1px solid var(--border);
+	}
+	.dates li:last-child {
+		border-bottom: 1px solid var(--border);
+	}
+	.line {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-4);
+	}
+	.name {
+		font: var(--t-strong);
+		color: var(--text-strong);
+		min-width: 0;
+		hyphens: auto;
+	}
+	.new {
+		margin-left: var(--space-2);
+		font: var(--t-label);
+		color: var(--client);
+	}
+	.line strong {
+		font: var(--t-body);
+		color: var(--text-strong);
+		flex: none;
+	}
+	.ask {
+		margin-top: var(--space-1);
+		scroll-margin-top: calc(var(--top) + var(--space-4));
+	}
+	.q {
+		color: var(--text-strong);
+	}
+	.two {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+		max-width: 480px;
+	}
+	.pick {
+		padding: 0 var(--space-2);
+	}
+	/* Chosen: a fill and a white edge, so it is not colour alone. */
+	.pick[aria-pressed='true'] {
+		background: var(--surface-3);
+		border-color: var(--text-strong);
+		box-shadow: inset 0 0 0 1px var(--text-strong);
+	}
+	.go {
+		display: grid;
+		gap: var(--space-2);
+		justify-items: start;
+	}
+	.asked {
+		margin-top: var(--space-3);
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--border);
+	}
+	.other {
+		margin: var(--space-1) 0 0 calc(-1 * var(--space-2));
+	}
+	.question {
+		display: grid;
+		gap: var(--space-1);
+		max-width: 480px;
+		margin-top: var(--space-3);
+	}
+	label {
+		font: var(--t-label);
+		color: var(--text-2);
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	@media (max-width: 767px) {
+		.go {
+			justify-items: stretch;
+		}
+		.question,
+		.two {
+			max-width: none;
+		}
+	}
+</style>

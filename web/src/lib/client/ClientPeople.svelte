@@ -1,0 +1,223 @@
+<script lang="ts">
+	/**
+	 * The client's people on the project. A new colleague can comment; approving and confirming
+	 * dates needs a tick. Who this person just invited is shown for this visit to the tab: the
+	 * server lists an invited colleague only once they signed in (a hidden invitation must look
+	 * like a real one), and without the line people invite twice.
+	 */
+	import { onMount, tick } from 'svelte';
+	import { sendJson } from '$lib/api/client';
+	import type { ClientProgress } from '$lib/home/types';
+	import type { PeopleClient } from '$lib/project/types';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Icon from '$lib/ui/Icon.svelte';
+	import { PLUS } from '$lib/ui/icons';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
+	import { messageOf, useMutator } from '$lib/ui/mutate.svelte';
+	import { keepDraft, readDraft } from '$lib/review/draft-store';
+	import { firstName, mailTo, roleFor, roleWords } from './words';
+
+	let { data }: {
+		data: {
+			id: string;
+			name: string;
+			userId: string;
+			people: PeopleClient;
+			contact: ClientProgress['contact'] | null;
+			archived: boolean;
+			previewing: boolean;
+		};
+	} = $props();
+
+	const m = useMutator();
+	let ready = $state(false);
+	let adding = $state(false);
+	let name = $state('');
+	let contact = $state('');
+	let decides = $state(false);
+	let nameError = $state('');
+	let contactError = $state('');
+	let message = $state('');
+	let nameInput: HTMLInputElement | undefined = $state();
+	let contactInput: HTMLInputElement | undefined = $state();
+	let opener: HTMLButtonElement | undefined = $state();
+
+	// Cleared with the other kept texts when the person signs out (draft-store).
+	const key = $derived(`invited-${data.id}`);
+	let sent = $state<string[]>([]);
+	onMount(() => {
+		ready = true;
+		try {
+			const kept: unknown = JSON.parse(readDraft(data.userId, key) || '[]');
+			if (Array.isArray(kept)) sent = kept.filter((x) => typeof x === 'string');
+		} catch {
+			sent = [];
+		}
+	});
+
+	const roles = $derived(data.people.roles);
+	const plain = $derived(roleFor(roles, false));
+	const deciding = $derived(roleFor(roles, true));
+	const pending = $derived(sent.filter((n) => !data.people.people.some((p) => p.name === n)));
+	const email = $derived(mailTo(data.contact, `About ${data.name}`));
+	const invitedWords = (status: string) =>
+		status === 'invited' ? ', invited' : status === 'expired' ? ', the invitation ran out' : '';
+
+	async function open() {
+		adding = true;
+		await tick();
+		nameInput?.focus();
+	}
+	async function close() {
+		adding = false;
+		nameError = contactError = message = '';
+		await tick();
+		opener?.focus();
+	}
+
+	async function invite(e: SubmitEvent) {
+		e.preventDefault();
+		if (m.busy) return;
+		message = '';
+		const who = name.trim();
+		const value = contact.trim();
+		const byEmail = value.includes('@');
+		nameError = who ? '' : "Enter your colleague's name.";
+		contactError = (byEmail ? /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]{2,}$/.test(value) : value.replace(/\D/g, '').length >= 7)
+			? ''
+			: 'Enter an email address, or a WhatsApp number with the country code.';
+		if (nameError) return nameInput?.focus();
+		if (contactError) return contactInput?.focus();
+		const role = (decides ? deciding : plain) ?? deciding;
+		const r = await m.run(
+			() =>
+				sendJson(fetch, 'POST', `/api/projects/${data.id}/invitations`, {
+					display_name: who,
+					...(byEmail ? { email: value } : { phone: value }),
+					role_id: role?.id
+				}),
+			{ fallback: () => opener }
+		);
+		if (r.status !== 'ok') {
+			message = r.status === 'error' && !r.res ? 'Not sent. Check your connection and try again.' : messageOf(r);
+			return;
+		}
+		sent = [...sent, who];
+		keepDraft(data.userId, key, JSON.stringify(sent));
+		name = contact = '';
+		decides = false;
+		await close();
+	}
+</script>
+
+<div class="page">
+	<PageHeader title="People" parent={{ label: data.name, href: `/projects/${data.id}` }} />
+	<!-- svelte-ignore a11y_no_redundant_roles -->
+	<ul role="list" aria-label="People on this project">
+		{#each data.people.people as p, i (i)}
+			<li data-testid="project-person"><strong>{p.name}</strong><span>{roleWords(p)}{invitedWords(p.status)}</span></li>
+		{/each}
+		{#each pending as n, i (i)}
+			<li data-testid="just-invited"><strong>{n}</strong><span>Invitation sent. It lasts 7 days.</span></li>
+		{/each}
+		{#if data.contact}
+			<li>
+				<strong>{data.contact.name}</strong>
+				<span>Your contact at the studio</span>
+				{#if email}<a href={email} aria-label="Email {firstName(data.contact.name)}">Email</a>{/if}
+			</li>
+		{/if}
+	</ul>
+	<p class="sr-only" role="status">{pending.length ? `Invitation sent to ${pending[pending.length - 1]}` : ''}</p>
+
+	{#if !data.archived && !data.previewing && roles.length > 0}
+		{#if adding}
+			<form onsubmit={invite} novalidate aria-label="Add a colleague">
+				<Field label="Name" error={nameError}>
+					{#snippet children(a)}<input class="input" maxlength="200" autocomplete="off" bind:this={nameInput} bind:value={name} {...a.input} />{/snippet}
+				</Field>
+				<Field label="Email or WhatsApp number" error={contactError}>
+					{#snippet children(a)}<input
+							class="input"
+							autocomplete="off"
+							autocapitalize="off"
+							spellcheck="false"
+							bind:this={contactInput}
+							bind:value={contact}
+							{...a.input}
+						/>{/snippet}
+				</Field>
+				{#if plain && deciding}
+					<label class="tick"><input type="checkbox" bind:checked={decides} /> Can also approve and confirm dates</label>
+				{:else}
+					<p>They will be able to {deciding ? 'comment, approve and confirm dates' : 'comment'}.</p>
+				{/if}
+				<FormMessage {message} />
+				<div class="row">
+					<button type="submit" class="btn" aria-disabled={m.busy ? 'true' : undefined}>{m.busy ? 'Sending' : 'Send invitation'}</button>
+					<button type="button" class="btn text" onclick={close}>Cancel</button>
+				</div>
+			</form>
+		{:else}
+			<button type="button" class="btn quiet" disabled={!ready} bind:this={opener} onclick={open}><Icon path={PLUS} />Add a colleague</button>
+		{/if}
+	{/if}
+</div>
+
+<style>
+	.page {
+		max-width: 720px;
+		margin: 0 auto;
+	}
+	ul {
+		list-style: none;
+		margin: 0 0 var(--space-5);
+		padding: 0;
+		border-top: 1px solid var(--border);
+	}
+	li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0 var(--space-4);
+		min-height: var(--row);
+		padding: var(--space-2) 0;
+		border-bottom: 1px solid var(--border);
+	}
+	strong {
+		font: var(--t-strong);
+		color: var(--text-strong);
+		grid-column: 1;
+	}
+	li span {
+		grid-column: 1;
+	}
+	li a {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--hit);
+	}
+	.tick {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: var(--hit);
+		margin-top: var(--space-2);
+		color: var(--text-strong);
+		cursor: pointer;
+	}
+	.row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+	}
+	@media (max-width: 767px) {
+		.row .btn:first-child {
+			flex: 1 1 100%;
+		}
+	}
+</style>

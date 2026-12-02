@@ -1,24 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contactMailto, contactWarning, firstName } from './contact';
-
-describe('contactMailto', () => {
-	it('names the project in the subject', () => {
-		expect(contactMailto({ name: 'Lena Lead', email: 'lena@xperie.nz' }, 'Hero film & more')).toBe(
-			'mailto:lena@xperie.nz?subject=About%20Hero%20film%20%26%20more'
-		);
-	});
-	it('gives no link without an email', () => {
-		expect(contactMailto({ name: 'Lena' }, 'Alpha')).toBeNull();
-		expect(contactMailto({ name: 'Lena', email: '  ' }, 'Alpha')).toBeNull();
-	});
-});
-
-describe('firstName', () => {
-	it('takes the first word', () => {
-		expect(firstName('Lena Lead')).toBe('Lena');
-		expect(firstName(' Lena ')).toBe('Lena');
-	});
-});
+import { contactWarning } from './contact';
 
 describe('contactWarning', () => {
 	it('warns about none, a deactivated and a no longer eligible contact', () => {

@@ -23,18 +23,20 @@ use axum::{
     routing::get,
 };
 use chrono::NaiveDate;
+use db::client_progress::Colleague;
 use db::tx::with_user_read_only;
 use domain::can::can;
 use domain::capability::Cap;
+use domain::ids::UserId;
 use domain::media::MediaKind;
-use domain::needs_you::{Need, NeedDetail, NeedKind, needs, powers_of};
+use domain::needs_you::{Need, NeedDetail, NeedKind, needs, powers_of, required_caps};
 use domain::on_behalf::Channel;
 use domain::planning::{ChangeKind, MilestoneKind, today_ist};
-use domain::principal::Side;
+use domain::principal::{Principal, Side};
 use domain::progress::{
     ProgressStep, TimelineState, latest_seen, next_from_us, progress_steps, timeline_state,
 };
-use domain::review::ReviewState;
+use domain::review::{ReviewState, SendMode};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -91,6 +93,11 @@ pub struct NeedItem {
     /// can, so the page says the studio is waiting to hear from the team rather than "Waiting for
     /// your client lead".
     pub client_lead_present: bool,
+    /// The caller cannot finish it: the colleagues who can, by name (active members only). Absent
+    /// when the caller can, or when nobody at the client can.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schema(required = false)]
+    pub waits_for: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan_version: Option<i32>,
     /// The plan was confirmed before: this is an update to it.
@@ -260,8 +267,29 @@ pub(crate) fn href(n: &Need) -> String {
     }
 }
 
-/// The API shape of an item. `preview`: a preview never receives draft counts.
-pub(crate) fn need_item(n: Need, preview: bool) -> NeedItem {
+/// The colleagues who can finish `n` when the caller cannot.
+fn waits_for(n: &Need, mode: SendMode, me: UserId, colleagues: &[Colleague]) -> Vec<String> {
+    if n.can_finish {
+        return Vec::new();
+    }
+    let caps = required_caps(n.kind, mode);
+    colleagues
+        .iter()
+        .filter(|c| c.user != me && caps.iter().any(|k| c.caps.contains(k)))
+        .map(|c| c.name.clone())
+        .collect()
+}
+
+/// The API shape of an item for `p`. A preview never receives draft counts. `colleagues`: the
+/// project's client people (`colleagues_many`).
+pub(crate) fn need_item(
+    n: Need,
+    p: &Principal,
+    mode: SendMode,
+    colleagues: &[Colleague],
+) -> NeedItem {
+    let preview = p.preview_of.is_some();
+    let waits_for = waits_for(&n, mode, p.user_id, colleagues);
     let href = href(&n);
     let mut item = NeedItem {
         key: n.key,
@@ -278,6 +306,7 @@ pub(crate) fn need_item(n: Need, preview: bool) -> NeedItem {
         href,
         can_open: n.can_open,
         client_lead_present: n.client_lead_present,
+        waits_for,
         plan_version: None,
         plan_update: None,
         change_kind: None,
@@ -345,29 +374,33 @@ async fn progress(
     require_in(&p, Cap::ProjectView, project)?;
     let today = today_ist(state.clock.now());
     // C-7: the project, its review states and its milestones are read once for the whole page.
-    let (found, contact, how, recorder) = with_user_read_only(&state.db, p.user_id, async |c| {
-        read_timeout(c).await?;
-        let Some(page) = db::client_progress::project_page(c, project).await? else {
-            return Ok::<_, sqlx::Error>((None, None, None, None));
-        };
-        let contact = db::contact::for_client(c, project).await?;
-        let approved = latest_seen(&page.1.seen)
-            .filter(|s| s.state == ReviewState::Approved)
-            .map(|s| s.version);
-        let how = match approved {
-            Some(v) => approval_how(c, project, v, p.user_id).await?,
-            None => None,
-        };
-        let recorder = db::contact::recording_contacts(c, &[project])
-            .await?
-            .remove(&project.as_uuid());
-        Ok((Some(page), contact, how, recorder))
-    })
-    .await?;
+    let (found, contact, how, recorder, colleagues) =
+        with_user_read_only(&state.db, p.user_id, async |c| {
+            read_timeout(c).await?;
+            let Some(page) = db::client_progress::project_page(c, project).await? else {
+                return Ok::<_, sqlx::Error>((None, None, None, None, Vec::new()));
+            };
+            let contact = db::contact::for_client(c, project).await?;
+            let approved = latest_seen(&page.1.seen)
+                .filter(|s| s.state == ReviewState::Approved)
+                .map(|s| s.version);
+            let how = match approved {
+                Some(v) => approval_how(c, project, v, p.user_id).await?,
+                None => None,
+            };
+            let recorder = db::contact::recording_contacts(c, &[project])
+                .await?
+                .remove(&project.as_uuid());
+            let colleagues = db::client_progress::colleagues_many(c, &[project])
+                .await?
+                .remove(&project.as_uuid())
+                .unwrap_or_default();
+            Ok((Some(page), contact, how, recorder, colleagues))
+        })
+        .await?;
     let (facts, standing) = found.ok_or(ApiError::NotFound)?;
     let steps = progress_steps(standing.lines.iter().map(|m| (m.name.as_str(), m.status)));
     let powers = powers_of(&p, project, facts.send_mode);
-    let preview = p.preview_of.is_some();
     let next = next_from_us(&standing.lines).map(|n| NextFromUsView {
         milestone_name: n.milestone_name,
         kind: n.kind,
@@ -437,7 +470,7 @@ async fn progress(
         .iter()
         .find(|n| n.can_act && n.can_open && !n.blocked_by_plan)
         .cloned()
-        .map(|n| need_item(n, preview));
+        .map(|n| need_item(n, &p, facts.send_mode, &colleagues));
     let withdrawn_finals = standing
         .withdrawn
         .into_iter()
@@ -457,7 +490,10 @@ async fn progress(
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(ClientProgress {
         today,
-        needs_you: waiting.into_iter().map(|n| need_item(n, preview)).collect(),
+        needs_you: waiting
+            .into_iter()
+            .map(|n| need_item(n, &p, facts.send_mode, &colleagues))
+            .collect(),
         your_turn,
         timeline,
         files_ready,

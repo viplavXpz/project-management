@@ -4364,6 +4364,12 @@ export interface components {
             /** @description `false` beyond the 30 most recently active projects: no steps, no items (D19). */
             detailed: boolean;
             /**
+             * Format: date
+             * @description The day final files were last released to people who may download them. Absent when there
+             *     are none (or the project is not `detailed`).
+             */
+            files_ready_on?: string | null;
+            /**
              * Format: int32
              * @description Items waiting on the client in this project, of every kind; the page words them from
              *     `needs_you`.
@@ -4887,6 +4893,11 @@ export interface components {
             to?: string | null;
             /** Format: uuid */
             version_id?: string | null;
+            /**
+             * @description The caller cannot finish it: the colleagues who can, by name (active members only). Absent
+             *     when the caller can, or when nobody at the client can.
+             */
+            waits_for?: string[];
         };
         /**
          * @description What an item asks of the client.

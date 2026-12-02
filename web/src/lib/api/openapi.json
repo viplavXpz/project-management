@@ -14756,6 +14756,14 @@
             "type": "boolean",
             "description": "`false` beyond the 30 most recently active projects: no steps, no items (D19)."
           },
+          "files_ready_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day final files were last released to people who may download them. Absent when there\nare none (or the project is not `detailed`)."
+          },
           "needs": {
             "type": "integer",
             "format": "int32",
@@ -16294,6 +16302,13 @@
               "null"
             ],
             "format": "uuid"
+          },
+          "waits_for": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The caller cannot finish it: the colleagues who can, by name (active members only). Absent\nwhen the caller can, or when nobody at the client can."
           }
         }
       },
