@@ -112,6 +112,8 @@ test('a lost session links to sign-in and back to this page @ci', async ({ page 
 });
 
 test('a stale refusal reloads the page so it shows what is true now', async ({ page, playwright }) => {
+	// A page that misses live updates (they would show the new milestone before the click).
+	await page.route('**/api/live**', (route) => route.abort());
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}`);
 	// Someone else adds a milestone: this page's order is now out of date.
