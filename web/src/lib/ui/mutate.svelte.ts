@@ -140,6 +140,39 @@ async function restoreFocus(chain: HTMLElement[], fallback?: () => HTMLElement |
 	if (home) focusHome(home);
 }
 
+let stopKeeping = () => {};
+
+/**
+ * A live hint can overtake the save's own reload: `invalidateAll` then settles before the new data
+ * is on the page, and the control that just got the focus goes away a moment later. For a few
+ * seconds a focus that falls to the body that way goes to the card or section it was in.
+ */
+function keepFocus(fallback?: () => HTMLElement | null | undefined) {
+	stopKeeping();
+	let last = focusChain(document.activeElement as HTMLElement | null);
+	const into = (e: FocusEvent) => {
+		last = focusChain(e.target as HTMLElement);
+	};
+	const out = () => {
+		setTimeout(() => {
+			// A click on an empty place leaves the control as it was: that is the person's choice.
+			if (document.activeElement !== document.body || !last[0] || usable(last[0])) return;
+			const preferred = fallback?.();
+			const home = preferred?.isConnected ? preferred : last.slice(1).find((el) => el.isConnected);
+			if (home) focusHome(home);
+		}, 0);
+	};
+	document.addEventListener('focusin', into);
+	document.addEventListener('focusout', out);
+	const timer = setTimeout(() => stopKeeping(), 5000);
+	stopKeeping = () => {
+		clearTimeout(timer);
+		document.removeEventListener('focusin', into);
+		document.removeEventListener('focusout', out);
+		stopKeeping = () => {};
+	};
+}
+
 export function createMutator(): Mutator {
 	let busy = $state(false);
 
@@ -163,7 +196,7 @@ export function createMutator(): Mutator {
 			} catch {
 				// A failure in the caller's bookkeeping never hides the result.
 			}
-			void restoreFocus(chain, options.fallback);
+			void restoreFocus(chain, options.fallback).then(() => keepFocus(options.fallback));
 		}
 	}
 
