@@ -3293,6 +3293,11 @@ export interface components {
             to_date?: string | null;
         };
         CreateTask: {
+            /**
+             * @description The person agreed that splitting the milestone ends the access of the people named by
+             *     `409 access_ends` (STUDIO-2).
+             */
+            accept_access_ends?: boolean;
             /** Format: uuid */
             assignee_user_id?: string | null;
             name: string;
@@ -5653,6 +5658,11 @@ export interface components {
         };
         UpdateTask: {
             /**
+             * @description The person agreed that this ends the access of the people named by `409 access_ends`
+             *     (STUDIO-2).
+             */
+            accept_access_ends?: boolean;
+            /**
              * Format: uuid
              * @description A person, or `null` to unassign; absent leaves the assignee alone.
              */
@@ -7862,13 +7872,6 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description last_channel */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
         };
     };
     set_pref: {
@@ -7963,7 +7966,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description no_phone | last_channel */
+            /** @description no_phone */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -9957,7 +9960,10 @@ export interface operations {
     };
     remove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The person agreed that this ends the people's access named by `409 access_ends`. */
+                accept_access_ends?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Project id */
@@ -9982,6 +9988,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
             };
             422: {
                 headers: {
@@ -10364,6 +10378,14 @@ export interface operations {
                 };
                 content?: never;
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -10374,7 +10396,10 @@ export interface operations {
     };
     remove: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The person agreed that this ends the people's access named by `409 access_ends`. */
+                accept_access_ends?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Project id */
@@ -10399,6 +10424,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
             };
         };
     };
@@ -10433,6 +10466,14 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
             };
             422: {
                 headers: {

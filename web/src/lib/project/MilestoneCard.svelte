@@ -4,7 +4,8 @@
 	import { KIND_LABEL, STATUS_LABEL, formatDay } from '$lib/format';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
-	import { fieldCopy, messageOf, useMutator, type MutateOptions } from '$lib/ui/mutate.svelte';
+	import { fieldCopy, messageOf, useMutator, type MutateOptions, type MutateResult } from '$lib/ui/mutate.svelte';
+	import { askAccessEnds, withConsent } from './access-ends';
 	import TaskRow from './TaskRow.svelte';
 	import type { ChangeKind, DateChange, MilestoneKind, Person, StudioMilestone, WorkStatus } from './types';
 
@@ -166,7 +167,24 @@
 			confirmLabel: 'Remove milestone',
 			danger: true
 		});
-		if (ok) await act(() => sendJson(fetch, 'DELETE', base), { done: 'Milestone removed.', fallback: undefined }, true);
+		if (ok) await removeNow(false);
+	}
+
+	async function removeNow(accept: boolean) {
+		const result = await act(
+			() => sendJson(fetch, 'DELETE', withConsent(base, accept)),
+			{ done: 'Milestone removed.', fallback: undefined },
+			true
+		);
+		const agreed = accept ? null : await askEnds(result);
+		if (agreed) await removeNow(true);
+	}
+
+	/** Ask before someone's access ends (STUDIO-2); the question replaces the refusal's message. */
+	async function askEnds(result: MutateResult): Promise<boolean | null> {
+		const asking = askAccessEnds(result);
+		if (result.status === 'error' && result.code === 'access_ends') message = '';
+		return asking;
 	}
 
 	async function applyStatus() {
@@ -197,31 +215,24 @@
 			assignees.reset();
 			return;
 		}
-		// STUDIO-2: the same consent the schedule asks (QA-2) before someone's access ends.
-		if (result.status === 'error' && result.code === 'access_ends' && result.res && !acceptAccessEnds) {
-			const body = (await result.res.json().catch(() => null)) as { people?: { name: string }[] } | null;
-			const names = (body?.people ?? []).map((p) => p.name);
-			const who = names.length > 0 ? names.join(', ') : 'Someone';
-			message = '';
-			const ok = await confirmAction({
-				title: 'Before this changes: access ends',
-				body: `This was the last work ${who} had on this project, so their access to it ends when you save.`,
-				confirmLabel: 'Confirm and end access',
-				danger: true
-			});
-			if (ok) await savePeople(true);
-		}
+		if (!acceptAccessEnds && (await askEnds(result))) await savePeople(true);
 	}
 
 	async function addTask(event: SubmitEvent) {
 		event.preventDefault();
+		await addTaskNow(false);
+	}
+
+	/** The first task takes the milestone off its whole-milestone people: that can end access too. */
+	async function addTaskNow(accept: boolean) {
 		const result = await act(
 			() =>
 				sendJson(fetch, 'POST', `${base}/tasks`, {
 					name: taskName.trim(),
 					planned_start: taskStart,
 					planned_end: taskEnd,
-					assignee_user_id: taskPerson || undefined
+					assignee_user_id: taskPerson || undefined,
+					...(accept ? { accept_access_ends: true } : {})
 				}),
 			{
 				done: 'Task added.',
@@ -232,9 +243,10 @@
 					taskName = '';
 					showTaskForm = false;
 				}
-			}
+			},
+			accept
 		);
-		return result;
+		if (!accept && (await askEnds(result))) await addTaskNow(true);
 	}
 
 	/** Keep the template's dates as the real ones (they stop being placeholders). */

@@ -236,6 +236,7 @@ pub async fn send(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(SendOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if plan == PlanStatus::Confirmed {
         return Ok(SendOutcome::Refused("already_confirmed"));
     }
@@ -373,6 +374,7 @@ async fn confirm_in_window(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(ConfirmOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     match plan {
         PlanStatus::Confirmed => return Ok(ConfirmOutcome::AlreadyConfirmed),
         PlanStatus::Draft => {
@@ -532,6 +534,7 @@ async fn record_in_window(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(RecordConfirmOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     // The snapshot to confirm: an existing sent one, or a new one built from the live plan.
     let (snapshot, version, new_content) = match (plan, seen_version) {
         (PlanStatus::Confirmed, _) => return Ok(RecordConfirmOutcome::AlreadyConfirmed),

@@ -48,6 +48,7 @@ pub async fn decide_extra(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(DecideOutcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     type Row = (String, Uuid, i32, bool, String, Option<i32>);
     let row: Option<Row> = sqlx::query_as(
         "select q.status, r.id, r.number, r.counted, m.name, v.client_number \

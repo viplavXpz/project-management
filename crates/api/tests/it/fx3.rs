@@ -306,6 +306,174 @@ async fn saving_people_asks_before_access_ends(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
 
+/// STUDIO-2, the rest: reassigning, unassigning or deleting a task, splitting a milestone and
+/// deleting one ask before they end someone's access, and change nothing until then.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn task_and_milestone_changes_ask_before_access_ends(pool: PgPool) {
+    let w = world(pool).await;
+    let artist = json!(w.artist.as_uuid());
+    // The fixture's own membership has no assignment behind it: start from none.
+    sqlx::query("update app.project_members set status = 'removed' where user_id = $1")
+        .bind(w.artist.as_uuid())
+        .execute(&w.h.studio.admin)
+        .await
+        .unwrap();
+    let member = async || -> bool {
+        sqlx::query_scalar(
+            "select exists (select 1 from app.project_members where user_id = $1 and project_id = $2 and status = 'active')",
+        )
+        .bind(w.artist.as_uuid())
+        .bind(w.p1.as_uuid())
+        .fetch_one(&w.h.studio.admin)
+        .await
+        .unwrap()
+    };
+    let ask = async |method: Method, uri: String, body: Option<serde_json::Value>| {
+        let (code, body) = status_of(&w, w.call(method, &uri, &w.lead_s, body).await).await;
+        assert_eq!(code, StatusCode::CONFLICT, "{uri}: {body}");
+        assert_eq!(body["error"], "access_ends");
+        assert_eq!(body["people"][0]["user_id"], artist);
+        assert_eq!(body["people"][0]["name"], "Arjun");
+        assert!(member().await, "{uri}: access kept until agreed");
+    };
+    // A milestone of its own, so the deletes below are allowed.
+    let (code, made) = status_of(
+        &w,
+        w.call(
+            Method::POST,
+            &format!("/api/projects/{}/milestones", w.p1),
+            &w.lead_s,
+            Some(
+                json!({"name": "Rigging", "kind": "internal", "planned_start": "2026-12-01",
+                        "planned_end": "2026-12-05"}),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(code, StatusCode::CREATED, "{made}");
+    let ms = format!(
+        "/api/projects/{}/milestones/{}",
+        w.p1,
+        made["id"].as_str().unwrap()
+    );
+    let task = |assignee: serde_json::Value| {
+        json!({"name": "Bones", "planned_start": "2026-12-01", "planned_end": "2026-12-02",
+               "assignee_user_id": assignee})
+    };
+    let lead = json!(w.lead.as_uuid());
+
+    // Splitting a milestone the artist has as a whole, with the first task for someone else.
+    let res = w
+        .call(
+            Method::PUT,
+            &format!("{ms}/assignees"),
+            &w.lead_s,
+            Some(json!({"user_ids": [artist]})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    ask(
+        Method::POST,
+        format!("{ms}/tasks"),
+        Some(task(lead.clone())),
+    )
+    .await;
+    let (code, made) = status_of(
+        &w,
+        w.call(
+            Method::POST,
+            &format!("{ms}/tasks"),
+            &w.lead_s,
+            Some(task(artist.clone())),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        code,
+        StatusCode::CREATED,
+        "handing it to the artist ends nothing: {made}"
+    );
+    let t = format!("{ms}/tasks/{}", made["id"].as_str().unwrap());
+
+    // Reassigning and unassigning.
+    for to in [lead.clone(), json!(null)] {
+        ask(
+            Method::PATCH,
+            t.clone(),
+            Some(json!({"assignee_user_id": to})),
+        )
+        .await;
+    }
+    let res = w
+        .call(
+            Method::PATCH,
+            &t,
+            &w.lead_s,
+            Some(json!({"name": "Skeleton"})),
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::NO_CONTENT,
+        "a rename asks nothing"
+    );
+    let res = w
+        .call(
+            Method::PATCH,
+            &t,
+            &w.lead_s,
+            Some(json!({"assignee_user_id": lead, "accept_access_ends": true})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(!member().await, "agreed: access ended");
+
+    // Deleting the task, then the milestone.
+    let res = w
+        .call(
+            Method::PATCH,
+            &t,
+            &w.lead_s,
+            Some(json!({"assignee_user_id": artist})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    ask(Method::DELETE, t.clone(), None).await;
+    ask(Method::DELETE, ms.clone(), None).await;
+    let res = w
+        .call(
+            Method::DELETE,
+            &format!("{t}?accept_access_ends=true"),
+            &w.lead_s,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    assert!(!member().await);
+    let res = w
+        .call(
+            Method::PUT,
+            &format!("{ms}/assignees"),
+            &w.lead_s,
+            Some(json!({"user_ids": [artist]})),
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    ask(Method::DELETE, ms.clone(), None).await;
+    let res = w
+        .call(
+            Method::DELETE,
+            &format!("{ms}?accept_access_ends=true"),
+            &w.lead_s,
+            None,
+        )
+        .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(!member().await);
+}
+
 /// SPEC-3: a sent plan is due two working days after it was sent, on the project page, the
 /// Projects home and the client's Needs-you alike.
 #[sqlx::test(migrator = "db::MIGRATOR")]

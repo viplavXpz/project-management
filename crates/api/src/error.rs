@@ -27,6 +27,10 @@ pub enum ApiError {
     /// A duplicate the caller is allowed to know about: `409 {"error": <code>}`.
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// `409 access_ends`: the change would end these people's access to the project and nobody
+    /// agreed to it. Nothing was saved (STUDIO-2).
+    #[error("access ends")]
+    AccessEnds(Vec<crate::routes::milestones::PersonRef>),
     /// Too many invitation requests: `429 {"error":"rate_limited"}`.
     #[error("rate limited")]
     RateLimited,
@@ -122,10 +126,18 @@ impl IntoResponse for ApiError {
             };
             return (StatusCode::BAD_REQUEST, Json(body)).into_response();
         }
+        if let ApiError::AccessEnds(people) = self {
+            let body = crate::routes::milestones::AccessEnds {
+                error: "access_ends".into(),
+                people,
+            };
+            return (StatusCode::CONFLICT, Json(body)).into_response();
+        }
         let (status, code) = match &self {
             ApiError::Unprocessable(code) => (StatusCode::UNPROCESSABLE_ENTITY, *code),
             ApiError::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Conflict(code) => (StatusCode::CONFLICT, *code),
+            ApiError::AccessEnds(_) => (StatusCode::CONFLICT, "access_ends"),
             ApiError::PreviewReadOnly => (StatusCode::FORBIDDEN, "preview_read_only"),
             ApiError::Db(_) | ApiError::Internal(_) => {
                 tracing::error!(error = %self, "request failed");

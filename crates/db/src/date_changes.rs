@@ -36,8 +36,8 @@ use uuid::Uuid;
 use crate::audit::{AuditEntry, record};
 use crate::history::{HistoryKind, NewHistory};
 use crate::milestones::{
-    allowing_agreed_change, apply_effect, delete_unless_media, has_media, list_studio,
-    lock_project, people_of, release_people,
+    MilestoneRow, allowing_agreed_change, apply_effect, delete_unless_media, has_media,
+    list_studio, lock_project, people_of, release_people, strands_moves,
 };
 use crate::plans::{OnBehalfClientView, OnBehalfView, client_view, studio_view};
 
@@ -236,6 +236,7 @@ pub async fn request_wanted(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(RequestOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let (name, agreed) = match check_request(conn, project, plan, input).await? {
         Ok(checked) => checked,
         Err(outcome) => return Ok(outcome),
@@ -285,6 +286,18 @@ async fn check_request(
             }
             if !fits_order(conn, project, position, to_date).await? {
                 return Ok(Err(Refused("dates_out_of_order")));
+            }
+            // CLIENT-13: it must also fit with the dates other requests ask for, whichever the
+            // client approves first: theirs with this one approved, and this one with theirs.
+            let moved = |m: &MilestoneRow| {
+                let mut facts = m.facts();
+                if m.id == input.milestone {
+                    facts.agreed_date = Some(to_date);
+                }
+                facts
+            };
+            if strands_moves(conn, project, moved, None).await? {
+                return Ok(Err(Refused("strands_request")));
             }
         }
         Asked::Remove | Asked::MakeInternal => {
@@ -387,6 +400,7 @@ pub async fn record_agreed_change(
         let Some(plan) = lock_project(c, project).await? else {
             return Ok(RecordChangeOutcome::NotFound);
         };
+        let now = crate::history::after_lock(c, project, now).await?;
         let (name, agreed) = match check_request(c, project, plan, input).await? {
             Ok(checked) => checked,
             Err(RequestOutcome::Refused(code)) => return Ok(RecordChangeOutcome::Refused(code)),
@@ -525,6 +539,7 @@ async fn decide_in_window(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(DecideOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let row: Option<Pending> = sqlx::query_as(
         "select status, kind, milestone_id, milestone_name, from_date, to_date, reason \
          from app.date_change_requests where id = $1 for update",

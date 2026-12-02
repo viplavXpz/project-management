@@ -70,6 +70,18 @@ pub fn notice_url(origin: &str, notice: NoticeId) -> String {
     format!("{}/n/{notice}", origin.trim_end_matches('/'))
 }
 
+/// The page that lists everything a message about several things names (NOTIFY-8): its name after
+/// `/n/` (a WhatsApp button can only add that; the web app's `/n/[id]` knows these) and its path.
+/// A day's reminders open the home page, whose Needs you lists all that waits; assigned work
+/// opens My work.
+pub fn list_page(event: EventKey) -> Option<(&'static str, &'static str)> {
+    match event {
+        EventKey::Reminder => Some(("home", "/")),
+        EventKey::AssignedToYou | EventKey::DatesChanged => Some(("my-work", "/my-work")),
+        _ => None,
+    }
+}
+
 /// The settings page link in every email.
 pub fn settings_url(origin: &str) -> String {
     format!("{}/settings/notifications", origin.trim_end_matches('/'))

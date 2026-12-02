@@ -419,9 +419,22 @@ async fn reopened_review_carries_the_reopen(pool: PgPool) {
         .find(|n| n.kind == NeedKind::Review)
         .unwrap();
     assert_eq!(item.since_on, w.today + Duration::days(3));
+    // The stamped day (in two days) is older than the reopen day: due two working days after
+    // the reopen instead, as the reminders count it (SPEC-3).
+    let cal = domain::schedule::Calendar {
+        weekdays: &[
+            chrono::Weekday::Mon,
+            chrono::Weekday::Tue,
+            chrono::Weekday::Wed,
+            chrono::Weekday::Thu,
+            chrono::Weekday::Fri,
+            chrono::Weekday::Sat,
+        ],
+        holidays: &[],
+    };
     assert_eq!(
-        item.due_on, None,
-        "due in two days: older than the reopen day"
+        item.due_on,
+        Some(domain::notify::remind::default_due(item.since_on, &cal))
     );
 }
 

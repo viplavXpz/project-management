@@ -261,6 +261,7 @@ pub async fn soft_delete(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let found: Option<(String, String, String)> = sqlx::query_as(
         "select purpose, original_name, status from app.files where id = $1 and project_id = $2",
     )
@@ -351,6 +352,7 @@ pub async fn request_reprocess(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let found: Option<(String, String, String, String, Option<String>)> = sqlx::query_as(
         "select purpose, media_kind, source_format, status, exr_view from app.files \
          where id = $1 and project_id = $2 for update",

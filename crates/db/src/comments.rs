@@ -229,6 +229,7 @@ async fn insert(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(v) = version_in_project(conn, project, c.version).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -541,6 +542,7 @@ pub async fn edit(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(cur) = current(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -597,6 +599,7 @@ pub async fn edit_logged(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(cur) = current(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -643,6 +646,7 @@ pub async fn delete_logged(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(Outcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(cur) = current(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -691,6 +695,7 @@ pub async fn delete_draft(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(Outcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(cur) = current(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
@@ -721,6 +726,7 @@ pub async fn set_held_back(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let Some(cur) = current(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };

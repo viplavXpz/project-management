@@ -142,6 +142,7 @@ async fn needs_facts_loaded(
             .into_iter()
             .filter_map(|r| {
                 let version = review_waits(r.state, r.current_version)?;
+                let reopened_at = r.fresh_reopen();
                 Some(ReviewWaiting {
                     milestone: r.milestone_id,
                     milestone_name: r.milestone_name,
@@ -157,11 +158,7 @@ async fn needs_facts_loaded(
                         .unwrap_or_default(),
                     due_on: r.feedback_due_on,
                     drafts: r.drafts,
-                    // C-1: only a reopen after this version started waiting makes a new item
-                    // (a version shared after the reopen is new by itself).
-                    reopened_at: r
-                        .reopened_at
-                        .filter(|at| r.reopened && r.opened_at.is_none_or(|o| *at > o)),
+                    reopened_at,
                 })
             })
             .collect();

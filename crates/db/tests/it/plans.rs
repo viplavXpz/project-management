@@ -989,7 +989,8 @@ async fn a_move_must_keep_client_facing_dates_in_order(pool: PgPool) {
     let RequestOutcome::Created(review_move) = request(&w, w.review, d(12, 14)).await else {
         panic!("not created")
     };
-    // Meanwhile the delivery is agreed earlier, on the 13th.
+    // The delivery may not be asked for the 13th while the client holds the review's 14th: approving
+    // one would make the other impossible (CLIENT-13).
     edit(
         &w,
         w.delivery,
@@ -999,14 +1000,13 @@ async fn a_move_must_keep_client_facing_dates_in_order(pool: PgPool) {
         },
     )
     .await;
-    let RequestOutcome::Created(delivery_move) = request(&w, w.delivery, d(12, 13)).await else {
-        panic!("not created")
-    };
     assert_eq!(
-        decide(&w, w.riya, delivery_move, true).await,
-        DecideOutcome::Approved
+        request(&w, w.delivery, d(12, 13)).await,
+        RequestOutcome::Refused("strands_request")
     );
-    // The review's move would now put it after the delivery.
+    // Something outside the normal paths agreed the 13th all the same: the review's move would now
+    // put it after the delivery.
+    w.s.agree(w.delivery, d(12, 13)).await.unwrap();
     assert_eq!(
         decide(&w, w.riya, review_move, true).await,
         DecideOutcome::Refused("dates_out_of_order")

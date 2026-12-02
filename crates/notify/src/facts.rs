@@ -13,6 +13,8 @@ use domain::ids::{HistoryEntryId, MilestoneId, ProjectId, UserId};
 use domain::notify::catalogue::EventKey;
 use domain::notify::wording::{EventFacts, ProjectLabel, RECORDABLE_KINDS, decision_phrase};
 use domain::on_behalf::Channel as Via;
+use domain::principal::Side;
+use domain::review::ReviewState;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -295,21 +297,26 @@ pub async fn load(
             let (Some(p), Some(label), Some(version)) = (project, label, row.subject_id) else {
                 return Ok(None);
             };
-            let v: Option<(String, Option<i32>, Option<chrono::NaiveDate>)> = sqlx::query_as(
-                "select m.name, v.client_number, v.feedback_due_on from app.versions v \
+            let v: Option<(String, Option<i32>)> = sqlx::query_as(
+                "select m.name, v.client_number from app.versions v \
                  join app.milestones m on m.id = v.milestone_id \
                  where v.id = $1 and v.deleted_at is null and v.visibility = 'shared'",
             )
             .bind(version)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((milestone, Some(number), due_on)) = v else {
+            let Some((milestone, Some(number))) = v else {
                 return Ok(None);
             };
-            // The day the reminders count from: a due day that is not a working day is the
-            // next working day, so the first message and the reminders agree (NOTIFY-11).
-            let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
-            let due_on = due_on.map(|d| domain::notify::remind::effective_due(d, &calendar.cal()));
+            // The due day every screen and the reminders show (SPEC-3), when the client holds it.
+            let due_on = db::review_state::for_project(conn, p, Side::Client)
+                .await?
+                .into_iter()
+                .find(|r| {
+                    r.state == ReviewState::WithClient
+                        && r.current_version == Some(domain::ids::VersionId(version))
+                })
+                .and_then(|r| r.feedback_due_on);
             Some(Loaded {
                 else_client_all: true,
                 dedupe_by_subject: true,
@@ -561,8 +568,10 @@ pub async fn load(
             let version = row.data.get("version").and_then(Value::as_i64).unwrap_or(1);
             // The reminders' due day (owner answer Q1): two working days after sending.
             let calendar = crate::waiting::studio_calendar(conn, row.studio).await?;
-            let plan_due = domain::notify::remind::default_due(
+            let plan_due = domain::needs_you::client_due_on(
+                domain::needs_you::NeedKind::ConfirmPlan,
                 domain::planning::today_ist(row.at),
+                None,
                 &calendar.cal(),
             );
             Some(Loaded {

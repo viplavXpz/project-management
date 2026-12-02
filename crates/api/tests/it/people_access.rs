@@ -1025,7 +1025,7 @@ async fn the_last_unassignment_ends_project_access(pool: PgPool) {
         Method::PATCH,
         &format!("{project}/milestones/{}/tasks/{task}", wk.other),
         &w.asha_s,
-        Some(json!({"assignee_user_id": null})),
+        Some(json!({"assignee_user_id": null, "accept_access_ends": true})),
     )
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);

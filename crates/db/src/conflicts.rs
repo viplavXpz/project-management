@@ -73,6 +73,7 @@ pub async fn flag(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let (a, b) = match conflict_pair(a, b) {
         Ok(pair) => pair,
         Err(code) => return Ok(Outcome::Refused(code)),
@@ -162,6 +163,7 @@ pub async fn clear(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(Outcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let row: Option<(Uuid, String, Option<DateTime<Utc>>)> = sqlx::query_as(
         "select flagged_by, side, cleared_at from app.conflict_flags \
          where id = $1 and project_id = $2",

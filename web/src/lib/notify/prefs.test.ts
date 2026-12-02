@@ -53,6 +53,21 @@ describe('switchState', () => {
 		expect(wa?.disabled).toBe(false);
 		expect(wa?.reason).toMatch(/turned off/i);
 	});
+	it('says a muted category that keeps one is emailed anyway once WhatsApp is off', () => {
+		const muted = { ...recorded, channels: { email: false, whatsapp: true } } as CategoryRow;
+		const off = settings({ whatsapp: { available: true, on: false, informed: true, unreachable: false, opted_out_by_reply: false, phone: '+9198' } });
+		const sw = switchState(muted, 'email', off);
+		expect(sw?.on).toBe(false);
+		expect(sw?.disabled).toBe(false);
+		expect(sw?.reason).toBe('Nothing else can reach you, so these still come by email.');
+		// WhatsApp works: the mute holds, nothing to say.
+		expect(switchState(muted, 'email', settings())).toEqual({ on: false, disabled: false });
+		// An ordinary category stays muted.
+		expect(switchState({ ...reviews, channels: { email: false, whatsapp: true } }, 'email', off)?.reason).toBeUndefined();
+		const still = 'Decisions the studio records for you still come by email.';
+		expect(whatsappStatus({ ...off, categories: [recorded] })).toContain(still);
+		expect(whatsappStatus({ ...off, categories: [reviews] })).not.toContain(still);
+	});
 	it('disables WhatsApp without a phone and says why', () => {
 		const none = settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false, opted_out_by_reply: false } });
 		const wa = switchState(reviews, 'whatsapp', none);

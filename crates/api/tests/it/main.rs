@@ -21,6 +21,7 @@ mod decisions_fixture;
 mod deliveries;
 mod escalation;
 mod feedback;
+mod fin_a;
 mod finals;
 mod fx2;
 mod fx3;

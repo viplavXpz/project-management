@@ -321,9 +321,8 @@ async fn load_facts(
             facts.pending_date_change = true;
         }
     }
-    for (project, reviews) in
-        crate::review_state::client_reviews(&mut *conn, only.map(ProjectId)).await?
-    {
+    let ids: Vec<ProjectId> = out.keys().copied().map(ProjectId).collect();
+    for (project, reviews) in crate::review_state::client_reviews(&mut *conn, &ids).await? {
         if let Some(facts) = out.get_mut(&project) {
             facts.client_reviews = reviews;
         }
@@ -396,7 +395,8 @@ pub async fn facts(
     Ok(load_facts(conn, Some(id)).await?.remove(&id.as_uuid()))
 }
 
-/// The planning facts of every project the caller can see, keyed by project id.
+/// The planning facts of every project the caller can see, keyed by project id. The notifier has
+/// no user context and gets every studio's: it picks its projects from the map (the digest does).
 pub async fn facts_all(conn: &mut PgConnection) -> Result<HashMap<Uuid, PlanFacts>, sqlx::Error> {
     load_facts(conn, None).await
 }

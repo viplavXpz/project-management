@@ -604,6 +604,7 @@ pub async fn create_from(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let m_kind: Option<String> =
         sqlx::query_scalar("select kind from app.milestones where id = $1 and project_id = $2")
             .bind(milestone.as_uuid())
@@ -731,6 +732,7 @@ pub async fn update(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if v.facts.project_archived {
         return Ok(Outcome::Refused("project_archived"));
     }
@@ -823,6 +825,7 @@ pub async fn set_items(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if let Err(code) = can_edit_items(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -860,6 +863,7 @@ pub async fn put_item(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if let Err(code) = can_edit_items(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -892,6 +896,7 @@ pub async fn remove_item(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     // A slot of another milestone (or none at all) is "not found", not a quiet 200 (PERM-4).
     let slot_here: bool = sqlx::query_scalar(
         "select exists (select 1 from app.slots where id = $1 and milestone_id = $2)",
@@ -1109,6 +1114,7 @@ pub async fn delete(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if let Err(code) = can_delete(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -1299,6 +1305,7 @@ pub async fn unshare(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if let Err(code) = can_unshare(&v.facts) {
         return Ok(Outcome::Refused(code));
     }
@@ -1607,6 +1614,7 @@ pub async fn set_watermark(
     let Some(v) = lock_version(conn, project, id).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if v.facts.project_archived {
         return Ok(Outcome::Refused("project_archived"));
     }
@@ -1650,6 +1658,7 @@ pub async fn set_project_watermark(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
     }

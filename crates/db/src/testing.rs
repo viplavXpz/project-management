@@ -969,7 +969,7 @@ impl StudioFixture {
         sqlx::query_scalar(
             "insert into app.project_history \
              (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
-             values ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9) returning id",
+             values ($1, $2, $3, least(now(), $4::date + interval '6 hours'), $4, $5, $6, $7, $8, $9) returning id",
         )
         .bind(self.id.as_uuid())
         .bind(project.as_uuid())
@@ -1235,7 +1235,11 @@ impl StudioFixture {
             return Ok(());
         }
         let snapshot = Uuid::now_v7();
-        let today = chrono::Utc::now().date_naive();
+        // Before every fixed clock the tests use (late 2026): later project writes never carry an
+        // earlier time than this event (RACE-1).
+        let today = NaiveDate::from_ymd_opt(2026, 11, 30)
+            .unwrap_or_default()
+            .min(chrono::Utc::now().date_naive());
         let version: i32 = sqlx::query_scalar(
             "select coalesce(max(version), 0) + 1 from app.plan_snapshots where project_id = $1",
         )

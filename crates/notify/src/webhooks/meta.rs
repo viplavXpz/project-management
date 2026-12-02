@@ -145,8 +145,10 @@ pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
 }
 
 /// A STOP reply (D6, NOTIFY-6): the text, ignoring case and punctuation and extra spaces, is
-/// one of "stop", "stop all", "unsubscribe", "cancel", "end", "quit", "opt out" or "optout".
-/// Anything longer is an ordinary reply the studio reads.
+/// one of "stop", "stop all", "unsubscribe", "cancel", "end", "quit", "opt out" or "optout", or
+/// plainly asks for no more messages ("stop messaging me"), with or without polite words around
+/// it ("stop please", "please stop, thank you"). Anything longer is an ordinary reply the studio
+/// reads, also when it contains "stop".
 pub fn is_stop(text: &str) -> bool {
     let normal: String = text
         .chars()
@@ -158,10 +160,34 @@ pub fn is_stop(text: &str) -> bool {
             }
         })
         .collect();
-    let words: Vec<&str> = normal.split_whitespace().collect();
+    let text = format!(
+        " {} ",
+        normal.split_whitespace().collect::<Vec<_>>().join(" ")
+    )
+    .replace(" thank you ", " ");
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .filter(|w| !matches!(*w, "please" | "pls" | "plz" | "kindly" | "thanks" | "thx"))
+        .collect();
     matches!(
         words.join(" ").as_str(),
-        "stop" | "stop all" | "unsubscribe" | "cancel" | "end" | "quit" | "opt out" | "optout"
+        "stop"
+            | "stop all"
+            | "stop it"
+            | "stop messages"
+            | "stop messaging"
+            | "stop messaging me"
+            | "stop sending messages"
+            | "stop sending me messages"
+            | "stop these messages"
+            | "unsubscribe"
+            | "unsubscribe me"
+            | "cancel"
+            | "end"
+            | "quit"
+            | "opt out"
+            | "opt me out"
+            | "optout"
     )
 }
 

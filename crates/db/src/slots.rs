@@ -79,6 +79,7 @@ pub async fn create(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let exists: bool = sqlx::query_scalar(
         "select exists (select 1 from app.milestones where id = $1 and project_id = $2)",
     )
@@ -163,6 +164,7 @@ pub async fn create_neutral(
     if lock_media_project(conn, project).await?.is_none() {
         return Ok(Outcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, project, now).await?;
     let name = next_default_name(conn, milestone, prefix).await?;
     create(conn, project, milestone, &name, by, now).await
 }
@@ -179,6 +181,7 @@ pub async fn delete(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let found: Option<(Uuid, String)> = sqlx::query_as(
         "select milestone_id, name from app.slots where id = $1 and project_id = $2 for update",
     )
@@ -244,6 +247,7 @@ pub async fn rename(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let found: Option<(Uuid, String)> = sqlx::query_as(
         "select milestone_id, name from app.slots where id = $1 and project_id = $2 for update",
     )

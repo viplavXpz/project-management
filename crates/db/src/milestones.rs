@@ -424,6 +424,7 @@ pub async fn create(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(EditOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     if input.planned_start > input.planned_end {
         return Ok(EditOutcome::Refused("bad_dates"));
     }
@@ -438,11 +439,66 @@ pub async fn create(
             return Ok(EditOutcome::Refused("delivery_exists"));
         }
     }
+    let last: Option<i32> =
+        sqlx::query_scalar("select max(position) from app.milestones where project_id = $1")
+            .bind(project.as_uuid())
+            .fetch_one(&mut *conn)
+            .await?;
+    let added = MilestoneFacts {
+        position: last.map_or(0, |p| p + 1),
+        kind: input.kind,
+        status: WorkStatus::NotStarted,
+        planned_start: input.planned_start,
+        planned_end: input.planned_end,
+        agreed_date: None,
+        dates_placeholder: false,
+    };
+    // CLIENT-13: added last, a client milestone can sit after one the client is asked to move to a
+    // later date, which could then not be approved. It then goes to the latest place that leaves
+    // every waiting request approvable (just before the Delivery, say); with none it is refused.
+    let mut position = added.position;
+    if strands_moves(conn, project, |m| m.facts(), Some(added)).await? {
+        let mut places: Vec<i32> = list_studio(conn, project)
+            .await?
+            .iter()
+            .filter(|m| m.kind.client_facing())
+            .map(|m| m.position)
+            .collect();
+        places.sort_unstable_by(|a, b| b.cmp(a));
+        let mut found = None;
+        for at in places {
+            let shifted = |m: &MilestoneRow| {
+                let mut facts = m.facts();
+                if facts.position >= at {
+                    facts.position += 1;
+                }
+                facts
+            };
+            let here = MilestoneFacts {
+                position: at,
+                ..added
+            };
+            if !strands_moves(conn, project, shifted, Some(here)).await? {
+                found = Some(at);
+                break;
+            }
+        }
+        let Some(at) = found else {
+            return Ok(EditOutcome::Refused("strands_request"));
+        };
+        position = at;
+        sqlx::query(
+            "update app.milestones set position = position + 1 where project_id = $1 and position >= $2",
+        )
+        .bind(project.as_uuid())
+        .bind(position)
+        .execute(&mut *conn)
+        .await?;
+    }
     let effect = structure_edit_effect(plan, input.kind);
     sqlx::query(
         "insert into app.milestones (id, studio_id, project_id, position, name, kind, planned_start, planned_end) \
-         select $6, app.current_studio_id(), $1, coalesce(max(position) + 1, 0), $2, $3, $4, $5 \
-         from app.milestones where project_id = $1",
+         values ($6, app.current_studio_id(), $1, $7, $2, $3, $4, $5)",
     )
     .bind(project.as_uuid())
     .bind(input.name)
@@ -450,6 +506,7 @@ pub async fn create(
     .bind(input.planned_start)
     .bind(input.planned_end)
     .bind(id.as_uuid())
+    .bind(position)
     .execute(&mut *conn)
     .await?;
     let plan_status = apply_effect(conn, project, plan, effect, now).await?;
@@ -505,6 +562,7 @@ pub async fn update_expecting(
     let Some(plan) = lock_project(conn, before.project_id).await? else {
         return Ok((EditOutcome::NotFound, None));
     };
+    let now = crate::history::after_lock(conn, before.project_id, now).await?;
     // Re-read under the lock so the rule sees the row as it now is.
     let Some(before) = get(conn, id).await? else {
         return Ok((EditOutcome::NotFound, None));
@@ -566,6 +624,19 @@ pub async fn update_expecting(
     {
         return Ok((EditOutcome::Refused("request_pending"), None));
     }
+    // ... and so must the pending moves of the other milestones.
+    if strands_moves(
+        conn,
+        before.project_id,
+        |m| {
+            if m.id == id { after.facts() } else { m.facts() }
+        },
+        None,
+    )
+    .await?
+    {
+        return Ok((EditOutcome::Refused("strands_request"), None));
+    }
     // A client-facing milestone's name is part of what a sent plan shows.
     if effect == EditEffect::Free
         && plan == PlanStatus::Sent
@@ -596,6 +667,43 @@ pub async fn update_expecting(
     Ok((
         EditOutcome::Applied { plan_status },
         Some(Change { before, after }),
+    ))
+}
+
+/// Whether changing the project's milestones to `change(row)` (and adding `added`) would leave a
+/// pending move of **any** milestone un-approvable, because the dates of the client's milestones
+/// would no longer be in order around it (CLIENT-13). The caller holds the project lock and
+/// refuses with `strands_request` before it writes.
+pub(crate) async fn strands_moves(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    change: impl Fn(&MilestoneRow) -> MilestoneFacts,
+    added: Option<MilestoneFacts>,
+) -> Result<bool, sqlx::Error> {
+    let asked: Vec<(Uuid, NaiveDate)> = sqlx::query_as(
+        "select milestone_id, to_date from app.date_change_requests \
+         where project_id = $1 and status = 'pending' and kind = 'move' \
+           and milestone_id is not null and to_date is not null",
+    )
+    .bind(project.as_uuid())
+    .fetch_all(&mut *conn)
+    .await?;
+    if asked.is_empty() {
+        return Ok(false);
+    }
+    let rows = list_studio(conn, project).await?;
+    let before: Vec<MilestoneFacts> = rows.iter().map(|m| m.facts()).collect();
+    let mut after: Vec<MilestoneFacts> = rows.iter().map(&change).collect();
+    let moves: Vec<(i32, i32, NaiveDate)> = asked
+        .into_iter()
+        .filter_map(|(id, to)| {
+            let i = rows.iter().position(|m| m.id.as_uuid() == id)?;
+            Some((before[i].position, after[i].position, to))
+        })
+        .collect();
+    after.extend(added);
+    Ok(domain::planning::strands_pending_move(
+        &before, &after, &moves,
     ))
 }
 
@@ -636,6 +744,7 @@ pub async fn delete_returning(
     let Some(plan) = lock_project(conn, found.project_id).await? else {
         return Ok((EditOutcome::NotFound, None));
     };
+    let now = crate::history::after_lock(conn, found.project_id, now).await?;
     // Re-read under the lock so the rules see the row as it now is.
     let Some(found) = get(conn, id).await? else {
         return Ok((EditOutcome::NotFound, None));
@@ -773,6 +882,7 @@ pub async fn reorder(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(EditOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let current = list_studio(conn, project).await?;
     let mut wanted: Vec<Uuid> = ordered.iter().map(|m| m.as_uuid()).collect();
     let mut have: Vec<Uuid> = current.iter().map(|m| m.id.as_uuid()).collect();
@@ -812,6 +922,18 @@ pub async fn reorder(
         if !client_dates_in_order(&moved) {
             return Ok(EditOutcome::Refused("dates_out_of_order"));
         }
+    }
+    // CLIENT-13: nor may it leave a pending move without its place in the order (a draft plan too:
+    // a request can wait while a confirmed plan is being changed).
+    let place = |m: &MilestoneRow| MilestoneFacts {
+        position: (0_i32..)
+            .zip(ordered)
+            .find(|(_, id)| **id == m.id)
+            .map_or(m.position, |(p, _)| p),
+        ..m.facts()
+    };
+    if strands_moves(conn, project, place, None).await? {
+        return Ok(EditOutcome::Refused("strands_request"));
     }
     for (new_position, id) in (0_i32..).zip(ordered) {
         sqlx::query("update app.milestones set position = $2 where id = $1")
@@ -903,6 +1025,7 @@ pub async fn set_status(
     if lock_project(conn, found.project_id).await?.is_none() {
         return Ok(StatusOutcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, found.project_id, now).await?;
     // SPEC-1: re-read under the lock; the Delivery milestone is finished only by a release.
     let Some(found) = get(conn, id).await? else {
         return Ok(StatusOutcome::NotFound);
@@ -948,6 +1071,7 @@ pub async fn reopen_review(
     let Some(locked) = crate::versions::lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     // Fix round A (C-6): an archived project's reviews stay as they are.
     if locked.archived {
         return Ok(Outcome::Refused("project_archived"));
@@ -1128,6 +1252,7 @@ pub async fn set_assignees_consented(
     if lock_project(conn, found.project_id).await?.is_none() {
         return Ok(AssignOutcome::NotFound);
     }
+    let now = crate::history::after_lock(conn, found.project_id, now).await?;
     let ids: Vec<Uuid> = users.iter().map(|u| u.as_uuid()).collect();
     let current: Vec<Uuid> =
         sqlx::query_scalar("select user_id from app.milestone_assignees where milestone_id = $1")
@@ -1148,7 +1273,7 @@ pub async fn set_assignees_consented(
             .copied()
             .filter(|u| !ids.contains(u))
             .collect();
-        let ending: Vec<Uuid> = sqlx::query_scalar(
+        let ending: Vec<Uuid> = sqlx::query_scalar(&format!(
             "select pm.user_id from app.project_members pm \
              where pm.project_id = $1 and pm.user_id = any($2) \
              and pm.role_id is null and pm.status = 'active' \
@@ -1157,8 +1282,9 @@ pub async fn set_assignees_consented(
              and a.milestone_id <> $3) \
              and not exists (select 1 from app.tasks t \
              where t.project_id = $1 and t.assignee_user_id = pm.user_id) \
-             order by pm.user_id",
-        )
+             and not {} order by pm.user_id",
+            crate::project_people::REACHES_ALL
+        ))
         .bind(found.project_id.as_uuid())
         .bind(&leaving)
         .bind(id.as_uuid())

@@ -183,7 +183,10 @@ async fn deleting_a_milestone_releases_people_left_without_assignments(pool: PgP
     let (status, _) = call(
         h,
         Method::DELETE,
-        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &format!(
+            "/api/projects/{}/milestones/{}?accept_access_ends=true",
+            w.p1, p.extra
+        ),
         &w.asha_s,
         None,
     )
@@ -234,7 +237,10 @@ async fn deleting_a_milestone_keeps_people_with_other_assignments(pool: PgPool) 
     let (status, _) = call(
         h,
         Method::DELETE,
-        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &format!(
+            "/api/projects/{}/milestones/{}?accept_access_ends=true",
+            w.p1, p.extra
+        ),
         &w.asha_s,
         None,
     )
@@ -329,7 +335,10 @@ async fn a_studio_draft_removal_still_stays_hidden_from_the_client(pool: PgPool)
     let (status, _) = call(
         h,
         Method::DELETE,
-        &format!("/api/projects/{}/milestones/{}", w.p1, p.extra),
+        &format!(
+            "/api/projects/{}/milestones/{}?accept_access_ends=true",
+            w.p1, p.extra
+        ),
         &w.asha_s,
         None,
     )
@@ -907,7 +916,8 @@ async fn an_ended_freelancer_does_not_inherit_the_first_task(pool: PgPool) {
         &format!("/api/projects/{}/milestones/{}/tasks", w.p1, p.review),
         &w.asha_s,
         Some(
-            json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03"}),
+            json!({"name": "Blocking", "planned_start": "2026-12-02", "planned_end": "2026-12-03",
+                    "accept_access_ends": true}),
         ),
     )
     .await;

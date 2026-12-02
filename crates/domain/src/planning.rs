@@ -270,6 +270,19 @@ pub fn due_fits_client_order(ms: &[MilestoneFacts], position: i32, new_due: Naiv
     before.is_none_or(|m| due(m) <= new_due) && after.is_none_or(|m| new_due <= due(m))
 }
 
+/// CLIENT-13: whether a change of the plan from `before` to `after` would leave a pending move
+/// un-approvable: `moves` are `(position before, position after, date asked)` of the milestones
+/// the client is asked to move. One that did not fit before is not made worse.
+pub fn strands_pending_move(
+    before: &[MilestoneFacts],
+    after: &[MilestoneFacts],
+    moves: &[(i32, i32, NaiveDate)],
+) -> bool {
+    moves.iter().any(|(was, is, to)| {
+        due_fits_client_order(before, *was, *to) && !due_fits_client_order(after, *is, *to)
+    })
+}
+
 /// What an edit does to the plan around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditEffect {

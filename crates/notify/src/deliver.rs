@@ -271,6 +271,15 @@ fn recount(send: &SendRow, left: &[Value]) -> Value {
     payload
 }
 
+/// The list page of a message about several things.
+fn list_of(send: &SendRow) -> Option<(&'static str, &'static str)> {
+    if send.batch_count > 1 {
+        links::list_page(send.event)
+    } else {
+        None
+    }
+}
+
 fn build_email(
     cfg: &NotifierConfig,
     send: &SendRow,
@@ -283,14 +292,21 @@ fn build_email(
     let to_inbox = payload.get("inbox").and_then(Value::as_bool) == Some(true);
     let open = if to_inbox {
         origin.trim_end_matches('/').to_string()
-    } else if send.event == EventKey::Reminder && send.batch_count > 1 {
-        // A day's list of reminders: the button opens the home page, where everything that
-        // waits is listed; each line of the email links to its own item (SPEC-9).
-        format!("{}/", origin.trim_end_matches('/'))
+    } else if let Some((_, path)) = list_of(send) {
+        // Several things in one message: the button opens the page that lists them all; each line
+        // of a reminder email links to its own item (SPEC-9).
+        format!("{}{path}", origin.trim_end_matches('/'))
     } else {
-        // A message with no notice (the digest) opens the home page (QA-7).
+        // A message with no notice (the digest) names its own page, else the home page (QA-7).
         send.notice_id.map_or_else(
-            || format!("{}/", origin.trim_end_matches('/')),
+            || {
+                let path = payload
+                    .get("open")
+                    .and_then(Value::as_str)
+                    .filter(|p| p.starts_with('/'))
+                    .unwrap_or("/");
+                format!("{}{path}", origin.trim_end_matches('/'))
+            },
             |n| links::notice_url(origin, n),
         )
     };
@@ -377,7 +393,10 @@ fn build_whatsapp(
         template: wa.get("template")?.as_str()?.to_string(),
         language: cfg.whatsapp_language.clone(),
         body: params,
-        url_suffix: send.notice_id.map(|n| n.to_string()),
+        url_suffix: match list_of(send) {
+            Some((name, _)) => Some(name.to_string()),
+            None => send.notice_id.map(|n| n.to_string()),
+        },
     })
 }
 

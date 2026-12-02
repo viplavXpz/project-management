@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{MilestoneId, ProjectId, VersionId};
+use domain::needs_you::{review_due_on, review_waits};
 use domain::planning::{ClientReview, MilestoneKind, WorkStatus, today_ist};
 use domain::principal::Side;
 use domain::review::{FinalReview, ReleaseFacts, ReviewFacts, ReviewState, review_state};
@@ -35,6 +36,8 @@ pub struct MilestoneReview {
     pub with_client_since: Option<NaiveDate>,
     /// The instant behind `with_client_since` (Plan 6 C-1: was a reopen after it?).
     pub opened_at: Option<DateTime<Utc>>,
+    /// While the client holds the review: the day their feedback is due, by the one rule
+    /// (`domain::needs_you::review_due_on`, SPEC-3). Otherwise the day stamped at the share.
     pub feedback_due_on: Option<NaiveDate>,
     pub items_total: u32,
     pub items_approved: u32,
@@ -58,6 +61,15 @@ pub struct MilestoneReview {
     /// Reopened and not approved again yet (C-6, fix round A): the review takes comments again
     /// and does not read Approved.
     pub reopened: bool,
+}
+
+impl MilestoneReview {
+    /// The reopen that started this version's wait afresh (gate C-1): only one after the version
+    /// was put in front of the client (a version shared after the reopen is new by itself).
+    pub fn fresh_reopen(&self) -> Option<DateTime<Utc>> {
+        self.reopened_at
+            .filter(|at| self.reopened && self.opened_at.is_none_or(|o| *at > o))
+    }
 }
 
 fn count(n: i64) -> u32 {
@@ -88,7 +100,7 @@ pub async fn for_projects(
 ) -> Result<HashMap<Uuid, Vec<MilestoneReview>>, sqlx::Error> {
     let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
     let rows = sqlx::query(
-        "select m.project_id, m.id, m.name, m.kind, m.status, m.position, \
+        "select m.project_id, p.studio_id, m.id, m.name, m.kind, m.status, m.position, \
                 m.review_reopened_at, m.review_reopen_reason, p.archived_at is not null as archived, \
                 v.id as version_id, v.client_number, coalesce(v.review_opened_at, v.shared_at) as opened, \
                 v.feedback_due_on, \
@@ -121,6 +133,18 @@ pub async fn for_projects(
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
+
+    // SPEC-3: due days run on the live calendar of each project's studio (one, except for the
+    // notifier).
+    let mut calendars: HashMap<Uuid, (Vec<chrono::Weekday>, Vec<NaiveDate>)> = HashMap::new();
+    for row in &rows {
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            calendars.entry(row.try_get("studio_id")?)
+        {
+            let days = crate::calendar::working_days(&mut *conn, *slot.key()).await?;
+            slot.insert(days);
+        }
+    }
 
     let mut out: HashMap<Uuid, Vec<MilestoneReview>> = HashMap::new();
     let mut approved_versions: Vec<Uuid> = Vec::new();
@@ -187,6 +211,19 @@ pub async fn for_projects(
             r.opened_at = row.try_get::<Option<DateTime<Utc>>, _>("opened")?;
             r.with_client_since = r.opened_at.map(today_ist);
             r.feedback_due_on = row.try_get("feedback_due_on")?;
+            if let (ReviewState::WithClient, Some(opened_on), Some((weekdays, holidays))) = (
+                r.state,
+                r.with_client_since,
+                calendars.get(&row.try_get::<Uuid, _>("studio_id")?),
+            ) {
+                let cal = domain::schedule::Calendar { weekdays, holidays };
+                r.feedback_due_on = Some(review_due_on(
+                    opened_on,
+                    r.feedback_due_on,
+                    r.fresh_reopen(),
+                    &cal,
+                ));
+            }
             r.items_total = count(total);
             r.items_approved = count(approved);
             r.addressed_total = count(row.try_get("addressed_total")?);
@@ -239,39 +276,25 @@ pub async fn for_projects(
     Ok(out)
 }
 
-/// The reviews the client currently holds, per project (D21): the current review version of a
-/// review or Delivery milestone that is not done, not complete and has no round on it yet.
-/// `feedback_due` is the version's `feedback_due_on` (D20), or the milestone's due date for a
-/// version shared before it was stamped.
+/// The reviews the client currently holds, per project (D21): exactly the ones Needs-you lists
+/// ([`for_projects`], `domain::needs_you::review_waits`), each with the same due day. A reopened
+/// review counts again, whatever was sent before the reopen.
 pub async fn client_reviews(
     conn: &mut PgConnection,
-    project: Option<ProjectId>,
+    projects: &[ProjectId],
 ) -> Result<HashMap<Uuid, Vec<ClientReview>>, sqlx::Error> {
-    let rows: Vec<(Uuid, i32, NaiveDate)> = sqlx::query_as(
-        "with cur as ( \
-             select distinct on (v.milestone_id) v.id, v.milestone_id, v.project_id, \
-                    v.feedback_due_on \
-             from app.versions v \
-             where v.kind = 'review' and v.visibility = 'shared' and v.deleted_at is null \
-               and ($1::uuid is null or v.project_id = $1) \
-             order by v.milestone_id, v.client_number desc) \
-         select cur.project_id, m.position, \
-                coalesce(cur.feedback_due_on, m.agreed_date, m.planned_end) \
-         from cur join app.milestones m on m.id = cur.milestone_id \
-         where m.kind in ('review', 'delivery') and m.status <> 'done' \
-           and not exists (select 1 from app.rounds r where r.version_id = cur.id) \
-           and not app.review_complete(m.id) \
-         order by cur.project_id, m.position",
-    )
-    .bind(project.map(|p| p.as_uuid()))
-    .fetch_all(conn)
-    .await?;
     let mut out: HashMap<Uuid, Vec<ClientReview>> = HashMap::new();
-    for (project, position, feedback_due) in rows {
-        out.entry(project).or_default().push(ClientReview {
-            position,
-            feedback_due,
-        });
+    for (project, reviews) in for_projects(conn, projects, Side::Studio).await? {
+        for r in reviews {
+            if let (Some(_), Some(feedback_due)) =
+                (review_waits(r.state, r.current_version), r.feedback_due_on)
+            {
+                out.entry(project).or_default().push(ClientReview {
+                    position: r.position,
+                    feedback_due,
+                });
+            }
+        }
     }
     Ok(out)
 }

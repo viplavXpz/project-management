@@ -22,7 +22,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{DateChangeId, MilestoneId, ProjectId, TaskId, UserId};
 use domain::on_behalf::Agreement;
-use domain::planning::EditEffect;
+use domain::planning::{EditEffect, MilestoneFacts};
 use domain::planning::{PlanStatus, WorkStatus};
 use domain::schedule::{
     Calendar, Consent, Crossing, DatePlan, ItemRef, MAX_WINDOW_DAYS, Span, as_agreed,
@@ -36,7 +36,7 @@ use crate::audit::{AuditEntry, record};
 use crate::date_changes::{Asked, RecordChangeOutcome, RequestInput, RequestOutcome, Wanted};
 use crate::milestones::{
     MilestoneRow, allowing_agreed_change, apply_effect, ensure_member, lock_project,
-    remove_milestone_assignees,
+    remove_milestone_assignees, strands_moves,
 };
 use crate::schedule::{WindowOutcome, bookings, calendar, window};
 use crate::tasks::TaskRow;
@@ -163,6 +163,16 @@ pub enum ChangeOutcome {
     Refused(&'static str),
 }
 
+/// The facts of `m` with the planned dates `span` when it is `id` (CLIENT-13's check).
+fn spanned(m: &MilestoneRow, id: MilestoneId, span: Span) -> MilestoneFacts {
+    let mut facts = m.facts();
+    if m.id == id {
+        facts.planned_start = span.start;
+        facts.planned_end = span.end;
+    }
+    facts
+}
+
 fn span_json(s: Span) -> serde_json::Value {
     json!({ "start": s.start, "end": s.end })
 }
@@ -203,6 +213,7 @@ pub async fn change(
     let Some(plan) = lock_project(conn, project).await? else {
         return Ok(ChangeOutcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     match input.item {
         Item::Milestone(id) => {
             change_milestone(conn, project, plan, id, input, by, today, now).await
@@ -254,13 +265,14 @@ async fn would_release(
         ItemRef::Milestone(m) => (Some(m.as_uuid()), None),
         ItemRef::Task(t) => (None, Some(t.as_uuid())),
     };
-    sqlx::query_scalar(concat!(
-        "select exists (select 1 from app.project_members pm where pm.project_id = $1 ",
-        "and pm.user_id = $2 and pm.role_id is null and pm.status = 'active') ",
-        "and not exists (select 1 from app.milestone_assignees a where a.project_id = $1 ",
-        "and a.user_id = $2 and a.milestone_id is distinct from $3) ",
-        "and not exists (select 1 from app.tasks t where t.project_id = $1 ",
-        "and t.assignee_user_id = $2 and t.id is distinct from $4)",
+    sqlx::query_scalar(&format!(
+        "select exists (select 1 from app.project_members pm where pm.project_id = $1 \
+         and pm.user_id = $2 and pm.role_id is null and pm.status = 'active' and not {}) \
+         and not exists (select 1 from app.milestone_assignees a where a.project_id = $1 \
+         and a.user_id = $2 and a.milestone_id is distinct from $3) \
+         and not exists (select 1 from app.tasks t where t.project_id = $1 \
+         and t.assignee_user_id = $2 and t.id is distinct from $4)",
+        crate::project_people::REACHES_ALL
     ))
     .bind(project.as_uuid())
     .bind(person.as_uuid())
@@ -717,6 +729,11 @@ async fn change_milestone(
     {
         return Ok(ChangeOutcome::Refused("request_pending"));
     }
+    if let (Some(_), Some(to)) = (&date_plan, dates)
+        && strands_moves(conn, project, |m| spanned(m, id, to), None).await?
+    {
+        return Ok(ChangeOutcome::Refused("strands_request"));
+    }
     // Every check passed: write.
     let mut plan_status = plan;
     let mut shifted = 0u32;
@@ -1020,6 +1037,11 @@ async fn change_task(
     {
         return Ok(ChangeOutcome::Refused("request_pending"));
     }
+    if let Some(span) = date_plan.as_ref().and_then(|p| p.milestone_span)
+        && strands_moves(conn, project, |m| spanned(m, parent.id, span), None).await?
+    {
+        return Ok(ChangeOutcome::Refused("strands_request"));
+    }
     sqlx::query(
         "update app.tasks set planned_start = $2, planned_end = $3, assignee_user_id = $4 where id = $1",
     )
@@ -1162,6 +1184,7 @@ pub async fn extend_after_approval(
         let Some(plan) = lock_project(c, project).await? else {
             return Ok(None);
         };
+        let now = crate::history::after_lock(c, project, now).await?;
         let row: Option<ApprovedRow> = sqlx::query_as(concat!(
             "select status, kind, milestone_id, from_date, to_date, wanted_start, wanted_end, ",
             "task_id from app.date_change_requests where id = $1",

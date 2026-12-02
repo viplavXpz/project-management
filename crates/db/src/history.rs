@@ -10,6 +10,7 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use domain::ids::{HistoryEntryId, OnBehalfId, ProjectId, UserId};
+use domain::planning::today_ist;
 use domain::principal::Side;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -120,7 +121,15 @@ pub async fn append(
 ) -> Result<HistoryEntryId, sqlx::Error> {
     // RACE-1: every history writer holds the project lock here, so the time never goes back
     // behind the event committed before it.
-    let now = after_lock(conn, project, now).await?;
+    let at = after_lock(conn, project, now).await?;
+    // Queued over IST midnight: the event happened on the day it was committed. A recorded
+    // decision keeps the day agreed.
+    let happened_on = if e.on_behalf.is_none() && e.happened_on == today_ist(now) {
+        today_ist(at)
+    } else {
+        e.happened_on
+    };
+    let now = at;
     let id: Uuid = sqlx::query_scalar(
         "insert into app.project_history \
          (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
@@ -135,7 +144,7 @@ pub async fn append(
     .bind(project.as_uuid())
     .bind(e.kind.as_str())
     .bind(now)
-    .bind(e.happened_on)
+    .bind(happened_on)
     .bind(side_str(e.actor_side))
     .bind(e.actor.as_uuid())
     .bind(e.on_behalf.map(|r| r.as_uuid()))
@@ -147,7 +156,7 @@ pub async fn append(
 }
 
 /// The time a write uses once it holds the project lock (RACE-1): `now`, but never earlier than
-/// the project's latest history event. A request reads the clock before it waits for the lock,
+/// the project's latest history or audit entry (`app.project_clock`). A request reads the clock before it waits for the lock,
 /// so a write queued behind another would otherwise carry an earlier time than the one it
 /// follows; history, audit and the client's delivery then read out of commit order.
 pub async fn after_lock(
@@ -155,12 +164,13 @@ pub async fn after_lock(
     project: ProjectId,
     now: DateTime<Utc>,
 ) -> Result<DateTime<Utc>, sqlx::Error> {
-    let latest: Option<DateTime<Utc>> =
-        sqlx::query_scalar("select max(at) from app.project_history where project_id = $1")
-            .bind(project.as_uuid())
-            .fetch_one(conn)
-            .await?;
-    Ok(latest.map_or(now, |l| l.max(now)))
+    let at: DateTime<Utc> = sqlx::query_scalar("select app.project_clock($1, $2)")
+        .bind(project.as_uuid())
+        .bind(now)
+        .fetch_one(conn)
+        .await?;
+    // Postgres keeps microseconds: never give back a time a hair before the one passed in.
+    Ok(at.max(now))
 }
 
 /// One history row with its on-behalf record, if any.
@@ -176,8 +186,8 @@ pub struct HistoryRow {
     pub on_behalf: Option<OnBehalfRow>,
 }
 
-/// The newest `limit` events of a project (newest day first, then newest instant), as far as
-/// the caller may see them. The API decides what each audience gets.
+/// The newest `limit` events of a project (newest day first, then the last committed
+/// first, RACE-1), as far as the caller may see them. The API decides what each audience gets.
 pub async fn list(
     conn: &mut PgConnection,
     project: ProjectId,
@@ -214,9 +224,9 @@ pub async fn page(
          from app.project_history h \
          left join app.on_behalf_records r on r.id = h.on_behalf_id \
          where h.project_id = $1 \
-           and ($3::uuid is null or (h.happened_on, h.at, h.id) < \
-                (select c.happened_on, c.at, c.id from app.project_history c where c.id = $3)) \
-         order by h.happened_on desc, h.at desc, h.id desc \
+           and ($3::uuid is null or (h.happened_on, h.seq) < \
+                (select c.happened_on, c.seq from app.project_history c where c.id = $3)) \
+         order by h.happened_on desc, h.seq desc \
          limit $2",
     )
     .bind(project.as_uuid())
@@ -239,7 +249,7 @@ pub async fn recent_many(
 ) -> Result<std::collections::HashMap<Uuid, Vec<HistoryRow>>, sqlx::Error> {
     let ids: Vec<Uuid> = projects.iter().map(|p| p.as_uuid()).collect();
     let rows = sqlx::query(
-        "select * from (            select h.project_id, h.id, h.kind, h.at, h.happened_on, h.actor_side, h.actor_id, h.facts,                   r.id as r_id, r.subject_kind, r.subject_id, r.via, r.agreed_on, r.note,                   r.recorded_by, r.recorded_at,                   row_number() over (partition by h.project_id                       order by h.happened_on desc, h.at desc, h.id desc) as rn            from app.project_history h            left join app.on_behalf_records r on r.id = h.on_behalf_id            where h.project_id = any($1)) x          where rn <= $2 order by project_id, rn",
+        "select * from (            select h.project_id, h.id, h.kind, h.at, h.happened_on, h.actor_side, h.actor_id, h.facts,                   r.id as r_id, r.subject_kind, r.subject_id, r.via, r.agreed_on, r.note,                   r.recorded_by, r.recorded_at,                   row_number() over (partition by h.project_id                       order by h.happened_on desc, h.seq desc) as rn            from app.project_history h            left join app.on_behalf_records r on r.id = h.on_behalf_id            where h.project_id = any($1)) x          where rn <= $2 order by project_id, rn",
     )
     .bind(&ids)
     .bind(limit)

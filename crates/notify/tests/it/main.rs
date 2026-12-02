@@ -6,6 +6,7 @@ mod common;
 mod deliver;
 mod digest;
 mod fanout;
+mod fin_a;
 mod fixes;
 mod fx4;
 mod outbox;

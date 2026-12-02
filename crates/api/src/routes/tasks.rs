@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{patch, post, put},
@@ -33,7 +33,9 @@ use crate::{
     AppState,
     error::ApiError,
     extract::Authed,
-    routes::milestones::{PersonRef, owned, present},
+    routes::milestones::{
+        AccessConsent, AccessEnds, PersonRef, ask_first, before_access, owned, present,
+    },
     scope::{parse_id, parse_project_id, require_in},
 };
 
@@ -182,6 +184,10 @@ pub struct CreateTask {
     pub planned_start: NaiveDate,
     pub planned_end: NaiveDate,
     pub assignee_user_id: Option<Uuid>,
+    /// The person agreed that splitting the milestone ends the access of the people named by
+    /// `409 access_ends` (STUDIO-2).
+    #[serde(default)]
+    pub accept_access_ends: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -194,7 +200,7 @@ pub struct CreatedTask {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id")),
     request_body = CreateTask,
-    responses((status = 201, body = CreatedTask), (status = 404), (status = 422))
+    responses((status = 201, body = CreatedTask), (status = 404), (status = 409, body = AccessEnds), (status = 422))
 )]
 async fn create(
     State(state): State<AppState>,
@@ -215,6 +221,7 @@ async fn create(
     let id = with_user(&state.db, p.user_id, async |c| {
         owned(c, project, milestone).await?;
         check_new_assignee(c, body.assignee_user_id, now).await?;
+        let before = before_access(c, project).await?;
         let created = outcome(
             db::tasks::create(
                 c,
@@ -228,6 +235,7 @@ async fn create(
             .await?,
         )?
         .ok_or(ApiError::Internal("task id"))?;
+        ask_first(c, project, &before, body.accept_access_ends).await?;
         // QA-6: the values, so whoever is put on it hears (the notifier's AssignedToYou).
         let mut entry = audit(&p, "task.created", created.as_uuid(), project, now);
         entry.data = json!({
@@ -258,6 +266,10 @@ pub struct UpdateTask {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<Uuid>)]
     pub assignee_user_id: Option<Option<Uuid>>,
+    /// The person agreed that this ends the access of the people named by `409 access_ends`
+    /// (STUDIO-2).
+    #[serde(default)]
+    pub accept_access_ends: bool,
 }
 
 #[utoipa::path(
@@ -265,7 +277,7 @@ pub struct UpdateTask {
     security(("session" = [])),
     params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id"), ("tid" = uuid::Uuid, Path, description = "Task id")),
     request_body = UpdateTask,
-    responses((status = 204), (status = 404), (status = 422))
+    responses((status = 204), (status = 404), (status = 409, body = AccessEnds), (status = 422))
 )]
 async fn update(
     State(state): State<AppState>,
@@ -297,6 +309,7 @@ async fn update(
             planned_end: body.planned_end,
             assignee: body.assignee_user_id.map(|a| a.map(UserId)),
         };
+        let access = before_access(c, project).await?;
         // The assignee before the change is the one read under the project lock (review S3-3).
         let (out, before) = db::tasks::update_returning(c, task, &patch).await?;
         outcome(out)?;
@@ -306,6 +319,7 @@ async fn update(
         {
             db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
         }
+        ask_first(c, project, &access, body.accept_access_ends).await?;
         // What changed (before and after), so the notifier can tell the assignee about new work
         // and new dates (Plan 7). The assignee before is the one read under the lock.
         let after = db::tasks::get(c, task).await?;
@@ -335,13 +349,14 @@ async fn update(
 #[utoipa::path(
     delete, path = "/api/projects/{id}/milestones/{mid}/tasks/{tid}", tag = "planning",
     security(("session" = [])),
-    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id"), ("tid" = uuid::Uuid, Path, description = "Task id")),
-    responses((status = 204), (status = 404))
+    params(("id" = uuid::Uuid, Path, description = "Project id"), ("mid" = uuid::Uuid, Path, description = "Milestone id"), ("tid" = uuid::Uuid, Path, description = "Task id"), AccessConsent),
+    responses((status = 204), (status = 404), (status = 409, body = AccessEnds))
 )]
 async fn remove(
     State(state): State<AppState>,
     Authed(p): Authed,
     Path((raw_project, raw_milestone, raw_task)): Path<(String, String, String)>,
+    Query(consent): Query<AccessConsent>,
 ) -> Result<Response, ApiError> {
     let project = parse_project_id(&raw_project)?;
     require_in(&p, Cap::TaskEdit, project)?;
@@ -350,11 +365,13 @@ async fn remove(
     let now = state.clock.now();
     with_user(&state.db, p.user_id, async |c| {
         owned_task(c, project, milestone, task).await?;
+        let access = before_access(c, project).await?;
         let (out, before) = db::tasks::delete_returning(c, task, now).await?;
         outcome(out)?;
         if let Some(old) = before {
             db::project_people::release_if_unassigned(c, project, old, p.user_id, now).await?;
         }
+        ask_first(c, project, &access, consent.accept_access_ends).await?;
         record(c, audit(&p, "task.deleted", task.as_uuid(), project, now)).await?;
         Ok::<_, ApiError>(())
     })

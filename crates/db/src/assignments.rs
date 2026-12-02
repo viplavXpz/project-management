@@ -79,6 +79,7 @@ pub async fn assign(
     let Some(locked) = lock_media_project(conn, project).await? else {
         return Ok(Outcome::NotFound);
     };
+    let now = crate::history::after_lock(conn, project, now).await?;
     let c: Option<(String,)> = sqlx::query_as(
         "select status from app.comments \
          where id = $1 and project_id = $2 and deleted_at is null",
