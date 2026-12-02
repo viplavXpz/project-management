@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { sendJson } from '$lib/api/client';
+	import { loadSending, planNotified, type Sending } from '$lib/notify/sending';
 	import HealthBadge from '$lib/components/HealthBadge.svelte';
 	import StageSteps from '$lib/components/StageSteps.svelte';
 	import TurnBadge from '$lib/components/TurnBadge.svelte';
@@ -63,7 +64,12 @@
 	} = $props();
 
 	let ready = $state(false);
-	onMount(() => (ready = true));
+	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
+	let sending = $state<Sending | null>(null);
+	onMount(() => {
+		ready = true;
+		void loadSending().then((s) => (sending = s));
+	});
 	const mutator = useMutator();
 	const busy = $derived(mutator.busy);
 	// While a save runs, buttons stay focusable (aria-disabled), so focus never jumps to the top.
@@ -114,7 +120,7 @@
 			title: plan.plan_status === 'sent' ? 'Send the plan again?' : 'Send the plan to the client?',
 			body: 'The client will be asked to confirm these dates:',
 			items: dates,
-			after: 'Once they confirm, moving a date later needs their approval. Nothing notifies them yet: let them know on WhatsApp.',
+			after: `Once they confirm, moving a date later needs their approval. ${planNotified(sending)}`,
 			confirmLabel: 'Send plan'
 		});
 		if (!ok) return;
@@ -125,7 +131,7 @@
 			done: (data) =>
 				data?.notices?.includes('no_client_confirmer')
 					? `Sent. ${noticeText('no_client_confirmer')}`
-					: 'Plan ready for the client to confirm. Let them know on WhatsApp.',
+					: `Plan ready for the client to confirm. ${planNotified(sending)}`,
 			onOk: (data) => {
 				warnings = data?.warnings ?? [];
 				notices = (data?.notices ?? []).filter((n) => n in NOTICE_TEXT);
@@ -387,8 +393,8 @@
 				messages: CHANGE_MESSAGES,
 				done: (body) =>
 					body?.warning
-						? `Request ready for the client to decide. Let them know on WhatsApp. Note: ${formatDay(to)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
-						: 'Request ready for the client to decide. Let them know on WhatsApp.',
+						? `Request ready for the client to decide. ${planNotified(sending)} Note: ${formatDay(to)} is ${body.warning === 'holiday' ? 'a holiday' : 'not a working day'}.`
+						: `Request ready for the client to decide. ${planNotified(sending)}`,
 				onOk: () => {
 					changeReason = '';
 					changeTo = '';

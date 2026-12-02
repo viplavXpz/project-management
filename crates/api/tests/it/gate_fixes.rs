@@ -968,4 +968,28 @@ async fn planning_assignments_are_announced(pool: PgPool) {
         vec![Some(p.arjun.to_string())],
         "one entry per person added"
     );
+
+    // Taking him off names him (`from`), so the notifier tells him it is no longer his
+    // (owner answer, 2 Dec 2026).
+    let (status, _) = call(
+        h,
+        Method::PUT,
+        &format!("/api/projects/{}/milestones/{}/assignees", w.p1, p.review),
+        &w.asha_s,
+        Some(json!({"user_ids": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let from: Vec<Option<String>> = sqlx::query_scalar(
+        "select data ->> 'from' from app.audit_events where action = 'milestone.assigned'          and target_id = $1 and data ? 'from'",
+    )
+    .bind(p.review.as_uuid())
+    .fetch_all(&h.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(
+        from,
+        vec![Some(p.arjun.to_string())],
+        "one entry per person removed"
+    );
 }

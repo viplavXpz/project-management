@@ -3525,7 +3525,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description A queued export. */
         ExportQueued: {
             /** Format: uuid */
@@ -7713,6 +7713,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description last_channel */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     set_pref: {
@@ -7807,7 +7814,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description no_phone */
+            /** @description no_phone | last_channel */
             422: {
                 headers: {
                     [name: string]: unknown;

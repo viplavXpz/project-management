@@ -37,7 +37,7 @@
 	);
 </script>
 
-<article class="card" class:done data-work-item={item.id} aria-label={`${title}, ${item.project.code}${done ? ', done' : ''}`}>
+<article class="card" class:done id="item-{item.id}" data-work-item={item.id} aria-label={`${title}, ${item.project.code}${done ? ', done' : ''}`}>
 	<header>
 		<span class="swatch" style:background={colour.bg} aria-hidden="true"></span>
 		<span class="code">{item.project.code}</span>
@@ -91,6 +91,11 @@
 </article>
 
 <style>
+	/* A notice's link lands on this item (#item-{id}). */
+	.card:target {
+		outline: 2px solid var(--focus, currentColor);
+		scroll-margin-top: 5rem;
+	}
 	.card {
 		background: var(--surface-1);
 		border: 1px solid var(--border);

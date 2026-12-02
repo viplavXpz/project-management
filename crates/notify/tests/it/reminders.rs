@@ -459,9 +459,10 @@ async fn needs_you_and_reminders_agree(pool: PgPool) {
         let cal = notify::waiting::studio_calendar(&mut conn, w.s.id)
             .await
             .unwrap();
-        let waiting = notify::waiting::client_waiting(&mut conn, w.s.id, &cal.cal())
-            .await
-            .unwrap();
+        let waiting =
+            notify::waiting::client_waiting(&mut conn, w.s.id, &cal.cal(), chrono::Utc::now())
+                .await
+                .unwrap();
         let mut out = BTreeMap::new();
         for x in waiting {
             let before = out.insert(x.key(), x.to.iter().copied().collect::<BTreeSet<_>>());
@@ -545,7 +546,13 @@ fn reminder_template_reads_well_for_one_or_many() {
         "2026-12-04",
     )];
     assert_eq!(
-        render(&reminders::compose_batch(&one, "Riya")),
+        render(&reminders::compose_batch(
+            &one,
+            "Riya",
+            ORIGIN,
+            d(12, 3),
+            d(12, 3)
+        )),
         "Hi Riya, a friendly reminder about Kestrel film: your feedback on Lighting V3, due \
          tomorrow. Tap the button to open the portal."
     );
@@ -566,7 +573,13 @@ fn reminder_template_reads_well_for_one_or_many() {
             "2026-12-03",
         ),
     ];
-    let text = render(&reminders::compose_batch(&many, "Riya"));
+    let text = render(&reminders::compose_batch(
+        &many,
+        "Riya",
+        ORIGIN,
+        d(12, 3),
+        d(12, 3),
+    ));
     assert_eq!(
         text,
         "Hi Riya, a friendly reminder about Kestrel film and Lumen film: 3 things are waiting \

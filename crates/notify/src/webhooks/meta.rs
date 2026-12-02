@@ -144,10 +144,25 @@ pub fn parse(body: &[u8]) -> Result<Vec<MetaEvent>, WebhookError> {
     Ok(out)
 }
 
-/// A STOP reply: "stop", "unsubscribe" or "stop all", trimmed, any case (D6).
+/// A STOP reply (D6, NOTIFY-6): the text, ignoring case and punctuation and extra spaces, is
+/// one of "stop", "stop all", "unsubscribe", "cancel", "end", "quit", "opt out" or "optout".
+/// Anything longer is an ordinary reply the studio reads.
 pub fn is_stop(text: &str) -> bool {
-    let t = text.trim().to_lowercase();
-    matches!(t.as_str(), "stop" | "unsubscribe" | "stop all")
+    let normal: String = text
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_lowercase().collect::<String>()
+            } else {
+                " ".to_string()
+            }
+        })
+        .collect();
+    let words: Vec<&str> = normal.split_whitespace().collect();
+    matches!(
+        words.join(" ").as_str(),
+        "stop" | "stop all" | "unsubscribe" | "cancel" | "end" | "quit" | "opt out" | "optout"
+    )
 }
 
 /// The most of a reply the studio is shown.

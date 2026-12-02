@@ -208,6 +208,7 @@ async fn recompose_fallback(
             held: paused,
             batch_key: None,
             batch_items: items,
+            batch_count: count,
             fallback_of: Some(send_id),
             payload: &body,
             now,

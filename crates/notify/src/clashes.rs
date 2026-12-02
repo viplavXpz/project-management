@@ -154,10 +154,22 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             continue;
         };
         let (all, labels) = bookings(&mut conn, studio, window).await?;
-        for o in overbookings_within(&all, &cal, window) {
-            if !concerns(&o.span, today) {
-                continue;
-            }
+        let open: Vec<_> = overbookings_within(&all, &cal, window)
+            .into_iter()
+            .filter(|o| concerns(&o.span, today))
+            .collect();
+        // A clash that was fixed is over: its announcement stops counting, so the same
+        // interval booked again later is told again (NOTIFY-12). Only the key is set aside;
+        // the row and what hangs off it stay.
+        let open_keys: Vec<String> = open.iter().map(clash_key).collect();
+        sqlx::query(
+            "update app.notify_outbox set dedupe_key = dedupe_key || ':over:' || id::text              where studio_id = $1 and source = 'scan' and action = 'double_booked'                and dedupe_key like 'clash:%' and dedupe_key not like '%:over:%'                and not (dedupe_key = any($2))",
+        )
+        .bind(studio.as_uuid())
+        .bind(&open_keys)
+        .execute(&mut *conn)
+        .await?;
+        for o in &open {
             let names: Vec<Value> = o
                 .items
                 .iter()
@@ -186,10 +198,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .bind(studio.as_uuid())
             .bind(data)
             .bind(now)
-            .bind(format!(
-                "clash:{}:{}:{}",
-                o.person, o.span.start, o.span.end
-            ))
+            .bind(clash_key(o))
             .execute(&mut *conn)
             .await?
             .rows_affected();
@@ -197,6 +206,11 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
         }
     }
     Ok(written)
+}
+
+/// The dedupe key of a clash: one announcement per (person, interval) while it stays open.
+fn clash_key(o: &domain::schedule::Overbooking) -> String {
+    format!("clash:{}:{}:{}", o.person, o.span.start, o.span.end)
 }
 
 /// The days bookings are read over: wide on both sides, so a clash's interval is its own and

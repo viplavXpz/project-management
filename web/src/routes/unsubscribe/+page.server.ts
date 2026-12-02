@@ -38,7 +38,12 @@ export const actions: Actions = {
 		const params = new URLSearchParams();
 		for (const k of PARAMS) params.set(k, String(form.get(k) ?? ''));
 		const res = await api(fetch, `/api/notify/unsubscribe?${params}`, { method: 'POST' });
-		if (res.status === 204) return { done: true };
-		return fail(404, { done: false });
+		if (res.status === 204) return { done: true, lastChannel: false };
+		// "Recorded for you" cannot be stopped when it would be the person's only way of hearing
+		// of a decision recorded on their behalf: say so, not "this link does not work" (NOTIFY-5).
+		if (res.status === 422 && ((await res.json().catch(() => null)) as { error?: string } | null)?.error === 'last_channel') {
+			return fail(422, { done: false, lastChannel: true });
+		}
+		return fail(404, { done: false, lastChannel: false });
 	}
 };

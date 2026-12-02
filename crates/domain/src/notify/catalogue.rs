@@ -197,6 +197,8 @@ pub enum EventKey {
     DateChangeAnswered,
     AssignedToYou,
     DatesChanged,
+    /// The previous assignee: in the app only.
+    NoLongerYours,
     ClientLate,
     RecordedByColleague,
     #[serde(rename = "whatsapp_reply")]
@@ -230,6 +232,7 @@ impl EventKey {
             EventKey::DateChangeAnswered => "date_change_answered",
             EventKey::AssignedToYou => "assigned_to_you",
             EventKey::DatesChanged => "dates_changed",
+            EventKey::NoLongerYours => "no_longer_yours",
             EventKey::ClientLate => "client_late",
             EventKey::RecordedByColleague => "recorded_by_colleague",
             EventKey::WhatsAppReply => "whatsapp_reply",
@@ -329,9 +332,16 @@ pub fn spec(k: EventKey) -> EventSpec {
             batch_minutes: 10,
             ..row(studio, C::MyWork, true, None)
         },
+        // The previous assignee hears it in the app only (owner answer, 2 Dec 2026).
+        E::NoLongerYours => row(studio, C::MyWork, false, None),
         E::ClientLate => row(studio, C::ClientDelays, true, None),
         E::RecordedByColleague => row(studio, C::TeamRecorded, true, None),
-        E::WhatsAppReply => row(studio, C::ClientAnswers, true, None),
+        // A client's reply is a conversation, not a notification: a Lead's mute of client
+        // answers by email does not hide it (SPEC-12).
+        E::WhatsAppReply => EventSpec {
+            ignores_mutes: true,
+            ..row(studio, C::ClientAnswers, true, None)
+        },
         E::DoubleBooked => row(studio, C::Clashes, true, None),
         E::Digest => EventSpec {
             in_app: false,
@@ -469,11 +479,16 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                 }
             }
             "milestone.assigned" => {
-                if data.get("to").is_some_and(is_set) {
-                    vec![E::AssignedToYou]
-                } else {
-                    vec![]
+                let to = data.get("to");
+                let from = data.get("from");
+                let mut out = vec![];
+                if to.is_some_and(is_set) {
+                    out.push(E::AssignedToYou);
                 }
+                if from.is_some_and(is_set) && to != from {
+                    out.push(E::NoLongerYours);
+                }
+                out
             }
             // QA-6: a task created on the Planning page with someone on it.
             "task.created" => {
@@ -491,8 +506,14 @@ pub fn route(s: SourceRef<'_>) -> Vec<EventKey> {
                 if to.is_some_and(is_set) && to != from {
                     out.push(E::AssignedToYou);
                 }
-                if changed(data, &["start", "end"]) {
+                // The new dates are already in "is yours (2–5 Dec)": one message, not two
+                // (NOTIFY-7).
+                if changed(data, &["start", "end"]) && !out.contains(&E::AssignedToYou) {
                     out.push(E::DatesChanged);
+                }
+                // The previous assignee is told it is no longer theirs.
+                if from.is_some_and(is_set) && to != from {
+                    out.push(E::NoLongerYours);
                 }
                 out
             }
@@ -681,7 +702,11 @@ mod tests {
         );
         assert_eq!(
             audit("milestone.assigned", json!({"from": "u", "to": null})),
-            vec![]
+            vec![E::NoLongerYours]
+        );
+        assert_eq!(
+            audit("milestone.assigned", json!({"from": "u", "to": "v"})),
+            vec![E::AssignedToYou, E::NoLongerYours]
         );
         assert_eq!(
             audit(
@@ -689,7 +714,25 @@ mod tests {
                 json!({"before": {"start": "2026-12-01", "end": "2026-12-03", "assignee": "a"},
                        "after": {"start": "2026-12-02", "end": "2026-12-04", "assignee": "b"}})
             ),
-            vec![E::AssignedToYou, E::DatesChanged]
+            // New work with new dates is one message for the new person (NOTIFY-7), and the
+            // previous one hears it is no longer theirs.
+            vec![E::AssignedToYou, E::NoLongerYours]
+        );
+        assert_eq!(
+            audit(
+                "task.updated",
+                json!({"before": {"start": "2026-12-01", "end": "2026-12-03", "assignee": "a"},
+                       "after": {"start": "2026-12-02", "end": "2026-12-04", "assignee": "a"}})
+            ),
+            vec![E::DatesChanged]
+        );
+        assert_eq!(
+            audit(
+                "task.updated",
+                json!({"before": {"start": "2026-12-01", "end": "2026-12-03", "assignee": "a"},
+                       "after": {"start": "2026-12-01", "end": "2026-12-03", "assignee": null}})
+            ),
+            vec![E::NoLongerYours]
         );
         assert_eq!(
             audit(

@@ -620,7 +620,30 @@ async fn assign(
             .iter()
             .filter(|u| !before.contains(&u.as_uuid()))
             .collect();
-        if added.is_empty() {
+        // The people taken off are named too (`from`), so each is told it is no longer theirs.
+        let removed: Vec<uuid::Uuid> = before
+            .iter()
+            .filter(|b| !users.iter().any(|u| u.as_uuid() == **b))
+            .copied()
+            .collect();
+        for gone in &removed {
+            record(
+                c,
+                audit(
+                    &p,
+                    "milestone.assigned",
+                    Some(id.as_uuid()),
+                    project,
+                    json!({
+                        "project": project, "source": "planning", "from": gone,
+                        "count": users.len(),
+                    }),
+                    now,
+                ),
+            )
+            .await?;
+        }
+        if added.is_empty() && removed.is_empty() {
             record(
                 c,
                 audit(

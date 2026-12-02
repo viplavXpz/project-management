@@ -16,10 +16,12 @@
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use domain::ids::{ProjectId, StudioId};
 use domain::notify::params::wa_param;
-use domain::notify::remind::{Step, step_for};
-use domain::notify::wording::{Composed, EventFacts, ReminderWhat, WaMessage, compose, email_html};
+use domain::notify::remind::{Step, effective_due, step_for};
+use domain::notify::wording::{
+    Composed, EventFacts, ReminderWhat, WaMessage, email_html, reminder_body, reminder_line,
+    reminder_what_text,
+};
 use domain::planning::today_ist;
-use domain::principal::Side;
 use domain::schedule::Calendar;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -52,14 +54,18 @@ fn kind_text(kind: WaitingKind) -> &'static str {
 }
 
 /// The outbox `data` of one reminder (what the wording needs, nothing studio-only).
-fn row_data(w: &Waiting, step: Step) -> Value {
+fn row_data(w: &Waiting, step: Step, cal: &Calendar<'_>) -> Value {
     json!({
         "event": "reminder",
         "key": w.key(),
         "kind": kind_text(w.kind),
         "step": step.as_str(),
-        "due_on": w.due,
+        // A due day that is not a working day is the next working day for every reminder, so
+        // the words and the dates agree (NOTIFY-1, NOTIFY-11).
+        "due_on": effective_due(w.due, cal),
         "since": w.since,
+        // Nobody at the client can finish it: all of them are told and the text says who must.
+        "cannot_finish": w.nobody_can_finish,
         "milestone": w.milestone,
         "version_number": w.version_number,
         // Plan 6 x 7: the people this reminder is for (Needs-you `can_finish`, else everyone
@@ -125,7 +131,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             continue;
         }
         let missed = missed_days(&mut conn, studio, today, &cal).await?;
-        for w in client_waiting(&mut conn, studio, &cal).await? {
+        for w in client_waiting(&mut conn, studio, &cal, now).await? {
             // Today's step, else the latest step of a day the scan missed (C-11).
             let Some(step) = std::iter::once(today)
                 .chain(missed.iter().copied())
@@ -143,7 +149,7 @@ pub async fn scan(db: &PgPool, now: DateTime<Utc>) -> Result<u32, NotifyError> {
             .bind(w.project.as_uuid())
             .bind(kind_text(w.kind))
             .bind(w.subject)
-            .bind(row_data(&w, step))
+            .bind(row_data(&w, step, &cal))
             .bind(now)
             .bind(format!("reminder:{}:{}", w.key(), step.as_str()))
             .execute(&mut *conn)
@@ -214,14 +220,17 @@ pub fn load(
             vec![crate::recipients::Who::ClientHolders(
                 domain::capability::Cap::PlanConfirm,
             )],
-            links::project_page(project),
+            links::plan_section(project),
         ),
         "date_change" => (
             ReminderWhat::DateChange { milestone },
             vec![crate::recipients::Who::ClientHolders(
                 domain::capability::Cap::DateChangeDecide,
             )],
-            links::project_page(project),
+            row.subject_id.map_or_else(
+                || links::project_page(project),
+                |request| links::date_change_section(project, request),
+            ),
         ),
         _ => return None,
     };
@@ -236,21 +245,25 @@ pub fn load(
         });
     let else_client_all = named.is_none();
     let who = named.unwrap_or(who);
+    let cannot_act = d
+        .get("cannot_finish")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let today = today_ist(row.at);
     let facts = EventFacts::Reminder {
-        project: label,
-        what,
+        project: label.clone(),
+        what: what.clone(),
         step,
         due_on,
+        cannot_act,
+        today,
+        local_today: today,
     };
     // The day's list of a person is built from these items (one message per person per day).
-    let single = compose(&facts, Side::Client, "", 1);
-    let param = |i: usize| {
-        single
-            .whatsapp
-            .as_ref()
-            .and_then(|w| w.params.get(i).cloned())
-            .unwrap_or_default()
-    };
+    // An item carries what the wording needs, so the message is worded when it is sent, from
+    // the due day and that day's date (NOTIFY-2), never from the scan's step.
+    let what_text = reminder_what_text(&what, cannot_act);
+    let (title, when) = reminder_line(&label.name, &what_text, due_on, today, today);
     let wait_key = d.get("key").and_then(Value::as_str).unwrap_or_default();
     let item = json!({
         "key": format!("reminder:{wait_key}"),
@@ -258,11 +271,15 @@ pub fn load(
         "id": row.subject_id,
         "wait_key": wait_key,
         "project_id": project,
-        "title": single.title,
-        "project": param(1),
-        "what": param(2),
-        "when": param(3),
+        "title": title,
+        "project": label.name,
+        "what": what_text,
+        "when": when,
         "due_on": due_on,
+        "cannot_act": cannot_act,
+        "body": reminder_body(&what, cannot_act),
+        // The app path of this item, for the line of a list (SPEC-9).
+        "target": target,
     });
     Some(Loaded {
         facts,
@@ -295,20 +312,47 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-/// The message of a person's reminders of one day. One item reads as the single reminder;
-/// several read as a list ("2 things are waiting for you", one line each). The WhatsApp
-/// message uses `xp_reminder` ("Hi {name}, a friendly reminder about {projects}: {what}, {when}.")
-/// with the projects, "N things are waiting for you" and the most pressing due day ("the
-/// earliest due today"), so one body reads well for one item or many.
-pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
+/// The wording of one item of a day's list, from its due day and the day it is read.
+fn item_line(i: &Value, today: NaiveDate, local_today: NaiveDate) -> (String, String) {
+    match (date(i, "due_on"), i.get("project").and_then(Value::as_str)) {
+        (Some(due), Some(project)) if i.get("what").is_some() => {
+            reminder_line(project, &text(i, "what"), due, today, local_today)
+        }
+        // A row from before this wording: what it said when it was written.
+        _ => (text(i, "title"), text(i, "when")),
+    }
+}
+
+/// The message of a person's reminders of one day, worded for `today` (the studio's IST day) and
+/// the person's own calendar day `local_today`. One item reads as the single reminder; several
+/// read as a list ("2 things are waiting for you", one line each, each with its own link). The
+/// WhatsApp message uses `xp_reminder` ("Hi {name}, a friendly reminder about {projects}:
+/// {what}, {when}.") with the projects, "N things are waiting for you" and the most pressing due
+/// day ("the earliest due today"), so one body reads well for one item or many.
+pub fn compose_batch(
+    items: &[Value],
+    first_name: &str,
+    origin: &str,
+    today: NaiveDate,
+    local_today: NaiveDate,
+) -> Composed {
     let n = items.len().max(1);
-    let (title, body, project, what, when) = if let [one] = items {
+    let lines: Vec<(String, String)> = items
+        .iter()
+        .map(|i| item_line(i, today, local_today))
+        .collect();
+    let (title, body, project, what, when) = if let ([one], [(line, when)]) = (items, &lines[..]) {
+        let body = one
+            .get("body")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         (
-            text(one, "title"),
-            String::new(),
+            line.clone(),
+            body,
             text(one, "project"),
             text(one, "what"),
-            text(one, "when"),
+            when.clone(),
         )
     } else {
         let mut projects: Vec<String> = vec![];
@@ -318,18 +362,18 @@ pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
                 projects.push(p);
             }
         }
-        // The most pressing: the oldest overdue day, else today, else tomorrow.
-        let mut by_due: Vec<&Value> = items.iter().collect();
-        by_due.sort_by_key(|i| text(i, "due_on"));
+        // The most pressing: the oldest due day.
+        let mut by_due: Vec<(&Value, &(String, String))> = items.iter().zip(&lines).collect();
+        by_due.sort_by_key(|(i, _)| text(i, "due_on"));
         let when = by_due.first().map_or_else(
             || "the earliest soon".to_string(),
-            |i| format!("the earliest {}", text(i, "when")),
+            |(_, (_, w))| format!("the earliest {w}"),
         );
         (
             format!("{n} things are waiting for you"),
-            items
+            lines
                 .iter()
-                .map(|i| format!("{}.", text(i, "title")))
+                .map(|(l, _)| format!("{l}."))
                 .collect::<Vec<_>>()
                 .join(" "),
             and_list(&projects),
@@ -338,11 +382,19 @@ pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
         )
     };
     let email_text = if items.len() > 1 {
-        let lines: Vec<String> = items
+        let rows: Vec<String> = items
             .iter()
-            .map(|i| format!("- {}", text(i, "title")))
+            .zip(&lines)
+            .map(|(i, (line, _))| {
+                let target = text(i, "target");
+                if target.is_empty() {
+                    format!("- {line}")
+                } else {
+                    format!("- {line}: {}{target}", origin.trim_end_matches('/'))
+                }
+            })
             .collect();
-        format!("{title}\n\n{}", lines.join("\n"))
+        format!("{title}\n\n{}", rows.join("\n"))
     } else {
         title.clone()
     };
@@ -366,6 +418,7 @@ pub fn compose_batch(items: &[Value], first_name: &str) -> Composed {
 pub async fn items_left(
     conn: &mut PgConnection,
     send: &SendRow,
+    now: DateTime<Utc>,
 ) -> Result<Vec<Value>, sqlx::Error> {
     let mut left = vec![];
     for item in send.batch_items.as_array().cloned().unwrap_or_default() {
@@ -375,13 +428,27 @@ pub async fn items_left(
             .and_then(|s| Uuid::parse_str(s).ok())
             .map(ProjectId);
         let key = text(&item, "wait_key");
-        let still = match project {
+        let mut still = match project {
             Some(p) if !key.is_empty() => {
-                crate::waiting::still_waiting(conn, send.studio, p, &key).await?
+                crate::waiting::still_waiting(conn, send.studio, p, &key, now).await?
             }
             // An item this code cannot read is kept (never drop a message by mistake).
             _ => true,
         };
+        // A later reminder of the same item (another day's step, caught up or held with this
+        // one) says it better: this older one stops (NOTIFY-2).
+        if still && !key.is_empty() {
+            let later: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.notify_sends s                  where s.user_id = $1 and s.event = 'reminder' and s.channel = $2                    and s.id > $3 and s.status in ('held', 'queued', 'sending', 'sent', 'delivered')                    and s.batch_items @> $4::jsonb)",
+            )
+            .bind(send.user.as_uuid())
+            .bind(send.channel.as_str())
+            .bind(send.id)
+            .bind(json!([{ "wait_key": key }]))
+            .fetch_one(&mut *conn)
+            .await?;
+            still = !later;
+        }
         if still {
             left.push(item);
         }

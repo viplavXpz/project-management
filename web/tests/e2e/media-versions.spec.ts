@@ -150,12 +150,12 @@ test('lead_creates_version_uploads_two_slots_and_shares', async ({ page }, info)
 	await expect(dialog).toContainText('2 items');
 	await expect(dialog).toContainText('Hero 16:9');
 	await expect(dialog).not.toContainText('hero_by_arjun');
-	// P-6: the dialog lists what the client will see, and says nobody is told automatically.
+	// P-6: the dialog lists what the client will see, and says how the client is told (STUDIO-3: the e2e stack sends email and WhatsApp).
 	await expect(dialog).toContainText('What the client will see:');
-	await expect(dialog).toContainText('The client isn’t notified automatically yet. Send them the link.');
+	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
 	await dialog.getByRole('button', { name: 'Share with client' }).click();
 	await expect(row(page, 1).getByTestId('version-visibility')).toContainText('Shared');
-	await expect(row(page, 1).getByTestId('send-link')).toContainText('isn’t notified automatically');
+	await expect(row(page, 1).getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
 	await expect(row(page, 1).locator('h3')).toContainText('V1 (client: Version 1)');
 	// Frozen now: no more editing, no Delete; Unshare instead.
 	await expect(row(page, 1).getByTestId('version-editor')).toHaveCount(0);

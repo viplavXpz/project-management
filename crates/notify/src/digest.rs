@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use db::notify_side::{reaches, studio_principals};
 use domain::can::can;
 use domain::capability::Cap;
@@ -132,11 +132,6 @@ fn what(w: &Waiting) -> String {
     }
 }
 
-/// The Monday–Sunday IST week containing `today`, as its Sunday.
-fn week_end(today: NaiveDate) -> NaiveDate {
-    today + Duration::days(6 - i64::from(today.weekday().num_days_from_monday()))
-}
-
 /// The planning facts of a project, as `db::projects::facts` reads them for the Projects home.
 /// That function asks `app.review_complete`, which only the application role may run, so the
 /// notifier reads the same tables itself; the reviews the client holds come from
@@ -224,10 +219,9 @@ pub async fn sections_for(
         .collect();
     let codes: HashMap<ProjectId, &str> = visible.iter().map(|(p, c)| (*p, c.as_str())).collect();
     let mut s = DigestSections::default();
-    let sunday = week_end(today);
 
     // Waiting on the client, and the review due days of this week.
-    let waiting = client_waiting(conn, studio, &calendar.cal()).await?;
+    let waiting = client_waiting(conn, studio, &calendar.cal(), ist_start(today)).await?;
     let mut reviews: HashMap<ProjectId, Vec<ClientReview>> = HashMap::new();
     for w in &waiting {
         if let (WaitingKind::Review, Some(position), Some(feedback_due)) =
@@ -260,12 +254,6 @@ pub async fn sections_for(
                 day(w.due)
             ),
         });
-        if w.kind == WaitingKind::Review && w.due >= today && w.due <= sunday {
-            s.due_this_week.push(DigestLine {
-                project: w.project,
-                text: format!("{code}: {} due {}", what(&w), day(w.due)),
-            });
-        }
     }
 
     // Health, overdue milestones and agreed dates, from the Projects home's facts.
@@ -360,15 +348,15 @@ pub async fn sections_for(
                     ),
                 });
             }
-            if let Some(agreed) = m.agreed_date
-                && agreed >= today
-                && agreed <= sunday
-            {
-                s.due_this_week.push(DigestLine {
-                    project: *project,
-                    text: format!("{code}: {} due {}", the_name(m.position), day(agreed)),
-                });
-            }
+        }
+        // "Due this week" is the Projects home's definition: a project not yet delivered whose
+        // delivery date falls in this Monday-to-Sunday week (SPEC-11). A review's feedback day
+        // is said under "Waiting on the client".
+        if let Some(due) = domain::planning::delivery_due_this_week(&f, today) {
+            s.due_this_week.push(DigestLine {
+                project: *project,
+                text: format!("{code}: delivery due {}", day(due)),
+            });
         }
     }
 

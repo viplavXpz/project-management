@@ -124,7 +124,17 @@ pub enum EventFacts {
         project: ProjectLabel,
         what: ReminderWhat,
         step: Step,
+        /// The day reminders treat as due (a non-working due day already moved to the next
+        /// working day).
         due_on: NaiveDate,
+        /// Nobody at the client can finish it: every client member is told, and the text says a
+        /// client lead or the studio must act (owner answer, 2 Dec 2026).
+        cannot_act: bool,
+        /// The IST day the message is for, and the recipient's own calendar day then. The
+        /// wording is worked out from the due day and these, never from the scan's step, so a
+        /// message held or caught up later still says the truth (NOTIFY-1, 2, 16).
+        today: NaiveDate,
+        local_today: NaiveDate,
     },
     FeedbackArrived {
         project: ProjectLabel,
@@ -178,6 +188,11 @@ pub enum EventFacts {
         start: NaiveDate,
         end: NaiveDate,
         client_approval: bool,
+    },
+    /// The work was given to someone else: the previous person is told in the app only.
+    NoLongerYours {
+        project: ProjectLabel,
+        item: String,
     },
     ClientLate {
         project: ProjectLabel,
@@ -240,6 +255,7 @@ impl EventFacts {
             F::DateChangeAnswered { .. } => E::DateChangeAnswered,
             F::AssignedToYou { .. } => E::AssignedToYou,
             F::DatesChanged { .. } => E::DatesChanged,
+            F::NoLongerYours { .. } => E::NoLongerYours,
             F::ClientLate { .. } => E::ClientLate,
             F::RecordedByColleague { .. } => E::RecordedByColleague,
             F::WhatsAppReply { .. } => E::WhatsAppReply,
@@ -274,6 +290,7 @@ impl EventFacts {
             | F::DateChangeAnswered { project, .. }
             | F::AssignedToYou { project, .. }
             | F::DatesChanged { project, .. }
+            | F::NoLongerYours { project, .. }
             | F::ClientLate { project, .. }
             | F::RecordedByColleague { project, .. } => Some(project),
             F::WhatsAppReply { .. }
@@ -331,6 +348,110 @@ fn fact_num(facts: &serde_json::Value, key: &str) -> Option<i64> {
 
 fn plural(n: i64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// What a reminder is about: "your feedback on Lighting V3". When nobody at the client can
+/// finish it, the sentence says who must ("... (a client lead or the studio has to act on it)").
+pub fn reminder_what_text(what: &ReminderWhat, cannot_act: bool) -> String {
+    let (mine, theirs) = match what {
+        ReminderWhat::Feedback { milestone, version } => (
+            format!("your feedback on {milestone} V{version}"),
+            format!("feedback on {milestone} V{version}"),
+        ),
+        ReminderWhat::Plan => ("confirming the plan".to_string(), "the plan".to_string()),
+        ReminderWhat::DateChange { milestone } => (
+            format!("the date change for {milestone}"),
+            format!("the date change for {milestone}"),
+        ),
+    };
+    if cannot_act {
+        format!("{theirs} (a client lead or the studio has to act on it)")
+    } else {
+        mine
+    }
+}
+
+/// The sentence under a reminder's title.
+pub fn reminder_body(what: &ReminderWhat, cannot_act: bool) -> String {
+    if cannot_act {
+        return "Nobody on your side can do this in the portal yet. Please ask a client lead, or the studio, to do it.".to_string();
+    }
+    match what {
+        ReminderWhat::Feedback { .. } => "Please send your feedback in the portal.",
+        ReminderWhat::Plan => "Please check the dates and confirm the plan in the portal.",
+        ReminderWhat::DateChange { .. } => "Please approve or decline the new date in the portal.",
+    }
+    .to_string()
+}
+
+/// When a reminder's item is due, in words that stay true whenever they are read: "due today"
+/// and "due tomorrow" only when the due day really is today or tomorrow for the person (their
+/// own calendar day is the studio's), the date otherwise, "was due {date}" once past.
+pub fn due_when(due: NaiveDate, today: NaiveDate, local_today: NaiveDate) -> String {
+    if due < today {
+        return format!("was due {}", day(due));
+    }
+    if local_today == today {
+        if due == today {
+            return "due today".to_string();
+        }
+        if due == today + chrono::Duration::days(1) {
+            return "due tomorrow".to_string();
+        }
+    }
+    format!("due {}", day(due))
+}
+
+/// A reminder's title and its "when" ("{project}: {what} is due today", "due today").
+pub fn reminder_line(
+    project: &str,
+    what: &str,
+    due: NaiveDate,
+    today: NaiveDate,
+    local_today: NaiveDate,
+) -> (String, String) {
+    let when = due_when(due, today, local_today);
+    let verb = if when.starts_with("was") { "" } else { "is " };
+    (format!("{project}: {what} {verb}{when}"), when)
+}
+
+/// A client's WhatsApp text forwarded to the studio, with its links made inert (SEC-10): the
+/// scheme reads `hxxp`, and the dots of the address are bracketed, so no mail client or chat
+/// turns it into a link a studio person might click without thinking.
+pub fn defang_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut first = true;
+    for line in text.split('\n') {
+        if !first {
+            out.push('\n');
+        }
+        first = false;
+        let mut words = line.split(' ').peekable();
+        while let Some(word) = words.next() {
+            let lower = word.to_ascii_lowercase();
+            if lower.contains("://") || lower.starts_with("www.") {
+                let mut w = word.replace('.', "[.]");
+                for (from, to) in [
+                    ("https", "hxxps"),
+                    ("http", "hxxp"),
+                    ("HTTPS", "hxxps"),
+                    ("HTTP", "hxxp"),
+                ] {
+                    if w.starts_with(from) {
+                        w = format!("{to}{}", &w[from.len()..]);
+                        break;
+                    }
+                }
+                out.push_str(&w);
+            } else {
+                out.push_str(word);
+            }
+            if words.peek().is_some() {
+                out.push(' ');
+            }
+        }
+    }
+    out
 }
 
 /// The `{decision}` phrase of a recorded history kind, from the history row's client-safe
@@ -797,45 +918,23 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
         F::Reminder {
             project,
             what,
-            step,
             due_on,
+            cannot_act,
+            today,
+            local_today,
+            ..
         } => {
-            let reminder_what = what;
-            let what = match what {
-                ReminderWhat::Feedback { milestone, version } => {
-                    format!("your feedback on {milestone} V{version}")
-                }
-                ReminderWhat::Plan => "confirming the plan".to_string(),
-                ReminderWhat::DateChange { milestone } => {
-                    format!("the date change for {milestone}")
-                }
-            };
-            let (title, when) = match step {
-                Step::DayBefore => (
-                    format!("{}: {what} is due tomorrow", project.name),
-                    "due tomorrow".to_string(),
-                ),
-                Step::DueDay => (
-                    format!("{}: {what} is due today", project.name),
-                    "due today".to_string(),
-                ),
-                Step::Overdue(_) => (
-                    format!("{}: {what} was due {}", project.name, day(*due_on)),
-                    format!("was due {}", day(*due_on)),
-                ),
-            };
-            let body = match reminder_what {
-                ReminderWhat::Feedback { .. } => "Please send your feedback in the portal.",
-                ReminderWhat::Plan => "Please check the dates and confirm the plan in the portal.",
-                ReminderWhat::DateChange { .. } => {
-                    "Please approve or decline the new date in the portal."
-                }
-            }
-            .to_string();
+            let what_text = reminder_what_text(what, *cannot_act);
+            let (title, when) =
+                reminder_line(&project.name, &what_text, *due_on, *today, *local_today);
+            let body = reminder_body(what, *cannot_act);
             (
                 title,
                 body,
-                wa("xp_reminder", vec![first, project.name.clone(), what, when]),
+                wa(
+                    "xp_reminder",
+                    vec![first, project.name.clone(), what_text, when],
+                ),
             )
         }
         F::FeedbackArrived {
@@ -1038,6 +1137,11 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             }
             (title, String::new(), None)
         }
+        F::NoLongerYours { project, item } => (
+            format!("{}: {item} is no longer yours", project.code),
+            "It was given to someone else, so you can leave it.".to_string(),
+            None,
+        ),
         F::ClientLate {
             project,
             days,
@@ -1078,7 +1182,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             } else {
                 format!("WhatsApp from {client_name} ({})", projects.join(", "))
             },
-            format!("\"{text}\""),
+            format!("\"{}\"", defang_links(text)),
             None,
         ),
         F::DoubleBooked {
@@ -1453,6 +1557,44 @@ mod tests {
     }
 
     #[test]
+    fn forwarded_links_are_defanged() {
+        assert_eq!(
+            defang_links("see https://evil.example.com/x?a=1 and www.other.org now"),
+            "see hxxps://evil[.]example[.]com/x?a=1 and www[.]other[.]org now"
+        );
+        assert_eq!(
+            defang_links("no links, just 3.5 days"),
+            "no links, just 3.5 days"
+        );
+        assert_eq!(defang_links("a\nHTTP://X.IO"), "a\nhxxp://X[.]IO");
+    }
+
+    #[test]
+    fn due_wording_follows_the_dates_not_the_step() {
+        // NOTIFY-1: a Friday reminder for a Monday due day says the date, not "tomorrow".
+        assert_eq!(due_when(d(12, 7), d(12, 4), d(12, 4)), "due Mon 7 Dec");
+        assert_eq!(due_when(d(12, 7), d(12, 6), d(12, 6)), "due tomorrow");
+        assert_eq!(due_when(d(12, 7), d(12, 7), d(12, 7)), "due today");
+        // NOTIFY-2: a message read after its day says it was due.
+        assert_eq!(due_when(d(12, 3), d(12, 4), d(12, 4)), "was due Thu 3 Dec");
+        // NOTIFY-16: the studio day has begun, the person's has not: the date, not "today".
+        assert_eq!(due_when(d(12, 3), d(12, 3), d(12, 2)), "due Thu 3 Dec");
+        let (title, when) = reminder_line(
+            "Lumen film",
+            "confirming the plan",
+            d(12, 1),
+            d(12, 4),
+            d(12, 4),
+        );
+        assert_eq!(title, "Lumen film: confirming the plan was due Tue 1 Dec");
+        assert_eq!(when, "was due Tue 1 Dec");
+        // Owner answer: when nobody at the client can finish it, the text names who must.
+        let what = reminder_what_text(&ReminderWhat::Plan, true);
+        assert!(what.contains("a client lead or the studio has to act"));
+        assert!(!what.contains("your"));
+    }
+
+    #[test]
     fn reminders_carry_a_sentence_and_date_change_answers_split() {
         let c = compose_client(&EventFacts::Reminder {
             project: lumen(),
@@ -1462,6 +1604,9 @@ mod tests {
             },
             step: Step::DueDay,
             due_on: d(12, 2),
+            cannot_act: false,
+            today: d(12, 2),
+            local_today: d(12, 2),
         });
         assert_eq!(c.body, "Please send your feedback in the portal.");
         for (approved, template) in [

@@ -256,6 +256,28 @@ pub fn whatsapp_skip(
     None
 }
 
+/// D5 and SPEC-2: for a category that keeps one channel ("recorded for you"), a mute never leaves
+/// the person with no way of hearing about it. `channel` is muted for the person, but when the
+/// other external channel cannot reach them either (WhatsApp off or STOP, no number, email
+/// suppressed, no address, a channel switched off), the mute does not hold: the message goes on
+/// the channel they muted rather than to no one.
+pub fn last_channel_overrides_mute(
+    email_live: bool,
+    whatsapp_live: bool,
+    c: &Contact,
+    category: Option<Category>,
+    channel: Channel,
+) -> bool {
+    let Some(category) = category.filter(|cat| cat.keeps_one_channel()) else {
+        return false;
+    };
+    match channel {
+        Channel::Email => whatsapp_skip(whatsapp_live, c, Some(category), false).is_some(),
+        Channel::WhatsApp => email_skip(email_live, c, Some(category), false).is_some(),
+        Channel::InApp => false,
+    }
+}
+
 /// The composed message as stored on a send until it is final.
 pub fn payload(composed: &Composed, first_name: &str, project: Option<&Value>) -> Value {
     json!({
@@ -365,6 +387,26 @@ async fn already_announced(
     .await
 }
 
+/// The days a reminder message is worded for: the studio's IST day and the recipient's own
+/// calendar day at the same instant (NOTIFY-2, NOTIFY-16).
+#[derive(Debug, Clone, Copy)]
+pub struct DayCtx<'a> {
+    pub origin: &'a str,
+    pub today: chrono::NaiveDate,
+    pub local_today: chrono::NaiveDate,
+}
+
+impl<'a> DayCtx<'a> {
+    /// The days at `at` for a person whose stored zone is `tz` (IST when unknown).
+    pub fn at(origin: &'a str, tz: Option<&str>, at: DateTime<Utc>) -> Self {
+        DayCtx {
+            origin,
+            today: domain::planning::today_ist(at),
+            local_today: at.with_timezone(&quiet::time_zone(tz)).date_naive(),
+        }
+    }
+}
+
 /// A new send row (skipped when `skip` is set). `true` when inserted (not a replay).
 pub(crate) struct NewSend<'a> {
     pub studio: StudioId,
@@ -382,6 +424,8 @@ pub(crate) struct NewSend<'a> {
     pub held: bool,
     pub batch_key: Option<&'a str>,
     pub batch_items: Value,
+    /// How many items `batch_items` holds (1 unless a merged batch's fallback, NOTIFY-14).
+    pub batch_count: i32,
     pub fallback_of: Option<Uuid>,
     pub payload: &'a Value,
     pub now: DateTime<Utc>,
@@ -401,8 +445,8 @@ pub(crate) async fn insert_send(
         "insert into app.notify_sends \
            (studio_id, outbox_id, notice_id, event, user_id, channel, category, project_id, \
             idempotency_key, status, skip_reason, send_after, batch_key, batch_items, fallback_of, \
-            payload, final_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
+            payload, final_at, batch_count) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) \
          on conflict (idempotency_key) do nothing returning id",
     )
     .bind(s.studio.as_uuid())
@@ -422,6 +466,7 @@ pub(crate) async fn insert_send(
     .bind(s.fallback_of)
     .bind(payload)
     .bind(final_at)
+    .bind(s.batch_count.max(1))
     .fetch_optional(conn)
     .await
 }
@@ -436,9 +481,16 @@ fn batch_payload(
     items: &[Value],
     count: i32,
     project_json: Option<&Value>,
+    days: DayCtx<'_>,
 ) -> Value {
     if matches!(loaded.facts, EventFacts::Reminder { .. }) {
-        let composed = crate::reminders::compose_batch(items, first_name);
+        let composed = crate::reminders::compose_batch(
+            items,
+            first_name,
+            days.origin,
+            days.today,
+            days.local_today,
+        );
         // Several projects: the footer names none.
         let one_project = items
             .iter()
@@ -489,17 +541,21 @@ async fn merge_into_batch(
     first_name: &str,
     project_json: Option<&Value>,
     now: DateTime<Utc>,
+    days: DayCtx<'_>,
 ) -> Result<Option<bool>, sqlx::Error> {
     let open: Option<(Uuid, Value)> = sqlx::query_as(
         "select id, batch_items from app.notify_sends \
          where batch_key = $1 and channel = $2 and status in ('held', 'queued') \
-           and send_after > $3 + make_interval(secs => $4) \
+           and ($5 or send_after > $3 + make_interval(secs => $4)) \
          order by created_at desc limit 1 for update",
     )
     .bind(batch_key)
     .bind(channel.as_str())
     .bind(now)
     .bind(BATCH_OPEN_MARGIN_SECS as f64)
+    // A day's reminders stay one message while it has not gone, however late the scan's rows
+    // are fanned out (NOTIFY-10): the claim takes a send only by flipping it to `sending`.
+    .bind(matches!(loaded.facts, EventFacts::Reminder { .. }))
     .fetch_optional(&mut *conn)
     .await?;
     let Some((id, items)) = open else {
@@ -532,6 +588,7 @@ async fn merge_into_batch(
         &items,
         count,
         project_json,
+        days,
     ))
     .execute(conn)
     .await?;
@@ -611,6 +668,7 @@ async fn fan_event(
         let first = c.first_name().to_string();
         let composed = compose(&loaded.facts, side, &first, 1);
         let batch_key = batch_key(event, c.user, loaded.project, row.at);
+        let days = DayCtx::at(&cfg.app_origin, c.tz.as_deref(), row.at.max(now));
         let notice_id = if spec.in_app {
             let (id, new) = notice(
                 conn,
@@ -649,6 +707,7 @@ async fn fan_event(
                 std::slice::from_ref(item),
                 1,
                 project_json.as_ref(),
+                days,
             ),
             _ => payload(&composed, &first, project_json.as_ref()),
         };
@@ -657,17 +716,36 @@ async fn fan_event(
             .as_ref()
             .map_or_else(|| json!([]), |i| json!([i]));
 
+        let last_channel = |channel| {
+            last_channel_overrides_mute(
+                cfg.email_live,
+                cfg.whatsapp_live,
+                &c,
+                spec.category,
+                channel,
+            )
+        };
         let mut channels: Vec<(Channel, Option<&'static str>)> = vec![];
         if spec.email && !loaded.inbox {
             channels.push((
                 Channel::Email,
-                email_skip(cfg.email_live, &c, spec.category, spec.ignores_mutes),
+                email_skip(
+                    cfg.email_live,
+                    &c,
+                    spec.category,
+                    spec.ignores_mutes || last_channel(Channel::Email),
+                ),
             ));
         }
         if spec.whatsapp.is_some() && composed.whatsapp.is_some() {
             channels.push((
                 Channel::WhatsApp,
-                whatsapp_skip(cfg.whatsapp_live, &c, spec.category, spec.ignores_mutes),
+                whatsapp_skip(
+                    cfg.whatsapp_live,
+                    &c,
+                    spec.category,
+                    spec.ignores_mutes || last_channel(Channel::WhatsApp),
+                ),
             ));
         }
         // S3: a WhatsApp reply nobody is the contact for goes to the studio inbox, once.
@@ -700,6 +778,7 @@ async fn fan_event(
                     held: paused,
                     batch_key: None,
                     batch_items: json!([]),
+                    batch_count: 1,
                     fallback_of: None,
                     payload: &inbox_body,
                     now,
@@ -731,6 +810,7 @@ async fn fan_event(
                     &first,
                     project_json.as_ref(),
                     now,
+                    days,
                 )
                 .await?
             {
@@ -760,6 +840,7 @@ async fn fan_event(
                     held,
                     batch_key: batch_key.as_deref(),
                     batch_items: batch_items.clone(),
+                    batch_count: 1,
                     fallback_of: None,
                     payload: &body,
                     now,
@@ -781,7 +862,13 @@ async fn fan_event(
                 && let (Some(wa_id), Some(reason)) = (inserted, skip)
                 && reason != "muted"
                 && !email_active
-                && email_skip(cfg.email_live, &c, spec.category, spec.ignores_mutes).is_none()
+                && email_skip(
+                    cfg.email_live,
+                    &c,
+                    spec.category,
+                    spec.ignores_mutes || last_channel(Channel::Email),
+                )
+                .is_none()
             {
                 let email = None;
                 // A batched event's fallback joins the person's open email batch.
@@ -799,6 +886,7 @@ async fn fan_event(
                         &first,
                         project_json.as_ref(),
                         now,
+                        days,
                     )
                     .await?
                 {
@@ -824,6 +912,7 @@ async fn fan_event(
                         held: held || paused,
                         batch_key: batch_key.as_deref(),
                         batch_items: batch_items.clone(),
+                        batch_count: 1,
                         fallback_of: Some(wa_id),
                         payload: &body,
                         now,

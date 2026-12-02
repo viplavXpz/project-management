@@ -30,6 +30,26 @@ pub fn project_page(project: ProjectId) -> String {
     format!("/projects/{project}")
 }
 
+/// The plan on a project's page (`#plan`): the client's plan to confirm, the studio's plan.
+pub fn plan_section(project: ProjectId) -> String {
+    format!("/projects/{project}#plan")
+}
+
+/// One date-change request on a project's page (`#change-{request}`).
+pub fn date_change_section(project: ProjectId, request: Uuid) -> String {
+    format!("/projects/{project}#change-{request}")
+}
+
+/// The finals the studio took back, on a project's page (`#finals-withdrawn`).
+pub fn finals_withdrawn_section(project: ProjectId) -> String {
+    format!("/projects/{project}#finals-withdrawn")
+}
+
+/// One item (task or milestone) on My work (`#item-{id}`).
+pub fn my_work_item(item: Uuid) -> String {
+    format!("/my-work#item-{item}")
+}
+
 /// A project's Delivery page (released finals).
 pub fn delivery_page(project: ProjectId) -> String {
     format!("/projects/{project}/delivery")
