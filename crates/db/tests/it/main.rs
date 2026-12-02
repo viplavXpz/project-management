@@ -28,6 +28,7 @@ mod review_rls;
 mod review_status;
 mod review_worker;
 mod rls;
+mod rolling_release;
 mod rounds;
 mod schedule_change;
 mod schedule_crossing;
