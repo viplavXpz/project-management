@@ -6,6 +6,8 @@
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
 
 	let { data } = $props();
@@ -69,28 +71,27 @@
 	<title>{heading} · Xperienz</title>
 </svelte:head>
 
-<p><a href={`/admin/roles?side=${data.side}`}>← Roles</a></p>
-<h1>{heading}</h1>
+<PageHeader title={heading} parent={{ label: 'Roles', href: `/admin/roles?side=${data.side}` }} />
 
 <form onsubmit={save} novalidate>
-	<div class="card top">
-		<label for="role-name">Name</label>
-		<input id="role-name" class="input" type="text" bind:value={name} maxlength="80" required aria-describedby="role-name-help" />
-		<p id="role-name-help" class="hint">Up to 80 characters.</p>
+	<div class="top">
+		<Field label="Name" hint="Up to 80 characters.">
+			{#snippet children(a)}<input class="input" type="text" bind:value={name} maxlength="80" required {...a.input} />{/snippet}
+		</Field>
 
 		{#if data.side === 'studio'}
-			<label for="scope">Project access</label>
-			<select id="scope" class="input" bind:value={scope} disabled={scopeFixed}>
-				<option value="all">All projects</option>
-				<option value="assigned">Assigned projects only</option>
-			</select>
-			{#if scopeFixed}
-				<p class="muted small">A built-in role's project access can't be changed.</p>
-			{/if}
+			<Field label="Project access" hint={scopeFixed ? "A built-in role's project access can't be changed." : undefined}>
+				{#snippet children(a)}
+					<select class="input" bind:value={scope} disabled={scopeFixed} {...a.input}>
+						<option value="all">All projects</option>
+						<option value="assigned">Assigned projects only</option>
+					</select>
+				{/snippet}
+			</Field>
 		{/if}
 	</div>
 
-	<h2>Permissions</h2>
+	<h2 class="label">Permissions</h2>
 	{#if capsFixed}
 		<p class="muted">The Admin role always has every studio permission.</p>
 	{:else if data.side === 'client'}
@@ -108,28 +109,21 @@
 		<FormMessage {message} />
 	{/if}
 	<div class="buttons">
+		<a class="btn quiet" href={`/admin/roles?side=${data.side}`}>Cancel</a>
 		<button class="btn" type="submit" disabled={!ready} aria-disabled={mutator.busy ? 'true' : undefined}>Save role</button>
-		<a class="btn secondary" href={`/admin/roles?side=${data.side}`}>Cancel</a>
 	</div>
 </form>
 
 <style>
 	.top {
 		display: grid;
-		gap: var(--space-2);
-		max-width: 32rem;
-		margin-bottom: var(--space-5);
+		gap: var(--space-3);
+		margin-bottom: var(--space-6);
 	}
-	label {
-		color: var(--text-strong);
-		margin-top: var(--space-2);
-	}
-	h2 {
-		font-size: 17px;
-	}
-	.small {
-		font-size: 13px;
-		margin: 0;
+	.label {
+		margin: 0 0 var(--space-2);
+		font: var(--t-label);
+		color: var(--text-2);
 	}
 	.buttons {
 		display: flex;

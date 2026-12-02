@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RAW_KEYS, actionLabel, hasLabel } from './labels';
+import { LABELS, RAW_KEYS, actionLabel, hasLabel } from './labels';
 
 const CRATES = resolve(process.cwd(), '..', 'crates');
 
@@ -57,6 +57,11 @@ describe('audit labels', () => {
 	it('shows an unknown action as its raw key', () => {
 		expect(actionLabel('brand_new.thing')).toBe('brand_new.thing');
 		expect(hasLabel('brand_new.thing')).toBe(false);
+	});
+
+	it('uses plain words: an item, never a slot', () => {
+		expect(Object.values(LABELS).filter((l) => /slots?/i.test(l))).toEqual([]);
+		expect(actionLabel('slot.created')).toBe('Added an item');
 	});
 
 	it('writes no label for the dropped client WhatsApp action', () => {

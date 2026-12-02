@@ -47,7 +47,8 @@ test.describe('in Los Angeles', () => {
 test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/roles');
-	await page.getByRole('button', { name: /^Preview as Artist/ }).click();
+	await page.getByRole('button', { name: 'More for Artist' }).click();
+	await page.getByRole('menuitem', { name: 'Preview as' }).click();
 	await page.waitForURL(/\/my-work$/);
 	await expect(page.getByTestId('preview-banner')).toContainText('Viewing as the Artist role');
 	// The banner is there before its button works.
@@ -59,23 +60,29 @@ test('preview_as_a_role_shows_the_role_banner_and_exits', async ({ page }) => {
 test('a_freelancer_is_offered_only_roles_limited_to_assigned_projects', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people/invite');
-	const roles = page.locator('#role option');
-	const before = await roles.allTextContents();
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	const options = async () => {
+		await dialog.getByRole('combobox', { name: 'Role' }).click();
+		const names = await page.getByRole('option').allTextContents();
+		await page.keyboard.press('Escape');
+		return names.map((n) => n.trim());
+	};
+	const before = await options();
 	expect(before).toContain('Admin');
-	await page.getByLabel('Freelancer with an access end date').check();
-	const after = await roles.allTextContents();
+	// A phone number can only be a freelancer: the roles narrow and the end date is asked.
+	await dialog.getByLabel('Email or WhatsApp number').fill('+919876543210');
+	await expect(dialog.getByLabel('Access ends on')).toBeVisible();
+	const after = await options();
 	expect(after).not.toContain('Admin');
 	expect(after).not.toContain('Lead');
-	// A phone number can only be a freelancer, so the box ticks itself.
-	await page.getByLabel('Freelancer with an access end date').uncheck();
-	await page.getByLabel('Email or WhatsApp number').fill('+919876543210');
-	await expect(page.getByLabel('Freelancer with an access end date')).toBeChecked();
+	// The role the person had stays when it is still allowed.
+	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
 });
 
 test('a_role_with_no_permissions_asks_first', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/roles/new?side=studio');
-	await page.locator('#role-name').fill('Nothing yet');
+	await page.getByLabel('Name', { exact: true }).fill('Nothing yet');
 	await expect(page.getByTestId('no-permissions')).toBeVisible();
 	await page.getByRole('button', { name: 'Save role' }).click();
 	await expect(page.getByRole('dialog')).toContainText('no permissions');

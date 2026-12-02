@@ -1,11 +1,16 @@
+/**
+ * The admin area in the redesign: People (invite as a dialog, role change, deactivate with Undo),
+ * Roles under People, the old addresses, and every screen at 1440 and 390 px with axe and no
+ * sideways scroll. The seed: Admin Asha, Lead Lena, artist Arjun, client lead Riya (on Alpha).
+ */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
 
 // This worker's own web server (see stack.ts and playwright.config.ts).
 test.use({ baseURL: WEB });
 
-
-let seed: { admin_email: string; client_email: string };
+let seed: { admin_email: string; lead_email: string; artist_email: string; client_email: string; project_visible: string };
 
 // A clean studio for every test: Admin Asha, client lead Riya (on project Alpha only).
 test.beforeEach(async ({ request }) => {
@@ -26,25 +31,66 @@ async function open(page: Page, url: string) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-test('admin invites a freelancer with an end date @ci', async ({ page }) => {
+const row = (page: Page, name: string) => page.getByTestId('person-row').filter({ hasText: name });
+const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
+
+async function pickRole(page: Page, person: string, role: string) {
+	await page.getByRole('combobox', { name: `Role for ${person}` }).click();
+	await page.getByRole('option', { name: role, exact: true }).click();
+}
+
+async function openMenu(page: Page, person: string) {
+	await page.getByRole('button', { name: `More for ${person}` }).click();
+}
+
+test('admin invites a freelancer with an end date in a dialog @ci', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
-	await page.getByRole('link', { name: 'Invite someone' }).click();
-	await expect(page).toHaveURL(/\/admin\/people\/invite/);
+	await page.getByRole('button', { name: 'Invite', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	// The role starts as Artist, never Lead, and says where client people are invited.
+	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Artist');
+	await expect(dialog).toContainText('Client people are invited from their project.');
+	await expect(dialog.getByLabel('Access ends on')).toHaveCount(0);
 
-	await page.getByLabel('Name').fill('Fay Freelance');
-	await page.getByLabel('Email or WhatsApp number').fill('fay@gmail.com');
-	await page.getByLabel('Role').selectOption({ label: 'Freelancer' });
-	await page.getByLabel('Freelancer with an access end date').check();
-	await page.getByLabel('Access ends on').fill('2027-03-31');
-	await page.getByRole('button', { name: 'Send invitation' }).click();
+	await dialog.getByLabel('Name').fill('Fay Freelance');
+	await dialog.getByLabel('Email or WhatsApp number').fill('fay@gmail.com');
+	await dialog.getByRole('combobox', { name: 'Role' }).click();
+	await page.getByRole('option', { name: 'Freelancer', exact: true }).click();
+	// Choosing the Freelancer role asks for the end date.
+	await dialog.getByLabel('Access ends on').fill('2027-03-31');
+	await dialog.getByRole('button', { name: 'Send invitation' }).click();
 
-	await expect(page).toHaveURL(/\/admin\/people$/);
-	const row = page.getByRole('row', { name: /Fay Freelance/ });
-	await expect(row).toContainText('fay@gmail.com');
-	await expect(row).toContainText('Invited');
+	await expect(toast(page, 'Invited Fay Freelance. The invitation lasts 7 days')).toBeVisible();
+	await expect(dialog).toBeHidden();
+	const fay = row(page, 'Fay Freelance');
+	await expect(fay).toContainText('fay@gmail.com');
+	await expect(fay).toContainText('invited');
 	// A freelancer's end date can be changed right in the list.
-	await expect(row.getByLabel('Access end date for Fay Freelance')).toHaveValue('2027-03-31');
+	await expect(fay.getByRole('button', { name: /Access end date for Fay Freelance/ })).toContainText('31 Mar');
+	// The next invitation starts with the role used last.
+	await page.getByRole('button', { name: 'Invite', exact: true }).click();
+	await expect(page.getByRole('dialog').getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
+});
+
+test('a company address that is not on the domain can only join as a freelancer', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await page.getByRole('button', { name: 'Invite', exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Invite someone' });
+	await dialog.getByLabel('Name').fill('Gus Gmail');
+	await dialog.getByLabel('Email or WhatsApp number').fill('gus@gmail.com');
+	await dialog.getByRole('button', { name: 'Send invitation' }).click();
+	await expect(dialog.getByRole('alert')).toContainText('only join as a freelancer');
+	await expect(dialog.getByRole('combobox', { name: 'Role' })).toContainText('Freelancer');
+	await expect(dialog.getByLabel('Access ends on')).toBeVisible();
+});
+
+test('the old invite address opens the dialog over People', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people/invite');
+	await expect(page).toHaveURL(/\/admin\/people$/);
+	await expect(page.getByRole('dialog', { name: 'Invite someone' })).toBeVisible();
 });
 
 test('client role editor never shows locked capabilities', async ({ page }) => {
@@ -54,12 +100,7 @@ test('client role editor never shows locked capabilities', async ({ page }) => {
 	// Something a client role may hold is offered…
 	await expect(page.locator('input[type="checkbox"][value="feedback.send"]')).toHaveCount(1);
 	// …and nothing a client role must never hold is even rendered.
-	for (const locked of [
-		'version.view_internal',
-		'files.view_internal',
-		'people.view_artist_names',
-		'schedule.view_all'
-	]) {
+	for (const locked of ['version.view_internal', 'files.view_internal', 'people.view_artist_names', 'schedule.view_all']) {
 		await expect(page.locator(`input[type="checkbox"][value="${locked}"]`)).toHaveCount(0);
 	}
 });
@@ -67,21 +108,103 @@ test('client role editor never shows locked capabilities', async ({ page }) => {
 test('last admin error is shown in plain language @ci', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
-	const row = page.getByRole('row', { name: /Asha/ });
-	await row.getByRole('button', { name: 'Deactivate' }).click();
-	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Deactivate Asha?');
-	await dialog.getByRole('button', { name: 'Deactivate' }).click();
+	await openMenu(page, 'Asha');
+	await page.getByRole('menuitem', { name: 'Deactivate' }).click();
 	await expect(page.getByRole('alert')).toContainText('At least one Admin must remain.');
+});
+
+/** The person signs in once, so the portal knows them as active (only then can they be reactivated). */
+async function hasSignedIn(page: Page, email: string) {
+	const other = await (await page.context().browser()!.newContext({ baseURL: WEB })).newPage();
+	await signInAs(other, email);
+	expect((await other.request.get('/api/me')).ok()).toBeTruthy();
+	await other.context().close();
+}
+
+test('someone who never signed in cannot be reactivated, so deactivating asks first', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await openMenu(page, 'Arjun');
+	await page.getByRole('menuitem', { name: 'Deactivate' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('cannot be reactivated');
+	await dialog.getByRole('button', { name: 'Deactivate' }).click();
+	await expect(row(page, 'Arjun')).toContainText('deactivated');
+});
+
+test('deactivate acts at once with Undo, and Undo brings the person back', async ({ page }) => {
+	await hasSignedIn(page, seed.artist_email);
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await openMenu(page, 'Arjun');
+	await page.getByRole('menuitem', { name: 'Deactivate' }).click();
+	// No dialog: it is done, and the toast offers Undo.
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(toast(page, 'Arjun was deactivated')).toBeVisible();
+	await expect(row(page, 'Arjun')).toContainText('deactivated');
+	const users = async () => (await (await page.request.get('/api/admin/users')).json()) as { email: string; status: string }[];
+	expect((await users()).find((u) => u.email === seed.artist_email)?.status).toBe('deactivated');
+	await toast(page, 'was deactivated').getByRole('button', { name: 'Undo' }).click();
+	await expect(row(page, 'Arjun')).not.toContainText('deactivated');
+	expect((await users()).find((u) => u.email === seed.artist_email)?.status).toBe('active');
+	// The same reversal is on the page: Reactivate is in the menu of a deactivated person.
+	await openMenu(page, 'Arjun');
+	await expect(page.getByRole('menuitem', { name: 'Deactivate' })).toBeVisible();
+});
+
+test('deactivating the last person who can decide for a client asks first', async ({ page }) => {
+	const f = await page.request.post(`${API}/api/test/decisions-fixture`, { data: { project_id: seed.project_visible, state: 'sent' } });
+	expect(f.ok()).toBeTruthy();
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	await openMenu(page, 'Riya');
+	await page.getByRole('menuitem', { name: 'Deactivate' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Deactivate Riya');
+	await expect(dialog).toContainText('last person who can confirm or decide');
+	// Cancelled: nothing happened.
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	const users = (await (await page.request.get('/api/admin/users')).json()) as { email: string; status: string }[];
+	expect(users.find((u) => u.email === seed.client_email)?.status).toBe('active');
+});
+
+test('raising a role asks, lowering acts at once with Undo', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/people');
+	const roleOf = async (email: string) => {
+		const users = (await (await page.request.get('/api/admin/users')).json()) as { email: string; role_name: string }[];
+		return users.find((u) => u.email === email)?.role_name;
+	};
+
+	// Arjun to Lead: asked, and "Cancel" changes nothing.
+	await pickRole(page, 'Arjun', 'Lead');
+	const dialog = page.getByRole('dialog');
+	await expect(dialog).toContainText('Make Arjun a Lead?');
+	await expect(dialog).toContainText('Arjun will see every project');
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	expect(await roleOf(seed.artist_email)).toBe('Artist');
+	await expect(page.getByRole('combobox', { name: 'Role for Arjun' })).toContainText('Artist');
+
+	// Confirmed: done.
+	await pickRole(page, 'Arjun', 'Lead');
+	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead' }).click();
+	await expect(toast(page, 'Arjun is now Lead')).toBeVisible();
+	expect(await roleOf(seed.artist_email)).toBe('Lead');
+
+	// Lena down to Artist: no question, a toast with Undo.
+	await pickRole(page, 'Lena', 'Artist');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await expect(toast(page, 'Lena is now Artist')).toBeVisible();
+	expect(await roleOf(seed.lead_email)).toBe('Artist');
+	await toast(page, 'is now Artist').getByRole('button', { name: 'Undo' }).click();
+	await expect.poll(() => roleOf(seed.lead_email)).toBe('Lead');
 });
 
 test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
-	await page
-		.getByRole('row', { name: /Riya/ })
-		.getByRole('button', { name: 'Preview as' })
-		.click();
+	await openMenu(page, 'Riya');
+	await page.getByRole('menuitem', { name: 'Preview as' }).click();
 
 	const banner = page.getByTestId('preview-banner');
 	await expect(banner).toContainText('Viewing as Riya — read-only');
@@ -102,37 +225,26 @@ test('preview banner shows and exit restores the admin', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
 });
 
-test('a client sees the plain not-found page at /admin/roles', async ({ page }) => {
+test('a client sees the plain not-found page in the admin area', async ({ page }) => {
 	await signInAs(page, seed.client_email);
-	await open(page, '/admin/roles');
-	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
+	for (const url of ['/admin/roles', '/admin/people', '/admin/health', '/admin/clients']) {
+		await open(page, url);
+		await expect(page.getByRole('heading', { name: 'Not found' }), url).toBeVisible();
+	}
 });
 
-test.describe('at 768px', () => {
-	test.use({ viewport: { width: 768, height: 1024 } });
-
-	test('the admin screens do not scroll the whole page sideways', async ({ page }) => {
-		await signInAs(page, seed.admin_email);
-		for (const url of ['/admin/people', '/admin/roles', '/admin/roles?side=client']) {
-			await open(page, url);
-			const fits = await page.evaluate(
-				() => document.documentElement.scrollWidth <= window.innerWidth
-			);
-			expect(fits, `${url} fits a 768px screen`).toBe(true);
-		}
-	});
-});
-
-test('a custom role can be created and deleted; built-in roles cannot be deleted', async ({
-	page
-}) => {
+test('a custom role can be created and deleted; built-in roles cannot be deleted', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
-	await open(page, '/admin/roles');
+	await open(page, '/admin/people');
+	await page.getByRole('link', { name: 'What each role can do' }).click();
+	await expect(page.getByRole('heading', { name: 'Roles', level: 1 })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
 
 	// Built-in roles offer Copy but never Delete.
-	const admin = page.getByRole('listitem').filter({ hasText: 'Admin' }).first();
-	await expect(admin.getByRole('link', { name: 'Copy' })).toBeVisible();
-	await expect(admin.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+	await openMenu(page, 'Admin');
+	await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
 
 	await page.getByRole('link', { name: 'New studio role' }).click();
 	await expect(page.getByRole('heading', { name: 'New studio role' })).toBeVisible();
@@ -142,9 +254,65 @@ test('a custom role can be created and deleted; built-in roles cannot be deleted
 	await page.getByRole('button', { name: 'Save role' }).click();
 
 	await expect(page).toHaveURL(/\/admin\/roles\?side=studio/);
-	const card = page.getByRole('listitem').filter({ hasText: 'Review lead' });
+	const card = page.getByTestId('role-row').filter({ hasText: 'Review lead' });
 	await expect(card).toContainText('Custom');
-	await card.getByRole('button', { name: 'Delete' }).click();
+	await openMenu(page, 'Review lead');
+	await page.getByRole('menuitem', { name: 'Delete' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-	await expect(page.getByRole('listitem').filter({ hasText: 'Review lead' })).toHaveCount(0);
+	await expect(page.getByTestId('role-row').filter({ hasText: 'Review lead' })).toHaveCount(0);
 });
+
+test('the old addresses land on the right place', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	for (const old of ['/admin/jobs', '/admin/notifications', '/admin/system']) {
+		await open(page, old);
+		await expect(page, old).toHaveURL(/\/admin\/health$/);
+	}
+	await open(page, '/admin');
+	await expect(page).toHaveURL(/\/admin\/people$/);
+});
+
+// Every admin screen: axe, no sideways scroll, targets of 44 px, at 1440 and at a phone's 390.
+for (const [name, size] of [
+	['desktop', { width: 1440, height: 900 }],
+	['phone', { width: 390, height: 844 }]
+] as const) {
+	test.describe(name, () => {
+		test.use({ viewport: size });
+
+		test(`${name}: the admin screens pass axe and fit the screen`, async ({ page }) => {
+			await signInAs(page, seed.admin_email);
+			const urls = [
+				'/admin/people',
+				'/admin/roles',
+				'/admin/roles?side=client',
+				'/admin/roles/new?side=studio',
+				'/admin/clients',
+				'/admin/calendar',
+				'/admin/health',
+				'/admin/audit',
+				`/admin/people/${(await (await page.request.get('/api/admin/users')).json()).find((u: { email: string }) => u.email === seed.client_email).id}/data`
+			];
+			for (const url of urls) {
+				await open(page, url);
+				const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+				expect(axe.violations, `${url}: ${JSON.stringify(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]))}`).toEqual([]);
+				const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+				expect(overflow, `${url} fits ${size.width}px`).toBeLessThanOrEqual(0);
+			}
+		});
+
+		test(`${name}: the invite dialog and a person's menu pass axe`, async ({ page }) => {
+			await signInAs(page, seed.admin_email);
+			await open(page, '/admin/people');
+			await page.getByRole('button', { name: 'Invite', exact: true }).click();
+			await expect(page.getByRole('dialog')).toBeVisible();
+			const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+			expect(axe.violations, JSON.stringify(axe.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]))).toEqual([]);
+			await page.keyboard.press('Escape');
+			await openMenu(page, 'Arjun');
+			const menu = await new AxeBuilder({ page }).include('.ui-panel').withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
+			expect(menu.violations).toEqual([]);
+		});
+	});
+}

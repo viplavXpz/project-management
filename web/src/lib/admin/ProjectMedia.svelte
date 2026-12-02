@@ -82,13 +82,13 @@
 		{#if media.deleted}
 			<p data-testid="media-deleted-line">{mediaDeletedLine(media.deleted)}</p>
 			{#if media.deleted.restorable}
-				<button type="button" class="btn secondary small" aria-disabled={mutator.busy ? 'true' : undefined} onclick={restore}>
+				<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={restore}>
 					Restore media
 				</button>
 			{/if}
 		{/if}
 		{#if media.live_files > 0}
-			<button type="button" class="btn danger small" onclick={() => (open = true)}>Delete this project's media</button>
+			<button type="button" class="btn quiet" onclick={() => (open = true)}>Delete this project's media</button>
 		{/if}
 		<FormMessage {message} />
 	</section>
@@ -108,7 +108,7 @@
 				<input class="input" type="text" autocomplete="off" bind:value={typed} data-testid="media-confirm-code" />
 			</label>
 			<div class="ui-dialog__actions">
-				<button type="button" class="btn secondary" onclick={() => (open = false)}>Keep the media</button>
+				<button type="button" class="btn quiet" onclick={() => (open = false)}>Keep the media</button>
 				<button type="submit" class="btn danger" disabled={!matches} aria-disabled={mutator.busy ? 'true' : undefined}>
 					Delete media
 				</button>

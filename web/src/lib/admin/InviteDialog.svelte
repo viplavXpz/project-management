@@ -1,0 +1,171 @@
+<script lang="ts">
+	/**
+	 * Invite someone to the studio: a dialog over the People list (no page change). The role starts
+	 * as the last one used, or Artist (never Lead); choosing Freelancer asks for the end date.
+	 * Client people are invited from their project.
+	 */
+	import { untrack } from 'svelte';
+	import { postJson } from '$lib/api/client';
+	import type { components } from '$lib/api/schema';
+	import { istToday } from '$lib/format';
+	import Dialog from '$lib/ui/Dialog.svelte';
+	import Field from '$lib/ui/Field.svelte';
+	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import Select from '$lib/ui/Select.svelte';
+	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
+
+	type Role = components['schemas']['RoleView'];
+
+	let { open = $bindable(false), roles }: { open?: boolean; roles: Role[] } = $props();
+
+	const KEY = 'xp.invite.role';
+	let name = $state('');
+	let identifier = $state('');
+	let roleId = $state('');
+	let endsOn = $state('');
+	/** The API said this address can only join as a freelancer. */
+	let mustFreelance = $state(false);
+	let message = $state('');
+	const mutator = createMutator();
+	const today = istToday();
+
+	const studioRoles = $derived(roles.filter((r) => r.side === 'studio'));
+	const picked = $derived(studioRoles.find((r) => r.id === roleId));
+	const phoneOnly = $derived(identifier.trim() !== '' && !identifier.includes('@'));
+	/** A freelancer signs in with a code and has an end date; the API only gives them a role
+	 *  limited to assigned projects (never Admin or Lead): the list offers just those. */
+	const freelancer = $derived(picked?.builtin_key === 'freelancer' || phoneOnly || mustFreelance);
+	const offered = $derived(
+		freelancer ? studioRoles.filter((r) => r.project_scope === 'assigned' && !r.caps_fixed) : studioRoles
+	);
+
+	function remembered(): string {
+		try {
+			return localStorage.getItem(KEY) ?? '';
+		} catch {
+			return '';
+		}
+	}
+
+	function pick(list: Role[]): string {
+		const last = list.find((r) => r.id === remembered());
+		return (last ?? list.find((r) => r.builtin_key === 'artist') ?? list.find((r) => !r.caps_fixed && r.builtin_key !== 'lead') ?? list[0])?.id ?? '';
+	}
+
+	// Fresh each time it opens.
+	$effect(() => {
+		if (!open) return;
+		untrack(() => {
+			name = '';
+			identifier = '';
+			endsOn = '';
+			mustFreelance = false;
+			message = '';
+			roleId = pick(studioRoles);
+		});
+	});
+
+	// A phone number (or the Freelancer role) narrows the roles: keep the choice valid.
+	$effect(() => {
+		if (offered.length > 0 && !offered.some((r) => r.id === roleId)) {
+			const free = offered.find((r) => r.builtin_key === 'freelancer');
+			roleId = (phoneOnly || mustFreelance ? (free ?? offered[0]) : (offered.find((r) => r.builtin_key === 'artist') ?? offered[0])).id;
+		}
+	});
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		message = '';
+		const value = identifier.trim();
+		const contact = value.includes('@') ? { email: value } : { phone: value };
+		const who = name.trim();
+		const result = await mutator.run(
+			() =>
+				postJson(fetch, '/api/admin/invitations/studio', {
+					display_name: who,
+					...contact,
+					role_id: roleId,
+					is_freelancer: freelancer,
+					...(freelancer && endsOn ? { access_ends_on: endsOn } : {})
+				}),
+			{
+				done: `Invited ${who}. The invitation lasts 7 days`,
+				messages: {
+					workspace_email_required:
+						'That email is not on the company domain, so this person can only join as a freelancer. The role is now Freelancer: choose when their access ends.'
+				},
+				onSettled: (r) => {
+					if (r.status === 'error' && r.code === 'workspace_email_required') {
+						mustFreelance = true;
+						const free = studioRoles.find((x) => x.builtin_key === 'freelancer');
+						if (free) roleId = free.id;
+					}
+				},
+				onOk: () => {
+					try {
+						localStorage.setItem(KEY, roleId);
+					} catch {
+						// Remembering is a convenience.
+					}
+					open = false;
+				}
+			}
+		);
+		message = messageOf(result);
+	}
+</script>
+
+<Dialog bind:open title="Invite someone" size="sm">
+	<form onsubmit={submit} novalidate>
+		<Field label="Name">
+			{#snippet children(a)}<input class="input" type="text" bind:value={name} autocomplete="off" required {...a.input} />{/snippet}
+		</Field>
+		<Field label="Email or WhatsApp number">
+			{#snippet children(a)}
+				<input
+					class="input"
+					type="text"
+					bind:value={identifier}
+					autocomplete="off"
+					autocapitalize="off"
+					spellcheck="false"
+					required
+					{...a.input}
+				/>
+			{/snippet}
+		</Field>
+		<Field label="Role">
+			{#snippet children(a)}
+				<Select
+					bind:value={roleId}
+					options={offered.map((r) => ({ value: r.id, label: r.name }))}
+					{...a.kit}
+				/>
+			{/snippet}
+		</Field>
+		{#if freelancer}
+			<Field label="Access ends on" width="date" hint="Access stops at the end of that day, India time.">
+				{#snippet children(a)}<input class="input" type="date" min={today} bind:value={endsOn} required {...a.input} />{/snippet}
+			</Field>
+		{/if}
+		<p class="note">Client people are invited from their project.</p>
+		<FormMessage {message} />
+		<div class="ui-dialog__actions">
+			<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
+			<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined}>Send invitation</button>
+		</div>
+	</form>
+</Dialog>
+
+<style>
+	form {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.note {
+		margin: 0;
+		font: var(--t-label);
+		font-weight: 400;
+		color: var(--text-2);
+	}
+</style>

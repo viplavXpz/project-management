@@ -39,23 +39,27 @@ test("admin_sees_paused_email_and_resumes", async ({ page, request }) => {
   expect(paused.ok()).toBeTruthy();
 
   await signInAs(page, seed.admin_email);
+  // The old address lands on Health.
   await page.goto("/admin/notifications");
+  await expect(page).toHaveURL(/\/admin\/health$/);
   await page.locator("html[data-hydrated]").waitFor();
-  const banner = page.getByTestId("email-paused");
+  const banner = page
+    .getByTestId("problem-row")
+    .filter({ hasText: "Notification email is paused" });
   await expect(banner).toBeVisible();
-  await expect(banner).toContainText("Notification email is paused");
   await expect(banner).toContainText("10 of 200 emails bounced");
   await expect(banner).toContainText("Sign-in codes are not affected");
 
-  await banner
-    .getByRole("button", { name: "Resume notification email" })
-    .click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Resume notification email" })
-    .click();
+  await banner.getByRole("button", { name: /Resume email/ }).click();
+  // Resuming asks first: more bounces pause it again.
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("more bounces pause it again");
+  await dialog.getByRole("button", { name: "Resume email" }).click();
 
-  await expect(page.getByTestId("email-paused")).toBeHidden();
+  await expect(
+    page.getByTestId("problem-row").filter({ hasText: "Notification email is paused" }),
+  ).toBeHidden();
+  await page.getByRole("button", { name: "Details" }).click();
   await expect(page.getByTestId("bounce-sentence")).toBeVisible();
   // The page keeps showing the people list to an Admin (users.manage).
   await expect(page.getByTestId("people-none")).toBeVisible();

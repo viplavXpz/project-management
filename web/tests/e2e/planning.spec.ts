@@ -401,36 +401,50 @@ test('a client cannot open the admin screens @ci', async ({ page }) => {
 	}
 });
 
-test('admin edits the working calendar and adds a holiday', async ({ page }) => {
+test('admin edits the working calendar and adds a holiday, each change saving by itself', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/calendar');
 	await expect(page.getByLabel('Saturday')).toBeChecked();
 	await expect(page.getByLabel('Sunday')).not.toBeChecked();
 	await page.getByLabel('Saturday').uncheck();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Working days saved' })).toBeVisible();
 	await page.getByLabel('Holiday date').fill('2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByRole('button', { name: 'Add holiday' }).click();
-	await page.getByRole('button', { name: 'Save calendar' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Calendar saved' })).toBeVisible();
+	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
 
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByLabel('Saturday')).not.toBeChecked();
-	await expect(page.getByText('Christmas')).toBeVisible();
+	await expect(page.getByTestId('holiday-row').filter({ hasText: 'Christmas' })).toBeVisible();
 });
 
 test('admin adds a client company', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/clients');
 	await expect(page.getByText('Kestrel Films')).toBeVisible();
-	await page.getByLabel('Add a client company').fill('Falcon Films');
-	await page.getByRole('button', { name: 'Add company' }).click();
+	await page.getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('dialog').getByLabel('Company name').fill('Falcon Films');
+	await page.getByRole('dialog').getByRole('button', { name: 'Add client' }).click();
 	// The list shows it (the success toast names it too).
-	await expect(page.getByRole('listitem').filter({ hasText: 'Falcon Films' })).toBeVisible();
+	await expect(page.getByTestId('company-row').filter({ hasText: 'Falcon Films' })).toBeVisible();
 	// A duplicate (any letter case) is explained in plain words.
-	await page.getByLabel('Add a client company').fill('falcon films');
-	await page.getByRole('button', { name: 'Add company' }).click();
-	await expect(page.getByRole('alert')).toContainText('already exists');
+	await page.getByRole('button', { name: 'Add client' }).click();
+	await page.getByRole('dialog').getByLabel('Company name').fill('falcon films');
+	await page.getByRole('dialog').getByRole('button', { name: 'Add client' }).click();
+	await expect(page.getByRole('dialog').getByRole('alert')).toContainText('already exists');
+});
+
+test('a client row opens its projects and people', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/clients');
+	const row = page.getByTestId('company-row').filter({ hasText: 'Kestrel Films' });
+	await expect(row).toContainText('project');
+	await row.getByRole('button', { name: 'Kestrel Films' }).click();
+	const panel = page.getByTestId('side-panel');
+	await expect(panel.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', `/projects/${seed.project_visible}`);
+	await expect(panel.getByTestId('company-people')).toContainText('Riya');
+	await expect(page).toHaveURL(/open=/);
 });
 
 // ---------------------------------------------------------------------------------------------

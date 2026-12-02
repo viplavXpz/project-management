@@ -15,19 +15,19 @@
 	{#if form?.done}
 		<h1 data-testid="unsub-done">Done</h1>
 		<p>You will not get {what} from the studio portal any more. Everything else stays as it was.</p>
-		<p class="muted">You can change this any time in Notification settings after you sign in.</p>
+		<p class="muted">You can change this in Settings after you sign in.</p>
 	{:else if form?.lastChannel}
 		<h1 data-testid="unsub-last-channel">We cannot stop these emails</h1>
 		<p>
 			They are the only way we can reach you about a decision recorded on your behalf. Sign in to the portal and
-			turn on another way of reaching you (WhatsApp) in Notification settings first.
+			turn on another way of reaching you (WhatsApp) in Settings first.
 		</p>
 	{:else if !data.valid || form?.done === false}
 		<h1 data-testid="unsub-invalid">This link does not work</h1>
-		<p>It may be old or incomplete. Sign in to the portal and use Notification settings to choose what you get.</p>
+		<p>It may be old or incomplete. Sign in and use Settings to choose what you get.</p>
 	{:else}
 		<h1>Stop {what}?</h1>
-		<p>This only stops {what}. You will still get everything else.</p>
+		<p>You will still get everything else.</p>
 		<form method="POST">
 			{#each ['u', 'c', 'ch', 't'] as k (k)}
 				<input type="hidden" name={k} value={q.get(k) ?? ''} />
@@ -40,7 +40,18 @@
 <style>
 	.wrap {
 		max-width: 32rem;
-		margin: 3rem auto;
+		margin: var(--space-8) auto;
 		padding: 0 var(--space-4);
+	}
+	h1 {
+		margin: 0 0 var(--space-3);
+		font: var(--t-title);
+		color: var(--text-strong);
+	}
+	p {
+		margin: 0 0 var(--space-4);
+	}
+	form {
+		margin-top: var(--space-5);
 	}
 </style>

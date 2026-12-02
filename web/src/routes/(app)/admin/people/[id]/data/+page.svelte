@@ -8,5 +8,4 @@
 	<title>Personal data · Xperienz</title>
 </svelte:head>
 
-<p><a href="/admin/people">← People</a></p>
 <PersonData person={data.person} self={data.self} previewing={data.previewing} />

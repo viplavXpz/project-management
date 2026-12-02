@@ -189,19 +189,20 @@ test('admin_replays_a_dead_job', async ({ page }) => {
 	const dead = await page.request.post('/api/test/dead-job', { data: { file_id: file } });
 	expect(dead.ok()).toBeTruthy();
 	await open(page, '/admin');
-	await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Jobs' }).click();
+	await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Health' }).click();
+	const stopped = page.getByTestId('problem-row').filter({ hasText: 'Process image stopped' });
+	// QA3-5: a dead job does not retry on its own, and has no "next try".
+	await expect(stopped).toContainText('will not run again on its own');
+	await expect(stopped).not.toContainText('Next try');
+	// The facts are one click away.
+	await page.getByRole('button', { name: 'Details' }).click();
 	const row = page.getByTestId('job-row').first();
 	await expect(row).toContainText('Process image');
-	await expect(row).toContainText('Dead');
-	await expect(row).toContainText('5 of 5');
+	await expect(row).toContainText('Attempts 5 of 5');
 	await expect(row).toContainText('tool_failed');
-	// QA3-5: a dead job does not retry on its own, and has no "next try".
-	await expect(row.getByTestId('job-state')).toContainText('It will not run again unless you replay it.');
-	await expect(row).not.toContainText('Next try');
-	await expect(page.locator('.intro')).not.toContainText('waiting to be retried');
-	await row.getByRole('button', { name: /Replay/ }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Replay job' }).click();
-	await expect(page.getByTestId('jobs-empty')).toBeVisible();
+	await stopped.getByRole('button', { name: /Try again/ }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Try again' }).click();
+	await expect(page.getByTestId('problem-row').filter({ hasText: 'Process image stopped' })).toHaveCount(0);
 });
 
 test('replace_master_opens_its_uploader', async ({ page }) => {

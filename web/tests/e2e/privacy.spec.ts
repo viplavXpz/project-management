@@ -61,15 +61,22 @@ async function recordedNoteNamingRiya(page: Page): Promise<void> {
 
 async function riyaRow(page: Page) {
 	await open(page, '/admin/people');
-	return page.getByRole('row').filter({ hasText: 'riya@kestrel.com' });
+	return page.getByTestId('person-row').filter({ hasText: 'riya@kestrel.com' });
+}
+
+/** Personal data is one entry of the person's "..." menu. */
+async function openPersonalData(page: Page, row: ReturnType<Page['getByTestId']>, name: string) {
+	await row.getByRole('button', { name: `More for ${name}` }).click();
+	await page.getByRole('menuitem', { name: 'Personal data' }).click();
 }
 
 test('admin_exports_a_persons_data', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	const row = await riyaRow(page);
-	await row.getByRole('link', { name: /Personal data of Riya/ }).click();
+	await openPersonalData(page, row, 'Riya');
 	await page.locator('html[data-hydrated]').waitFor();
 	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/Riya/);
+	await expect(page.getByRole('link', { name: 'People', exact: true }).first()).toBeVisible();
 	const [download] = await Promise.all([
 		page.waitForEvent('download'),
 		page.getByTestId('download-person-data').click()
@@ -89,7 +96,7 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	await recordedNoteNamingRiya(page);
 	await signInAs(page, seed.admin_email);
 	const row = await riyaRow(page);
-	await row.getByRole('link', { name: /Personal data of Riya/ }).click();
+	await openPersonalData(page, row, 'Riya');
 	await page.locator('html[data-hydrated]').waitFor();
 	await page.getByTestId('erase-person').click();
 	const dialog = page.getByRole('dialog');
@@ -112,10 +119,12 @@ test('admin_erases_with_chosen_note_redacted', async ({ page }) => {
 	await expect(page.getByText(/Removed at the person's request on/).first()).toBeVisible();
 	await expect(page.getByText('Riya agreed on the Monday call.')).toHaveCount(0);
 	// The people list says so, and offers no reactivation.
-	const after = page.getByRole('row').filter({ hasText: 'Former client member' });
 	await open(page, '/admin/people');
-	await expect(after).toContainText('Data erased');
-	await expect(after.getByRole('button', { name: /Reactivate/ })).toHaveCount(0);
+	const after = page.getByTestId('person-row').filter({ hasText: 'Former client member' });
+	await expect(after).toContainText(/data erased/i);
+	await after.getByRole('button', { name: /More for/ }).click();
+	await expect(page.getByRole('menuitem', { name: 'Reactivate' })).toHaveCount(0);
+	await expect(page.getByRole('menuitem', { name: 'Personal data' })).toBeVisible();
 });
 
 test('history_shows_former_client_member', async ({ page, browser }) => {

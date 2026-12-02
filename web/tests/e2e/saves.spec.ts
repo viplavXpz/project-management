@@ -270,24 +270,32 @@ test('a project is never filed under the old company while a new one is being ad
 	await expect(page.getByLabel('Client company').locator('option:checked')).toHaveText('Falcon Films');
 });
 
-test('the admin role dropdown saves only with Change role', async ({ page }) => {
+test('the admin role list saves only when an option is picked, never while arrowing', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/people');
 	let patches = 0;
 	page.on('request', (r) => {
 		if (r.method() === 'PATCH' && r.url().includes('/api/admin/users/')) patches += 1;
 	});
-	const row = page.getByRole('row', { name: /Arjun/ });
-	const role = row.getByRole('combobox', { name: 'Role for Arjun' });
-	// Arrowing through the list (Windows browsers fire a change per arrow) grants nothing.
-	await role.selectOption({ label: 'Admin' });
-	await role.selectOption({ label: 'Lead' });
+	const role = page.getByRole('combobox', { name: 'Role for Arjun' });
+	// Arrowing through the open list grants nothing: it only moves the highlight.
+	await role.focus();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
 	await page.waitForTimeout(300);
-	expect(patches, 'choosing in the list saves nothing').toBe(0);
-	await row.getByRole('button', { name: 'Change role for Arjun' }).click();
+	expect(patches, 'moving in the list saves nothing').toBe(0);
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(patches).toBe(0);
+	// Picking Lead (a raise) asks first; nothing is sent until it is confirmed.
+	await role.click();
+	await page.getByRole('option', { name: 'Lead', exact: true }).click();
+	await expect(page.getByRole('dialog')).toContainText('Make Arjun a Lead?');
+	expect(patches).toBe(0);
+	await page.getByRole('dialog').getByRole('button', { name: 'Make Lead' }).click();
 	await expect(page.getByTestId('toast').filter({ hasText: 'Arjun is now Lead' })).toBeVisible();
 	expect(patches).toBe(1);
-	await expect(row.getByRole('button', { name: 'Change role for Arjun' })).toHaveCount(0);
 });
 
 test('the people screen only offers what this admin can do', async ({ page, playwright }) => {
@@ -305,7 +313,7 @@ test('the people screen only offers what this admin can do', async ({ page, play
 	await open(page, '/admin/people');
 	await expect(page.getByRole('heading', { name: 'People' })).toBeVisible();
 	await expect(page.getByRole('button', { name: /^Preview as/ })).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Invite someone' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Invite', exact: true })).toHaveCount(0);
 });
 
 test('a cancelled invitation offers Remove, not Cancel invitation', async ({ page }) => {
@@ -338,33 +346,43 @@ test('a counter filter never lists archived projects', async ({ page }) => {
 	await expect(page.getByRole('link', { name: 'Alpha' })).toBeVisible();
 });
 
-test('Enter in a holiday field adds the holiday, and unsaved changes are pointed out', async ({ page }) => {
+test('a holiday saves by itself, Enter in its field adds it, and Undo takes it back', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/calendar');
-	await expect(page.getByTestId('calendar-unsaved')).toHaveCount(0);
 	await page.getByLabel('Holiday date').fill('2030-12-25');
 	await page.getByLabel('Holiday name').fill('Christmas');
 	await page.getByLabel('Holiday name').press('Enter');
-	// Added to the list, not submitted (and so not lost).
-	await expect(page.getByText('Christmas')).toBeVisible();
+	// Saved the moment it is added: no second Save, nothing to forget.
+	await expect(page.getByTestId('toast').filter({ hasText: 'Christmas added' })).toBeVisible();
+	await expect(page.getByTestId('holiday-row').filter({ hasText: 'Christmas' })).toBeVisible();
 	await expect(page.getByLabel('Holiday name')).toHaveValue('');
-	await expect(page.getByTestId('toast').filter({ hasText: 'Calendar saved' })).toHaveCount(0);
-	await expect(page.getByTestId('calendar-unsaved')).toBeVisible();
-	await page.getByRole('button', { name: 'Save calendar' }).click();
-	await expect(page.getByTestId('toast').filter({ hasText: 'Calendar saved' })).toBeVisible();
-	await expect(page.getByTestId('calendar-unsaved')).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save calendar' })).toHaveCount(0);
+	const holidays = async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { holidays: { name: string }[] }).holidays;
+	expect((await holidays()).map((h) => h.name)).toEqual(['Christmas']);
+	await page.getByTestId('toast').filter({ hasText: 'Christmas added' }).getByRole('button', { name: 'Undo' }).click();
+	await expect(page.getByTestId('holiday-row')).toHaveCount(0);
+	await expect.poll(async () => (await holidays()).length).toBe(0);
+});
+
+test('two quick calendar changes both arrive', async ({ page }) => {
+	await signInAs(page, seed.admin_email);
+	await open(page, '/admin/calendar');
+	await page.getByLabel('Saturday').uncheck();
+	await page.getByLabel('Sunday').check();
+	await expect.poll(async () => ((await (await page.request.get('/api/admin/calendar')).json()) as { weekdays: number[] }).weekdays).toEqual([1, 2, 3, 4, 5, 7]);
 });
 
 test('the same error twice is announced twice', async ({ page }) => {
 	await signInAs(page, seed.admin_email);
 	await open(page, '/admin/clients');
-	const field = page.getByLabel('Add a client company');
-	await field.fill('kestrel films');
-	await page.getByRole('button', { name: 'Add company' }).click();
-	const alert = page.getByRole('alert');
+	await page.getByRole('button', { name: 'Add client' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Company name').fill('kestrel films');
+	await dialog.getByRole('button', { name: 'Add client' }).click();
+	const alert = dialog.getByRole('alert');
 	await expect(alert).toContainText('already exists');
 	await alert.evaluate((el) => ((el as HTMLElement).dataset.first = 'yes'));
-	await page.getByRole('button', { name: 'Add company' }).click();
+	await dialog.getByRole('button', { name: 'Add client' }).click();
 	await expect(alert).toContainText('already exists');
 	// A fresh alert element: screen readers read it again.
 	await expect(alert).not.toHaveAttribute('data-first', 'yes');

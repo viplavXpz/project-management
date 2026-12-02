@@ -2,7 +2,9 @@
 	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
+	import EmptyState from '$lib/ui/EmptyState.svelte';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import PageHeader from '$lib/ui/PageHeader.svelte';
 	import { messageOf, provideMutator } from '$lib/ui/mutate.svelte';
 	import NoticeList from '$lib/notify/NoticeList.svelte';
 	import { CATEGORIES, categoriesFor } from '$lib/notify/labels';
@@ -10,7 +12,6 @@
 	let { data } = $props();
 	const m = provideMutator();
 	let message = $state('');
-	let heading = $state<HTMLElement>();
 
 	const side = $derived(data.me.side === 'client' ? 'client' : 'studio');
 	const preview = $derived(!!data.me.preview_of);
@@ -34,7 +35,7 @@
 		message = messageOf(result);
 		// The pressed button is disabled now: move focus to the page heading.
 		await tick();
-		heading?.focus();
+		document.querySelector<HTMLElement>('main h1')?.focus();
 	}
 
 	const nextHref = $derived(
@@ -50,105 +51,68 @@
 <svelte:head><title>Notifications · Xperienz</title></svelte:head>
 
 <div class="page">
-	<div class="top">
-		<h1 tabindex="-1" bind:this={heading}>Notifications</h1>
-		<div class="tools">
-			<form class="filter" method="get" action="/notifications" onsubmit={apply}>
-				<label>
-					<span class="sr-only">Show</span>
-					<select class="input" name="category" value={data.category}>
-						<option value="">All notifications</option>
-						{#each categoriesFor(side) as key (key)}
-							<option value={key}>{CATEGORIES[key].label}</option>
-						{/each}
-					</select>
-				</label>
-				<button type="submit" class="btn secondary">Apply</button>
-			</form>
+	<PageHeader title="Notifications">
+		{#snippet side()}
 			{#if !preview}
-				<button
-					type="button"
-					class="btn secondary"
-					aria-disabled={m.busy || !hasUnread}
-					onclick={() => hasUnread && markAll()}
-				>
+				<button type="button" class="btn quiet" aria-disabled={m.busy || !hasUnread} onclick={() => hasUnread && markAll()}>
 					Mark all as read
 				</button>
 			{/if}
-		</div>
-	</div>
+		{/snippet}
+	</PageHeader>
 	<FormMessage {message} />
 
+	<form class="filter" method="get" action="/notifications" onsubmit={apply}>
+		<label>
+			<span class="sr-only">Show</span>
+			<select class="input" name="category" value={data.category}>
+				<option value="">All notifications</option>
+				{#each categoriesFor(side) as key (key)}
+					<option value={key}>{CATEGORIES[key].label}</option>
+				{/each}
+			</select>
+		</label>
+		<button type="submit" class="btn quiet">Apply</button>
+	</form>
+
 	{#if data.page.items.length === 0}
-		<p class="muted empty">
-			{#if data.category}
-				Nothing here for {CATEGORIES[data.category as keyof typeof CATEGORIES].label}.
-			{:else if data.paged}
-				There is nothing further back.
-			{:else}
-				Nothing yet. When something needs you, it shows up here.
-			{/if}
-		</p>
+		<EmptyState
+			line={data.category
+				? `Nothing here for ${CATEGORIES[data.category as keyof typeof CATEGORIES].label}.`
+				: data.paged
+					? 'There is nothing further back.'
+					: 'Nothing yet. When something needs you, it shows up here.'}
+		/>
 	{:else}
-		<div class="card list">
-			<NoticeList items={data.page.items} group {now} />
-		</div>
+		<NoticeList items={data.page.items} group {now} />
 	{/if}
 
 	<nav class="paging" aria-label="Pages">
 		{#if data.paged}
-			<a class="btn secondary" href={data.category ? `/notifications?category=${data.category}` : '/notifications'}>
-				Back to the newest
-			</a>
+			<a class="btn quiet" href={data.category ? `/notifications?category=${data.category}` : '/notifications'}>Back to the newest</a>
 		{/if}
 		{#if nextHref}
-			<a class="btn secondary" href={nextHref} rel="next">Older</a>
+			<a class="btn quiet" href={nextHref} rel="next">Older</a>
 		{/if}
 	</nav>
 
-	<p class="muted settings-link">
-		Choose what reaches you by email and WhatsApp in <a href="/settings/notifications">Notification settings</a>.
-	</p>
+	<p class="settings-link"><a href="/settings/notifications">Notification settings</a></p>
 </div>
 
 <style>
 	.page {
-		max-width: 48rem;
-	}
-	.top {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		margin-bottom: var(--space-4);
-	}
-	h1 {
-		margin: 0;
-	}
-	.tools {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-3);
-		align-items: center;
+		max-width: var(--read);
+		margin: 0 auto;
 	}
 	.filter {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		align-items: center;
+		margin-bottom: var(--space-4);
 	}
 	.filter .input {
 		min-width: 14rem;
-	}
-	h1:focus {
-		outline: none;
-	}
-	.list {
-		padding: var(--space-2);
-	}
-	.empty {
-		padding: var(--space-5) 0;
 	}
 	.paging {
 		display: flex;
@@ -157,6 +121,6 @@
 		margin-top: var(--space-4);
 	}
 	.settings-link {
-		margin-top: var(--space-5);
+		margin: var(--space-6) 0 0;
 	}
 </style>

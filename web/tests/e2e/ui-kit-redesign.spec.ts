@@ -46,7 +46,7 @@ for (const [name, size] of [
 			for (const link of await bar.getByRole('navigation', { name: 'Main' }).getByRole('link').all()) await big(link, 'menu link');
 			await bar.getByTestId('account').click();
 			const menu = page.getByRole('menu');
-			await expect(menu.getByRole('menuitem')).toHaveText(['Settings', 'Admin', 'Sign out']);
+			await expect(menu.getByRole('menuitem')).toHaveText(['Settings', /^Admin/, 'Sign out']);
 			await axe(page, 'account menu');
 			await menu.getByRole('menuitem', { name: 'Sign out' }).click();
 			await expect(page).toHaveURL(/\/sign-in/);
