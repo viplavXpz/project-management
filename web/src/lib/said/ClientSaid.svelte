@@ -524,14 +524,16 @@
 				min={overview.project.created_on ? addYears(overview.project.created_on, -1) : undefined}
 			/>
 			<FormMessage {message} />
-			<p class="permanent" data-testid="record-permanent">
-				{client} sees this. It can't be undone. To correct it, record a new answer: both stay in the history.
-			</p>
-			<div class="ui-dialog__actions">
-				<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Go back</button>
-				<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record">
-					{mutator.busy ? 'Recording' : label}
-				</button>
+			<div class="foot">
+				<p class="permanent" data-testid="record-permanent">
+					{client} sees this. It can't be undone. To correct it, record a new answer: both stay in the history.
+				</p>
+				<div class="ui-dialog__actions">
+					<button type="button" class="btn quiet" aria-disabled={mutator.busy ? 'true' : undefined} onclick={cancel}>Go back</button>
+					<button type="submit" class="btn" aria-disabled={mutator.busy ? 'true' : undefined} data-testid="said-record">
+						{mutator.busy ? 'Recording' : label}
+					</button>
+				</div>
 			</div>
 		</form>
 	{/if}
@@ -646,6 +648,25 @@
 		text-decoration-thickness: 1px;
 		text-decoration-color: var(--control-line);
 		text-underline-offset: 4px;
+	}
+	/* The button stays in sight however many comments there are. */
+	.foot {
+		position: sticky;
+		bottom: calc(-1 * var(--space-5));
+		display: grid;
+		gap: var(--space-3);
+		margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+		padding: var(--space-3) var(--space-5) var(--space-5);
+		border-top: 1px solid var(--border);
+		background: var(--surface-1);
+	}
+	@media (max-width: 767px) {
+		.foot {
+			bottom: calc(-1 * var(--space-4));
+			margin-inline: calc(-1 * var(--space-4));
+			margin-bottom: calc(-1 * var(--space-4));
+			padding-inline: var(--space-4);
+		}
 	}
 	.permanent {
 		margin: 0;

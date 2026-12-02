@@ -97,6 +97,15 @@
 			flex-wrap: wrap;
 			gap: var(--space-2);
 		}
+		/* A title keeps at least its words whole: the buttons go under it instead. */
+		.text {
+			flex: 1 1 12rem;
+		}
+		.side {
+			flex: 0 1 auto;
+			max-width: 100%;
+			flex-wrap: wrap;
+		}
 		.meta {
 			flex-basis: 100%;
 		}
