@@ -61,6 +61,7 @@ pub static SECTIONS: &[SectionFn] = &[
     invitations,
     sessions,
     comments_authored,
+    plan_questions_asked,
     decisions_in_portal,
     notes_mentioning,
     audit_as_actor,
@@ -238,6 +239,33 @@ fn comments_authored(c: &mut PgConnection, user: UserId) -> ConnFuture<'_, (&'st
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
         Ok(("comments_authored", rows_to_array(out)))
+    })
+}
+
+fn plan_questions_asked(
+    c: &mut PgConnection,
+    user: UserId,
+) -> ConnFuture<'_, (&'static str, Value)> {
+    Box::pin(async move {
+        let rows = sqlx::query(
+            "select p.code, q.asked_at, q.body from app.plan_questions q \
+             join app.projects p on p.id = q.project_id \
+             where q.asked_by = $1 order by q.asked_at, q.id",
+        )
+        .bind(user.as_uuid())
+        .fetch_all(&mut *c)
+        .await?;
+        let out = rows
+            .iter()
+            .map(|r| {
+                Ok(json!({
+                    "project_code": r.try_get::<String, _>("code")?,
+                    "asked_at": iso(r.try_get("asked_at")?),
+                    "text": r.try_get::<String, _>("body")?,
+                }))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        Ok(("plan_questions_asked", rows_to_array(out)))
     })
 }
 

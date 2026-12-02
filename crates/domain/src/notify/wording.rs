@@ -173,6 +173,12 @@ pub enum EventFacts {
         confirmed_on: NaiveDate,
         recorded_by: Option<String>,
     },
+    PlanQuestion {
+        project: ProjectLabel,
+        client_name: String,
+        /// What the client wrote (links in it are made inert).
+        text: String,
+    },
     DateChangeAnswered {
         project: ProjectLabel,
         milestone: String,
@@ -262,6 +268,7 @@ impl EventFacts {
             F::ClientApproved { .. } => E::ClientApproved,
             F::ExtraRoundRequested { .. } => E::ExtraRoundRequested,
             F::PlanConfirmed { .. } => E::PlanConfirmed,
+            F::PlanQuestion { .. } => E::PlanQuestion,
             F::DateChangeAnswered { .. } => E::DateChangeAnswered,
             F::AssignedToYou { .. } => E::AssignedToYou,
             F::DatesChanged { .. } => E::DatesChanged,
@@ -298,6 +305,7 @@ impl EventFacts {
             | F::ClientApproved { project, .. }
             | F::ExtraRoundRequested { project, .. }
             | F::PlanConfirmed { project, .. }
+            | F::PlanQuestion { project, .. }
             | F::DateChangeAnswered { project, .. }
             | F::AssignedToYou { project, .. }
             | F::DatesChanged { project, .. }
@@ -1140,6 +1148,18 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
                     day(*confirmed_on),
                 ],
             ),
+        ),
+        F::PlanQuestion {
+            project,
+            client_name,
+            text,
+        } => (
+            format!("{}: {client_name} has a question about the plan", project.name),
+            format!(
+                "\"{}\" The plan stays as it was sent until you change it.",
+                defang_links(text)
+            ),
+            None,
         ),
         F::DateChangeAnswered {
             project,

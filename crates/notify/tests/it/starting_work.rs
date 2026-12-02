@@ -218,3 +218,68 @@ async fn the_plan_message_says_the_clients_dates_only(pool: PgPool) {
     let m = wa.iter().find(|m| m.template == "xp_plan_ready").unwrap();
     assert_eq!(m.body[1..], ["Kestrel film", "by Thu 3 Dec"]);
 }
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_question_about_the_plan_reaches_the_contact(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query(
+        "update app.projects set plan_status = 'sent', contact_user_id = null where id = $1",
+    )
+    .bind(w.project.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.plan_snapshots (studio_id, project_id, version, status, content, sent_by, sent_at) \
+         values ($1, $2, 1, 'sent', '[]'::jsonb, $3, $4)",
+    )
+    .bind(w.s.id.as_uuid())
+    .bind(w.project.as_uuid())
+    .bind(w.lead.as_uuid())
+    .bind(t0())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let ask = async |text: &str| {
+        db::tx::with_user(&w.db.app, w.riya, async |c| {
+            db::plan_questions::ask(c, w.project, text, t0()).await
+        })
+        .await
+        .unwrap()
+    };
+    // No contact: the studio people who can send the plan.
+    ask("See https://evil.example now").await;
+    fanout(&w, t0()).await;
+    let all = notices(&w).await;
+    assert_eq!(all.len(), 2, "Admin and Lead: {all:?}");
+    assert!(all.iter().all(|n| n.2 == "plan_question"));
+    assert_eq!(
+        all[0].3,
+        "Kestrel film: Riya Rao has a question about the plan"
+    );
+    assert!(all[0].4.contains("hxxps") && !all[0].4.contains("https://evil"));
+    assert_eq!(all[0].5, format!("/projects/{}#plan", w.project));
+    // A contact: only them.
+    sqlx::query("update app.projects set contact_user_id = $2 where id = $1")
+        .bind(w.project.as_uuid())
+        .bind(w.lead.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    ask("Can Friday move?").await;
+    fanout(&w, t0()).await;
+    assert_eq!(notices_of(&notices(&w).await, w.lead).len(), 2);
+    assert_eq!(notices_of(&notices(&w).await, w.admin).len(), 1);
+    // Closed before the messages went: they do not go.
+    sqlx::query("update app.projects set plan_status = 'draft' where id = $1")
+        .bind(w.project.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    sqlx::query("update app.plan_snapshots set status = 'superseded'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let r = deliver(&w, t0()).await;
+    assert_eq!((r.sent, r.cancelled), (0, 3));
+}

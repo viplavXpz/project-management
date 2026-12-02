@@ -170,6 +170,7 @@ async fn one_call_makes_company_project_plan_and_invitation(pool: PgPool) {
     assert_eq!(made["code"], "ACME-26-1");
     assert_eq!(made["warnings"], json!([]));
     assert_eq!(made["invitation"]["sent"], false);
+    assert_eq!(made["client_notified"], false);
     let id = made["id"].as_str().unwrap();
 
     // 12 working days (Mon to Sat) shared 2:6:4, ending on the delivery, real dates.
@@ -1018,4 +1019,175 @@ async fn a_freelancer_sees_their_last_day(pool: PgPool) {
     assert_eq!(me["access_ends_on"], "2026-12-20");
     let lena = body_json(w.h.me(&w.lena_s).await).await;
     assert!(lena.get("access_ends_on").is_none());
+}
+
+// ---------------------------------------------------------------------------------------------
+// A client's question about the plan
+// ---------------------------------------------------------------------------------------------
+
+async fn client(w: &World, p: ProjectId, name: &str, role: RoleId) -> (UserId, String) {
+    let email = format!("{}@k.com", name.to_lowercase().replace(' ', "."));
+    let s = &w.h.studio;
+    let user = s.client(w.company, name, &email).await.unwrap();
+    s.member(p, user, Some(role), MemberStatus::Active)
+        .await
+        .unwrap();
+    (user, w.h.session_for(user).await)
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_client_asks_about_the_plan_and_it_stays_as_sent(pool: PgPool) {
+    let w = world(pool).await;
+    let p = plan(&w).await;
+    let (_, ben) = client(&w, p.project, "Ben", w.h.roles.client_reviewer).await;
+    let (_, riya) = client(&w, p.project, "Riya", w.h.roles.client_lead).await;
+    let osprey =
+        w.h.studio
+            .project(w.company, "OTH-1", "Other")
+            .await
+            .unwrap();
+    let (_, outsider) = client(&w, osprey, "Omar", w.h.roles.client_lead).await;
+    let base = format!("/api/projects/{}/plan", p.project);
+    let one = format!("{base}/question");
+    let all = format!("{base}/questions");
+    let ask =
+        async |s: &str, text: &str| call(&w, Method::POST, &one, s, json!({ "text": text })).await;
+    let open = async |s: &str| call(&w, Method::GET, &all, s, Value::Null).await;
+
+    assert_eq!(
+        ask(&ben, "x").await,
+        (StatusCode::CONFLICT, json!({ "error": "not_sent" }))
+    );
+    let send = format!("{base}/send");
+    assert_eq!(post(&w, &send, Value::Null).await.0, StatusCode::OK);
+    for (text, code) in [
+        ("  ", "text_required"),
+        ("a\u{0007}b", "bad_characters"),
+        ("a\u{202E}b", "bad_characters"),
+        (&"x".repeat(501), "text_too_long"),
+    ] {
+        assert_eq!(ask(&ben, text).await, refused(code));
+    }
+    // Nobody but the project's client members asks.
+    for s in [&outsider, &w.lena_s, &w.arun_s] {
+        assert_eq!(ask(s, "x").await.0, StatusCode::NOT_FOUND);
+    }
+    let (status, asked) = ask(&ben, " Friday is a holiday here.\r\nCan it move? ").await;
+    assert_eq!(
+        (status, &asked["version"]),
+        (StatusCode::CREATED, &json!(1))
+    );
+    // Three per person and version, also when two arrive at once.
+    let (a, b, c) = tokio::join!(ask(&ben, "2"), ask(&ben, "3"), ask(&ben, "4"));
+    let made = [&a, &b, &c]
+        .iter()
+        .filter(|r| r.0 == StatusCode::CREATED)
+        .count();
+    assert_eq!(made, 2);
+    assert_eq!(ask(&ben, "5").await, refused("too_many_questions"));
+    assert_eq!(ask(&riya, "Mine").await.0, StatusCode::CREATED);
+
+    // The plan is untouched; the audit and the outbox hold no text.
+    let status: String = sqlx::query_scalar("select plan_status from app.projects where id = $1")
+        .bind(p.project.as_uuid())
+        .fetch_one(&w.h.db.admin)
+        .await
+        .unwrap();
+    assert_eq!(status, "sent");
+    let leaks = "select (select count(*) from app.audit_events where data::text like '%holiday here%') \
+                 + (select count(*) from app.notify_outbox where data::text like '%holiday here%')";
+    assert_eq!(count(&w, leaks).await, 0);
+    let audited = "select count(*) from app.audit_events where action = 'plan.question_asked'";
+    assert_eq!(count(&w, audited).await, 4);
+
+    // Both sides read it; an artist and an outsider do not.
+    let (_, list) = open(&w.lena_s).await;
+    assert_eq!(list.as_array().unwrap().len(), 4);
+    assert_eq!(list[0]["text"], "Friday is a holiday here.\nCan it move?");
+    assert_eq!(
+        (&list[0]["asked_by"], &list[0]["mine"]),
+        (&json!("Ben"), &json!(false))
+    );
+    assert_eq!(open(&ben).await.1[0]["mine"], true);
+    assert_eq!(open(&w.arun_s).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(open(&outsider).await.0, StatusCode::NOT_FOUND);
+
+    // Answered: by someone who may send the plan, once, idempotent.
+    let answer = format!("{all}/{}/answered", asked["id"].as_str().unwrap());
+    for s in [&ben, &w.arun_s] {
+        let (status, _) = call(&w, Method::POST, &answer, s, Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            post(&w, &answer, Value::Null).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let nowhere = format!("{all}/{}/answered", Uuid::now_v7());
+    assert_eq!(
+        post(&w, &nowhere, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(open(&w.lena_s).await.1.as_array().unwrap().len(), 3);
+
+    // Taking the plan back to change it keeps them open; sending the new one closes them, and
+    // the new version has its own three.
+    let row = json!({ "rows": [{ "id": p.modelling }, { "id": p.hero, "planned_end": "2026-12-11" },
+                               { "id": p.delivery }] });
+    assert_eq!(table(&w, p.project, &w.lena_s, row).await.0, StatusCode::OK);
+    assert_eq!(open(&w.lena_s).await.1.as_array().unwrap().len(), 3);
+    assert_eq!(ask(&riya, "x").await.0, StatusCode::CONFLICT);
+    assert_eq!(post(&w, &send, Value::Null).await.0, StatusCode::OK);
+    assert_eq!(open(&w.lena_s).await.1, json!([]));
+    assert_eq!(ask(&ben, "Again").await.1["version"], 2);
+    // Confirmed: closed.
+    let confirm = format!("{base}/confirm");
+    let (status, _) = call(&w, Method::POST, &confirm, &riya, json!({ "version": 2 })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(open(&w.lena_s).await.1, json!([]));
+
+    // The table cannot be written around the function.
+    let direct = db::tx::with_user(&w.h.db.app, w.lena, async |c| {
+        sqlx::query("update app.plan_questions set body = 'x'")
+            .execute(c)
+            .await
+    })
+    .await;
+    assert!(direct.is_err());
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erasing_a_person_erases_their_questions(pool: PgPool) {
+    let w = world(pool).await;
+    let p = plan(&w).await;
+    let (ben, ben_s) = client(&w, p.project, "Benedict Moor", w.h.roles.client_reviewer).await;
+    let (_, riya_s) = client(&w, p.project, "Riya", w.h.roles.client_lead).await;
+    let base = format!("/api/projects/{}/plan", p.project);
+    assert_eq!(
+        post(&w, &format!("{base}/send"), Value::Null).await.0,
+        StatusCode::OK
+    );
+    let ask = format!("{base}/question");
+    for (s, text) in [
+        (&ben_s, "My secret reason"),
+        (&riya_s, "Benedict Moor is away on Friday"),
+    ] {
+        let (status, _) = call(&w, Method::POST, &ask, s, json!({ "text": text })).await;
+        assert_eq!(status, StatusCode::CREATED);
+    }
+    sqlx::query("select app.notify_forget_core($1, $2)")
+        .bind(ben.as_uuid())
+        .bind(t0())
+        .execute(&w.h.db.admin)
+        .await
+        .unwrap();
+    let left: Vec<String> =
+        sqlx::query_scalar("select body from app.plan_questions order by asked_at, id")
+            .fetch_all(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert!(left.iter().any(|b| b.starts_with("[Removed at the person")));
+    assert!(left.contains(&"Former client member is away on Friday".to_string()));
+    assert!(!left.iter().any(|b| b.contains("secret")));
 }

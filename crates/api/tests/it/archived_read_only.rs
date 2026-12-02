@@ -485,7 +485,7 @@ async fn the_archived_trigger_never_meets_the_worker_or_the_notifier(pool: PgPoo
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(tables.len(), 10, "{tables:?}");
+    assert_eq!(tables.len(), 11, "{tables:?}");
     for table in &tables {
         for role in ["xp_worker", "xp_notifier", "xp_ops"] {
             let writes: bool = sqlx::query_scalar(

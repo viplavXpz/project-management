@@ -1804,6 +1804,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/plan/question": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/plan/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{id}/plan/questions/{qid}/answered": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["answered"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/plan/record-confirmation": {
         parameters: {
             query?: never;
@@ -2650,6 +2698,18 @@ export interface components {
             last_archived_at?: string | null;
             last_failed_at?: string | null;
         };
+        AskBody: {
+            text: string;
+        };
+        AskedQuestion: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: int32
+             * @description The plan version the question is about.
+             */
+            version: number;
+        };
         /** @description A studio person comments can be assigned to. */
         Assignable: {
             name: string;
@@ -3394,6 +3454,12 @@ export interface components {
             plan_status: components["schemas"]["PlanStatus"];
         };
         CreatedProject: {
+            /**
+             * @description Whether anything goes to the client because of this request. `false`: nothing was sent to
+             *     the client yet; the plan is a draft and the invitation waits for it. `true` only when
+             *     `client_person.send_now` sent the invitation.
+             */
+            client_notified: boolean;
             code: string;
             /** Format: uuid */
             company_id: string;
@@ -3651,7 +3717,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "plan_question" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -4655,6 +4721,19 @@ export interface components {
             /** Format: date */
             start_date?: string | null;
             status: components["schemas"]["WorkStatus"];
+        };
+        /** @description An open question about the plan. */
+        PlanQuestionView: {
+            asked_at: string;
+            /** @description The client person who asked. */
+            asked_by: string;
+            /** Format: uuid */
+            id: string;
+            /** @description The caller asked it. */
+            mine: boolean;
+            text: string;
+            /** Format: int32 */
+            version: number;
         };
         /** @description A refused row: `422` (a rule) or `409` (`milestone_changed`). */
         PlanRowError: {
@@ -10846,6 +10925,113 @@ export interface operations {
                 content?: never;
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskBody"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskedQuestion"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_sent */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanQuestionView"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    answered: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+                /** @description Question id */
+                qid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

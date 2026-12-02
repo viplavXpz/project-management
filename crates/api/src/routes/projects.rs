@@ -515,6 +515,10 @@ pub struct CreatedProject {
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invitation: Option<CreatedInvitation>,
+    /// Whether anything goes to the client because of this request. `false`: nothing was sent to
+    /// the client yet; the plan is a draft and the invitation waits for it. `true` only when
+    /// `client_person.send_now` sent the invitation.
+    pub client_notified: bool,
 }
 
 fn clean(text: &str, max: usize, code: &'static str) -> Result<String, ApiError> {
@@ -693,6 +697,7 @@ async fn create(
             company_id: company.id,
             warnings,
             invitation,
+            client_notified: deliver.is_some(),
         };
         Ok::<_, ApiError>((made, deliver))
     })

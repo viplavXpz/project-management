@@ -257,6 +257,7 @@ async fn export_has_every_section(pool: PgPool) {
         "invitations",
         "sessions",
         "comments_authored",
+        "plan_questions_asked",
         "decisions_in_portal",
         "notes_mentioning",
         "audit_as_actor",

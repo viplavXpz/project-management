@@ -17,7 +17,7 @@ use crate::deliver::SendRow;
 pub enum Relevance {
     True,
     /// `version_unshared | plan_answered | request_answered | no_longer_waiting |
-    /// note_replaced | access_changed | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
+    /// note_replaced | access_changed | question_closed | no_longer_assigned | finals_withdrawn | recipient_gone | muted`.
     Cancelled(&'static str),
 }
 
@@ -270,6 +270,21 @@ pub async fn still_true(
                 Relevance::Cancelled("finals_withdrawn")
             } else {
                 Relevance::True
+            }
+        }
+        // Answered, confirmed, or a new plan was sent before the message went.
+        EventKey::PlanQuestion => {
+            let open: bool = sqlx::query_scalar(
+                "select exists (select 1 from app.plan_questions q \
+                   where q.id = $1 and app.plan_question_open(q))",
+            )
+            .bind(subject_id)
+            .fetch_one(&mut *conn)
+            .await?;
+            if open {
+                Relevance::True
+            } else {
+                Relevance::Cancelled("question_closed")
             }
         }
         // The access was extended, shortened or made permanent since: that day is not the end.

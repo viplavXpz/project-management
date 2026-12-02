@@ -35,6 +35,8 @@ export const LABELS: Record<string, string> = {
 	'project.contact_set': 'Changed the client contact',
 	'project.media_settings_changed': 'Changed media settings',
 	'plan.sent': 'Sent the plan to the client',
+	'plan.question_asked': 'Asked about the plan',
+	'plan.question_answered': 'Marked a question about the plan answered',
 	'plan.confirmed': 'Plan confirmed',
 	'template.created': 'Saved a milestone template',
 	'template.applied': 'Started a project from a template',

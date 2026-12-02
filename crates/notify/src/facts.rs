@@ -561,6 +561,37 @@ pub async fn load(
                 "/my-work".into(),
             ))
         }
+        // The project's contact Lead; without one, the studio people who can change and send the
+        // plan.
+        EventKey::PlanQuestion => {
+            let (Some(p), Some(label), Some(question)) = (project, label, row.subject_id) else {
+                return Ok(None);
+            };
+            let q: Option<(String, String)> = sqlx::query_as(
+                "select q.body, u.display_name from app.plan_questions q \
+                 join app.users u on u.id = q.asked_by \
+                 where q.id = $1 and app.plan_question_open(q)",
+            )
+            .bind(question)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((text, client_name)) = q else {
+                return Ok(None);
+            };
+            let who = match project_contact(conn, p).await? {
+                Some(contact) => Who::User(contact),
+                None => Who::StudioHolders(Cap::PlanSend),
+            };
+            Some(base(
+                EventFacts::PlanQuestion {
+                    project: label,
+                    client_name,
+                    text,
+                },
+                vec![who],
+                links::plan_section(p),
+            ))
+        }
         EventKey::AccessEnding => {
             let (Some(user), Some(ends_on)) = (row.subject_id, date_at(&row.data, &["ends_on"]))
             else {

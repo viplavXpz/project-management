@@ -194,6 +194,8 @@ pub enum EventKey {
     ClientApproved,
     ExtraRoundRequested,
     PlanConfirmed,
+    /// A client asks about the sent plan ("Something doesn't work").
+    PlanQuestion,
     DateChangeAnswered,
     AssignedToYou,
     DatesChanged,
@@ -231,6 +233,7 @@ impl EventKey {
             EventKey::ClientApproved => "client_approved",
             EventKey::ExtraRoundRequested => "extra_round_requested",
             EventKey::PlanConfirmed => "plan_confirmed",
+            EventKey::PlanQuestion => "plan_question",
             EventKey::DateChangeAnswered => "date_change_answered",
             EventKey::AssignedToYou => "assigned_to_you",
             EventKey::DatesChanged => "dates_changed",
@@ -321,6 +324,7 @@ pub fn spec(k: EventKey) -> EventSpec {
             Some("xp_extra_round_requested"),
         ),
         E::PlanConfirmed => row(studio, C::ClientAnswers, true, Some("xp_plan_confirmed")),
+        E::PlanQuestion => row(studio, C::ClientAnswers, true, None),
         E::DateChangeAnswered => row(
             studio,
             C::ClientAnswers,

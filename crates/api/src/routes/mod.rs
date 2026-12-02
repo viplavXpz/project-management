@@ -37,6 +37,7 @@ pub mod my_work;
 pub mod notes;
 pub mod notices;
 pub mod notify_prefs;
+pub mod plan_questions;
 pub mod plan_table;
 pub mod plans;
 pub mod preview;

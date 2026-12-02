@@ -6070,6 +6070,151 @@
         ]
       }
     },
+    "/api/projects/{id}/plan/question": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "ask",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskedQuestion"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "not_sent"
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/plan/questions": {
+      "get": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "list",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlanQuestionView"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/api/projects/{id}/plan/questions/{qid}/answered": {
+      "post": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "answered",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "qid",
+            "in": "path",
+            "description": "Question id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/plan/record-confirmation": {
       "post": {
         "tags": [
@@ -9329,6 +9474,36 @@
           }
         }
       },
+      "AskBody": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AskedQuestion": {
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The plan version the question is about."
+          }
+        }
+      },
       "Assignable": {
         "type": "object",
         "description": "A studio person comments can be assigned to.",
@@ -11718,9 +11893,14 @@
           "id",
           "code",
           "company_id",
-          "warnings"
+          "warnings",
+          "client_notified"
         ],
         "properties": {
+          "client_notified": {
+            "type": "boolean",
+            "description": "Whether anything goes to the client because of this request. `false`: nothing was sent to\nthe client yet; the plan is a draft and the invitation waits for it. `true` only when\n`client_person.send_now` sent the invitation."
+          },
           "code": {
             "type": "string"
           },
@@ -12515,6 +12695,7 @@
           "client_approved",
           "extra_round_requested",
           "plan_confirmed",
+          "plan_question",
           "date_change_answered",
           "assigned_to_you",
           "dates_changed",
@@ -15580,6 +15761,42 @@
           },
           "status": {
             "$ref": "#/components/schemas/WorkStatus"
+          }
+        }
+      },
+      "PlanQuestionView": {
+        "type": "object",
+        "description": "An open question about the plan.",
+        "required": [
+          "id",
+          "version",
+          "text",
+          "asked_by",
+          "mine",
+          "asked_at"
+        ],
+        "properties": {
+          "asked_at": {
+            "type": "string"
+          },
+          "asked_by": {
+            "type": "string",
+            "description": "The client person who asked."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The caller asked it."
+          },
+          "text": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
