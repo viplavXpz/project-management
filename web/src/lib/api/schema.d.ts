@@ -1836,6 +1836,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{id}/plan/table": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["save"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{id}/progress": {
         parameters: {
             query?: never;
@@ -2968,6 +2984,22 @@ export interface components {
             /** @description More projects than the 30 with detail: the others have no progress line. */
             truncated: boolean;
         };
+        /** @description The first person at the client. */
+        ClientPerson: {
+            /** @description Their email address or phone number. */
+            contact: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description A client role. Default: the built-in Client lead, so someone can confirm the plan.
+             */
+            role_id?: string | null;
+            /**
+             * @description Send the invitation at once. Default `false`: it goes with the plan when that is sent
+             *     (`POST /api/projects/{id}/plan/send`), or when someone resends it.
+             */
+            send_now?: boolean;
+        };
         /** @description What a client person may do in the review of a project. */
         ClientPowers: {
             approve: boolean;
@@ -3006,7 +3038,8 @@ export interface components {
          */
         ClientStatus: "draft" | "with_studio" | "being_changed" | "changed" | "confirmed" | "reopened" | "not_changing";
         CodeRequest: {
-            channel: components["schemas"]["ChannelIn"];
+            channel?: null | components["schemas"]["ChannelIn"];
+            /** @description An email address or a phone number, as typed. */
             identifier: string;
         };
         /** @description Who wrote a comment, as the studio reads it. */
@@ -3267,9 +3300,23 @@ export interface components {
             planned_start: string;
         };
         CreateProject: {
-            code: string;
-            /** Format: uuid */
-            company_id: string;
+            client_person?: null | components["schemas"]["ClientPerson"];
+            /** @description Left out: made from the client's name and the year ("KEST-26-1"). */
+            code?: string | null;
+            /**
+             * Format: uuid
+             * @description The client company, by id. Exactly one of `company_id` and `company_name`.
+             */
+            company_id?: string | null;
+            /** @description The client company, by name (any letter case): the studio's own one, else a new one. */
+            company_name?: string | null;
+            /**
+             * Format: date
+             * @description The day the client gets the final files. The template's milestones are spread backwards
+             *     from it over the studio's working days; without a template the plan starts with the final
+             *     delivery alone. Without a date the template's milestones have placeholder dates.
+             */
+            delivery_date?: string | null;
             /** @description `any_member` (default) or `client_lead_only`. */
             feedback_send_mode?: string | null;
             job_type?: string | null;
@@ -3335,14 +3382,29 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /** @description The client person's invitation. */
+        CreatedInvitation: {
+            expires_at: string;
+            /** @description The message is on its way; `false`: it goes with the plan. */
+            sent: boolean;
+        };
         CreatedMilestone: {
             /** Format: uuid */
             id: string;
             plan_status: components["schemas"]["PlanStatus"];
         };
         CreatedProject: {
+            code: string;
+            /** Format: uuid */
+            company_id: string;
             /** Format: uuid */
             id: string;
+            invitation?: null | components["schemas"]["CreatedInvitation"];
+            /**
+             * @description Nothing is refused for these: `delivery_too_soon` (fewer working days than milestones, or
+             *     than the template's lengths add up to), `delivery_not_working_day`.
+             */
+            warnings: string[];
         };
         CreatedRequest: {
             /** Format: uuid */
@@ -3589,7 +3651,7 @@ export interface components {
          * @description Every event of the catalogue.
          * @enum {string}
          */
-        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
+        EventKey: "review_ready" | "plan_sent" | "date_change_requested" | "extra_round_decided" | "round_not_counted" | "review_reopened" | "finals_released" | "finals_withdrawn" | "recorded_for_you" | "studio_note" | "reminder" | "feedback_arrived" | "client_approved" | "extra_round_requested" | "plan_confirmed" | "date_change_answered" | "assigned_to_you" | "dates_changed" | "no_longer_yours" | "access_ending" | "client_late" | "recorded_by_colleague" | "whatsapp_reply" | "double_booked" | "digest" | "admin_alert" | "test";
         /** @description The planned dates as the page showed them. */
         ExpectedDates: {
             /** Format: date */
@@ -3886,6 +3948,15 @@ export interface components {
             /** Format: uuid */
             id: string;
         };
+        /** @description Someone the studio sent the plan to who has not signed in yet. */
+        InvitedWithPlan: {
+            name: string;
+            /**
+             * @description The invitation went out again, with the plan in it. `false`: this person already got the
+             *     most invitation messages a day allows.
+             */
+            sent: boolean;
+        };
         ItemBody: {
             /**
              * Format: uuid
@@ -3976,6 +4047,11 @@ export interface components {
             href: string;
         };
         MeResponse: {
+            /**
+             * Format: date
+             * @description Freelancers: the last day (IST) they can sign in and work. Absent for everyone else.
+             */
+            access_ends_on?: string | null;
             display_name: string;
             preview_of?: null | components["schemas"]["PreviewInfo"];
             /** @description Dotted capability keys held on each project the caller is an active member of. */
@@ -4580,6 +4656,14 @@ export interface components {
             start_date?: string | null;
             status: components["schemas"]["WorkStatus"];
         };
+        /** @description A refused row: `422` (a rule) or `409` (`milestone_changed`). */
+        PlanRowError: {
+            error: string;
+            /** Format: uuid */
+            milestone_id?: string | null;
+            /** @description The index in `rows`; absent when a removal was refused. */
+            row?: number | null;
+        };
         PlanSnapshotClient: {
             confirmed_at?: string | null;
             milestones: components["schemas"]["PlanMilestoneView"][];
@@ -4607,6 +4691,37 @@ export interface components {
             ever_sent: boolean;
             plan_status: components["schemas"]["PlanStatus"];
             snapshot?: null | components["schemas"]["PlanSnapshotStudio"];
+        };
+        PlanTableBody: {
+            /** @description The person agreed that this ends the access named by `409 access_ends`. */
+            accept_access_ends?: boolean;
+            /** @description The milestones to remove. */
+            remove?: string[];
+            /** @description Every milestone that stays and every new one, in the new order. */
+            rows: components["schemas"]["PlanTableRow"][];
+        };
+        PlanTableResult: {
+            /** @description The milestones in their new order: one id per row, the new ones included. */
+            ids: string[];
+            /** @description The plan state after the save (an edit can send a sent or confirmed plan back to draft). */
+            plan_status: components["schemas"]["PlanStatus"];
+        };
+        /** @description One milestone of the table. */
+        PlanTableRow: {
+            expected?: null | components["schemas"]["ExpectedDates"];
+            /**
+             * Format: uuid
+             * @description Left out: a new milestone (then `name`, `kind` and both dates are needed).
+             */
+            id?: string | null;
+            kind?: null | components["schemas"]["MilestoneKind"];
+            name?: string | null;
+            /** Format: date */
+            planned_end?: string | null;
+            /** Format: date */
+            planned_start?: string | null;
+            /** @description The people on the whole milestone, replacing the list; left out: unchanged. */
+            user_ids?: string[] | null;
         };
         /**
          * @description A plan confirmed before is being changed: the update is not sent yet, or it waits for the
@@ -4766,6 +4881,8 @@ export interface components {
         /** @description What studio users see of a project. */
         ProjectSummaryStudio: {
             archived: boolean;
+            /** Format: uuid */
+            client_company_id: string;
             client_company_name: string;
             /**
              * Format: int64
@@ -5432,6 +5549,11 @@ export interface components {
         };
         SendResult: {
             /**
+             * @description Client people who have not signed in yet: no notification reaches them, so their
+             *     invitation went again with the plan in it.
+             */
+            invited: components["schemas"]["InvitedWithPlan"][];
+            /**
              * @description Information for the lead, never blocking: `no_client_confirmer` when nobody at the
              *     client can confirm in the portal (record their confirmation when they agree).
              */
@@ -5583,12 +5705,20 @@ export interface components {
         };
         TemplateItemView: {
             kind: components["schemas"]["MilestoneKind"];
+            /**
+             * Format: int32
+             * @description How many working days it usually takes (1 to 250). A new project's dates are shared out in
+             *     proportion when every milestone of the template has one, else equally.
+             */
+            length_days?: number | null;
             name: string;
         };
         TemplateView: {
             /** Format: uuid */
             id: string;
             items: components["schemas"]["TemplateItemView"][];
+            /** @description When a project was last started from it (the newest is the "last used template"). */
+            last_used_at?: string | null;
             name: string;
         };
         TimeZoneBody: {
@@ -5653,6 +5783,11 @@ export interface components {
             planned_start?: string | null;
         };
         UpdateProject: {
+            /**
+             * Format: uuid
+             * @description Another client company, while nothing has reached a client (`422 company_fixed`).
+             */
+            company_id?: string | null;
             feedback_send_mode?: string | null;
             /** @description An empty string clears the job type. */
             job_type?: string | null;
@@ -10799,6 +10934,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    save: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanTableBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanTableResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description access_ends (with the people), plan_changed or milestone_changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEnds"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanRowError"];
+                };
             };
         };
     };

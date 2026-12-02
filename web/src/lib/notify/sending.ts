@@ -125,7 +125,7 @@ export interface InvitedWithPlan {
  * depend on the notification switches). Before sending (`invited` left out) it says what will
  * happen, after sending what did. `canInvite` false: the sender may not invite, so nothing goes.
  */
-export function planSent(
+export function planTold(
 	s: Sending | null,
 	reach: Reach | null | undefined,
 	canInvite: boolean,

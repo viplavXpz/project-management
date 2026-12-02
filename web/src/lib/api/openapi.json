@@ -6172,6 +6172,76 @@
         ]
       }
     },
+    "/api/projects/{id}/plan/table": {
+      "put": {
+        "tags": [
+          "planning"
+        ],
+        "operationId": "save",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Project id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanTableBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanTableResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "access_ends (with the people), plan_changed or milestone_changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessEnds"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanRowError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/projects/{id}/progress": {
       "get": {
         "tags": [
@@ -10409,6 +10479,36 @@
           }
         }
       },
+      "ClientPerson": {
+        "type": "object",
+        "description": "The first person at the client.",
+        "required": [
+          "name",
+          "contact"
+        ],
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "Their email address or phone number."
+          },
+          "name": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A client role. Default: the built-in Client lead, so someone can confirm the plan."
+          },
+          "send_now": {
+            "type": "boolean",
+            "description": "Send the invitation at once. Default `false`: it goes with the plan when that is sent\n(`POST /api/projects/{id}/plan/send`), or when someone resends it."
+          }
+        },
+        "additionalProperties": false
+      },
       "ClientPowers": {
         "type": "object",
         "description": "What a client person may do in the review of a project.",
@@ -10533,15 +10633,23 @@
       "CodeRequest": {
         "type": "object",
         "required": [
-          "identifier",
-          "channel"
+          "identifier"
         ],
         "properties": {
           "channel": {
-            "$ref": "#/components/schemas/ChannelIn"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChannelIn",
+                "description": "Optional: without it an email address gets an email and a phone number a WhatsApp message.\nWhen given it must match what was typed (otherwise no code is sent, with the same answer)."
+              }
+            ]
           },
           "identifier": {
-            "type": "string"
+            "type": "string",
+            "description": "An email address or a phone number, as typed."
           }
         }
       },
@@ -11350,17 +11458,49 @@
       "CreateProject": {
         "type": "object",
         "required": [
-          "company_id",
-          "code",
           "name"
         ],
         "properties": {
+          "client_person": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ClientPerson",
+                "description": "The first person at the client, invited with the project."
+              }
+            ]
+          },
           "code": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Left out: made from the client's name and the year (\"KEST-26-1\")."
           },
           "company_id": {
-            "type": "string",
-            "format": "uuid"
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The client company, by id. Exactly one of `company_id` and `company_name`."
+          },
+          "company_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client company, by name (any letter case): the studio's own one, else a new one."
+          },
+          "delivery_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "The day the client gets the final files. The template's milestones are spread backwards\nfrom it over the studio's working days; without a template the plan starts with the final\ndelivery alone. Without a date the template's milestones have placeholder dates."
           },
           "feedback_send_mode": {
             "type": [
@@ -11539,6 +11679,23 @@
           }
         }
       },
+      "CreatedInvitation": {
+        "type": "object",
+        "description": "The client person's invitation.",
+        "required": [
+          "expires_at",
+          "sent"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean",
+            "description": "The message is on its way; `false`: it goes with the plan."
+          }
+        }
+      },
       "CreatedMilestone": {
         "type": "object",
         "required": [
@@ -11558,12 +11715,39 @@
       "CreatedProject": {
         "type": "object",
         "required": [
-          "id"
+          "id",
+          "code",
+          "company_id",
+          "warnings"
         ],
         "properties": {
+          "code": {
+            "type": "string"
+          },
+          "company_id": {
+            "type": "string",
+            "format": "uuid"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
+          },
+          "invitation": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreatedInvitation"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nothing is refused for these: `delivery_too_soon` (fewer working days than milestones, or\nthan the template's lengths add up to), `delivery_not_working_day`."
           }
         }
       },
@@ -12335,6 +12519,7 @@
           "assigned_to_you",
           "dates_changed",
           "no_longer_yours",
+          "access_ending",
           "client_late",
           "recorded_by_colleague",
           "whatsapp_reply",
@@ -13292,6 +13477,23 @@
           }
         }
       },
+      "InvitedWithPlan": {
+        "type": "object",
+        "description": "Someone the studio sent the plan to who has not signed in yet.",
+        "required": [
+          "name",
+          "sent"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sent": {
+            "type": "boolean",
+            "description": "The invitation went out again, with the plan in it. `false`: this person already got the\nmost invitation messages a day allows."
+          }
+        }
+      },
       "ItemBody": {
         "type": "object",
         "required": [
@@ -13554,6 +13756,14 @@
           "project_caps"
         ],
         "properties": {
+          "access_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Freelancers: the last day (IST) they can sign in and work. Absent for everyone else."
+          },
           "display_name": {
             "type": "string"
           },
@@ -15373,6 +15583,33 @@
           }
         }
       },
+      "PlanRowError": {
+        "type": "object",
+        "description": "A refused row: `422` (a rule) or `409` (`milestone_changed`).",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "milestone_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The index in `rows`; absent when a removal was refused.",
+            "minimum": 0
+          }
+        }
+      },
       "PlanSnapshotClient": {
         "type": "object",
         "required": [
@@ -15506,6 +15743,122 @@
             ]
           }
         }
+      },
+      "PlanTableBody": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "accept_access_ends": {
+            "type": "boolean",
+            "description": "The person agreed that this ends the access named by `409 access_ends`."
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The milestones to remove."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTableRow"
+            },
+            "description": "Every milestone that stays and every new one, in the new order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PlanTableResult": {
+        "type": "object",
+        "required": [
+          "plan_status",
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The milestones in their new order: one id per row, the new ones included."
+          },
+          "plan_status": {
+            "$ref": "#/components/schemas/PlanStatus",
+            "description": "The plan state after the save (an edit can send a sent or confirmed plan back to draft)."
+          }
+        }
+      },
+      "PlanTableRow": {
+        "type": "object",
+        "description": "One milestone of the table.",
+        "properties": {
+          "expected": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ExpectedDates",
+                "description": "The planned dates the page showed, with new dates of an existing milestone."
+              }
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Left out: a new milestone (then `name`, `kind` and both dates are needed)."
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MilestoneKind"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planned_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "planned_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "user_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The people on the whole milestone, replacing the list; left out: unchanged."
+          }
+        },
+        "additionalProperties": false
       },
       "PlanUpdate": {
         "type": "string",
@@ -15977,6 +16330,7 @@
           "id",
           "code",
           "name",
+          "client_company_id",
           "client_company_name",
           "round_limit",
           "rounds_used",
@@ -15992,6 +16346,10 @@
         "properties": {
           "archived": {
             "type": "boolean"
+          },
+          "client_company_id": {
+            "type": "string",
+            "format": "uuid"
           },
           "client_company_name": {
             "type": "string"
@@ -18076,9 +18434,17 @@
         "required": [
           "version",
           "warnings",
-          "notices"
+          "notices",
+          "invited"
         ],
         "properties": {
+          "invited": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvitedWithPlan"
+            },
+            "description": "Client people who have not signed in yet: no notification reaches them, so their\ninvitation went again with the plan in it."
+          },
           "notices": {
             "type": "array",
             "items": {
@@ -18555,6 +18921,14 @@
           "kind": {
             "$ref": "#/components/schemas/MilestoneKind"
           },
+          "length_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many working days it usually takes (1 to 250). A new project's dates are shared out in\nproportion when every milestone of the template has one, else equally."
+          },
           "name": {
             "type": "string"
           }
@@ -18577,6 +18951,13 @@
             "items": {
               "$ref": "#/components/schemas/TemplateItemView"
             }
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When a project was last started from it (the newest is the \"last used template\")."
           },
           "name": {
             "type": "string"
@@ -18780,6 +19161,14 @@
       "UpdateProject": {
         "type": "object",
         "properties": {
+          "company_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Another client company, while nothing has reached a client (`422 company_fixed`)."
+          },
           "feedback_send_mode": {
             "type": [
               "string",

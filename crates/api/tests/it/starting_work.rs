@@ -719,10 +719,7 @@ async fn a_refused_row_is_named_and_saves_nothing(pool: PgPool) {
     let body =
         json!({ "rows": [keep(p.modelling), keep(p.hero), keep(p.delivery), new("delivery")] });
     let (_, e) = table(&w, p.project, &w.lena_s, body.clone()).await;
-    assert_eq!(
-        (&e["error"], &e["row"]),
-        (&json!("delivery_exists"), &json!(3))
-    );
+    assert_eq!(e, json!({ "error": "delivery_exists", "row": 3 }));
     let (status, _) = table(&w, p.project, &w.arun_s, body).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

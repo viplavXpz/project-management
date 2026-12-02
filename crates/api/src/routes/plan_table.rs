@@ -115,6 +115,13 @@ struct Row {
     expected: Option<(NaiveDate, NaiveDate)>,
 }
 
+impl Row {
+    /// The id the caller knows: a new milestone has none yet.
+    fn known(&self) -> Option<MilestoneId> {
+        (!self.new).then_some(self.id)
+    }
+}
+
 fn refused(code: &'static str, row: Option<usize>, milestone: Option<MilestoneId>) -> ApiError {
     ApiError::PlanRow {
         code,
@@ -294,7 +301,7 @@ impl Save<'_> {
         let last: Vec<Edit> = left.iter().map(|(e, _)| *e).collect();
         if let Some((edit, code)) = self.apply(c, current, last).await?.into_iter().next() {
             return Err(match edit {
-                Edit::Row(i) => refused(code, Some(i), Some(self.rows[i].id)),
+                Edit::Row(i) => refused(code, Some(i), self.rows[i].known()),
                 Edit::Remove(id) => refused(code, None, Some(id)),
             });
         }
@@ -505,7 +512,7 @@ impl Save<'_> {
                 AssignOutcome::NotFound if adding && row.new => continue,
                 AssignOutcome::NotFound => return Err(ApiError::NotFound),
                 AssignOutcome::Refused(code) => {
-                    return Err(refused(code, Some(index), Some(row.id)));
+                    return Err(refused(code, Some(index), row.known()));
                 }
             }
             if adding {
