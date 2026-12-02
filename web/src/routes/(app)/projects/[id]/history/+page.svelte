@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
 	import { api } from '$lib/api/client';
+	import ClientHistory from '$lib/client/ClientHistory.svelte';
 	import ExportButtons from '$lib/export/ExportButtons.svelte';
 	import History from '$lib/project/History.svelte';
 	import { HISTORY_PAGE, MAX_SEARCH_PAGES, entryIdOf, hasMore } from '$lib/project/history-page';
@@ -111,6 +112,20 @@
 	<title>History · {data.name} · Xperienz</title>
 </svelte:head>
 
+{#if data.side === 'client'}
+	<ClientHistory
+		id={data.id}
+		name={data.name}
+		entries={entries as HistoryEntryClient[]}
+		{more}
+		{loading}
+		{failed}
+		{missing}
+		{searching}
+		onolder={() => older()}
+		bind:notice
+	/>
+{:else}
 <nav class="crumbs" aria-label="Breadcrumb">
 	<a href="/projects/{data.id}">{data.name}</a>
 	<span aria-hidden="true">›</span>
@@ -119,11 +134,7 @@
 
 <h1>History</h1>
 <p class="muted intro">
-	{#if data.side === 'client'}
-		Everything decided on this project, newest first, including what the studio recorded for you.
-	{:else}
-		What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
-	{/if}
+	What the client decided, or the studio recorded for them, and the finals released or taken back, newest first.
 </p>
 
 {#if missing}
@@ -153,6 +164,7 @@
 {/if}
 {#if failed}
 	<p class="muted" role="alert">Could not load older entries. Try again.</p>
+{/if}
 {/if}
 <p class="visually-hidden" role="status" aria-live="polite">{announce}</p>
 

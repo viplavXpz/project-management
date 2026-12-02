@@ -21,6 +21,7 @@
 	import type { WorkView } from '$lib/work/types';
 	import { adminAccess, firstAdminPage } from '$lib/admin/access';
 	import { page } from '$app/state';
+	import Loading from '$lib/client/Loading.svelte';
 
 	let { data, children } = $props();
 
@@ -109,6 +110,7 @@
 		{#snippet bell()}<NoticeBell readOnly={!!data.me.preview_of} />{/snippet}
 	</TopBar>
 	<LiveStatus />
+	{#if data.me.side === 'client'}<Loading />{/if}
 	{#if whatsappPhone !== null}
 		<WhatsAppNotice phone={whatsappPhone || undefined} ondone={() => (whatsappPhone = null)} />
 	{/if}

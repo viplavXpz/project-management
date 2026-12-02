@@ -55,6 +55,6 @@
 	.brand {
 		color: var(--text-strong);
 		font: var(--t-strong);
-		margin: 0 0 var(--space-4);
+		margin: 0 0 var(--space-6);
 	}
 </style>

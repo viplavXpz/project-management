@@ -51,7 +51,7 @@ describe('history_lines_per_audience', () => {
 			on_behalf: call
 		});
 		expect(line(entry, 'client')).toEqual({
-			text: 'Plan confirmed by the studio on your behalf · agreed on a call',
+			text: 'Plan confirmed on a call. Added by the studio',
 			detail: '“Asha agreed the dates on the Monday call.”'
 		});
 	});
@@ -59,13 +59,13 @@ describe('history_lines_per_audience', () => {
 	it('says "recorded <day>" when the record was made on another day than the agreed one (P-4)', () => {
 		const backdated = client({ by: { side: 'studio' }, at: '2026-12-02T10:00:00Z', happened_on: '2026-11-30', on_behalf: call });
 		expect(line(backdated, 'client').text).toBe(
-			'Plan confirmed by the studio on your behalf · agreed on a call · recorded 2 Dec'
+			'Plan confirmed on a call. Added by the studio, 2 Dec'
 		);
 		// IST: 21:00 UTC on the 30th is already the 1st in India.
 		const late = client({ by: { side: 'studio' }, at: '2026-11-30T21:00:00Z', happened_on: '2026-11-30', on_behalf: call });
-		expect(line(late, 'client').text).toContain('recorded 1 Dec');
+		expect(line(late, 'client').text).toContain('Added by the studio, 1 Dec');
 		const sameIstDay = client({ by: { side: 'studio' }, at: '2026-11-30T18:00:00Z', happened_on: '2026-11-30', on_behalf: call });
-		expect(line(sameIstDay, 'client').text).not.toContain('recorded');
+		expect(line(sameIstDay, 'client').text).toMatch(/Added by the studio$/);
 		const studioSide = studio({
 			actor_side: 'studio',
 			by: lena,
@@ -87,7 +87,7 @@ describe('history_lines_per_audience', () => {
 			kind: 'date_change_approved',
 			facts: { change_kind: 'move', milestone_name: 'Storyboard', from: '2026-12-28', to: '2027-01-04' }
 		});
-		expect(line(move, 'client').text).toBe('New date for Storyboard agreed: 28 Dec → 4 Jan 2027 · by Asha Rao');
+		expect(line(move, 'client').text).toBe('New date for Storyboard agreed: 28 Dec to 4 Jan 2027, by Asha Rao');
 	});
 
 	it('words a recorded date move for the client, with the reason before the note (P-5)', () => {
@@ -100,7 +100,7 @@ describe('history_lines_per_audience', () => {
 			facts: { change_kind: 'move', milestone_name: 'Storyboard', from: '2026-12-10', to: '2026-12-14', reason: 'More time for review' }
 		});
 		expect(line(entry, 'client')).toEqual({
-			text: 'New date for Storyboard agreed: 10 Dec → 14 Dec · by the studio on your behalf · agreed by email',
+			text: 'New date for Storyboard agreed: 10 Dec to 14 Dec, by email. Added by the studio',
 			detail: 'Reason: “More time for review”\nNote: “By email.”'
 		});
 		// A reason with no note (the client decided in the portal) still shows.
@@ -117,13 +117,13 @@ describe('history_lines_per_audience', () => {
 			happened_on: '2026-12-01',
 			facts: { change_kind: 'remove', milestone_name: 'Storyboard', from: '2026-12-10' }
 		});
-		expect(line(declined, 'client').text).toBe('Removing Storyboard from the plan declined · by Asha Rao');
+		expect(line(declined, 'client').text).toBe('Removing Storyboard from the plan declined, by Asha Rao');
 		const internal = client({
 			kind: 'date_change_approved',
 			happened_on: '2026-12-01',
 			facts: { change_kind: 'make_internal', milestone_name: 'Lighting', from: '2026-12-10' }
 		});
-		expect(line(internal, 'client').text).toBe('Making Lighting studio-only agreed · by Asha Rao');
+		expect(line(internal, 'client').text).toBe('Making Lighting studio-only agreed, by Asha Rao');
 	});
 
 	it('words releases and withdrawals for the client, never naming studio people', () => {
@@ -133,7 +133,7 @@ describe('history_lines_per_audience', () => {
 			happened_on: '2026-12-03',
 			facts: { client_number: 1 }
 		});
-		expect(line(released, 'client')).toEqual({ text: 'Final files released · Final 1' });
+		expect(line(released, 'client')).toEqual({ text: 'Final files released: Final 1' });
 		const withdrawn = client({
 			kind: 'finals_withdrawn',
 			by: { side: 'studio' },
@@ -145,7 +145,7 @@ describe('history_lines_per_audience', () => {
 			detail: '“Wrong colour grade, corrected files follow.”'
 		});
 		const labelled = client({ kind: 'finals_released', by: { side: 'studio' }, facts: { client_number: 2, label: 'Hero shots' } });
-		expect(line(labelled, 'client').text).toBe('Final files released · Final 2: Hero shots');
+		expect(line(labelled, 'client').text).toBe('Final files released: Final 2: Hero shots');
 	});
 
 	it('names the recorder for the studio and tells client people from studio people (P-11)', () => {
@@ -249,9 +249,12 @@ describe('history_lines_review_kinds', () => {
 			facts: { ...hero, items_approved: 3 }
 		});
 		expect(line(recorded, 'client')).toEqual({
-			text: 'Version 2 of Hero film approved by the studio on your behalf · agreed on a call',
+			text: 'Version 2 of Hero film approved on a call. Added by the studio',
 			detail: '“Riya approved it on the call.”'
 		});
+		// The project's contact is the one studio name a client reads.
+		const how = { how: 'recorded' as const, via: 'call' as const, agreed_on: '2026-12-04', note: '', added_by: 'Lena' };
+		expect(line({ ...recorded, approved_how: how }, 'client').text).toMatch(/ on a call\. Added by Lena$/);
 		const forStudio = studio({
 			kind: 'version_approved',
 			actor_side: 'studio',
@@ -283,7 +286,7 @@ describe('history_lines_review_kinds', () => {
 			facts: { ...hero, checked: 1 }
 		});
 		expect(line(recorded, 'client')).toEqual({
-			text: '1 change checked on Version 2 of Hero film by the studio on your behalf · agreed on a call',
+			text: '1 change checked on Version 2 of Hero film on a call. Added by the studio',
 			detail: '“Riya said the cap looks right now.”'
 		});
 	});

@@ -20,6 +20,8 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals }) =
 	}
 
 	const me = locals.me;
+	// The client has one page for all files (redesign W2); what follows is the studio's.
+	if (me?.side === 'client') redirect(307, `/projects/${params.id}/files#brief`);
 	const caps = new Set<string>([...(me?.studio_caps ?? []), ...(me?.project_caps?.[params.id] ?? [])]);
 	// The project first: a project that is not theirs is the plain not-found page.
 	if (me?.side === 'studio') {
