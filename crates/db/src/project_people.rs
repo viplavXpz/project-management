@@ -77,6 +77,27 @@ struct Raw {
     invited_by: Option<Uuid>,
 }
 
+/// How a message reaches an active client member (`app.client_channels`): studio callers only.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ClientChannels {
+    pub user_id: Uuid,
+    pub email: bool,
+    pub whatsapp: bool,
+    pub time_zone: Option<String>,
+}
+
+pub async fn client_channels(
+    conn: &mut PgConnection,
+    project: ProjectId,
+    now: DateTime<Utc>,
+) -> Result<Vec<ClientChannels>, sqlx::Error> {
+    sqlx::query_as("select user_id, email, whatsapp, time_zone from app.client_channels($1, $2)")
+        .bind(project.as_uuid())
+        .bind(now)
+        .fetch_all(conn)
+        .await
+}
+
 async fn raw_rows(conn: &mut PgConnection, project: ProjectId) -> Result<Vec<Raw>, sqlx::Error> {
     sqlx::query_as(
         "select u.id as user_id, u.display_name as name, u.email::text as email, u.phone, \

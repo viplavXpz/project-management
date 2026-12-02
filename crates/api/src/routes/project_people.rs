@@ -25,6 +25,8 @@
 //!
 //! Inviting someone is `POST /api/projects/{id}/invitations` (routes/invitations.rs).
 
+use std::collections::HashMap;
+
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
@@ -37,6 +39,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::{RoleId, UserId};
+use domain::notify::quiet;
 use domain::principal::Side;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -98,6 +101,20 @@ pub struct ProjectPersonStudio {
     pub invitation_expires_at: Option<String>,
     /// The last delivery of the live invitation failed (offer "Resend").
     pub invitation_delivery_failed: bool,
+    /// Active people only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub told: Option<PersonTold>,
+}
+
+/// How an active person is told about things on the project now.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct PersonTold {
+    /// They can get email (the studio's own sending switches aside).
+    pub email: bool,
+    /// They can get WhatsApp messages.
+    pub whatsapp: bool,
+    /// It is between 21:00 and 09:00 where they are: messages wait until 9:00 their time.
+    pub quiet: bool,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -174,7 +191,7 @@ async fn list(
     match p.side {
         Side::Studio => {
             let contacts = can(&p, Cap::PeopleViewClientContacts, Some(project));
-            let (rows, roles, failed, has_confirmer, last) =
+            let (rows, roles, failed, has_confirmer, last, told) =
                 load_in_project(&state, &p, project, Cap::ClientInvite, async |c| {
                     if db::projects::get_studio(&mut *c, project).await?.is_none() {
                         return Ok(None);
@@ -193,13 +210,29 @@ async fn list(
                             .into_iter()
                             .map(|l| l.user)
                             .collect();
-                    Ok(Some((rows, roles, failed, has, last)))
+                    let told: HashMap<Uuid, PersonTold> =
+                        db::project_people::client_channels(&mut *c, project, now)
+                            .await?
+                            .into_iter()
+                            .map(|t| {
+                                let tz = quiet::time_zone(t.time_zone.as_deref());
+                                let told = PersonTold {
+                                    email: t.email,
+                                    whatsapp: t.whatsapp,
+                                    quiet: quiet::release_at(now, tz) > now,
+                                };
+                                (t.user_id, told)
+                            })
+                            .collect();
+                    Ok(Some((rows, roles, failed, has, last, told)))
                 })
                 .await?;
+            let mut told = told;
             let body = ProjectPeopleStudio {
                 people: rows
                     .into_iter()
                     .map(|r| ProjectPersonStudio {
+                        told: told.remove(&r.user_id.as_uuid()),
                         user_id: r.user_id.as_uuid(),
                         name: r.name,
                         email: r.email.filter(|_| contacts),
@@ -406,6 +439,7 @@ async fn remove_studio_person(
     components(schemas(
         RoleChoice,
         ProjectPersonStudio,
+        PersonTold,
         ProjectPeopleStudio,
         ProjectPersonClient,
         ProjectPeopleClient,

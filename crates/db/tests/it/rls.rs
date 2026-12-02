@@ -1038,6 +1038,8 @@ async fn definer_functions_pin_search_path(pool: PgPool) {
         "auth_verify_otp",
         "can_create_projects",
         "clear_comment_done",
+        // Final review S1 (0047): how active client people are told, for studio users.
+        "client_channels",
         "client_draft_marks",
         "client_has_drafts",
         "client_leads",
