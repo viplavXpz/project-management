@@ -270,7 +270,7 @@ test('lead_records_logged_round', async ({ page }) => {
 	await record.getByLabel('Note').fill('Agreed on the Monday call.');
 	await record.getByRole('button', { name: 'Record the round' }).click();
 	await expect(page.getByText('Recorded for the client as round 1.')).toBeVisible();
-	await page.goto(`/projects/${f.project_id}`);
+	await page.goto(`/projects/${f.project_id}?open=rounds`);
 	await expect(page.getByText(/Round 1 · recorded for the client by/)).toBeVisible();
 });
 
@@ -291,7 +291,7 @@ test('lead_records_approval', async ({ page }) => {
 test('mark_logged_round_not_counted', async ({ page }) => {
 	const f = await fixture(page, { state: 'recorded', no_client_login: true });
 	await signInAs(page, f.lead.email);
-	await page.goto(`/projects/${f.project_id}`);
+	await page.goto(`/projects/${f.project_id}?open=rounds`);
 	await page.getByRole('button', { name: /Mark not counted/ }).first().click();
 	const dialog = page.getByRole('dialog', { name: 'Mark this round not counted?' });
 	await dialog.getByLabel('Reason').fill('Logged twice by mistake');
