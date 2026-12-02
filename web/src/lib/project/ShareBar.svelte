@@ -8,7 +8,7 @@
 	import { onMount } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { sendJson } from '$lib/api/client';
-	import { clientNotified, loadSending, type Sending } from '$lib/notify/sending';
+	import { clientNotified, loadReach, loadSending, type Reach, type Sending } from '$lib/notify/sending';
 	import type { VersionStudio, WatermarkMode } from '$lib/media/types';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
 	import { confirmAction } from '$lib/ui/confirm.svelte';
@@ -109,10 +109,12 @@
 
 	// What the studio reads about telling the client follows the sending configuration (STUDIO-3).
 	let sending = $state<Sending | null>(null);
+	let reach = $state<Reach | null>(null);
 	onMount(async () => {
 		sending = await loadSending();
+		reach = await loadReach(projectId);
 	});
-	const NOT_NOTIFIED = $derived(clientNotified(sending));
+	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));
 	let copyStatus = $state('');
 	const clientLink = $derived(
 		typeof window === 'undefined' ? `/projects/${projectId}/versions/${version.id}` : `${window.location.origin}/projects/${projectId}/versions/${version.id}`

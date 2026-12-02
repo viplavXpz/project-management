@@ -33,25 +33,94 @@ export function loadSending(f: typeof fetch = fetch): Promise<Sending | null> {
 /** Forget what was read (tests). */
 export function resetSending() {
 	cached = null;
+	reachCache.clear();
+}
+
+/** Who among the client's people the portal can reach. Invited (or expired) people who have not
+ *  signed in get no message (the notifier skips them), so the words must say so. */
+export interface Reach {
+	active: number;
+	/** Names of invited people who have not signed in yet. */
+	waiting: string[];
+}
+
+export function reachOf(people: { name: string; status: string }[]): Reach {
+	return {
+		active: people.filter((p) => p.status === 'active').length,
+		waiting: people.filter((p) => p.status === 'invited' || p.status === 'expired').map((p) => p.name)
+	};
+}
+
+const reachCache = new Map<string, { at: number; value: Promise<Reach | null> }>();
+
+/** The client's people of one project, read once (kept 5 seconds, so an invitation sent a moment
+ *  ago shows). `null` when the caller may not read them (403/404) or the read failed: the words
+ *  then stay as they were. */
+export function loadReach(project: string, f: typeof fetch = fetch): Promise<Reach | null> {
+	const hit = reachCache.get(project);
+	if (hit && Date.now() - hit.at < 5000) return hit.value;
+	const value = (async () => {
+		try {
+			const { api } = await import('$lib/api/client');
+			const res = await api(f, `/api/projects/${project}/people`);
+			if (!res.ok) return null;
+			const body = (await res.json()) as { people?: { name: string; status: string }[] };
+			return body.people ? reachOf(body.people) : null;
+		} catch {
+			return null;
+		}
+	})();
+	reachCache.set(project, { at: Date.now(), value });
+	return value;
+}
+
+/** "Maya", "Maya and Ben", "Maya, Ben and 2 more". */
+function nameList(names: string[]): string {
+	if (names.length <= 2) return names.join(' and ');
+	return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+}
+
+/** Only invited people are reachable by nobody: the whole sentence is about them. */
+const onlyWaiting = (r: Reach | null | undefined) => !!r && r.active === 0 && r.waiting.length > 0;
+
+/** The people are known and there is no one to tell: the studio sends the link by hand. */
+const nobody = (r: Reach | null | undefined) => !!r && r.active === 0 && r.waiting.length === 0;
+
+function waitingOnly(r: Reach): string {
+	const verb = r.waiting.length === 1 ? 'has' : 'have';
+	return `${nameList(r.waiting)} ${verb} not signed in yet, so they get no message about this. Send them the link.`;
+}
+
+/** Added after the normal sentence when some people are active and some are still invited. */
+function waitingToo(s: Sending | null, r: Reach | null | undefined): string {
+	if (!r || r.active === 0 || r.waiting.length === 0 || !anyChannel(s)) return '';
+	const one = r.waiting.length === 1;
+	return ` ${nameList(r.waiting)} ${one ? 'has' : 'have'} not signed in yet and ${one ? 'gets' : 'get'} no message.`;
 }
 
 export const NOT_NOTIFIED = 'The client isn’t notified automatically yet. Send them the link.';
 
 /** "The client is notified by email and WhatsApp.", or the old words when nothing is sent. */
-export function clientNotified(s: Sending | null): string {
-	if (s?.email && s.whatsapp) return 'The client is notified by email and WhatsApp.';
-	if (s?.email) return 'The client is notified by email.';
-	if (s?.whatsapp) return 'The client is notified on WhatsApp.';
-	return NOT_NOTIFIED;
+export function clientNotified(s: Sending | null, reach?: Reach | null): string {
+	if (onlyWaiting(reach)) return waitingOnly(reach!);
+	if (nobody(reach)) return NOT_NOTIFIED;
+	let t = NOT_NOTIFIED;
+	if (s?.email && s.whatsapp) t = 'The client is notified by email and WhatsApp.';
+	else if (s?.email) t = 'The client is notified by email.';
+	else if (s?.whatsapp) t = 'The client is notified on WhatsApp.';
+	return t + waitingToo(s, reach);
 }
 
 /** Whether the client is told by the portal at all. */
 export const anyChannel = (s: Sending | null) => !!s && (s.email || s.whatsapp);
 
 /** For a plan or a date-change request: what the studio still has to do by hand, if anything. */
-export function planNotified(s: Sending | null): string {
-	if (s?.email && s.whatsapp) return 'They are notified by email and WhatsApp.';
-	if (s?.email) return 'They are notified by email.';
-	if (s?.whatsapp) return 'They are notified on WhatsApp.';
-	return 'Nothing notifies them yet: let them know on WhatsApp.';
+export function planNotified(s: Sending | null, reach?: Reach | null): string {
+	if (onlyWaiting(reach)) return waitingOnly(reach!);
+	if (nobody(reach)) return 'Nothing notifies them yet: let them know on WhatsApp.';
+	let t = 'Nothing notifies them yet: let them know on WhatsApp.';
+	if (s?.email && s.whatsapp) t = 'They are notified by email and WhatsApp.';
+	else if (s?.email) t = 'They are notified by email.';
+	else if (s?.whatsapp) t = 'They are notified on WhatsApp.';
+	return t + waitingToo(s, reach);
 }
