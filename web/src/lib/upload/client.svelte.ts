@@ -35,6 +35,7 @@ import {
 	isBusy,
 	milestoneCrossed,
 	precheck,
+	isDuplicateSelection,
 	sentBytes,
 	transition,
 	type UploadEvent,
@@ -272,6 +273,7 @@ export function createUploader(options: UploaderOptions) {
 		const added: UploadItem[] = [];
 		let index = 0;
 		for (const file of files) {
+			const duplicate = isDuplicateSelection(file, items);
 			const item: UploadItem = { id: `${prefix}-${++seq}`, name: file.name, size: file.size, sent: 0, state: 'queued' };
 			items.push(item);
 			const live = items[items.length - 1];
@@ -282,6 +284,14 @@ export function createUploader(options: UploaderOptions) {
 			if (rt.slotName) live.itemName = rt.slotName;
 			runtimes.set(live.id, rt);
 			added.push(live);
+			if (duplicate) {
+				// MEDIA-15: said, not silently uploaded twice.
+				live.state = 'failed';
+				live.canRetry = false;
+				live.error = `${file.name} is already in this list, so this copy was not uploaded.`;
+				say(`${file.name} was already chosen, so it was skipped.`);
+				continue;
+			}
 			const refused = precheck(options.purpose, file.name, file.size);
 			if (refused) {
 				live.state = 'failed';

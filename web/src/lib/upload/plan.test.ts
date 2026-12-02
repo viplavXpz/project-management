@@ -12,6 +12,7 @@ import {
 	checkResume,
 	createRate,
 	fingerprintsMatch,
+	isDuplicateSelection,
 	isBusy,
 	milestoneCrossed,
 	partPlan,
@@ -169,11 +170,16 @@ describe('fingerprint_mismatch_refuses_resume', () => {
 		expect(checkResume(fp, server, { ...fp })).toBe('ok');
 	});
 
-	it('refuses a file that differs in name, size, date or first megabyte', () => {
+	it('resumes after the file was copied (a new modified date), MEDIA-9', () => {
+		const copied = { ...fp, lastModified: fp.lastModified + 86_400_000 };
+		expect(fingerprintsMatch(fp, copied)).toBe(true);
+		expect(checkResume(fp, server, copied)).toBe('ok');
+	});
+
+	it('refuses a file that differs in name, size or first megabyte', () => {
 		for (const other of [
 			{ ...fp, name: 'hero2.mov' },
 			{ ...fp, size: fp.size + 1 },
-			{ ...fp, lastModified: fp.lastModified + 1 },
 			{ ...fp, headSha256: 'cd'.repeat(32) }
 		]) {
 			expect(fingerprintsMatch(fp, other)).toBe(false);
@@ -284,5 +290,20 @@ describe('progress text and announcements', () => {
 		rate.sample(10 * MIB, 60_000);
 		rate.sample(20 * MIB, 61_000);
 		expect(rate.eta(20 * MIB, 120 * MIB)).toBeCloseTo(10, 0);
+	});
+});
+
+describe('isDuplicateSelection (MEDIA-15)', () => {
+	const queue = [
+		{ name: 'a.mov', size: 10, state: 'uploading' as const },
+		{ name: 'b.mov', size: 20, state: 'failed' as const }
+	];
+	it('flags the same name and size already in the list', () => {
+		expect(isDuplicateSelection({ name: 'a.mov', size: 10 }, queue)).toBe(true);
+	});
+	it('lets a failed one be tried again, and different files through', () => {
+		expect(isDuplicateSelection({ name: 'b.mov', size: 20 }, queue)).toBe(false);
+		expect(isDuplicateSelection({ name: 'a.mov', size: 11 }, queue)).toBe(false);
+		expect(isDuplicateSelection({ name: 'c.mov', size: 10 }, queue)).toBe(false);
 	});
 });

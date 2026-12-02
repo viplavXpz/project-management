@@ -697,6 +697,23 @@ pub fn pipeline_job(purpose: FilePurpose, kind: MediaKind) -> Option<JobKind> {
     }
 }
 
+/// Queue priority of a file's processing job (lower runs first). The video pool runs one job
+/// at a time, so a 12-minute clip would hold every short one behind it for as long as it takes
+/// (MEDIA-4): the smaller the video, the sooner it runs; first come first served within a
+/// class. Everything else keeps the default.
+pub fn job_priority(kind: JobKind, size: u64) -> i16 {
+    const MIB: u64 = 1024 * 1024;
+    match kind {
+        JobKind::ProcessVideo => match size {
+            0..=200_000_000 => 90,
+            200_000_001..=1_000_000_000 => 100,
+            s if s <= 4 * 1024 * MIB => 110,
+            _ => 120,
+        },
+        _ => 100,
+    }
+}
+
 /// Delay before retry `attempt` (1-based): 30 s, 2 min, 10 min, 30 min, then 2 h, scaled by
 /// `0.8 + 0.4 × jitter` (±20 %). `jitter` is clamped to 0..1; NaN counts as no jitter.
 pub fn backoff(attempt: u32, jitter: f64) -> Duration {
@@ -1916,5 +1933,20 @@ mod tests {
     fn cut_off_and_trackless_files_are_the_files_fault() {
         assert_eq!(failure_class("incomplete_file"), FailureClass::Permanent);
         assert_eq!(failure_class("no_video_track"), FailureClass::Permanent);
+    }
+
+    #[test]
+    fn small_videos_go_before_big_ones() {
+        // MEDIA-4.
+        assert!(
+            job_priority(JobKind::ProcessVideo, 50_000_000)
+                < job_priority(JobKind::ProcessVideo, 3_000_000_000)
+        );
+        assert!(
+            job_priority(JobKind::ProcessVideo, 3_000_000_000)
+                < job_priority(JobKind::ProcessVideo, 9_000_000_000)
+        );
+        assert_eq!(job_priority(JobKind::ProcessImage, 9_000_000_000), 100);
+        assert_eq!(job_priority(JobKind::ProcessVideo, 500_000_000), 100);
     }
 }

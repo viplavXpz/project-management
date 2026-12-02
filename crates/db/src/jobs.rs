@@ -291,15 +291,15 @@ pub async fn fail(
     jitter: f64,
 ) -> Result<JobOutcome, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    let row: Option<(i32, i32)> = sqlx::query_as(
-        "select attempts, max_attempts from app.jobs \
+    let row: Option<(i32, i32, String, Option<String>)> = sqlx::query_as(
+        "select attempts, max_attempts, kind, payload->>'file_id' from app.jobs \
          where id = $1 and lease_token = $2 and status = 'running' for update",
     )
     .bind(id.as_uuid())
     .bind(token)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((attempts, max_attempts)) = row else {
+    let Some((attempts, max_attempts, kind, file_id)) = row else {
         return Ok(JobOutcome::LeaseLost);
     };
     let attempts = attempts.saturating_add(1);
@@ -334,6 +334,21 @@ pub async fn fail(
     .bind(now)
     .execute(&mut *tx)
     .await?;
+    // MEDIA-8: a 3D poster that could not be made is shown on the file, not only in the job list.
+    if kind == JobKind::RenderModelPoster.key()
+        && matches!(outcome, JobOutcome::Failed | JobOutcome::Dead)
+        && let Some(file) = file_id.and_then(|f| f.parse::<Uuid>().ok())
+    {
+        sqlx::query(
+            "update app.files \
+             set flags = array(select distinct x from unnest(flags || 'poster_failed'::text) x \
+                               order by x) \
+             where id = $1 and not ('poster_failed' = any(flags))",
+        )
+        .bind(file)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(outcome)
 }

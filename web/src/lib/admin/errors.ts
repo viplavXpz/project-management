@@ -116,7 +116,7 @@ const MESSAGES: Record<string, string> = {
 	storage_unavailable: "The file store can't be reached right now. Please try again in a moment.",
 	project_archived: 'This project is archived, so nothing can be uploaded, shared or changed.',
 	empty_file: 'That file is empty.',
-	file_too_large: 'Files can be at most 10 GB.',
+	file_too_large: 'Files can be at most 10 GiB (about 10.7 GB).',
 	unsupported_type:
 		'That kind of file isn’t supported here. Review files and masters can be MP4, MOV, JPG, PNG, TIFF, EXR, PSD or GLB; briefs can also be PDF, Office, ZIP, CAD and Adobe files.',
 	purpose_not_allowed: 'You can only upload brief files here.',
@@ -159,7 +159,9 @@ const MESSAGES: Record<string, string> = {
 		'That file can’t be added: it hasn’t finished uploading, or it couldn’t be prepared. Upload it again.',
 	file_processing: 'This file is already being prepared. Wait until that finishes, then try again.',
 	brief_quota:
-		'Brief files can be up to 2 GB each, and up to 20 GB for the whole project. Remove an old brief file or send a smaller one.',
+		'This project’s brief files have reached 20 GiB (about 21.5 GB) in total. Remove an old brief file to make room.',
+	brief_too_large:
+		'A brief file can be at most 2 GiB (about 2.1 GB). Send a smaller file, or compress it.',
 	upload_in_progress: 'This file is still uploading. Cancel the upload instead.',
 
 	// Client decisions recorded by the studio, withdrawing finals (Plan 3B).
@@ -264,6 +266,15 @@ Object.assign(FILE_FAILURE_TEXT, {
 	incomplete_file:
 		'This file is incomplete: it seems to have been cut off before the end (for example a copy that did not finish). Copy it again and upload it again.',
 	no_video_track: 'This file has sound but no picture. Upload the video file instead.',
+	// MEDIA-5: system trouble says so (the file is fine), instead of a generic failure.
+	storage_unavailable:
+		'This was a problem on our side, not with your file: the file store or the server could not be reached while it was being prepared. Re-process it in a few minutes, and ask an Admin to look if it fails again.',
+	source_missing:
+		'The uploaded original could not be found in the file store. Upload the file again, or ask an Admin to check storage.',
+	scratch_io: 'This was a problem on our side, not with your file: the file store or the server could not be reached while it was being prepared. Re-process it in a few minutes, and ask an Admin to look if it fails again.',
+	tool_unavailable: 'This was a problem on our side, not with your file: the file store or the server could not be reached while it was being prepared. Re-process it in a few minutes, and ask an Admin to look if it fails again.',
+	tool_resources: 'This was a problem on our side, not with your file: the file store or the server could not be reached while it was being prepared. Re-process it in a few minutes, and ask an Admin to look if it fails again.',
+	scratch_full: 'This was a problem on our side, not with your file: the file store or the server could not be reached while it was being prepared. Re-process it in a few minutes, and ask an Admin to look if it fails again.',
 	file_missing: 'The uploaded file is missing from storage. Please upload it again.',
 	upload_failed: 'The upload did not finish. Please upload the file again.',
 	too_large_for_scratch:
@@ -282,6 +293,8 @@ export const FILE_FLAG_TEXT: Record<string, string> = {
 		'Parts of this file could not be read, so the preview may show gaps or glitches. Check the original and upload it again if it should be clean.',
 	source_incomplete:
 		'This file has fewer frames than it says it should: it seems to be cut off. Check the original and upload it again.',
+	poster_failed:
+		'The 3D preview picture could not be made. The model itself is fine and can be turned in the viewer; Re-process it to try again.',
 	size_rounded:
 		'Video needs even sizes, so the preview is one pixel smaller than the original on the odd side. The original is unchanged.',
 	assumed_acescg:
@@ -322,7 +335,8 @@ export function failureSentence(
 Object.assign(FILE_FAILURE_TEXT, {
 	too_large_for_scratch:
 		'This file needs more working space than the server has to prepare it. Upload a shorter or smaller file, or ask an Admin to raise the limit.',
-	model_too_large: 'This 3D model is larger than 1 GB. Reduce it (fewer polygons, smaller textures) and upload it again.',
+	model_too_large:
+		'This 3D model is too large to prepare: over 1 GB, or too many polygons (more than 6 million triangles). Reduce it (fewer polygons, smaller textures) and upload it again.',
 	image_too_large:
 		'This image has too many pixels to prepare here (EXR and PSD files up to 250 megapixels, other pictures up to 1,000 megapixels, less on a small server). Make it smaller and upload it again.',
 	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',

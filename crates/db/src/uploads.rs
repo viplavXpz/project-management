@@ -184,7 +184,8 @@ pub async fn begin(
     };
     if u.purpose == FilePurpose::Brief {
         if u.size > MAX_BRIEF_BYTES {
-            return Ok(Outcome::Refused("brief_quota"));
+            // MEDIA-13: this one file is too big; the project's budget is another sentence.
+            return Ok(Outcome::Refused("brief_too_large"));
         }
         // Live briefs of the project (row-level security shows every one of them to both
         // sides), including uploads still running; the project lock serialises two begins.
@@ -528,6 +529,7 @@ pub async fn fail_completing(
         .execute(&mut *conn)
         .await?;
     reject_file(conn, row.file_id, code).await?;
+    release_created_slot(conn, id, now).await?;
     queue_rejected_original(conn, row.file_id, now).await
 }
 
@@ -540,6 +542,35 @@ async fn queue_rejected_original(
 ) -> Result<(), sqlx::Error> {
     sqlx::query("select app.gc_rejected_original($1, $2)")
         .bind(file.as_uuid())
+        .bind(now)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Remember the slot this upload's begin created (MEDIA-7): cancelling or expiring the upload
+/// deletes it again when nothing holds it.
+pub async fn set_created_slot(
+    conn: &mut PgConnection,
+    upload: UploadId,
+    slot: domain::ids::SlotId,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select app.upload_set_created_slot($1, $2)")
+        .bind(upload.as_uuid())
+        .bind(slot.as_uuid())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Delete the slot an upload's begin created when the upload ends without a file in it.
+async fn release_created_slot(
+    conn: &mut PgConnection,
+    upload: UploadId,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select app.upload_release_slot($1, $2)")
+        .bind(upload.as_uuid())
         .bind(now)
         .execute(conn)
         .await?;
@@ -572,6 +603,7 @@ pub async fn abort(
                 .await?;
             reject_file(conn, row.file_id, "aborted").await?;
             queue_rejected_original(conn, row.file_id, now).await?;
+            release_created_slot(conn, id, now).await?;
             reload(conn, id).await
         }
     }

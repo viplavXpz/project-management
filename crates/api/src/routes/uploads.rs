@@ -9,7 +9,7 @@
 //!   creates the slot; with neither, a new slot named `Item N`, or `Master N` for a final, is
 //!   made: never a name from the file), so nobody uploads 10 GB into a frozen version; the
 //!   browser attaches the file with `PUT .../versions/{vid}/items/{sid}` after completing.
-//!   Briefs: at most 2 GiB each and 20 GiB per project (`422 brief_quota`).
+//!   Briefs: at most 2 GiB each (`422 brief_too_large`) and 20 GiB per project (`422 brief_quota`).
 //! - `POST /api/uploads/{uid}/parts`: presigned part URLs (1 h), at most 50 per call.
 //! - `GET /api/uploads/{uid}`: the session with the parts storage already holds (`ListParts`).
 //! - `POST /api/uploads/{uid}/complete`: transaction A (`completing`), storage outside any
@@ -137,7 +137,7 @@ async fn resolve_target(
     purpose: FilePurpose,
     slot: Option<SlotRef>,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<SlotId>, ApiError> {
+) -> Result<Option<(SlotId, bool)>, ApiError> {
     let v = db::versions::get_studio(c, project, version)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -163,13 +163,13 @@ async fn resolve_target(
         let id = outcome_of(
             db::slots::create_neutral(c, project, v.milestone_id, prefix, p.user_id, now).await?,
         )?;
-        return Ok(Some(id));
+        return Ok(Some((id, true)));
     };
     let slots = db::slots::list(c, v.milestone_id).await?;
     match slot {
         SlotRef::Id(id) => {
             if slots.iter().any(|s| s.id == id) {
-                Ok(Some(id))
+                Ok(Some((id, false)))
             } else {
                 Err(ApiError::Unprocessable("slot_not_found"))
             }
@@ -177,12 +177,12 @@ async fn resolve_target(
         SlotRef::Name(name) => {
             let wanted = name.trim().to_lowercase();
             if let Some(found) = slots.iter().find(|s| s.name.to_lowercase() == wanted) {
-                return Ok(Some(found.id));
+                return Ok(Some((found.id, false)));
             }
             let id = outcome_of(
                 db::slots::create(c, project, v.milestone_id, &name, p.user_id, now).await?,
             )?;
-            Ok(Some(id))
+            Ok(Some((id, true)))
         }
     }
 }
@@ -271,7 +271,11 @@ async fn begin(
             )
             .await?,
         )?;
-        Ok::<_, ApiError>((row, slot))
+        // MEDIA-7: remember a slot this begin created, so cancelling the upload takes it away.
+        if let Some((slot, true)) = slot {
+            db::uploads::set_created_slot(c, row.id, slot).await?;
+        }
+        Ok::<_, ApiError>((row, slot.map(|(id, _)| id)))
     })
     .await;
     let (row, slot) = match written {

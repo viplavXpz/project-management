@@ -445,3 +445,236 @@ async fn begin_upload_sets_aces_for_exr(pool: PgPool) {
     let brief = begun(&w, lead, &upload(FilePurpose::Brief, "ref.exr", 10)).await;
     assert_eq!(view(brief.file_id).await.as_deref(), Some("aces_sdr"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// FX5 (media fixes)
+// ---------------------------------------------------------------------------------------------
+
+async fn live_slot_names(w: &World) -> Vec<String> {
+    sqlx::query_scalar(
+        "select name from app.slots where milestone_id = $1 and deleted_at is null order by name",
+    )
+    .bind(w.m_delivery.as_uuid())
+    .fetch_all(&w.db.admin)
+    .await
+    .unwrap()
+}
+
+/// MEDIA-7: a cancelled begin takes the neutral slot it made away again, so the next master is
+/// "Master 1", not "Master 3".
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn cancelled_begins_leave_no_empty_slots(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let (p1, m) = (w.p1, w.m_delivery);
+    let before = live_slot_names(&w).await;
+    for _ in 0..2 {
+        let row = begun(&w, lead, &upload(FilePurpose::Final, "m.mov", 1024)).await;
+        let slot = run(&w, lead, async |c| {
+            db::slots::create_neutral(c, p1, m, "Master", lead, now()).await
+        })
+        .await;
+        let Outcome::Done(slot) = slot else {
+            panic!("slot: {slot:?}")
+        };
+        run(&w, lead, async |c| {
+            uploads::set_created_slot(c, row.id, slot).await
+        })
+        .await;
+        assert_eq!(live_slot_names(&w).await.len(), before.len() + 1);
+        run(&w, lead, async |c| {
+            uploads::abort(c, row.id, lead, now()).await
+        })
+        .await;
+        assert_eq!(
+            live_slot_names(&w).await,
+            before,
+            "the slot went with the upload"
+        );
+    }
+    // The next master is numbered from what is left.
+    let name = run(&w, lead, async |c| {
+        db::slots::next_default_name(c, m, "Master").await
+    })
+    .await;
+    assert_eq!(
+        name,
+        format!(
+            "Master {}",
+            before.iter().filter(|n| n.starts_with("Master ")).count() + 1
+        )
+    );
+}
+
+/// MEDIA-7: a slot a file already sits in is never taken away by a late abort.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_slot_in_use_stays_when_its_upload_is_aborted(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let row = begun(&w, lead, &upload(FilePurpose::Review, "a.png", 1024)).await;
+    let slot = w.slot_hero; // already holds an item in the fixture world
+    run(&w, lead, async |c| {
+        uploads::set_created_slot(c, row.id, slot).await
+    })
+    .await;
+    let held: bool =
+        sqlx::query_scalar("select exists (select 1 from app.version_items where slot_id = $1)")
+            .bind(slot.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    run(&w, lead, async |c| {
+        uploads::abort(c, row.id, lead, now()).await
+    })
+    .await;
+    let deleted: bool =
+        sqlx::query_scalar("select deleted_at is not null from app.slots where id = $1")
+            .bind(slot.as_uuid())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert!(!held || !deleted, "a slot with an item is not released");
+}
+
+/// MEDIA-20: deleting a file cancels its queued and running jobs.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn deleting_a_file_cancels_its_jobs(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let row = begun(&w, lead, &upload(FilePurpose::Review, "a.mov", 1024)).await;
+    let file = row.file_id;
+    let studio = w.s.id;
+    // A queued and a running job of the file (owner pool).
+    for (key, status) in [("process:x:1", "queued"), ("process:x:2", "running")] {
+        sqlx::query(
+            "insert into app.jobs (studio_id, kind, payload, idempotency_key, status, run_after, \
+             attempts, max_attempts, lease_token, lease_expires_at) \
+             values ($1, 'process_video', $2, $3, $4, now(), 0, 3, \
+                     case when $4 = 'running' then gen_random_uuid() end, \
+                     case when $4 = 'running' then now() + interval '1 minute' end)",
+        )
+        .bind(studio.as_uuid())
+        .bind(serde_json::json!({ "file_id": file.as_uuid() }))
+        .bind(key)
+        .bind(status)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let gone: bool = run(&w, lead, async |c| {
+        sqlx::query_scalar("select app.soft_delete_file($1, now())")
+            .bind(file.as_uuid())
+            .fetch_one(c)
+            .await
+    })
+    .await;
+    assert!(gone);
+    let states: Vec<String> =
+        sqlx::query_scalar("select status from app.jobs where payload->>'file_id' = $1")
+            .bind(file.to_string())
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert!(
+        !states.is_empty() && states.iter().all(|s| s == "cancelled"),
+        "{states:?}"
+    );
+}
+
+/// MEDIA-5: a new processing run supersedes the dead and failed runs of the same file.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_new_run_supersedes_dead_ones(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let row = begun(&w, lead, &upload(FilePurpose::Review, "a.mov", 1024)).await;
+    let file = row.file_id;
+    sqlx::query(
+        "update app.jobs set status = 'dead', finished_at = now() where payload->>'file_id' = $1",
+    )
+    .bind(file.to_string())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    // File status is what the reprocess rules need.
+    sqlx::query(
+        "update app.files set status = 'failed', failure_code = 'tool_failed' where id = $1",
+    )
+    .bind(file.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    run(&w, lead, async |c| {
+        sqlx::query_scalar::<_, uuid::Uuid>(
+            "select app.job_enqueue(uuidv7(), $1, 'process_video', $2, $3, 100::smallint, now(), 3, now())",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(serde_json::json!({ "file_id": file.as_uuid() }))
+        .bind(format!("process:{file}:2"))
+        .fetch_one(c)
+        .await
+    })
+    .await;
+    let dead: i64 = sqlx::query_scalar(
+        "select count(*) from app.jobs where payload->>'file_id' = $1 and status = 'dead'",
+    )
+    .bind(file.to_string())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(dead, 0, "the dead run was superseded");
+    let queued: i64 = sqlx::query_scalar(
+        "select count(*) from app.jobs where payload->>'file_id' = $1 and status = 'queued'",
+    )
+    .bind(file.to_string())
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(queued, 1);
+}
+
+/// MEDIA-4: smaller videos are claimed first, and a waiting file says how many are ahead.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let big = begun(
+        &w,
+        lead,
+        &upload(FilePurpose::Review, "big.mov", 3_000_000_000),
+    )
+    .await;
+    let small = begun(
+        &w,
+        lead,
+        &upload(FilePurpose::Review, "small.mov", 50_000_000),
+    )
+    .await;
+    // Complete both: the uploads' jobs are enqueued at complete.
+    for (row, size) in [(&big, 3_000_000_000i64), (&small, 50_000_000)] {
+        sqlx::query("update app.files set status = 'uploaded' where id = $1")
+            .bind(row.file_id.as_uuid())
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        run(&w, lead, async |c| {
+            db::files::enqueue_pipeline(
+                c,
+                w.s.id,
+                row.file_id,
+                domain::media::JobKind::ProcessVideo,
+                1,
+                now(),
+            )
+            .await
+        })
+        .await;
+        let _ = size;
+    }
+    let prios: Vec<(String, i16)> =
+        sqlx::query_as("select payload->>'file_id', priority from app.jobs order by priority")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(prios[0].0, small.file_id.to_string(), "{prios:?}");
+    assert!(prios[0].1 < prios[1].1);
+}
