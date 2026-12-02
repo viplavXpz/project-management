@@ -46,6 +46,33 @@ fn values_of<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
         .collect()
 }
 
+#[test]
+fn a_cut_off_source_is_told_from_a_hidden_frame() {
+    // MEDIA-3: 72 of 150 frames is a cut-off upload; an edit list may hide a frame or two.
+    assert!(video::source_incomplete(150, 72));
+    assert!(video::source_incomplete(3000, 2900));
+    assert!(!video::source_incomplete(150, 150));
+    assert!(!video::source_incomplete(150, 148));
+    assert!(!video::source_incomplete(150, 151));
+    assert!(!video::source_incomplete(3000, 2975));
+}
+
+#[test]
+fn an_odd_sized_source_is_flagged_when_its_proxy_loses_a_pixel() {
+    // MEDIA-12: 853x479 is shown as 852x478.
+    let mut p = parse_probe(&sample("prores_422hq_mov.json")).unwrap();
+    p.width = 853;
+    p.height = 479;
+    assert!(video::size_rounded(&p, proxy_size(&p, 478)));
+    p.width = 854;
+    p.height = 480;
+    assert!(!video::size_rounded(&p, proxy_size(&p, 480)));
+    // Scaled down from 1080p is expected, not rounding.
+    p.width = 1921;
+    p.height = 1081;
+    assert!(!video::size_rounded(&p, proxy_size(&p, 720)));
+}
+
 fn landscape(fps: Fps, audio: bool, hdr: bool) -> VideoProbe {
     let mut p = parse_probe(&sample("prores_422hq_mov.json")).unwrap();
     p.fps = fps;
@@ -121,8 +148,13 @@ fn probe_edge_cases() {
     assert_eq!((p.width, p.height, p.rotation), (1920, 1080, 180));
     // No video stream; not JSON at all.
     let audio_only = r#"{"streams":[{"codec_type":"audio","codec_name":"aac"}],"format":{}}"#;
+    // MEDIA-2: audio only says so; it is not an unknown codec.
     assert!(matches!(
         parse_probe(audio_only),
+        Err(PipelineError::Permanent("no_video_track", _))
+    ));
+    assert!(matches!(
+        parse_probe(r#"{"streams":[],"format":{}}"#),
         Err(PipelineError::Permanent("unsupported_codec", _))
     ));
     assert!(matches!(
@@ -834,7 +866,7 @@ mod media {
         let j = job(&audio, SourceFormat::Mp4, false);
         assert!(matches!(
             process(&j).await,
-            Err(PipelineError::Permanent("unsupported_codec", _))
+            Err(PipelineError::Permanent("no_video_track", _))
         ));
     }
 

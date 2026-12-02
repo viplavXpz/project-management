@@ -158,11 +158,16 @@ pub fn sniff(head: &[u8]) -> Option<SourceFormat> {
     {
         return Some(SourceFormat::Mov);
     }
+    // Fragmented MP4 pieces (MEDIA-1): a file that starts with a segment type or fragment box.
+    if head.len() >= 8 && matches!(&head[4..8], b"styp" | b"moof" | b"sidx") {
+        return Some(SourceFormat::Mp4);
+    }
     if starts(&[0xFF, 0xD8, 0xFF]) {
         Some(SourceFormat::Jpeg)
     } else if starts(&[0x89, b'P', b'N', b'G']) {
         Some(SourceFormat::Png)
-    } else if starts(b"II*\0") || starts(b"MM\0*") {
+    // Classic TIFF and BigTIFF (`+` is version 43), both byte orders.
+    } else if starts(b"II*\0") || starts(b"MM\0*") || starts(b"II+\0") || starts(b"MM\0+") {
         Some(SourceFormat::Tiff)
     } else if starts(&[0x76, 0x2F, 0x31, 0x01]) {
         Some(SourceFormat::Exr)
@@ -172,6 +177,36 @@ pub fn sniff(head: &[u8]) -> Option<SourceFormat> {
         Some(SourceFormat::Glb)
     } else if starts(b"%PDF") {
         Some(SourceFormat::Pdf)
+    } else {
+        None
+    }
+}
+
+/// A file we recognise but do not process (a renamed MKV, WebM, AVI, GIF, WebP, ZIP...), by a
+/// short name for the message. `None` when the bytes are nothing we know (MEDIA-1: these used to
+/// be reported as damaged, which they are not).
+pub fn sniff_unsupported(head: &[u8]) -> Option<&'static str> {
+    let starts = |magic: &[u8]| head.starts_with(magic);
+    if starts(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some("mkv")
+    } else if head.len() >= 12 && starts(b"RIFF") && &head[8..11] == b"AVI" {
+        Some("avi")
+    } else if head.len() >= 12 && starts(b"RIFF") && &head[8..12] == b"WEBP" {
+        Some("webp")
+    } else if head.len() >= 12 && starts(b"RIFF") && &head[8..12] == b"WAVE" {
+        Some("wav")
+    } else if starts(b"GIF87a") || starts(b"GIF89a") {
+        Some("gif")
+    } else if starts(b"PK\x03\x04") {
+        Some("zip")
+    } else if starts(b"ID3") {
+        Some("mp3")
+    } else if starts(b"OggS") {
+        Some("ogg")
+    } else if starts(b"\x00\x00\x01\xBA") || starts(b"\x00\x00\x01\xB3") {
+        Some("mpeg")
+    } else if starts(b"FLV\x01") {
+        Some("flv")
     } else {
         None
     }
@@ -442,6 +477,9 @@ pub const IMAGE_REVIEW_EDGE: u32 = 2560;
 pub const IMAGE_FULL_EDGE: u32 = 4096;
 /// EXR and PSD above this many pixels fail with `image_too_large` (D16).
 pub const MAX_EXR_PSD_PIXELS: u64 = 250_000_000;
+/// JPEG, PNG and TIFF are decoded as a stream, so they may be larger than an EXR or PSD (which
+/// libraries hold whole in memory), but not without limit (MEDIA-17): one gigapixel.
+pub const MAX_STREAMED_PIXELS: u64 = 1_000_000_000;
 
 /// Still renditions by long edge, never upscaled; `image_full` only when the original is larger
 /// than the review size.
@@ -694,6 +732,9 @@ pub fn failure_class(code: &str) -> FailureClass {
         | "psd_no_composite"
         | "model_invalid"
         | "size_mismatch"
+        // MEDIA-2: a cut-off file and a file with nothing to show are the file's fault.
+        | "incomplete_file"
+        | "no_video_track"
         | "unsupported_frame_rate" => FailureClass::Permanent,
         _ => FailureClass::Transient,
     }
@@ -787,11 +828,26 @@ pub fn object_key_rendition(
 
 const DOWNLOAD_NAME_MAX_CHARS: usize = 120;
 
+/// Characters that draw nothing but change how a name reads or sorts: zero-width and
+/// bidirectional controls (U+202E reverses what follows, MEDIA-10), line and paragraph
+/// separators, the byte order mark.
+fn is_invisible_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{FEFF}'
+        | '\u{200B}'..='\u{200F}'
+        | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}'
+        | '\u{2066}'..='\u{206F}'
+        | '\u{FFF9}'..='\u{FFFB}')
+}
+
 fn clean_name_part(text: &str) -> String {
     let kept: String = text
         .chars()
         .filter(|c| {
-            !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            !c.is_control()
+                && !is_invisible_format(*c)
+                && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
         .collect();
     kept.trim_matches(|c: char| c == '.' || c.is_whitespace())
@@ -1824,5 +1880,41 @@ mod tests {
         assert_eq!(utf8, "UTF-8''download");
         let (ascii, _) = download_name("...", "glb");
         assert_eq!(ascii, "download.glb");
+    }
+
+    #[test]
+    fn download_name_drops_bidi_and_invisible_controls() {
+        // MEDIA-10: U+202E would make "gpj.exe" read as "exe.jpg" in a file manager.
+        let (ascii, encoded) = download_name("report\u{202E}gpj", "mp4");
+        assert_eq!(ascii, "reportgpj.mp4");
+        assert!(!encoded.contains("%E2%80%AE"), "{encoded}");
+        let (ascii, _) = download_name("a\u{200B}b\u{FEFF}c\u{2066}d\u{2029}e", "png");
+        assert_eq!(ascii, "abcde.png");
+        // Ordinary non-ASCII text stays.
+        let (_, encoded) = download_name("Café", "mov");
+        assert!(encoded.contains("Caf%C3%A9"));
+    }
+
+    #[test]
+    fn sniff_knows_bigtiff_and_fragmented_mp4_and_names_foreign_files() {
+        // MEDIA-1.
+        assert_eq!(sniff(b"II+\0\x08\0\x08\0"), Some(SourceFormat::Tiff));
+        assert_eq!(sniff(b"MM\0+\0\x08\0\0"), Some(SourceFormat::Tiff));
+        let mut styp = vec![0, 0, 0, 0x18];
+        styp.extend_from_slice(b"styp msdh\0\0\0\0");
+        assert_eq!(sniff(&styp), Some(SourceFormat::Mp4));
+        let mkv = [0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81];
+        assert_eq!(sniff(&mkv), None);
+        assert_eq!(sniff_unsupported(&mkv), Some("mkv"));
+        assert_eq!(sniff_unsupported(b"RIFF\0\0\0\0AVI LIST"), Some("avi"));
+        assert_eq!(sniff_unsupported(b"RIFF\0\0\0\0WEBPVP8 "), Some("webp"));
+        assert_eq!(sniff_unsupported(b"GIF89a\x01\0"), Some("gif"));
+        assert_eq!(sniff_unsupported(&[0x13, 0x37, 0xC0, 0xDE]), None);
+    }
+
+    #[test]
+    fn cut_off_and_trackless_files_are_the_files_fault() {
+        assert_eq!(failure_class("incomplete_file"), FailureClass::Permanent);
+        assert_eq!(failure_class("no_video_track"), FailureClass::Permanent);
     }
 }

@@ -259,7 +259,11 @@ export const ROLE_MESSAGES: Record<string, string> = {
 Object.assign(FILE_FAILURE_TEXT, {
 	// QA3-12: a random or damaged file named .mov lands here too, not only a renamed one.
 	type_mismatch:
-		'This file can’t be read as the kind of file its name says: it may be damaged, or renamed from another type. Check the file and upload it again.',
+		'This file is a different kind of file than its name says (for example a renamed MKV, WebM or AVI). Export it in the right format, or fix its name, and upload it again.',
+	// MEDIA-2: a file that stops short, and a file with nothing to show.
+	incomplete_file:
+		'This file is incomplete: it seems to have been cut off before the end (for example a copy that did not finish). Copy it again and upload it again.',
+	no_video_track: 'This file has sound but no picture. Upload the video file instead.',
 	file_missing: 'The uploaded file is missing from storage. Please upload it again.',
 	upload_failed: 'The upload did not finish. Please upload the file again.',
 	too_large_for_scratch:
@@ -274,6 +278,12 @@ export const FILE_FLAG_TEXT: Record<string, string> = {
 	approximate_colour: 'The source’s colour information was incomplete, so the preview’s colours are approximate.',
 	thumbnail_failed: 'No thumbnail could be made for this file. The file itself is fine.',
 	reprocess_failed: 'The last re-process failed. The earlier preview is still shown.',
+	decode_errors:
+		'Parts of this file could not be read, so the preview may show gaps or glitches. Check the original and upload it again if it should be clean.',
+	source_incomplete:
+		'This file has fewer frames than it says it should: it seems to be cut off. Check the original and upload it again.',
+	size_rounded:
+		'Video needs even sizes, so the preview is one pixel smaller than the original on the odd side. The original is unchanged.',
 	assumed_acescg:
 		'This file has no colour space, so it is read as ACEScg. If the colours look wrong, export it again with its colour space set and upload the new file.'
 };
@@ -288,8 +298,24 @@ export function flagSentences(flags: readonly string[]): string[] {
 	return out;
 }
 
-/** The plain sentence for a file's failure code. */
-export function failureSentence(code: string | null | undefined): string {
+/** What "can't be read here" means for each kind of file (MEDIA-2: a still is not a video). */
+const UNREADABLE_BY_KIND: Record<string, string> = {
+	image:
+		'This image can’t be read here. Export it as JPEG, PNG, TIFF, EXR or PSD and upload it again.',
+	model: 'This 3D model can’t be read here. Export it as a .glb file and upload it again.',
+	document: 'This file can’t be read here. Check it and upload it again.'
+};
+
+/**
+ * The plain sentence for a file's failure code. `mediaKind` words the codes that name the kind
+ * of file (an image that can't be read is not "a video with an unsupported codec").
+ */
+export function failureSentence(
+	code: string | null | undefined,
+	mediaKind?: string | null
+): string {
+	if (code === 'unsupported_codec' && mediaKind && UNREADABLE_BY_KIND[mediaKind])
+		return UNREADABLE_BY_KIND[mediaKind];
 	return FILE_FAILURE_TEXT[code ?? ''] ?? FILE_FAILED_FALLBACK;
 }
 // ---- Plan 3 gate fixes, worker side (failure codes and flags the media worker sets) ----
@@ -298,7 +324,7 @@ Object.assign(FILE_FAILURE_TEXT, {
 		'This file needs more working space than the server has to prepare it. Upload a shorter or smaller file, or ask an Admin to raise the limit.',
 	model_too_large: 'This 3D model is larger than 1 GB. Reduce it (fewer polygons, smaller textures) and upload it again.',
 	image_too_large:
-		'This image has too many pixels to prepare here (the limit depends on the server, at most 250 megapixels). Make it smaller and upload it again.',
+		'This image has too many pixels to prepare here (EXR and PSD files up to 250 megapixels, other pictures up to 1,000 megapixels, less on a small server). Make it smaller and upload it again.',
 	tool_failed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	tool_crashed: 'Preparing this file failed twice in the same way. Check the file, or ask an Admin to look at the job.',
 	proxy_frame_mismatch: 'The video could not be converted consistently. Export it again (constant frame rate) and upload it.',

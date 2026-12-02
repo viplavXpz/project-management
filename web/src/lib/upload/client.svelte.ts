@@ -17,7 +17,7 @@
  */
 import { invalidateAll } from '$app/navigation';
 import { api, postJson, sendJson } from '$lib/api/client';
-import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText } from '$lib/admin/errors';
+import { FILE_FAILED_FALLBACK, FILE_FAILURE_TEXT, errorText, failureSentence } from '$lib/admin/errors';
 import { formatBytes } from '$lib/media/format';
 import type {
 	FilePurpose,
@@ -551,7 +551,7 @@ export function createUploader(options: UploaderOptions) {
 						live.error =
 							file.status === 'corrupt'
 								? FAILURE_TEXT.corrupt
-								: (FAILURE_TEXT[file.failure_code ?? ''] ?? FAILED_FALLBACK);
+								: failureSentence(file.failure_code, (file as { media_kind?: string }).media_kind);
 						live.canRetry = false;
 						say(`${live.name} could not be prepared. ${live.error}`);
 						return;

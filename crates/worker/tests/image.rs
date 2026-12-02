@@ -99,6 +99,9 @@ fn plan_by_long_edge() {
     assert_eq!(err.code(), "image_too_large");
     assert!(plan_image(&probe(SourceFormat::Exr, 20_000, 12_500), Outputs::Review).is_ok());
     assert!(plan_image(&probe(SourceFormat::Jpeg, 20_000, 12_501), Outputs::Review).is_ok());
+    // MEDIA-17: but not without limit.
+    let err = plan_image(&probe(SourceFormat::Png, 50_000, 50_000), Outputs::Review).unwrap_err();
+    assert_eq!(err.code(), "image_too_large");
 
     // A zero size is not an image.
     let err = plan_image(&probe(SourceFormat::Jpeg, 0, 10), Outputs::Review).unwrap_err();
@@ -246,6 +249,17 @@ source :   32 x   24, 3 channel, half openexr
 ",
     );
     assert_eq!(exr_primaries(&ap0), ExrPrimaries::Ap0);
+    // MEDIA-18: Rec.2020 and Display P3 are read as what they are, not as ACEScg.
+    let rec2020 = info(
+        "    chromaticities: 0.708, 0.292, 0.17, 0.797, 0.131, 0.046, 0.3127, 0.329
+",
+    );
+    assert_eq!(exr_primaries(&rec2020), ExrPrimaries::Rec2020);
+    let p3 = info(
+        "    chromaticities: 0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.329
+",
+    );
+    assert_eq!(exr_primaries(&p3), ExrPrimaries::P3D65);
     let ap0_noisy = info(
         "    chromaticities: 0.7330, 0.2660, 0.0031, 0.9970, 0.0001, -0.0769, 0.3217, 0.3377
 ",
@@ -269,8 +283,8 @@ source :   32 x   24, 3 channel, half openexr
         // Just outside the tolerance of Rec.709.
         "    chromaticities: 0.646, 0.33, 0.3, 0.6, 0.15, 0.06, 0.3127, 0.329
 ",
-        // Display P3: real, but not one we read.
-        "    chromaticities: 0.68, 0.32, 0.265, 0.69, 0.15, 0.06, 0.3127, 0.329
+        // Primaries of some other space (a wide Adobe-like triangle).
+        "    chromaticities: 0.64, 0.33, 0.21, 0.71, 0.15, 0.06, 0.3127, 0.329
 ",
     ] {
         assert_eq!(exr_primaries(&info(bad)), ExrPrimaries::Unknown, "{bad}");
@@ -290,6 +304,8 @@ fn aces_args_follow_the_primaries() {
         (ExrPrimaries::Rec709, "Linear Rec.709 (sRGB)"),
         (ExrPrimaries::Ap1, "ACEScg"),
         (ExrPrimaries::Ap0, "ACES2065-1"),
+        (ExrPrimaries::Rec2020, "Linear Rec.2020"),
+        (ExrPrimaries::P3D65, "Linear P3-D65"),
         (ExrPrimaries::Unknown, "ACEScg"),
     ] {
         let a = strings(&oiio_args(src, &rgb, ExrView::AcesSdr, primaries, out).unwrap());

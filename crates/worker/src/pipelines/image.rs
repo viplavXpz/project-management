@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use domain::media::{
-    IMAGE_THUMB_EDGE, JobKind, MAX_EXR_PSD_PIXELS, Rendition, SourceFormat, image_outputs,
-    tool_timeout,
+    IMAGE_THUMB_EDGE, JobKind, MAX_EXR_PSD_PIXELS, MAX_STREAMED_PIXELS, Rendition, SourceFormat,
+    image_outputs, tool_timeout,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -132,6 +132,10 @@ pub enum ExrPrimaries {
     Ap1,
     /// ACES AP0 (ACES2065-1).
     Ap0,
+    /// Rec.2020 primaries (MEDIA-18), D65 white.
+    Rec2020,
+    /// DCI-P3 primaries with a D65 white (Display P3).
+    P3D65,
     /// No `chromaticities`, an unreadable one, or primaries that are none of the above: read as
     /// ACEScg and flagged `assumed_acescg` (owner answer 8).
     Unknown,
@@ -141,11 +145,17 @@ pub enum ExrPrimaries {
 /// ACEScg (studio-only: "No colour space in the file; read as ACEScg").
 pub const ASSUMED_ACESCG: &str = "assumed_acescg";
 
+/// Flag on a still whose decoder reported damaged or missing picture data and still made a
+/// preview (a JPEG or PNG cut off in the middle, MEDIA-3).
+pub const DECODE_ERRORS: &str = "decode_errors";
+
 /// Most a header value may differ from the reference chromaticities and still match.
 const CHROMATICITY_TOLERANCE: f64 = 0.005;
 /// `red x, red y, green x, green y, blue x, blue y, white x, white y`.
 const REC709_CHROMATICITIES: [f64; 8] = [0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290];
 const AP1_CHROMATICITIES: [f64; 8] = [0.713, 0.293, 0.165, 0.830, 0.128, 0.044, 0.32168, 0.33767];
+const REC2020_CHROMATICITIES: [f64; 8] = [0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290];
+const P3D65_CHROMATICITIES: [f64; 8] = [0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290];
 const AP0_CHROMATICITIES: [f64; 8] = [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.0770, 0.32168, 0.33767];
 
 impl ExrPrimaries {
@@ -155,6 +165,8 @@ impl ExrPrimaries {
             ExrPrimaries::Rec709 => "Linear Rec.709 (sRGB)",
             ExrPrimaries::Ap1 | ExrPrimaries::Unknown => "ACEScg",
             ExrPrimaries::Ap0 => "ACES2065-1",
+            ExrPrimaries::Rec2020 => "Linear Rec.2020",
+            ExrPrimaries::P3D65 => "Linear P3-D65",
         }
     }
 }
@@ -188,6 +200,10 @@ pub fn exr_primaries(info: &str) -> ExrPrimaries {
         ExrPrimaries::Ap1
     } else if near(&AP0_CHROMATICITIES) {
         ExrPrimaries::Ap0
+    } else if near(&REC2020_CHROMATICITIES) {
+        ExrPrimaries::Rec2020
+    } else if near(&P3D65_CHROMATICITIES) {
+        ExrPrimaries::P3D65
     } else {
         ExrPrimaries::Unknown
     }
@@ -249,6 +265,14 @@ pub fn plan_image(probe: &StillProbe, outputs: Outputs) -> Result<ImagePlan, Pip
     }
     if matches!(probe.format, SourceFormat::Exr | SourceFormat::Psd) {
         check_pixels(u64::from(probe.width), u64::from(probe.height))?;
+    } else {
+        // MEDIA-17: JPEG, PNG and TIFF are decoded as a stream, but a 50 000 x 50 000 picture
+        // still costs minutes and gigabytes of scratch: one gigapixel is the ceiling.
+        check_pixels_against(
+            u64::from(probe.width),
+            u64::from(probe.height),
+            MAX_STREAMED_PIXELS,
+        )?;
     }
     // Orientations 5-8 turn the picture a quarter, so the axes swap.
     let (width, height) = if (5..=8).contains(&probe.orientation) {
@@ -305,7 +329,7 @@ pub fn check_pixels_against(width: u64, height: u64, cap: u64) -> Result<(), Pip
         return Err(PipelineError::Permanent(
             "image_too_large",
             format!(
-                "{width}x{height} is {} megapixels; EXR and PSD files may have at most {} here",
+                "{width}x{height} is {} megapixels; images may have at most {} here",
                 pixels / 1_000_000,
                 cap / 1_000_000
             ),
@@ -820,9 +844,12 @@ pub async fn process(
     let mut renditions = Vec::with_capacity(plan.outputs.len());
     for o in &plan.outputs {
         let out = work.join(&o.file_name);
-        tools
-            .run("vips", vips_args(&vips_src, &out, o.edge))
+        let made_by = tools
+            .run_full("vips", vips_args(&vips_src, &out, o.edge))
             .await?;
+        if tools::decode_damage(&made_by.stderr_tail) && !flags.iter().any(|f| f == DECODE_ERRORS) {
+            flags.push(DECODE_ERRORS.to_string());
+        }
         let h = tools.run("vipsheader", vipsheader_args(&out)).await?;
         let made = parse_vipsheader(&String::from_utf8_lossy(&h), format)?;
         renditions.push(Produced {
@@ -865,7 +892,7 @@ async fn native_checks(
     let bad = |e: &str| PipelineError::Permanent("unsupported_codec", e.to_string());
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::UnexpectedEof => {
-            PipelineError::Permanent("unsupported_codec", "the header is truncated".into())
+            PipelineError::Permanent("incomplete_file", "the header is truncated".into())
         }
         _ => PipelineError::Transient("scratch_io", e.to_string()),
     };
@@ -910,6 +937,16 @@ impl Tools<'_> {
         program: &'static str,
         args: Vec<OsString>,
     ) -> Result<Vec<u8>, PipelineError> {
+        self.run_full(program, args).await.map(|o| o.stdout)
+    }
+
+    /// As [`Tools::run`], keeping stderr: libvips warns about cut or damaged pictures and
+    /// still succeeds (MEDIA-3).
+    async fn run_full(
+        &self,
+        program: &'static str,
+        args: Vec<OsString>,
+    ) -> Result<tools::ToolOutput, PipelineError> {
         let left = self.deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(PipelineError::Transient(
@@ -924,10 +961,7 @@ impl Tools<'_> {
             timeout: left,
             stderr_cap: STDERR_CAP,
         };
-        tools::run(run, self.cancel)
-            .await
-            .map(|o| o.stdout)
-            .map_err(tool_error)
+        tools::run(run, self.cancel).await.map_err(tool_error)
     }
 }
 
@@ -961,6 +995,14 @@ pub fn tool_error(e: ToolError) -> PipelineError {
                 "{program} could not get threads ({code:?}): {}",
                 tail(&stderr_tail)
             ),
+        ),
+        ToolError::NonZero {
+            program,
+            code: Some(code),
+            stderr_tail,
+        } if tools::input_truncated(&stderr_tail) => PipelineError::Permanent(
+            "incomplete_file",
+            format!("{program} exited with {code}: {}", tail(&stderr_tail)),
         ),
         ToolError::NonZero {
             program,
@@ -1190,6 +1232,14 @@ mod tests {
         });
         assert!(e.is_permanent());
         assert_eq!(e.code(), "unsupported_codec");
+        // MEDIA-2: a cut-off still says so, instead of "unknown codec".
+        let cut = tool_error(ToolError::NonZero {
+            program: "vips",
+            code: Some(1),
+            stderr_tail: "VipsJpeg: premature end of JPEG image".into(),
+        });
+        assert_eq!(cut.code(), "incomplete_file");
+        assert!(cut.is_permanent());
         let killed = tool_error(ToolError::NonZero {
             program: "vips",
             code: None,
@@ -1253,5 +1303,29 @@ mod tests {
                 .map(OsString::from)
                 .to_vec()
         );
+    }
+
+    #[test]
+    fn every_still_format_has_a_pixel_cap() {
+        // MEDIA-17: a 50 000 x 50 000 PNG, JPEG or TIFF is refused like a huge EXR.
+        for format in [SourceFormat::Png, SourceFormat::Jpeg, SourceFormat::Tiff] {
+            let probe = StillProbe {
+                format,
+                width: 50_000,
+                height: 50_000,
+                orientation: 1,
+                bands: 3,
+                interpretation: "srgb".into(),
+                has_alpha: false,
+            };
+            let err = plan_image(&probe, Outputs::Review).unwrap_err();
+            assert_eq!(err.code(), "image_too_large", "{format:?}");
+            let ok = StillProbe {
+                width: 8_000,
+                height: 6_000,
+                ..probe
+            };
+            assert!(plan_image(&ok, Outputs::Review).is_ok());
+        }
     }
 }
