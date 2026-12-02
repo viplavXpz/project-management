@@ -470,11 +470,7 @@ async fn review_and_delivery_milestones_not_settable_here(pool: PgPool) {
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn review_and_delivery_tasks_are_not_finished_here(pool: PgPool) {
     let w = world(pool).await;
-    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-        .bind(w.alpha.as_uuid())
-        .execute(&w.h.db.admin)
-        .await
-        .unwrap();
+    w.h.studio.confirm_plan(w.alpha, w.lead).await.unwrap();
     let delivery = w
         .milestone(0, "Delivery", MilestoneKind::Delivery, 0, 4)
         .await;

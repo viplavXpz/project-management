@@ -505,11 +505,7 @@ async fn a_crossing_answers_who_may_do_what(pool: PgPool) {
             .await
             .unwrap();
     w.h.studio.agree(review, d(12, 24)).await.unwrap();
-    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-        .bind(w.alpha.as_uuid())
-        .execute(&w.h.db.admin)
-        .await
-        .unwrap();
+    w.h.studio.confirm_plan(w.alpha, w.lead).await.unwrap();
     let mut body = move_milestone(
         review,
         ("2026-12-21", "2026-12-23"),
