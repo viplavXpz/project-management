@@ -88,7 +88,8 @@ const PAGE = `<!doctype html>
       viewer.setPins([{ id: 'pin', number: a.pin.number ?? null, label: 'Pin',
         pin: { mesh_path: a.pin.mesh_path, local_point: a.pin.local_point, target: a.pin.target } }]);
       const badge = document.querySelector('.pin-badge');
-      if (badge) badge.textContent = a.pin.number != null ? String(a.pin.number) : '\\u2022';
+      // The number stands in the badge's dot; the badge itself is the larger press area.
+      if (badge) (badge.firstElementChild ?? badge).textContent = a.pin.number != null ? String(a.pin.number) : '\\u2022';
     }
     viewer.render();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
