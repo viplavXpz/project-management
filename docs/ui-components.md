@@ -194,6 +194,26 @@ const ok = await confirmAction({
 
 Only when it cannot be undone, the client is told, or access ends. Two sentences at most; buttons named by their result. Put the main button last: on a phone the dialog is a bottom sheet and it comes on top.
 
+## 15. Client said… (`lib/said/ClientSaid.svelte`)
+
+The one sheet for an answer given on a call, in a meeting, by email or on WhatsApp: home rows, project page, review room.
+
+```svelte
+<script lang="ts">
+	import ClientSaid from '$lib/said/ClientSaid.svelte';
+	let said = $state(false);
+</script>
+
+<ActionBar label="Review" main={{ label: 'Client said…', onclick: () => (said = true) }} />
+<ClientSaid bind:open={said} projectId={id} subject={{ kind: 'version', id: versionId }} invalidate={false}
+	onrecorded={() => refresh()} />
+```
+
+- Put it anywhere in the page; it draws nothing while closed and reads what it needs itself (`overview`, `plan`, the version's round panel, items and comments, `approval-check`). It offers only what can be recorded now and only with `client_decision.record`, so show the button with that right and nothing else.
+- `subject` puts that thing's answers first (`{ kind: 'plan' }`, `{ kind: 'date', id: requestId }`, `{ kind: 'version', id: versionId, answer?: 'approve' | 'changes' }`); the others stay behind "Something else too?". With one possible answer, or an `answer`, it starts ticked. How they told you never does.
+- `invalidate={false}` in the review room: the page refreshes itself in `onrecorded`, so the player never reloads. Comments noted in the room and not recorded (`logged`) are listed and go with the recording; so are the client's checks of fixes and approved items. It replaces `RecordFeedbackDialog`, "Record the client's approval" and `RecordDecisionDialog` there.
+- `AgreedFields.svelte` (how, when, note) is the part to reuse where a decision is written down outside this sheet: `const agreed = await fields.agreed()` gives the body or null.
+
 ## Saving
 
 One `provideMutator()` per page for forms and buttons (it ignores a second press while one save runs); InlineEdit brings its own. See `mutate.svelte.ts`.
