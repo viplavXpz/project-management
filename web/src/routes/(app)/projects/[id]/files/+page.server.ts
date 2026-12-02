@@ -41,6 +41,7 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 				release: caps.has('version.share'),
 				// Plan 4 D23: the release dialog records the client's approval of the final review.
 				record: caps.has('client_decision.record'),
+				people: caps.has('client.invite'),
 				// Renaming and removing items is `version.upload` in the API (slots routes).
 				manageSlots: caps.has('version.upload'),
 				// Studio downloads: before release with final.upload or files.view_internal; after

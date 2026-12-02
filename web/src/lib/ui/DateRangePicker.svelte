@@ -103,7 +103,7 @@
 </script>
 
 <Popover.Root bind:open onOpenChange={(o) => !o && onclose?.()}>
-	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {text || 'no dates chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
+	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || text || placeholder || 'no dates chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
 		<span class:ui-placeholder={!text}>{shown || text || placeholder}</span>
 		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
 	</Popover.Trigger>

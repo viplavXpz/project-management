@@ -47,10 +47,12 @@
 </script>
 
 {#if src && manifest && !none}
-	<a class="still" href="/projects/{id}/versions/{versionId}" aria-label="Open {name}" data-testid="project-still">
+	<div class="still">
 		<img {src} alt="" onerror={() => (none = true)} />
 		<Watermark watermark={manifest.watermark} />
-	</a>
+		<!-- Over the picture, not around it: the watermark's words are not the link's. -->
+		<a href="/projects/{id}/versions/{versionId}" aria-label="Open {name}" data-testid="project-still"></a>
+	</div>
 {:else if !none}
 	<div class="still" aria-hidden="true"></div>
 {/if}
@@ -66,6 +68,12 @@
 		background: var(--stage);
 		border-radius: var(--radius-card);
 		margin: 0 0 var(--space-5);
+	}
+	a {
+		position: absolute;
+		inset: 0;
+		z-index: 3;
+		border-radius: inherit;
 	}
 	img {
 		display: block;

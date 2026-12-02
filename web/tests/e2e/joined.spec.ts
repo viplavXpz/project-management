@@ -3,6 +3,7 @@
  * from the studio home, a client with one running project among archived ones, and dates that moved
  * on My work (said on every device, not only where they were last seen).
  */
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { reviewFixture, seed, signInAs } from './review-helpers';
 import { API, WEB } from './stack';
@@ -111,4 +112,38 @@ test('check_and_share_on_the_home_opens_the_room_with_share_in_it', async ({ pag
 	await page.getByTestId('share-confirm').click();
 	await expect(page.getByTestId('review-actions')).toContainText('With ');
 	await expect(page.getByTestId('share')).toHaveCount(0);
+});
+
+test('visible_words_are_in_the_names_and_nobody_asks_without_the_right', async ({ page, request }) => {
+	await seed(request);
+	const fx = await (await request.post(`${API}/api/test/client-home-fixture`, { data: { size: 'small' } })).json();
+	const f = await reviewFixture(request, { state: 'assigned', kind: 'image' });
+	const names = async (what: string) => {
+		const r = await new AxeBuilder({ page }).withTags(['wcag21a']).analyze();
+		expect(r.violations.map((v) => `${what}: ${v.id} ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
+	};
+	await signInAs(page, fx.lead_email);
+	await page.goto(`/projects/${fx.projects.alpha}`);
+	await ready(page);
+	await expect(page.getByRole('button', { name: /^People: / })).toBeVisible();
+	await names('studio project');
+	await signInAs(page, f.client_lead!.email);
+	await page.goto(`/projects/${f.project_id}`);
+	await expect(page.getByTestId('project-still')).toBeVisible();
+	await names('client project');
+	await page.getByTestId('project-still').click();
+	await expect(page).toHaveURL(/[/]versions[/]/);
+
+	// An artist may not read the client's people: the pages do not ask for them.
+	const refused: string[] = [];
+	page.on('response', (r) => {
+		if (r.status() >= 400) refused.push(`${r.status()} ${new URL(r.url()).pathname}`);
+	});
+	await signInAs(page, f.artists[0].email);
+	for (const path of ['', '/versions', '/files']) {
+		await page.goto(`/projects/${f.project_id}${path}`);
+		await ready(page);
+		await page.waitForLoadState('networkidle');
+	}
+	expect(refused).toEqual([]);
 });

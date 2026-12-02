@@ -100,7 +100,7 @@
 </script>
 
 <Popover.Root bind:open>
-	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {value ? formatDay(value) : 'no date chosen'}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
+	<Popover.Trigger {id} {disabled} class={look === 'inline' ? 'ui-inline' : 'ui-field'} aria-label="{label}, {shown || (value ? formatDay(value) : placeholder || 'no date chosen')}" aria-invalid={invalid ? 'true' : undefined} aria-describedby={describedBy}>
 		<span class:ui-placeholder={!value}>{shown || (value ? formatDay(value) : placeholder)}</span>
 		{#if look === 'field'}<span class="ui-chevron"><Icon path={CALENDAR} /></span>{/if}
 	</Popover.Trigger>

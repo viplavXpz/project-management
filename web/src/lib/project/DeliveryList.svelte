@@ -50,6 +50,8 @@
 			downloadReleased: boolean;
 			/** `client_decision.record`: may record the client's approval of the final review. */
 			record?: boolean;
+			/** `client.invite`: may read the client's people. */
+			people?: boolean;
 		};
 		/** The delivery milestone's item names (numbering and clashes of new names). */
 		slotNames: string[];
@@ -73,7 +75,8 @@
 	let reach = $state<Reach | null>(null);
 	async function loadTold() {
 		sending = await loadSending();
-		reach = await loadReach(s.project);
+		// Only a person who may read the client's people asks for them (else a 404 in the console).
+		if (s.can.people) reach = await loadReach(s.project);
 	}
 	onMount(loadTold);
 	const NOT_NOTIFIED = $derived(clientNotified(sending, reach));

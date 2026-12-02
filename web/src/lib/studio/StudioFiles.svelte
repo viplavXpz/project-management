@@ -22,6 +22,7 @@
 				upload: boolean;
 				release: boolean;
 				record: boolean;
+				people: boolean;
 				manageSlots: boolean;
 				downloadAny: boolean;
 				downloadReleased: boolean;
