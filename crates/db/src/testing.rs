@@ -966,10 +966,38 @@ impl StudioFixture {
         happened_on: NaiveDate,
         facts: serde_json::Value,
     ) -> sqlx::Result<Uuid> {
+        self.history_row_at(
+            project,
+            kind,
+            actor_side,
+            actor,
+            on_behalf,
+            subject,
+            happened_on,
+            facts,
+            Utc::now(),
+        )
+        .await
+    }
+
+    /// [`Self::history_row`] at a given instant, for tests on a fixed clock: the history never
+    /// runs backwards, so a row stamped with the real clock would sit before every later
+    /// fixed-time event.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn history_row_at(
+        &self,
+        project: ProjectId,
+        kind: &str,
+        actor_side: &str,
+        actor: Option<UserId>,
+        on_behalf: Option<Uuid>,
+        subject: Uuid,
+        happened_on: NaiveDate,
+        facts: serde_json::Value,
+        at: DateTime<Utc>,
+    ) -> sqlx::Result<Uuid> {
         sqlx::query_scalar(
-            "insert into app.project_history \
-             (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts) \
-             values ($1, $2, $3, now(), $4, $5, $6, $7, $8, $9) returning id",
+            "insert into app.project_history              (studio_id, project_id, kind, at, happened_on, actor_side, actor_id, on_behalf_id, subject_id, facts)              values ($1, $2, $3, $10, $4, $5, $6, $7, $8, $9) returning id",
         )
         .bind(self.id.as_uuid())
         .bind(project.as_uuid())
@@ -980,6 +1008,7 @@ impl StudioFixture {
         .bind(on_behalf)
         .bind(subject)
         .bind(facts)
+        .bind(at)
         .fetch_one(&self.admin)
         .await
     }
@@ -1226,6 +1255,16 @@ impl StudioFixture {
     /// leaves a state no writer can reach (invariants D8, T5, H3). A no-op when the plan is
     /// already confirmed. `by` must be a studio user of this studio. Written by the owner.
     pub async fn confirm_plan(&self, project: ProjectId, by: UserId) -> sqlx::Result<()> {
+        self.confirm_plan_at(project, by, Utc::now()).await
+    }
+
+    /// [`Self::confirm_plan`] stamped at `at` (see [`Self::history_row_at`]).
+    pub async fn confirm_plan_at(
+        &self,
+        project: ProjectId,
+        by: UserId,
+        at: DateTime<Utc>,
+    ) -> sqlx::Result<()> {
         let status: String =
             sqlx::query_scalar("select plan_status from app.projects where id = $1")
                 .bind(project.as_uuid())
@@ -1235,7 +1274,7 @@ impl StudioFixture {
             return Ok(());
         }
         let snapshot = Uuid::now_v7();
-        let today = chrono::Utc::now().date_naive();
+        let today = at.date_naive();
         let version: i32 = sqlx::query_scalar(
             "select coalesce(max(version), 0) + 1 from app.plan_snapshots where project_id = $1",
         )
@@ -1254,7 +1293,7 @@ impl StudioFixture {
             )
             .await?;
         sqlx::query(
-            "insert into app.plan_snapshots (id, studio_id, project_id, version, status, content,              sent_by, sent_at, confirmed_by, confirmed_at, on_behalf_id)              values ($1, $2, $3, $6, 'confirmed', '[]'::jsonb, $4, now(), $4, now(), $5)",
+            "insert into app.plan_snapshots (id, studio_id, project_id, version, status, content,              sent_by, sent_at, confirmed_by, confirmed_at, on_behalf_id)              values ($1, $2, $3, $6, 'confirmed', '[]'::jsonb, $4, $7, $4, $7, $5)",
         )
         .bind(snapshot)
         .bind(self.id.as_uuid())
@@ -1262,9 +1301,10 @@ impl StudioFixture {
         .bind(by.as_uuid())
         .bind(record)
         .bind(version)
+        .bind(at)
         .execute(&self.admin)
         .await?;
-        self.history_row(
+        self.history_row_at(
             project,
             "plan_confirmed",
             "studio",
@@ -1273,6 +1313,7 @@ impl StudioFixture {
             snapshot,
             today,
             serde_json::json!({ "version": version }),
+            at,
         )
         .await?;
         sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
@@ -1289,7 +1330,17 @@ impl StudioFixture {
     /// milestone's client numbers to the finals. Returns that review version. Written by the
     /// owner.
     pub async fn ready_to_release(&self, project: ProjectId, by: UserId) -> sqlx::Result<Uuid> {
-        self.confirm_plan(project, by).await?;
+        self.ready_to_release_at(project, by, Utc::now()).await
+    }
+
+    /// [`Self::ready_to_release`] with the confirmed plan stamped at `at`.
+    pub async fn ready_to_release_at(
+        &self,
+        project: ProjectId,
+        by: UserId,
+        at: DateTime<Utc>,
+    ) -> sqlx::Result<Uuid> {
+        self.confirm_plan_at(project, by, at).await?;
         let delivery: Uuid = sqlx::query_scalar(
             "select id from app.milestones where project_id = $1 \
              and kind in ('review', 'delivery') \

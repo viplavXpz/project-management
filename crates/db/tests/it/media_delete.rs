@@ -335,3 +335,90 @@ async fn restore_waits_for_a_purge_in_flight(pool: PgPool) {
     );
     assert_eq!(live(&w, &w.files).await, vec![false, false, false]);
 }
+
+/// MEDIA-20 (the archived project's bulk delete): the project's queued and running processing
+/// jobs end with the delete, and a restore queues a fresh run for each file still waiting for
+/// processing, so no file is left "processing" with nothing behind it.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn bulk_delete_cancels_jobs_and_restore_requeues(pool: PgPool) {
+    let w = world(pool).await;
+    let waiting =
+        w.s.file(NewFile {
+            status: "uploaded",
+            ..NewFile::ready(w.project, "review", "wait.mp4", w.lead)
+        })
+        .await
+        .unwrap();
+    let running =
+        w.s.file(NewFile {
+            status: "processing",
+            ..NewFile::ready(w.project, "review", "run.mp4", w.lead)
+        })
+        .await
+        .unwrap();
+    let elsewhere =
+        w.s.file(NewFile {
+            status: "uploaded",
+            ..NewFile::ready(w.other, "review", "else.mp4", w.lead)
+        })
+        .await
+        .unwrap();
+    for (f, st, lease) in [
+        (waiting, "queued", false),
+        (running, "running", true),
+        (elsewhere, "queued", false),
+    ] {
+        sqlx::query(
+            "insert into app.jobs (studio_id, kind, payload, idempotency_key, status, run_after, \
+             max_attempts, lease_token, lease_owner, lease_expires_at) \
+             values ($1, 'process_video', jsonb_build_object('file_id', $2::text), $3, $4, now(), 5, \
+             case when $5 then gen_random_uuid() end, case when $5 then 'w1' end, \
+             case when $5 then now() + interval '1 minute' end)",
+        )
+        .bind(w.s.id.as_uuid())
+        .bind(f)
+        .bind(format!("process:{f}:1"))
+        .bind(st)
+        .bind(lease)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    archive(&w, w.project).await;
+    del(&w, w.admin, w.project, t0()).await;
+    let state = async |f: Uuid| -> Vec<String> {
+        sqlx::query_scalar(
+            "select status from app.jobs where payload->>'file_id' = $1 order by created_at",
+        )
+        .bind(f.to_string())
+        .fetch_all(&w.db.admin)
+        .await
+        .unwrap()
+    };
+    assert_eq!(state(waiting).await, vec!["cancelled"]);
+    assert_eq!(state(running).await, vec!["cancelled"]);
+    let lease: Option<Uuid> =
+        sqlx::query_scalar("select lease_token from app.jobs where payload->>'file_id' = $1")
+            .bind(running.to_string())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert!(lease.is_none(), "the running job lost its lease");
+    // Another project's job is untouched.
+    assert_eq!(state(elsewhere).await, vec!["queued"]);
+    // Restore: the files that were still waiting get a new queued run.
+    assert_eq!(
+        restore(&w, w.admin, w.project, t0() + Duration::days(1)).await,
+        MediaOutcome::Restored { files: 5 }
+    );
+    assert_eq!(state(waiting).await, vec!["cancelled", "queued"]);
+    assert_eq!(state(running).await, vec!["cancelled", "queued"]);
+    // Ready files get no job.
+    let n: i64 =
+        sqlx::query_scalar("select count(*) from app.jobs where payload->>'file_id' = any($1)")
+            .bind(w.files.iter().map(Uuid::to_string).collect::<Vec<_>>())
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(n, 0);
+}
