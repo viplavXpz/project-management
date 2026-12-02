@@ -394,7 +394,8 @@ pub async fn window(conn: &mut PgConnection, span: Span) -> Result<WindowOutcome
         .collect();
     booked.sort_unstable();
     booked.dedup();
-    let people: Vec<(Uuid, String, Option<bool>, Option<NaiveDate>, bool)> = sqlx::query_as(
+    type PersonTuple = (Uuid, String, Option<bool>, Option<NaiveDate>, bool);
+    let people: Vec<PersonTuple> = sqlx::query_as(
         "select u.id, u.display_name, sm.is_freelancer, sm.access_ends_on, \
                 exists (select 1 from app.role_capabilities rc \
                         where rc.role_id = sm.role_id and rc.cap_key = 'task.assign') \
