@@ -874,4 +874,59 @@ mod media {
         assert_eq!(err.code(), "unsupported_codec", "{err:?}");
         assert!(err.is_permanent());
     }
+
+    /// Retest MEDIA-3: a PNG whose pixel data is overwritten mid-file still decodes (libvips only
+    /// warns "invalid scanline filter"), so it is made, but flagged `decode_errors`. A clean copy
+    /// of the same picture carries no flag.
+    #[tokio::test]
+    async fn png_with_damaged_pixels_is_flagged_and_a_clean_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let clean = dir.path().join("clean.png");
+        let made = std::process::Command::new("vips")
+            .args(["gaussnoise"])
+            .arg(&clean)
+            .args(["400", "300", "--sigma", "60", "--mean", "128"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let run_on = async |bytes: &[u8], name: &str| {
+            let sub = dir.path().join(name);
+            std::fs::create_dir_all(&sub).unwrap();
+            let src = sub.join("source");
+            std::fs::write(&src, bytes).unwrap();
+            process(
+                &src,
+                &sub,
+                SourceFormat::Png,
+                ExrView::Standard,
+                Outputs::Review,
+                Duration::from_secs(120),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        };
+        let good = std::fs::read(&clean).unwrap();
+        assert!(
+            !run_on(&good, "good")
+                .await
+                .probe
+                .flags
+                .iter()
+                .any(|f| f == "decode_errors")
+        );
+        let mut bad = good.clone();
+        let mid = bad.len() / 2;
+        let mut x: u32 = 12345;
+        for b in &mut bad[mid..mid + 300] {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            *b = (x >> 16) as u8;
+        }
+        let o = run_on(&bad, "bad").await;
+        assert!(
+            o.probe.flags.iter().any(|f| f == "decode_errors"),
+            "{:?}",
+            o.probe.flags
+        );
+    }
 }
