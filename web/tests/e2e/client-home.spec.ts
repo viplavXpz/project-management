@@ -113,30 +113,28 @@ test('waiting_for_lead_group_for_reviewer', async ({ page }) => {
 	// Dev reviews Alpha: the review is his; the plan and the date change are his client lead's.
 	await signInAs(page, fx.client_reviewer_email);
 	await open(page, '/');
-	await expect(needsBox(page).getByRole('heading', { level: 2 })).toHaveText('Needs you · 1');
+	// Alpha is his only project, so it opens directly with the same two groups.
+	await expect(page).toHaveURL(new RegExp(`/projects/${fx.projects.alpha}$`));
 	await expect(needsBox(page).getByRole('link', { name: 'Open the review' })).toBeVisible();
 	const waiting = waitingBox(page);
-	await expect(waiting.getByRole('heading', { level: 2 })).toHaveText('Waiting for your client lead · 2');
-	await expect(waiting.getByTestId('need')).toHaveCount(2);
+	await expect(waiting.getByRole('heading', { level: 2 })).toHaveText(/Waiting for your client lead/);
+	await expect(waiting.locator('[data-key]')).toHaveCount(2);
 	await expect(waiting).toContainText('A client lead confirms this here, or tells the studio, who records it for you.');
 	await expect(waiting).toContainText('A client lead decides this here, or tells the studio, who records it for you.');
-	await expect(waiting.getByRole('link', { name: 'Confirm plan' })).toHaveCount(0);
-	// Alpha's card tags what waits.
-	await expect(cards(page)).toHaveCount(1);
-	await expect(cards(page).first()).toContainText('Needs you');
+	await expect(page.getByRole('button', { name: /Confirm plan|Approve|Decline/ })).toHaveCount(0);
 });
 
-test('single_project_nothing_pending_is_just_the_card', async ({ page, request }) => {
-	// The seed's own client has one project and nothing waiting: no groups, no recent decisions.
+test('single_project_opens_directly_and_says_nothing_is_needed', async ({ page, request }) => {
+	// The seed's own client has one project and nothing waiting.
 	const seed = await request.post(`${API}/api/test/seed`);
 	expect(seed.ok()).toBeTruthy();
+	const { project_visible } = (await seed.json()) as { project_visible: string };
 	await signInAs(page, 'riya@kestrel.com');
 	await open(page, '/');
-	await expect(cards(page)).toHaveCount(1);
-	await expect(page.locator('#needs-you')).toHaveCount(0);
-	await expect(page.locator('#waiting-for-lead')).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'Recent decisions' })).toHaveCount(0);
-	await expect(page.getByRole('heading', { name: 'Your projects' })).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp(`/projects/${project_visible}$`));
+	await expect(needsBox(page)).toContainText("We'll let you know here when the studio needs something from you.");
+	await expect(waitingBox(page)).toHaveCount(0);
+	await expect(page.getByRole('link', { name: /All projects/ })).toHaveCount(0);
 });
 
 test('recorded_item_leaves_the_home', async ({ page, browser }) => {

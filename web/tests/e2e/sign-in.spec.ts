@@ -122,7 +122,8 @@ test.describe('on a 375px phone', () => {
 test('a project the client is not on is the plain not-found page', async ({ page, request }) => {
 	await open(page, '/sign-in');
 	await signIn(page, request, seed.client_email);
-	await expect(page).toHaveURL(/\/$/);
+	// One project: it opens directly (redesign, spec 4).
+	await expect(page).toHaveURL(new RegExp(`/projects/${seed.project_visible}$`));
 	await page.goto(`/projects/${seed.project_hidden}`);
 	await expect(page.getByRole('heading', { name: 'Not found' })).toBeVisible();
 });
@@ -174,20 +175,22 @@ test('keyboard-only sign-in with a visible focus ring on every control', async (
 		fresh = await latestCode(request, seed.client_email);
 	}
 	await page.keyboard.type(fresh ?? '');
-	await expect(page).toHaveURL(/\/$/);
-	await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Hi /);
+	// One project: it opens directly (redesign, spec 4).
+	await expect(page).toHaveURL(new RegExp(`/projects/${seed.project_visible}$`));
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Alpha');
 });
 
 test('return_to can never leave the site @ci', async ({ page, request }) => {
 	await open(page, '/sign-in?return_to=//evil.example');
 	await signIn(page, request, seed.client_email);
-	await expect(page).toHaveURL(`${WEB}/`);
+	await expect(page).toHaveURL(`${WEB}/projects/${seed.project_visible}`);
 });
 
 test('signing out returns to the sign-in page', async ({ page, request }) => {
 	await open(page, '/sign-in');
 	await signIn(page, request, seed.client_email);
-	await expect(page).toHaveURL(/\/$/);
+	// One project: it opens directly (redesign, spec 4).
+	await expect(page).toHaveURL(new RegExp(`/projects/${seed.project_visible}$`));
 	await page.getByTestId('account').click();
 	await page.getByRole('menuitem', { name: 'Sign out' }).click();
 	await expect(page).toHaveURL(/\/sign-in/);

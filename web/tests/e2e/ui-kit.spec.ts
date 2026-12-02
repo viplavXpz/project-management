@@ -20,8 +20,8 @@ async function axe(page: Page, what: string) {
 async function big(locator: Locator, what: string) {
 	const box = await locator.boundingBox();
 	expect(box, what).not.toBeNull();
-	expect(box!.height, `${what} height`).toBeGreaterThanOrEqual(44);
-	expect(box!.width, `${what} width`).toBeGreaterThanOrEqual(44);
+	expect(Math.round(box!.height * 100) / 100, `${what} height`).toBeGreaterThanOrEqual(44);
+	expect(Math.round(box!.width * 100) / 100, `${what} width`).toBeGreaterThanOrEqual(44);
 }
 
 for (const [name, size] of [

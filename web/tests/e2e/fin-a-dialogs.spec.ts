@@ -196,6 +196,10 @@ test('whatsapp_list_links_open_the_lists', async ({ page, request }) => {
 	await expect(page).toHaveURL(/\/sign-in/);
 	await signInAs(page, s.client_email);
 	await open(page, '/n/home');
+	// The home of a client with one project is that project.
+	await expect(page).toHaveURL(new RegExp(`^${WEB}/projects/[0-9a-f-]+$`));
+	await signInAs(page, s.admin_email);
+	await open(page, '/n/home');
 	await expect(page).toHaveURL(`${WEB}/`);
 	await signInAs(page, s.artist_email);
 	await open(page, '/n/my-work');

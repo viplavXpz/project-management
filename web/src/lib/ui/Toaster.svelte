@@ -72,6 +72,13 @@
 		/* The stack never blocks the page; only its buttons take the pointer. */
 		pointer-events: none;
 	}
+	/* A sheet has its buttons at the foot of the phone: the toasts go to the top. */
+	@media (max-width: 767px) {
+		:global(body:has(.ui-dialog, .ui-side)) .toaster {
+			bottom: auto;
+			top: var(--space-2);
+		}
+	}
 	.off {
 		position: absolute;
 		width: 1px;

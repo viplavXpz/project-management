@@ -17,8 +17,8 @@ async function axe(page: Page, what: string, within = 'html') {
 async function big(locator: Locator, what: string) {
 	const box = await locator.boundingBox();
 	expect(box, what).not.toBeNull();
-	expect(Math.round(box!.height), `${what} height`).toBeGreaterThanOrEqual(44);
-	expect(Math.round(box!.width), `${what} width`).toBeGreaterThanOrEqual(44);
+	expect(Math.round(box!.height * 100) / 100, `${what} height`).toBeGreaterThanOrEqual(44);
+	expect(Math.round(box!.width * 100) / 100, `${what} width`).toBeGreaterThanOrEqual(44);
 }
 
 const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
@@ -266,6 +266,9 @@ for (const [name, size] of [
 						return Math.round(box.y + box.height);
 					})
 					.toBe(844);
+				const toastBox = async () => (await page.getByTestId('toast').boundingBox())!;
+				await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid="kit-toast"] button')!.click());
+				expect((await toastBox()).y, 'the toast is not over the buttons').toBeLessThan(100);
 				const yes = (await dialog.getByRole('button', { name: 'Remove Concept' }).boundingBox())!;
 				const no = (await dialog.getByRole('button', { name: 'Cancel' }).boundingBox())!;
 				expect(yes.y).toBeLessThan(no.y);
