@@ -236,7 +236,7 @@
 		});
 	});
 
-	/** "Which comments does this fix?" of an upload from here. */
+	/** "Which comments does this fix?" of an upload from here. A draft holds no client comments: the sheet reads those of the version the client has. */
 	const fixes = $derived<FixOption[]>(
 		studio
 			? rawComments
@@ -350,7 +350,7 @@
 
 {#if studio && studioFacts?.mayUpload}
 	<div class="message">
-		<AddFiles bind:this={adder} bare project={projectId} fromVersionId={versionId} {milestoneName} {fixes} onadded={() => void changed()} />
+		<AddFiles bind:this={adder} bare project={projectId} fromVersionId={versionId} {milestoneName} fixes={studioFacts.shared ? fixes : undefined} onadded={() => void changed()} />
 	</div>
 {/if}
 {#if message}<div class="message"><FormMessage {message} /></div>{/if}
