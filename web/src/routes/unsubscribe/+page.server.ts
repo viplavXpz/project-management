@@ -26,9 +26,19 @@ const PARAMS = ['u', 'c', 'ch', 't'] as const;
 /** The one-click unsubscribe page: no sign-in, and it never signs anyone in. The link carries a
  *  signed token; the page only asks "stop these emails?" and the button posts the same values to
  *  the API, which checks the token. */
-export const load: PageServerLoad = ({ url }) => {
+export const load: PageServerLoad = async ({ url, fetch }) => {
 	const q = Object.fromEntries(PARAMS.map((k) => [k, url.searchParams.get(k) ?? '']));
-	const valid = PARAMS.every((k) => q[k].length > 0) && q.ch === 'email';
+	let valid = PARAMS.every((k) => q[k].length > 0) && q.ch === 'email';
+	// CLIENT-11: a tampered or old token is told so now, not after the button (the API's GET only
+	// checks the signature: it changes nothing).
+	if (valid) {
+		try {
+			const check = await api(fetch, `/api/notify/unsubscribe?${new URLSearchParams(q)}`, { redirect: 'manual' });
+			valid = check.status >= 300 && check.status < 400;
+		} catch {
+			valid = true; // The API did not answer: the button still checks it.
+		}
+	}
 	return { valid, category: CATEGORY_WORDS[q.c] ?? null };
 };
 

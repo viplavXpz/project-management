@@ -2,7 +2,7 @@
 //! Only SHA-256 hashes of session tokens are stored or passed here.
 
 use chrono::{DateTime, Utc};
-use domain::ids::{StudioId, UserId};
+use domain::ids::{RoleId, StudioId, UserId};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
@@ -23,7 +23,17 @@ pub struct NewSession<'a> {
 
 /// Create a session for an active user of the studio (errors otherwise); returns its id.
 pub async fn create<'e>(ex: impl PgExecutor<'e>, s: NewSession<'_>) -> Result<Uuid, sqlx::Error> {
-    sqlx::query_scalar("select app.auth_create_session($1, $2, $3, $4, $5, $6, $7)")
+    create_with_role(ex, s, None).await
+}
+
+/// A preview as a role: `s.preview_target` is the Admin themself and `role` the studio role the
+/// app is read as (SPEC-6).
+pub async fn create_with_role<'e>(
+    ex: impl PgExecutor<'e>,
+    s: NewSession<'_>,
+    role: Option<RoleId>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar("select app.auth_create_session($1, $2, $3, $4, $5, $6, $7, $8)")
         .bind(s.studio_id.as_uuid())
         .bind(s.user_id.as_uuid())
         .bind(s.token_hash)
@@ -31,6 +41,7 @@ pub async fn create<'e>(ex: impl PgExecutor<'e>, s: NewSession<'_>) -> Result<Uu
         .bind(s.expires_at)
         .bind(s.user_agent)
         .bind(s.preview_target.map(|u| u.as_uuid()))
+        .bind(role.map(|r| r.as_uuid()))
         .fetch_one(ex)
         .await
 }
@@ -43,11 +54,21 @@ pub struct SessionRow {
     /// The signed-in user; for a preview, the Admin.
     pub user_id: UserId,
     pub preview_target: Option<UserId>,
+    /// A role preview: the studio role the Admin reads the app as.
+    pub preview_role: Option<RoleId>,
     pub expires_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
 }
 
-type SessionTuple = (Uuid, Uuid, Uuid, Option<Uuid>, DateTime<Utc>, DateTime<Utc>);
+type SessionTuple = (
+    Uuid,
+    Uuid,
+    Uuid,
+    Option<Uuid>,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    Option<Uuid>,
+);
 
 /// The session with this token hash that is unexpired at `now`.
 pub async fn find<'e>(
@@ -56,7 +77,7 @@ pub async fn find<'e>(
     now: DateTime<Utc>,
 ) -> Result<Option<SessionRow>, sqlx::Error> {
     let row: Option<SessionTuple> = sqlx::query_as(
-        "select session_id, studio_id, user_id, preview_target_id, expires_at, last_seen_at \
+        "select session_id, studio_id, user_id, preview_target_id, expires_at, last_seen_at, preview_role_id \
          from app.auth_find_session($1, $2)",
     )
     .bind(token_hash)
@@ -64,11 +85,12 @@ pub async fn find<'e>(
     .fetch_optional(ex)
     .await?;
     Ok(row.map(
-        |(session_id, studio, user, preview, expires_at, last_seen_at)| SessionRow {
+        |(session_id, studio, user, preview, expires_at, last_seen_at, role)| SessionRow {
             session_id,
             studio_id: StudioId(studio),
             user_id: UserId(user),
             preview_target: preview.map(UserId),
+            preview_role: role.map(RoleId),
             expires_at,
             last_seen_at,
         },

@@ -1,9 +1,9 @@
 <script lang="ts">
-	let { name, onexit }: { name: string; onexit: () => void } = $props();
+	let { name, role = null, onexit }: { name: string; role?: string | null; onexit: () => void } = $props();
 </script>
 
 <div class="banner" role="status" data-testid="preview-banner">
-	<span>Viewing as {name} — read-only</span>
+	<span>{role ? `Viewing as the ${role} role` : `Viewing as ${name}`} — read-only</span>
 	<button type="button" class="btn" onclick={onexit}>Exit preview</button>
 </div>
 

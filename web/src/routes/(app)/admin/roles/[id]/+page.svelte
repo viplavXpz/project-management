@@ -4,6 +4,7 @@
 	import { api } from '$lib/api/client';
 	import { ROLE_MESSAGES } from '$lib/admin/errors';
 	import FormMessage from '$lib/ui/FormMessage.svelte';
+	import { confirmAction } from '$lib/ui/confirm.svelte';
 	import { createMutator, messageOf } from '$lib/ui/mutate.svelte';
 	import CapabilityGroups from '$lib/components/CapabilityGroups.svelte';
 
@@ -33,6 +34,15 @@
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		message = '';
+		// A role with no permissions is allowed, but rarely meant (STUDIO-7): say what it does first.
+		if (!capsFixed && caps.length === 0) {
+			const ok = await confirmAction({
+				title: 'Save a role with no permissions?',
+				body: 'People with this role will be able to sign in but will not be able to see or do anything. You can add permissions later.',
+				confirmLabel: 'Save without permissions'
+			});
+			if (!ok) return;
+		}
 		const body: Record<string, unknown> = { name: name.trim() };
 		if (!capsFixed) body.caps = caps;
 		if (data.side === 'studio' && !scopeFixed) body.project_scope = scope;
@@ -90,6 +100,9 @@
 		</p>
 	{/if}
 	<CapabilityGroups groups={data.groups} bind:selected={caps} disabled={capsFixed} />
+	{#if !capsFixed && caps.length === 0}
+		<p class="muted" data-testid="no-permissions">No permissions are ticked: people with this role will not be able to do anything.</p>
+	{/if}
 
 	{#if message}
 		<FormMessage {message} />

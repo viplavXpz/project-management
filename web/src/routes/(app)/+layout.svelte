@@ -72,7 +72,7 @@
 </script>
 
 {#if data.me.preview_of}
-	<PreviewBanner name={data.me.display_name} onexit={exitPreview} />
+	<PreviewBanner name={data.me.display_name} role={data.me.preview_of.role_name} onexit={exitPreview} />
 {/if}
 
 <LiveInvalidator />

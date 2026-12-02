@@ -4,7 +4,7 @@
  * while it is still up does not stack: it keeps one toast, counts it ("Saved (×2)") and keeps
  * it for a few seconds more.
  */
-import { findRepeat, type ToastLike } from './toast-rules';
+import { findRepeat, staleOkIds, type ToastLike } from './toast-rules';
 
 export interface Toast extends ToastLike {
 	/** Stays until the person dismisses it (`ms` of 0). */
@@ -44,6 +44,11 @@ export function toast(text: string, tone: Toast['tone'] = 'ok', ms = 3500) {
 		if (document.activeElement === document.body) document.getElementById('main')?.focus();
 	}, 400);
 	expire(id, ms);
+}
+
+/** A failure is about to be shown: take down the "saved" toasts that are still up. */
+export function dismissDone() {
+	for (const id of staleOkIds(toasts)) dismiss(id);
 }
 
 export function dismiss(id: number) {

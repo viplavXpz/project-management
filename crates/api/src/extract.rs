@@ -10,7 +10,7 @@ use db::tx::with_user;
 use domain::can::can;
 use domain::capability::Cap;
 use domain::ids::UserId;
-use domain::principal::Principal;
+use domain::principal::{Principal, Side};
 
 use crate::{AppState, cookies, error::ApiError, preview_guard::SessionCtx};
 
@@ -89,6 +89,27 @@ pub(crate) async fn principal_for_session(
             return Ok(SessionPrincipal::Gone);
         }
         principal.preview_of = Some(session.user_id);
+        // Preview as a role: the Admin's own identity, reading the app with that studio role's
+        // capabilities across every project (read-only like any preview). A role that was
+        // deleted or turned stronger than the Admin ends the preview.
+        if let Some(role_id) = session.preview_role {
+            let admin = session.user_id;
+            let role = with_user(&state.db, admin, async |c| {
+                db::roles::get_role(&mut *c, role_id).await
+            })
+            .await?;
+            let Some(role) = role.filter(|r| r.side == Side::Studio) else {
+                return Ok(SessionPrincipal::Gone);
+            };
+            let caps: domain::capability::CapSet =
+                role.caps.iter().filter_map(|k| Cap::from_key(k)).collect();
+            principal.studio_role = Some(domain::principal::RoleGrant {
+                role_id,
+                caps,
+                scope: domain::principal::ProjectScope::All,
+            });
+            principal.memberships.clear();
+        }
     }
     Ok(SessionPrincipal::Ok(principal))
 }

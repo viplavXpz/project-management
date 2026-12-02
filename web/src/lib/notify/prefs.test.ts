@@ -57,6 +57,8 @@ describe('switchState', () => {
 		const none = settings({ whatsapp: { available: false, on: false, informed: false, unreachable: false, opted_out_by_reply: false } });
 		const wa = switchState(reviews, 'whatsapp', none);
 		expect(wa?.disabled).toBe(true);
+		// CLIENT-12: nothing is sent without a phone, so the switch does not read as on.
+		expect(wa?.on).toBe(false);
 		expect(wa?.reason).toMatch(/phone number/i);
 	});
 });

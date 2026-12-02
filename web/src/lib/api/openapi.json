@@ -755,6 +755,45 @@
         }
       }
     },
+    "/api/admin/preview/role/{role_id}": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "start_role",
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "description": "The studio role to view the app as",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Role preview started (cookies set)"
+          },
+          "403": {
+            "description": "preview_read_only"
+          },
+          "404": {
+            "description": ""
+          },
+          "422": {
+            "description": "preview_needs_all_projects, preview_target_stronger, preview_role_studio_only"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/api/admin/preview/{user_id}": {
       "post": {
         "tags": [
@@ -15293,6 +15332,13 @@
           "admin_user_id": {
             "$ref": "#/components/schemas/UserId",
             "description": "The real Admin behind this preview session."
+          },
+          "role_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when the Admin previews a role rather than a person: the role's name."
           }
         }
       },

@@ -22,6 +22,7 @@
 	import MarkerLayer from '$lib/review/MarkerLayer.svelte';
 	import CommentPanel from '$lib/review/CommentPanel.svelte';
 	import Composer from '$lib/review/Composer.svelte';
+	import { keepDraft, readDraft } from '$lib/review/draft-store';
 	import ComposerSheet from '$lib/review/ComposerSheet.svelte';
 	import { leavesMarkMode, markModeAfterSave } from '$lib/review/review-rules';
 	import { createCommentStore } from '$lib/review/store.svelte';
@@ -276,6 +277,18 @@
 	let pendingSeek = $state<number | null>(null);
 	/** QA-1: text typed in a composer that was hidden (Escape, a click outside) comes back instead of vanishing. */
 	let draftText = $state('');
+	// CLIENT-6: the text also survives a sign-in (the session may end while someone types): it is
+	// kept in this tab per version and comes back, prefilled, when the composer opens again.
+	// svelte-ignore state_referenced_locally
+	const draftVersion = data.version.id;
+	let draftKept = $state(false);
+	onMount(() => {
+		draftText = readDraft(draftVersion);
+		draftKept = true;
+	});
+	$effect(() => {
+		if (draftKept) keepDraft(draftVersion, draftText);
+	});
 	/** QA-6 and P-15: a phone-sized screen and a touch pointer (read in the browser). */
 	let phone = $state(false);
 	let coarse = $state(false);
@@ -563,7 +576,15 @@
 	</div>
 
 	{#if items.length === 0}
-		<p class="card">This version has no items yet.</p>
+		<p class="card" data-testid="no-items">
+			{#if data.side === 'studio' && 'visibility' in data.version && data.version.visibility === 'shared'}
+				This version is shared but has no files, so the client sees it empty. If an Admin deleted this
+				project's media, an Admin can restore it from the project page for 30 days; otherwise add
+				files or take the version back.
+			{:else}
+				This version has no items yet.
+			{/if}
+		</p>
 	{:else}
 		<div class="layout">
 			<div class="main">

@@ -83,7 +83,7 @@
 					type="checkbox"
 					role="switch"
 					class="switch"
-					checked={settings.whatsapp.on}
+					checked={settings.whatsapp.on && settings.whatsapp.available}
 					disabled={!settings.whatsapp.available || readOnly}
 					onchange={(e) => setWhatsapp(e.currentTarget)}
 					aria-describedby="wa-status"

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeat, toastLift, toastText } from './toast-rules';
+import { findRepeat, staleOkIds, toastLift, toastText } from './toast-rules';
 
 describe('toast_rules', () => {
 	const list = [
@@ -23,5 +23,16 @@ describe('toast_rules', () => {
 		// A bar scrolled into the middle of the page does not count; neither does one below the fold.
 		expect(toastLift([{ top: 300, bottom: 400 }, { top: 900, bottom: 960 }], 812)).toBe(0);
 		expect(toastLift([], 812)).toBe(0);
+	});
+});
+
+describe('stale_done_toasts', () => {
+	it('lists the done toasts only, so a failure clears "saved" and keeps itself (STUDIO-10)', () => {
+		const list = [
+			{ id: 1, text: 'Milestone saved.', tone: 'ok' as const },
+			{ id: 2, text: 'Could not save', tone: 'error' as const },
+			{ id: 3, text: 'Heads up', tone: 'warning' as const }
+		];
+		expect(staleOkIds(list)).toEqual([1]);
 	});
 });

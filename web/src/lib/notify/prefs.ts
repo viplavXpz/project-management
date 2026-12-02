@@ -37,7 +37,7 @@ export function switchState(row: CategoryRow, channel: ChannelKey, s: NotifySett
 		}
 	}
 	if (channel === 'whatsapp' && !s.whatsapp.available) {
-		return { on: value, disabled: true, reason: 'WhatsApp needs a phone number on your account.' };
+		return { on: false, disabled: true, reason: 'WhatsApp needs a phone number on your account.' };
 	}
 	if (channel === 'whatsapp' && !s.whatsapp.on) {
 		return { on: value, disabled: false, reason: 'WhatsApp is turned off for you above, so none are sent.' };

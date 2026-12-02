@@ -19,11 +19,26 @@
 	let ready = $state(false);
 	onMount(() => (ready = true));
 
-	// A sensible default role: the first one that is not the Admin role.
+	// A freelancer signs in with a code, so the API only gives them a role limited to assigned
+	// projects (never Admin or Lead): the list says so instead of offering roles it will refuse.
+	const roles = $derived(
+		freelancer ? data.roles.filter((r) => r.project_scope === 'assigned' && !r.caps_fixed) : data.roles
+	);
+	const picked = $derived(data.roles.find((r) => r.id === roleId));
+
+	// A sensible default role: the first one that is not the Admin role (and, for a freelancer,
+	// one they may hold).
 	$effect(() => {
-		if (!roleId && data.roles.length > 0) {
-			roleId = (data.roles.find((r) => !r.caps_fixed) ?? data.roles[0]).id;
+		if (roles.length > 0 && !roles.some((r) => r.id === roleId)) {
+			roleId = (roles.find((r) => !r.caps_fixed) ?? roles[0]).id;
 		}
+	});
+
+	// Staff sign in with Google, so a phone number or the built-in Freelancer role can only mean
+	// a freelancer with an end date: the box is ticked for them (STUDIO-4, STUDIO-6).
+	$effect(() => {
+		const value = identifier.trim();
+		if ((value && !value.includes('@')) || picked?.builtin_key === 'freelancer') freelancer = true;
 	});
 
 	// Access ends at the end of a studio (IST) day: today in India is the earliest choice.
@@ -46,6 +61,13 @@
 				}),
 			{
 				done: `Invitation sent to ${who}.`,
+				messages: {
+					workspace_email_required:
+						'That email is not on the company domain, so this person can only join as a freelancer. The freelancer box is ticked: choose when their access ends.'
+				},
+				onSettled: (r) => {
+					if (r.status === 'error' && r.code === 'workspace_email_required') freelancer = true;
+				},
 				invalidate: false,
 				onOk: () => goto('/admin/people', { invalidateAll: true })
 			}
@@ -82,10 +104,13 @@
 
 	<label for="role">Role</label>
 	<select id="role" class="field" bind:value={roleId}>
-		{#each data.roles as r (r.id)}
+		{#each roles as r (r.id)}
 			<option value={r.id}>{r.name}</option>
 		{/each}
 	</select>
+	{#if freelancer}
+		<p class="muted small">Freelancers only get roles limited to the projects they are assigned to.</p>
+	{/if}
 
 	<label class="check">
 		<input type="checkbox" bind:checked={freelancer} />

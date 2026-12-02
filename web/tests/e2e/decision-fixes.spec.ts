@@ -306,13 +306,14 @@ test('a_client_decision_is_tagged_client_in_the_studio_history', async ({ page, 
 	);
 });
 
-test('the_studio_ui_reads_instants_in_en_gb_and_india_time', async ({ page }) => {
+test('the_studio_ui_reads_instants_in_en_gb_in_the_viewers_zone_with_its_label', async ({ page }) => {
 	await signInAs(page, seed.lead_email);
 	await fixture(page, 'sent');
 	await open(page);
-	// "Sent on 30 Nov 2026, 16:37": day first, 24-hour clock, never "Nov 30, 2026, 4:37 PM".
+	// "Sent on 30 Nov 2026, 16:37 IST" (the viewer's own zone, labelled; SPEC-5): day first,
+	// 24-hour clock, never "Nov 30, 2026, 4:37 PM".
 	const status = (await page.getByTestId('plan-status').innerText()).replace(/\s+/g, ' ');
-	expect(status).toMatch(/Sent on \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}:/);
+	expect(status).toMatch(/Sent on \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} [A-Z][A-Za-z+\d:]*:/);
 	expect(status).not.toMatch(/\b[AP]M\b/);
 });
 

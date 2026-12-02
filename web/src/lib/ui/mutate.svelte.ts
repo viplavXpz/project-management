@@ -22,7 +22,7 @@
 import { getContext, setContext, tick, untrack } from 'svelte';
 import { invalidateAll } from '$app/navigation';
 import { errorText } from '$lib/admin/errors';
-import { toast } from './toast.svelte';
+import { dismissDone, toast } from './toast.svelte';
 
 export const NETWORK_ERROR = 'We could not reach the server. Check your connection and try again.';
 /** A change the person confirmed in a dialog, then skipped because another save was still running. */
@@ -196,6 +196,7 @@ export function createMutator(): Mutator {
 			code = null;
 		}
 		const message = await errorText(res.clone(), options.messages);
+		dismissDone();
 		if (isStale(res.status, code)) await reload();
 		return { status: 'error', message, code, res };
 	}

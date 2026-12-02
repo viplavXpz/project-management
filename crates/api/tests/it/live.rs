@@ -725,8 +725,13 @@ async fn eleventh_stream_closes_the_oldest(pool: PgPool) {
     }
     assert_eq!(w.hub.open_streams(), 10);
     let _eleventh = w.open(w.client).await;
-    let (ended, _) = streams[0].ends_within(Duration::from_secs(5)).await;
+    let (ended, seen) = streams[0].ends_within(Duration::from_secs(5)).await;
     assert!(ended, "the oldest stream must close");
+    // RACE-5: it says why, so the tab does not reconnect at once and evict another in a loop.
+    assert!(
+        names(&seen).contains(&"replaced".to_string()),
+        "the evicted stream says it was replaced: {seen:?}"
+    );
     let (ended, _) = streams[1].ends_within(Duration::from_millis(700)).await;
     assert!(!ended, "the others stay open");
     assert_eq!(w.hub.open_streams(), 10);

@@ -10,7 +10,7 @@ use domain::ids::{ProjectId, UserId};
 use domain::principal::{Principal, Side};
 use serde::Serialize;
 
-use crate::{AppState, error::ApiError, extract::Authed};
+use crate::{AppState, error::ApiError, extract::Authed, preview_guard::SessionCtx};
 
 pub fn router() -> Router<AppState> {
     Router::new().route("/api/me", get(me))
@@ -20,6 +20,8 @@ pub fn router() -> Router<AppState> {
 pub struct PreviewInfo {
     /// The real Admin behind this preview session.
     pub admin_user_id: UserId,
+    /// Set when the Admin previews a role rather than a person: the role's name.
+    pub role_name: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -58,9 +60,10 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
             .iter()
             .map(|(id, grant)| (*id, keys(&grant.caps)))
             .collect(),
-        preview_of: p
-            .preview_of
-            .map(|admin_user_id| PreviewInfo { admin_user_id }),
+        preview_of: p.preview_of.map(|admin_user_id| PreviewInfo {
+            admin_user_id,
+            role_name: None,
+        }),
     }
 }
 
@@ -72,13 +75,26 @@ pub fn build_me(p: &Principal, display_name: String) -> MeResponse {
 async fn me(
     State(state): State<AppState>,
     Authed(p): Authed,
+    session: Option<axum::Extension<SessionCtx>>,
 ) -> Result<Json<MeResponse>, ApiError> {
     let name = with_user(&state.db, p.user_id, async |c| {
         db::users::display_name(c, p.user_id).await
     })
     .await?
     .ok_or(ApiError::SignedOut)?;
-    Ok(Json(build_me(&p, name)))
+    let mut me = build_me(&p, name);
+    // A role preview names the role (the person shown is the Admin themself).
+    if let (Some(info), Some(role)) = (
+        me.preview_of.as_mut(),
+        session.and_then(|s| s.0.0.preview_role),
+    ) {
+        info.role_name = with_user(&state.db, p.user_id, async |c| {
+            db::roles::get_role(&mut *c, role).await
+        })
+        .await?
+        .map(|r| r.name);
+    }
+    Ok(Json(me))
 }
 
 /// This module's slice of the OpenAPI contract (merged in `crate::openapi`).
