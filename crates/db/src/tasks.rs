@@ -408,11 +408,11 @@ pub async fn delete_returning(
     id: TaskId,
     now: DateTime<Utc>,
 ) -> Result<(TaskOutcome, Option<UserId>), sqlx::Error> {
-    let Some((task, _)) = lock_task(conn, id).await? else {
+    let Some((task, parent)) = lock_task(conn, id).await? else {
         return Ok((TaskOutcome::NotFound, None));
     };
     let before = task.assignee_user_id;
-    let out = delete_locked(conn, id, task, now).await?;
+    let out = delete_locked(conn, id, task, parent.project_id, now).await?;
     Ok((out, before))
 }
 
@@ -420,8 +420,11 @@ async fn delete_locked(
     conn: &mut PgConnection,
     id: TaskId,
     task: TaskRow,
+    project: ProjectId,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
+    // The time the milestone finishes at is read after the project lock (RACE-1).
+    let now = crate::history::after_lock(conn, project, now).await?;
     // Removing the last open task finishes the milestone just as completing it would.
     let others: i64 =
         sqlx::query_scalar("select count(*) from app.tasks where milestone_id = $1 and id <> $2")
@@ -449,9 +452,11 @@ pub async fn set_status(
     status: WorkStatus,
     now: DateTime<Utc>,
 ) -> Result<TaskOutcome, sqlx::Error> {
-    let Some((task, _)) = lock_task(conn, id).await? else {
+    let Some((task, parent)) = lock_task(conn, id).await? else {
         return Ok(TaskOutcome::NotFound);
     };
+    // The time the milestone finishes at is read after the project lock (RACE-1).
+    let now = crate::history::after_lock(conn, parent.project_id, now).await?;
     if status == WorkStatus::Done
         && completes_unconfirmed_delivery(conn, task.milestone_id, id).await?
     {
