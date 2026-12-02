@@ -1,0 +1,244 @@
+# The demo stack: the whole product on one laptop at http://localhost:8088, with sample data, no
+# outside service and no real message. Use demo\start.cmd, reset.cmd and stop.cmd, not this file
+# directly. It shares nothing with the real stack (project `xperienz`): own names, network, volumes.
+name: xperienz-demo
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "5m", max-file: "2" }
+
+x-storage: &storage
+  STORAGE_PROVIDER: s3
+  STORAGE_ENDPOINT: http://garage:3900
+  STORAGE_PUBLIC_ENDPOINT: http://localhost:8088
+  STORAGE_REGION: garage
+  STORAGE_BUCKET: demo-media
+  STORAGE_ACCESS_KEY_ID: ${S3_KEY_ID:?run demo/start.cmd}
+  STORAGE_SECRET_ACCESS_KEY: ${S3_SECRET:?run demo/start.cmd}
+  STORAGE_PATH_STYLE: "true"
+
+x-worker: &worker
+  <<: *common
+  image: xperienz-demo-worker
+  stop_grace_period: 15s
+  oom_score_adj: 500
+  pids_limit: 256
+  read_only: true
+  tmpfs: ["/tmp:size=256m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  depends_on:
+    postgres: { condition: service_healthy }
+
+x-worker-env: &worker-env
+  <<: *storage
+  WORKER_DATABASE_URL: postgres://xp_worker:${WORKER_DB_PASSWORD}@postgres:5432/xperienz
+  SCRATCH_MAX_BYTES: "8589934592"
+  SCRATCH_MIN_FREE_BYTES: "2147483648"
+  RUST_LOG: info
+
+x-server-env: &server-env
+  <<: *storage
+  APP_ORIGIN: http://localhost:8088
+  MIGRATOR_DATABASE_URL: postgres://xp_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/xperienz
+  APP_DATABASE_URL: postgres://xp_app:${APP_DB_PASSWORD}@postgres:5432/xperienz
+  NOTIFIER_DATABASE_URL: postgres://xp_notifier:${NOTIFIER_DB_PASSWORD}@postgres:5432/xperienz
+  OTP_HMAC_SECRET: ${OTP_HMAC_SECRET}
+  NOTIFY_UNSUBSCRIBE_SECRET: ${NOTIFY_UNSUBSCRIBE_SECRET}
+  # Stand-ins (deploy/demo/app): nothing leaves this machine.
+  GOOGLE_CLIENT_ID: demo
+  GOOGLE_CLIENT_SECRET: demo
+  GOOGLE_WORKSPACE_DOMAIN: xperienz.example
+  EMAIL_PROVIDER: capture
+  WHATSAPP_PROVIDER: fake
+  WHATSAPP_OTP_TEMPLATE: xp_sign_in_code
+  WHATSAPP_INVITE_TEMPLATE: xp_invitation
+  WHATSAPP_PROJECT_INVITE_TEMPLATE: xp_project_invitation
+  NOTIFY_EMAIL: "on"
+  NOTIFY_WHATSAPP: "on"
+  TRUST_PROXY: "true"
+  RUST_LOG: info,tower_http=warn
+
+services:
+  postgres:
+    <<: *common
+    image: xperienz-demo-postgres
+    container_name: xperienz-demo-postgres
+    # The product's image without its backup archive: there is nothing here worth a backup.
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf", "-c", "archive_mode=off", "-c", "max_wal_size=256MB"]
+    stop_grace_period: 30s
+    mem_limit: 512m
+    shm_size: 128m
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD}
+      NOTIFIER_DB_PASSWORD: ${NOTIFIER_DB_PASSWORD}
+      WATCHDOG_DB_PASSWORD: ${WATCHDOG_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ../initdb-prod:/docker-entrypoint-initdb.d:ro
+      - ../../scripts:/checks:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d xperienz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  garage:
+    <<: *common
+    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    container_name: xperienz-demo-garage
+    mem_limit: 384m
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage_meta:/var/lib/garage/meta
+      - garage_data:/var/lib/garage/data
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+      GARAGE_ALLOW_WORLD_READABLE_SECRETS: "true"
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *common
+    image: xperienz-demo-api
+    container_name: xperienz-demo-api
+    init: true
+    stop_grace_period: 20s
+    mem_limit: 384m
+    environment: *server-env
+    volumes: ["capture:/capture"]
+    healthcheck:
+      test: ["CMD", "xp-demo", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    depends_on:
+      postgres: { condition: service_healthy }
+      garage: { condition: service_healthy }
+
+  notifier:
+    <<: *common
+    image: xperienz-demo-api
+    container_name: xperienz-demo-notifier
+    command: ["xp-demo", "notifier"]
+    init: true
+    mem_limit: 128m
+    environment:
+      <<: *server-env
+      NOTIFY_REPLY_TO: studio@xperienz.example
+      NOTIFIER_HEARTBEAT_FILE: /tmp/xp-notifier-heartbeat
+    volumes: ["capture:/capture"]
+    healthcheck:
+      test: ["CMD", "xp-demo", "notifier-healthcheck"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    <<: *common
+    image: xperienz-demo-web
+    container_name: xperienz-demo-web
+    init: true
+    stop_grace_period: 10s
+    mem_limit: 320m
+    environment:
+      ORIGIN: http://localhost:8088
+      API_BASE_URL: http://api:8080
+      PORT: "3000"
+      STORAGE_ORIGINS: http://localhost:8088
+      CSP_ALLOW_HTTP_STORAGE: "1"
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  worker-general:
+    <<: *worker
+    container_name: xperienz-demo-worker-general
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 4
+    networks: [default, render]
+    volumes: ["scratch:/scratch", "render_scratch:/render-scratch"]
+    environment:
+      <<: *worker-env
+      WORKER_POOL: general
+      WORKER_ID: worker-general
+      WORKER_CONCURRENCY: "2"
+      SCRATCH_DIR: /scratch/general
+      TOOL_THREADS: "2"
+      RENDER_URL: http://render:8090
+      RENDER_SCRATCH_DIR: /render-scratch
+      RENDER_SECRET: ${RENDER_SECRET}
+
+  worker-video:
+    <<: *worker
+    container_name: xperienz-demo-worker-video
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 6
+    volumes: ["scratch:/scratch"]
+    environment:
+      <<: *worker-env
+      WORKER_POOL: video
+      WORKER_ID: worker-video
+      WORKER_CONCURRENCY: "1"
+      SCRATCH_DIR: /scratch/video
+      TOOL_THREADS: "6"
+
+  render:
+    <<: *common
+    image: xperienz-demo-render
+    container_name: xperienz-demo-render
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    cpus: 3
+    pids_limit: 256
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [render]
+    environment:
+      SCRATCH_ROOT: /render-scratch
+      RENDER_SECRET: ${RENDER_SECRET}
+    volumes: ["render_scratch:/render-scratch:ro"]
+
+  caddy:
+    <<: *common
+    image: caddy:2.11@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    container_name: xperienz-demo-caddy
+    mem_limit: 128m
+    ports: ["127.0.0.1:8088:8088"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./door:/door:ro
+      - capture:/capture:ro
+
+networks:
+  default:
+  render: { internal: true }
+
+volumes:
+  pgdata:
+  garage_meta:
+  garage_data:
+  scratch:
+  render_scratch:
+  capture:

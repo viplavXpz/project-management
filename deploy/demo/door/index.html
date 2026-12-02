@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xperienz demo</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="door.css">
+<script src="door.js" defer></script>
+</head>
+<body>
+<header class="top">
+	<img src="favicon.svg" alt="" width="28" height="28">
+	<strong>Xperienz</strong>
+	<span class="tag">Demo, sample data</span>
+	<nav aria-label="Demo">
+		<button type="button" data-tab="people" aria-pressed="true">People</button>
+		<button type="button" data-tab="messages" aria-pressed="false">Messages <span id="count" class="count"></span></button>
+	</nav>
+</header>
+<main>
+	<section id="people">
+		<h1>Who would you like to be?</h1>
+		<p class="lead">Every brand and person here is made up. Choosing someone signs you in as them, in a second tab. No email or WhatsApp message leaves this computer. <span id="reset"></span></p>
+		<p id="problem" class="problem" role="alert" hidden></p>
+		<div id="groups"><p>Loading&hellip;</p></div>
+	</section>
+	<section id="messages" hidden>
+		<h1>Messages</h1>
+		<p class="lead">The emails and WhatsApp messages the product would have sent, newest first. New ones appear by themselves.</p>
+		<div class="filter"><label for="who">To</label> <select id="who"><option value="">Everyone</option></select></div>
+		<div class="mail">
+			<ul id="list" aria-label="Messages"></ul>
+			<article id="one" aria-live="polite"><p class="quiet">Choose a message to read it.</p></article>
+		</div>
+	</section>
+</main>
+</body>
+</html>

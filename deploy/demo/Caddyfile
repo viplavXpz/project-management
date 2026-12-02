@@ -1,0 +1,71 @@
+# The demo's one origin, http://localhost:8088: the product, the stored media and the demo door.
+{
+	admin off
+	auto_https off
+}
+
+:8088 {
+	encode {
+		match {
+			not path /api/live /demo-media/*
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type image/svg+xml*
+		}
+	}
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# ---- The demo door (static; not part of the product)
+	redir /demo /demo/
+	handle /demo/data/* {
+		uri strip_prefix /demo/data
+		root * /capture
+		header Cache-Control "no-store"
+		file_server
+	}
+	handle_path /demo/* {
+		root * /door
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' blob:; frame-ancestors 'none'"
+		file_server
+	}
+	# People sign in through the door: there is no Google here. The seed uses the real route.
+	@google {
+		path /api/auth/google/start
+		not header X-Demo-Seed 1
+	}
+	redir @google /demo/ 302
+
+	# ---- Stored media (Garage), addressed path-style by signed links
+	@storage path /demo-media /demo-media/* /demo-golden /demo-golden/*
+	handle @storage {
+		reverse_proxy garage:3900 {
+			header_up -Cookie
+		}
+	}
+
+	handle /api/live {
+		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		reverse_proxy api:8080 {
+			flush_interval -1
+		}
+	}
+	handle /api/* {
+		header Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
+		reverse_proxy api:8080 {
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
+	}
+	handle {
+		reverse_proxy web:3000 {
+			lb_try_duration 30s
+			lb_try_interval 250ms
+		}
+	}
+}

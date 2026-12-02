@@ -8,7 +8,7 @@
 //!
 //! It refuses to start on anything but a localhost origin.
 //!
-//! `xp-demo api | healthcheck | notifier | notifier-healthcheck | migrate | bootstrap <email> <name>`
+//! `xp-demo api | healthcheck | notifier | notifier-healthcheck | migrate | bootstrap <email> <name> | bucket <origin>`
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -194,6 +194,24 @@ async fn bootstrap(email: &str, name: &str) -> Res<()> {
     Ok(())
 }
 
+/// CORS and lifecycle rules of the demo's bucket (Garage's CLI has no command for them).
+async fn bucket(origin: &str) -> Res<()> {
+    local_only(origin)?;
+    let env = |k: &str| std::env::var(k);
+    let config = storage::S3Config {
+        endpoint: env("STORAGE_ENDPOINT")?,
+        public_endpoint: env("STORAGE_PUBLIC_ENDPOINT")?,
+        region: env("STORAGE_REGION")?,
+        bucket: env("STORAGE_BUCKET")?,
+        access_key_id: env("STORAGE_ACCESS_KEY_ID")?,
+        secret_access_key: env("STORAGE_SECRET_ACCESS_KEY")?,
+        path_style: true,
+    };
+    S3Store::new(&config).await?.ensure_bucket_dev(&[origin]).await?;
+    println!("bucket ready");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -209,8 +227,9 @@ async fn main() -> ExitCode {
         ["notifier"] => run_notifier().await,
         ["notifier-healthcheck"] => notifier_health(),
         ["migrate"] => async { Ok(db::migrate(&owner().await?).await?) }.await,
+        ["bucket", origin] => bucket(origin).await,
         ["bootstrap", email, name] => bootstrap(email, name).await,
-        _ => Err("usage: xp-demo api|healthcheck|notifier|notifier-healthcheck|migrate|bootstrap <email> <name>".into()),
+        _ => Err("usage: xp-demo api|healthcheck|notifier|notifier-healthcheck|migrate|bootstrap <email> <name>|bucket <origin>".into()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,

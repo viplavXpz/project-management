@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8">
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+// The demo's 3D models: the same products as scenes.js, in real units (1 scene unit = 50 mm).
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import * as S from './scenes.js';
+const tex = (c, srgb = true) => { const t = new THREE.CanvasTexture(c); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 8; return t; };
+const lin = (a) => new THREE.Color().setRGB(...a, THREE.LinearSRGBColorSpace);
+const phys = (o) => new THREE.MeshPhysicalMaterial(o), std = (o) => new THREE.MeshStandardMaterial(o);
+const mesh = (name, g, m, y = 0, x = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.name = name; o.position.set(x, y, z); return o; };
+/** A turned shape: [radius, height] points with rounded corners. */
+const lathe = (pts) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 96);
+const puck = (h, r, k) => { const p = [[0.0001, -h]]; for (let i = 0; i <= 8; i++) { const a = -Math.PI / 2 + i * Math.PI / 16; p.push([r - k + k * Math.cos(a), -h + k + k * Math.sin(a)]); } for (let i = 0; i <= 8; i++) { const a = i * Math.PI / 16; p.push([r - k + k * Math.cos(a), h - k + k * Math.sin(a)]); } p.push([0.0001, h]); return lathe(p); };
+function brushed() { const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, 512, 512); for (let i = 0; i < 2600; i++) { const g = 60 + ((i * 7919) % 70); x.fillStyle = `rgba(0,${g},255,.35)`; x.fillRect(0, (i * 197) % 512, 512, 1); } return c; }
+function wood(a, b) { const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); x.fillStyle = a; x.fillRect(0, 0, 1024, 1024); x.strokeStyle = b; for (let i = 0; i < 150; i++) { x.globalAlpha = .08 + ((i * 37) % 10) / 40; x.lineWidth = 1 + (i * 13) % 5; x.beginPath(); for (let X = 0; X <= 1024; X += 32) x.lineTo(X, i * 7 + 9 * Math.sin(X / 170 + i * .12) + 4 * Math.sin(X / 47 + i)); x.stroke(); } return c; }
+function juniper(look) {
+  const g = new THREE.Group(); g.name = 'Juniper 50 ml';
+  g.add(mesh('Glass', new RoundedBoxGeometry(1.28, 1.68, .6, 10, .085), phys({ name: 'Glass', color: 0xffffff, roughness: .02, transmission: 1, thickness: .25, ior: 1.5, attenuationColor: new THREE.Color(.82, .95, .9), attenuationDistance: 3 }), .86));
+  g.add(mesh('Juice', new RoundedBoxGeometry(1.11, 1.40, .43, 6, .04), phys({ name: 'Juice', color: lin([.03, .27, .115]), roughness: .12, clearcoat: 1, clearcoatRoughness: .05 }), .90));
+  const c = S.LABELS.juniper(), x = c.getContext('2d'); x.globalCompositeOperation = 'source-in'; x.fillStyle = '#f7f3e8'; x.fillRect(0, 0, 1024, 1024); x.globalCompositeOperation = 'destination-over'; x.fillStyle = 'rgba(247,243,232,.004)'; x.fillRect(0, 0, 1024, 1024);
+  g.add(mesh('Print', new THREE.PlaneGeometry(look.params[0], look.params[0]), std({ name: 'Print', map: tex(c), alphaTest: .4, roughness: .4 }), .86, 0, .3015));
+  const gold = std({ name: 'Collar', color: lin([.93, .80, .60]), metalness: 1, roughness: .18 });
+  g.add(mesh('Collar', puck(.05, .205, .012), gold, 1.752), mesh('Collar ring', puck(.018, .26, .01), gold, 1.725));
+  const metal = look.params[1] > .9, cap = lin(look.colors[1]);
+  g.add(mesh('Cap', puck(.275, .285, .035), metal ? std({ name: 'Cap, brushed metal', color: cap, metalness: 1, roughness: 1, metalnessMap: null, roughnessMap: tex(brushed(), false) }) : phys({ name: 'Cap, black', color: cap, roughness: .35, clearcoat: .6 }), 2.085));
+  return g;
+}
+function jar(look) {
+  const g = new THREE.Group(); g.name = 'Tea jar'; const glaze = document.createElement('canvas'); glaze.width = 2048; glaze.height = 1024; const x = glaze.getContext('2d'); x.fillStyle = '#' + lin(look.colors[0]).getHexString(); x.fillRect(0, 0, 2048, 1024); x.fillStyle = 'rgba(20,40,30,.55)';
+  for (let i = 0; i < 900; i++) { const r = 2 + (i * 31) % 7; x.beginPath(); x.ellipse((i * 1277) % 2048, (i * 733) % 1024, r, r * .7, i, 0, 7); x.fill(); } const s = look.params[0] / (.68 * 2 * Math.PI) * 2048; x.drawImage(S.LABELS.tove(), 1536 - s / 2, 512 - s * .52, s, s * 1.02);
+  const body = [[0.0001, 0], [.55, 0], [.64, .03], [.68, .12], [.68, 1.45], [.65, 1.55], [.56, 1.62], [.52, 1.64], [.52, 1.71], [.0001, 1.71]];
+  g.add(mesh('Jar', lathe(body), phys({ name: 'Glaze', map: tex(glaze), roughness: .2, clearcoat: .8, clearcoatRoughness: .1 })));
+  const lid = std({ name: 'Lid, oak', map: tex(wood('#9a6a42', '#4f2f18')), roughness: .45 }); g.add(mesh('Lid', puck(.10, .585, .03), lid, 1.80), mesh('Neck', puck(.07, .09, .02), lid, 1.94), mesh('Knob', new THREE.SphereGeometry(.14, 48, 32), lid, 2.06)); return g;
+}
+const MODELS = { 'juniper-bottle-v1': () => juniper(S.J1), 'juniper-bottle-v2': () => juniper(S.J2), 'tove-jar-model': () => jar(S.T2) };
+window.models = Object.keys(MODELS);
+window.model = async (n, url) => { const root = new THREE.Group(); root.name = n; const m = MODELS[n](); m.scale.setScalar(.05); root.add(m); root.updateMatrixWorld(true); const b = await new GLTFExporter().parseAsync(root, { binary: true, maxTextureSize: 2048 }); await fetch(url, { method: 'POST', body: b }); return b.byteLength; };
+window.ready = true;
+</script>

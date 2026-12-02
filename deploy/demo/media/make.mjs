@@ -26,7 +26,8 @@ const server = http.createServer(async (q, s) => {
 		await sink(Buffer.concat(b));
 		return s.end('ok');
 	}
-	const f = path.join(here, path.basename(q.url.split('?')[0]));
+	const u = q.url.split('?')[0];
+	const f = u.startsWith('/three/') && !u.includes('..') ? path.join(web, 'node_modules', u) : path.join(here, path.basename(u));
 	if (!fs.existsSync(f)) { s.statusCode = 404; return s.end(); }
 	s.setHeader('content-type', f.endsWith('.js') ? 'text/javascript' : 'text/html');
 	s.end(fs.readFileSync(f));
@@ -38,7 +39,18 @@ page.on('console', (m) => ['error', 'info'].includes(m.type()) && console.error(
 page.on('pageerror', (e) => console.error(e.message));
 await page.goto(`http://127.0.0.1:${server.address().port}/page.html`);
 await page.waitForFunction('window.ready');
+const glb = await browser.newPage();
+glb.on('pageerror', (e) => console.error(e.message));
+async function models() {
+	await glb.goto(`http://127.0.0.1:${server.address().port}/glb.html`);
+	await glb.waitForFunction('window.ready');
+	return glb.evaluate('models');
+}
 const names = await page.evaluate('names');
+for (const n of await models()) if (want(n, n + '.glb')) {
+	sink = (b) => fs.writeFileSync(path.join(out, n + '.glb'), b);
+	console.log(n + '.glb', await glb.evaluate((a) => model(...a), [n, '/out']));
+}
 const [W, H] = draft ? [960, 540] : [3840, 2160];
 for (const n of names.stills) if (want(n, n + '.png')) {
 	sink = (b) => fs.writeFileSync(path.join(out, n + '.png'), b);
