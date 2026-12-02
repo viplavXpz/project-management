@@ -114,7 +114,7 @@
 	.name {
 		min-width: 0;
 		hyphens: auto;
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 		font: var(--t-strong);
 		color: var(--text-strong);
 	}

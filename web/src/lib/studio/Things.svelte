@@ -242,7 +242,7 @@
 	.text {
 		min-width: 0;
 		hyphens: auto;
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 	}
 	.what {
 		font: var(--t-strong);

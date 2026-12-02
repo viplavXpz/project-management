@@ -32,7 +32,8 @@ export function isStudioComment(c: Comment): c is CommentStudio {
 
 /** Who wrote it, as this audience reads it. */
 export function authorName(c: Comment): string {
-	return isStudioComment(c) ? c.author.name : c.author_name;
+	const name = isStudioComment(c) ? c.author.name : c.author_name;
+	return name === 'the studio' ? 'The studio' : name;
 }
 
 /** A client draft (client side) or a logged, unrecorded comment (studio side): not sent yet. */

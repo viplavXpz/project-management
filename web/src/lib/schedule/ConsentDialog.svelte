@@ -79,7 +79,7 @@
 		{/if}
 		{#each sentences as s (s)}<p>{s}</p>{/each}
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn secondary" onclick={close}>Cancel</button>
+			<button type="button" class="btn quiet" onclick={close}>Cancel</button>
 			<button
 				type="button"
 				class="btn"

@@ -14,7 +14,7 @@
 	 * ```svelte
 	 * <Dialog bind:open title="Delete this plan?" description="This cannot be undone.">
 	 *   <div class="ui-dialog__actions">
-	 *     <button class="btn secondary" onclick={() => (open = false)}>Cancel</button>
+	 *     <button class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 	 *     <button class="btn danger" onclick={remove}>Delete</button>
 	 *   </div>
 	 * </Dialog>

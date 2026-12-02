@@ -357,7 +357,7 @@
 						{#if row.kind === 'person'}
 							{#if row.isFreelancer}
 								<div class="row-note muted">
-									Freelancer{row.accessEndsOn ? ` · until ${formatDay(row.accessEndsOn)}` : ''}
+									Freelancer{row.accessEndsOn ? ` until ${formatDay(row.accessEndsOn)}` : ''}
 								</div>
 							{/if}
 							{#if row.overbooked.length}

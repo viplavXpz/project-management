@@ -17,7 +17,7 @@ export const CATEGORIES: Record<CategoryKey, { label: string; description: strin
 	delivery: { label: 'Final files', description: 'Your final files are ready, or were taken back.', side: 'client' },
 	recorded_for_you: {
 		label: 'Decisions recorded for you',
-		description: 'The studio wrote down a decision on your behalf.',
+		description: 'The studio wrote down an answer you gave outside the portal.',
 		side: 'client'
 	},
 	studio_notes: { label: 'Notes from the studio', description: 'A note from your project contact.', side: 'client' },

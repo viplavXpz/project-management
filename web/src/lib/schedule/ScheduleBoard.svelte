@@ -473,6 +473,9 @@
 	}
 	/* D13: phones get the list. The timeline is not drawn there (it measures zero width). */
 	@media (max-width: 767px) {
+		.clash {
+			grid-template-columns: auto minmax(0, 1fr) auto;
+		}
 		.timeline-only {
 			display: none !important;
 		}

@@ -49,15 +49,15 @@
 	}
 </script>
 
-<section class="addresses" aria-labelledby="addresses-{versionId}" data-testid="addresses-picker">
-	<h3 id="addresses-{versionId}">{readOnly ? 'What the client asked for' : 'This version addresses'}</h3>
+<section class="addresses" class:room={readOnly} aria-labelledby="addresses-{versionId}" data-testid="addresses-picker">
+	<h3 id="addresses-{versionId}">{readOnly ? 'What the client asked for' : 'What this version fixes'}</h3>
 	{#if loadError}
 		<p class="muted">{loadError}</p>
 	{:else if view}
 		{#if !view.editable}
 			<p class="muted">
 				{view.reason === 'version_frozen'
-					? 'This version was shared: the changes it addresses are fixed.'
+					? 'This version was shared, so this list is closed.'
 					: 'This project is archived.'}
 			</p>
 		{/if}
@@ -81,8 +81,8 @@
 								onchange={(e) => toggle(c.comment_id, (e.currentTarget as HTMLInputElement).checked)}
 							/>
 							<span>
-								{c.number ? `#${c.number}` : 'Comment'} · {c.slot_name}: {c.body}
-								{#if c.assigned_to_me}<span class="mine"> · assigned to you</span>{/if}
+								{c.number ? `${c.number}. ` : ''}{c.body}
+								{#if c.assigned_to_me}<span class="mine">, yours</span>{/if}
 							</span>
 						</label>
 						{/if}
@@ -95,7 +95,7 @@
 </section>
 
 <style>
-	.addresses {
+	.addresses.room {
 		padding: 0 var(--space-4) var(--space-3);
 		border-bottom: 1px solid var(--border);
 	}

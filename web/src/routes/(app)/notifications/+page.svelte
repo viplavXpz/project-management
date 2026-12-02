@@ -111,8 +111,9 @@
 		align-items: center;
 		margin-bottom: var(--space-4);
 	}
-	.filter .input {
-		min-width: 14rem;
+	.filter label {
+		flex: 0 1 20rem;
+		min-width: 0;
 	}
 	.paging {
 		display: flex;

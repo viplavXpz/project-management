@@ -213,7 +213,7 @@
 				<div class="renumber">
 					<label for="{uid}-base">Number them as</label>
 					<input id="{uid}-base" class="input" type="text" maxlength={MAX_ITEM_NAME} autocomplete="off" bind:value={base} />
-					<button type="button" class="btn secondary" onclick={renumber}>Renumber</button>
+					<button type="button" class="btn quiet" onclick={renumber}>Renumber</button>
 				</div>
 			{/if}
 			<ol class="names">
@@ -243,7 +243,7 @@
 				<button type="submit" class="btn" data-testid="start-named-upload">
 					Upload {staged.length === 1 ? 'the file' : `${staged.length} files`}
 				</button>
-				<button type="button" class="btn secondary" onclick={cancelNaming}>Choose other files</button>
+				<button type="button" class="btn quiet" onclick={cancelNaming}>Choose other files</button>
 			</div>
 		</form>
 	{/if}

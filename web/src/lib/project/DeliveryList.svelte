@@ -283,7 +283,7 @@
 	{#if s.can.upload && !s.archived && !s.readOnly && !open}
 		<div class="start">
 			{#if s.deliveryMilestone}
-				<button class="btn" type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
+				<button class="btn" class:quiet={s.finals.length > 0} type="button" aria-disabled={busy} onclick={() => startFinal(s.deliveryMilestone!.id)}>
 					{s.finals.length === 0 ? 'Add final files' : 'Add other final files'}
 				</button>
 			{:else}
@@ -316,7 +316,7 @@
 							Taken back on {takenBackDay(v.withdrawn_at)}{#if v.withdraw_reason}: {v.withdraw_reason}{/if}
 						</span>
 						<span class="block muted"
-							>The client no longer sees these files{#if v.client_number}{' '}(they were "Final {v.client_number}"){/if}.</span
+							>The client no longer sees these files.</span
 						>
 					{:else}
 						Not delivered yet: the client cannot see these files.
@@ -333,7 +333,7 @@
 						<li class="item" data-testid="final-item">
 							<div class="main">
 								<h4 class="slot" data-testid="slot-name">{item.slot_name}</h4>
-								<p class="muted facts">{item.original_name} · {kindLabel(item.media_kind)} · {formatBytes(item.size_bytes)}</p>
+								<p class="muted facts">{item.original_name}, {kindLabel(item.media_kind)}, {formatBytes(item.size_bytes)}</p>
 								<p class="status" class:bad={statusIcon(item.status) === '!'}>
 									<span aria-hidden="true">{statusIcon(item.status)}</span>
 									{finalStatusText(item.status, item.failure_code)}

@@ -6,7 +6,7 @@ const names = (caps: string[]) => adminTabs(adminAccess(caps)).map((t) => t.labe
 describe('the admin strip', () => {
 	it('an_admin_has_five_tabs_and_health_is_one_page', () => {
 		const caps = ['users.manage', 'roles.manage', 'project.create', 'settings.manage', 'audit.view'];
-		expect(names(caps)).toEqual(['People', 'Clients', 'Studio calendar', 'Health', 'Audit']);
+		expect(names(caps)).toEqual(['People', 'Clients', 'Calendar', 'Health', 'Audit']);
 		expect(firstAdminPage(adminAccess(caps))).toBe('/admin/people');
 	});
 

@@ -129,7 +129,7 @@
 			{#if canToggle}
 				<button
 					type="button"
-					class="btn secondary"
+					class="btn quiet"
 					onclick={ontoggle}
 					aria-describedby={item.error ? errorId : undefined}
 				>
@@ -137,12 +137,12 @@
 				</button>
 			{/if}
 			{#if canCancel}
-				<button type="button" class="btn secondary" onclick={oncancel}>
+				<button type="button" class="btn quiet" onclick={oncancel}>
 					Cancel<span class="sr-only"> upload of {item.name}</span>
 				</button>
 			{/if}
 			{#if canRemove}
-				<button type="button" class="link-button" onclick={onremove}>
+				<button type="button" class="btn text" onclick={onremove}>
 					Remove<span class="sr-only"> {item.name} from the list</span>
 				</button>
 			{/if}

@@ -176,7 +176,7 @@
 								<span class="muted" data-testid="carried-badge">Carried over{from ? ` from ${listTitle(from)}` : ''}</span>
 							{/if}
 						</p>
-						<p class="muted file-line">{item.file.original_name} · {formatBytes(item.file.size_bytes)}</p>
+						<p class="muted file-line">{item.file.original_name}, {formatBytes(item.file.size_bytes)}</p>
 						<p class="status tone-{st.tone}" data-testid="item-status">
 							{st.label}{#if st.reason}<span>: {st.reason}</span>{/if}
 						</p>
@@ -213,7 +213,7 @@
 									</label>
 								{/if}
 								<button type="button" class="btn text" aria-disabled={waiting} onclick={() => reprocess(item)} data-testid="reprocess">
-									Try again<span class="sr-only"> preparing {item.slot_name}</span>
+									{item.file.status === 'failed' ? 'Try again' : 'Prepare again'}<span class="sr-only"> preparing {item.slot_name}</span>
 								</button>
 							{/if}
 						</div>

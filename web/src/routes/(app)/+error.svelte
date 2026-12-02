@@ -10,7 +10,7 @@
 	<title>{page.status === 404 ? 'Not found' : 'Something went wrong'} · Xperienz</title>
 </svelte:head>
 
-<div class="card box">
+<div class="box">
 	{#if page.status === 404}
 		<h1>Not found</h1>
 		<p class="muted">
@@ -21,7 +21,7 @@
 		<p class="muted">Please try again in a moment. Check your connection if it keeps happening.</p>
 		<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 	{/if}
-	<p><a class="btn secondary" href="/">Back to your projects</a></p>
+	<p><a class="btn quiet" href="/">Back to your projects</a></p>
 </div>
 
 <style>

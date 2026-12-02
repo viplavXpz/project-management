@@ -6,7 +6,7 @@
 </script>
 
 <div class="legend" aria-label="Legend" role="note">
-	<span><span class="swatch bar" aria-hidden="true"></span> Work (project code on the bar)</span>
+	<span><span class="swatch bar" aria-hidden="true"></span> Work, one colour per project</span>
 	<span><span class="swatch done" aria-hidden="true"></span> Done</span>
 	<span><span class="swatch double" aria-hidden="true"></span> Double-booked</span>
 	<span><span aria-hidden="true">◆</span> Client date</span>

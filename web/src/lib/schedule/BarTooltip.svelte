@@ -11,7 +11,7 @@
 
 	let { date, how, left }: { date: string; how?: ScheduleAgreedHow; left: number } = $props();
 
-	const text = $derived(`Client date ${formatDay(date)} · ${agreedSentence(how)}`);
+	const text = $derived(`Client date ${formatDay(date)}. ${agreedSentence(how)}`);
 </script>
 
 <span class="line" style="left:{left}px" aria-hidden="true"></span>

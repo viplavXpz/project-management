@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * One bar on the timeline: a button with the full accessible name (D14), positioned by the
-	 * row. Colour is never the only signal: the project code is text on the bar, finished work
+	 * row. Colour is never the only signal: the bar's name is text on it, with its project's, finished work
 	 * says "Done", double-booked work carries a red edge and says so in its name.
 	 *
 	 * The visible text sits over the button, outside it: the button's name is the full sentence
@@ -24,9 +24,12 @@
 		drag = null,
 		saving = false,
 		dy = 0,
-		labelMax
+		labelMax,
+		byPerson = false
 	}: {
 		bar: BarModel;
+		/** A person's row: the bar also says which project it is. */
+		byPerson?: boolean;
 		left: number;
 		width: number;
 		top: number;
@@ -58,7 +61,7 @@
 
 	const colour = $derived(projectColour(bar.projectId));
 	const text = $derived(
-		width >= 90 ? `${bar.projectCode} · ${bar.name}` : width >= 34 ? bar.projectCode : ''
+		width >= 34 ? (width >= 160 && byPerson ? `${bar.name}, ${bar.projectName}` : bar.name) : ''
 	);
 	// A bar too narrow to carry its name says it in a tooltip (the year zoom).
 	const tip = $derived(width < 90 && bar.kind !== 'band' ? bar.label : undefined);

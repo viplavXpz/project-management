@@ -8,7 +8,6 @@
 -->
 <script lang="ts">
 	import { sendJson } from '$lib/api/client';
-	import { KIND_LABEL } from '$lib/format';
 	import type { ItemStudio, SlotView, VersionStudio } from '$lib/media/types';
 	import type { StudioMilestone } from '$lib/project/types';
 	import AddFiles from '$lib/upload/AddFiles.svelte';
@@ -123,7 +122,7 @@
 		<div class="ms-head">
 			<div class="ms-title">
 				<h2 id="ms-{m.id}">{m.name}</h2>
-				<p class="meta">{KIND_LABEL[mKind]}{mKind === 'internal' ? ', never shown to the client' : ''}</p>
+				{#if mKind === 'internal'}<p class="meta">Internal, never shown to the client</p>{/if}
 			</div>
 			{#if canCreate && mKind !== 'delivery'}
 				<AddFiles

@@ -112,7 +112,7 @@
 </script>
 
 {#if uploader.unfinished.length > 0 || uploader.items.length > 0}
-	<section class="unfinished card" aria-labelledby="{uid}-title" data-testid="unfinished-uploads" bind:this={box}>
+	<section class="unfinished" aria-labelledby="{uid}-title" data-testid="unfinished-uploads" bind:this={box}>
 		<svelte:element this={`h${level}`} id="{uid}-title" class="title" tabindex="-1" data-unfinished-title>
 			Unfinished uploads
 		</svelte:element>
@@ -126,13 +126,13 @@
 						<div class="actions">
 							<button
 								type="button"
-								class="btn secondary"
+								class="btn quiet"
 								onclick={() => choose(u)}
 								aria-describedby={errors[u.sessionId] ? `${uid}-${u.sessionId}-error` : undefined}
 							>
 								Choose file<span class="sr-only">{' '}to continue {u.name}</span>
 							</button>
-							<button type="button" class="link-button" onclick={() => discard(u)}>
+							<button type="button" class="btn text" onclick={() => discard(u)}>
 								Discard<span class="sr-only">{' '}unfinished upload of {u.name}</span>
 							</button>
 						</div>
@@ -159,7 +159,6 @@
 		display: grid;
 		gap: var(--space-3);
 		margin-bottom: var(--space-5);
-		border-color: var(--warning);
 	}
 	.title {
 		margin: 0;

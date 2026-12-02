@@ -28,7 +28,7 @@
 			<p class="muted">Please try again in a moment.</p>
 			<p><a class="btn" href={page.url.pathname + page.url.search} data-sveltekit-reload>Try again</a></p>
 		{/if}
-		<p><a class="btn secondary" href="/">Back to the start</a></p>
+		<p><a class="btn quiet" href="/">Back to the start</a></p>
 	</div>
 </main>
 

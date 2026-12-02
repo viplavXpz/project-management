@@ -10,7 +10,7 @@ For whoever builds a screen of the redesign. Look at them live on `/dev/ui-kit` 
 - **Type:** `font: var(--t-title | --t-head | --t-body | --t-strong | --t-label | --t-tiny)`. No other sizes. Full sentences in label size get `font-weight: 400`. Numbers that line up: `class="num"`.
 - **Space:** `--space-3` inside, `--space-5` between groups, `--space-7` between sections; the container owns the gap.
 - **Widths:** only `max-width: 767px`, `min-width: 1024px` (or `max-width: 1023px`), and 1280 for the schedule.
-- **No boxes round lists.** Filled surfaces are for things that float and for the one NowBlock. `.card` is the old look; remove it as you rebuild a page.
+- **No boxes round lists.** Filled surfaces are for things that float and for the one NowBlock.
 - **Icons** come from `icons.ts`, drawn by `Icon`. No typed characters, no emoji.
 - Native fields have `class="input"`. There is no global `.field`.
 - Fields are 16 px on phones by a global rule (iOS zoom). Do not override it.
@@ -134,7 +134,7 @@ Kinds: `not_started`, `in_progress`, `with_client`, `done`, `at_risk`, `late`. *
 <button class="btn" aria-disabled={m.busy}>{m.busy ? 'Sending' : 'Send'}</button>
 ```
 
-`.btn.danger` only inside a confirm. Prefer letting people press and saying what is missing over `disabled`. `.btn.secondary`, `.btn.small` and `.link-button` are old names; replace them as you go.
+`.btn.danger` only inside a confirm. Prefer letting people press and saying what is missing over `disabled`.
 
 ## 10. Field
 

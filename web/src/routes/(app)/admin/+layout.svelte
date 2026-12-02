@@ -49,4 +49,9 @@
 	.tabs a:focus-visible {
 		outline-offset: -2px;
 	}
+	@media (max-width: 767px) {
+		.tabs {
+			gap: var(--space-4);
+		}
+	}
 </style>

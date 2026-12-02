@@ -13,7 +13,7 @@ async function open(page: Page, path: string) {
 	await page.locator('html[data-hydrated]').waitFor();
 }
 
-const toast = (page: Page, text: string) => page.getByTestId('toast').filter({ hasText: text });
+const toast = (page: Page, text: string | RegExp) => page.getByTestId('toast').filter({ hasText: text });
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
 const ACCESS = 'Before this changes: access ends';
 
@@ -123,10 +123,13 @@ test('discard_drafts_is_asked_before_sharing_a_newer_version', async ({ page, re
 	const shared = async () =>
 		((await (await page.request.get(`/api/projects/${f.project_id}/versions/${next}`)).json()) as { visibility: string })
 			.visibility;
-	await open(page, `/projects/${f.project_id}/versions`);
+	await open(page, `/projects/${f.project_id}/versions?open=${next}`);
+	const ready = dialog(page, /^Share /);
 	const share = async () => {
-		await page.getByRole('button', { name: 'Share with client' }).first().click();
-		await page.getByRole('dialog').getByRole('button', { name: 'Share with client' }).click();
+		await page.getByTestId('share-button').click();
+		// Nothing changed in it yet: said before it goes.
+		await expect(ready.getByTestId('unchanged')).toBeVisible();
+		await ready.getByTestId('share-confirm').click();
 	};
 	const ask = dialog(page, 'The client is writing feedback');
 
@@ -135,10 +138,11 @@ test('discard_drafts_is_asked_before_sharing_a_newer_version', async ({ page, re
 	await ask.getByRole('button', { name: 'Wait for their feedback' }).click();
 	await expect(page.getByText('Not shared: the client is still writing feedback')).toBeVisible();
 	expect(await shared()).toBe('internal');
+	await ready.getByRole('button', { name: 'Not yet' }).click();
 
 	await share();
-	await ask.getByRole('button', { name: 'Share and discard their drafts' }).click();
-	await expect(toast(page, 'is shared with the client as Version')).toBeVisible();
+	await ask.getByRole('button', { name: 'Share and discard their comments' }).click();
+	await expect(toast(page, /has Version 2/)).toBeVisible();
 	expect(await shared()).toBe('shared');
 	// The client's draft is gone, and the new version is the one to review.
 	await signInAs(page, f.client_lead!.email);
@@ -183,6 +187,8 @@ test('whatsapp_can_be_switched_off_while_email_is_muted', async ({ page, request
 	expect(told.ok()).toBeTruthy();
 	await signInAs(page, client.email);
 	await open(page, '/settings/notifications');
+	// The switches per topic are behind one press.
+	await page.getByRole('button', { name: 'Choose topics' }).click();
 	const mail = page.getByRole('switch', { name: 'Email for Decisions recorded for you' });
 	await mail.click();
 	await expect(mail).not.toBeChecked();

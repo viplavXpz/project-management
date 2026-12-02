@@ -117,6 +117,7 @@
 	{/each}
 	{#each shown as { bar, from, to } (bar.key)}
 		<Bar
+			byPerson={row.kind === 'person'}
 			{bar}
 			left={x(from) + 1}
 			width={Math.max(4, (to - from + 1) * dayWidth - 2)}

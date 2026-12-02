@@ -41,7 +41,6 @@ export interface BarModel {
 	kind: BarKind;
 	id: string;
 	projectId: string;
-	projectCode: string;
 	projectName: string;
 	milestoneId: string;
 	/** The milestone's name, for a task. */
@@ -88,7 +87,6 @@ export interface RowModel {
 
 export interface TrayGroup {
 	projectId: string;
-	code: string;
 	name: string;
 	items: BarModel[];
 }
@@ -136,7 +134,7 @@ function joinNames(names: string[]): string {
 interface Context {
 	view: ScheduleView;
 	names: Map<string, string>;
-	projects: Map<string, { code: string; name: string }>;
+	projects: Map<string, { name: string }>;
 	milestones: Map<string, ScheduleMilestone>;
 	/** item id → people double-booked on it. */
 	overbookedItems: Map<string, Set<string>>;
@@ -156,7 +154,7 @@ function context(view: ScheduleView): Context {
 	return {
 		view,
 		names,
-		projects: new Map(view.projects.map((p) => [p.id, { code: p.code, name: p.name }])),
+		projects: new Map(view.projects.map((p) => [p.id, { name: p.name }])),
 		milestones: new Map(view.milestones.map((m) => [m.id, m])),
 		overbookedItems
 	};
@@ -200,13 +198,12 @@ function milestoneBar(
 	doubleBooked: boolean,
 	key: string
 ): BarModel {
-	const project = ctx.projects.get(m.project_id) ?? { code: '', name: '' };
+	const project = ctx.projects.get(m.project_id) ?? { name: '' };
 	const done = m.status === 'done';
 	const base = {
 		kind,
 		id: m.id,
 		projectId: m.project_id,
-		projectCode: project.code,
 		projectName: project.name,
 		milestoneId: m.id,
 		milestoneKind: m.kind,
@@ -230,14 +227,13 @@ function milestoneBar(
 }
 
 function taskBar(ctx: Context, t: ScheduleTask, doubleBooked: boolean, key: string): BarModel {
-	const project = ctx.projects.get(t.project_id) ?? { code: '', name: '' };
+	const project = ctx.projects.get(t.project_id) ?? { name: '' };
 	const m = ctx.milestones.get(t.milestone_id);
 	const done = t.status === 'done';
 	const base = {
 		kind: 'task' as const,
 		id: t.id,
 		projectId: t.project_id,
-		projectCode: project.code,
 		projectName: project.name,
 		milestoneId: t.milestone_id,
 		milestoneName: m?.name,
@@ -375,7 +371,7 @@ function byProject(ctx: Context, hideFinished: boolean): RowModel[] {
 			key: `project:${p.id}`,
 			kind: 'project' as const,
 			id: p.id,
-			label: `${p.code} · ${p.name}`,
+			label: p.name,
 			bars: [...top, ...tasks],
 			lanes,
 			height: rowHeight(lanes, 0, PROJECT_ROW_MIN),
@@ -404,7 +400,6 @@ function tray(ctx: Context): TrayGroup[] {
 		.filter((p) => groups.has(p.id))
 		.map((p) => ({
 			projectId: p.id,
-			code: p.code,
 			name: p.name,
 			items: (groups.get(p.id) ?? []).sort((a, b) => a.startN - b.startN || a.name.localeCompare(b.name))
 		}));

@@ -598,7 +598,7 @@ pub fn escape_html(s: &str) -> String {
 /// The sentence a client reads for a recorded decision (30 Nov notes; never the recorder).
 pub fn recorded_sentence(decision: &str, via: Via, agreed_on: NaiveDate, note: &str) -> String {
     format!(
-        "Recorded on your behalf: {decision}, agreed {}, {}. Note from the studio: \"{note}\". If this isn't right, reply to the studio.",
+        "Added by the studio: {decision}, agreed {}, {}. Note from the studio: \"{note}\". If this isn't right, reply to the studio.",
         via_phrase(via),
         day(agreed_on)
     )
@@ -637,7 +637,7 @@ fn on_origin(url: &str, own: Option<&str>) -> bool {
     })
 }
 
-/// A short noun for the kind of decision recorded ("plan confirmation recorded on your behalf").
+/// A short noun for the kind of decision recorded ("plan confirmation added by the studio").
 pub fn kind_label(kind: &str) -> &'static str {
     match kind {
         "plan_confirmed" => "plan confirmation",
@@ -994,7 +994,7 @@ pub fn compose(f: &EventFacts, to: Side, recipient_first_name: &str, batch_count
             ..
         } => (
             format!(
-                "{}: {} recorded on your behalf",
+                "{}: {} added by the studio",
                 project.name,
                 kind_label(kind)
             ),
@@ -1415,12 +1415,9 @@ mod tests {
         );
         assert_eq!(
             c.body,
-            "Recorded on your behalf: confirmation of the plan for Lumen film, agreed on a call, Mon 30 Nov. Note from the studio: \"Asha confirmed all dates\". If this isn't right, reply to the studio."
+            "Added by the studio: confirmation of the plan for Lumen film, agreed on a call, Mon 30 Nov. Note from the studio: \"Asha confirmed all dates\". If this isn't right, reply to the studio."
         );
-        assert_eq!(
-            c.title,
-            "Lumen film: plan confirmation recorded on your behalf"
-        );
+        assert_eq!(c.title, "Lumen film: plan confirmation added by the studio");
         let wa = c.whatsapp.unwrap();
         assert_eq!(wa.template, "xp_recorded_for_you");
         assert_eq!(wa.params.len(), templates::get(wa.template).unwrap().params);
@@ -1710,10 +1707,7 @@ mod tests {
             agreed_on: d(11, 30),
             note: "Asha confirmed".into(),
         });
-        assert_eq!(
-            c.title,
-            "Lumen film: plan confirmation recorded on your behalf"
-        );
+        assert_eq!(c.title, "Lumen film: plan confirmation added by the studio");
         let c = compose(
             &EventFacts::RecordedByColleague {
                 project: lumen(),

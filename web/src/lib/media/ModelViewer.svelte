@@ -370,7 +370,7 @@
 				{/if}
 				<p>{reason}</p>
 				{#if canRetry}
-					<button type="button" class="btn secondary small" onclick={retry} data-testid="model-retry">Try again</button>
+					<button type="button" class="btn quiet small" onclick={retry} data-testid="model-retry">Try again</button>
 				{/if}
 			</div>
 		{/if}
@@ -383,20 +383,20 @@
 			<button type="button" class="ctl" aria-label="Zoom in" disabled={phase !== 'ready'} onclick={() => viewer?.zoom(0.8)}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" /></svg>
 			</button>
-			<button type="button" class="btn secondary small" disabled={phase !== 'ready'} onclick={reset}>Reset view</button>
+			<button type="button" class="btn quiet small" disabled={phase !== 'ready'} onclick={reset}>Reset view</button>
 		</div>
 		{#if studioTools}
 			<div class="group tools" role="group" aria-label="Studio look" data-testid="studio-tools">
 				<button
 					type="button"
-					class="btn secondary small"
+					class="btn quiet small"
 					aria-pressed={mode === 'clay'}
 					disabled={phase !== 'ready'}
 					onclick={() => (mode = mode === 'clay' ? 'shaded' : 'clay')}>Clay</button
 				>
 				<button
 					type="button"
-					class="btn secondary small"
+					class="btn quiet small"
 					aria-pressed={mode === 'wireframe'}
 					disabled={phase !== 'ready'}
 					onclick={() => (mode = mode === 'wireframe' ? 'shaded' : 'wireframe')}>Wireframe</button
@@ -422,7 +422,7 @@
 				{#if onsavelook}
 					<button
 						type="button"
-						class="btn secondary small"
+						class="btn quiet small"
 						aria-disabled={savingLook ? 'true' : undefined}
 						disabled={phase !== 'ready'}
 						onclick={saveLook}
@@ -566,7 +566,7 @@
 		margin-left: auto;
 	}
 	.room .ctl,
-	.room .bar .secondary:not([aria-pressed='true']) {
+	.room .bar .quiet:not([aria-pressed='true']) {
 		border-color: transparent;
 	}
 	@media (max-width: 767px), (max-height: 479px) {

@@ -43,7 +43,7 @@
 		</div>
 		<div class="actions">
 			<button type="button" class="btn" aria-disabled={busy} onclick={() => answer(true)}>Keep WhatsApp on</button>
-			<button type="button" class="btn secondary" aria-disabled={busy} onclick={() => answer(false)}>
+			<button type="button" class="btn quiet" aria-disabled={busy} onclick={() => answer(false)}>
 				Turn off WhatsApp
 			</button>
 		</div>

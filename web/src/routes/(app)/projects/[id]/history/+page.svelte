@@ -151,7 +151,7 @@
 
 {#if more}
 	<p>
-		<button type="button" class="btn secondary older" disabled={loading} onclick={() => older()}>
+		<button type="button" class="btn quiet older" disabled={loading} onclick={() => older()}>
 			{loading ? 'Loading…' : 'Show older'}
 		</button>
 	</p>

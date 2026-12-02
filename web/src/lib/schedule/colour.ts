@@ -2,7 +2,7 @@
  * Project colours (Plan 5 D10): one of 9 entries, chosen by a stable hash of the project's id.
  * Each entry is tuned for the dark grey theme and carries a text colour that meets 4.5:1 on it.
  * No orange, coral or rose: they read as "main action", "late" and "double-booked".
- * Colour is never the only signal: every bar also shows the project code as text.
+ * Colour is never the only signal: every bar also says its name (and project) as text.
  */
 
 export interface PaletteEntry {

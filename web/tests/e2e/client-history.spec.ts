@@ -167,10 +167,10 @@ test('client_sees_the_milestone_of_an_early_shared_version', async ({ page, brow
 
 	await signInAs(page, seed.client_email);
 	await open(page, `${projectPage()}/versions`);
-	await expect(page.getByRole('heading', { level: 2, name: 'Layout review' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 2, name: 'Layout review', exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: /^(Other versions|Versions)$/ })).toHaveCount(0);
 	await expect(page.getByTestId('client-version')).toHaveCount(1);
-	await expect(page.getByTestId('latest-version')).toContainText('Layout review · Version 1');
+	await expect(page.getByTestId('client-version')).toContainText('Version 1');
 
 	await open(page, `${projectPage()}/versions/${version.id}`);
 	await expect(page.getByTestId('review-title')).toHaveText('Layout review · Version 1');

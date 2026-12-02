@@ -234,8 +234,9 @@ test('admin clears a sign-in lock from People', async ({ page, browser, request 
 	const signed = await admin.request.post('/api/test/sign-in-as', { data: { email: seed.admin_email } });
 	expect(signed.status()).toBe(204);
 	await open(admin, '/admin/people');
-	const row = admin.getByRole('row').filter({ hasText: seed.client_email });
-	await row.getByRole('button', { name: /Clear sign-in lock for/ }).click();
+	const row = admin.getByRole('listitem').filter({ hasText: seed.client_email });
+	await row.getByRole('button', { name: /^More for / }).click();
+	await admin.getByRole('menuitem', { name: 'Clear sign-in lock' }).click();
 	await expect(
 		admin.getByTestId('toast').filter({ hasText: 'can sign in again: their wrong codes were cleared.' })
 	).toBeVisible();

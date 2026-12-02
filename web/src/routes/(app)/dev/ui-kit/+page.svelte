@@ -61,7 +61,7 @@
 			<p class="label-gap"><span class="field-label" id="dlg-day-l">Day</span></p>
 			<DatePicker bind:value={dialogDay} label="Day" />
 			<div class="ui-dialog__actions">
-				<button type="button" class="btn secondary" onclick={() => (dialogOpen = false)}>Cancel</button>
+				<button type="button" class="btn quiet" onclick={() => (dialogOpen = false)}>Cancel</button>
 				<button type="button" class="btn" onclick={() => (dialogOpen = false)}>Save</button>
 			</div>
 		</Dialog>
@@ -101,7 +101,7 @@
 		<h2 id="k-pop">Popover</h2>
 		<Popover bind:open={popoverOpen} label="More about delivery">
 			{#snippet trigger({ props })}
-				<button {...props} type="button" class="btn secondary">About delivery</button>
+				<button {...props} type="button" class="btn quiet">About delivery</button>
 			{/snippet}
 			<p>Finals are released to the client one version at a time.</p>
 			<label class="field-label" for="pop-note">Note</label>
@@ -119,7 +119,7 @@
 		<h2 id="k-tip">Tooltip</h2>
 		<Tooltip text="Copy the link">
 			{#snippet children({ props })}
-				<button {...props} type="button" class="btn secondary icon" aria-label="Copy the link">⧉</button>
+				<button {...props} type="button" class="btn quiet icon" aria-label="Copy the link">⧉</button>
 			{/snippet}
 		</Tooltip>
 	</section>

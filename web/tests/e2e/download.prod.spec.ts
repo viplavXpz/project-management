@@ -67,7 +67,7 @@ test('brief_file_is_saved_under_the_production_csp', async ({ page }) => {
 	const saved = await savedBytes(page, () => row.getByRole('button', { name: /Download/ }).click());
 	expect(saved.name).toBe('grid_3000x2000.jpg');
 	expect(saved.bytes.equals(ORIGINAL)).toBeTruthy();
-	await expect(page).toHaveURL(/\/brief$/);
+	await expect(page).toHaveURL(/\/files#brief$/);
 	await expect(row).toBeVisible();
 	expect(page.context().pages()).toHaveLength(1);
 	expect(violations).toEqual([]);
@@ -78,7 +78,7 @@ test('released_master_is_saved_under_the_production_csp', async ({ page }) => {
 	await open(page, `/projects/${seed.project_visible}/delivery`);
 	await page.getByRole('button', { name: 'Add final files' }).click();
 	const version = page.getByTestId('final-version').first();
-	await expect(version.getByRole('heading', { name: /Final version 1/ })).toBeVisible();
+	await expect(version.getByRole('heading', { name: /^Final 1/ })).toBeVisible();
 	expect(
 		(
 			await page.request.post('/api/test/decisions-fixture', {
@@ -101,9 +101,9 @@ test('released_master_is_saved_under_the_production_csp', async ({ page }) => {
 	).toBeTruthy();
 	await page.reload();
 	await page.locator('html[data-hydrated]').waitFor();
-	await version.getByRole('button', { name: 'Release to client' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Release to client' }).click();
-	await expect(version).toContainText('Released to the client');
+	await version.getByRole('button', { name: 'Deliver to client' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Deliver to client' }).click();
+	await expect(version).toContainText('Delivered');
 
 	await signInAs(page, seed.client_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);

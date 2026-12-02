@@ -104,7 +104,7 @@
 	</List>
 {/if}
 <p class="switch">
-	<a href={data.showArchived ? '/' : '/?archived=1'} data-sveltekit-noscroll>{data.showArchived ? 'Hide archived projects' : 'Show archived projects'}</a>
+	<a href={data.showArchived ? '/' : '/?archived=1'} data-sveltekit-reset="false">{data.showArchived ? 'Hide archived projects' : 'Show archived projects'}</a>
 </p>
 
 <style>
@@ -144,7 +144,7 @@
 		display: grid;
 		min-width: 0;
 		hyphens: auto;
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 		color: var(--text-2);
 	}
 	.name a {

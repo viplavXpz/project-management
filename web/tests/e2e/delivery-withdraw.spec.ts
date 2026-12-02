@@ -71,7 +71,7 @@ test('lead_withdraws_a_release_and_the_client_loses_the_download', async ({ page
 	await signInAs(page, seed.lead_email);
 	await open(page, delivery());
 	const version = page.getByTestId('final-version').first();
-	await expect(version).toContainText('Released to the client');
+	await expect(version).toContainText('Delivered');
 	const trigger = version.getByRole('button', { name: /Take back/ });
 	await trigger.click();
 	const dialog = page.getByRole('dialog');
@@ -81,7 +81,7 @@ test('lead_withdraws_a_release_and_the_client_loses_the_download', async ({ page
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(version.getByTestId('withdrawn-line')).toContainText(`Taken back on`);
 	await expect(version.getByTestId('withdrawn-line')).toContainText(REASON);
-	await expect(version.getByRole('button', { name: /Release again/ })).toBeVisible();
+	await expect(version.getByRole('button', { name: /Deliver again/ })).toBeVisible();
 	// Frozen: no upload, rename, replace or remove, and it cannot be deleted.
 	await expect(version.getByTestId('master-actions')).toHaveCount(0);
 	await expect(version.getByTestId('upload-input')).toHaveCount(0);
@@ -106,12 +106,11 @@ test('lead_releases_again', async ({ page }) => {
 	await withdrawByApi(page, version, REASON);
 	await open(page, delivery());
 	const card = page.getByTestId('final-version').first();
-	await card.getByRole('button', { name: /Release again/ }).click();
+	await card.getByRole('button', { name: /Deliver again/ }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toContainText('Master film');
-	await dialog.getByRole('button', { name: 'Release again' }).click();
-	await expect(card).toContainText('Released to the client');
-	await expect(card).toContainText('"Final 1"');
+	await dialog.getByRole('button', { name: 'Deliver again' }).click();
+	await expect(card).toContainText('Delivered');
 	await expect(card.getByTestId('withdrawn-line')).toHaveCount(0);
 
 	await signInAs(page, seed.client_email);
@@ -125,9 +124,9 @@ test('release_dialog_says_a_release_can_be_taken_back', async ({ page }) => {
 	const version = await releasedFinal(page);
 	await withdrawByApi(page, version, REASON);
 	await open(page, delivery());
-	await page.getByTestId('final-version').first().getByRole('button', { name: /Release again/ }).click();
+	await page.getByTestId('final-version').first().getByRole('button', { name: /Deliver again/ }).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('You can take a release back later; anything the client already downloaded stays with them.');
+	await expect(dialog).toContainText('You can take them back later; anything the client already downloaded stays with them.');
 	await expect(dialog).not.toContainText('cannot be taken back');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 });
@@ -151,7 +150,7 @@ test('withdraw_needs_a_reason', async ({ page }) => {
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await expect(trigger).toBeFocused();
-	await expect(version).toContainText('Released to the client');
+	await expect(version).toContainText('Delivered');
 	const finals = await (await page.request.get(`/api/projects/${seed.project_visible}/delivery`)).json();
 	expect(finals.finals[0].released_at).toBeTruthy();
 });
@@ -161,9 +160,9 @@ test('artist_sees_no_withdraw_button', async ({ page }) => {
 	await signInAs(page, seed.artist_email);
 	await open(page, delivery());
 	const version = page.getByTestId('final-version').first();
-	await expect(version).toContainText('Released to the client');
+	await expect(version).toContainText('Delivered');
 	await expect(version.getByRole('button', { name: /Take back/ })).toHaveCount(0);
-	await expect(version.getByRole('button', { name: /Release/ })).toHaveCount(0);
+	await expect(version.getByRole('button', { name: /Deliver/ })).toHaveCount(0);
 });
 
 /**
@@ -223,7 +222,7 @@ test('freelancer_downloads_a_final_before_release', async ({ page, playwright })
 	await signInAs(page, farah.email);
 	await open(page, delivery());
 	const card = page.getByTestId('final-version').first();
-	await expect(card).toContainText('Not released yet');
+	await expect(card).toContainText('Not delivered yet');
 	const item = card.getByTestId('final-item').filter({ hasText: 'Hero still' });
 	const button = item.getByRole('button', { name: /Download/ });
 	await expect(button).toBeVisible();
@@ -232,7 +231,7 @@ test('freelancer_downloads_a_final_before_release', async ({ page, playwright })
 	await button.click();
 	expect((await answered).status()).toBe(200);
 	// She cannot release or take back: that stays with the Lead.
-	await expect(card.getByRole('button', { name: /Release/ })).toHaveCount(0);
+	await expect(card.getByRole('button', { name: /Deliver/ })).toHaveCount(0);
 });
 
 test('delivery_withdraw_axe_clean', async ({ page }) => {

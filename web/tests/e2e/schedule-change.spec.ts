@@ -323,12 +323,12 @@ test('phone_list_change_dialog', async ({ page }) => {
 	await page.setViewportSize({ width: 375, height: 812 });
 	await page.goto(`/schedule?view=person&from=${addDays(fx.today, -3)}`);
 	await page.locator('html[data-hydrated]').waitFor();
-	await page.getByRole('button', { name: /^Storyboard · SCH-C/ }).click();
+	await page.getByRole('button', { name: /^Storyboard, Atlas reel/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Change: Storyboard' });
 	await dialog.getByRole('button', { name: 'Move the whole bar 1 day later' }).click();
 	await dialog.getByRole('button', { name: 'Save' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: /^Storyboard · SCH-C/ })).toContainText(`${Number(addDays(fx.today, 1).slice(8))}`);
+	await expect(page.getByRole('button', { name: /^Storyboard, Atlas reel/ })).toContainText(`${Number(addDays(fx.today, 1).slice(8))}`);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

@@ -133,7 +133,7 @@ describe('history_lines_per_audience', () => {
 			happened_on: '2026-12-03',
 			facts: { client_number: 1 }
 		});
-		expect(line(released, 'client')).toEqual({ text: 'Final files released: Final 1' });
+		expect(line(released, 'client')).toEqual({ text: 'Final files delivered: Final 1' });
 		const withdrawn = client({
 			kind: 'finals_withdrawn',
 			by: { side: 'studio' },
@@ -145,7 +145,7 @@ describe('history_lines_per_audience', () => {
 			detail: '“Wrong colour grade, corrected files follow.”'
 		});
 		const labelled = client({ kind: 'finals_released', by: { side: 'studio' }, facts: { client_number: 2, label: 'Hero shots' } });
-		expect(line(labelled, 'client').text).toBe('Final files released: Final 2: Hero shots');
+		expect(line(labelled, 'client').text).toBe('Final files delivered: Final 2: Hero shots');
 	});
 
 	it('names the recorder for the studio and tells client people from studio people (P-11)', () => {
@@ -165,7 +165,7 @@ describe('history_lines_per_audience', () => {
 			text: 'Plan update confirmed by Asha Rao (client)'
 		});
 		const byStudio = studio({ kind: 'finals_released', actor_side: 'studio', by: lena, facts: { client_number: 1 } });
-		expect(line(byStudio, 'studio').text).toBe('Final 1 released by Lena Ortiz');
+		expect(line(byStudio, 'studio').text).toBe('Final 1 delivered by Lena Ortiz');
 	});
 
 	it('words studio date changes, releases and withdrawals', () => {
@@ -182,7 +182,7 @@ describe('history_lines_per_audience', () => {
 			'New date for Storyboard agreed: 10 Dec → 14 Dec · for the client by Studio · agreed on a call'
 		);
 		const released = studio({ kind: 'finals_released', actor_side: 'studio', by: lena, happened_on: '2026-12-03', facts: { client_number: 1 } });
-		expect(line(released, 'studio')).toEqual({ text: 'Final 1 released by Lena Ortiz' });
+		expect(line(released, 'studio')).toEqual({ text: 'Final 1 delivered by Lena Ortiz' });
 		const withdrawn = studio({
 			kind: 'finals_withdrawn',
 			actor_side: 'studio',
@@ -190,7 +190,7 @@ describe('history_lines_per_audience', () => {
 			happened_on: '2026-12-04',
 			facts: { client_number: 1, reason: 'Wrong grade.' }
 		});
-		expect(line(withdrawn, 'studio')).toEqual({ text: 'Final 1 withdrawn by Studio', detail: '“Wrong grade.”' });
+		expect(line(withdrawn, 'studio')).toEqual({ text: 'Final 1 taken back by Studio', detail: '“Wrong grade.”' });
 	});
 
 	it('never uses the words override or proxy', () => {

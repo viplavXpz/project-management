@@ -75,7 +75,7 @@
 		{/if}
 		<p class="links">
 			<a href={item.links.project}>Open project</a>
-			{#if item.links.delivery}<a href={item.links.delivery}>Upload masters</a>{/if}
+			{#if item.links.delivery}<a href={item.links.delivery}>Add final files</a>{/if}
 			{#if item.links.versions}<a href={item.links.versions}>Versions</a>{/if}
 		</p>
 	</div>

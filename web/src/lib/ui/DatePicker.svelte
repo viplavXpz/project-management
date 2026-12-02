@@ -154,9 +154,9 @@
 				{/snippet}
 			</Calendar.Root>
 			<div class="ui-cal__foot">
-				<button type="button" class="btn secondary small" disabled={!todayAllowed} onclick={() => choose(today)}>Today</button>
+				<button type="button" class="btn quiet" disabled={!todayAllowed} onclick={() => choose(today)}>Today</button>
 				{#if clearable && value}
-					<button type="button" class="btn secondary small" onclick={() => choose('')}>Clear</button>
+					<button type="button" class="btn quiet" onclick={() => choose('')}>Clear</button>
 				{/if}
 			</div>
 		</Popover.Content>

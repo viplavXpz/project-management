@@ -1,7 +1,7 @@
 <!--
-	The rounds of a project, one line each (D4, D41): "Round 2 · sent by Asha Rao · Thu 4 Dec
-	(2 days late) · 9 comments · 1 item approved · counted"; recorded rounds read "sent by the
-	studio on your behalf" (client) or "recorded for the client by Lena" (studio). The studio may
+	The rounds of a project, one line each (D4, D41): "Round 2, sent by Asha Rao, Thu 4 Dec
+	(2 days late), 9 comments, 1 item approved, counted"; recorded rounds read "added by the
+	studio" (client) or "recorded for the client by Lena" (studio). The studio may
 	**Mark not counted** with a reason (`round.mark_not_counted`). Mounted by Slices D and E.
 -->
 <script lang="ts">
@@ -67,8 +67,7 @@
 	}
 </script>
 
-<section class="round-history" aria-labelledby="round-history-title">
-	<h3 id="round-history-title">Review rounds</h3>
+<section class="round-history" aria-label="Feedback rounds">
 	{#if rounds.length === 0}
 		<p class="muted">No feedback rounds yet.</p>
 	{:else}
@@ -80,7 +79,7 @@
 						<span class="detail" data-testid="round-note">{noteDetail(row(r).on_behalf?.note)}</span>
 					{/if}
 					{#if audience === 'studio' && canMarkNotCounted && r.counted && !(r.extra && r.extra_status === 'pending')}
-						<button type="button" class="link-button" onclick={() => ask(r.id)}>
+						<button type="button" class="btn text" onclick={() => ask(r.id)}>
 							Mark not counted<span class="sr-only"> (round {r.number})</span>
 						</button>
 					{/if}
@@ -98,7 +97,7 @@
 	</label>
 	<FormMessage {message} />
 	<div class="ui-dialog__actions">
-		<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>
+		<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 		<button
 			type="button"
 			class="btn danger"
@@ -110,23 +109,27 @@
 
 <style>
 	.rounds {
-		display: grid;
-		gap: 0.4rem;
-		padding-left: 1.25rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
 	.rounds li {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		align-items: baseline;
+		padding: var(--space-3) 0;
+		border-bottom: 1px solid var(--border);
+	}
+	.rounds li > span {
+		display: block;
+	}
+	.rounds .btn {
+		padding: 0;
 	}
 	.detail {
-		flex-basis: 100%;
+		font: var(--t-label);
+		font-weight: 400;
 		color: var(--text-2);
-		font-size: 0.9em;
 	}
 	.form-row {
 		display: grid;
-		gap: 0.25rem;
+		gap: var(--space-1);
 	}
 </style>

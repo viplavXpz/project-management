@@ -102,11 +102,11 @@ test("lead_records_plan_client_gets_on_your_behalf", async ({
   // The client hears the exact sentence, on email and WhatsApp, and never the recorder.
   const client = await sent(request, seed.client_email);
   const mail = client.emails.find((m) =>
-    /recorded on your behalf/.test(m.subject),
+    /added by the studio/.test(m.subject),
   );
   expect(mail, "an email to the client").toBeTruthy();
   expect(mail!.text).toMatch(
-    /Recorded on your behalf: confirmation of the plan for .+, agreed on a call, \w{3} \d{1,2} \w{3}\. Note from the studio: "Riya agreed the dates on the Monday call\."\. If this isn't right, reply to the studio\./,
+    /Added by the studio: confirmation of the plan for .+, agreed on a call, \w{3} \d{1,2} \w{3}\. Note from the studio: "Riya agreed the dates on the Monday call\."\. If this isn't right, reply to the studio\./,
   );
   for (const text of [mail!.subject, mail!.text, mail!.html ?? ""]) {
     expect(text).not.toContain("Lena");
@@ -140,7 +140,7 @@ test("lead_records_plan_client_gets_on_your_behalf", async ({
   await drain(request);
   expect(
     (await sent(request, seed.client_email)).emails.filter((m) =>
-      /recorded on your behalf/.test(m.subject),
+      /added by the studio/.test(m.subject),
     ),
   ).toHaveLength(1);
 });

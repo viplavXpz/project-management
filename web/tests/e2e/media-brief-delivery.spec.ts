@@ -72,7 +72,7 @@ async function finalWithMaster(page: Page): Promise<{ version: string; file: str
 	await open(page, `/projects/${seed.project_visible}/delivery`);
 	await page.getByRole('button', { name: 'Add final files' }).click();
 	const version = page.getByTestId('final-version').first();
-	await expect(version.getByRole('heading', { name: /Final version 1/ })).toBeVisible();
+	await expect(version.getByRole('heading', { name: /^Final 1/ })).toBeVisible();
 	// A release needs the confirmed plan and the approved final review (Plan 4 D23, no override).
 	const ready = await page.request.post('/api/test/decisions-fixture', {
 		data: { project_id: seed.project_visible, state: 'ready_to_release' }
@@ -147,7 +147,7 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await page.locator('html[data-hydrated]').waitFor();
 	const version = page.getByTestId('final-version').first();
 	await expect(version.getByTestId('final-item')).toContainText('Arrived intact');
-	await version.getByRole('button', { name: 'Release to client' }).click();
+	await version.getByRole('button', { name: 'Deliver to client' }).click();
 	const dialog = page.getByRole('dialog');
 	// P-1, P-6: the dialog is labelled with what the client will see, and says how the client is told (STUDIO-3: the e2e stack sends email and WhatsApp).
 	await expect(dialog).toContainText('What the client will see:');
@@ -155,11 +155,11 @@ test('studio_releases_finals_and_client_downloads_unwatermarked', async ({ page 
 	await expect(dialog).not.toContainText('grid_3000x2000');
 	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
 	// Plan 3B D11: a release can be taken back, so the dialog no longer says it cannot.
-	await expect(dialog).toContainText('You can take a release back later; anything the client already downloaded stays with them.');
+	await expect(dialog).toContainText('You can take them back later; anything the client already downloaded stays with them.');
 	await expect(dialog).not.toContainText('cannot be taken back');
-	await dialog.getByRole('button', { name: 'Release to client' }).click();
-	await expect(version).toContainText('Released to the client');
-	await expect(version.getByRole('button', { name: 'Release to client' })).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Deliver to client' }).click();
+	await expect(version).toContainText(/Delivered \d/);
+	await expect(version.getByRole('button', { name: 'Deliver to client' })).toHaveCount(0);
 	// Released: no more Rename, Replace or Remove, and a link to send.
 	await expect(version.getByTestId('master-actions')).toHaveCount(0);
 	await expect(version.getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
@@ -259,23 +259,25 @@ test('unreleased_master_is_renamed_removed_and_final_deleted (P-1, P-2)', async 
 	await item.getByTestId('rename-item-button').click();
 	await item.getByLabel(/New name for/).fill('Hero 16:9');
 	await item.getByRole('button', { name: 'Save name' }).click();
-	await expect(item.getByRole('heading', { name: 'Hero 16:9' })).toBeVisible();
+	await expect(item.getByTestId('slot-name').filter({ hasText: 'Hero 16:9' })).toBeVisible();
 	// A wrong master can be taken out…
 	await item.getByTestId('remove-master').click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Remove master' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove file' }).click();
 	await expect(version.getByTestId('final-item')).toHaveCount(0);
 	// …and a mistaken (now empty) final version deleted.
 	await version.getByTestId('delete-final').click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Delete final version' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Delete it' }).click();
 	await expect(page.getByTestId('no-finals')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Add final files' })).toBeVisible();
 });
 
-test('delivery_upload_asks_for_item_names_and_defaults_to_master_n (P-1, S-1)', async ({ page }, info) => {
+test('delivery_upload_asks_for_item_names_and_defaults_to_final_file_n (P-1, S-1)', async ({ page }, info) => {
 	test.skip(process.env.E2E_STORAGE !== 'garage', 'a real upload needs the API on Garage');
 	await signInAs(page, seed.lead_email);
 	await open(page, `/projects/${seed.project_visible}/delivery`);
 	await page.getByRole('button', { name: 'Add final files' }).click();
+	// The old address lands on the one Files page.
+	await expect(page).toHaveURL(new RegExp(`/projects/${seed.project_visible}/files#finals$`));
 	const version = page.getByTestId('final-version').first();
 	const path = info.outputPath('hero_by_arjun_v0042.jpg');
 	writeFileSync(path, readFileSync(FIXTURE_ORIGINAL));
@@ -295,7 +297,7 @@ test('delivery_upload_asks_for_item_names_and_defaults_to_master_n (P-1, S-1)', 
 	};
 	await expect.poll(async () => (await itemNames()).length, { timeout: 30_000 }).toBe(1);
 	const names = await itemNames();
-	expect(names).toEqual([expect.stringMatching(/^Master \d+$/)]);
+	expect(names).toEqual([expect.stringMatching(/^Final file \d+$/)]);
 	expect(names.join(' ')).not.toContain('arjun');
 });
 
@@ -306,7 +308,7 @@ test('studio_brief_upload_warns_that_clients_see_file_names (S-2) and previews i
 	await open(page, `/projects/${seed.project_visible}/brief`);
 	await expect(page.getByTestId('brief-names-hint')).toContainText('the client included, sees these files under their own file names');
 	const row = page.getByTestId('brief-row').first();
-	await expect(row.getByRole('button', { name: /Preview/ })).toBeVisible();
+	await expect(row.getByRole('button', { name: /^Look at / })).toBeVisible();
 });
 
 test('lead_without_settings_manage_has_no_jobs_page', async ({ page }) => {

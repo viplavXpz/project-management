@@ -108,10 +108,10 @@ test('delivery_item_links_to_delivery_page', async ({ page }) => {
 	await signInAs(page, fx.artist_email);
 	await open(page);
 	const card = page.locator(`[data-work-item="${fx.tasks.master_export}"]`);
-	const link = card.getByRole('link', { name: 'Upload masters' });
+	const link = card.getByRole('link', { name: 'Add final files' });
 	await expect(link).toHaveAttribute('href', `/projects/${fx.project}/delivery`);
 	await link.click();
-	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project}/delivery$`));
+	await expect(page).toHaveURL(new RegExp(`/projects/${fx.project}/files#finals$`));
 	// The review milestone leads to the versions.
 	await page.goto('/my-work');
 	await page.locator('html[data-hydrated]').waitFor();

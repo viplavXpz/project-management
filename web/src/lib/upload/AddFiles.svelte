@@ -479,9 +479,6 @@
 		outline: 2px solid var(--focus);
 		outline-offset: 4px;
 	}
-	.add-files :global(svg) {
-		margin-right: var(--space-2);
-	}
 	.progress {
 		margin: 0;
 		font: var(--t-label);

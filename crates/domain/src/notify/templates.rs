@@ -76,7 +76,7 @@ pub const ALL: &[Template] = &[
     Template {
         name: "xp_recorded_for_you",
         params: 4,
-        body: "Recorded on your behalf: {{1}}, agreed {{2}}, {{3}}. Note from the studio: \"{{4}}\". If this isn't right, reply to the studio.",
+        body: "Added by the studio: {{1}}, agreed {{2}}, {{3}}. Note from the studio: \"{{4}}\". If this isn't right, reply to the studio.",
         samples: &[
             "approval of the plan for Lumen film",
             "on a call",
@@ -233,7 +233,7 @@ mod tests {
         ),
         (
             "xp_recorded_for_you",
-            "Recorded on your behalf: {{1}}, agreed {{2}}, {{3}}. Note from the studio: \"{{4}}\". If this isn't right, reply to the studio.",
+            "Added by the studio: {{1}}, agreed {{2}}, {{3}}. Note from the studio: \"{{4}}\". If this isn't right, reply to the studio.",
         ),
         (
             "xp_studio_note",

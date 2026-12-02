@@ -65,18 +65,18 @@ export interface RoundLineRow {
 const EXTRA_DECLINED = 'Extra round not accepted: ';
 
 /**
- * "Round 2 · sent by Asha Rao · Thu 4 Dec (2 days late, studio only) · 9 comments · 1 item approved · counted";
- * a recorded round reads "sent by the studio on your behalf · agreed on a call, 2 Dec" for the
- * client and "recorded for the client by Lena · …" for the studio.
+ * "Round 2, sent by Asha Rao, Thu 4 Dec (2 days late, studio only), 9 comments, 1 item approved, counted";
+ * a recorded round reads "added by the studio, agreed on a call, 2 Dec" for the client and
+ * "added by Lena, …" for the studio.
  */
 export function roundHistoryLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
 	const parts = [`Round ${row.number}`];
 	if (row.sent_by.side === 'client') {
 		parts.push(`sent by ${row.sent_by.name}`);
 	} else if (audience === 'client') {
-		parts.push('sent by the studio on your behalf');
+		parts.push('added by the studio');
 	} else {
-		parts.push(`recorded for the client by ${row.recorded_by || 'Studio'}`);
+		parts.push(`added by ${row.recorded_by || 'the studio'}`);
 	}
 	if (row.on_behalf) {
 		parts.push(agreedLine(row.on_behalf));
@@ -93,7 +93,7 @@ export function roundHistoryLine(row: RoundLineRow, audience: 'client' | 'studio
 	if (row.approved_count > 0)
 		parts.push(`${row.approved_count} ${row.approved_count === 1 ? 'item' : 'items'} approved`);
 	parts.push(countLine(row, audience));
-	return parts.join(' · ');
+	return parts.join(', ');
 }
 
 function countLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
@@ -114,6 +114,6 @@ function countLine(row: RoundLineRow, audience: 'client' | 'studio'): string {
  */
 export function roundsUsedLine(p: { rounds_used: number; round_limit: number; extra_rounds: number }): string {
 	const included = Math.max(0, p.rounds_used - p.extra_rounds);
-	if (p.round_limit === 0) return `Rounds used ${included} · every feedback round needs the studio's OK`;
+	if (p.round_limit === 0) return `Rounds used ${included}, every feedback round needs the studio's OK`;
 	return `Rounds used ${included} of ${p.round_limit}${p.extra_rounds > 0 ? ` + ${p.extra_rounds} extra` : ''}`;
 }

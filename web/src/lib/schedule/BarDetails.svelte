@@ -33,8 +33,8 @@
 <div class="details">
 	<p class="title"><strong>{bar.name}</strong></p>
 	<p class="muted">
-		{bar.kind === 'task' ? `Task of ${bar.milestoneName ?? 'a milestone'}` : KIND[bar.milestoneKind]} ·
-		{bar.projectCode} {bar.projectName}
+		{bar.kind === 'task' ? `Task of ${bar.milestoneName ?? 'a milestone'}` : KIND[bar.milestoneKind]},
+		{bar.projectName}
 	</p>
 	<p>{formatRange(bar.start, bar.end)} ({days} working {days === 1 ? 'day' : 'days'})</p>
 	{#if bar.people.length === 0}
@@ -42,7 +42,7 @@
 	{:else if people.length}
 		<p>{people.join(', ')}</p>
 	{/if}
-	<p>{STATUS[bar.status]}{bar.datesPlaceholder ? ' · dates not set yet (from the template)' : ''}</p>
+	<p>{STATUS[bar.status]}{bar.datesPlaceholder ? ', dates not set yet (from the template)' : ''}</p>
 	{#if bar.doubleBooked}<p class="warn">Double-booked: overlaps other work of the same person.</p>{/if}
 	{#if bar.agreedDate}
 		<p><span aria-hidden="true">◆</span> Client date {formatRange(bar.agreedDate, bar.agreedDate)}: {agreedSentence(bar.agreedHow)}</p>

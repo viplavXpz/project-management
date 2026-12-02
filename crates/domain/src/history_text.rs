@@ -112,8 +112,8 @@ pub fn line(kind: &str, facts: &Value) -> String {
         "plan_confirmed" => format!("{} confirmed", plan_name(f)),
         "date_change_approved" => with_reason(change_text(f, "agreed"), f),
         "date_change_declined" => with_reason(change_text(f, "declined"), f),
-        "finals_released" => format!("{} released", final_name(f)),
-        "finals_withdrawn" => with_reason(format!("{} withdrawn", final_name(f)), f),
+        "finals_released" => format!("{} delivered", final_name(f)),
+        "finals_withdrawn" => with_reason(format!("{} taken back", final_name(f)), f),
         // Owner answer 1: comments that joined a round the studio had not started on.
         "feedback_sent" if f.get("added") == Some(&Value::Bool(true)) => {
             let to = int(f, "round").map(|r| format!(" to round {r}"));
@@ -223,17 +223,17 @@ mod tests {
             (
                 "finals_released",
                 json!({ "client_number": 1 }),
-                "Final 1 released",
+                "Final 1 delivered",
             ),
             (
                 "finals_released",
                 json!({ "client_number": 2, "label": "Hero shots" }),
-                "Final 2: Hero shots released",
+                "Final 2: Hero shots delivered",
             ),
             (
                 "finals_withdrawn",
                 json!({ "client_number": 1, "reason": "Wrong grade." }),
-                "Final 1 withdrawn · Reason: “Wrong grade.”",
+                "Final 1 taken back · Reason: “Wrong grade.”",
             ),
             (
                 "feedback_sent",

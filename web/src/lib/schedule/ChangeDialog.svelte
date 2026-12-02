@@ -134,7 +134,7 @@
 				<p class="steps-label" aria-hidden="true">Move the whole bar</p>
 				<div class="steps" role="group" aria-label="Move the whole bar">
 					{#each steps as s (s.days)}
-						<button type="button" class="btn secondary small" onclick={() => whole(s.days)}>
+						<button type="button" class="btn quiet" onclick={() => whole(s.days)}>
 							<span class="sr-only">Move the whole bar </span>{s.label}
 						</button>
 					{/each}
@@ -142,7 +142,7 @@
 				<p class="steps-label" aria-hidden="true">Move the end</p>
 				<div class="steps" role="group" aria-label="Move the end">
 					{#each steps as s (s.days)}
-						<button type="button" class="btn secondary small" onclick={() => endBy(s.days)}>
+						<button type="button" class="btn quiet" onclick={() => endBy(s.days)}>
 							<span class="sr-only">Move the end </span>{s.label}
 						</button>
 					{/each}
@@ -158,7 +158,7 @@
 			{/if}
 			<FormMessage {message} {attempt} />
 			<div class="ui-dialog__actions">
-				<button type="button" class="btn secondary" onclick={() => (open = false)}>Cancel</button>
+				<button type="button" class="btn quiet" onclick={() => (open = false)}>Cancel</button>
 				<button type="submit" class="btn" aria-disabled={flow.saving !== null}>Save</button>
 			</div>
 		</form>
@@ -167,7 +167,7 @@
 			{bar.done ? 'Finished work cannot be changed from the schedule.' : 'You can look at this but not change it here.'}
 		</p>
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn secondary" onclick={() => (open = false)}>Close</button>
+			<button type="button" class="btn quiet" onclick={() => (open = false)}>Close</button>
 		</div>
 	{/if}
 </Dialog>

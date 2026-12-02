@@ -203,7 +203,7 @@ function clientLine(e: HistoryEntryClient, today: string): HistoryLine {
 			return line(`${changeText(f, verb, today).replace(' → ', ' to ')}, ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`Final files released: ${finalName(e.facts as FinalsFacts)}`);
+			return line(`Final files delivered: ${finalName(e.facts as FinalsFacts)}`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
 			return line(`${finalName(f)} taken back by the studio`, quoted(f.reason));
@@ -233,10 +233,10 @@ function studioLine(e: HistoryEntryStudio, today: string): HistoryLine {
 			return line(`${changeText(f, verb, today)} · ${who}`, reasonAndNote(f.reason, ob?.note));
 		}
 		case 'finals_released':
-			return line(`${finalName(e.facts as FinalsFacts)} released by ${name}`);
+			return line(`${finalName(e.facts as FinalsFacts)} delivered by ${name}`);
 		case 'finals_withdrawn': {
 			const f = e.facts as FinalsFacts;
-			return line(`${finalName(f)} withdrawn by ${name}`, quoted(f.reason));
+			return line(`${finalName(f)} taken back by ${name}`, quoted(f.reason));
 		}
 		default:
 			return reviewLine(e.kind, e.facts as ReviewEventFacts, who, name, note) ?? line('');

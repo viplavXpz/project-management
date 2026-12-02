@@ -43,7 +43,7 @@
 		}
 		return out;
 	});
-	const badge = $derived(audience === 'client' ? 'On your behalf' : 'Recorded for the client');
+	const badge = $derived(audience === 'client' ? 'Added by the studio' : 'Recorded for the client');
 </script>
 
 {#if rows.length}

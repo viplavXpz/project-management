@@ -131,7 +131,7 @@ h4 {
 	margin: 0 0 var(--space-3);
 	/* Long (German) names break with a hyphen where the browser can, anywhere before they overflow. */
 	hyphens: auto;
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 }
 
 h1 {
@@ -170,7 +170,7 @@ textarea {
 
 /* ---- Buttons --------------------------------------------------------------------------------
    .btn          the main button: orange, one per view (an open dialog is its own view)
-   .btn.quiet    an outlined second button (`.secondary` is the old name)
+   .btn.quiet    an outlined second button
    .btn.text     a text button, for rows and beside a main one
    .btn.danger   ends or deletes something; only inside a confirm
    .btn.icon     44 x 44 with an Icon; needs an aria-label */
@@ -200,8 +200,7 @@ textarea {
 	background: var(--accent-press);
 }
 
-.btn.quiet,
-.btn.secondary {
+.btn.quiet {
 	background: transparent;
 	color: var(--text-strong);
 	border-color: var(--control-line);
@@ -229,7 +228,6 @@ textarea {
 }
 
 .btn.quiet:hover:not(:disabled),
-.btn.secondary:hover:not(:disabled),
 .btn.text:hover:not(:disabled),
 .btn.icon:hover:not(:disabled) {
 	background: var(--surface-2);
@@ -237,7 +235,6 @@ textarea {
 }
 
 .btn.quiet:active:not(:disabled),
-.btn.secondary:active:not(:disabled),
 .btn.text:active:not(:disabled),
 .btn.icon:active:not(:disabled) {
 	background: var(--surface-3);
@@ -257,8 +254,7 @@ textarea {
 .btn:disabled {
 	cursor: not-allowed;
 }
-.btn[aria-disabled='true'],
-.link-button[aria-disabled='true'] {
+.btn[aria-disabled='true'] {
 	cursor: progress;
 }
 .btn[aria-disabled='true'],
@@ -274,21 +270,6 @@ textarea {
 .btn.icon:disabled {
 	background: transparent;
 	border-color: transparent;
-}
-
-/* Old name of `.btn.text` (wave 2 removes its uses). */
-.link-button {
-	background: none;
-	border: 0;
-	padding: var(--space-2) 0;
-	min-height: var(--hit);
-	color: var(--text-strong);
-	cursor: pointer;
-	text-decoration: underline;
-	text-decoration-thickness: 1px;
-	text-decoration-color: var(--control-line);
-	text-underline-offset: 4px;
-	font: inherit;
 }
 
 /* ---- Fields ---------------------------------------------------------------------------------
@@ -324,19 +305,6 @@ input[type='radio'] {
 	height: 18px;
 }
 
-/* Old grouping box. A card no longer has a frame: the step from page to surface groups it.
-   New screens use lists and at most one NowBlock. */
-.card {
-	background: var(--surface-1);
-	border: 1px solid transparent; /* shows in forced colours */
-	border-radius: var(--radius-card);
-	padding: var(--space-5);
-}
-
-section.card + section.card {
-	margin-top: var(--space-5);
-}
-
 .muted {
 	color: var(--text-2);
 }
@@ -368,8 +336,6 @@ section.card + section.card {
 }
 
 /* Flex and grid children may shrink below their content, so long text wraps inside them. */
-.card,
-.row-card,
 .main,
 .facts,
 li,

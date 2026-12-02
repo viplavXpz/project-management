@@ -16,13 +16,13 @@ describe('round_lines_table', () => {
 	it('reads a client round for both audiences', () => {
 		// P-6: lateness is the studio's information, never the client's.
 		expect(roundHistoryLine(base, 'client')).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec · 9 comments · 1 item approved · counted'
+			'Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, counted'
 		);
 		expect(roundHistoryLine(base, 'studio')).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec (2 days late) · 9 comments · 1 item approved · counted'
+			'Round 2, sent by Asha Rao, Fri 4 Dec (2 days late), 9 comments, 1 item approved, counted'
 		);
 		expect(roundHistoryLine({ ...base, feedback_due_on: '2026-12-05', approved_count: 0, comment_count: 1 }, 'studio')).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec · 1 comment · counted'
+			'Round 2, sent by Asha Rao, Fri 4 Dec, 1 comment, counted'
 		);
 	});
 
@@ -37,16 +37,16 @@ describe('round_lines_table', () => {
 			on_behalf: { via: 'call', agreed_on: '2026-12-02', note: 'x' }
 		};
 		expect(roundHistoryLine(recorded, 'client')).toBe(
-			'Round 1 · sent by the studio on your behalf · agreed on a call, 2 Dec · 9 comments · counted'
+			'Round 1, added by the studio, agreed on a call, 2 Dec, 9 comments, counted'
 		);
 		expect(roundHistoryLine({ ...recorded, recorded_by: 'Lena' }, 'studio')).toBe(
-			'Round 1 · recorded for the client by Lena · agreed on a call, 2 Dec · 9 comments · counted'
+			'Round 1, added by Lena, agreed on a call, 2 Dec, 9 comments, counted'
 		);
 	});
 
 	it('reads rounds not counted and extra rounds', () => {
 		expect(roundHistoryLine({ ...base, counted: false, not_counted_reason: 'Tiny fix' }, 'client')).toBe(
-			"Round 2 · sent by Asha Rao · Fri 4 Dec · 9 comments · 1 item approved · not counted (studio's call)"
+			"Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, not counted (studio's call)"
 		);
 		expect(
 			roundHistoryLine(
@@ -54,17 +54,17 @@ describe('round_lines_table', () => {
 				'client'
 			)
 		).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec · 9 comments · 1 item approved · extra round not accepted: Out of scope'
+			'Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, extra round not accepted: Out of scope'
 		);
 		expect(roundHistoryLine({ ...base, extra: true, extra_status: 'pending' }, 'studio')).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec (2 days late) · 9 comments · 1 item approved · extra round, waiting for a Lead'
+			'Round 2, sent by Asha Rao, Fri 4 Dec (2 days late), 9 comments, 1 item approved, extra round, waiting for a Lead'
 		);
 		// P-4: the client reads who they wait for as "the studio's OK", never "a Lead".
 		expect(roundHistoryLine({ ...base, extra: true, extra_status: 'pending' }, 'client')).toBe(
-			"Round 2 · sent by Asha Rao · Fri 4 Dec · 9 comments · 1 item approved · extra round, waiting for the studio's OK"
+			"Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, extra round, waiting for the studio's OK"
 		);
 		expect(roundHistoryLine({ ...base, extra: true, extra_status: 'approved' }, 'client')).toBe(
-			'Round 2 · sent by Asha Rao · Fri 4 Dec · 9 comments · 1 item approved · extra round, counted'
+			'Round 2, sent by Asha Rao, Fri 4 Dec, 9 comments, 1 item approved, extra round, counted'
 		);
 	});
 });
@@ -77,7 +77,7 @@ describe('rounds_used_line', () => {
 		expect(roundsUsedLine({ rounds_used: 5, round_limit: 3, extra_rounds: 2 })).toBe('Rounds used 3 of 3 + 2 extra');
 		// A limit of 0: every round needs the studio's OK.
 		expect(roundsUsedLine({ rounds_used: 2, round_limit: 0, extra_rounds: 2 })).toBe(
-			"Rounds used 0 · every feedback round needs the studio's OK"
+			"Rounds used 0, every feedback round needs the studio's OK"
 		);
 	});
 });

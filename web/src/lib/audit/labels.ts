@@ -101,7 +101,7 @@ export const LABELS: Record<string, string> = {
 	'version.updated': 'Changed a version',
 	'version.deleted': 'Deleted a version',
 	'version.released': 'Released the final delivery',
-	'version.withdrawn': 'Withdrew the final delivery',
+	'version.withdrawn': 'Took the final files back',
 	'version.shared': 'Shared a version with the client',
 	'version.unshared': 'Took a version back from the client',
 	'version.uploads_stopped': 'Stopped waiting for files',

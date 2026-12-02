@@ -50,14 +50,14 @@ export interface AdminTab {
 	under: string[];
 }
 
-/** The admin strip (redesign spec 4): People (with Roles), Clients, Studio calendar, Health, Audit. */
+/** The admin strip (redesign spec 4): People (with Roles), Clients, Calendar, Health, Audit. */
 export function adminTabs(a: AdminAccess): AdminTab[] {
 	const tabs: AdminTab[] = [];
 	if (a.people || a.roles) {
 		tabs.push({ label: 'People', href: a.people ? '/admin/people' : '/admin/roles', under: ['/admin/people', '/admin/roles'] });
 	}
 	if (a.clients) tabs.push({ label: 'Clients', href: '/admin/clients', under: ['/admin/clients'] });
-	if (a.calendar) tabs.push({ label: 'Studio calendar', href: '/admin/calendar', under: ['/admin/calendar'] });
+	if (a.calendar) tabs.push({ label: 'Calendar', href: '/admin/calendar', under: ['/admin/calendar'] });
 	if (a.health) tabs.push({ label: 'Health', href: '/admin/health', under: ['/admin/health'] });
 	if (a.audit) tabs.push({ label: 'Audit', href: '/admin/audit', under: ['/admin/audit'] });
 	return tabs;

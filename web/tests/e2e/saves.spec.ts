@@ -448,7 +448,7 @@ test('the final delivery is never set to done by hand, and a refusal keeps the f
 	// Any refusal will do: the server's answer is replaced.
 	await page.route('**/milestones/*/status', (route) => route.fulfill({ status: 422, json: { error: 'delivery_by_release' } }));
 	await page.getByRole('option', { name: 'In progress' }).click();
-	await expect(row.getByRole('alert')).toContainText('done when the masters are released');
+	await expect(row.getByRole('alert')).toContainText('done when the files are delivered');
 	await expect(status).toContainText('Not started');
 	await expect(status).toBeFocused();
 });

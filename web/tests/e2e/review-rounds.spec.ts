@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { API, WEB } from './stack';
+import { recordSaid, said } from './studio-helpers';
 
 // Plan 4 Slice B (B3): sending feedback as one round, approving, extra rounds, addressed changes
 // and the studio recording rounds and approvals for the client. Every test starts from the
@@ -62,8 +63,8 @@ const sendDialog = (page: Page) => page.getByRole('dialog', { name: /^Send .* to
 const send = (page: Page) => actions(page).getByTestId('send-feedback');
 const sendNow = (page: Page) => sendDialog(page).getByTestId('send-confirm').click();
 
-/** "Client said…", then one of the answers. */
-async function clientSaid(page: Page, answer: 'record-approval' | 'said-changes' | 'said-answers') {
+/** "Client said…" of the room's bar (its "..." when the bar is full). */
+async function clientSaid(page: Page) {
 	const button = actions(page).getByTestId('client-said');
 	const more = actions(page).getByRole('button', { name: 'More for Review' });
 	await expect(button.or(more).first()).toBeVisible();
@@ -72,7 +73,9 @@ async function clientSaid(page: Page, answer: 'record-approval' | 'said-changes'
 		await more.click();
 		await page.getByRole('menuitem', { name: 'Client said…' }).click();
 	}
-	await page.getByTestId(answer).click();
+	const dialog = said(page);
+	await expect(dialog.getByText('What did they say?')).toBeVisible();
+	return dialog;
 }
 
 test('reviewer_drafts_lead_reviews_and_sends @ci', async ({ page }) => {
@@ -258,19 +261,12 @@ test('studio_logs_still_needs_work_and_records_looks_good', async ({ page }) => 
 	await expect(page.getByTestId('logged-section')).toContainText('Client on the call: still too light');
 	// Record: the logged comment, and one change the client said looks good.
 	await actions(page).getByTestId('record-round').click();
-	const dialog = page.getByRole('dialog', { name: /Record as round/ });
-	await dialog
-		.locator('label')
-		.filter({ hasText: 'Looks good' })
-		.filter({ hasNotText: `${reopenedTag} ·` })
-		.first()
-		.getByRole('checkbox')
-		.check();
-	await dialog.getByTestId('record-feedback-next').click();
-	const agree = page.getByRole('dialog', { name: 'Record the round for the client' });
-	await agree.getByRole('radio', { name: 'Call' }).check();
-	await agree.getByLabel('Note for the record').fill('Agreed on the review call.');
-	await agree.getByRole('button', { name: 'Record the round' }).click();
+	const dialog = said(page);
+	await expect(dialog.getByRole('checkbox', { name: /^Changes/ })).toBeChecked();
+	await expect(dialog).toContainText('Client on the call: still too light');
+	await dialog.getByText('They also checked or approved something').click();
+	await dialog.getByRole('group', { name: 'Fixes they checked' }).locator('label').filter({ hasNotText: `${reopenedTag}. ` }).first().getByRole('checkbox').check();
+	await recordSaid(dialog, [], 'Call', 'Agreed on the review call.');
 	await expect(page.locator('[data-status="reopened"]').first()).toBeVisible();
 	await expect(page.locator('[data-status="verified"]').first()).toBeVisible();
 });
@@ -325,28 +321,23 @@ test('lead_records_logged_round', async ({ page }) => {
 	await open(page, f);
 	await expect(actions(page)).toContainText('2 comments from the client, not recorded yet');
 	await actions(page).getByRole('button', { name: 'Record 2 comments' }).click();
-	await page.getByTestId('record-feedback-next').click();
-	const record = page.locator('[role="dialog"].record');
-	await record.getByRole('radio', { name: 'Call' }).check();
-	await record.getByLabel('Note').fill('Agreed on the Monday call.');
-	await record.getByRole('button', { name: 'Record the round' }).click();
-	await expect(page.getByText('Recorded for the client as round 1.')).toBeVisible();
+	const record = said(page);
+	await expect(record.getByRole('list', { name: 'Comments to record' }).getByRole('listitem')).toHaveCount(2);
+	await recordSaid(record, [], 'Call', 'Agreed on the Monday call.');
+	await expect(page.getByText(/Recorded/).first()).toBeVisible();
 	await page.goto(`/projects/${f.project_id}?open=rounds`);
-	await expect(page.getByText(/Round 1 · recorded for the client by/)).toBeVisible();
+	await expect(page.getByText(/Round 1, added by /)).toBeVisible();
 });
 
 test('lead_records_approval', async ({ page }) => {
 	const f = await fixture(page, { state: 'sent' });
 	await signInAs(page, f.lead.email);
 	await open(page, f);
-	await clientSaid(page, 'record-approval');
-	const record = page.locator('[role="dialog"].record');
-	await expect(record).toContainText(`Approve Version ${f.client_number}`);
+	const record = await clientSaid(page);
 	// How is evidence: never preselected.
 	await expect(record.getByRole('radio', { checked: true })).toHaveCount(0);
-	await record.getByRole('radio', { name: 'Email' }).check();
-	await record.getByLabel('Note').fill('Approved by email.');
-	await record.getByRole('button', { name: 'Record approval' }).click();
+	await expect(record.getByRole('checkbox', { checked: true })).toHaveCount(0);
+	await recordSaid(record, [new RegExp(`^Approved .*Version ${f.client_number}$`)], 'Email', 'Approved by email.');
 	await expect(actions(page)).toContainText(/Approved by email, .*Added by /);
 	// M1: the client reads how it was given, never "Approved by you".
 	await signInAs(page, f.client_lead!.email);

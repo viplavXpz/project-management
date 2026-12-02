@@ -153,8 +153,8 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	const f = await fixture(page, { state: 'final_ready', no_client_login: true });
 	await signInAs(page, f.lead.email);
 	await open(page, `/projects/${f.project_id}/delivery`);
-	await page.getByRole('button', { name: 'Release to client' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Release to client' }).click();
+	await page.getByRole('button', { name: 'Deliver to client' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Deliver to client' }).click();
 	const gate = page.getByTestId('release-gate');
 	await expect(page.getByText(`The client has not approved Version ${f.client_number} of Review fixture in the portal.`)).toBeVisible();
 	// No override: the only way on is recording the client's approval.
@@ -164,8 +164,8 @@ test('release_gate_and_recorded_approval', async ({ page }) => {
 	const record = said(page);
 	await expect(record.getByRole('checkbox', { name: /^Approved Review fixture/ })).toBeChecked();
 	await recordSaid(record, [], 'Call', 'Riya approved it on the call.');
-	// The delivery page's state line (the toast says the same words, check mark included).
-	await expect(page.locator('p.state', { hasText: '✓ Released to the client' })).toBeVisible();
+	// The final's own line.
+	await expect(page.locator('p.state', { hasText: /^\s*Delivered \d/ })).toBeVisible();
 });
 
 test('release_refused_without_final_review @ci', async ({ page }) => {

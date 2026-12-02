@@ -304,7 +304,7 @@
 			<div>
 				<dt>{row.latest_version.is_final ? 'Files' : 'Version'}</dt>
 				<dd>
-					<a href={row.latest_version.is_final ? `/projects/${projectId}/delivery` : `/projects/${projectId}/versions/${row.latest_version.id}`}>{versionTitle(row, today)}</a>
+					<a href={row.latest_version.is_final ? `/projects/${projectId}/files#finals` : `/projects/${projectId}/versions/${row.latest_version.id}`}>{versionTitle(row, today)}</a>
 					{#if reviewFacts(row, today).length > 0}<p class="small">{reviewFacts(row, today).join(', ')}</p>{/if}
 				</dd>
 			</div>

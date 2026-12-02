@@ -54,7 +54,6 @@ export const load: PageServerLoad = async ({ fetch, request, params, locals, dep
 			board,
 			people,
 			can: [...caps],
-			me: locals.me.user_id,
 			previewing: !!locals.me.preview_of,
 			topBar: {
 				title: milestone?.name ?? project.name,

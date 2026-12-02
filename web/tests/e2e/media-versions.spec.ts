@@ -154,21 +154,20 @@ test('lead_adds_files_the_draft_is_made_and_shared_once_every_file_arrived', asy
 	await expect(ready.getByTestId('share-blocked')).toHaveCount(0);
 	await ready.getByTestId('share-button').click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('Share Draft 1 with the client?');
-	await expect(dialog).toContainText('2 items');
-	await expect(dialog).toContainText('Hero 16:9');
+	// The same dialog as in the review room.
+	await expect(dialog).toContainText(/^Share Layout review with .*\?/);
+	await expect(dialog).toContainText('They will see Hero 16:9, Cutdown 9:16.');
 	await expect(dialog).not.toContainText('hero_by_arjun');
-	// P-6: the dialog lists what the client will see, and says how the client is told.
-	await expect(dialog).toContainText('What the client will see:');
+	// P-6: it says how the client is told.
 	await expect(dialog).toContainText('The client is notified by email and WhatsApp.');
 	await dialog.getByRole('button', { name: 'Share with client' }).click();
 	await expect(listRow(page, 'Version 1')).toContainText('With the client');
 	await expect(ready.getByTestId('send-link')).toContainText('is notified by email and WhatsApp');
-	// Frozen now: no Delete or Replace; Unshare instead.
+	// Frozen now: no Delete or Replace; Take back instead.
 	await expect(ready.getByTestId('delete-version')).toHaveCount(0);
 	await expect(ready.getByTestId('replace-file')).toHaveCount(0);
 	await ready.getByTestId('unshare-button').click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Unshare' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Take back' }).click();
 	await expect(listRow(page, 'Version 1')).not.toContainText('With the client');
 });
 
@@ -188,6 +187,41 @@ test('share_disabled_until_ready_with_reason_text', async ({ page }) => {
 	const res = await page.request.post(`${projectApi()}/versions/${v.id}/share`);
 	expect(res.status()).toBe(422);
 	expect((await res.json()).error).toBe('empty_version');
+});
+
+// Critique M2: whoever sends it, from whichever browser, a half-arrived draft is not shared.
+test('a_draft_waits_for_a_file_another_browser_still_sends', async ({ page, browser }) => {
+	await signInAs(page, seed.lead_email);
+	const v = await newVersion(page.request);
+	await fixtureItem(page.request, v.id, 'image', 'Still 07');
+	const artist = await (await browser.newContext({ baseURL: WEB })).newPage();
+	await signInAs(artist, seed.artist_email);
+	const begun = await artist.request.post(`${projectApi()}/uploads`, {
+		data: { purpose: 'review', filename: 'hero.mp4', size: 4096, version_id: v.id, slot_name: 'Hero 16:9' }
+	});
+	expect(begun.status()).toBe(201);
+
+	await open(page, '/');
+	await expect(page.getByTestId('needs-you').getByText('Draft 1 of Layout review is ready')).toHaveCount(0);
+	const detail = await openDetails(page, v.id);
+	await expect(listRow(page, 'Draft 1')).toContainText('Files arriving');
+	await expect(detail.getByTestId('share-blocked')).toHaveText('Arjun is still sending files to this draft.');
+	const res = await page.request.post(`${projectApi()}/versions/${v.id}/share`);
+	expect([res.status(), (await res.json()).error]).toEqual([422, 'upload_unfinished']);
+	// The review room says the same, and has no Share button yet.
+	await open(page, `${versionsPage()}/${v.id}`);
+	await expect(page.getByTestId('review-actions')).toContainText('Arjun is still sending files to this draft.');
+	await expect(page.getByTestId('share')).toHaveCount(0);
+
+	// Nobody will finish it: the Lead stops waiting, and may share what is there.
+	await page.getByTestId('review-actions').getByRole('button', { name: 'More for Review' }).click();
+	await page.getByRole('menuitem', { name: 'Stop waiting for Arjun' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Stop waiting' }).click();
+	await expect(page.getByTestId('share')).toBeVisible();
+	await page.getByTestId('share').click();
+	await page.getByTestId('share-confirm').click();
+	await expect(page.getByTestId('review-actions')).toContainText(/^With /);
+	await artist.context().close();
 });
 
 test('artist_uploads_internal_version_cannot_share', async ({ page }) => {
@@ -444,7 +478,7 @@ test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, b
 	expect(final.status()).toBe(201);
 	const finalId = (await final.json()).id;
 	await page.request.post('/api/test/media-fixture', {
-		data: { project_id: seed.project_visible, version_id: finalId, fixture: 'image', slot_name: 'Master 1' }
+		data: { project_id: seed.project_visible, version_id: finalId, fixture: 'image', slot_name: 'Film master' }
 	});
 	// A release needs the confirmed plan and the approved final review (Plan 4 D23, no override).
 	expect((await page.request.post('/api/test/decisions-fixture', { data: { project_id: seed.project_visible, state: 'ready_to_release' } })).ok()).toBeTruthy();
@@ -455,7 +489,7 @@ test('client_versions_list_leaves_out_released_finals (QA3-1)', async ({ page, b
 	// Finals are on Final delivery ("Final 1"), never listed here as "Version 1". The one version
 	// listed is the shared review the release fixture approved (what lets the release through).
 	await expect(client.getByTestId('client-version')).toHaveCount(1);
-	await expect(client.getByTestId('client-version')).not.toContainText(/Final 1|Master 1/);
+	await expect(client.getByTestId('client-version')).not.toContainText(/Final 1|Film master/);
 	await expect(client.getByTestId('no-versions')).toHaveCount(0);
 	await client.close();
 });

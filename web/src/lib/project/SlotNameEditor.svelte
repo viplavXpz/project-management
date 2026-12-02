@@ -105,12 +105,12 @@
 		</p>
 		<FormMessage message={problem} id="{uid}-error" />
 		<div class="actions">
-			<button type="submit" class="btn small" aria-disabled={waiting}>Save name</button>
-			<button type="button" class="btn secondary small" onclick={close}>Cancel</button>
+			<button type="submit" class="btn" aria-disabled={waiting}>Save name</button>
+			<button type="button" class="btn quiet" onclick={close}>Cancel</button>
 		</div>
 	</form>
 {:else}
-	<button type="button" class="link-button" bind:this={opener} onclick={start} data-testid="rename-item-button">
+	<button type="button" class="btn text" bind:this={opener} onclick={start} data-testid="rename-item-button">
 		Rename<span class="sr-only">{' '}{slot.name}</span>
 	</button>
 {/if}

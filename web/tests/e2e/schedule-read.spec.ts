@@ -90,13 +90,13 @@ test('by_project_shows_health_and_turn', async ({ page }) => {
 	await open(page, `?from=${addDays(fx.today, -3)}`);
 	await page.getByRole('tab', { name: 'By project' }).click();
 	await expect(page).toHaveURL(/view=project/);
-	const b = page.getByRole('group', { name: 'SCH-B · Orbit spot' });
+	const b = page.getByRole('group', { name: 'Orbit spot' });
 	await expect(b).toBeVisible();
 	await expect(b).toContainText('Client');
-	const c = page.getByRole('group', { name: 'SCH-C · Atlas reel' });
+	const c = page.getByRole('group', { name: 'Atlas reel' });
 	await expect(c).toContainText('Studio');
 	// A split milestone shows as a band with its tasks beneath it.
-	const a = page.getByRole('group', { name: 'SCH-A · Lumen film' });
+	const a = page.getByRole('group', { name: 'Lumen film' });
 	await expect(a.getByRole('button', { name: /^Lighting, task of Lumen film/ })).toBeVisible();
 	// The "waiting on client" count is the studio home's (Waiting on clients), not repeated here: the title
 	// says Schedule and, when there is one, who is double-booked.
@@ -107,12 +107,12 @@ test('agreed_tooltip_says_recorded_on_a_call', async ({ page }) => {
 	const fx = await fixture<Small>(page, 'small');
 	await signInAs(page, seed.lead_email);
 	await open(page, `?view=project&from=${addDays(fx.today, -3)}`);
-	const a = page.getByRole('group', { name: 'SCH-A · Lumen film' });
+	const a = page.getByRole('group', { name: 'Lumen film' });
 	const reviewEnd = addDays(fx.today, 9);
 	const diamond = a.locator(`[data-agreed="${reviewEnd}"]`);
 	await diamond.hover();
 	await expect(page.getByRole('tooltip')).toContainText(
-		`Client date ${short(reviewEnd)} · Agreed for the client on a call, ${short(fx.today)}`
+		`Client date ${short(reviewEnd)}. Agreed for the client on a call, ${short(fx.today)}`
 	);
 	// The bar's own name says it too, for keyboard and screen-reader users.
 	await expect(a.getByRole('button', { name: new RegExp(`^Layout review, review of Lumen film, .*client date`) })).toBeVisible();
@@ -157,15 +157,15 @@ test('phone_shows_the_list', async ({ page }) => {
 	await expect(list).toBeVisible();
 	await expect(page.locator('[data-timeline]')).toBeHidden();
 	const meera = list.getByRole('region', { name: 'Meera' });
-	await expect(meera.getByRole('button', { name: /^Animation · SCH-B · / })).toContainText('SCH-B');
-	await expect(meera.getByRole('button', { name: /^Animation · SCH-B · / })).toContainText('Double-booked');
-	await expect(meera.getByRole('button', { name: /^Animation · SCH-B · / })).toContainText('working days');
+	await expect(meera.getByRole('button', { name: /^Animation, Orbit spot, / })).toContainText('Orbit spot');
+	await expect(meera.getByRole('button', { name: /^Animation, Orbit spot, / })).toContainText('Double-booked');
+	await expect(meera.getByRole('button', { name: /^Animation, Orbit spot, / })).toContainText('working days');
 	await expect(list).toContainText(`${short(fx.holiday)} Studio holiday`);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	// Four weeks at a time.
 	await list.getByRole('button', { name: 'Later' }).click();
 	await list.getByRole('button', { name: 'Earlier' }).click();
-	await meera.getByRole('button', { name: /^Animation · SCH-B · / }).click();
+	await meera.getByRole('button', { name: /^Animation, Orbit spot, / }).click();
 	await expect(page.getByRole('dialog', { name: 'Change: Animation' })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

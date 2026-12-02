@@ -143,7 +143,7 @@
 </script>
 
 <div class="attach">
-	<button type="button" class="btn secondary" aria-expanded={open ? 'true' : 'false'} aria-controls="{uid}-panel" onclick={toggle} data-testid="attach-uploaded">
+	<button type="button" class="btn quiet" aria-expanded={open ? 'true' : 'false'} aria-controls="{uid}-panel" onclick={toggle} data-testid="attach-uploaded">
 		{open ? 'Close' : 'Add an uploaded file'}<span class="sr-only">{' '}to {listTitle(version)}</span>
 	</button>
 	<FormMessage {message} />
@@ -164,7 +164,7 @@
 						{#each files as f (f.file_id)}
 							<label class="choice">
 								<input type="radio" name="{uid}-file" value={f.file_id} bind:group={picked} />
-								<span>{kindLabel(f.media_kind)} · {formatBytes(f.size_bytes)} · uploaded {formatInstant(f.uploaded_at)} · {statusWord(f.status)}</span>
+								<span>{kindLabel(f.media_kind)}, {formatBytes(f.size_bytes)}, uploaded {formatInstant(f.uploaded_at)}, {statusWord(f.status)}</span>
 							</label>
 						{/each}
 					</fieldset>

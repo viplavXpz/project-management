@@ -157,13 +157,13 @@ test('a_recorded_approval_is_told_as_it_was_and_unsent_comments_are_shown_not_se
 	await signInAs(page, f.lead.email);
 	await openReview(page, f);
 	await page.getByTestId('client-said').click();
-	await page.getByTestId('record-approval').click();
-	const record = page.getByRole('dialog', { name: "Record the client's approval" });
+	const record = page.getByRole('dialog', { name: 'Client said…' });
+	await record.getByRole('checkbox', { name: /^Approved / }).check();
 	// Names and counts, never the words.
 	await expect(record).toContainText(/1 unsent comment by .* will not be sent\./);
 	await expect(record).not.toContainText('Half a thought');
 	await record.getByRole('radio', { name: 'Call' }).check();
-	await record.getByLabel(/Note/).fill('Told me on the phone');
+	await record.getByLabel('Note for the record').fill('Told me on the phone');
 	await record.getByRole('button', { name: 'Record approval' }).click();
 	await expect(actions(page)).toContainText(/Approved on a call, .*Added by /);
 

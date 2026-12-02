@@ -101,14 +101,14 @@
 <div class="export" data-testid="history-export">
 	<p class="muted note" data-testid="export-order-note">{EXPORT_ORDER_NOTE}</p>
 	<div class="buttons">
-		<button class="btn secondary" type="button" aria-disabled={csvBusy} onclick={downloadCsv}>
+		<button class="btn quiet" type="button" aria-disabled={csvBusy} onclick={downloadCsv}>
 			Download CSV
 		</button>
 		{#if pdf.kind === 'ready'}
-			<a class="btn secondary" href={pdf.url} rel="noopener noreferrer" data-testid="download-pdf">Download PDF</a>
-			<button class="link-button" type="button" onclick={makePdf}>Make a new PDF</button>
+			<a class="btn quiet" href={pdf.url} rel="noopener noreferrer" data-testid="download-pdf">Download PDF</a>
+			<button class="btn text" type="button" onclick={makePdf}>Make a new PDF</button>
 		{:else}
-			<button class="btn secondary" type="button" aria-disabled={pdf.kind === 'preparing'} onclick={makePdf}>
+			<button class="btn quiet" type="button" aria-disabled={pdf.kind === 'preparing'} onclick={makePdf}>
 				{pdf.kind === 'preparing' ? 'Preparing PDF…' : 'Make PDF'}
 			</button>
 		{/if}

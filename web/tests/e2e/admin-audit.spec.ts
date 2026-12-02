@@ -105,7 +105,9 @@ test('on_behalf_row_shows_note_and_recorder', async ({ page, browser }) => {
 	await expect(row.getByTestId('audit-recorded')).toContainText('by Lena');
 	await expect(row.getByTestId('audit-recorded-note')).toHaveText('Riya agreed the dates on the Monday call.');
 	// The raw entry is one click away.
-	await row.getByText('Details').click();
+	await expect(row.locator('pre')).toBeHidden();
+	await row.getByTestId('audit-label').click();
+	await expect(row.getByTestId('audit-label')).toHaveAttribute('aria-expanded', 'true');
 	await expect(row.locator('pre')).toContainText('on_behalf');
 });
 

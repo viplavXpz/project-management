@@ -162,7 +162,7 @@
 			</RangeCalendar.Root>
 			{#if clearable && (value.start || value.end)}
 				<div class="ui-cal__foot">
-					<button type="button" class="btn secondary small" onclick={() => set({ start: '', end: '' })}>Clear</button>
+					<button type="button" class="btn quiet" onclick={() => set({ start: '', end: '' })}>Clear</button>
 				</div>
 			{/if}
 		</Popover.Content>

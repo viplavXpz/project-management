@@ -277,7 +277,7 @@
 	);
 	const can = $derived(new Set(data.can));
 	const writable = $derived(data.side === 'studio' && !data.previewing);
-	const me = $derived(data.side === 'studio' ? data.me : '');
+	const me = $derived(data.side === 'studio' ? (data.me.user_id as string) : '');
 	function refreshed() {
 		void store.refresh();
 		void refreshBoard();

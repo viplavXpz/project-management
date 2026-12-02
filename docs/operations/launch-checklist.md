@@ -173,7 +173,7 @@ Plan 7's manual live smoke test, 9 steps:
   notification address with a working "Open" link.
 - [ ] 2. `NOTIFY_WHATSAPP=on`. Send the test again: the template arrives; "Open" lands on the settings page after sign-in.
 - [ ] 3. Share a version to the test client: `xp_review_ready` on WhatsApp and the email arrive; the link opens the review.
-- [ ] 4. Record a plan confirmation for the test client: "Recorded on your behalf..." arrives with the note and no studio name.
+- [ ] 4. Record a plan confirmation for the test client: "Added by the studio..." arrives with the note and no studio name.
 - [ ] 5. Reply **STOP** from the test phone: settings show WhatsApp off; the next share arrives by email only.
 - [ ] 6. Add a member with `bounce@simulator.amazonses.com` and share: shown as bounced on the admin page; repeat with `complaint@simulator.amazonses.com`.
 - [ ] 7. Set the test client's time zone to night and share: nothing arrives until 9 am there (the admin page shows the held count).

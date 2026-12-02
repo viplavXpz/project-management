@@ -56,7 +56,7 @@
 			{/snippet}
 		</DropdownMenu.Trigger>
 	{:else}
-		<DropdownMenu.Trigger {disabled} class="btn secondary" aria-label={label}>
+		<DropdownMenu.Trigger {disabled} class="btn quiet" aria-label={label}>
 			{triggerText}
 			<Icon path={CHEVRON_DOWN} size={18} />
 		</DropdownMenu.Trigger>

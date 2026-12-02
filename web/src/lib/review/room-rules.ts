@@ -355,6 +355,8 @@ export function studioBar(i: StudioBarInput): Bar {
 	// The picture takes a comment too, with "The client said this" chosen already.
 	const write: BarButton | undefined = p.may_record ? { key: 'write', label: 'Note their words on the picture' } : undefined;
 	const menu = write ? [write] : [];
+	/** Beside a wide main button "Client said…" stands in "..." (a phone's bar holds two). */
+	const withSaid = [...(said ? [said] : []), ...menu];
 	if (i.final) return { note: ['Final files'], second: { key: 'delivery', label: 'Open final delivery' }, menu: [] };
 	if (p.approved) {
 		const b = p.approved.on_behalf;
@@ -386,8 +388,7 @@ export function studioBar(i: StudioBarInput): Bar {
 		return {
 			note: [`${count(p.logged.length, 'comment')} from the client, not recorded yet`],
 			main: { key: 'record', label: `Record ${count(p.logged.length, 'comment')}` },
-			second: said,
-			menu
+			menu: withSaid
 		};
 	}
 	if (p.extra_pending) return { note: ['The client asked for an extra round.', 'Work waits for an answer.'], second: said, menu };
@@ -405,7 +406,7 @@ export function studioBar(i: StudioBarInput): Bar {
 		return { note, main, second: said, menu };
 	}
 	if (i.mine > 0 && i.mayUpload) {
-		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, second: said, menu };
+		return { note: [`${i.mineDone} of ${i.mine} done`], main: { key: 'upload', label: 'Upload' }, menu: withSaid };
 	}
 	if (i.open > 0) {
 		const all = i.done === i.open;

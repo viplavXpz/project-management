@@ -37,7 +37,7 @@
 			<p class="muted">{confirmState.current.after}</p>
 		{/if}
 		<div class="ui-dialog__actions">
-			<button type="button" class="btn secondary" bind:this={cancelButton} onclick={() => finish(false)}>
+			<button type="button" class="btn quiet" bind:this={cancelButton} onclick={() => finish(false)}>
 				{confirmState.current.cancelLabel ?? 'Cancel'}
 			</button>
 			<button

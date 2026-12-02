@@ -139,23 +139,25 @@
 		color: var(--text-2);
 		margin-left: var(--space-1);
 	}
+	/* A small screen: what happened first, then when, who and where in one line. */
 	@media (max-width: 899px) {
 		tr {
-			display: block;
+			display: grid;
+			grid-template-columns: auto auto minmax(0, 1fr);
+			gap: 0 var(--space-3);
 			border-bottom: 1px solid var(--border);
 			padding: var(--space-3) 0;
 		}
 		td {
-			display: block;
 			border-top: 0;
-			padding: var(--space-1) 0;
+			padding: 0;
 		}
-		td::before {
-			content: attr(data-label);
-			display: block;
-			font: var(--t-label);
-		font-weight: 400;
-			color: var(--text-2);
+		.what {
+			grid-row: 1;
+			grid-column: 1 / -1;
+		}
+		.label {
+			min-height: 28px;
 		}
 	}
 </style>

@@ -19,7 +19,7 @@
 	{:else if form?.lastChannel}
 		<h1 data-testid="unsub-last-channel">We cannot stop these emails</h1>
 		<p>
-			They are the only way we can reach you about a decision recorded on your behalf. Sign in to the portal and
+			They are the only way we can reach you about an answer the studio added for you. Sign in to the portal and
 			turn on another way of reaching you (WhatsApp) in Settings first.
 		</p>
 	{:else if !data.valid || form?.done === false}

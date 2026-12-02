@@ -189,7 +189,7 @@
 
 	<section aria-labelledby="when">
 		<h2 id="when" class="label">When we send</h2>
-		<Field label="Your time zone" width="text" hint={settings.time_zone.source === 'default' ? 'We have not seen your time zone yet, so we use India time (IST).' : settings.time_zone.source === 'manual' ? 'You chose this time zone.' : 'Taken from your browser. Choose another one to keep it.'}>
+		<Field label="Your time zone" width="text" hint={settings.time_zone.source === 'default' && detected !== zone ? 'We have not seen your time zone yet, so we use India time (IST).' : settings.time_zone.source === 'manual' ? 'You chose this time zone.' : 'Taken from your browser. Choose another one to keep it.'}>
 			{#snippet children(a)}
 				<select
 					class="input"
@@ -277,6 +277,9 @@
 	}
 	.topics {
 		margin: var(--space-3) 0 0;
+	}
+	.topics .btn {
+		padding: 0;
 	}
 	.prefs {
 		width: 100%;

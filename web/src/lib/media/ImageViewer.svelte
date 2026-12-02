@@ -249,8 +249,8 @@
 			>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z" /></svg>
 			</button>
-			<button type="button" class="btn secondary small" onclick={() => setZoom(1)} aria-pressed={atFit}>Fit</button>
-			<button type="button" class="btn secondary small" onclick={() => setZoom(1 / fit)} aria-pressed={atActual}>
+			<button type="button" class="btn quiet small" onclick={() => setZoom(1)} aria-pressed={atFit}>Fit</button>
+			<button type="button" class="btn quiet small" onclick={() => setZoom(1 / fit)} aria-pressed={atActual}>
 				100%
 			</button>
 			<button

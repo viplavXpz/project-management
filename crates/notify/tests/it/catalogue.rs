@@ -583,7 +583,7 @@ async fn recorded_for_you_every_kind(pool: PgPool) {
     assert_eq!(mine.len(), kinds().len());
     for k in kinds() {
         let want = format!(
-            "Recorded on your behalf: {}, agreed on a call, Mon 30 Nov. Note from the studio: \"Riya agreed on the Monday call\". If this isn't right, reply to the studio.",
+            "Added by the studio: {}, agreed on a call, Mon 30 Nov. Note from the studio: \"Riya agreed on the Monday call\". If this isn't right, reply to the studio.",
             k.decision
         );
         assert!(
@@ -598,7 +598,7 @@ async fn recorded_for_you_every_kind(pool: PgPool) {
         assert!(
             kinds().iter().any(|k| n.3
                 == format!(
-                    "Kestrel film: {} recorded on your behalf",
+                    "Kestrel film: {} added by the studio",
                     domain::notify::wording::kind_label(k.kind)
                 )),
             "{}",
@@ -643,7 +643,7 @@ async fn recorded_for_you_falls_back_to_every_member_and_never_without_a_login(p
     assert_eq!(client[0].1, w.viewer.as_uuid());
     assert_eq!(
         client[0].3,
-        "Viewers only: plan confirmation recorded on your behalf"
+        "Viewers only: plan confirmation added by the studio"
     );
     // The studio still hears about both (the recorder aside).
     assert_eq!(

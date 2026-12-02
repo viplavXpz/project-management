@@ -132,7 +132,7 @@ describe('by person', () => {
 
 	it('the tray holds unassigned open work by project', () => {
 		const { tray } = buildLayout(view(), 'person', { hideFinished: false });
-		expect(tray.map((g) => g.code)).toEqual(['LUM', 'ORB']);
+		expect(tray.map((g) => g.projectId)).toHaveLength(2);
 		expect(tray[0].items.map((b) => b.id)).toEqual(['t2']);
 		expect(tray[1].items.map((b) => b.id)).toEqual(['m3']);
 	});
@@ -141,7 +141,7 @@ describe('by person', () => {
 describe('by project', () => {
 	it('a split milestone is a band with its tasks beneath; a whole one is a bar', () => {
 		const { rows } = buildLayout(view(), 'project', { hideFinished: false });
-		expect(rows.map((r) => r.label)).toEqual(['LUM · Lumen film', 'ORB · Orbit spot']);
+		expect(rows.map((r) => r.label)).toEqual(['Lumen film', 'Orbit spot']);
 		const lum = rows[0];
 		const band = lum.bars.find((b) => b.id === 'm2');
 		expect(band?.kind).toBe('band');

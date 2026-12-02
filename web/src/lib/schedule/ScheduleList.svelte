@@ -78,22 +78,22 @@
 		const days = workingDays(b.start, b.end, weekdays, holidayDays);
 		const parts = [
 			b.name,
-			b.projectCode,
+			b.projectName,
 			`${formatRange(b.start, b.end)} (${days} working ${days === 1 ? 'day' : 'days'})`
 		];
 		if (b.agreedDate) parts.push(`◆ client date ${formatDay(b.agreedDate)}`);
 		if (b.doubleBooked) parts.push('Double-booked');
 		if (b.pendingChange) parts.push('Change waiting for the client');
 		if (b.done) parts.push('Done');
-		return parts.join(' · ');
+		return parts.join(', ');
 	}
 </script>
 
 <section class="list" aria-labelledby="list-heading" data-schedule-list>
 	<div class="pager">
-		<button type="button" class="btn secondary small" onclick={() => onpage(-4)}>Earlier</button>
+		<button type="button" class="btn quiet" onclick={() => onpage(-4)}>Earlier</button>
 		<h2 id="list-heading">{formatRange(from, to)}</h2>
-		<button type="button" class="btn secondary small" onclick={() => onpage(4)}>Later</button>
+		<button type="button" class="btn quiet" onclick={() => onpage(4)}>Later</button>
 	</div>
 	<p class="muted small">Dates are IST.{loading ? ' Loading…' : ''}</p>
 	{#if inRange.length}

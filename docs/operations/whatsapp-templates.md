@@ -82,7 +82,7 @@ Samples: `{{1}}` Asha; `{{2}}` Final 1; `{{3}}` Lumen film; `{{4}}` A frame was 
 ### `xp_recorded_for_you`
 
 ```text
-Recorded on your behalf: {{1}}, agreed {{2}}, {{3}}. Note from the studio: "{{4}}". If this isn't right, reply to the studio.
+Added by the studio: {{1}}, agreed {{2}}, {{3}}. Note from the studio: "{{4}}". If this isn't right, reply to the studio.
 ```
 
 Samples: `{{1}}` approval of the plan for Lumen film; `{{2}}` on a call; `{{3}}` Tue 2 Dec; `{{4}}` Asha confirmed all dates on the Monday call
