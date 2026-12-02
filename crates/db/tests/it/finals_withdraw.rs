@@ -80,7 +80,12 @@ async fn history_kinds(w: &World) -> Vec<(HistoryKind, serde_json::Value)> {
     // Newest first from the list; oldest first here.
     let mut rows = run(w, lead, async |c| history::list(c, p1, 50).await).await;
     rows.reverse();
-    rows.into_iter().map(|r| (r.kind, r.facts)).collect()
+    // The fixture's confirmed plan (`ready_to_release` goes through `confirm_plan`) is not
+    // what these tests are about.
+    rows.into_iter()
+        .filter(|r| r.kind != HistoryKind::PlanConfirmed)
+        .map(|r| (r.kind, r.facts))
+        .collect()
 }
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
@@ -142,7 +147,8 @@ async fn withdraw_hides_and_keeps_history(pool: PgPool) {
             ),
         ]
     );
-    let rows = run(&w, lead, async |c| history::list(c, p1, 50).await).await;
+    let mut rows = run(&w, lead, async |c| history::list(c, p1, 50).await).await;
+    rows.retain(|r| r.kind != HistoryKind::PlanConfirmed);
     assert_eq!(rows[0].at, later());
     for r in &rows {
         assert_eq!(r.actor_side, Side::Studio);

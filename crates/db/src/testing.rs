@@ -124,6 +124,60 @@ impl TestDb {
         Ok(pool)
     }
 
+    /// Opt-in teardown check (FX8, DATA-9): when `XP_INVARIANTS=1`, run `scripts/invariants.sql`
+    /// on this test database as a superuser and panic on any violated invariant that is not a
+    /// known open finding (`scripts/invariants.allow`). Call it at the end of a test whose
+    /// states were built through the real writers. Does nothing without the variable.
+    ///
+    /// The superuser is `postgres` on the same server (`INVARIANTS_SUPERUSER_PASSWORD` when it
+    /// has a password; the local test containers trust it).
+    pub async fn assert_invariants(&self) {
+        if std::env::var("XP_INVARIANTS").ok().as_deref() != Some("1") {
+            return;
+        }
+        let v = self
+            .invariant_violations()
+            .await
+            .expect("invariant check ran");
+        assert!(
+            v.is_empty(),
+            "invariants violated (code|count|sample): {v:#?}"
+        );
+    }
+
+    /// The violated invariants (see [`Self::assert_invariants`]), known findings left out.
+    pub async fn invariant_violations(&self) -> sqlx::Result<Vec<String>> {
+        use sqlx::{Connection, Row};
+        let mut opts = (*self.admin.connect_options()).clone().username("postgres");
+        if let Ok(pw) = std::env::var("INVARIANTS_SUPERUSER_PASSWORD") {
+            opts = opts.password(&pw);
+        }
+        let mut conn = sqlx::PgConnection::connect_with(&opts).await?;
+        // The script is run with psql too: its meta-commands (lines starting with a backslash)
+        // are not SQL.
+        let sql: String = include_str!("../../../scripts/invariants.sql")
+            .lines()
+            .filter(|l| !l.starts_with('\\'))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rows = sqlx::raw_sql(&sql).fetch_all(&mut conn).await?;
+        let allow: Vec<&str> = include_str!("../../../scripts/invariants.allow")
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split('|').next())
+            .collect();
+        let mut out = Vec::new();
+        for r in rows {
+            let code: String = r.try_get(0)?;
+            let n: i64 = r.try_get(1)?;
+            let sample: String = r.try_get(2)?;
+            if !allow.iter().any(|a| code.starts_with(a)) {
+                out.push(format!("{code}|{n}|{sample}"));
+            }
+        }
+        Ok(out)
+    }
+
     /// Create a studio and return a fixture handle scoped to it.
     pub async fn studio(&self, name: &str) -> sqlx::Result<StudioFixture> {
         let id: Uuid =
@@ -1166,6 +1220,68 @@ impl StudioFixture {
         Ok(id)
     }
 
+    /// Confirm `project`'s plan the way a Lead recording the client's confirmation leaves it
+    /// (FX8, DATA-9): a confirmed plan snapshot with its on-behalf record, the history row,
+    /// then the project's status. A bare `update app.projects set plan_status = 'confirmed'`
+    /// leaves a state no writer can reach (invariants D8, T5, H3). A no-op when the plan is
+    /// already confirmed. `by` must be a studio user of this studio. Written by the owner.
+    pub async fn confirm_plan(&self, project: ProjectId, by: UserId) -> sqlx::Result<()> {
+        let status: String =
+            sqlx::query_scalar("select plan_status from app.projects where id = $1")
+                .bind(project.as_uuid())
+                .fetch_one(&self.admin)
+                .await?;
+        if status == "confirmed" {
+            return Ok(());
+        }
+        let snapshot = Uuid::now_v7();
+        let today = chrono::Utc::now().date_naive();
+        let version: i32 = sqlx::query_scalar(
+            "select coalesce(max(version), 0) + 1 from app.plan_snapshots where project_id = $1",
+        )
+        .bind(project.as_uuid())
+        .fetch_one(&self.admin)
+        .await?;
+        let record = self
+            .on_behalf(
+                project,
+                "plan_confirmation",
+                snapshot,
+                "call",
+                today,
+                "Confirmed on the call (fixture)",
+                by,
+            )
+            .await?;
+        sqlx::query(
+            "insert into app.plan_snapshots (id, studio_id, project_id, version, status, content,              sent_by, sent_at, confirmed_by, confirmed_at, on_behalf_id)              values ($1, $2, $3, $6, 'confirmed', '[]'::jsonb, $4, now(), $4, now(), $5)",
+        )
+        .bind(snapshot)
+        .bind(self.id.as_uuid())
+        .bind(project.as_uuid())
+        .bind(by.as_uuid())
+        .bind(record)
+        .bind(version)
+        .execute(&self.admin)
+        .await?;
+        self.history_row(
+            project,
+            "plan_confirmed",
+            "studio",
+            Some(by),
+            Some(record),
+            snapshot,
+            today,
+            serde_json::json!({ "version": version }),
+        )
+        .await?;
+        sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
+            .bind(project.as_uuid())
+            .execute(&self.admin)
+            .await?;
+        Ok(())
+    }
+
     /// Make `project` releasable (Plan 4 D23, B2-7), the way a Lead gets there: the plan is
     /// confirmed, and the final review (the last review milestone by position, else the
     /// Delivery milestone) gets a review version with one ready item, shared with the client
@@ -1173,10 +1289,7 @@ impl StudioFixture {
     /// milestone's client numbers to the finals. Returns that review version. Written by the
     /// owner.
     pub async fn ready_to_release(&self, project: ProjectId, by: UserId) -> sqlx::Result<Uuid> {
-        sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-            .bind(project.as_uuid())
-            .execute(&self.admin)
-            .await?;
+        self.confirm_plan(project, by).await?;
         let delivery: Uuid = sqlx::query_scalar(
             "select id from app.milestones where project_id = $1 \
              and kind in ('review', 'delivery') \

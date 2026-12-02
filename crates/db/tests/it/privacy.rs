@@ -891,3 +891,194 @@ async fn notifications_are_exported_and_forgotten(pool: PgPool) {
     assert_eq!(stored.len(), 1);
     assert!(!stored[0].contains("9812345678"));
 }
+
+/// Rows the notification system keeps about OTHER people, mentioning Ravi (SEC-5 / DATA-3):
+/// the outbox data of an audit event, a notice to the Lead, a queued email, and a forwarded
+/// WhatsApp reply (the notice body and the composed send).
+async fn seed_notification_copies(w: &World) -> (Uuid, Uuid) {
+    let sid = w.s.id.as_uuid();
+    let lead = w.lead.as_uuid();
+    let reply_outbox: Uuid = sqlx::query_scalar(
+        "insert into app.notify_outbox (studio_id, source, action, data, at, dedupe_key) \
+         values ($1, 'inbound', 'whatsapp_reply', \
+                 '{\"from\": \"+919812345678\", \"text\": \"please call me about the lobby\"}'::jsonb, \
+                 now(), 'in:fx8') returning id",
+    )
+    .bind(sid)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let audit_outbox: Uuid = sqlx::query_scalar(
+        "insert into app.notify_outbox (studio_id, source, action, data, at, dedupe_key) \
+         values ($1, 'audit', 'user.contact_changed', \
+                 '{\"before\": {\"note\": \"Ravi Kumar (ravi@lumen.in, +91 98123 45678)\"}, \"who\": \"RAVI KUMAR\"}'::jsonb, \
+                 now(), 'au:fx8') returning id",
+    )
+    .bind(sid)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let notice: Uuid = sqlx::query_scalar(
+        "insert into app.notifications (studio_id, user_id, event, category, title, body, created_at) \
+         values ($1, $2, 'client_decision', 'client_answers', 'Ravi Kumar confirmed the plan', \
+                 'Reach him on ravi@lumen.in or +919812345678.', now()) returning id",
+    )
+    .bind(sid)
+    .bind(lead)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    let wa_notice: Uuid = sqlx::query_scalar(
+        "insert into app.notifications (studio_id, outbox_id, user_id, event, category, title, body, created_at) \
+         values ($1, $3, $2, 'whatsapp_reply', 'client_answers', 'WhatsApp from Ravi Kumar (Lobby)', \
+                 '\"please call me about the lobby\"', now()) returning id",
+    )
+    .bind(sid)
+    .bind(lead)
+    .bind(reply_outbox)
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notify_sends (studio_id, outbox_id, event, user_id, channel, idempotency_key, status, \
+            send_after, payload) values ($1, $3, 'whatsapp_reply', $2, 'email', 'k:wa:fx8', 'queued', now(), \
+            '{\"email_text\": \"WhatsApp from Ravi Kumar: please call me about the lobby\"}'::jsonb)",
+    )
+    .bind(sid)
+    .bind(lead)
+    .bind(reply_outbox)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into app.notify_sends (studio_id, event, user_id, channel, idempotency_key, status, \
+            send_after, payload) values ($1, 'client_decision', $2, 'email', 'k:cd:fx8', 'queued', now(), \
+            '{\"email_text\": \"Ravi Kumar confirmed (ravi@lumen.in)\"}'::jsonb)",
+    )
+    .bind(sid)
+    .bind(lead)
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    let _ = (wa_notice, notice);
+    (audit_outbox, reply_outbox)
+}
+
+/// Everything that still mentions Ravi anywhere in the notification tables.
+async fn notification_leaks(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "select t from ( \
+           select 'outbox:' || data::text as t from app.notify_outbox \
+           union all select 'notice:' || title || '|' || body from app.notifications \
+           union all select 'send:' || coalesce(payload::text, '') || batch_items::text from app.notify_sends \
+         ) x where t ~* '(ravi|9812345678|98123 45678|lumen\\.in|call me about)'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn erase_scrubs_notification_copies_of_others(pool: PgPool) {
+    let w = world(pool).await;
+    seed_notification_copies(&w).await;
+    assert!(!notification_leaks(&w.db.admin).await.is_empty());
+    assert_eq!(
+        erase_as(&w, w.admin, input(&w, &[])).await.unwrap(),
+        EraseOutcome::Erased { redacted: 0 }
+    );
+    let leaks = notification_leaks(&w.db.admin).await;
+    assert!(leaks.is_empty(), "still there: {leaks:?}");
+    // The other people's rows stay, scrubbed.
+    let titles: Vec<String> =
+        sqlx::query_scalar("select title from app.notifications order by title")
+            .fetch_all(&w.db.admin)
+            .await
+            .unwrap();
+    assert!(
+        titles.contains(&"Former client member confirmed the plan".to_string()),
+        "{titles:?}"
+    );
+    let reply_send: Option<String> = sqlx::query_scalar(
+        "select status from app.notify_sends where idempotency_key = 'k:wa:fx8'",
+    )
+    .fetch_one(&w.db.admin)
+    .await
+    .unwrap();
+    assert_eq!(reply_send.as_deref(), Some("cancelled"));
+    let body: String =
+        sqlx::query_scalar("select body from app.notifications where event = 'whatsapp_reply'")
+            .fetch_one(&w.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(body, REDACTED);
+}
+
+/// DATA-4: after a restore brings the old values back, `privacy_reapply()` also forgets the
+/// notification profile, preferences and notices, and scrubs the others' copies again.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn reapply_replays_notification_forgetting(pool: PgPool) {
+    let w = world(pool).await;
+    let sid = w.s.id.as_uuid();
+    let ravi = w.ravi.as_uuid();
+    for sql in [
+        "insert into app.notify_prefs (user_id, studio_id, category, channel, enabled) \
+         values ($2, $1, 'reviews', 'email', false)",
+        "insert into app.notify_profiles (user_id, studio_id, whatsapp_opted_out_at, \
+            whatsapp_opt_out_source) values ($2, $1, now(), 'whatsapp_reply')",
+        "insert into app.notifications (studio_id, user_id, event, category, title, body, created_at) \
+         values ($1, $2, 'review_ready', 'reviews', 'Lobby: V3 ready', 'x', now())",
+    ] {
+        sqlx::query(sql)
+            .bind(sid)
+            .bind(ravi)
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    }
+    // Erase inside a transaction, keep the ledger, roll back: the dump's old values are back.
+    let mut tx = w.db.app.begin().await.unwrap();
+    db::tx::set_local_user(&mut tx, w.admin).await.unwrap();
+    erase(&mut tx, w.admin, &input(&w, &[]), t0())
+        .await
+        .unwrap();
+    let ledger: Vec<LedgerRow> = sqlx::query_as(
+        "select id, studio_id, kind, subject_user, record_ids, at, by_user, reason from app.privacy_requests",
+    )
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    seed_notification_copies(&w).await; // after the "dump": the old values are back
+    for (id, studio, kind, subject, records, at, by, reason) in &ledger {
+        sqlx::query(
+            "insert into app.privacy_requests (id, studio_id, kind, subject_user, record_ids, at, by_user, reason) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (id) do nothing",
+        )
+        .bind(id).bind(studio).bind(kind).bind(subject).bind(records).bind(at).bind(by).bind(reason)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    assert!(!notification_leaks(&w.db.admin).await.is_empty());
+    for _ in 0..2 {
+        sqlx::query("select app.privacy_reapply()")
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+        for (table, cond) in [
+            ("app.notify_prefs", "user_id = $1"),
+            ("app.notify_profiles", "user_id = $1"),
+            ("app.notifications", "user_id = $1"),
+        ] {
+            let n: i64 = sqlx::query_scalar(&format!("select count(*) from {table} where {cond}"))
+                .bind(ravi)
+                .fetch_one(&w.db.admin)
+                .await
+                .unwrap();
+            assert_eq!(n, 0, "{table} came back after the reapply");
+        }
+        let leaks = notification_leaks(&w.db.admin).await;
+        assert!(leaks.is_empty(), "still there: {leaks:?}");
+    }
+}

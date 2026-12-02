@@ -75,7 +75,16 @@ jobs:
       # (and .env.example) point at it on localhost:3900.
       - name: Start and initialise Garage
         run: sh deploy/garage/init.sh
+      # FX8: the upgrade-order test compares `pg_dump -s` of main's real upgrade history with a
+      # fresh database, and needs a pg_dump of the server's major version (it fails in CI
+      # without one).
+      - name: PostgreSQL 18 client (pg_dump)
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
       - run: cargo test --locked --workspace
+        env:
+          PG_DUMP: /usr/lib/postgresql/18/bin/pg_dump
 
   # Migrations applied on top of a database created and seeded by the PREVIOUS release, as a
   # deploy does (catches migrations that only work on an empty database).
@@ -190,6 +199,17 @@ jobs:
         run: npx vitest run
       - name: Smoke tests (production build)
         run: npx playwright test -c playwright.prod.config.ts
+      # FX8 (DATA-9): the browser suites drive the real writers through a real API; whatever
+      # they leave in the databases must satisfy the data invariants (known open findings are
+      # listed in scripts/invariants.allow).
+      - name: Data invariants on the browser-test databases
+        working-directory: .
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5544"
+          PGUSER: postgres
+          PGPASSWORD: postgres_dev
+        run: bash scripts/check-invariants.sh
       - name: Keep the failure traces
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

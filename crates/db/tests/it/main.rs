@@ -46,6 +46,9 @@ mod media_delete;
 mod privacy;
 // Plan 8 H8:
 mod backup_runs;
+// FX8:
+mod invariants;
+mod upgrade_order;
 // Plan 8 H7:
 mod ops;
 mod record_limit;

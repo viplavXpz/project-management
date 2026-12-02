@@ -58,10 +58,7 @@ async fn final_version(ctx: &FixtureCtx<'_>, release: bool) -> Result<Value, Api
     let b = ctx.base;
     let now = ctx.state.clock.now();
     let s = fixture(ctx);
-    sqlx::query("update app.projects set plan_status = 'confirmed' where id = $1")
-        .bind(b.project.as_uuid())
-        .execute(ctx.admin)
-        .await?;
+    s.confirm_plan(b.project, b.lead.id).await?;
     // The review's approval: the client's own, or recorded for them.
     let approved = if !release {
         ApproveOutcome::Approved {
