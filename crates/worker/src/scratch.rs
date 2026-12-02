@@ -242,7 +242,8 @@ pub fn reservation_entries(scratch_root: &Path) -> io::Result<Vec<ReservationEnt
     Ok(out)
 }
 
-/// Remove the reservations (and the job directories they name, when inside `scratch_root`) of
+/// Remove the reservations (and the job directories they name, when inside `scratch_root` or
+/// the job directory of another pool on the same volume) of
 /// jobs that hold no live lease, older than `min_age`. A worker killed with a container id
 /// that is never used again leaves its reservations behind, and every one shrinks the pool's
 /// capacity until jobs defer for good (RACE-4); a live job's lease is the proof its owner
@@ -262,8 +263,8 @@ pub fn reclaim_orphans(
             continue;
         }
         if let Some(dir) = &e.dir
-            && dir.starts_with(&jobs_root)
-            && dir != &jobs_root
+            && ((dir.starts_with(&jobs_root) && dir != &jobs_root)
+                || is_job_dir_of_a_pool(shared, dir, e.job))
         {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -274,6 +275,23 @@ pub fn reclaim_orphans(
         }
     }
     Ok(removed)
+}
+
+/// Whether `dir` is exactly `{shared}/{pool}/jobs/{owner}/{job}`: the job directory of some
+/// pool on this volume (the pools share one reservations folder, so a worker meets the
+/// reservations of every pool's dead owners). Nothing else qualifies: not a pool's `jobs`
+/// folder, not an owner's folder, not any other folder of the volume.
+fn is_job_dir_of_a_pool(shared: &Path, dir: &Path, job: Uuid) -> bool {
+    use std::path::Component::Normal;
+    let Ok(rel) = dir.strip_prefix(shared) else {
+        return false;
+    };
+    let parts: Vec<_> = rel.components().collect();
+    matches!(
+        parts.as_slice(),
+        [Normal(_pool), Normal(jobs), Normal(_owner), Normal(name)]
+            if *jobs == JOBS_DIR && name.to_str() == Some(job.to_string().as_str())
+    )
 }
 
 fn remove(path: &Path) -> io::Result<()> {
@@ -676,5 +694,60 @@ mod tests {
         );
         assert_eq!(reservation_entries(&root).unwrap().len(), 1);
         drop(live);
+    }
+
+    #[test]
+    fn a_dead_owners_job_directory_in_another_pool_goes_too() {
+        // RACE-4 (NEW-2): the pools share one volume and one reservations folder, so the pool
+        // that reclaims also meets reservations of the other pool's dead owners; their job
+        // directories go as well, nothing else does.
+        let tmp = tempfile::tempdir().unwrap();
+        let (general, video) = (tmp.path().join("general"), tmp.path().join("video"));
+        let limits = Limits {
+            capacity: Some(10_000),
+            min_free: 0,
+        };
+        let dead_owner = Scratch::with_owner(&video, "old-video-container", limits).unwrap();
+        let live_owner = Scratch::with_owner(&video, "worker-video", limits).unwrap();
+        let mine = Scratch::with_owner(&general, "worker-general", limits).unwrap();
+        let (dead_job, live_job, odd_job) = (JobId::new(), JobId::new(), JobId::new());
+        let dead = dead_owner.admit(dead_job, 1000).unwrap().unwrap();
+        let dead_dir = dead_owner.job_dir(dead_job).unwrap();
+        std::fs::write(dead_dir.path().join("source"), b"x").unwrap();
+        let live = live_owner.admit(live_job, 500).unwrap().unwrap();
+        let live_dir = live_owner.job_dir(live_job).unwrap();
+        // A reservation that names a folder which is not a job directory (the render's shared
+        // folder, say) loses its reservation only.
+        let other = tmp.path().join("render-shared");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("keep"), b"x").unwrap();
+        let odd = dead_owner.admit(odd_job, 100).unwrap().unwrap();
+        std::fs::write(
+            tmp.path()
+                .join(".reservations")
+                .join(format!("old_video_container-{odd_job}")),
+            format!("100
+{}", other.display()),
+        )
+        .unwrap();
+        std::mem::forget(dead);
+        std::mem::forget(dead_dir);
+        std::mem::forget(odd);
+
+        let entries = reservation_entries(&general).unwrap();
+        let alive: std::collections::HashSet<Uuid> = [live_job.as_uuid()].into();
+        let removed = reclaim_orphans(&general, &entries, &alive, std::time::Duration::ZERO).unwrap();
+        assert_eq!(removed, 2);
+        assert!(
+            !video
+                .join("jobs")
+                .join("old_video_container")
+                .join(dead_job.to_string())
+                .exists(),
+            "the dead owner's job directory is removed"
+        );
+        assert!(live_dir.path().exists(), "a live owner's directory stays");
+        assert!(other.join("keep").exists(), "other folders stay");
+        drop((live, mine));
     }
 }
