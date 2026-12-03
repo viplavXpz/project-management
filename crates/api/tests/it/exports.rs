@@ -115,6 +115,19 @@ async fn export_is_studio_and_capability_only(pool: PgPool) {
     let (status, queued) = request_pdf(&w, w.p1, &w.lena_s).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{queued}");
     let eid = queued["export_id"].as_str().unwrap().to_string();
+    // Pressing again while that PDF is still being made joins it: same export, no second job.
+    let (again_status, again) = request_pdf(&w, w.p1, &w.lena_s).await;
+    assert_eq!(again_status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(
+        again["export_id"], queued["export_id"],
+        "joined, not queued again"
+    );
+    let jobs: i64 =
+        sqlx::query_scalar("select count(*) from app.jobs where kind = 'decision_export_pdf'")
+            .fetch_one(&w.h.db.admin)
+            .await
+            .unwrap();
+    assert_eq!(jobs, 1);
 
     // A client member of the project, an artist assigned to it, a studio role without the
     // capability and an Assigned-scope holder on a project not theirs: the identical 404.

@@ -6,7 +6,7 @@ use db::uploads::{self, NewUpload};
 use db::versions::Outcome;
 use db::{briefs, testing::NewFile};
 use domain::ids::{FileId, UploadId, UserId};
-use domain::media::{FilePurpose, MAX_FILE_BYTES};
+use domain::media::{FilePurpose, MAX_FILE_BYTES, MAX_REVIEW_FILE_BYTES};
 use sqlx::PgPool;
 
 use crate::versions::{World, audit_actions, now, run, world};
@@ -53,7 +53,17 @@ async fn begin_upload_classifies_and_limits(pool: PgPool) {
         begin(
             &w,
             lead,
-            &upload(FilePurpose::Review, "hero.mov", MAX_FILE_BYTES + 1)
+            &upload(FilePurpose::Review, "hero.mov", MAX_REVIEW_FILE_BYTES + 1)
+        )
+        .await,
+        Outcome::Refused("file_too_large")
+    );
+    // Finals may be 10 GiB: one byte over is refused.
+    assert_eq!(
+        begin(
+            &w,
+            lead,
+            &upload(FilePurpose::Final, "master.mov", MAX_FILE_BYTES + 1)
         )
         .await,
         Outcome::Refused("file_too_large")
@@ -642,7 +652,7 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     let big = begun(
         &w,
         lead,
-        &upload(FilePurpose::Review, "big.mov", 3_000_000_000),
+        &upload(FilePurpose::Review, "big.mov", 1_500_000_000),
     )
     .await;
     let small = begun(
@@ -652,7 +662,7 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     )
     .await;
     // Complete both: the uploads' jobs are enqueued at complete.
-    for (row, size) in [(&big, 3_000_000_000i64), (&small, 50_000_000)] {
+    for (row, size) in [(&big, 1_500_000_000i64), (&small, 50_000_000)] {
         sqlx::query("update app.files set status = 'uploaded' where id = $1")
             .bind(row.file_id.as_uuid())
             .execute(&w.db.admin)
@@ -708,6 +718,86 @@ async fn small_videos_are_claimed_first_and_waiting_files_say_how_many_are_ahead
     .unwrap();
     assert!(summary.reprocessing);
     assert_eq!(summary.queue_ahead, None);
+}
+
+/// Small-server: "waiting in line" counts every job of the pool that runs before this one (a
+/// snapshot, a final), not only jobs of the same kind, and nothing from the other pool.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn queue_position_counts_every_job_that_runs_before_it_in_the_pool(pool: PgPool) {
+    let w = world(pool).await;
+    let lead = w.lead;
+    let img = begun(&w, lead, &upload(FilePurpose::Review, "a.jpg", 1_000_000)).await;
+    sqlx::query("update app.files set status = 'uploaded' where id = $1")
+        .bind(img.file_id.as_uuid())
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    run(&w, lead, async |c| {
+        db::files::enqueue_pipeline(
+            c,
+            w.s.id,
+            img.file_id,
+            domain::media::JobKind::ProcessImage,
+            1,
+            now(),
+        )
+        .await
+    })
+    .await;
+    // Before it (general pool): a snapshot (60), a final (80). After it: a poster (110). Another
+    // pool: a video (90). A job not due yet runs after.
+    // Due times relative to the file's own job (the test clock is not the database's).
+    let at = "(select run_after from app.jobs where idempotency_key like 'process:%' limit 1)";
+    for (kind, key, priority, due) in [
+        (
+            "comment_snapshot",
+            "s",
+            60,
+            format!("{at} - interval '1 minute'"),
+        ),
+        (
+            "process_final",
+            "f",
+            80,
+            format!("{at} - interval '1 minute'"),
+        ),
+        (
+            "render_model_poster",
+            "p",
+            110,
+            format!("{at} - interval '1 minute'"),
+        ),
+        (
+            "process_video",
+            "v",
+            90,
+            format!("{at} - interval '1 minute'"),
+        ),
+        (
+            "process_final",
+            "later",
+            80,
+            format!("{at} + interval '10 years'"),
+        ),
+    ] {
+        sqlx::query(&format!(
+            "insert into app.jobs (studio_id, kind, payload, idempotency_key, priority, status,              run_after, max_attempts) values ($1, $2, '{{}}'::jsonb, $3, $4, 'queued', {due}, 3)"
+        ))
+        .bind(w.s.id.as_uuid())
+        .bind(kind)
+        .bind(key)
+        .bind(priority as i16)
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    }
+    let p1 = w.p1;
+    let (f, _, _) = run(&w, lead, async |c| {
+        db::files::get_for_media(c, p1, img.file_id).await
+    })
+    .await
+    .unwrap();
+    assert_eq!(f.queue_ahead, Some(2));
 }
 
 /// XSEC-10: the two slot functions trust nothing: only an empty slot the person made on that

@@ -31,8 +31,9 @@ use tokio::net::TcpStream;
 use super::snapshot::{SNAPSHOT_HEIGHT, SNAPSHOT_WIDTH};
 use super::{PipelineError, RenderCtx, Rendered};
 
-/// The render service's own limit per request is 60 s; this leaves room to connect and read.
-pub const RENDER_TIMEOUT: Duration = Duration::from_secs(75);
+/// The render service's own limit per request is 180 s (one slow CPU); this leaves room to
+/// connect and read.
+pub const RENDER_TIMEOUT: Duration = Duration::from_secs(195);
 /// The poster's size: 16:9, client-visible under the watermark.
 pub const POSTER_WIDTH: u32 = 960;
 pub const POSTER_HEIGHT: u32 = 540;

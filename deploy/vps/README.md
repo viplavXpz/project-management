@@ -14,7 +14,7 @@ sudo bash provision.sh --authorized-key-file ~/xp_deploy.pub           # do it
 | `--authorized-key-file FILE` | required | SSH public key(s) for the deploy user. Root and password login are turned off, so this must be right: log in as the deploy user in a second terminal before closing the first |
 | `--deploy-user NAME` | `xp` | the unprivileged user that runs deployments (added to `docker`) |
 | `--ssh-port N` | `22` | SSH port; also used by the firewall and fail2ban |
-| `--swap SIZE` | `4G` | swap file (`0` = none); skipped if the machine already has swap |
+| `--swap SIZE` | `4G` | swap file (`0` = none); skipped if the machine already has swap. The host keeps this swap; the containers keep none (their memory limits equal their swap limits) |
 | `--auto-reboot HH:MM` | off | reboot at that server time (UTC) when updates need it; without it the server never reboots by itself |
 | `--docker-major N` | `28` | Docker Engine major version to install and hold |
 | `--check` | | print what would change; exit 0 if nothing, 1 if something |
@@ -30,6 +30,10 @@ What it sets up:
 - Docker Engine and the compose plugin from Docker's apt repository, pinned to the major version
   and put on hold (`apt-mark hold`), with `daemon.json` (10 MB x 5 log rotation, `live-restore`);
 - the swap file and `/opt/xperienz` owned by the deploy user.
+
+The target server is one machine with 2 vCPU, 8 GB RAM and an 80 GB SSD. Its container limits,
+CPU priorities and disk budget are in `docs/operations/deploy.md` section 1. Never build images
+on it: `release.sh` pulls what CI published.
 
 **Docker bypasses ufw.** Docker writes its own firewall rules for published ports, so a service
 that publishes a port is reachable from the internet whatever `ufw` says. The compose file

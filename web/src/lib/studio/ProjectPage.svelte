@@ -80,7 +80,7 @@
 	const titles: Record<string, string> = {
 		people: 'People',
 		details: 'Project details',
-		media: 'Watermark and 4K',
+		media: 'Watermark',
 		delays: 'Client delays',
 		rounds: 'Review rounds',
 		new: 'New milestone'
@@ -88,7 +88,7 @@
 	const allowed = $derived<Record<string, boolean>>({
 		people: !!(data.projectPeople || data.studioPeople || data.contact),
 		details: has('project.edit'),
-		media: has('watermark.manage') || has('project.edit'),
+		media: has('watermark.manage'),
 		delays: has('delay_flag.view'),
 		rounds: true,
 		new: canEdit
@@ -358,7 +358,7 @@
 	}
 	const menu = $derived<MenuEntry[]>([
 		...(allowed.details ? [{ label: 'Project details', onselect: () => panel.open('details') }] : []),
-		...(allowed.media ? [{ label: 'Watermark and 4K', onselect: () => panel.open('media') }] : []),
+		...(allowed.media ? [{ label: 'Watermark', onselect: () => panel.open('media') }] : []),
 		...(allowed.delays ? [{ label: 'Client delays', onselect: () => panel.open('delays') }] : []),
 		{ label: 'Review rounds', onselect: () => panel.open('rounds') },
 		...(plan.plan_status === 'sent' && maySend ? [{ label: 'Send the plan again', onselect: () => void send() }] : []),
@@ -576,7 +576,7 @@
 	{:else if key === 'details'}
 		<DetailsPanel {project} formId={FORM} offerCompany={!plan.ever_sent} bind:dirty={panelDirty} onsaved={panel.close} />
 	{:else if key === 'media'}
-		<MediaPanel projectId={id} can={data.can} archived={project.archived} />
+		<MediaPanel projectId={id} can={data.can} />
 	{:else if key === 'delays'}
 		<DelaysPanel projectId={id} flags={data.flags} {milestones} canAdd={canRequest && !project.archived} formId={FORM} bind:dirty={panelDirty} />
 	{:else if key === 'rounds'}

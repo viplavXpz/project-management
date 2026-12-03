@@ -1,14 +1,14 @@
 <!--
 	Plan 8 H3 (D4-D6): export a project's decision history, for studio people with
 	`history.export`. "Download CSV" saves the file at once and names its fingerprint (the SHA-256
-	the audit log keeps). "Make PDF" asks the server to print it, waits ("Preparing PDF…", at most
-	2 minutes) and then offers "Download PDF" (a 5-minute link). Leaving the page stops the wait.
+	the audit log keeps). "Make PDF" asks the server to print it, waits ("Preparing PDF…", through the
+	end of the job, and says so after 2 minutes) and then offers "Download PDF" (a 5-minute link). Leaving the page stops the wait.
 -->
 <script lang="ts">
 	import { api, postJson } from '$lib/api/client';
 	import { errorText } from '$lib/admin/errors';
 	import { EXPORT_ORDER_NOTE, FINGERPRINT_NOTE } from './notes';
-	import { pollExport, type ExportStatusView } from './poll';
+	import { pollExport, SLOW_TEXT, type ExportStatusView } from './poll';
 
 	let { projectId }: { projectId: string } = $props();
 
@@ -22,6 +22,7 @@
 	let csvMessage = $state<string | null>(null);
 	let csvFingerprint = $state<string | null>(null);
 	let pdf = $state<PdfState>({ kind: 'idle' });
+	let slow = $state(false);
 
 	const PDF_FAILED = "Couldn't make the PDF. Try again, or use CSV.";
 	let leave: AbortController | null = null;
@@ -69,6 +70,7 @@
 		leave = new AbortController();
 		const signal = leave.signal;
 		pdf = { kind: 'preparing' };
+		slow = false;
 		let exportId: string;
 		try {
 			const res = await postJson(fetch, `/api/projects/${encodeURIComponent(projectId)}/history/export`, {
@@ -88,7 +90,7 @@
 				const res = await api(fetch, `/api/exports/${encodeURIComponent(exportId)}`, { signal: s });
 				return res.ok ? ((await res.json()) as ExportStatusView) : null;
 			},
-			{ signal }
+			{ signal, onSlow: () => (slow = true) }
 		);
 		if (got.kind === 'aborted') return;
 		pdf =
@@ -121,6 +123,9 @@
 			<p class="muted fingerprint" data-testid="csv-fingerprint">
 				CSV downloaded. Fingerprint (SHA-256): <code>{csvFingerprint}</code>. {FINGERPRINT_NOTE}
 			</p>
+		{/if}
+		{#if pdf.kind === 'preparing' && slow}
+			<p class="muted" data-testid="pdf-slow">{SLOW_TEXT}</p>
 		{/if}
 		{#if pdf.kind === 'ready'}
 			<p class="muted fingerprint">

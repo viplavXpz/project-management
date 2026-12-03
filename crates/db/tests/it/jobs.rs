@@ -281,6 +281,56 @@ async fn claim_respects_kinds_priority_and_run_after(pool: PgPool) {
     );
 }
 
+/// Small-server ageing: a job gains 10 priority points for every hour it has been due, so a
+/// busy general pool cannot starve a 3D model behind a stream of quicker jobs for ever.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn an_old_job_beats_a_newer_quicker_one_after_enough_hours(pool: PgPool) {
+    let w = world(pool).await;
+    let kinds = [JobKind::ProcessModel, JobKind::ProcessFinal];
+    let hour = |h: i64| t0() + secs(3600 * h);
+    let model = enqueue_as(
+        &w,
+        w.admin,
+        w.studio,
+        &new_job(JobKind::ProcessModel, "model", 110, t0()),
+    )
+    .await
+    .unwrap();
+    let final1 = enqueue_as(
+        &w,
+        w.admin,
+        w.studio,
+        &new_job(JobKind::ProcessFinal, "final-1", 80, hour(2)),
+    )
+    .await
+    .unwrap();
+    let final2 = enqueue_as(
+        &w,
+        w.admin,
+        w.studio,
+        &new_job(JobKind::ProcessFinal, "final-2", 80, hour(4)),
+    )
+    .await
+    .unwrap();
+    // After 2 hours the model is worth 90: the final (80, just due) still goes first.
+    let first = jobs::claim(&w.worker, &kinds, "w", LEASE, hour(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.id, final1);
+    // After 4 hours it is worth 70: it now beats a new final.
+    let second = jobs::claim(&w.worker, &kinds, "w", LEASE, hour(4))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.id, model);
+    let third = jobs::claim(&w.worker, &kinds, "w", LEASE, hour(4))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(third.id, final2);
+}
+
 // ----------------------------------------------------------------------- leases and fencing
 
 #[sqlx::test(migrator = "db::MIGRATOR")]
