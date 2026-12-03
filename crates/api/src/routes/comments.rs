@@ -247,6 +247,18 @@ impl HandedOver {
     }
 }
 
+/// Who has a comment, as studio users read it (the name as in `ActorRef`).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct CommentAssignee {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    pub name: String,
+    /// Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and
+    /// when a Lead assigned it or it assigned itself.
+    #[schema(required = true)]
+    pub handed_over: Option<HandedOver>,
+}
+
 /// A comment as studio users read it (never a client draft).
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct CommentStudio {
@@ -276,11 +288,7 @@ pub struct CommentStudio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub assignee: Option<ActorRef>,
-    /// Only for the assignee and for who holds `comment.assign`; `null` for everyone else, and
-    /// when a Lead assigned it or it assigned itself.
-    #[schema(required = true)]
-    pub handed_over: Option<HandedOver>,
+    pub assignee: Option<CommentAssignee>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub addressed_in: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -529,6 +537,10 @@ pub(crate) fn studio_view(
     let me = p.user_id;
     let project = r.project_id;
     let may_know = r.assignee == Some(me) || can(p, Cap::CommentAssign, Some(project));
+    let handed_over = r
+        .handed_over
+        .filter(|_| may_know)
+        .map(|h| HandedOver::new(h, can(p, Cap::PeopleViewArtistNames, Some(project))));
     CommentStudio {
         id: r.id.as_uuid(),
         number: r.number,
@@ -555,11 +567,14 @@ pub(crate) fn studio_view(
         anchor: anchor_view(r.anchor),
         round_id: r.round_id.map(|x| x.as_uuid()),
         sent_at: r.sent_at.map(instant),
-        assignee: r.assignee.map(|u| names.person(u)),
-        handed_over: r
-            .handed_over
-            .filter(|_| may_know)
-            .map(|h| HandedOver::new(h, can(p, Cap::PeopleViewArtistNames, Some(project)))),
+        assignee: r.assignee.map(|u| {
+            let who = names.person(u);
+            CommentAssignee {
+                user_id: who.user_id,
+                name: who.name,
+                handed_over,
+            }
+        }),
         addressed_in: r.addressed_in.map(|v| v.as_uuid()),
         reopens: r.reopens.map(|c| c.as_uuid()),
         not_changing_reason: r.not_changing_reason,
