@@ -25,7 +25,7 @@ new_dir() {
 	d="$(mktemp -d)"
 	mkdir -p "$d/lib" "$d/backup"
 	cp "$deploy_src/release.sh" "$deploy_src/rollback.sh" "$d/"
-	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$d/lib/"
+	cp "$deploy_src/lib/release-common.sh" "$deploy_src/lib/backup-common.sh" "$deploy_src/lib/shares.sh" "$d/lib/"
 	cp "$deploy_src/backup/restore.sh" "$deploy_src/backup/basebackup.sh" "$d/backup/"
 	cp "$deploy_src/backup/backup.sh" "$d/backup/real-backup.sh"
 	# The fake backup.sh fails like the real one when postgres is not running (FAKE_NO_POSTGRES).
@@ -716,6 +716,65 @@ case_small_server() {
 	pass $name
 }
 
+# waiting_shares_end_with_a_rollback_and_a_restore (final review O1, O2), and restore.sh keeps the
+# disk priority (O9).
+case_waiting_shares() {
+	local d name=waiting_shares_end_with_a_rollback_and_a_restore last_up end reapply up
+	local draft="KES-1, Film, Draft 2 (version v1)"
+	d="$(new_dir)"
+	{
+		echo "2026-12-01T10:00:00Z tag=aaa111 previous=none migrations=expand action=release"
+		echo "2026-12-02T10:00:00Z tag=bbb222 previous=aaa111 migrations=expand action=release"
+	} >"$d/releases.log"
+	printf '%s\t%s\n' "to_regclass('app.pending_shares')" t "app.fail_share" "$draft" >"$d/answers"
+	FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh
+	((status == 0)) || { fail $name "rollback failed: $out"; return; }
+	last_up="$(line_of 'up -d --no-deps watchdog')"
+	end="$(line_of 'app.fail_share')"
+	((end > last_up && last_up > 0)) || { fail $name "shares ended at $end, the last service rolled at $last_up"; return; }
+	grep -qF "$draft" <<<"$out" || { fail $name "the versions are not printed: $out"; return; }
+	# A database from before 0050 has no such table.
+	printf '%s\t%s\n' "to_regclass('app.pending_shares')" f >"$d/answers"
+	: >"$d/calls.log"
+	FAKE_ANSWERS="$d/answers" run_in "$d" rollback.sh aaa111
+	if ((status != 0)) || grep -q "app.fail_share" <<<"$log"; then fail $name "not guarded: $out"; return; fi
+
+	d="$(new_dir)"
+	restore_answers "$d"
+	printf '%s\t%s\n' "to_regclass('app.pending_shares')" t "app.fail_share" "$draft" >>"$d/answers"
+	printf 'XP_IMAGE_TAG=abc123\nXP_IO_WEIGHT=1\n' >>"$d/.env"
+	echo x >"$d/backup/local.dump"
+	STDIN_TEXT=RESTORE FAKE_ANSWERS="$d/answers" run_in "$d" backup/restore.sh "$d/backup/local.dump"
+	((status == 0)) || { fail $name "restore failed: $out"; return; }
+	reapply="$(line_of 'select app.privacy_reapply()')"
+	end="$(line_of 'app.fail_share')"
+	up="$(line_of 'up -d web api')"
+	((reapply > 0 && reapply < end && end < up)) || { fail $name "reapply at $reapply, shares ended at $end, writers up at $up"; return; }
+	grep -qF "$draft" <<<"$out" || { fail $name "restore does not print the versions: $out"; return; }
+	grep -F 'up -d web api' <<<"$log" | grep -qF '[io]' || { fail $name "restore.sh ignores XP_IO_WEIGHT=1"; return; }
+	pass $name
+}
+
+# release_stops_the_notifier_first (final review O10)
+case_notifier_first() {
+	local d name=release_stops_the_notifier_first stop migrate api up
+	d="$(new_dir)"
+	run_in "$d" release.sh abc123
+	((status == 0)) || { fail $name "release failed: $out"; return; }
+	stop="$(line_of 'stop notifier')"
+	migrate="$(line_of 'run --rm --no-deps migrate')"
+	api="$(line_of 'up -d --no-deps api')"
+	up="$(line_of 'up -d --no-deps notifier')"
+	((stop > 0 && stop < migrate && migrate < api && api < up)) || { fail $name "stop $stop, migrate $migrate, api $api, notifier $up"; return; }
+	# A failed migration: the old one runs again.
+	d="$(new_dir)"
+	FAKE_FAIL="run --rm --no-deps migrate" run_in "$d" release.sh abc123
+	grep -q "^start notifier" <<<"$log" || { fail $name "not started again after a failed migration: $log"; return; }
+	pass $name
+}
+
+case_notifier_first
+case_waiting_shares
 case_small_server
 case_failed_migrate
 case_order

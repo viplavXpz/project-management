@@ -108,6 +108,9 @@ pub struct SendRow {
     pub attempts: i32,
     pub lease_token: Uuid,
     pub payload: Value,
+    /// What is kept when it waits again or goes another way: without what `payload` says only on
+    /// the day of sending (a reminder's contact, whose first name an erasure could not find).
+    pub stored: Value,
 }
 
 #[derive(sqlx::FromRow)]
@@ -151,6 +154,7 @@ fn send_row(r: Raw) -> Option<SendRow> {
         fallback_of: r.fallback_of,
         attempts: r.attempts,
         lease_token: r.lease_token.unwrap_or_default(),
+        stored: r.payload.clone().unwrap_or(Value::Null),
         payload: r.payload.unwrap_or(Value::Null),
     })
 }
@@ -507,6 +511,7 @@ pub async fn deliver_once(
                 let left = assigned_items_left(&mut conn, &send).await?;
                 if left.len() != usize::try_from(send.batch_count).unwrap_or(0) {
                     send.payload = recount(&send, &left);
+                    send.stored = send.payload.clone();
                 }
             }
             let Some(contact) = contacts(&mut conn, &[send.user], now).await?.pop() else {
@@ -771,7 +776,7 @@ async fn finish(
     .bind(cancel)
     .bind(skip)
     .bind(now)
-    .bind(&send.payload)
+    .bind(&send.stored)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -914,7 +919,7 @@ async fn fallback(
             // The fallback of a merged batch lists the same items (NOTIFY-14).
             batch_count: wa.batch_count,
             fallback_of: Some(wa.id),
-            payload: &wa.payload,
+            payload: &wa.stored,
             now,
         },
     )

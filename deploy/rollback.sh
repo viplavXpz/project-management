@@ -5,6 +5,7 @@
 #   deploy/rollback.sh <tag>        back to that tag (its images must still be on this server or
 #                                   in the registry)
 #
+# Shares that still wait for their 5 minutes are ended and listed (lib/shares.sh).
 # The same steps as release.sh without the migration: the old images run on the new schema
 # (migrations are expand-contract). It REFUSES when any release after the target is marked
 # `contract` in deploy/releases.log (a release-started line counts: the migration may have run
@@ -22,6 +23,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 deploy="${XP_DEPLOY_DIR:-$here}"
 # shellcheck source=lib/release-common.sh
 . "$here/lib/release-common.sh"
+# shellcheck source=lib/shares.sh
+. "$here/lib/shares.sh"
 
 want="${1:-}"
 case "$want" in
@@ -88,6 +91,9 @@ export XP_IMAGE_TAG="$target"
 say "rolling back ${failed:-$current} -> $target"
 "${compose[@]}" pull api web worker-video worker-general render notifier watchdog || say "pull failed: using the images already on this server"
 roll_services
+# The older release may not know the shares that wait. The rollback itself is done: say it loudly.
+end_waiting_shares ||
+	echo "WARNING: the shares that still wait could not be ended: look at app.pending_shares before anybody shares again" >&2
 # previous= is what ran before the target was released, so a second rollback goes further back.
 target_previous="$(field "$(release_line_of "$target")" previous)"
 printf '%s tag=%s previous=%s migrations=%s action=rollback from=%s\n' "$(date -u +%FT%TZ)" "$target" "${target_previous:-none}" "expand" "${failed:-$current}" >>"$releases_log"

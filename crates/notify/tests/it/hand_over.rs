@@ -39,6 +39,25 @@ async fn send(w: &World, round: Uuid, comments: &[Uuid], action: &str, at: DateT
     .unwrap();
 }
 
+/// A Lead who may not see names on the screens does not read who got the round.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_round_went_to_a_colleague_without_names(pool: PgPool) {
+    let w = world(pool).await;
+    sqlx::query("delete from app.role_capabilities where cap_key = 'people.view_artist_names'")
+        .execute(&w.db.admin)
+        .await
+        .unwrap();
+    let round = w.s.round(w.version, 1, w.riya, false, None).await.unwrap();
+    let c = sent_comment(&w, round, 1).await;
+    send(&w, round, &[c], "round.sent", t0()).await;
+    fanout(&w, t0()).await;
+    let all = notices(&w).await;
+    assert_eq!(
+        notices_of(&all, w.lead)[0].4,
+        "1 change from Riya Rao. It went to a colleague."
+    );
+}
+
 async fn colleague(w: &World, name: &str, email: &str) -> UserId {
     let role: Uuid =
         sqlx::query_scalar("select role_id from app.studio_memberships where user_id = $1")

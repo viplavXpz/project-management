@@ -6624,6 +6624,11 @@ export interface components {
         ShareCheck: {
             /**
              * Format: int32
+             * @description "Version N": what the client will call it.
+             */
+            becomes: number;
+            /**
+             * Format: int32
              * @description "Version N" the client has now, which `unchanged_files` compares with; absent when the
              *     client has none on this milestone.
              */
@@ -6648,6 +6653,8 @@ export interface components {
             items_total: number;
             /** @description The other comments still to make. `ticked` ones are addressed by the share already. */
             open_comments: components["schemas"]["AddressCandidate"][];
+            /** @description Why sharing would be refused now, as on the version (`share_blocked`). */
+            share_blocked?: string | null;
             unchanged_files: components["schemas"]["UnchangedFile"][];
         };
         /** @description A share that waits for its time. */
@@ -7255,6 +7262,12 @@ export interface components {
             kind: components["schemas"]["VersionKind"];
             label?: string | null;
             /**
+             * @description Whether the caller may send it for QC and withdraw a request now: their own work
+             *     (`version.upload`) or any (`version.share`), while its files may still change. Never in a
+             *     preview.
+             */
+            may_ask_qc: boolean;
+            /**
              * @description Whether the caller may share this review version with the client (D11, D12). What sharing
              *     needs besides (ready files, QC) is checked when they press.
              */
@@ -7269,6 +7282,12 @@ export interface components {
             number: number;
             qc?: null | components["schemas"]["QcView"];
             released_at?: string | null;
+            /**
+             * @description Why sharing would be refused now, for whoever may share; absent when nothing is in the way
+             *     and when the client has it: `project_archived | internal_milestone | empty_version |
+             *     files_not_ready | upload_unfinished | review_approved`.
+             */
+            share_blocked?: string | null;
             share_pending?: null | components["schemas"]["SharePending"];
             shared_at?: string | null;
             /**
@@ -7371,6 +7390,29 @@ export interface components {
             project: components["schemas"]["WorkProject"];
             /** Format: uuid */
             request_id: string;
+            /** Format: uuid */
+            version_id: string;
+        };
+        /** @description A draft that needs work, or passed QC and is not shared. */
+        WorkDraft: {
+            answered_at?: string | null;
+            /** @description Who checked (`"Studio"` without `people.view_artist_names`). */
+            checker: string;
+            /**
+             * Format: int32
+             * @description The studio's number: "Film, Draft 2".
+             */
+            draft: number;
+            /** @description `/projects/{p}/versions/{v}`. */
+            link: string;
+            /** @description The caller created it or uploaded a file to it. */
+            made_by_me: boolean;
+            /** @description The caller may share it with the client. */
+            may_share: boolean;
+            milestone: components["schemas"]["WorkMilestone"];
+            project: components["schemas"]["WorkProject"];
+            /** @description `needs_work | passed`. */
+            state: components["schemas"]["QcState"];
             /** Format: uuid */
             version_id: string;
         };
@@ -7524,6 +7566,8 @@ export interface components {
         WorkView: {
             /** @description What waits for the caller to check, oldest first. */
             checks: components["schemas"]["WorkCheck"][];
+            /** @description The caller's drafts that came back from QC, oldest answer first. */
+            drafts: components["schemas"]["WorkDraft"][];
             /** @description Overdue, Today, This week, Later, in that order. */
             groups: components["schemas"]["WorkGroupView"][];
             /**

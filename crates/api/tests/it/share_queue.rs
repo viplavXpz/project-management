@@ -720,8 +720,8 @@ async fn a_restart_during_the_run_shares_once_afterwards(pool: PgPool) {
     let t = s(pool).await;
     let admin = &t.w.h.db.admin;
     t.pressed(&t.w.artist_s).await;
-    // Due long ago: the API was down too.
-    t.w.h.clock.set(t0() + Duration::hours(3));
+    // Due a while ago: the API was down too.
+    t.w.h.clock.set(t0() + Duration::minutes(50));
     // The run gets stuck on the version, after it claimed the share and deleted its row.
     let mut holder = admin.begin().await.unwrap();
     sqlx::query("select 1 from app.versions where id = $1 for update")
@@ -988,8 +988,8 @@ async fn a_share_that_keeps_failing_is_given_up(pool: PgPool) {
     let t = s(pool).await;
     break_sharing_of(&t, &format!("new.id = '{}'", t.v)).await;
     t.pressed(&t.w.artist_s).await;
-    // The API was down for an hour: the 15 minutes count from the first attempt, not the due time.
-    let first = t0() + Duration::hours(1);
+    // The API was down for half an hour: the 15 minutes count from the first attempt, not the due time.
+    let first = t0() + Duration::minutes(30);
     for minutes in [0, 1, 14] {
         t.w.h.clock.set(first + Duration::minutes(minutes));
         assert!(t.run().await.is_empty(), "{minutes}");
@@ -1054,7 +1054,7 @@ async fn stuck_shares_do_not_block_the_others(pool: PgPool) {
         )
         .bind(v)
         .bind(t.w.artist.as_uuid())
-        .bind(t0() - Duration::hours(1))
+        .bind(t0() - Duration::minutes(30))
         .execute(&t.w.h.db.admin)
         .await
         .unwrap();
@@ -1274,6 +1274,9 @@ async fn a_guest_checker_does_not_share_a_freelancers_draft(pool: PgPool) {
     assert_eq!(t.press(&mia_s).await, not_found());
     let (_, seen) = t.call(Method::GET, &t.uri(""), &mia_s, None).await;
     assert_eq!(seen["may_share"], false);
+    assert_eq!(ready_rows(&t).await, 0, "a colleague checks it (I9)");
+    t.sql("delete from app.qc_requests where version_id = $1", t.v)
+        .await;
     assert_eq!(ready_rows(&t).await, 1, "still the Lead's");
     assert_eq!(t.pending().await, 0);
 }
@@ -1438,4 +1441,153 @@ async fn the_leads_row_says_the_qc_state(pool: PgPool) {
         .call(Method::GET, "/api/home/studio", &t.w.lead_s, None)
         .await;
     assert_eq!(row(&home)["qc"], json!({ "passed": true, "by": "Lena" }));
+}
+
+/// Final review O1: after a long outage (or a restore) a client never gets an old share by surprise.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_share_an_hour_overdue_is_refused(pool: PgPool) {
+    let t = s(pool).await;
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.clock.set(t0() + Duration::minutes(66));
+    assert_eq!(t.run().await, [Ran::Refused("not_in_time".into())]);
+    assert_eq!(t.pending().await, 0);
+    assert_eq!(t.visibility(t.v).await, "internal");
+    let failed = t.w.audit("version.share_failed").await;
+    assert_eq!(failed[0]["code"], "not_in_time");
+    // Pressed again, it goes; and one that is exactly an hour late still does.
+    t.pressed(&t.w.artist_s).await;
+    t.w.h.clock.set(t0() + Duration::minutes(66 + 65));
+    assert_eq!(t.run().await, [Ran::Shared(2)]);
+}
+
+/// S3: another colour view is another picture: not while a share of it waits, and what was checked
+/// counts as not checked.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn another_exr_view_is_a_changed_file(pool: PgPool) {
+    let t = s(pool).await;
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    t.sql(
+        "update app.files set source_format = 'exr', media_kind = 'image' where id = $1",
+        file,
+    )
+    .await;
+    let uri = format!("/api/projects/{}/files/{file}/reprocess", t.w.p1);
+    let ask = async |view: &str| {
+        let body = Some(json!({ "exr_view": view }));
+        let got = t.call(Method::POST, &uri, &t.w.artist_s, body).await;
+        sqlx::query("update app.jobs set status = 'succeeded'")
+            .execute(&t.w.h.db.admin)
+            .await
+            .unwrap();
+        got
+    };
+    qc_passed_by_the_lead(&t).await;
+    let state = "select state from app.qc_requests";
+    // The view it has: the same picture.
+    assert_eq!(ask("standard").await.0, StatusCode::ACCEPTED);
+    assert_eq!(t.one::<String>(state).await, "passed");
+    t.pressed(&t.w.artist_s).await;
+    assert_eq!(ask("standard").await.0, StatusCode::ACCEPTED);
+    assert_eq!(ask("aces_sdr").await, refused("version_share_pending"));
+    assert_eq!(t.one::<String>(state).await, "passed");
+    assert_eq!(t.undo(&t.w.artist_s).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ask("aces_sdr").await.0, StatusCode::ACCEPTED);
+    assert_eq!(t.one::<String>(state).await, "reset");
+    let reset = t.w.audit("qc.reset").await;
+    assert_eq!(reset[0]["reason"], "files_changed");
+}
+
+/// I9: a draft that is with a colleague, or came back with "needs work", is not ready.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_leads_row_leaves_out_what_is_in_qc(pool: PgPool) {
+    let t = s(pool).await;
+    t.settings("lead", false).await;
+    assert_eq!(ready_rows(&t).await, 1);
+    for (state, answered, rows) in [
+        ("asked", None, 0),
+        ("needs_work", Some(t0()), 0),
+        ("passed", Some(t0()), 1),
+    ] {
+        sqlx::query("delete from app.qc_requests")
+            .execute(&t.w.h.db.admin)
+            .await
+            .unwrap();
+        sqlx::query(
+            "insert into app.qc_requests (studio_id, project_id, version_id, asked_by, checker_id, \
+             state, asked_at, answered_at) \
+             select studio_id, project_id, id, $2, $3, $4, $5, $6 from app.versions where id = $1",
+        )
+        .bind(t.v)
+        .bind(t.w.artist.as_uuid())
+        .bind(t.w.lead.as_uuid())
+        .bind(state)
+        .bind(t0())
+        .bind(answered)
+        .execute(&t.w.h.db.admin)
+        .await
+        .unwrap();
+        assert_eq!(ready_rows(&t).await, rows, "{state}");
+    }
+}
+
+/// I4: whoever may share reads why they cannot now, on the version and in the check; and which
+/// number the client will see.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn who_may_share_reads_why_not(pool: PgPool) {
+    let t = s(pool).await;
+    let read = async |s: &str| {
+        let (status, v) = t.call(Method::GET, &t.uri(""), s, None).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let (status, check) = t.call(Method::GET, &t.uri("/share-check"), s, None).await;
+        assert_eq!(status, StatusCode::OK, "{check}");
+        assert_eq!(v["share_blocked"], check["share_blocked"]);
+        (v["share_blocked"].clone(), check["becomes"].clone())
+    };
+    assert_eq!(read(&t.w.artist_s).await, (Value::Null, json!(2)));
+    let ms = t.w.review_ms.as_uuid();
+    let file: Uuid = t
+        .one(&format!(
+            "select file_id from app.version_items where version_id = '{}' limit 1",
+            t.v
+        ))
+        .await;
+    for (on, off, id, code) in [
+        (
+            "update app.files set status = 'processing' where id = $1",
+            "update app.files set status = 'ready' where id = $1",
+            file,
+            "files_not_ready",
+        ),
+        (
+            "update app.milestones set status = 'done', completed_at = now() where id = $1",
+            "update app.milestones set status = 'in_progress', completed_at = null where id = $1",
+            ms,
+            "review_approved",
+        ),
+        (
+            "update app.milestones set kind = 'internal' where id = $1",
+            "update app.milestones set kind = 'review' where id = $1",
+            ms,
+            "internal_milestone",
+        ),
+        (ARCHIVE, UNARCHIVE, t.w.p1.as_uuid(), "project_archived"),
+    ] {
+        t.sql(on, id).await;
+        for s in [&t.w.artist_s, &t.w.lead_s] {
+            assert_eq!(read(s).await.0, code);
+        }
+        t.sql(off, id).await;
+    }
+    // Nothing of it for who may not share.
+    let (_, other) = t.staff("Omar", true).await;
+    t.settings("lead", false).await;
+    t.sql(ARCHIVE, t.w.p1.as_uuid()).await;
+    let (_, v) = t.call(Method::GET, &t.uri(""), &other, None).await;
+    assert_eq!(v["may_share"], false);
+    assert!(v.get("share_blocked").is_none());
 }

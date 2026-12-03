@@ -119,10 +119,9 @@ roll_services() {
 			return 1
 		}
 	fi
-	"${compose[@]}" up -d --no-deps web
-	wait_healthy web
-	# notifier and watchdog run the api image: they roll with it (after the media services).
-	for svc in worker-video worker-general render notifier watchdog; do
+	# notifier and watchdog run the api image: they roll with it. The notifier first: release.sh
+	# stopped the old one, and messages wait for it.
+	for svc in notifier web worker-video worker-general render watchdog; do
 		if [[ "$svc" == "notifier" || "$svc" == "watchdog" ]] && ! has_service "$svc"; then continue; fi
 		"${compose[@]}" up -d --no-deps "$svc"
 		wait_healthy "$svc"

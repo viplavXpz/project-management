@@ -15,9 +15,11 @@
 #   2. start postgres if it is not running (the first deploy on an empty server) and wait for it;
 #   3. a local database dump (deploy/backup/backup.sh --local-only);
 #   4. pull (or build) the images;
-#   5. record `action=release-started` (with the migration mode) in deploy/releases.log, then run
-#      the migrations; on failure NOTHING running is touched;
-#   6. replace api, wait until healthy; then web; then the workers, render and watchdog;
+#   5. stop the notifier (an old one would drop the messages of events it does not know; they wait
+#      for the new one), then record `action=release-started` (with the migration mode) in deploy/releases.log, then run
+#      the migrations; on failure NOTHING running is touched and the old
+#      notifier starts again;
+#   6. replace api, wait until healthy; then the notifier, web, the workers, render and watchdog;
 #   7. check https://$APP_HOST/api/health/ready through Caddy;
 #   8. record `action=release` in deploy/releases.log and XP_IMAGE_TAG=<tag> in deploy/.env (the
 #      release this server runs: restore.sh, drill.sh and `xp up -d` use it);
@@ -72,6 +74,7 @@ export XP_IMAGE_TAG="$tag"
 app_services=(api web worker-video worker-general render notifier watchdog)
 
 stage="before the migration"
+notifier_stopped=false
 on_exit() {
 	local status=$?
 	if [[ $status -ne 0 ]]; then
@@ -79,7 +82,12 @@ on_exit() {
 		if [[ "$stage" == "after the migration" && "$previous" != "none" ]]; then
 			echo "The database is already migrated; the previous release works on it (expand-contract)." >&2
 			echo "Roll back with:  deploy/rollback.sh $previous" >&2
+			echo "Messages wait until the notifier runs again (the rollback or the next release starts it)." >&2
 		elif [[ "$stage" == "before the migration" ]]; then
+			# The container that was stopped, with the release it had.
+			if $notifier_stopped; then
+				"${compose[@]}" start notifier || echo "The notifier did not start again: xp start notifier" >&2
+			fi
 			echo "Nothing running was touched." >&2
 		fi
 	fi
@@ -115,6 +123,10 @@ $contract && mig="contract"
 # On record before the schema changes: a contract migration that runs and then fails still
 # stops rollback.sh (fix round C-2).
 printf '%s tag=%s previous=%s migrations=%s action=release-started\n' "$(date -u +%FT%TZ)" "$tag" "$previous" "$mig" >>"$releases_log"
+if has_service notifier && [[ -n "$("${compose[@]}" ps -q notifier 2>/dev/null)" ]]; then
+	notifier_stopped=true
+	"${compose[@]}" stop notifier
+fi
 # The migrate service uses the new api image; --no-deps leaves the database container alone.
 "${compose[@]}" run --rm --no-deps migrate
 stage="after the migration"

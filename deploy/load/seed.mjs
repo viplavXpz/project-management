@@ -3,7 +3,7 @@
 // real pipeline. Writes out/world.json for the load script.   node deploy/load/seed.mjs
 import fs from 'node:fs';
 import path from 'node:path';
-import { Person, upload, ready, sql, sleep, say, out, D } from './lib.mjs';
+import { Person, upload, ready, sql, quote, name, sleep, say, out, D } from './lib.mjs';
 
 fs.mkdirSync(out, { recursive: true });
 const world = { people: [], projects: [] };
@@ -56,8 +56,20 @@ for (const [pi, m, files] of jobs) {
 }
 say('Uploads sent; waiting for processing.');
 await ready(pending.flatMap((x) => x.ups));
-for (const { pr, by, v } of pending) {
+for (const { pr, v } of pending) {
 	await lena.post(`/api/projects/${pr.id}/versions/${v.id}/share`, {});
+}
+// A share waits (SHARE_HOLD_SECONDS, 5 minutes) before the client has it.
+say('Shares pressed; waiting until the clients have every version.');
+const ids = pending.map((x) => quote(x.v.id)).join(',');
+for (const end = Date.now() + 20 * 60_000; ;) {
+	const [shared, waiting] = sql(`select (select count(*) from app.versions where id in (${ids}) and visibility = 'shared'), (select count(*) from app.pending_shares where version_id in (${ids}))`).split('|').map(Number);
+	if (shared === pending.length) break;
+	if (shared + waiting < pending.length) throw new Error(`A share was refused: ${shared} shared and ${waiting} waiting, of ${pending.length}. See docker logs ${name('api')}`);
+	if (Date.now() > end) throw new Error(`Still ${waiting} shares waiting`);
+	await sleep(5000);
+}
+for (const { pr, v } of pending) {
 	const d = await lena.get(`/api/projects/${pr.id}/versions/${v.id}`);
 	pr.versions.push({ id: v.id, items: d.items.map((i) => ({ id: i.id, slot: i.slot_name, file_id: i.file?.id, kind: i.file?.media_kind })) });
 }

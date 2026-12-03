@@ -145,6 +145,19 @@ impl T {
             .await
             .unwrap()
     }
+    /// `may_ask_qc` of `v` as `s` reads it.
+    async fn may_ask(&self, s: &str, v: Uuid) -> Value {
+        let uri = format!("/api/projects/{}/versions/{v}", self.w.p1);
+        let (status, body) = self.w.call(Method::GET, &uri, s, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["may_ask_qc"].clone()
+    }
+    /// The drafts of My work.
+    async fn drafts(&self, s: &str) -> Vec<Value> {
+        let (status, body) = self.w.call(Method::GET, "/api/me/work", s, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body["drafts"].as_array().unwrap().clone()
+    }
     async fn passed(&self) -> bool {
         db::tx::with_user(&self.w.h.db.app, self.w.lena, async |c| {
             db::qc::passed(c, VersionId(self.v)).await
@@ -522,13 +535,16 @@ async fn a_changed_version_counts_as_not_checked(pool: PgPool) {
         assert!(!t.passed().await);
         assert_eq!(t.audits("qc.reset").await, 2 + step);
     }
-    // "Needs work" was said of what was there: that stays.
+    // "Needs work" was said of the files that were there: with a new one it is over (I3), and the
+    // checker, who answered already, is told nothing.
     t.tick(60);
     let q = t.asked(t.w.lena).await;
     t.comment_on(&t.w.lena_s, t.item_in(s0).await.0).await;
     assert_eq!(t.answer(&t.w.lena_s, q, false).await.0, StatusCode::OK);
     t.replace(s1, "g.png").await;
-    assert_eq!(t.state(q).await, "needs_work");
+    assert_eq!(t.state(q).await, "reset");
+    assert_eq!(t.qc().await["state"], "reset");
+    assert_eq!(t.audits("qc.reset").await, 5);
     // Any writer: the rule is the database's.
     t.tick(60);
     let q = t.asked(t.mia).await;
@@ -804,6 +820,166 @@ async fn a_guest_checker_keeps_the_undo_of_a_hand_over(pool: PgPool) {
         tx.commit().await.unwrap();
         assert_eq!(n, 1, "then it ends");
     }
+}
+
+/// Final review O6: whoever ends a person's access waits for the projects they uploaded files to as
+/// well, as for those they have work on.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn a_deactivation_waits_for_the_projects_of_their_files(pool: PgPool) {
+    let t = t(pool).await;
+    let asha: Uuid = sqlx::query_scalar(
+        "select m.user_id from app.studio_memberships m join app.roles r on r.id = m.role_id          where r.builtin_key = 'admin' limit 1",
+    )
+    .fetch_one(&t.w.h.db.admin)
+    .await
+    .unwrap();
+    let ended = async || {
+        db::tx::with_user(&t.w.h.db.app, UserId(asha), async |c| {
+            sqlx::query("select set_config('lock_timeout', '300ms', true)")
+                .execute(&mut *c)
+                .await?;
+            db::users::deactivate(c, t.mia, t0()).await
+        })
+        .await
+    };
+    file(&t.w, "m.png", t.mia).await;
+    let mut holder = t.w.h.db.admin.begin().await.unwrap();
+    sqlx::query("select 1 from app.projects where id = $1 for no key update")
+        .bind(t.w.p1.as_uuid())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    assert!(ended().await.is_err(), "it waits for the project");
+    holder.rollback().await.unwrap();
+    assert!(ended().await.unwrap());
+}
+
+/// `may_ask_qc` (I2): whoever may ask and take a request back, while the files may still change.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn the_version_says_who_may_ask(pool: PgPool) {
+    let t = t(pool).await;
+    assert_eq!(t.may_ask(&t.w.arun_s, t.v).await, true, "made it");
+    assert_eq!(t.may_ask(&t.w.lena_s, t.v).await, true, "shares any");
+    t.w.h.studio.assign(t.w.p1, t.mia).await.unwrap();
+    assert_eq!(t.may_ask(&t.mia_s, t.v).await, false, "another artist");
+    let theirs = file(&t.w, "m.png", t.mia).await;
+    let with_hers = version(&t.w, 3, t.arun, &[(t.w.slots[0], theirs)]).await;
+    assert_eq!(t.may_ask(&t.mia_s, with_hers).await, true, "uploaded to it");
+    // A preview sees what the person sees, and offers nothing.
+    let uri = format!("/api/admin/preview/{}", t.arun);
+    let res =
+        t.w.h
+            .call(Method::POST, &uri, Some(&t.w.asha_s), None)
+            .await;
+    let cookies = set_cookies(&res);
+    let [token, admin] =
+        ["xp_session", "xp_session_admin"].map(|n| cookie_value(&cookies, n).unwrap());
+    let req = axum::http::Request::builder()
+        .uri(format!("/api/projects/{}/versions/{}", t.w.p1, t.v))
+        .header(
+            axum::http::header::COOKIE,
+            format!("xp_session={token}; xp_session_admin={admin}"),
+        )
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let res = t.w.h.send(req).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["may_ask_qc"], false);
+    // Archived, and once the client had it.
+    for (on, off) in [
+        (
+            "update app.projects set archived_at = now() where id = $1",
+            "update app.projects set archived_at = null where id = $1",
+        ),
+        (
+            "update app.versions set visibility = 'shared', ever_shared = true, client_number = 9, \n             shared_at = now(), shared_by = created_by where project_id = $1 and id = \n             (select max(id::text)::uuid from app.versions where project_id = $1 and number = 2)",
+            "select $1",
+        ),
+    ] {
+        for (sql, may) in [(on, false), (off, off != "select $1")] {
+            sqlx::query(sql)
+                .bind(t.w.p1.as_uuid())
+                .execute(&t.w.h.db.admin)
+                .await
+                .unwrap();
+            assert_eq!(t.may_ask(&t.w.arun_s, t.v).await, may, "{sql}");
+        }
+    }
+}
+
+/// My work has the drafts that came back from QC (I6): for who made them and for who may share
+/// them, until they are changed, shared, or a newer draft is there.
+#[sqlx::test(migrator = "db::MIGRATOR")]
+async fn my_work_lists_the_drafts_that_came_back(pool: PgPool) {
+    let t = t(pool).await;
+    let h = &t.w.h;
+    assert!(t.drafts(&t.w.arun_s).await.is_empty(), "nobody was asked");
+    let q = t.asked(t.mia).await;
+    assert!(t.drafts(&t.w.arun_s).await.is_empty(), "still with Mia");
+    t.comment_on(&t.mia_s, t.item).await;
+    assert_eq!(t.answer(&t.mia_s, q, false).await.0, StatusCode::OK);
+    let rows = t.drafts(&t.w.arun_s).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let r = &rows[0];
+    assert_eq!(r["project"]["id"], json!(t.w.p1));
+    assert_eq!(r["milestone"]["id"], json!(t.w.ms));
+    assert_eq!(r["version_id"], json!(t.v));
+    assert_eq!(r["draft"], 2);
+    assert_eq!(r["state"], "needs_work");
+    assert_eq!(r["made_by_me"], true);
+    assert_eq!(r["may_share"], true);
+    assert!(["Mia", "Studio"].contains(&r["checker"].as_str().unwrap()));
+    assert_eq!(
+        r["link"],
+        json!(format!("/projects/{}/versions/{}", t.w.p1, t.v))
+    );
+    // The Lead may share it too; Mia, whose access ended with the check, has nothing.
+    assert_eq!(t.drafts(&t.w.lena_s).await.len(), 1);
+    assert_eq!(t.drafts(&t.w.lena_s).await[0]["checker"], "Mia");
+    assert!(t.drafts(&t.mia_s).await.is_empty());
+    // Other files: the answer is over.
+    t.replace(t.w.slots[1], "n.png").await;
+    assert!(t.drafts(&t.w.arun_s).await.is_empty());
+
+    // A freelancer's passed draft: for them, and for the artist who may share it (R1).
+    let ends = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    let fon = h
+        .studio
+        .freelancer("Fon", "fon@mail.com", h.roles.freelancer, ends)
+        .await
+        .unwrap();
+    h.studio.assign(t.w.p1, fon).await.unwrap();
+    let fon_s = h.session_for(fon).await;
+    let f = file(&t.w, "f.png", fon).await;
+    let v = version(&t.w, 3, fon, &[(t.w.slots[0], f)]).await;
+    let (status, q) = t.ask_of(&fon_s, v, json!({ "checker": t.arun })).await;
+    assert_eq!(status, StatusCode::CREATED, "{q}");
+    let uri =
+        t.w.vv(v, &format!("qc/{}/answer", q["id"].as_str().unwrap()));
+    let body = json!({ "passed": true });
+    assert_eq!(
+        t.w.call(Method::POST, &uri, &t.w.arun_s, Some(body))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    for (s, mine, may) in [(&fon_s, true, false), (&t.w.arun_s, false, true)] {
+        let rows = t.drafts(s).await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["state"], "passed");
+        assert_eq!(rows[0]["made_by_me"], mine);
+        assert_eq!(rows[0]["may_share"], may);
+    }
+    // Its share waits: nothing to do.
+    let uri = t.w.vv(v, "share");
+    let (status, body) = t.w.call(Method::POST, &uri, &t.w.arun_s, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(t.drafts(&t.w.arun_s).await.is_empty());
+    t.w.call(Method::DELETE, &uri, &t.w.arun_s, None).await;
+    assert_eq!(t.drafts(&t.w.arun_s).await.len(), 1);
+    // A newer draft takes its place.
+    version(&t.w, 4, t.arun, &[]).await;
+    assert!(t.drafts(&t.w.arun_s).await.is_empty());
 }
 
 /// A freelancer may ask for QC of their own draft; a preview of them asks and answers nothing.

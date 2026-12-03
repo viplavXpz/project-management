@@ -128,6 +128,11 @@ pub struct ShareCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compared_with: Option<i32>,
     pub unchanged_files: Vec<UnchangedFile>,
+    /// "Version N": what the client will call it.
+    pub becomes: i32,
+    /// Why sharing would be refused now, as on the version (`share_blocked`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_blocked: Option<String>,
     /// Comments marked done and not ticked otherwise: pre-tick them, then `PUT` a tick for each
     /// one kept before sharing.
     pub done_comments: Vec<AddressCandidate>,
@@ -175,7 +180,22 @@ async fn share_check(
         let feedback_due_on = db::versions::feedback_due_if_shared(c, version, at)
             .await?
             .ok_or(ApiError::NotFound)?;
+        let becomes = match v.client_number {
+            Some(n) => n,
+            None => db::versions::next_client_number(c, v.milestone_id).await?,
+        };
+        let id = version.as_uuid();
+        let uploading = !db::uploads::unfinished_for(c, &[id], state.clock.now())
+            .await?
+            .is_empty();
+        let standing = db::versions::standing(c, &[id], p.user_id).await?;
+        let share_blocked = standing
+            .get(&id)
+            .and_then(|s| db::versions::share_blocked(s, uploading))
+            .map(str::to_string);
         Ok::<_, ApiError>(ShareCheck {
+            becomes,
+            share_blocked,
             feedback_due_on,
             hold_seconds: crate::share_runner::hold(&state).num_seconds(),
             items_total: u32::try_from(v.items.len()).unwrap_or(u32::MAX),

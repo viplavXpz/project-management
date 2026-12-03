@@ -24,6 +24,10 @@ use crate::history::after_lock;
 use crate::privacy::ConnFuture;
 use crate::versions::{Outcome, audit_entry, check_share, lock_media_project, share_with};
 
+/// A share that could not be carried out this long after its time is refused (`not_in_time`): the
+/// client never gets an old one by surprise, after an outage or a restore.
+pub const MAX_OVERDUE_MINUTES: i64 = 60;
+
 /// The longest reason for sharing without QC.
 pub const MAX_REASON_CHARS: usize = 300;
 
@@ -49,18 +53,27 @@ pub async fn qc_passed_many(
     Ok(passed_by(conn, versions).await?.into_keys().collect())
 }
 
-/// Which of `versions` have passed QC, and who checked, in one statement (the Lead's row).
-pub async fn qc_passed_named(
+/// Who checked those of `qc` ([`crate::qc::current`]) that passed, by name (the Lead's row).
+pub async fn passed_names(
     conn: &mut PgConnection,
-    versions: &[Uuid],
+    qc: &HashMap<Uuid, crate::qc::QcRow>,
 ) -> Result<HashMap<Uuid, String>, sqlx::Error> {
-    let rows: Vec<(Uuid, String)> = sqlx::query_as(
-        "select x.version_id, u.display_name          from (select distinct on (q.version_id) q.version_id, q.state, q.checker_id                from app.qc_requests q where q.version_id = any($1)                order by q.version_id, q.state = 'withdrawn', q.asked_at desc, q.id desc) x          join app.users u on u.id = x.checker_id where x.state = 'passed'",
-    )
-    .bind(versions)
-    .fetch_all(conn)
-    .await?;
-    Ok(rows.into_iter().collect())
+    let passed: Vec<(Uuid, Uuid)> = qc
+        .iter()
+        .filter(|(_, q)| q.state == QcState::Passed)
+        .map(|(v, q)| (*v, q.checker.as_uuid()))
+        .collect();
+    let ids: Vec<Uuid> = passed.iter().map(|(_, who)| *who).collect();
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("select id, display_name from app.users where id = any($1)")
+            .bind(&ids)
+            .fetch_all(conn)
+            .await?;
+    let names: HashMap<Uuid, String> = rows.into_iter().collect();
+    Ok(passed
+        .into_iter()
+        .filter_map(|(v, who)| Some((v, names.get(&who)?.clone())))
+        .collect())
 }
 
 /// Who passed QC on `version`, for the Lead's note.
@@ -403,6 +416,7 @@ struct Claimed {
     version_id: Uuid,
     project_id: Uuid,
     asked_by: Uuid,
+    due_at: DateTime<Utc>,
     discard_drafts: bool,
     reason: Option<String>,
 }
@@ -424,7 +438,7 @@ pub async fn carry_out(
     .execute(&mut *tx)
     .await?;
     let claimed: Option<Claimed> = sqlx::query_as(
-        "select version_id, project_id, asked_by, discard_drafts, reason \
+        "select version_id, project_id, asked_by, due_at, discard_drafts, reason \
          from app.claim_share($1, $2)",
     )
     .bind(version.as_uuid())
@@ -502,6 +516,9 @@ async fn share_claimed(
     c: &Claimed,
     now: DateTime<Utc>,
 ) -> Result<Result<i32, &'static str>, sqlx::Error> {
+    if now - c.due_at > Duration::minutes(MAX_OVERDUE_MINUTES) {
+        return Ok(Err("not_in_time"));
+    }
     let (project, version) = (ProjectId(c.project_id), VersionId(c.version_id));
     let may: bool =
         sqlx::query_scalar("select app.can_have_work($1, $2, $3) and app.may_share_review($4)")

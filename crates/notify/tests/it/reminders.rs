@@ -589,22 +589,23 @@ fn reminder_template_reads_well_for_one_or_many() {
     );
 }
 
-/// The row carries the agreed delivery date and the contact the client may see, written when the
-/// reminder was scanned; the late days are not stored.
+/// The row carries the agreed delivery date, written when the reminder was scanned; the late days
+/// and the contact's name are not stored.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     let w = world(pool).await;
     open_review_at(&w, ist(1, 9, 0), d(12, 4)).await;
     assert_eq!(scan(&w, ist(3, 9, 31)).await, 1);
-    let (delivery, contact, snapshot): (serde_json::Value, serde_json::Value, bool) = sqlx::query_as(
-        "select data -> 'delivery_on', data -> 'contact', data ? 'working_after'            from app.notify_outbox where action = 'reminder'",
+    let (delivery, contact, snapshot): (serde_json::Value, bool, bool) = sqlx::query_as(
+        "select data -> 'delivery_on', data ? 'contact', data ? 'working_after'            from app.notify_outbox where action = 'reminder'",
     )
     .fetch_one(&w.db.admin)
     .await
     .unwrap();
     // Late days are counted when the message is made, on the calendar then: no snapshot.
     assert!(!snapshot);
-    assert!(contact.is_null(), "the project has no contact");
+    // Nor a name: the contact is read when the message goes.
+    assert!(!contact);
     // Only a delivery date the client agreed to is named, else the key holds null.
     let agreed: Option<NaiveDate> = sqlx::query_scalar(
         "select agreed_date from app.milestones where project_id = $1 and kind = 'delivery'             and not dates_placeholder",
@@ -617,10 +618,21 @@ async fn a_scanned_reminder_carries_what_the_words_need(pool: PgPool) {
     assert_eq!(delivery, serde_json::to_value(agreed).unwrap());
 }
 
-/// The contact a late reminder names is the one the client may see, never a freelancer, and it is
-/// read again when the message goes.
+/// The contact a late reminder names is the one the client may see on the day of sending, never a
+/// freelancer. Nothing that is stored names them (a first name alone is one an erasure cannot
+/// find), also while a message waits for another try.
 #[sqlx::test(migrator = "db::MIGRATOR")]
 async fn the_contact_is_the_one_of_the_day_of_sending(pool: PgPool) {
+    struct Down;
+    #[async_trait::async_trait]
+    impl providers::EmailSender for Down {
+        async fn send(
+            &self,
+            _: providers::EmailMessage,
+        ) -> providers::Result<providers::ProviderMessageId> {
+            Err(providers::ProviderError::Unavailable("down".into()))
+        }
+    }
     let w = world(pool).await;
     let contact = async |user: domain::ids::UserId| {
         sqlx::query("update app.projects set contact_user_id = $2 where id = $1")
@@ -630,45 +642,67 @@ async fn the_contact_is_the_one_of_the_day_of_sending(pool: PgPool) {
             .await
             .unwrap();
     };
-    let freelancer = async |on: bool| {
-        sqlx::query(
-            "update app.studio_memberships set is_freelancer = $2, \
-             access_ends_on = case when $2 then date '2027-12-01' end where user_id = $1",
+    let nothing_stored = async || {
+        let kept: Vec<String> = sqlx::query_scalar(
+            "select coalesce(payload::text, '') || batch_items::text from app.notify_sends \
+             union all select title || body from app.notifications \
+             union all select data::text from app.notify_outbox where action = 'reminder'",
         )
-        .bind(w.lead.as_uuid())
-        .bind(on)
-        .execute(&w.db.admin)
+        .fetch_all(&w.db.admin)
         .await
         .unwrap();
-    };
-    let stored = async |day: u32| -> serde_json::Value {
-        sqlx::query("delete from app.notify_outbox")
-            .execute(&w.db.admin)
-            .await
-            .unwrap();
-        assert_eq!(scan(&w, ist(day, 9, 31)).await, 1);
-        sqlx::query_scalar(
-            "select data -> 'contact' from app.notify_outbox where action = 'reminder'",
-        )
-        .fetch_one(&w.db.admin)
-        .await
-        .unwrap()
+        assert!(kept.len() > 2);
+        for text in kept {
+            assert!(!text.contains("Lena") && !text.contains("Ada"), "{text}");
+        }
     };
     open_review_at(&w, ist(1, 9, 0), d(12, 2)).await;
     contact(w.lead).await;
-    freelancer(true).await;
-    assert!(stored(4).await.is_null(), "never a freelancer");
-    freelancer(false).await;
-    assert_eq!(stored(4).await, "Lena");
+    assert_eq!(scan(&w, ist(4, 9, 31)).await, 1);
     fanout(&w, ist(4, 9, 32)).await;
+    nothing_stored().await;
+    // The provider is down: the message waits again, as it was.
+    let mut senders = w.senders.clone();
+    senders.email = std::sync::Arc::new(Down);
+    notify::deliver::deliver_once(&w.notifier, &senders, &w.cfg, ist(4, 12, 0), 20)
+        .await
+        .unwrap();
+    nothing_stored().await;
     // Another contact before the message went.
     contact(w.admin).await;
-    deliver(&w, ist(4, 12, 0)).await;
+    deliver(&w, ist(4, 12, 30)).await;
     let sent = w.email.sent();
     assert!(!sent.is_empty());
     for m in &sent {
         let html = m.html.as_deref().unwrap_or_default();
         assert!(html.contains("Ada can help"), "{html}");
+        assert!(!html.contains("Lena"), "{html}");
+    }
+
+    // Never a freelancer.
+    contact(w.lead).await;
+    sqlx::query(
+        "update app.studio_memberships set is_freelancer = true, \
+         access_ends_on = date '2027-12-01' where user_id = $1",
+    )
+    .bind(w.lead.as_uuid())
+    .execute(&w.db.admin)
+    .await
+    .unwrap();
+    for table in ["notify_sends", "notifications", "notify_outbox"] {
+        sqlx::query(&format!("delete from app.{table}"))
+            .execute(&w.db.admin)
+            .await
+            .unwrap();
+    }
+    assert_eq!(scan(&w, ist(4, 13, 0)).await, 1);
+    fanout(&w, ist(4, 13, 1)).await;
+    deliver(&w, ist(4, 15, 0)).await;
+    let all = w.email.sent();
+    assert!(all.len() > sent.len());
+    for m in &all[sent.len()..] {
+        let html = m.html.as_deref().unwrap_or_default();
+        assert!(html.contains("The studio can help"), "{html}");
         assert!(!html.contains("Lena"), "{html}");
     }
 }

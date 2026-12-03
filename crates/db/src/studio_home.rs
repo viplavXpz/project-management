@@ -23,6 +23,7 @@ use domain::ids::{ProjectId, UserId};
 use domain::needs_you::{Need, NeedDetail, NeedPowers, NeedsFacts, needs, required_caps};
 use domain::planning::{self, MilestoneKind, PlanStatus, Stage, stage, today_ist};
 use domain::principal::{Principal, Side};
+use domain::qc::QcState;
 use domain::review::ReviewState;
 use domain::schedule::Calendar;
 use domain::studio_home::{
@@ -730,7 +731,8 @@ async fn rows(
     let unfinished = crate::uploads::unfinished_for(conn, &candidates, now).await?;
     ready.retain(|r| !unfinished.iter().any(|u| u.version_id == r.version));
     // A review version is the Lead's row where the Lead shares, and where the artists do only when
-    // none of them can share it; not while its share waits; where QC is required, once it passed.
+    // none of them can share it; not while its share waits, nor while a colleague checks it or it
+    // came back with "needs work"; where QC is required, once it passed.
     let review = |r: &Ready| !r.is_final;
     let review_ids: Vec<Uuid> = ready
         .iter()
@@ -738,10 +740,16 @@ async fn rows(
         .map(|r| r.version)
         .collect();
     let leads = crate::share_queue::not_for_artists(conn, &review_ids).await?;
-    let passed = crate::share_queue::qc_passed_named(conn, &review_ids).await?;
+    let qc = crate::qc::current(conn, &review_ids).await?;
+    let passed = crate::share_queue::passed_names(conn, &qc).await?;
+    let in_qc = |v: &Uuid| {
+        qc.get(v)
+            .is_some_and(|q| matches!(q.state, QcState::Asked | QcState::NeedsWork))
+    };
     ready.retain(|r| {
         !review(r)
             || ((!r.by_artist || leads.contains(&r.version))
+                && !in_qc(&r.version)
                 && (!r.qc_required || passed.contains_key(&r.version)))
     });
 

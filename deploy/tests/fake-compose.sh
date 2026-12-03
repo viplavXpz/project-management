@@ -15,8 +15,10 @@
 set -u
 
 log="${FAKE_LOG:?FAKE_LOG is not set}"
+io=""
 if [[ "${1:-}" == "compose" ]]; then
 	shift
+	[[ " $* " == *"docker-compose.ioweight.yml "* ]] && io=" [io]"
 	while [[ "${1:-}" == "-p" || "${1:-}" == "-f" || "${1:-}" == "--env-file" ]]; do shift 2; done
 	call="$*"
 	kind=compose
@@ -25,7 +27,7 @@ else
 	kind=docker
 fi
 # How often this call was made before (for FAKE_ANSWERS sequences), counted before recording it.
-printf '%s [tag=%s pgtag=%s]\n' "$call" "${XP_IMAGE_TAG:-}" "${XP_POSTGRES_TAG:-}" >>"$log"
+printf '%s [tag=%s pgtag=%s]%s\n' "$call" "${XP_IMAGE_TAG:-}" "${XP_POSTGRES_TAG:-}" "$io" >>"$log"
 
 if [[ -n "${FAKE_FAIL:-}" && "$call" == *"$FAKE_FAIL"* ]]; then
 	echo "fake docker: failing on demand: $call" >&2
